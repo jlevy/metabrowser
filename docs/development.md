@@ -488,14 +488,12 @@ It carries a schema version, registry revision, and fingerprint, so a consumer t
 an unfamiliar identity refuses the payload; follow the format’s Evolution section when
 that identity changes, and do not add a second reader for the previous one.
 
-**Plugins are upgraded, not accommodated.** `PLUGIN_SDK_VERSION` in
-`plugin_loader/manifest.py` is the contract the host provides; a manifest declaring
-anything else is refused at load with a message naming the required version, and
-`metab --doctor` reports it.
-A manifest that omits `sdk_version` resolves to `_IMPLICIT_PLUGIN_SDK_VERSION`, the
-original SDK, a pinned meaning backed by known installed plugins and never the moving
-host version. An external plugin updates and declares the new version; the host ships no
-shim.
+**Plugins declare the SDK they need.** `PLUGIN_SDK_VERSION` in
+`plugin_loader/manifest.py` is the contract the host provides.
+The host accepts its own minor and any patch up to the one it provides.
+A manifest that omits `sdk_version` targets the original SDK. `metab --doctor` reports
+an incompatible version before manifest schema problems.
+[The SDK Version](plugins.md#the-sdk-version) documents the author contract.
 
 **The user’s data is not a compatibility layer.** Never require a rewrite of the served
 tree.
@@ -513,7 +511,7 @@ These are this repository’s answers to the template in
 | Internal code | DO NOT MAINTAIN | One repository, one artifact |
 | Library APIs | DO NOT MAINTAIN | `window.metabrowser` ships with the shell that uses it |
 | Server APIs and the CLI | DO NOT MAINTAIN | `/api/*` and the flags are consumed only by the shell, the macOS app, and the agent skill, all built from this repository; the app’s version floor refuses a `metab` too old for it, and the skill is tested against the `metab` of its own commit and says so |
-| Plugin and extension APIs | UPGRADE + GATE | `PLUGIN_SDK_VERSION` refuses a mismatch at load |
+| Plugin and extension APIs | UPGRADE + GATE | `PLUGIN_SDK_VERSION` requires the same minor and a supported patch |
 | File formats | VERSION + FAIL FAST | Exported packets carry an identity; one reader |
 | Persisted client state | DO NOT MAINTAIN | No released version wrote a key needing migration |
 | Database schemas | VERSION + FAIL FAST, else REBUILD | The GitHub plugin’s PR catalog is a disposable cache that names its versions: one newer or unreadable is kept and refused with the command that clears it, any other rebuilt; see [the catalog](project/architecture/arch-github-pull-requests.md#the-catalog) |

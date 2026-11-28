@@ -114,14 +114,13 @@ function the server serves.
 
 ## The SDK Version Gate
 
-`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the browser contract this host
-provides. A manifest’s `sdk_version` must equal it; an omitted value resolves to
-`_IMPLICIT_PLUGIN_SDK_VERSION`, the original SDK, never to the host’s current one.
-A mismatch is a validation problem, so the plugin is refused at load with a message
-naming the required version, and `metab --doctor` reports it first.
-There is no negotiation and no shim.
-An additive SDK method does not change the version; a break bumps it and every built-in
-manifest in one commit.
+`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the contract the host provides.
+The loader reads the manifest’s `sdk_version` before validating the full schema.
+The host accepts the same minor and any patch up to the one it provides.
+The omitted version resolves to `_IMPLICIT_PLUGIN_SDK_VERSION`, the original SDK.
+`metab --doctor` names incompatible versions even when the manifest uses unknown fields.
+Additions bump the patch.
+A break bumps the minor and updates every built-in manifest in one commit.
 [Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code)
 gives the reasons.
 

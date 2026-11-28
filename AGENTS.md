@@ -78,8 +78,8 @@ this repository’s structural facts and standing answers.
   newer `metab`. Release that `metab` as a minor or major version, never a patch, so a
   patch is always safe for an app in use; how to raise the minimum is in
   [Choosing a Version](docs/publishing.md#choosing-a-version).
-- `PLUGIN_SDK_VERSION` is a hard gate, not a compatibility layer: bump it on a break and
-  update every built-in manifest in the same commit.
+- Bump the `PLUGIN_SDK_VERSION` patch for an addition and its minor for a break.
+  Update every built-in manifest in the same commit as a break.
 
 ## Python and Dependencies
 
