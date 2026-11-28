@@ -5,7 +5,7 @@ title: Align structured view spacing, source line display, and nested table prev
 kind: bug
 status: in_progress
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -20,6 +20,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/933
     at: 2026-11-28T19:00:34.392Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/935
+    at: 2026-11-28T19:24:00.608Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/936
+    at: 2026-11-28T19:24:00.611Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -36,7 +42,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T18:27:38.384Z
-updated_at: 2026-11-28T19:17:52.277Z
+updated_at: 2026-11-28T19:24:00.611Z
 started_at: 2026-11-28T18:29:35.870Z
 ---
 Check exact source slices for nested frontmatter and fenced/standalone YAML and JSON; align Table/Tree/Source chooser spacing across embeddings; show bounded inline JSON-style collection previews with counts and omission marks when condensed.

@@ -5,8 +5,15 @@ title: Show SoftSchema tables on cached Git repository folders
 kind: feature
 status: in_progress
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/937
+    at: 2026-11-28T19:24:00.022Z
+  - kind: pr
+    url: https://github.com/jlevy/softschema/pull/81
+    at: 2026-11-28T19:24:00.027Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +21,7 @@ parent_id: is-01m8amwjx1z7rpzb8emdknjxk1
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:47:38.424Z
-updated_at: 2026-11-28T18:30:01.372Z
+updated_at: 2026-11-28T19:24:00.028Z
 started_at: 2026-11-26T21:47:27.100Z
 ---
 The current folder Table preview uses filesystem-only plugin hooks. On a cached Git pin, the original Universe repository opens People with Overview and Treemap but has no SoftSchema Table. Add source-aware candidate, schema, and record reads using the pinned repository inventory and object APIs. Scope projections by source and pin and verify the cached GitHub Universe People table opens with 577 records and linked details without unpacking a checkout.
