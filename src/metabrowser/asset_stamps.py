@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING
 from starlette.datastructures import Headers, QueryParams
 from starlette.staticfiles import StaticFiles
 
+from metabrowser import encoded_assets
 from metabrowser.encoded_assets import EncodedAssetResponse, file_loader
 from metabrowser.http_caching import stamped_asset_cache_control
 
@@ -77,6 +78,11 @@ LOG = logging.getLogger(__name__)
 # 30 ms; a tree past it is found once and not walked again in the process.
 MAX_TREE_FILES = 2000
 MAX_TREE_BYTES = 64 * 1024 * 1024
+
+# The shell's stylesheet measured 369 KB identity and 111 KB gzipped. Its cold
+# responses took up to 119 ms during the project-10 inventory (run 46202199649).
+# Keep this read below half a MiB even if the installed file grows after stamping.
+_MAX_PREPARED_STYLESHEET_BYTES = 512 * 1024
 
 _STAMP_SEGMENT = re.compile(r"@([0-9a-f]{16})/(.*)", re.DOTALL)
 
@@ -244,6 +250,19 @@ class StampedTree:
         """
         return self._latest
 
+    def prepare_stylesheet(self, rel: str, *, precompress: bool) -> None:
+        """Fill the encoded cache ahead of the first request for an installed stylesheet."""
+        stamp = self.latest()
+        if self.live or stamp is None or (digest := stamp.digests.get(rel)) is None:
+            return
+        try:
+            with (self.root / rel).open("rb") as stream:
+                content = stream.read(_MAX_PREPARED_STYLESHEET_BYTES + 1)
+        except OSError:
+            return
+        if len(content) <= _MAX_PREPARED_STYLESHEET_BYTES and content_digest(content) == digest:
+            encoded_assets.ENCODED_ASSETS.prepare(digest, content, precompress=precompress)
+
 
 class StampedStaticFiles(StaticFiles):
     """``/static``, immutable at the address that names a file's current bytes.
@@ -285,7 +304,8 @@ class StampedStaticFiles(StaticFiles):
         current = False
         if stamp is not None:
             try:
-                rel = Path(full_path).resolve().relative_to(self._root).as_posix()
+                # Starlette's lookup already resolves the path and checks the mount boundary.
+                rel = Path(full_path).relative_to(self._root).as_posix()
             except ValueError:
                 rel = ""
             if requested is not None:

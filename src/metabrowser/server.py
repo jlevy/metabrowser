@@ -128,7 +128,7 @@ from metabrowser.file_kinds import (
     classify_file_kind,
     register_file_kind_detector,
 )
-from metabrowser.file_type_filters import FILTER_TYPE_PRESETS
+from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
 from metabrowser.frontmatter_yaml import frontmatter_error_fields, shown_frontmatter_error
@@ -218,6 +218,7 @@ from metabrowser.recent import (
 )
 from metabrowser.repository_context import (
     CheckedOutHead,
+    RepositoryContext,
     checked_out_head,
     discover_repository_context,
     is_checkout_root,
@@ -1631,6 +1632,7 @@ PREFETCH_IDLE_TIMEOUT_MS = 2000
 # startup-script budget, so they are named here once.
 PIN_STARTUP_SCRIPTS: tuple[str, ...] = ("git-path.js",)
 PULL_PAGE_STARTUP_SCRIPTS: tuple[str, ...] = ("pull-route.js",)
+_SHELL_STYLESHEET = "styles.css"
 
 
 def _startup_script_tags(names: tuple[str, ...]) -> str:
@@ -1754,6 +1756,8 @@ async def index(
     # only by loading again, so the title written here stays current.
     identity = root_identity(mirror, checkout)
     page_title = html_escape(identity["title"])
+    working_head: CheckedOutHead | None = None
+    commits_tab = git_pin
     if pin is not None:
         # Imported where a pin is served, like every other Git import below: the
         # modules behind a pinned revision are start-up work a folder never uses.
@@ -1782,8 +1786,9 @@ async def index(
         initial_path = _initial_path_html()
         initial_root = html_escape(_display_root_str(), quote=True)
         mirror_attrs = mirror_class = root_source_tip = ""
-        repository_context = await asyncio.to_thread(
-            discover_repository_context, _shell_folder(folder_root)
+        # Read the checkout identity and the ref row in one worker dispatch.
+        repository_context, working_head, commits_tab = await asyncio.to_thread(
+            _working_tree_shell_metadata, folder_root, checkout.root if checkout else None
         )
     # The mark before the root's name names which of the three kinds of root the page shows,
     # a plain folder, a Git checkout, or a cloud mirror (docs/design-system-icons.md,
@@ -1834,7 +1839,7 @@ async def index(
             f'<span class="git-commit-sha">{html_escape(short_commit(revision))}</span></span></div>'
         )
     version_line = html_escape(display_version_line("metab", __version__))
-    styles_url = _static_asset_url("styles.css")
+    styles_url = _static_asset_url(_SHELL_STYLESHEET)
     asset_loader_url = _static_asset_url("asset-loader.js")
     theme_state_url = _static_asset_url("theme-state.js")
     request_error_url = _static_asset_url("request-error.js")
@@ -1962,13 +1967,7 @@ async def index(
             mode = "working-tree" if pin is None else "checkout-revision"
             path = html_escape(display_segment(os.fsencode(checkout.root)), quote=True)
             view_attrs = f' data-source-mode="{mode}" data-source-path="{path}"'
-        working_head: CheckedOutHead | None = None
         if checkout is not None and pin is None:
-            working_head = (
-                CheckedOutHead(tip_context["branch"], tip_context["revision"])
-                if tip_context is not None
-                else await asyncio.to_thread(checked_out_head, checkout.root)
-            )
             if working_head is not None and working_head.branch is not None:
                 view_attrs += (
                     f' data-working-branch="{html_escape(working_head.branch, quote=True)}"'
@@ -1991,13 +1990,6 @@ async def index(
     # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
     pulls_in_front = pulls_tab and (pull_page or pull_list)
-    # Commits is drawn here when the served root is a repository's root, the one root Git
-    # discovery accepts (git/repo.py), so it does not appear when discovery registers it;
-    # discovery removes it in the rare case Git does not agree. It comes after Pulls, in the
-    # main tabs' order (static/main-tabs.js, MAIN_TABS).
-    commits_tab = git_pin or await asyncio.to_thread(
-        lambda: is_checkout_root(_shell_folder(folder_root).resolve())
-    )
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
     # panel's container, and the landing never shows Files and then swaps it. The neutral Git
     # landing is /view/ with a history entry's state, which only the page can read.
@@ -2898,12 +2890,22 @@ async def index(
     )
 
 
-def _shell_folder(root: Path | None) -> Path:
-    """The folder a shell was rendered for, read with its subject at the request's start."""
-
+def _working_tree_shell_metadata(
+    root: Path | None, checkout_root: Path | None
+) -> tuple[RepositoryContext | None, CheckedOutHead | None, bool]:
+    """The repository context, ref label, and Commits tab for a shell's captured folder."""
     if root is None:
         raise UnsupportedSourceCapabilityError("filesystem")
-    return root
+    repository = discover_repository_context(root)
+    head = None
+    if checkout_root is not None:
+        head = (
+            CheckedOutHead(repository["branch"], repository["revision"])
+            if repository is not None
+            else checked_out_head(checkout_root)
+        )
+    # Commits is drawn before Git discovery only when the served folder is a checkout root.
+    return repository, head, is_checkout_root(root.resolve())
 
 
 async def view_shell(request: Request) -> Response:
@@ -5858,6 +5860,13 @@ def prepare_asset_stamps() -> None:
     """
     _STATIC_TREE.stamp()
     _plugin_asset_prefixes()
+
+
+def prepare_browser_shell(*, precompress: bool) -> None:
+    """Prepare the shell's fixed palette and render-blocking stylesheet before serving."""
+    prepare_asset_stamps()
+    serialize_distribution_colors()
+    _STATIC_TREE.prepare_stylesheet(_SHELL_STYLESHEET, precompress=precompress)
 
 
 async def _shell_asset_prefixes() -> tuple[dict[str, str], str]:
