@@ -795,7 +795,7 @@ function makePullShell(pathname) {
       ]);
     });
     await send("/api/file?path=README.md");
-    await send("/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md");
+    await send("/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md", { method: "HEAD" });
     await send("/api/source/status");
     await send("/api/plugin/github/pull?number=17");
     await send("/api/source/pin", { method: "POST" });

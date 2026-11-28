@@ -457,6 +457,44 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     }
 
 
+def test_qualified_file_head_checks_paths_without_reading_previews(
+    served: TestClient, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git import content_routes
+
+    folder = checkout / "nested"
+    folder.mkdir()
+    note = folder / "note.txt"
+    note.write_text("This body is not part of the probe.\n", encoding="utf-8")
+    git(checkout, "add", "nested")
+    git(checkout, "commit", "-q", "-m", "nested", "--", "nested")
+    _pin(served, oid=FEATURE)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a qualified HEAD must not build the file preview or folder index")
+
+    monkeypatch.setattr(server, "_api_file_impl", forbidden)
+    monkeypatch.setattr(content_routes, "git_revision_file", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "read_blob", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "blob_index", forbidden)
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    for source in ("/tree/worktree/", "/tree/branch/topic/"):
+        for path, status in (("nested/note.txt", 200), ("nested/", 200), ("nested/missing", 404)):
+            response = served.head(
+                "/api/file", params={"tree_view": source + path}, headers=browser
+            )
+            assert (response.status_code, response.content) == (status, b""), (source, path)
+            assert response.headers["Cache-Control"] == "no-store"
+
+    opaque = served.head(
+        "/api/file",
+        params={"tree_view": "/tree/worktree/nested/note.txt"},
+        headers={"Origin": "null"},
+    )
+    assert opaque.status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+
+
 def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
     served: TestClient, checkout: Path
 ) -> None:

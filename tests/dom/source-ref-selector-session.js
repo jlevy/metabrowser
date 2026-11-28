@@ -64,7 +64,7 @@ async function run() {
     await opening;
     const result = qualified.observe(scenario.name);
     assert(
-      result.requests.every((request) => request.startsWith("GET /api/file?tree_view=")),
+      result.requests.every((request) => request.startsWith("HEAD /api/file?tree_view=")),
       "qualified choice tried to change the shared pin",
     );
     assert(result.navigated?.[0] === root + scenario.suffix, "qualified choice landed elsewhere");

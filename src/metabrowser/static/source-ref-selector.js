@@ -1195,7 +1195,7 @@
       render();
       try {
         const response = await deps.request(
-          "GET",
+          "HEAD",
           `/api/file?${new URLSearchParams({ tree_view: next })}`,
         );
         if (!disposed) {
@@ -2376,6 +2376,9 @@
             cache: "no-store",
             body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
           });
+          if (method === "HEAD") {
+            return { status: response.status, etag: null, body: null };
+          }
           let parsed = null;
           try {
             parsed = await response.json();

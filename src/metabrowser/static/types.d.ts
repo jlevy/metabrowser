@@ -4595,7 +4595,7 @@ declare global {
 
   type MetabrowserSourceRefSelectorDependencies = {
     request(
-      method: "GET" | "POST",
+      method: "GET" | "HEAD" | "POST",
       route: string,
       body?: Record<string, string | boolean>,
       signal?: AbortSignal,

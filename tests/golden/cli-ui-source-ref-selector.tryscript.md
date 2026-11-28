@@ -45,7 +45,7 @@ $ node tests/dom/source-ref-selector-session.js
     {
       "step": "a qualified branch keeps an existing file",
       "requests": [
-        "GET /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+        "HEAD /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
       ],
       "filterPending": false,
       "paint": {
@@ -59,7 +59,7 @@ $ node tests/dom/source-ref-selector-session.js
     {
       "step": "a qualified branch without the file opens at its root",
       "requests": [
-        "GET /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+        "HEAD /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
       ],
       "filterPending": false,
       "paint": {
