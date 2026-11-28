@@ -167,13 +167,6 @@ import WebKit
         #expect(page.historyTarget(oldest, direction: .back, from: nearest, in: oldView) == nil)
         #expect(page.historyTarget(oldest, direction: .forward, from: originalItem, in: oldView) == nil)
 
-        // Traverse while a new address is provisional and the old history is still current.
-        let pending = try #require(URL(string: "/view/pending.md", relativeTo: originalOrigin)?.absoluteURL)
-        oldView.load(URLRequest(url: pending))
-        #expect(oldView.url == pending)
-        #expect(page.navigationState.url == nil)
-        #expect(page.navigationState.back)
-        #expect(page.historyItems(.back).first === nearest)
         let target = try #require(page.historyTarget(oldest, direction: .back, from: originalItem, in: oldView))
         #expect(target === oldest)
         oldView.go(to: target)
@@ -190,6 +183,18 @@ import WebKit
         #expect(page.webView !== oldView)
         #expect(!page.navigationState.back)
         #expect(!page.navigationState.forward)
+
+        // A submitted load has a provisional URL while Back still belongs to the committed page.
+        let view = page.webView
+        let committed = try #require(view.backForwardList.currentItem)
+        _ = try await view.evaluateJavaScript("history.pushState({}, '', location.href); 0;")
+        #expect(await eventually(within: .seconds(5)) { page.historyItems(.back).first === committed })
+        let pending = try #require(URL(string: "/view/pending.md", relativeTo: newOrigin)?.absoluteURL)
+        view.load(URLRequest(url: pending))
+        #expect(view.url == pending)
+        #expect(page.navigationState.url == nil)
+        #expect(page.navigationState.back)
+        #expect(page.historyItems(.back).first === committed)
     }
 
     /// A Command-click on a link to the folder's server, and `target=_blank`, open another
