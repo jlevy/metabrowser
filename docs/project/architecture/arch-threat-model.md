@@ -115,6 +115,11 @@ the application’s cookies, storage, or `/api`.
   The type comes from the host’s `mimetypes` database for a name that gives one; see
   [Known Gaps](#known-gaps).
 
+Data-hook responses also carry `nosniff`, including when a hook streams its answer.
+An installed hook that serves HTML owns that document’s policy.
+See [Data Hook HTTP Headers](../../plugins.md#http-headers) and
+`tests/test_plugin_contract_e2e.py`.
+
 ### T3. A Browsed File Is Framed or Embedded in the Application Page
 
 A content author wants a viewer or a frame of their choosing to start inside the page,

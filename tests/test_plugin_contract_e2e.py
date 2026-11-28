@@ -18,8 +18,11 @@ from pathlib import Path
 
 import pytest
 from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response, StreamingResponse
 from starlette.testclient import TestClient
 
+from metabrowser.plugin_loader import static_assets
 from metabrowser.plugin_loader.discovery import _try_load_plugin
 from metabrowser.plugin_loader.static_assets import build_plugin_routes
 
@@ -89,8 +92,50 @@ def test_plugin_static_404_for_missing_file(plugin_app: TestClient) -> None:
 def test_data_hook_dispatches_to_sidekick(plugin_app: TestClient) -> None:
     resp = plugin_app.get("/api/plugin/sidekick-sample/echo", params={"msg": "hello", "path": "p"})
     assert resp.status_code == 200
+    assert resp.headers["x-content-type-options"] == "nosniff"
     payload = resp.json()
     assert payload == {"echo": "hello", "path": "p"}
+
+
+def test_hook_header_policy_preserves_streaming_html_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route = "/api/plugin/sidekick-sample/echo"
+    etag = '"fixture"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    document = StreamingResponse(
+        iter([b"<p>", b"Preview</p>"]),
+        media_type="text/html",
+        headers={
+            **headers,
+            "Content-Security-Policy": "default-src 'none'",
+            "X-Content-Type-Options": "invalid",
+        },
+    )
+    document.headers.append("X-Content-Type-Options", "also-invalid")
+
+    def handler(request: Request) -> Response:
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return document
+
+    monkeypatch.setattr(static_assets, "_resolve_sidekick", lambda _spec: handler)
+    side = _try_load_plugin(_FIXTURES / "sidekick_sample", source="entry-point:test")
+    assert side is not None and not isinstance(side, str), side
+    with TestClient(Starlette(routes=build_plugin_routes([side]))) as client:
+        answer = client.get(route)
+        unchanged = client.get(route, headers={"If-None-Match": etag})
+
+    assert answer.status_code == 200
+    assert answer.content == b"<p>Preview</p>"
+    assert answer.headers["content-type"] == "text/html; charset=utf-8"
+    assert answer.headers["content-security-policy"] == "default-src 'none'"
+    assert unchanged.status_code == 304 and unchanged.content == b""
+    for response in (answer, unchanged):
+        assert response.headers["etag"] == etag
+        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers.get_list("x-content-type-options") == ["nosniff"]
+    assert document.headers.getlist("x-content-type-options") == ["invalid", "also-invalid"]
 
 
 def test_data_hook_404_for_pure_js_plugin(plugin_app: TestClient) -> None:
@@ -119,6 +164,7 @@ def test_data_hook_exception_returns_degraded_warning(plugin_app: TestClient) ->
     assert payload["route"] == "explode"
     assert "RuntimeError: boom" in payload["detail"]
     assert "server 500" in payload["warning"]
+    assert resp.headers["x-content-type-options"] == "nosniff"
 
 
 def test_data_hook_explicit_500_returns_degraded_warning(plugin_app: TestClient) -> None:
@@ -129,3 +175,4 @@ def test_data_hook_explicit_500_returns_degraded_warning(plugin_app: TestClient)
     assert payload["route"] == "explicit-500"
     assert payload["detail"] == "explicit boom"
     assert "server 500" in payload["warning"]
+    assert resp.headers["x-content-type-options"] == "nosniff"
