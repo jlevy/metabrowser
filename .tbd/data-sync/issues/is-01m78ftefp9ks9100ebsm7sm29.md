@@ -5,7 +5,7 @@ title: Plugin sources, process isolation, and out-of-process plugin environments
 kind: epic
 status: in_progress
 priority: 1
-version: 40
+version: 41
 spec_path: docs/project/specs/active/plan-2026-11-12-plugin-sources.md
 refs:
   - kind: pr
@@ -51,8 +51,9 @@ child_order_hints:
   - is-01m8cetvphmzwwprcqx5hde0gr
   - is-01m8cmrjkpg8xfe3vebx815dnj
   - is-01m8j50ed08390hhrzagr165ya
+  - is-01m8j5x3es6vv0rc476xwc52nj
 created_at: 2026-11-12T18:20:18.805Z
-updated_at: 2026-11-28T22:44:35.751Z
+updated_at: 2026-11-28T22:55:06.200Z
 extensions:
   linear:
     id: 2c899caa-16c3-454c-acd8-d66b8a42baf7
