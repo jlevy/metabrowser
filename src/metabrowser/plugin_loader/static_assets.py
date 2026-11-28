@@ -161,6 +161,7 @@ def _hook_response_headers(app: ASGIApp) -> ASGIApp:
             if message["type"] == "http.response.start":
                 # Work on the outgoing headers so streaming responses and reusable
                 # Response instances need no special handling.
+                message.setdefault("headers", [])
                 MutableHeaders(scope=message)["X-Content-Type-Options"] = "nosniff"
             await send(message)
 

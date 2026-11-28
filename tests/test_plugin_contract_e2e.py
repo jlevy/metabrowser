@@ -21,6 +21,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
 from metabrowser.plugin_loader import static_assets
 from metabrowser.plugin_loader.discovery import _try_load_plugin
@@ -136,6 +137,26 @@ def test_hook_header_policy_preserves_streaming_html_and_validation(
         assert response.headers["cache-control"] == "no-cache"
         assert response.headers.get_list("x-content-type-options") == ["nosniff"]
     assert document.headers.getlist("x-content-type-options") == ["invalid", "also-invalid"]
+
+
+def test_hook_response_may_omit_asgi_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    class HeaderlessResponse(Response):
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            await send({"type": "http.response.start", "status": self.status_code})
+            await send({"type": "http.response.body", "body": b""})
+
+    def handler(_request: Request) -> Response:
+        return HeaderlessResponse(status_code=204)
+
+    monkeypatch.setattr(static_assets, "_resolve_sidekick", lambda _spec: handler)
+    side = _try_load_plugin(_FIXTURES / "sidekick_sample", source="entry-point:test")
+    assert side is not None and not isinstance(side, str), side
+    with TestClient(Starlette(routes=build_plugin_routes([side]))) as client:
+        answer = client.get("/api/plugin/sidekick-sample/echo")
+
+    assert answer.status_code == 204
+    assert answer.content == b""
+    assert dict(answer.headers) == {"x-content-type-options": "nosniff"}
 
 
 def test_data_hook_404_for_pure_js_plugin(plugin_app: TestClient) -> None:
