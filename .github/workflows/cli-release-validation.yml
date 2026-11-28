@@ -9,7 +9,7 @@ permissions:
 
 env:
   CONTROL_SHA: 51ca65a3ecf58bee890ad9c8ec724c8f15840267
-  CANDIDATE_SHA: a853d65368546ade3ebcc4eca6f8dcfce1d599c9
+  CANDIDATE_SHA: 089c76121d583c785d98de6b7ffbc94ddb0e5410
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
@@ -73,14 +73,6 @@ jobs:
             "$support/project-10"
           test -z "$(git status --porcelain)"
           cp "$support/project-10/.bench-corpus.json" "$support/evidence/corpus.json"
-      - name: Attribute cold request time
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/mb-release-comparison"
-          export TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/cargo" UV_CACHE_DIR="$work/uv"
-          export XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/config"
-          uv run --no-project --python 3.13 "$GITHUB_WORKSPACE/devtools/cli014_attribution/measure.py" backend
       - name: Attribute headed Chrome layout on fresh processes
         if: ${{ !cancelled() && steps.build_exact_wheels.outcome == 'success' }}
         shell: bash

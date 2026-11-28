@@ -37,7 +37,7 @@ def run(side, case, trial, browser):
     if browser:
         env["METABROWSER_DEBUG"] = "1"
         env["METABROWSER_INVENTORY_PROVIDER"] = "python"
-    if case in {"trace", "nohistory", "noorigin", "nohead"}:
+    if browser:
         env["PYTHONPATH"] = str(repo / "devtools/cli014_attribution/hooks")
         env["ATTR_SPANS"] = str(output.with_suffix(".spans.jsonl"))
     if case == "noorigin":

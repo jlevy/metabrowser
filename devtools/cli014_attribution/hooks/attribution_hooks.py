@@ -1,10 +1,11 @@
-"""Diagnostic-only wrappers installed when the product constructs its Uvicorn configuration."""
+"""Diagnostic-only timings attached at the CLI's normal Uvicorn configuration."""
 import asyncio
 import functools
 import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import uvicorn
 
@@ -13,56 +14,71 @@ sink = os.open(os.environ["ATTR_SPANS"], os.O_WRONLY | os.O_CREAT | os.O_APPEND,
 clock = time.monotonic_ns
 
 
-def elapsed(label, start):
-    data = (label, start / 1e6, (clock() - start) / 1e6)
+def output(data):
     os.write(sink, (json.dumps(data) + "\n").encode())
-
-
-def wrap_async(owner, name, *, skip=False):
-    original = getattr(owner, name, None)
-    if original is None:
-        return
-
-    @functools.wraps(original)
-    async def wrapped(*args, **kwargs):
-        start = clock()
-        try:
-            if skip:
-                return None
-            return await original(*args, **kwargs)
-        finally:
-            elapsed(name, start)
-
-    setattr(owner, name, wrapped)
 
 
 @functools.wraps(original_config)
 def configure(self, *args, **kwargs):
-    # Already imported by the regular CLI at this point. Do not preload application modules.
     server = sys.modules["metabrowser.server"]
-    wrap_async(server, "prepare_initial_history", skip=os.environ["ATTR_CASE"] == "nohistory")
-    wrap_async(server, "_read_tree_from_provider")
-    wrap_async(server, "index")
-    if store := sys.modules.get("metabrowser.checkout_store"):
-        wrap_async(store.CheckoutStore, "open")
+    original = server.index
+    lines = []
+
+    def line_event(code, line):
+        lines.append((line, clock(), time.thread_time_ns()))
+
+    # Per-code events instrument only the shell's Python source lines and leave the
+    # concurrently walking index alone. Durations across await include its wait.
+    mon = sys.monitoring
+    mon.use_tool_id(3, "startup-attribution")
+    mon.register_callback(3, mon.events.LINE, line_event)
+    mon.set_local_events(3, original.__code__, mon.events.LINE)
+
+    @functools.wraps(original)
+    async def measure_shell(*args, **kwargs):
+        lines.clear()
+        start = clock()
+        try:
+            return await original(*args, **kwargs)
+        finally:
+            points = lines + [(0, clock(), time.thread_time_ns())]
+            output({"shell": (clock()-start)/1e6,
+                    "start": start/1e6,
+                    "steps": sorted([
+                      (line, (end-begin)/1e6, (endcpu-cpu)/1e6)
+                      for (line,begin,cpu),(_,end,endcpu) in zip(points,points[1:])
+                    ], key=lambda v:-v[1])[:24]})
+
+    server.index = measure_shell
     old_thread = asyncio.to_thread
 
     @functools.wraps(old_thread)
-    async def in_thread(fn, *args, **kwargs):
-        label = getattr(fn, "__name__", "")
-        if label not in {"checked_out_head", "discover_repository_context", "_read_origin", "prefixes"}:
+    async def traced(fn, *args, **kwargs):
+        name = getattr(fn, "__qualname__", "")
+        if not any(x in name for x in ("checked_out_head","discover_repository_context","index.<locals>", "file_loader.<locals>")):
             return await old_thread(fn, *args, **kwargs)
-        start = clock()
+        if "file_loader" in name:
+            paths = [c.cell_contents for c in (fn.__closure__ or ()) if isinstance(c.cell_contents, Path)]
+            if not paths or paths[0].name != "styles.css":
+                return await old_thread(fn, *args, **kwargs)
+            name += ":" + str(paths[0].name)
+        queued = clock()
+        def work():
+            begin = clock()
+            cpu = time.thread_time_ns()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                times.extend((begin, clock(), time.thread_time_ns()-cpu))
+        times = []
         try:
-            if label == "checked_out_head" and os.environ["ATTR_CASE"] == "nohead":
-                # This diagnostic corpus has a symbolic HEAD naming an absent ref.
-                return None
-            return await old_thread(fn, *args, **kwargs)
+            return await old_thread(work)
         finally:
-            elapsed("await:" + label, start)
-
-    asyncio.to_thread = in_thread
+            if times:
+                begin,end,cpu = times
+                output({"thread":name,"start":queued/1e6,"queue_ms":(begin-queued)/1e6,
+                        "work_ms":(end-begin)/1e6,"cpu_ms":cpu/1e6,"resume_ms":(clock()-end)/1e6})
+    asyncio.to_thread = traced
     return original_config(self, *args, **kwargs)
-
 
 uvicorn.Config.__init__ = configure

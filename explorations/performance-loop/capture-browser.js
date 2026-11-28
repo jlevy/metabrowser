@@ -2145,11 +2145,15 @@ async function capture(options) {
     let compactReplacements = 0;
     session.on("Network.responseReceived", ({response}) => {
       const url = new URL(response.url);
-      if (response.status >= 400 || url.pathname === "/api/rollup") {
-        responseDiagnostics.push({url: url.pathname + url.search, status: response.status});
+      if (response.status >= 400 || ["/api/rollup","/view/","/static/styles.css"].includes(url.pathname)) {
+        responseDiagnostics.push({url: url.pathname + url.search, status: response.status, timing: response.timing, headers: response.headers});
       }
     });
     await session.send("Network.enable");
+    await session.send("Performance.enable");
+    await session.send("Profiler.enable");
+    await session.send("Profiler.setSamplingInterval", {interval: 500});
+    await session.send("Profiler.start");
     if (process.env.ATTR_CASE === "nomap") {
       session.on("Fetch.requestPaused", (event) => {
         const body = "export function mountCompactTreemap(){return {dispose(){},follow(){},async refresh(){}}}";
@@ -2165,6 +2169,8 @@ async function capture(options) {
     await session.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `(() => {
         window.__attrFrames = [];
+        window.__attrInputs = [];
+        new PerformanceObserver(list => {for(const e of list.getEntries()) if(e.interactionId) window.__attrInputs.push({id:e.interactionId, type:e.name, start:e.startTime, duration:e.duration, begin:e.processingStart, end:e.processingEnd});}).observe({type:"event",durationThreshold:16,buffered:true});
         new PerformanceObserver(list => {
           for (const e of list.getEntries()) window.__attrFrames.push({
             start: e.startTime, duration: e.duration, blocking: e.blockingDuration,
@@ -2346,7 +2352,12 @@ async function capture(options) {
       throw new Error("CDP interaction did not reach the page as trusted input");
     }
     assertControlledInputCount(payload.interaction_inputs, inputPulseCount);
+    const {profile} = await session.send("Profiler.stop");
+    const {metrics} = await session.send("Performance.getMetrics");
+    fs.writeFileSync(options.output+".cpu.json",JSON.stringify({profile,metrics}));
     payload.attribution = {
+      inputs: await evaluate(session,"window.__attrInputs"),
+      navigation: await evaluate(session,"performance.getEntriesByType('navigation')[0].toJSON()"),
       frames: await evaluate(session, "window.__attrFrames"),
       resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
       responses: responseDiagnostics,
