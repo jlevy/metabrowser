@@ -9,7 +9,7 @@ permissions:
 
 env:
   CONTROL_SHA: 51ca65a3ecf58bee890ad9c8ec724c8f15840267
-  CANDIDATE_SHA: a853d65368546ade3ebcc4eca6f8dcfce1d599c9
+  CANDIDATE_SHA: 089c76121d583c785d98de6b7ffbc94ddb0e5410
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
@@ -125,8 +125,8 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-121-cli-014-${CANDIDATE_SHA:0:12}-v0130
-          candidate_label=exp-121-cli-014-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-122-cli-014-${CANDIDATE_SHA:0:12}-v0130
+          candidate_label=exp-122-cli-014-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
@@ -167,11 +167,11 @@ jobs:
             if [[ "$1" = control ]]; then
               "${bench[@]}" serve --metab "$support/control-env/bin/metab" \
                 --artifact "$control_wheel" --build-ref "$CONTROL_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-121 --label "$control_label"
+                --tree "$support/project-10" --files "$count" --exp exp-122 --label "$control_label"
             else
               "${bench[@]}" serve --metab "$support/candidate-env/bin/metab" \
                 --artifact "$candidate_wheel" --build-ref "$CANDIDATE_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-121 --label "$candidate_label"
+                --tree "$support/project-10" --files "$count" --exp exp-122 --label "$candidate_label"
             fi
           }
 
