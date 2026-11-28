@@ -5,7 +5,7 @@ title: Read a Git source without switching the served source
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 9
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -13,10 +13,16 @@ dependencies:
   - type: blocks
     target: is-01m8hsk0z0medz8myn1ftjdyyx
 parent_id: is-01m8hj8hnhgn8342g68ddfp1ra
+child_order_hints:
+  - is-01m8j57y7frmk356hv2z13r237
+  - is-01m8j57yt2g65dah524wew8q5p
+  - is-01m8j57znkteae867eeq29xa37
+  - is-01m8j580b6qz1wac4j587dcvef
+  - is-01m8j580yh9pyb8b53e4jfvy4m
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:52.446Z
-updated_at: 2026-11-28T19:28:45.374Z
+updated_at: 2026-11-28T22:43:35.499Z
 started_at: 2026-11-28T19:19:54.454Z
 ---
 Resolve typed sources against the repository authority and scope the returned subject to each read. Preserve checkout and mirror resource lifetime and existing content trust.
