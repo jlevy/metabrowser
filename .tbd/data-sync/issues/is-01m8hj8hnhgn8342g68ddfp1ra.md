@@ -5,11 +5,19 @@ title: Restore explicit Git source choices through history and copied addresses
 kind: feature
 status: open
 priority: 2
-version: 1
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 labels: []
 dependencies: []
 created_at: 2026-11-28T17:11:49.680Z
-updated_at: 2026-11-28T17:11:49.680Z
+updated_at: 2026-11-28T19:13:41.875Z
 ---
 Implement phase 2 after the draft spec is reviewed. Specify source-qualified routes and validate restoration in browsers and the native host without changing other windows.
+
+## Notes
+
+Phase 2 routing decision. The URL describes the intended view, including Git source, path, presentation, and fragment. A named branch or PR-head route follows the named ref, a fixed revision serves the exact commit, and a working-tree route serves the live checkout. Direct open, reload, and navigation through built-in browser or WebKit history use the same serving and cache-validation rules. Do not add history-specific commit storage, source-switch replay, or a separate resolver. Resolving one view must leave other windows on their own sources.
+
+Astra reviewed design PR #927 and the current serving code. Preferred candidate: one code-browsing family using /tree/worktree/<path>, /tree/branch/<name>/<path>, /tree/rev/<oid>/<path>, and /tree/pull/<number>/<path>. Percent-encode a branch name as one segment. Keep existing PR and commit-diff pages, and preserve the documented behavior of old unqualified links. Produce scoped source reads for the rendered page, including its data and raw files. A render may use its resolved object ID for consistency across its reads; links and browser history keep the selector from the URL. Browse code becomes an ordinary link.
+
+Acceptance: open a file on main, leave the page, advance main, then go Back in Chromium and native WebKit. Ordinary foreground refresh should bring the view to the new tip. Repeat with a fixed revision, a second window on a different source, and a direct copied URL. Test browser back-forward cache using the existing page lifecycle and measure whether a stale first paint occurs. Cache headers alone are not a guarantee. The URL spelling is a proposal pending this validation.
