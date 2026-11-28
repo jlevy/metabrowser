@@ -73,7 +73,7 @@ import sys
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, cast
 
@@ -96,10 +96,12 @@ from metabrowser.mirror_refresh import (
     PROBED_REF_PREFIX,
     CheckoutOwnRef,
     FreshnessFields,
+    InvalidSelectionError,
     MirrorRef,
     MirrorSession,
     RefKind,
     SelectionError,
+    SelectionNotFoundError,
     SelectionRefMovedError,
     follow_served_ref,
     follows_moves,
@@ -107,6 +109,7 @@ from metabrowser.mirror_refresh import (
 from metabrowser.paths_safe import register_root_callback, tilde_path
 from metabrowser.repository_context import is_checkout_root
 from metabrowser.source import (
+    AttachedFilesystemSubject,
     SourceSession,
     SubjectNotOpenError,
     UnsupportedSourceCapabilityError,
@@ -122,6 +125,7 @@ if TYPE_CHECKING:
     from metabrowser.git.tree_source import GitRevisionSubject
     from metabrowser.git.wire import GitHead
     from metabrowser.source import RepositorySubject
+    from metabrowser.view_routes import TreeSource
 
 log = logging.getLogger(__name__)
 
@@ -558,6 +562,57 @@ class CheckoutRevisions:
             )
             listed = _with_origin(listed, theirs, kind)
         return head["ref"], listed
+
+    @asynccontextmanager
+    async def open_tree_source(self, source: TreeSource) -> AsyncGenerator[RepositorySubject]:
+        """Read one explicit source without attaching it to the process session.
+
+        Each open resolves a named ref afresh. A revision keeps its object ID until the
+        reader exits. A pull uses the attached origin store or a locally fetched head.
+        """
+
+        from metabrowser.view_routes import is_valid_tree_source
+
+        if not is_valid_tree_source(source):
+            raise InvalidSelectionError("invalid tree source")
+        if source.kind == "worktree":
+            yield AttachedFilesystemSubject(self.root)
+            return
+
+        subject = await self._open_tree_revision(source)
+        try:
+            yield subject
+        finally:
+            # This request owns its tree readers. File-age work belongs to every view
+            # of the commit, including the served pin, and may still be in use.
+            await subject.tree_source.aclose()
+
+    async def _open_tree_revision(self, source: TreeSource) -> GitRevisionSubject:
+        from metabrowser.cache.pull_refs import pull_head_ref
+        from metabrowser.cache.resolve import CHECKOUT_REFS, resolve_pin
+
+        namespaces = CHECKOUT_REFS
+        oid = ref = None
+        if source.kind == "rev":
+            oid = source.selector
+        elif source.kind == "pull":
+            ref = pull_head_ref(int(source.selector))
+            if (origin := self.origin) is not None:
+                return await origin.mirror.open_selection(ref=ref, oid=None)
+            namespaces = replace(CHECKOUT_REFS, pull_heads=True)
+        elif source.kind == "branch":
+            ref = CHECKOUT_REFS.branch + source.selector
+        else:
+            assert source.kind == "tag"
+            ref = CHECKOUT_REFS.tag + source.selector
+
+        target, _head = await self._repository()
+        resolved = await resolve_pin(target, oid=oid, ref=ref, namespaces=namespaces)
+        # The pin resolver also accepts abbreviations. A SHA-1-length prefix of a
+        # SHA-256 object cannot fulfill a URL that names an exact object.
+        if oid is not None and resolved.commit_oid != oid:
+            raise SelectionNotFoundError("no commit with that ID is in the checkout")
+        return await _open_revision(target, resolved.commit_oid, resolved.ref)
 
     async def switch_pin(
         self, *, ref: str | None, oid: str | None, under: str | None = None

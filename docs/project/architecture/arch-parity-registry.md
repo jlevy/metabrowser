@@ -21,7 +21,7 @@ registered, any other status, and a golden that never runs the route.
 
 | Surface | Status | CLI | Golden or reason |
 | --- | --- | --- | --- |
-| `/api/file` | covered | `--show PATH`, `--api` | `cli-show.tryscript.md`, `cli-api.tryscript.md`, `cli-api-hidden-folder.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md` |
+| `/api/file` | covered | `--show PATH`, `--api` | `cli-show.tryscript.md`, `cli-api.tryscript.md`, `cli-api-hidden-folder.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-qualified-checkout-files.txt` |
 | `/api/tree` | covered | `--walk`, `--api` | `cli-api.tryscript.md`, `cli-api-tree-groups.tryscript.md` |
 | `/api/rollup` | covered | `--api` | `cli-api-nav.tryscript.md`, `cli-api-file-type-legend.tryscript.md`, `cli-api-rollup-dense.tryscript.md` |
 | `/api/recent` | covered | `--api` | `cli-api-nav.tryscript.md` |

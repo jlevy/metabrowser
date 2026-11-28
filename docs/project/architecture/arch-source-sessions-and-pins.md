@@ -43,16 +43,22 @@ worktree.
 
 ## The Source Session
 
-`SourceSession` in `source.py` is the one active subject of this process: the subject, a
-`generation` that counts attachments in this process, and a lease.
-`get_source_session()` returns it; a request that arrives while a configured subject is
-not open, before startup or after shutdown, raises `SubjectNotOpenError` rather than
-serving the working directory in the pin’s place.
+`SourceSession` in `source.py` holds a subject, a `generation` that counts process
+attachments, and a lease.
+`get_source_session()` returns the current read’s source when one is set, and otherwise
+the process selection.
+A read outside its source’s lifetime raises `SubjectNotOpenError`.
 
 `replace_owned_subject` switches the served pin: it attaches the new subject under a new
 generation first, so every request that starts afterwards reads it, and then closes the
 old one, which releases only its share of the store’s batch readers.
 `/api/source/status` reports the subject, its generation, and the pin.
+
+On a checkout, `/api/file?view=<encoded tree address>` reads the source and path named
+by that address. For example, `/tree/branch/topic/README.md` follows the branch and
+`/tree/rev/<full-oid>/README.md` names an exact commit.
+The read owns its revision readers until its answer is complete.
+Other reads continue to use their own source.
 
 ## Content Sources
 

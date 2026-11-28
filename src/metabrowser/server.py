@@ -50,6 +50,7 @@ from html import escape as html_escape
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
+from urllib.parse import urlencode
 
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -270,6 +271,7 @@ from metabrowser.source import (
     require_source_capability,
     resolve_session_identity,
     session_filesystem_root,
+    source_for_read,
     unsupported_source_payload,
 )
 from metabrowser.source_kind_marks import source_kind_svg
@@ -322,6 +324,7 @@ from metabrowser.view_routes import (
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
 )
 
 if TYPE_CHECKING:
@@ -4042,6 +4045,56 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
+    if (view := request.query_params.get("view")) is not None:
+        return await _api_file_for_view(request, view)
+    return await _api_file_for_subject(request)
+
+
+async def _api_file_for_view(request: Request, view: str) -> Response:
+    """Read the file named by a source-qualified URL on this checkout."""
+
+    from starlette.requests import Request
+
+    from metabrowser.git.tree_source import GitPath
+    from metabrowser.mirror_refresh import SelectionError
+
+    route = decode_tree_route(view.encode("utf-8"))
+    if route is None or len(request.query_params.getlist("view")) != 1:
+        return JSONResponse({"error": "Invalid source-qualified view"}, status_code=400)
+    checkout = checkout_revisions()
+    if checkout is None:
+        error = UnsupportedSourceCapabilityError("source-qualified checkout")
+        return JSONResponse(unsupported_source_payload(error), status_code=409)
+    try:
+        async with checkout.open_tree_source(route.source) as subject:
+            if subject.filesystem_root is not None:
+                try:
+                    path = canonical_inventory_path(os.fsdecode(b"/".join(route.path)))
+                except (UnicodeError, ValueError):
+                    return JSONResponse({"error": "Invalid file path"}, status_code=400)
+            else:
+                path = GitPath.from_segments(*route.path).to_wire()
+            params = [
+                (key, value)
+                for key, value in request.query_params.multi_items()
+                if key not in {"view", "path"}
+            ]
+            params.append(("path", path))
+            selected = Request(
+                {**request.scope, "query_string": urlencode(params).encode("ascii")},
+                request.receive,
+            )
+            with source_for_read(subject):
+                return await _api_file_for_subject(selected)
+    except SelectionError as exc:
+        return JSONResponse({"error": str(exc), "code": exc.code}, status_code=exc.http_status)
+    except ContentReadError as exc:
+        return JSONResponse(
+            {"error": exc.reader_message, "code": exc.code}, status_code=exc.http_status
+        )
+
+
+async def _api_file_for_subject(request: Request) -> JSONResponse | Response:
     pin = as_git_revision_subject(get_source_session().subject)
     if pin is not None:
         from metabrowser.git.content_routes import git_revision_file

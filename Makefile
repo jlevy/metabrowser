@@ -269,6 +269,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
 	tests/test_checkout_revisions.py \
+	tests/test_checkout_tree_source.py \
 	tests/test_checkout_store.py \
 	tests/test_source_ref_selector_origin_session.py \
 	tests/test_cli_source_checkout_golden.py \
@@ -386,6 +387,7 @@ GOLDEN_RECORDERS := \
 	tests/test_inert_html.py
 GOLDEN_DRIVERS := \
 	tests/test_cli_golden.py \
+	tests/test_checkout_tree_source.py \
 	tests/test_serve_pin.py \
 	tests/test_cli_cache_acquire_golden.py \
 	tests/test_cli_cache_recovery_golden.py \

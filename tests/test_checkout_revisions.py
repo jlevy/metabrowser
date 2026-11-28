@@ -412,6 +412,33 @@ def test_a_branch_is_shown_from_its_commit_not_from_the_working_tree(
     assert [row["name"] for row in _refs(served)["refs"] if row["current"]] == ["feature"]
 
 
+def test_qualified_file_reads_follow_the_named_source_without_switching_the_checkout(
+    served: TestClient, checkout: Path
+) -> None:
+    def read(address: str) -> Any:
+        return served.get("/api/file", params={"view": address})
+
+    branch = "/tree/branch/feature/FEATURE.md"
+    revision = f"/tree/rev/{FEATURE}/FEATURE.md"
+    for address in (branch, revision):
+        response = read(address)
+        assert response.status_code == 200, response.text
+        assert response.json()["content"] == "Only on feature.\n"
+
+    git(checkout, "update-ref", "refs/heads/feature", SECOND)
+    assert read(branch).status_code == 404
+    assert read(revision).json()["content"] == "Only on feature.\n"
+    assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+    live = served.get("/api/file", params={"path": "README.md"})
+    assert live.json()["content"] == EDITED_README
+
+    _pin(served, oid=FEATURE)
+    assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+    assert read("/tree/branch/feature/%2E%2E/README.md").status_code == 400
+
+
 def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate_choice(
     served: TestClient,
 ) -> None:

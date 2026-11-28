@@ -9,10 +9,104 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from metabrowser.git.content_routes import decode_git_view_path
 from metabrowser.git.tree_source import GitPath
 from metabrowser.server import _set_root_dir
-from metabrowser.view_routes import decode_safe_commit_route, format_commit_href
+from metabrowser.view_routes import (
+    TreeRoute,
+    TreeSource,
+    decode_safe_commit_route,
+    decode_tree_route,
+    format_commit_href,
+    format_tree_href,
+)
+
+
+@pytest.mark.parametrize(
+    ("route", "href"),
+    [
+        (TreeRoute(TreeSource("worktree")), "/tree/worktree/"),
+        (
+            TreeRoute(TreeSource("branch", "feature/nav"), (b"docs", b"start.md")),
+            "/tree/branch/feature%2Fnav/docs/start.md",
+        ),
+        (TreeRoute(TreeSource("branch", "révision")), "/tree/branch/r%C3%A9vision/"),
+        (TreeRoute(TreeSource("tag", "v1")), "/tree/tag/v1/"),
+        (TreeRoute(TreeSource("rev", "a" * 40)), f"/tree/rev/{'a' * 40}/"),
+        (TreeRoute(TreeSource("rev", "b" * 64)), f"/tree/rev/{'b' * 64}/"),
+        (TreeRoute(TreeSource("pull", "927"), (b"src", b"app.py")), "/tree/pull/927/src/app.py"),
+        (
+            TreeRoute(TreeSource("branch", "main"), (b"odd\xff", b"file #?%\\name")),
+            "/tree/branch/main/odd%FF/file%20%23%3F%25%5Cname",
+        ),
+    ],
+)
+def test_tree_routes_round_trip_source_and_exact_file_bytes(route: TreeRoute, href: str) -> None:
+    assert format_tree_href(route) == href
+    assert decode_tree_route(href.encode("ascii")) == route
+
+
+def test_tree_routes_distinguish_ref_segments_and_file_segments() -> None:
+    assert decode_tree_route(b"/tree/branch/feature/src/app.py") == TreeRoute(
+        TreeSource("branch", "feature"), (b"src", b"app.py")
+    )
+    assert decode_tree_route(b"/tree/worktree/docs/") == TreeRoute(
+        TreeSource("worktree"), (b"docs",)
+    )
+    assert decode_tree_route(b"/tree/branch/main") == TreeRoute(TreeSource("branch", "main"))
+    assert decode_tree_route(b"/tree/worktree/%252E%252E") == TreeRoute(
+        TreeSource("worktree"), (b"%2E%2E",)
+    )
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        b"/view/main/README.md",
+        b"/tree/",
+        b"/tree/%62ranch/main/",
+        b"/tree/branch/",
+        b"/tree/branch/%2Fmain/",
+        b"/tree/branch/main%2F..%2Fother/",
+        b"/tree/branch/main%7E2/",
+        b"/tree/branch/%FF/",
+        b"/tree/tag/v1.lock/",
+        b"/tree/tag/v1%2F/",
+        b"/tree/rev/abc123/",
+        b"/tree/rev/" + b"A" * 40,
+        b"/tree/pull/0/",
+        b"/tree/pull/01/",
+        b"/tree/pull/1%2F2/",
+        b"/tree/worktree//",
+        b"/tree/worktree/%2E%2E/etc/passwd",
+        b"/tree/worktree/foo%2Fbar",
+        b"/tree/worktree/foo%00bar",
+        b"/tree/worktree/a\\b",
+        b"/tree/worktree/invalid%escape",
+    ],
+)
+def test_tree_routes_refuse_invalid_source_selectors_and_paths(probe: bytes) -> None:
+    assert decode_tree_route(probe) is None
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        TreeRoute(TreeSource("worktree", "main")),
+        TreeRoute(TreeSource("branch", "main..other")),
+        TreeRoute(TreeSource("rev", "main")),
+        TreeRoute(TreeSource("pull", "01")),
+        TreeRoute(TreeSource("worktree"), (b"..",)),
+        TreeRoute(TreeSource("branch", "main"), (b"src/app.py",)),
+        TreeRoute(TreeSource("branch", "main"), (b"src", b"")),
+    ],
+)
+def test_tree_formatter_refuses_invalid_structured_routes(route: TreeRoute) -> None:
+    with pytest.raises(ValueError, match="valid source and a normalized path"):
+        format_tree_href(route)
+
 
 # ── The comparison address space (Browser URL Grammar) ─────────────
 

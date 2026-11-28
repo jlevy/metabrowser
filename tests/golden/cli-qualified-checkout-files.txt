@@ -1,0 +1,112 @@
+# metab CHECKOUT --api '/api/file?view=/tree/branch/feature/FEATURE.md'
+exit: 0
+--- stdout ---
+api: /api/file?view=/tree/branch/feature/FEATURE.md
+status: 200
+{
+  "subject": "git_revision",
+  "size": 17,
+  "path": "g1-RkVBVFVSRS5tZA",
+  "display": "FEATURE.md",
+  "mode": "100644",
+  "git_kind": "blob",
+  "symlink": false,
+  "gitlink": false,
+  "oid": "9e7fc69a437d666387a30b04c974749dcfcd1057",
+  "ext": ".md",
+  "type": "text",
+  "kind": "markdown",
+  "views": [
+    {
+      "id": "rendered",
+      "label": "Document",
+      "key": "v",
+      "default": true,
+      "container_class": "content-body metabrowser-kpress-host md-body",
+      "printable": true,
+      "print_profile": "document",
+      "render_runtime": "kpress"
+    },
+    {
+      "id": "source",
+      "label": "Source",
+      "key": "s",
+      "default": false,
+      "container_class": "content-body metabrowser-source-host",
+      "printable": true,
+      "print_profile": "source",
+      "render_runtime": "client"
+    }
+  ],
+  "content": "Only on feature.\n",
+  "content_offset": 0,
+  "content_bytes": 17,
+  "bytes_read": 17,
+  "content_truncated": false,
+  "content_preview_limit": 524288,
+  "content_max_preview_limit": 16777216,
+  "highlight_disabled": false
+}
+--- stderr ---
+
+# metab CHECKOUT --api '/api/file?view=/tree/branch/feature/FEATURE.md'
+exit: 1
+--- stdout ---
+api: /api/file?view=/tree/branch/feature/FEATURE.md
+status: 404
+{
+  "error": "Not found"
+}
+--- stderr ---
+Error: /api/file?view=/tree/branch/feature/FEATURE.md returned HTTP 404
+
+# metab CHECKOUT --api '/api/file?view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md'
+exit: 0
+--- stdout ---
+api: /api/file?view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md
+status: 200
+{
+  "subject": "git_revision",
+  "size": 17,
+  "path": "g1-RkVBVFVSRS5tZA",
+  "display": "FEATURE.md",
+  "mode": "100644",
+  "git_kind": "blob",
+  "symlink": false,
+  "gitlink": false,
+  "oid": "9e7fc69a437d666387a30b04c974749dcfcd1057",
+  "ext": ".md",
+  "type": "text",
+  "kind": "markdown",
+  "views": [
+    {
+      "id": "rendered",
+      "label": "Document",
+      "key": "v",
+      "default": true,
+      "container_class": "content-body metabrowser-kpress-host md-body",
+      "printable": true,
+      "print_profile": "document",
+      "render_runtime": "kpress"
+    },
+    {
+      "id": "source",
+      "label": "Source",
+      "key": "s",
+      "default": false,
+      "container_class": "content-body metabrowser-source-host",
+      "printable": true,
+      "print_profile": "source",
+      "render_runtime": "client"
+    }
+  ],
+  "content": "Only on feature.\n",
+  "content_offset": 0,
+  "content_bytes": 17,
+  "bytes_read": 17,
+  "content_truncated": false,
+  "content_preview_limit": 524288,
+  "content_max_preview_limit": 16777216,
+  "highlight_disabled": false
+}
+--- stderr ---
