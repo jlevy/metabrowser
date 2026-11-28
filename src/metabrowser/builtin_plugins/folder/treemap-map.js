@@ -379,11 +379,12 @@ export function createTreemapMap(mb, palette, viewport, options) {
   /**
    * What each style key stands for. A key is a JSON array, so a family key may
    * hold any character, a `|` an extension keeps among them, and still read back.
-   * @type {Map<string, {paletteKey: string, rest: boolean, ignored: boolean, pending: boolean}>}
+   * @type {Map<string, CellStyle>}
    */
   const styleParts = new Map();
 
   /** @typedef {import("./treemap-paint.js").PaintStyle} PaintStyle */
+  /** @typedef {{paletteKey: string, rest: boolean, ignored: boolean, pending: boolean}} CellStyle */
 
   /** @returns {number} */
   function devicePixelRatio() {
@@ -533,23 +534,11 @@ export function createTreemapMap(mb, palette, viewport, options) {
   }
 
   /**
-   * The colors a style key paints in, read from a probe element styled as a
-   * cell of that style would be, so the canvas follows the stylesheet and the
-   * palette the bars and legend use, in either theme.
-   * @param {string} key
-   * @returns {PaintStyle}
+   * The elements that give a canvas cell its colors from the same stylesheet as
+   * the bars and legend, in either theme.
+   * @param {CellStyle} parts
    */
-  function resolveStyle(key) {
-    const cached = styleCache.get(key);
-    if (cached) {
-      return cached;
-    }
-    const { paletteKey, rest, ignored, pending } = styleParts.get(key) ?? {
-      paletteKey: "",
-      rest: true,
-      ignored: false,
-      pending: false,
-    };
+  function cellProbe({ paletteKey, rest, ignored, pending }) {
     const probe = doc.createElement("div");
     // A nested folder takes no palette class, so .tm-type-fill falls back to
     // the neutral border tone (styles.css, .tm-nested-folder).
@@ -571,19 +560,56 @@ export function createTreemapMap(mb, palette, viewport, options) {
     const edge = doc.createElement("div");
     edge.className = "tm-probe-edge";
     probe.appendChild(edge);
+    return { probe, edge };
+  }
+
+  // On project-10 the compact map's first rollup callback forced 17–21 ms of style
+  // and layout in Chrome. Insert every new color probe before reading any of them.
+  function readPaintColors() {
     const host = ensureLayers().probes;
-    host.appendChild(probe);
-    const computed = win?.getComputedStyle?.(probe);
-    const edgeComputed = win?.getComputedStyle?.(edge);
-    const alpha = Number.parseFloat(computed?.opacity ?? "1");
-    const style = Object.freeze({
-      fill: computed?.backgroundColor || "transparent",
-      edge: edgeComputed?.backgroundColor || computed?.backgroundColor || "transparent",
-      alpha: Number.isFinite(alpha) ? alpha : 1,
-    });
-    probe.remove();
-    styleCache.set(key, style);
-    return style;
+    /** @type {Map<string, ReturnType<typeof cellProbe>>} */
+    const styles = new Map();
+    for (const [key, parts] of styleParts) {
+      if (!styleCache.has(key)) {
+        const pair = cellProbe(parts);
+        host.appendChild(pair.probe);
+        styles.set(key, pair);
+      }
+    }
+    /** @type {Map<string, HTMLSpanElement>} */
+    const icons = new Map();
+    for (const { svg, className } of iconOfRect) {
+      if (svg && !iconColors.has(className) && !icons.has(className)) {
+        const probe = doc.createElement("span");
+        probe.className = ["file-identity-icon", className].filter(Boolean).join(" ");
+        host.appendChild(probe);
+        icons.set(className, probe);
+      }
+    }
+    for (const [key, { probe, edge }] of styles) {
+      const computed = win?.getComputedStyle?.(probe);
+      const edgeComputed = win?.getComputedStyle?.(edge);
+      const alpha = Number.parseFloat(computed?.opacity ?? "1");
+      styleCache.set(
+        key,
+        Object.freeze({
+          fill: computed?.backgroundColor || "transparent",
+          edge: edgeComputed?.backgroundColor || computed?.backgroundColor || "transparent",
+          alpha: Number.isFinite(alpha) ? alpha : 1,
+        }),
+      );
+    }
+    for (const [key, probe] of icons) {
+      iconColors.set(key, win?.getComputedStyle?.(probe)?.color || "currentColor");
+    }
+    if (styles.size || icons.size) {
+      host.innerHTML = "";
+    }
+  }
+
+  /** @param {string} key A style of the current paint list, prepared by readPaintColors. */
+  function paintStyle(key) {
+    return /** @type {PaintStyle} */ (styleCache.get(key));
   }
 
   /** The surface under every cell, the viewport's own: what shows between top-level cells. */
@@ -901,29 +927,10 @@ export function createTreemapMap(mb, palette, viewport, options) {
     // An opaque surface first, so a translucent cell's pixels are what a mark copies.
     ctx.fillStyle = surfaceColor();
     ctx.fillRect(0, 0, paint.width, paint.height);
-    paintCells(ctx, paintRects, resolveStyle);
+    paintCells(ctx, paintRects, paintStyle);
   }
 
   // ---- Icons -----------------------------------------------------------------
-
-  /**
-   * The color an icon of `className` is drawn in, read from a probe styled as the
-   * navigation's icon is, so the canvas follows the stylesheet in either theme.
-   * @param {string} className
-   */
-  function iconColor(className) {
-    const cached = iconColors.get(className);
-    if (cached) {
-      return cached;
-    }
-    const probe = doc.createElement("span");
-    probe.className = ["file-identity-icon", className].filter(Boolean).join(" ");
-    ensureLayers().probes.appendChild(probe);
-    const color = win?.getComputedStyle?.(probe)?.color || "currentColor";
-    probe.remove();
-    iconColors.set(className, color);
-    return color;
-  }
 
   /**
    * A cell's icon: a file's is its type's, and a folder or remainder has none.
@@ -944,7 +951,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
     if (!icon.svg || typeof win?.Image !== "function") {
       return null;
     }
-    const color = iconColor(icon.className);
+    const color = iconColors.get(icon.className);
     const key = `${size}\u0000${color}\u0000${icon.svg}`;
     let sprite = iconSprites.get(key);
     if (!sprite) {
@@ -1038,7 +1045,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
       if (!bitmap) {
         continue;
       }
-      ctx.globalAlpha = resolveStyle(cellStyleKey(cell)).alpha;
+      ctx.globalAlpha = paintStyle(cellStyleKey(cell)).alpha;
       ctx.drawImage(bitmap, rect.x, rect.y, rect.w, rect.h);
     }
     ctx.globalAlpha = 1;
@@ -1406,6 +1413,15 @@ export function createTreemapMap(mb, palette, viewport, options) {
     if (disposed) {
       return 0;
     }
+    if (
+      node === null &&
+      lastRender?.node === null &&
+      lastRender.content.placeholderHtml === content?.placeholderHtml
+    ) {
+      // The section's scan updates and resize observer can deliver the same pending
+      // state. Keep the placeholder and its quiet-period timer until the state changes.
+      return 0;
+    }
     lastRender = { node, content: content ?? {} };
     try {
       return renderCells(node, content ?? {});
@@ -1424,7 +1440,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
    * @param {{placeholderHtml?: string, emptyHtml?: string}} content
    */
   function renderCells(node, content) {
-    const box = drawableBox();
+    const box = node ? drawableBox() : { w: 0, h: 0 };
     const state = options.getState();
     dpr = Math.min(devicePixelRatio(), Math.sqrt(MAX_BACKING_PIXELS / Math.max(1, box.w * box.h)));
     // Read the registry again for this layout, as its children's order (typeOf) and
@@ -1468,16 +1484,11 @@ export function createTreemapMap(mb, palette, viewport, options) {
     paletteKeys = cells.map(cellPaletteKey);
     laidOutBox = box;
     ensureLayers();
+    styleParts.clear();
     const listed = paintList(cells, cellStyleKey, dpr);
     paintRects = listed.rects;
     emptyCells = listed.empty;
     hitGrid = buildHitGrid(cells, box, dpr);
-    paintMap();
-    // Both marks canvases take the map's size with its layout, so the one a hover draws
-    // on first changes no box under it.
-    for (const canvas of ensureLayers().marks) {
-      sizeCanvas(canvas, box);
-    }
     iconRects = iconList(
       cells,
       (i) => {
@@ -1487,6 +1498,13 @@ export function createTreemapMap(mb, palette, viewport, options) {
       dpr,
     );
     iconOfRect = iconRects.map((rect) => cellIcon(cells[rect.cell]));
+    readPaintColors();
+    paintMap();
+    // Both marks canvases take the map's size with its layout, so the one a hover draws
+    // on first changes no box under it.
+    for (const canvas of ensureLayers().marks) {
+      sizeCanvas(canvas, box);
+    }
     paintIcons();
     reconcileLabels(state);
     // The focus proxy walks every folder and file cell in layout order;

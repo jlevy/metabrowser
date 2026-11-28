@@ -143,6 +143,10 @@
   justify-content: center;
   height: 100%;
   background: var(--tally-skeleton-bg);
+}
+/* The Overview already shows scan progress above its compact map. Keep the reserved
+   map box still during the scan; mb-delayed-loading reveals it after the quiet period. */
+:where(.tm-viewport:not(.tm-viewport-compact)) > .tm-loading {
   animation: tally-pending-pulse 1.6s ease-in-out infinite;
 }
 
@@ -389,7 +393,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tm-loading,
+  :where(.tm-viewport:not(.tm-viewport-compact)) > .tm-loading,
   .tm-pending {
     animation: none;
     opacity: var(--tm-pending-still-opacity);

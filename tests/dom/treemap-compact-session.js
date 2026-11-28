@@ -56,6 +56,8 @@ class FakeElement {
       contains: (name) => names().includes(name),
     };
     this._html = "";
+    this.markupWrites = 0;
+    this.boxReads = 0;
     this.clientWidth = 0;
     this.clientHeight = 0;
     this.clientLeft = 0;
@@ -63,6 +65,7 @@ class FakeElement {
   }
   /** Markup replaces the children; the session reads placeholders back as text. */
   set innerHTML(html) {
+    this.markupWrites += 1;
     for (const child of this.children) {
       child.parentNode = null;
     }
@@ -140,6 +143,7 @@ class FakeElement {
   }
   /** The border box: the client box and a border of clientLeft and clientTop on each side. */
   getBoundingClientRect() {
+    this.boxReads += 1;
     return {
       width: this.clientWidth + 2 * this.clientLeft,
       height: this.clientHeight + 2 * this.clientTop,
@@ -689,7 +693,10 @@ async function main() {
   const page = mount();
   steps.push({ step: "mounted, before the breakdown answers", ...summary(page) });
 
+  const pendingWrites = page.viewport.markupWrites;
   page.handle.follow(breakdownAnswer("scanning", TREE, "pending"));
+  assert.equal(page.viewport.markupWrites, pendingWrites, "a scan update preserves the skeleton");
+  assert.equal(page.viewport.boxReads, 0, "a map with no cells has no geometry to measure");
   steps.push({ step: "the breakdown says the index is still scanning", ...summary(page) });
 
   page.handle.follow(breakdownAnswer("done", TREE));
