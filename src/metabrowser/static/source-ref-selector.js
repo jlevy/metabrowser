@@ -1172,6 +1172,22 @@
       if (disposed || state.switching) {
         return;
       }
+      if (deps.qualifiedHref) {
+        const ref = typeof body.ref === "string" ? body.ref : null;
+        const next = deps.qualifiedHref(
+          ref,
+          deps.tab?.() === COMMITS_TAB ? null : deps.currentView(),
+        );
+        if (next === null) {
+          state.error = "This source cannot be opened from here.";
+          render();
+        } else if (next === deps.currentView()) {
+          close();
+        } else {
+          deps.navigate(next);
+        }
+        return;
+      }
       state.switching = true;
       state.error = null;
       render();
@@ -2360,6 +2376,14 @@
           window.location.reload();
         },
         currentView: () => window.location.pathname,
+        qualifiedHref: window.MetabrowserSourceRoutes
+          ? (ref, view) =>
+              window.MetabrowserSourceRoutes?.refHref(
+                ref,
+                checkout,
+                window.MetabrowserSourceRoutes.encodedPath(view),
+              ) ?? null
+          : undefined,
         // The main tab in front, as the tab bar marks it (static/main-tabs.js).
         tab: () =>
           document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,

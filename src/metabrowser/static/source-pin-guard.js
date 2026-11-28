@@ -344,7 +344,11 @@
   });
 
   const shown = shownPin(window.METABROWSER_SOURCE_PIN, window.METABROWSER_SOURCE_CHECKOUT);
-  if (shown !== undefined && typeof window.fetch === "function") {
+  if (
+    shown !== undefined &&
+    window.METABROWSER_TREE_SOURCE === undefined &&
+    typeof window.fetch === "function"
+  ) {
     const plainFetch = window.fetch.bind(window);
     const history = createHistoryGuard(
       {

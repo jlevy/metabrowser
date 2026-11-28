@@ -738,6 +738,67 @@ function makePullShell(pathname) {
     controller.dispose();
   }
 
+  {
+    const href = "/tree/branch/team%2Freader/";
+    const oid = "ab".repeat(20);
+    sandbox.METABROWSER_SOURCE_KIND = "git_revision";
+    sandbox.METABROWSER_TREE_SOURCE = { href, oid };
+    sandbox.location = { href: `http://localhost:8457${href}` };
+    sandbox.URL = URL;
+    sandbox.Request = Request;
+    const transport = path.join(repoRoot, "src/metabrowser/static/source-qualified.js");
+    vm.runInContext(fs.readFileSync(transport, "utf8"), sandbox, { filename: transport });
+    const scoped = sandbox.MetabrowserSourceRoutes;
+    const weird = `${href}docs/caf%C3%A9%FF.txt#L9`;
+    const target = route.parse(weird.split("#", 1)[0], "", "#L9");
+    observe("qualified address selects raw Git path bytes", target);
+    invariant(
+      "qualified address round-trip keeps selector and raw bytes",
+      route.href(target),
+      weird,
+    );
+    const containerPath = `${gitPath.wire("changes.patch")}/src/app.py`;
+    const entry = route.href({ path: containerPath, query: "plain=1", fragment: "L15" });
+    const parsedEntry = new URL(entry, sandbox.location.href);
+    observe("qualified container address distinguishes the virtual path", entry);
+    invariant(
+      "qualified container round-trip",
+      route.parse(parsedEntry.pathname, parsedEntry.search, parsedEntry.hash),
+      { path: containerPath, query: "plain=1", fragment: "L15" },
+    );
+    observe(
+      "qualified parsing rejects a foreign scope",
+      route.parse("/tree/branch/main/README.md"),
+    );
+    observe("qualified parsing rejects an escaped separator", route.parse(`${href}a%2Fb`));
+    observe("qualified parsing rejects encoded traversal", route.parse(`${href}%2E%2E/file`));
+    observe("source-qualified PR link", route.navigation.treeHref("pull", "17", "docs/a b", "L9"));
+    observe(
+      "source-qualified checkout remote link",
+      scoped.refHref("refs/remotes/origin/trunk", true, "docs/a"),
+    );
+    observe(
+      "source-qualified mirror branch link",
+      scoped.refHref("refs/remotes/origin/trunk", false, "docs/a"),
+    );
+    observe("source-qualified raw preserves fragment", route.navigation.rawHref("/raw?path=a#L2"));
+
+    const requests = [];
+    const send = scoped.scopedFetch(async (request, options) => {
+      requests.push([
+        request instanceof Request ? request.url : String(request),
+        options?.method ?? (request instanceof Request ? request.method : "GET"),
+      ]);
+    });
+    await send("/api/file?path=README.md");
+    await send("/api/source/status");
+    await send("/api/plugin/github/pull?number=17");
+    await send("/api/source/pin", { method: "POST" });
+    await send(new Request("http://localhost:8457/api/kpress/render", { method: "POST" }));
+    await send("https://example.test/api/file?path=README.md");
+    observe("qualified document request ownership", requests);
+  }
+
   if (failures.length) {
     console.error(`navigation route FAILURES:\n- ${failures.join("\n- ")}`);
     process.exit(1);

@@ -1,7 +1,9 @@
 """A checkout's branch and tag selector in headless Chrome, on a real server (mb-8ob8).
 
 The owner, 2026-11-18, looking at a local checkout: "Why do I still not see a branch
-chooser anymore?" A folder that is a repository's root now has the mirror's selector,
+chooser anymore?" This trace keeps browser coverage for the legacy global-pin client.
+The source-qualified chooser is covered in test_qualified_source_history_chrome.py.
+A folder that is a repository's root now has the mirror's selector,
 which shows any branch or tag as a pinned revision read from the checkout's own Git
 objects, and the working tree as a separate choice. What the selector decides is
 browserless (``tests/dom/source-ref-selector-session.js``). What needs a browser is that

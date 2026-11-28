@@ -43,6 +43,18 @@ $ node tests/dom/source-ref-selector-session.js
 {
   "steps": [
     {
+      "step": "a qualified choice opens the named branch directly",
+      "requests": [],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/NOTES.md"
+      ]
+    },
+    {
       "step": "the button names the served branch",
       "requests": [],
       "filterPending": false,

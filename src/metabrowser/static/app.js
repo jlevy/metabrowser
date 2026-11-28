@@ -4868,7 +4868,12 @@ function endPreviewNavigation(claim) {
 
 function isGitHistoryLanding() {
   const { pathname, search, hash } = window.location;
-  return pathname === "/view/" && !search && !hash && window.history.state?.gitLanding === true;
+  return (
+    pathname === window.MetabrowserNavigationRoute.href({ path: "" }) &&
+    !search &&
+    !hash &&
+    window.history.state?.gitLanding === true
+  );
 }
 
 function cancelMainTabPreview() {
@@ -8718,7 +8723,10 @@ function _createInventoryEventSource() {
   }
   catalogFeedCanStart = false;
   try {
-    inventoryEventSource = new EventSource("/api/events?scope=root-depth-2");
+    const address = "/api/events?scope=root-depth-2";
+    inventoryEventSource = new EventSource(
+      window.MetabrowserSourceRoutes?.rawHref(address) ?? address,
+    );
   } catch (_e) {
     inventoryEventSource = null;
     _scheduleInventoryReconnect();
@@ -8988,6 +8996,10 @@ async function loadPullPageHost() {
 
 /** @param {number} number @returns {Promise<QuickFileOpenOutcome>} */
 async function openQuickSearchPull(number) {
+  if (window.METABROWSER_TREE_SOURCE !== undefined) {
+    window.location.assign(`/pull/${number}`);
+    return { status: "cancelled" };
+  }
   const intent = ++mainTabIntent;
   const claim = previewPane.snapshot().claim;
   const host = await loadPullPageHost();
@@ -9113,7 +9125,7 @@ function applyPullHistoryLanding() {
   mainTabIntent += 1;
   if (mainTabs) {
     mainTabs.onHistory();
-  } else if (window.location.pathname === "/view/") {
+  } else if (window.location.pathname === window.MetabrowserNavigationRoute.href({ path: "" })) {
     void navigationController.restore().catch(console.error);
   }
   const generation = ++pullHistoryGeneration;
@@ -9172,7 +9184,7 @@ async function applyNavigationTarget(target, context) {
       return { status: "cancelled" };
     }
     // An explicit Files root open can have the same address as the Git history entry.
-    window.history.pushState(null, "", "/view/");
+    window.history.pushState(null, "", window.MetabrowserNavigationRoute.href({ path: "" }));
   }
   mainTabs?.remember();
   if (!target) {

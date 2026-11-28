@@ -347,6 +347,22 @@ function checkoutHref(path, prefix) {
  */
 function viewFileHost(comparison) {
   const branch = comparison?.branch;
+  if (window.METABROWSER_SOURCE_ROUTES === true && comparison !== undefined) {
+    const pullRef = branch?.ref ?? null;
+    return {
+      kind: "qualified",
+      pin: comparison.right,
+      branch: pullRef,
+      href(path, commit, ref) {
+        const pull = ref === null ? null : /^refs\/pull\/([1-9]\d*)\/head$/.exec(ref);
+        return pull === null
+          ? (mb.navigation.treeHref?.("rev", commit, path) ?? null)
+          : (mb.navigation.treeHref?.("pull", pull[1], path) ?? null);
+      },
+      navigate: (href) => window.location.assign(href),
+      onPinChanged: () => () => {},
+    };
+  }
   if (branch === null) {
     return null;
   }

@@ -312,7 +312,7 @@
       // Git discovery can fail between saving a history entry and reloading it.
       const state = { ...window.history.state };
       delete state.gitLanding;
-      window.history.replaceState(state, "", "/view/");
+      window.history.replaceState(state, "", window.MetabrowserNavigationRoute.href({ path: "" }));
       await deps.restore();
     }
 
@@ -392,7 +392,9 @@
         activateNavPanel(panelId);
         return;
       }
-      const href = saved?.href ?? (panelId === "pulls" ? "/pulls" : "/view/");
+      const href =
+        saved?.href ??
+        (panelId === "pulls" ? "/pulls" : window.MetabrowserNavigationRoute.href({ path: "" }));
       // A switch to Commits names no commit, so it pushes the neutral history entry, which
       // has no route of its own, and the Git panel selects the newest commit there,
       // replacing the entry with that commit's address (git-panel.js, landOnNewestCommit).
@@ -488,6 +490,10 @@
      * @param {() => void} show
      */
     function land(panelId, href, state, show) {
+      if (panelId === "pulls" && window.METABROWSER_TREE_SOURCE !== undefined) {
+        window.location.assign(href);
+        return;
+      }
       if (panelId !== activeNavPanelId) {
         deps.cancelPreview();
       }

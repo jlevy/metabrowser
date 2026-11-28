@@ -1231,6 +1231,14 @@ status: 200
       "kind": "browser"
     },
     {
+      "path": "/tree/{rest:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
       "path": "/view/{path:path}",
       "methods": [
         "GET",

@@ -126,6 +126,19 @@ and a submodule has no age, so it is in no group.
 The same filters are available from the command line:
 `metab ROOT --walk --type .md --age 7d`.
 
+## Browsing a Git Source
+
+In a repository, choose a working tree, branch, tag, or revision from the source
+selector. The address names that source and the file or folder you opened.
+A branch address follows the branch as it moves.
+A revision address keeps pointing to that commit.
+The working-tree address shows the files on disk, including local edits.
+
+Browse code on a pull request opens the pull request’s head as an ordinary link.
+Copying a code address or returning to it with Back or Forward opens the same source in
+a browser or the Mac app.
+Another window keeps its own source.
+
 ## Reading Files
 
 Each file opens in the view its kind declares; a kind with several views shows them as

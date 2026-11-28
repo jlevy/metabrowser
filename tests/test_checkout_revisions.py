@@ -601,6 +601,27 @@ def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate
     assert _pin(served, working_tree=True)["changed"] is False
 
 
+def test_tree_shell_canonicalizes_its_source_and_uses_the_selected_trust_profile(
+    served: TestClient, checkout: Path
+) -> None:
+    git(checkout, "branch", "team/topic", FEATURE)
+    entered = served.get("/tree/branch/team%2ftopic?plain=1", follow_redirects=False)
+    assert entered.status_code == 307
+    assert entered.headers["location"] == "/tree/branch/team%2Ftopic/?plain=1"
+    named = served.get("/tree/branch/team%2Ftopic/FEATURE.md")
+    assert named.status_code == 200
+    assert "script-src 'nonce-" in named.headers["content-security-policy"]
+    assert "window.METABROWSER_TREE_SOURCE=" in named.text
+    assert f'{{"href": "/tree/branch/team%2Ftopic/", "oid": "{FEATURE}"}}' in named.text
+    assert named.text.index("source-qualified.js") < named.text.index("navigation.js")
+    live = served.get("/tree/worktree/README.md")
+    assert live.status_code == 200
+    assert '{"href": "/tree/worktree/", "oid": null}' in live.text
+    missing = served.get("/tree/branch/absent/README.md")
+    assert (missing.status_code, missing.headers["cache-control"]) == (404, "no-cache")
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+
 _SELECTOR_ROW = re.compile(r'<div class="source-ref-selector" id="source-ref-selector".*?</div>')
 
 

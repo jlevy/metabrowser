@@ -916,6 +916,18 @@
      * @returns {Promise<boolean | null>}
      */
     async function goWith(ref) {
+      if (deps.qualifiedHref) {
+        const href = deps.qualifiedHref(ref);
+        if (href === null) {
+          return false;
+        }
+        if (ref === shown?.ref) {
+          deps.reload();
+        } else {
+          deps.navigate(href);
+        }
+        return true;
+      }
       const view = deps.address();
       const response = await deps.request("POST", PIN_ROUTE, {
         body: view === null ? { ref } : { ref, view },
@@ -1323,6 +1335,16 @@
           if (response.status !== 304) {
             try {
               body = await response.json();
+              if (
+                method === "POST" &&
+                route === REFRESH_ROUTE &&
+                window.METABROWSER_TREE_SOURCE !== undefined &&
+                body?.status
+              ) {
+                // The refresh is for the repository. Read its effect for this document's URL.
+                const scoped = await fetch(STATUS_ROUTE, { cache: "no-store" });
+                body.status = scoped.ok ? await scoped.json() : null;
+              }
             } catch {
               body = null;
             }
@@ -1346,6 +1368,15 @@
         },
         reload: () => window.location.reload(),
         navigate: (href) => window.location.assign(href),
+        qualifiedHref:
+          window.METABROWSER_TREE_SOURCE !== undefined
+            ? (ref) =>
+                window.MetabrowserSourceRoutes?.refHref(
+                  ref,
+                  Boolean(window.METABROWSER_SOURCE_CHECKOUT),
+                  window.MetabrowserSourceRoutes.encodedPath(window.location.pathname),
+                ) ?? null
+            : undefined,
         address: () =>
           window.location.pathname.startsWith("/view/") ? window.location.pathname : null,
       },

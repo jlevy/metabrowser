@@ -125,7 +125,7 @@ export function enhanceWikiLinks(container, sourcePath, mb, registerInternal, op
     }
     const replacement =
       action === "embed"
-        ? createMediaElement(container, template, resolved)
+        ? createMediaElement(container, template, resolved, mb)
         : createNavigationAnchor(container, template, resolved, mb);
     state.element.replaceWith(replacement);
     state.element = replacement;
@@ -227,8 +227,9 @@ function createNavigationAnchor(container, source, resolved, mb) {
  * file. A PDF never reaches here: `enhanceElement` draws its card, or links to its view.
  *
  * @param {HTMLElement} container @param {Element} source @param {{path: string, fragment?: string, mediaKind?: "markdown" | "image" | "audio" | "video" | "pdf" | "resource"}} resolved
+ * @param {MetabrowserPublicSdk} mb
  */
-function createMediaElement(container, source, resolved) {
+function createMediaElement(container, source, resolved, mb) {
   const document = ownerDocument(container);
   const kind =
     !resolved.mediaKind || resolved.mediaKind === "markdown" || resolved.mediaKind === "pdf"
@@ -238,7 +239,8 @@ function createMediaElement(container, source, resolved) {
     kind === "resource" ? "a" : kind === "image" ? "img" : kind,
   );
   copyPresentation(source, resource);
-  const href = rawResourceHref(resolved);
+  const raw = rawResourceHref(resolved);
+  const href = mb.navigation?.rawHref?.(raw) ?? raw;
   if (kind === "resource") {
     resource.setAttribute("href", href);
   } else {

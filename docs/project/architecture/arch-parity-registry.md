@@ -112,6 +112,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/sqlite/info` | covered | `--api` | `cli-api-sqlite.tryscript.md`, `cli-api-sqlite-tables.tryscript.md` |
 | `/api/plugin/sqlite/schema` | covered | `--api` | `cli-api-sqlite-tables.tryscript.md` |
 | `/view` | covered | `--show PATH`, `--show /view/...` | `cli-show.tryscript.md` |
+| `/tree` | covered | `--show /tree/...` | `cli-qualified-checkout-files.txt` |
 | `/commit` | covered | `--show /commit/<rev>[/<inner>]` | `cli-api-git.tryscript.md` |
 | `/pull` | covered | `--show /pull/<n>[/files[/<path>] or /checks]` | `cli-github-pull.tryscript.md`, `cli-github-pull-files.tryscript.md` |
 | `/pulls` | covered | `--show /pulls` | `cli-github-pulls.tryscript.md` |

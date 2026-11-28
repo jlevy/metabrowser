@@ -375,6 +375,15 @@ type MetabrowserNavigationOpenOptions = {
 type MetabrowserNavigationApi = Readonly<{
   current(): MetabrowserNavigationTarget | null;
   href(target: MetabrowserNavigationTarget): string;
+  /** A source-qualified code link, or null where this server serves no source routes. */
+  treeHref?(
+    kind: MetabrowserTreeSourceKind,
+    selector: string,
+    path?: string | Uint8Array,
+    fragment?: string,
+  ): string | null;
+  /** Keep a raw asset on the source chosen for this page. */
+  rawHref?(address: string): string;
   open(
     target: MetabrowserNavigationTarget,
     options?: MetabrowserNavigationOpenOptions,
@@ -3503,6 +3512,7 @@ type MetabrowserTreeKeyboardRuntime = Readonly<{
 }>;
 
 declare global {
+  type MetabrowserTreeSourceKind = "worktree" | "branch" | "remote" | "tag" | "rev" | "pull";
   /** An age's freshness tier, as a treemap's fill reads it. */
   type MetabrowserAgeBucket = "sec" | "min" | "hr" | "day" | "wk" | "old";
   /** How an age is told: `now`, epoch seconds, is the time it is told as of, by default the
@@ -4329,6 +4339,7 @@ declare global {
     observeStatus?(status: MetabrowserSourceStatus): void;
     reload(): void;
     navigate(href: string): void;
+    qualifiedHref?(ref: string): string | null;
     /** The page's own `/view/` address, or null on any other page. */
     address(): string | null;
   };
@@ -4599,6 +4610,7 @@ declare global {
     navigate(href: string, state?: Readonly<{ gitLanding: true }>): void;
     /** The page's own pathname, sent so a switch can keep it. */
     currentView(): string | null;
+    qualifiedHref?(ref: string | null, view: string | null): string | null;
     /** The main tab in front (`MAIN_TABS` in static/main-tabs.js), whose place a switch keeps. */
     tab?(): string | null;
     /** A switch is asked: *going* settles true when the page goes, false when it stays. */
@@ -5490,7 +5502,25 @@ declare global {
     MetabrowserGitPath?: Readonly<{
       display(path: string): string | null;
       text(path: string): string | null;
+      urlPath(path: string): string;
       wire(path: string | Uint8Array): string | null;
+      wireFromUrl(path: string): string;
+    }>;
+    METABROWSER_TREE_SOURCE?: Readonly<{ href: string; oid: string | null }>;
+    METABROWSER_SOURCE_ROUTES?: boolean;
+    MetabrowserSourceRoutes?: Readonly<{
+      codeHref(
+        kind: MetabrowserTreeSourceKind,
+        selector: string,
+        path?: string | Uint8Array,
+        fragment?: string,
+      ): string;
+      encodedPath(pathname: string | null): string;
+      encodeGitTarget(path: string, query: string): { path: string; query: string };
+      decodeGitTarget(path: string, query: string): { path: string; query: string } | null;
+      refHref(ref: string | null, checkout: boolean, path: string): string | null;
+      rawHref(address: string): string;
+      scopedFetch(fetchImpl: typeof fetch): typeof fetch;
     }>;
     /** static/pull-route.js, the `pull-route` on-demand bundle. */
     MetabrowserPullRoute?: MetabrowserPullRouteRuntime;

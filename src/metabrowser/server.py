@@ -323,10 +323,13 @@ from metabrowser.tree_sources import (
 )
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
+    TreeRoute,
     decode_safe_commit_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
+    format_tree_href,
 )
 
 if TYPE_CHECKING:
@@ -1728,6 +1731,7 @@ async def index(
     pull_list: bool = False,
     commit_page: bool = False,
     view_path: str | None = None,
+    tree_route: TreeRoute | None = None,
 ) -> HTMLResponse:
     """Serve the SPA page with linked assets and one pre-paint state machine.
 
@@ -2253,6 +2257,20 @@ async def index(
         f"<script>window.METABROWSER_SOURCE_KIND={source_kind_json};</script>"
         f"<script>window.METABROWSER_REPOSITORY_CONTEXT={repository_context_json};</script>"
     )
+    if checkout is not None or mirror is not None or tree_route is not None:
+        repository_context_block += "<script>window.METABROWSER_SOURCE_ROUTES=true;</script>"
+        if tree_route is not None:
+            tree_source_json = _json.dumps(
+                {
+                    "href": format_tree_href(TreeRoute(tree_route.source)),
+                    "oid": pin.commit_oid if pin is not None else None,
+                }
+            ).replace("<", "\\u003c")
+            repository_context_block += (
+                f"<script>window.METABROWSER_TREE_SOURCE={tree_source_json};</script>"
+            )
+        source_qualified_url = _static_asset_url("source-qualified.js")
+        repository_context_block += f'<script src="{source_qualified_url}"></script>'
     if pin is not None:
         # The commit and ref the page is rendered for: its data requests name the commit,
         # and the freshness row compares both with what the server serves, so a switch
@@ -2265,8 +2283,9 @@ async def index(
         repository_context_block += (
             f"<script>window.METABROWSER_FILE_AGES={has_ages};</script>"
             f"<script>window.METABROWSER_SOURCE_PIN={page_pin};</script>"
-            f"<script>{_SOURCE_PIN_GUARD_SCRIPT}</script>"
         )
+        if tree_route is None:
+            repository_context_block += f"<script>{_SOURCE_PIN_GUARD_SCRIPT}</script>"
         if mirror_attrs:
             repository_context_block += f"<script>{_mirror_heading_script()}</script>"
 
@@ -2949,6 +2968,35 @@ async def view_shell(request: Request) -> Response:
     if decoded is None:
         return PlainTextResponse("Invalid view path.", status_code=400)
     return await index(request, view_path=decoded)
+
+
+async def tree_shell(request: Request) -> Response:
+    """Serve a code view on the source named by its URL."""
+
+    from metabrowser.mirror_refresh import SelectionError
+    from metabrowser.tree_sources import open_tree_source
+
+    raw_path = request.scope.get("raw_path")
+    route = decode_tree_route(raw_path) if isinstance(raw_path, bytes) else None
+    if route is None:
+        return PlainTextResponse("Invalid code address.", status_code=400)
+    address = format_tree_href(route)
+    if raw_path != address.encode("ascii"):
+        query = request.url.query
+        return RedirectResponse(f"{address}?{query}" if query else address, status_code=307)
+    try:
+        async with open_tree_source(request.app, route.source) as subject:
+            view_path = None
+            if subject.filesystem_root is not None:
+                view_path = os.fsdecode(b"/".join(route.path))
+            with source_for_read(subject):
+                response = await index(request, view_path=view_path, tree_route=route)
+    except SelectionError as exc:
+        response = PlainTextResponse(str(exc), status_code=exc.http_status)
+    except ContentReadError as exc:
+        response = PlainTextResponse(exc.reader_message, status_code=exc.http_status)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 def _view_path_exists(decoded: str) -> bool:
@@ -6061,6 +6109,7 @@ async def api_routes(request: Request) -> JSONResponse:
 routes = [
     Route("/", root_redirect),
     Route("/view/{path:path}", view_shell),
+    Route("/tree/{rest:path}", tree_shell),
     Route("/commit/{rest:path}", commit_shell),
     Route("/pull/{rest:path}", pull_shell),
     Route("/stack/{rest:path}", stack_shell),

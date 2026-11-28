@@ -34,6 +34,26 @@ async function run() {
   const topicPage = { pin: branches.pin, ref: branches.ref };
   const onNotes = { view: recorded.views.notes };
 
+  {
+    const qualified = createPage({ view: "/tree/branch/topic/NOTES.md" });
+    const changed = selectorRuntime.createSelector(
+      {
+        ...qualified.deps,
+        qualifiedHref(ref, view) {
+          assert(ref === "refs/heads/feature", "chooser lost the named ref");
+          assert(view === "/tree/branch/topic/NOTES.md", "chooser lost the current view");
+          return "/tree/branch/feature/NOTES.md";
+        },
+      },
+      { shown: topicPage, checkout: true },
+    );
+    await changed.choose("refs/heads/feature");
+    const result = qualified.observe("a qualified choice opens the named branch directly");
+    assert(result.requests.length === 0, "qualified choice tried to change the shared pin");
+    steps.push(result);
+    changed.dispose();
+  }
+
   // A page on topic, showing NOTES.md.
   let page = createPage(onNotes);
   let selector = selectorRuntime.createSelector(page.deps, { shown: topicPage });
