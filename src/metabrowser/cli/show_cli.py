@@ -593,7 +593,7 @@ async def _ashow_prepared(
             tree_entry = entries[0]
 
     if tree is not None:
-        route, params = "/api/file", {"view": format_tree_href(tree)}
+        route, params = "/api/file", {"tree_view": format_tree_href(tree)}
         if tree_entry:
             from metabrowser.git.tree_source import GitPath
 
