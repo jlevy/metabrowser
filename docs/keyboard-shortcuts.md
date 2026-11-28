@@ -140,10 +140,9 @@ The other exception is Option-Tab inside a dialog or an open menu: the dialog or
 keeps it, because Safari moves focus with Option-Tab.
 
 In the macOS app, Command-Left Bracket and Command-Right Bracket go Back and Forward.
-With a `metab` runtime that supports the native history bridge, the bare `[` and `]`
-keys do the same while browsing a page.
+With a `metab` runtime that supports the native history bridge, use bare `[` and `]`
+while browsing a page or hold Shift to show the corresponding title-bar hints.
 Text fields and dialogs keep those keys.
-Hold Shift to show the bracket hints on the available history buttons in the title bar.
 In a browser, use its Back and Forward controls.
 
 Command-R (Control-R or F5 elsewhere) always reloads, whatever has focus.
