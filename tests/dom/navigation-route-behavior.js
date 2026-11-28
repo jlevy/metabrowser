@@ -749,7 +749,7 @@ function makePullShell(pathname) {
     const transport = path.join(repoRoot, "src/metabrowser/static/source-qualified.js");
     vm.runInContext(fs.readFileSync(transport, "utf8"), sandbox, { filename: transport });
     const scoped = sandbox.MetabrowserSourceRoutes;
-    const weird = `${href}docs/caf%C3%A9%FF.txt#L9`;
+    const weird = `${href}docs/book%C3%A9%FF.txt#L9`;
     const target = route.parse(weird.split("#", 1)[0], "", "#L9");
     observe("qualified address selects raw Git path bytes", target);
     invariant(
@@ -782,6 +782,10 @@ function makePullShell(pathname) {
       scoped.refHref("refs/remotes/origin/trunk", false, "docs/a"),
     );
     observe("source-qualified raw preserves fragment", route.navigation.rawHref("/raw?path=a#L2"));
+    observe(
+      "source-qualified live log preserves its path and cursor",
+      scoped.rawHref("/api/stream?path=live.log&cursor=42"),
+    );
 
     const requests = [];
     const send = scoped.scopedFetch(async (request, options) => {
@@ -791,6 +795,7 @@ function makePullShell(pathname) {
       ]);
     });
     await send("/api/file?path=README.md");
+    await send("/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md");
     await send("/api/source/status");
     await send("/api/plugin/github/pull?number=17");
     await send("/api/source/pin", { method: "POST" });

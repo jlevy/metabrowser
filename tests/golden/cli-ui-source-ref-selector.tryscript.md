@@ -43,8 +43,10 @@ $ node tests/dom/source-ref-selector-session.js
 {
   "steps": [
     {
-      "step": "a qualified choice opens the named branch directly",
-      "requests": [],
+      "step": "a qualified branch keeps an existing file",
+      "requests": [
+        "GET /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+      ],
       "filterPending": false,
       "paint": {
         "button": "Remote branch: origin/topic",
@@ -52,6 +54,32 @@ $ node tests/dom/source-ref-selector-session.js
       },
       "navigated": [
         "/tree/branch/feature/NOTES.md"
+      ]
+    },
+    {
+      "step": "a qualified branch without the file opens at its root",
+      "requests": [
+        "GET /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/"
+      ]
+    },
+    {
+      "step": "a qualified branch keeps Commits selected",
+      "requests": [],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/ {\"gitLanding\":true}"
       ]
     },
     {

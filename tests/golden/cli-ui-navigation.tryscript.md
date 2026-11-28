@@ -756,7 +756,7 @@ $ node tests/dom/navigation-route-behavior.js
     "dispose removes popstate": [],
     "a hash alone selects no file": null,
     "a hash-only landing applies no target": [null],
-    "qualified address selects raw Git path bytes": {"path":"g1-ZG9jcw/g1-Y2Fmw6n_LnR4dA","fragment":"L9"},
+    "qualified address selects raw Git path bytes": {"path":"g1-ZG9jcw/g1-Ym9va8Op_y50eHQ","fragment":"L9"},
     "qualified container address distinguishes the virtual path": "/tree/branch/team%2Freader/changes.patch?plain=1&_mb_entry=src%2Fapp.py#L15",
     "qualified parsing rejects a foreign scope": null,
     "qualified parsing rejects an escaped separator": null,
@@ -765,7 +765,8 @@ $ node tests/dom/navigation-route-behavior.js
     "source-qualified checkout remote link": "/tree/remote/origin%2Ftrunk/docs/a",
     "source-qualified mirror branch link": "/tree/branch/trunk/docs/a",
     "source-qualified raw preserves fragment": "/raw?path=a&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab#L2",
-    "qualified document request ownership": [["http://localhost:8457/api/file?path=README.md&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","GET"],["http://localhost:8457/api/source/status?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F","GET"],["/api/plugin/github/pull?number=17","GET"],["/api/source/pin","POST"],["http://localhost:8457/api/kpress/render?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","POST"],["https://example.test/api/file?path=README.md","GET"]]
+    "source-qualified live log preserves its path and cursor": "/api/stream?path=live.log&cursor=42&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab",
+    "qualified document request ownership": [["http://localhost:8457/api/file?path=README.md&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","GET"],["/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md","GET"],["http://localhost:8457/api/source/status?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F","GET"],["/api/plugin/github/pull?number=17","GET"],["/api/source/pin","POST"],["http://localhost:8457/api/kpress/render?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","POST"],["https://example.test/api/file?path=README.md","GET"]]
   }
 }
 ? 0

@@ -10,7 +10,7 @@ is the mapping; ``docs/design-system.md``, "Where It Appears", restates it, and
 
 *page* is the page's address as the browser's ``location.pathname`` spells it,
 percent-encoded, read by the parsers the shell's own routes read it by
-(``view_routes.py``, and on a pin ``decode_git_view_path``): an address the shell would
+(``view_routes.py``, and on a legacy pin ``decode_git_view_path``): an address the shell would
 refuse has no counterpart. The answer is ``{"page", "counterpart", "reason"}``, with
 ``counterpart`` the provider, the link's label, and the URL, or ``null`` and a
 :data:`CounterpartReason` saying why not. A request without a page, or with one longer
@@ -29,6 +29,8 @@ imported only once a repository is found, so a plain folder's server never loads
 **Which commit a file or folder is at.** The one ``/api/file`` reads it from: a pin's
 commit, or else the working tree.
 
+- A qualified tree page reads the source in its address. A named ref can map to its
+  published name, and an exact revision uses its full object ID for both files and roots.
 - A mirror's pin is its commit. A mirror holds only its origin's commits.
 - A revision of a checkout (``metab PATH --ref NAME``, or the ref selector) is its
   commit, when origin has that commit.
@@ -79,6 +81,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from metabrowser.checkout_revisions import checkout_revisions
+from metabrowser.content_errors import ContentReadError
 from metabrowser.git.process import (
     GIT_NO_HOOK_ARGS,
     GitCommandError,
@@ -89,15 +92,26 @@ from metabrowser.git.process import (
     run_git_at,
 )
 from metabrowser.git.wire import is_full_revision
-from metabrowser.mirror_refresh import MirrorSession, mirror_session
+from metabrowser.mirror_refresh import MirrorSession, SelectionError, mirror_session
 from metabrowser.repository_context import RepositoryContext, discover_repository_context
-from metabrowser.source import RepositorySubject, as_git_revision_subject, get_source_session
+from metabrowser.source import (
+    RepositorySubject,
+    UnsupportedSourceCapabilityError,
+    as_git_revision_subject,
+    get_source_session,
+    source_for_read,
+)
+from metabrowser.tree_sources import open_tree_source, qualified_source
 from metabrowser.view_routes import (
+    TREE_ROUTE_PREFIX,
     VIEW_ROUTE_PREFIX,
+    TreeRoute,
+    TreeSource,
     decode_safe_commit_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
     parse_pulls_selection,
 )
 
@@ -255,6 +269,7 @@ class _Page:
     number: int = 0
     tab: str = ""
     commit: str = ""
+    source: TreeSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +296,9 @@ class _OriginRef:
     default: bool = False
 
 
-async def page_counterpart(page: str, mirror: MirrorSession | None) -> CounterpartAnswer:
+async def page_counterpart(
+    page: str, mirror: MirrorSession | None, *, tree: TreeRoute | None = None
+) -> CounterpartAnswer:
     """What *page* maps to on github.com, for the subject served now.
 
     Raises :class:`~metabrowser.git.process.GitError` for a Git failure that is not an
@@ -290,10 +307,10 @@ async def page_counterpart(page: str, mirror: MirrorSession | None) -> Counterpa
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
-    parsed = _parse(page, pin)
+    parsed = _parse(page, pin, tree=tree)
     if parsed is None:
         return _none(page, "not_a_page")
-    repository = await _served_repository(subject, pin, mirror)
+    repository = await _served_repository(subject, pin, mirror, qualified=parsed.source is not None)
     if repository is None:
         return _none(page, "no_repository")
     # Imported once a repository is found, so a plain folder's server loads no provider
@@ -328,9 +345,19 @@ def _none(page: str, reason: CounterpartReason) -> CounterpartAnswer:
     return CounterpartAnswer(page=page, counterpart=None, reason=reason)
 
 
-def _parse(page: str, pin: GitRevisionSubject | None) -> _Page | None:
+def _parse(
+    page: str, pin: GitRevisionSubject | None, *, tree: TreeRoute | None = None
+) -> _Page | None:
     """*page* as one of the pages :data:`PAGES` maps, or ``None`` for any other address."""
 
+    if tree is not None:
+        logical = ""
+        if tree.source.kind == "worktree":
+            try:
+                logical = os.fsdecode(b"/".join(tree.path))
+            except UnicodeDecodeError:
+                return None
+        return _Page("view", path=tree.path, logical=logical, source=tree.source)
     if parse_pulls_selection(page) is not False:
         return _Page("pulls")
     try:
@@ -375,7 +402,11 @@ def _parse(page: str, pin: GitRevisionSubject | None) -> _Page | None:
 
 
 async def _served_repository(
-    subject: RepositorySubject, pin: GitRevisionSubject | None, mirror: MirrorSession | None
+    subject: RepositorySubject,
+    pin: GitRevisionSubject | None,
+    mirror: MirrorSession | None,
+    *,
+    qualified: bool,
 ) -> _Repository | None:
     """The served subject's repository on github.com, or ``None`` when it has none."""
 
@@ -389,7 +420,10 @@ async def _served_repository(
         return _Repository(context, GitLocation.filesystem(root), _CHECKOUT_ORIGIN_REFS, None, None)
     location = GitLocation.revision(pin.command_target, pin.commit_oid)
     checkout = checkout_revisions()
-    if checkout is not None and checkout.serves(pin):
+    origin = checkout.origin if checkout is not None and qualified else None
+    if origin is not None and origin.owns(pin):
+        mirror = origin
+    elif checkout is not None and checkout.serves(pin):
         context = await asyncio.to_thread(discover_repository_context, checkout.root)
         if context is None:
             return None
@@ -448,7 +482,12 @@ async def _item_selection(
     from metabrowser.cache.urls import RepositorySelection
 
     pin = repository.pin
-    if not page.path and not page.inside_file and not repository.context["served_prefix"]:
+    if (
+        not page.path
+        and not page.inside_file
+        and not repository.context["served_prefix"]
+        and (page.source is None or pin is None)
+    ):
         # The repo URL needs identity, not proof that origin has a private local commit.
         if (
             repository.mirror is not None
@@ -480,7 +519,11 @@ async def _item_selection(
             return located
         commit, kind = located
 
-    named = await _origin_ref(repository)
+    named = (
+        None
+        if page.source is not None and page.source.kind == "rev"
+        else await _origin_ref(repository)
+    )
     if named is not None and (
         named.commit == commit or await _tree_kind(repository.location, named.commit, path) == kind
     ):
@@ -742,6 +785,27 @@ async def _on_origin(repository: _Repository, commit: str) -> bool:
     return not out.strip()
 
 
+async def _requested_counterpart(request: Request, page: str) -> CounterpartAnswer:
+    mirror = mirror_session(request.app)
+    if not page.startswith(TREE_ROUTE_PREFIX):
+        return await page_counterpart(page, mirror)
+    tree = decode_tree_route(page.encode("utf-8"))
+    if tree is None:
+        return _none(page, "not_a_page")
+    try:
+        if qualified_source(request.scope) == tree.source:
+            return await page_counterpart(page, mirror, tree=tree)
+        async with open_tree_source(request.app, tree.source) as subject:
+            with source_for_read(subject):
+                return await page_counterpart(page, mirror, tree=tree)
+    except UnsupportedSourceCapabilityError:
+        return _none(page, "no_repository")
+    except SelectionError:
+        return _none(page, "not_on_origin")
+    except ContentReadError:
+        return _none(page, "missing")
+
+
 async def api_counterpart(request: Request) -> JSONResponse:
     """``GET /api/counterpart?page=<page>`` -- *page*'s github.com counterpart, or why none."""
 
@@ -755,7 +819,7 @@ async def api_counterpart(request: Request) -> JSONResponse:
             status_code=400,
         )
     try:
-        answer = await page_counterpart(page, mirror_session(request.app))
+        answer = await _requested_counterpart(request, page)
     except GitError as exc:
         # Git's own text names local paths, so it is logged and only the code is answered.
         log.warning("counterpart: git failed: %s", failure_detail(exc))

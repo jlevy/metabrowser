@@ -224,6 +224,7 @@ function recoverySession(filtered = false) {
   for (const name of [
     "fileStoreApplySnapshotInner",
     "fileStoreApplySnapshot",
+    "scopedEventSource",
     "_createInventoryEventSource",
     "loadTree",
     "loadSubtree",

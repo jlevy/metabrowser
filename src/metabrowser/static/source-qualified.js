@@ -140,6 +140,10 @@
     if (method === "POST" ? !readPosts.has(path) : method !== "GET" && method !== "HEAD") {
       return null;
     }
+    // An explicit view already identifies the source and path to read.
+    if (path === "/api/file" && url.searchParams.has("tree_view")) {
+      return null;
+    }
     if (
       path !== "/raw" &&
       !path.startsWith("/raw/") &&

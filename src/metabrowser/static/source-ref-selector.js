@@ -1167,25 +1167,57 @@
       }
     }
 
+    /** @param {string | null} ref */
+    async function openQualified(ref) {
+      const href = deps.qualifiedHref;
+      if (!href) {
+        return;
+      }
+      const commits = deps.tab?.() === COMMITS_TAB;
+      const view = deps.currentView();
+      const root = href(ref, null);
+      const next = commits ? root : href(ref, view);
+      if (next === null || root === null) {
+        state.error = "This source cannot be opened from here.";
+        render();
+        return;
+      }
+      if (next === view) {
+        close();
+        return;
+      }
+      if (next === root || commits) {
+        deps.navigate(next, commits ? COMMITS_LANDING : undefined);
+        return;
+      }
+      state.switching = true;
+      state.error = null;
+      render();
+      try {
+        const response = await deps.request(
+          "GET",
+          `/api/file?${new URLSearchParams({ tree_view: next })}`,
+        );
+        if (!disposed) {
+          deps.navigate(response.status === 404 ? root : next);
+        }
+      } catch {
+        state.error = "Could not check the file in this source.";
+      } finally {
+        state.switching = false;
+        if (!disposed) {
+          render();
+        }
+      }
+    }
+
     /** @param {Record<string, string | boolean>} body What the pin route is asked for. */
     async function switchTo(body) {
       if (disposed || state.switching) {
         return;
       }
       if (deps.qualifiedHref) {
-        const ref = typeof body.ref === "string" ? body.ref : null;
-        const next = deps.qualifiedHref(
-          ref,
-          deps.tab?.() === COMMITS_TAB ? null : deps.currentView(),
-        );
-        if (next === null) {
-          state.error = "This source cannot be opened from here.";
-          render();
-        } else if (next === deps.currentView()) {
-          close();
-        } else {
-          deps.navigate(next);
-        }
+        await openQualified(typeof body.ref === "string" ? body.ref : null);
         return;
       }
       state.switching = true;

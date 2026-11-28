@@ -241,6 +241,16 @@ $ node tests/dom/diff-view-file-session.js
       }
     },
     {
+      "step": "a standalone commit diff opens a fixed revision from the working tree",
+      "requests": [],
+      "follows": "/tree/rev/6ac4c8b5eb94eecbdb621d629b31066f050c75f1/README.md"
+    },
+    {
+      "step": "a standalone commit diff opens a fixed revision from the legacy pin",
+      "requests": [],
+      "follows": "/tree/rev/6ac4c8b5eb94eecbdb621d629b31066f050c75f1/README.md"
+    },
+    {
       "step": "a pull request's Changes at its head has one View on branch a file, a link",
       "requests": [
         "GET /api/plugin/github/pull-comparison?number=7&left=a5232ab93056074aa3dd87c7b3c28ca84081a6a0&right=6ac4c8b5eb94eecbdb621d629b31066f050c75f1&base_policy=merge_base&store=0123456789abcdef"

@@ -1392,6 +1392,15 @@
     // A data request refused as pin_changed: ask the status route now, not at the next
     // slow poll, so the reload offer appears while the refusal is on screen.
     const polled = controller;
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) {
+          polled.onVisibilityChange();
+        }
+      },
+      { signal: listening.signal },
+    );
     window.addEventListener("metabrowser:pin-changed", () => void polled.poll(), {
       signal: listening.signal,
     });

@@ -504,7 +504,8 @@ struct SourceHistoryWebKitTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let tools = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile)
         let git = try #require(tools.git)
-        let environment = liveEnvironment(configuration: directory, toolDirectories: tools.directories)
+        var environment = liveEnvironment(configuration: directory, toolDirectories: tools.directories)
+        environment["XDG_CACHE_HOME"] = directory.appending(path: "cache").path(percentEncoded: false)
         var fixtureEnvironment = environment
         fixtureEnvironment["GIT_CONFIG_GLOBAL"] = "/dev/null"
         fixtureEnvironment["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -540,9 +541,7 @@ struct SourceHistoryWebKitTests {
         let server = ServerSupervisor(
             spec: LaunchSpec(
                 executable: metab,
-                arguments: launch.arguments(serving: root) + [
-                    "--cache-dir", directory.appending(path: "cache").path(percentEncoded: false),
-                ],
+                arguments: launch.arguments(serving: root),
                 environment: environment, workingDirectory: root.path),
             launch: launch)
         await server.start()
@@ -593,28 +592,34 @@ struct SourceHistoryWebKitTests {
     }
 
     private func window(for page: FolderPage, x: CGFloat) -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(x: x, y: 150, width: 480, height: 500),
-            styleMask: [.titled], backing: .buffered, defer: false)
+        let frame = NSRect(x: x, y: 150, width: 480, height: 500)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = page
+        // AppKit adopts the controller's initial zero-sized view when it is installed.
+        window.setContentSize(frame.size)
         window.orderFront(nil)
         return window
     }
 
     private func rendered(_ page: FolderPage, at url: URL, containing marker: String) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        var matched = false
+        var preview = ""
         while ContinuousClock.now < deadline {
             if page.webView.url == url, !page.webView.isLoading,
                let text = (try? await page.webView.evaluateJavaScript(
-                    "document.querySelector('#preview-pane')?.innerText ?? ''")) as? String,
-               text.contains(marker), page.webView.url == url {
-                return
+                    "document.querySelector('#preview-pane')?.innerText ?? ''")) as? String {
+                preview = text
+                if text.contains(marker), page.webView.url == url {
+                    matched = true
+                    break
+                }
             }
             try await Task.sleep(for: .milliseconds(50))
         }
         let shown = page.webView.url?.absoluteString ?? "(none)"
-        Issue.record("expected \(marker) at \(url), got \(shown)")
-        throw CancellationError()
+        let size = page.webView.bounds.size
+        try #require(matched, "expected \(marker) at \(url), got \(shown), viewport \(size), preview \(preview.prefix(300))")
     }
 }

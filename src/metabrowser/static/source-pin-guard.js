@@ -88,6 +88,7 @@
       target.origin === new URL(base).origin &&
       path.startsWith("/api/") &&
       !path.startsWith("/api/source/") &&
+      !(path === "/api/file" && target.searchParams.has("tree_view")) &&
       // The event log is about the server, whichever revision it shows: a page left on
       // an old pin still reports what it saw, and its Details still read the log
       // (`_PIN_EXEMPT_EVENT_LOG` in source_routes.py).

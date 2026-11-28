@@ -9,6 +9,8 @@ View on GitHub button's browserless session (``tests/dom/counterpart-session.js`
 
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from pathlib import Path
 from typing import get_args
@@ -25,6 +27,7 @@ from metabrowser.builtin_plugins.github.urls import (
     repository_url,
     stack_url,
 )
+from metabrowser.cache.acquire import acquire_source
 from metabrowser.cache.providers import counterpart_host_for
 from metabrowser.cache.urls import (
     FileAnchor,
@@ -34,7 +37,10 @@ from metabrowser.cache.urls import (
 )
 from metabrowser.counterpart import MAX_PAGE_CHARS, PAGES, REASONS, CounterpartReason
 from metabrowser.repository_context import RepositoryContext
+from tests.github_pull_fixture import install_fake_gh
 from tests.golden_harness import run_session
+from tests.required_tools import needs_git
+from tests.source_checkout_fixture import admit_installed_git, build_checkout, git
 
 DESIGN_SYSTEM = Path(__file__).resolve().parents[1] / "docs" / "design-system.md"
 CANONICAL = "https://github.com/octo/demo"
@@ -111,6 +117,7 @@ def test_a_request_without_a_page_is_refused(tmp_path: Path, query: dict[str, st
     [
         "/settings",
         "/view",
+        "/tree/branch/topic/%2E%2E/README.md",
         "/pull/0",
         "/pull/7/commits",
         # A stack's files are its header's Diff summary: it has no Files tab.
@@ -136,6 +143,84 @@ def test_the_route_is_a_get(tmp_path: Path) -> None:
     answer = TestClient(server.app).post("/api/counterpart?page=/view/", json={})
 
     assert answer.status_code == 405
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+def test_tree_counterpart_uses_its_address_and_qualified_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    feature = git(checkout, "rev-parse", "feature")
+    topic = git(checkout, "rev-parse", "topic")
+
+    server._set_root_dir(checkout)
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    branch = "/tree/branch/feature/"
+    exact = f"/tree/rev/{feature}/"
+    with TestClient(server.app) as client:
+        pin = client.post("/api/source/pin", json={"oid": topic})
+        assert pin.status_code == 200, pin.text
+
+        for page, source, expected in (
+            (branch + "FEATURE.md", branch, "blob/feature/FEATURE.md"),
+            (exact + "FEATURE.md", exact, f"blob/{feature}/FEATURE.md"),
+            (exact, exact, f"tree/{feature}"),
+            ("/tree/worktree/README.md", "/tree/worktree/", "blob/topic/README.md"),
+        ):
+            answer = client.get(
+                "/api/counterpart", params={"page": page, "_mb_source": source}, headers=browser
+            )
+            assert answer.status_code == 200, answer.text
+            assert answer.json()["counterpart"]["url"] == f"{CANONICAL}/{expected}"
+
+        git(checkout, "update-ref", "refs/heads/feature", topic)
+        page = branch + "FEATURE.md"
+        current = client.get("/api/counterpart", params={"page": page})
+        assert current.json()["reason"] == "missing"
+        snapshot = client.get(
+            "/api/counterpart",
+            params={"page": page, "_mb_source": branch, "_mb_revision": feature},
+            headers=browser,
+        )
+        assert snapshot.json()["counterpart"]["url"] == f"{CANONICAL}/blob/feature/FEATURE.md"
+        independent = client.get("/api/counterpart", params={"page": exact + "FEATURE.md"})
+        assert independent.json()["counterpart"]["url"] == f"{CANONICAL}/blob/{feature}/FEATURE.md"
+        assert client.get("/api/source/status").json()["pin"] == topic
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+@pytest.mark.usefixtures("keeps_origin_store")
+def test_tree_counterpart_uses_the_checkout_origin_store_when_serving_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    git(checkout, "update-ref", "-d", "refs/remotes/origin/feature")
+    source = classify_root_argument(CANONICAL, reducers=(GithubUrlReducer(),))
+    assert isinstance(source, GitSource)
+    home = tmp_path / "home"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    fake_gh = install_fake_gh(tmp_path, {"auth": {"stdout": '{"hosts": {}}'}, "api": {}})
+    for name, value in fake_gh.items():
+        monkeypatch.setenv(name, value)
+    bare = (checkout.parent / "origin.git").as_uri()
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", lambda _source: bare)
+    asyncio.run(acquire_source(source, home=home))
+
+    server._set_root_dir(checkout)
+    with TestClient(server.app) as client:
+        tags = client.get("/api/source/refs", params={"kind": "tag"})
+        assert tags.json()["origin"]["state"] == "ready", tags.text
+        page = "/tree/remote/origin%2Ffeature/FEATURE.md"
+        answer = client.get("/api/counterpart", params={"page": page})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["counterpart"]["url"] == f"{CANONICAL}/blob/feature/FEATURE.md"
 
 
 # ── The URLs, which the GitHub plugin builds ────────────────────────

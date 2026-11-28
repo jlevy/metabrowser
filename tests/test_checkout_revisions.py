@@ -613,13 +613,27 @@ def test_tree_shell_canonicalizes_its_source_and_uses_the_selected_trust_profile
     assert "script-src 'nonce-" in named.headers["content-security-policy"]
     assert "window.METABROWSER_TREE_SOURCE=" in named.text
     assert f'{{"href": "/tree/branch/team%2Ftopic/", "oid": "{FEATURE}"}}' in named.text
-    assert named.text.index("source-qualified.js") < named.text.index("navigation.js")
+    assert '<a href="/tree/branch/team%2Ftopic/" class="header-path" id="header-home"' in named.text
+    scripts = re.findall(r'<script src="([^"?]+)', named.text)
+    assert scripts.index("/static/source-qualified.js") < scripts.index("/static/navigation.js")
     live = served.get("/tree/worktree/README.md")
     assert live.status_code == 200
     assert '{"href": "/tree/worktree/", "oid": null}' in live.text
     missing = served.get("/tree/branch/absent/README.md")
     assert (missing.status_code, missing.headers["cache-control"]) == (404, "no-cache")
     assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+
+def test_tree_shell_accepts_browser_and_cli_directory_addresses(
+    served: TestClient, checkout: Path
+) -> None:
+    folder = checkout / "team docs"
+    folder.mkdir()
+    (folder / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    for suffix in ("", "/"):
+        response = served.get(f"/tree/worktree/team%20docs{suffix}", follow_redirects=False)
+        assert response.status_code == 200
+        assert '<a href="/tree/worktree/" class="header-path" id="header-home"' in response.text
 
 
 _SELECTOR_ROW = re.compile(r'<div class="source-ref-selector" id="source-ref-selector".*?</div>')

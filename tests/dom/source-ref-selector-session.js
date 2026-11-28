@@ -34,22 +34,40 @@ async function run() {
   const topicPage = { pin: branches.pin, ref: branches.ref };
   const onNotes = { view: recorded.views.notes };
 
-  {
-    const qualified = createPage({ view: "/tree/branch/topic/NOTES.md" });
+  for (const scenario of [
+    { name: "a qualified branch keeps an existing file", status: 200, suffix: "NOTES.md" },
+    { name: "a qualified branch without the file opens at its root", status: 404, suffix: "" },
+    {
+      name: "a qualified branch keeps Commits selected",
+      tab: "git",
+      suffix: ' {"gitLanding":true}',
+    },
+  ]) {
+    const root = "/tree/branch/feature/";
+    const view = "/tree/branch/topic/NOTES.md";
+    const qualified = createPage({ view, tab: scenario.tab });
     const changed = selectorRuntime.createSelector(
       {
         ...qualified.deps,
-        qualifiedHref(ref, view) {
+        qualifiedHref(ref, from) {
           assert(ref === "refs/heads/feature", "chooser lost the named ref");
-          assert(view === "/tree/branch/topic/NOTES.md", "chooser lost the current view");
-          return "/tree/branch/feature/NOTES.md";
+          assert(from === null || from === view, "chooser lost the current view");
+          return from === null ? root : `${root}NOTES.md`;
         },
       },
       { shown: topicPage, checkout: true },
     );
-    await changed.choose("refs/heads/feature");
-    const result = qualified.observe("a qualified choice opens the named branch directly");
-    assert(result.requests.length === 0, "qualified choice tried to change the shared pin");
+    const opening = changed.choose("refs/heads/feature");
+    if (scenario.status !== undefined) {
+      await qualified.answer({ status: scenario.status, body: null });
+    }
+    await opening;
+    const result = qualified.observe(scenario.name);
+    assert(
+      result.requests.every((request) => request.startsWith("GET /api/file?tree_view=")),
+      "qualified choice tried to change the shared pin",
+    );
+    assert(result.navigated?.[0] === root + scenario.suffix, "qualified choice landed elsewhere");
     steps.push(result);
     changed.dispose();
   }

@@ -29,18 +29,18 @@ from tests.test_nav_metadata_chrome import (
 _SESSION = Path(__file__).resolve().parent / "dom" / "qualified-source-history-chrome.mjs"
 _METAB = Path(sys.executable).with_name("metab")
 _SESSION_BUDGET_S = 160
+LIFECYCLE_S = (
+    _BANNER_BUDGET_S
+    + _SERVING_BUDGET_S
+    + _SESSION_BUDGET_S
+    + GROUP_STOP_S
+    + 2 * _SERVER_STOP_S
+    + PROFILE_TEARDOWN_S
+)
 pytestmark = [
     needs_git,
     pytest.mark.skipif(os.name != "posix", reason="the checkout fixture needs POSIX"),
-    pytest.mark.timeout(
-        _BANNER_BUDGET_S
-        + _SERVING_BUDGET_S
-        + _SESSION_BUDGET_S
-        + GROUP_STOP_S
-        + 2 * _SERVER_STOP_S
-        + PROFILE_TEARDOWN_S
-        + 10
-    ),
+    pytest.mark.timeout(LIFECYCLE_S + 10),
 ]
 
 
@@ -56,8 +56,10 @@ def test_history_keeps_the_url_source_when_a_branch_moves(
     initial = pull_origin["base"]
     advanced = pull_origin["fork_head"]
     git(checkout, "branch", "main", initial)
+    git(checkout, "branch", "review-base", initial)
     git(checkout, "fetch", "-q", pull_origin.url, "refs/pull/7/head:refs/pull/7/head")
     (checkout / "src" / "app.txt").write_text("live checkout fixture\n", encoding="utf-8")
+    (checkout / "checkout-only.txt").write_text("untracked checkout marker\n", encoding="utf-8")
     # The browser trace moves just this fixture ref, atomically, without handing a
     # process inheriting the test environment a Git command that could write elsewhere.
     reference = checkout / ".git" / "refs" / "heads" / "main"

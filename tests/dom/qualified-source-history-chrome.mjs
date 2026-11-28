@@ -82,15 +82,19 @@ async function click(element) {
   }
 }
 
-try {
-  await chrome.send("Page.enable");
-  await open(fixed);
-  await fileIs(fixed, "one", "two");
+async function chooseBranch(name) {
   await click('document.querySelector("#source-ref-selector .source-ref-selector-toggle")');
   await click(`[...document.querySelectorAll(".source-ref-selector-kinds button")]
     .find(button => button.textContent.trim() === "Branches")`);
   await click(`[...document.querySelectorAll(".source-ref-selector-row")]
-    .find(button => button.querySelector(".source-ref-selector-name")?.textContent.trim() === "main")`);
+    .find(button => button.querySelector(".source-ref-selector-name")?.textContent.trim() === ${JSON.stringify(name)})`);
+}
+
+try {
+  await chrome.send("Page.enable");
+  await open(fixed);
+  await fileIs(fixed, "one", "two");
+  await chooseBranch("main");
   await fileIs(named, "one", "two");
   await open(worktree);
   await fileIs(worktree, "fixture", "two");
@@ -117,6 +121,24 @@ try {
   await waitFor(`(${codeLink})?.pathname === ${JSON.stringify(pullTree)}`);
   await walk(1, pullTree);
   await waitFor(codeTree);
+
+  const untracked = "/tree/worktree/checkout-only.txt";
+  await open(untracked);
+  await fileIs(untracked, "untracked", "two");
+  await chooseBranch("main");
+  await pathIs("/tree/branch/main/");
+  await waitFor(codeTree);
+
+  const commits = "document.querySelector('.nav-tab-bar .tab-btn[data-tab=\"git\"]')";
+  await click(commits);
+  await waitFor(
+    `(${commits})?.classList.contains("active")
+      && document.querySelector(".git-commit-stage")`,
+  );
+  await chooseBranch("review-base");
+  await waitFor(`window.METABROWSER_TREE_SOURCE?.href === "/tree/branch/review-base/"
+    && (${commits})?.classList.contains("active")
+    && document.querySelector(".git-commit-stage")?.dataset.revision === ${JSON.stringify(commit)}`);
 } finally {
   await chrome.close();
 }

@@ -337,21 +337,22 @@ function checkoutHref(path, prefix) {
 }
 
 /**
- * The page a diff's controls open files on, or null when it has none: a pinned revision,
- * which a commit's diff and a pull request's Changes both use; or, for a pull request
- * beside a checkout, the checkout when its HEAD is the diff's head. A served folder's
- * commit diffs, a patch file, and a pull request whose diff is not at its head have none.
+ * The source a diff's controls open, or null when the page offers none. Qualified pages
+ * can link directly to a fixed commit or a pull request's head. Legacy pages use their
+ * pin, or a checkout for a pull request when its HEAD is the diff's head.
  *
  * @param {Comparison | undefined} comparison
+ * @param {string | undefined} revision
  * @returns {Omit<import("./diff-view-file.js").ViewFileHost, "pinSwitch"> | null}
  */
-function viewFileHost(comparison) {
+function viewFileHost(comparison, revision) {
   const branch = comparison?.branch;
-  if (window.METABROWSER_SOURCE_ROUTES === true && comparison !== undefined) {
+  const commit = comparison?.right ?? revision;
+  if (window.METABROWSER_SOURCE_ROUTES === true && commit !== undefined) {
     const pullRef = branch?.ref ?? null;
     return {
       kind: "qualified",
-      pin: comparison.right,
+      pin: commit,
       branch: pullRef,
       href(path, commit, ref) {
         const pull = ref === null ? null : /^refs\/pull\/([1-9]\d*)\/head$/.exec(ref);
@@ -419,10 +420,11 @@ function viewFileHost(comparison) {
  * to report: render says the diff did not load, and logs which request failed.
  *
  * @param {Comparison | undefined} comparison
+ * @param {string | undefined} revision
  * @returns {Promise<import("./diff-view-file.js").ViewFileOpenerFactory | null>}
  */
-async function viewFileOpener(comparison) {
-  const host = viewFileHost(comparison);
+async function viewFileOpener(comparison, revision) {
+  const host = viewFileHost(comparison, revision);
   if (host === null) {
     return null;
   }
@@ -694,7 +696,7 @@ const diffView = {
     // Asked for now, so its request overlaps the diff's own instead of following it. Its
     // failure waits for the mount below, and may never reach it: a diff that fails first
     // answers for itself, and the rejection still needs a handler.
-    const opener = viewFileOpener(ctx.comparison);
+    const opener = viewFileOpener(ctx.comparison, ctx.revision);
     void opener.catch(() => {});
     const markdown = markdownLayer(ctx.comparison);
     // The tree the Diff summary is drawn on, whose display rule the file bars show paths by.

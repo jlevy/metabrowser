@@ -7434,6 +7434,10 @@ function maybeOpenLiveStream(path, data) {
   openLiveStream(path, data.bytes_read || 0);
 }
 
+function scopedEventSource(url) {
+  return new EventSource(window.MetabrowserSourceRoutes?.rawHref(url) ?? url);
+}
+
 function openLiveStream(path, startCursor) {
   closeLiveStream();
   if (typeof EventSource === "undefined") {
@@ -7448,7 +7452,7 @@ function openLiveStream(path, startCursor) {
     return;
   }
   var url = `/api/stream?path=${encodeURIComponent(path)}&cursor=${startCursor || 0}`;
-  var es = new EventSource(url);
+  var es = scopedEventSource(url);
   currentLiveStream = es;
 
   es.addEventListener("append", (msg) => {
@@ -8723,10 +8727,7 @@ function _createInventoryEventSource() {
   }
   catalogFeedCanStart = false;
   try {
-    const address = "/api/events?scope=root-depth-2";
-    inventoryEventSource = new EventSource(
-      window.MetabrowserSourceRoutes?.rawHref(address) ?? address,
-    );
+    inventoryEventSource = scopedEventSource("/api/events?scope=root-depth-2");
   } catch (_e) {
     inventoryEventSource = null;
     _scheduleInventoryReconnect();

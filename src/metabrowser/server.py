@@ -1645,6 +1645,7 @@ PREFETCH_IDLE_TIMEOUT_MS = 2000
 # fetches neither. devtools/check_startup_scripts.py reports what each adds to the
 # startup-script budget, so they are named here once.
 PIN_STARTUP_SCRIPTS: tuple[str, ...] = ("git-path.js",)
+SOURCE_ROUTE_STARTUP_SCRIPTS: tuple[str, ...] = ("source-qualified.js",)
 PULL_PAGE_STARTUP_SCRIPTS: tuple[str, ...] = ("pull-route.js",)
 
 
@@ -2257,20 +2258,22 @@ async def index(
         f"<script>window.METABROWSER_SOURCE_KIND={source_kind_json};</script>"
         f"<script>window.METABROWSER_REPOSITORY_CONTEXT={repository_context_json};</script>"
     )
+    home_href = (
+        VIEW_ROUTE_PREFIX if tree_route is None else format_tree_href(TreeRoute(tree_route.source))
+    )
     if checkout is not None or mirror is not None or tree_route is not None:
         repository_context_block += "<script>window.METABROWSER_SOURCE_ROUTES=true;</script>"
         if tree_route is not None:
             tree_source_json = _json.dumps(
                 {
-                    "href": format_tree_href(TreeRoute(tree_route.source)),
+                    "href": home_href,
                     "oid": pin.commit_oid if pin is not None else None,
                 }
             ).replace("<", "\\u003c")
             repository_context_block += (
                 f"<script>window.METABROWSER_TREE_SOURCE={tree_source_json};</script>"
             )
-        source_qualified_url = _static_asset_url("source-qualified.js")
-        repository_context_block += f'<script src="{source_qualified_url}"></script>'
+        repository_context_block += _startup_script_tags(SOURCE_ROUTE_STARTUP_SCRIPTS)
     if pin is not None:
         # The commit and ref the page is rendered for: its data requests name the commit,
         # and the freshness row compares both with what the server serves, so a switch
@@ -2720,7 +2723,7 @@ async def index(
              view. The accessible name uses just the heading text after "Home:", so a
              pin's ref and commit count as the name. The header anchors the key badge
              beside the heading because the name clips. -->
-        <a href="{VIEW_ROUTE_PREFIX}" class="header-path" id="header-home"
+        <a href="{html_escape(home_href)}" class="header-path" id="header-home"
            aria-labelledby="header-home-label header-home-name"
            data-served-root="{initial_root}"{mirror_attrs}>
           <span class="header-root-kind" id="header-root-kind" role="img"
@@ -2981,7 +2984,10 @@ async def tree_shell(request: Request) -> Response:
     if route is None:
         return PlainTextResponse("Invalid code address.", status_code=400)
     address = format_tree_href(route)
-    if raw_path != address.encode("ascii"):
+    canonical_path = address.encode("ascii")
+    # The browser appends "/" when a path renders as a directory. Accept that
+    # spelling directly so reopening a directory needs only one shell request.
+    if raw_path != canonical_path and not (route.path and raw_path == canonical_path + b"/"):
         query = request.url.query
         return RedirectResponse(f"{address}?{query}" if query else address, status_code=307)
     try:
@@ -3016,8 +3022,31 @@ async def commit_shell(request: Request) -> Response:
     """
 
     raw_path = request.scope.get("raw_path")
-    if not isinstance(raw_path, bytes) or decode_safe_commit_route(raw_path) is None:
+    route = decode_safe_commit_route(raw_path) if isinstance(raw_path, bytes) else None
+    if route is None:
         return PlainTextResponse("This address is not a commit.", status_code=400)
+    if (checkout := checkout_revisions()) is not None:
+        from metabrowser.mirror_refresh import SelectionError
+        from metabrowser.view_routes import TreeSource, is_valid_tree_source
+
+        source = TreeSource("rev", route[0])
+        if is_valid_tree_source(source):
+            try:
+                async with open_tree_source(request.app, source) as subject:
+                    pin = as_git_revision_subject(subject)
+                    origin = checkout.origin
+                    if pin is not None and origin is not None and origin.owns(pin):
+                        # A copied commit address may name an object only in the origin
+                        # store. Keep its commit URL while its reads use that fixed source.
+                        with source_for_read(subject):
+                            response = await index(
+                                request, commit_page=True, tree_route=TreeRoute(source)
+                            )
+                        response.headers["Cache-Control"] = "no-cache"
+                        return response
+            except (SelectionError, ContentReadError):
+                # The ordinary shell still owns its existing missing-commit UI.
+                pass
     return await index(request, commit_page=True)
 
 
