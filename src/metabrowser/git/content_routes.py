@@ -93,6 +93,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from metabrowser import kpress_adapter
 from metabrowser.capabilities import UNTRUSTED_CAPABILITIES
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
+from metabrowser.content_errors import SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     SNIFF_PREFIX_BYTES,
     ContentClass,
@@ -1165,6 +1166,8 @@ def _typed_git_failures[**P, R: Response](
         except GitError as exc:
             log.warning("git pin %s failed: %s", handler.__name__, failure_detail(exc))
             return git_content_failure_response(exc)
+        except SourceChangedError as exc:
+            return _json(content_error_wire(exc), status_code=exc.http_status)
 
     return guarded
 

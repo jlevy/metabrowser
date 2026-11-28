@@ -357,3 +357,33 @@ def test_index_capacity_preserves_waiting_scans(
             ] == "ready"
 
     asyncio.run(run())
+
+
+def test_file_returns_source_changed_during_pinned_folder_offer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git.tree_source import GitTreeEntry
+    from metabrowser.source import get_source_session
+    from tests.git_pin_harness import pinned_client
+
+    store, commit = fast_import_store(tmp_path, {b"schemas/item.json": b"{}"})
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, subject):
+            lease = get_source_session().lease
+            original = subject.tree_source.list_tree_prefix
+
+            async def release_during_offer(
+                parent: GitTreeEntry | None, *, max_entries: int
+            ) -> tuple[tuple[GitTreeEntry, ...], bool]:
+                result = await original(parent, max_entries=max_entries)
+                lease.release()
+                return result
+
+            monkeypatch.setattr(subject.tree_source, "list_tree_prefix", release_during_offer)
+            response = await client.get("/api/file", params={"path": ""})
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "source_changed"
+            assert "views" not in response.json()
+
+    asyncio.run(run())
