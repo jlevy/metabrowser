@@ -95,7 +95,11 @@ def test_event_source_opens_against_api_events_scope_root_depth_2() -> None:
     js = _read_app_js()
     fn_start = js.index("function _createInventoryEventSource()")
     fn_block = js[fn_start : fn_start + 3000]
-    assert 'new EventSource("/api/events?scope=root-depth-2")' in fn_block
+    assert 'scopedEventSource("/api/events?scope=root-depth-2")' in fn_block
+
+    helper_start = js.index("function scopedEventSource(url)")
+    helper = js[helper_start : js.index("\n}", helper_start)]
+    assert "new EventSource(window.MetabrowserSourceRoutes?.rawHref(url) ?? url)" in helper
 
 
 def test_event_source_registers_fs_snapshot_listener() -> None:

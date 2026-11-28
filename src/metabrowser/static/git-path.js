@@ -169,7 +169,7 @@
         const raw = [];
         for (const match of segment.matchAll(/%[0-9A-Fa-f]{2}|[^%]|%/gu)) {
           if (match[0] === "%") {
-            throw new URIError("malformed path escape");
+            throw new URIError("This file address is invalid.");
           }
           if (match[0].startsWith("%")) {
             raw.push(Number.parseInt(match[0].slice(1), 16));
@@ -182,11 +182,11 @@
           raw.includes(47) ||
           (raw.length <= 2 && raw.every((byte) => byte === 46))
         ) {
-          throw new URIError("unsafe Git path segment");
+          throw new URIError("This file address is invalid.");
         }
         const wire = gitPathWire(Uint8Array.from(raw));
         if (wire === null) {
-          throw new URIError("empty Git path segment");
+          throw new URIError("This file address is invalid.");
         }
         return wire;
       })
