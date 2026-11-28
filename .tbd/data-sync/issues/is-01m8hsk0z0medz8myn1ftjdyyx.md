@@ -5,7 +5,7 @@ title: Serve and link source-qualified code views
 kind: task
 status: in_progress
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -26,7 +26,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:53.055Z
-updated_at: 2026-11-28T23:04:25.103Z
+updated_at: 2026-11-28T23:24:43.871Z
 started_at: 2026-11-28T22:19:48.682Z
 ---
 Keep the source in page, data, raw media, and generated links. Point Browse code and source selection at ordinary links. Use the existing shared page lifecycle for freshness.
+
+## Notes
+
+Browser layer #941 at f56264f5 has its clean Astra follow-up in review G. It covers the source chooser, Home and View on GitHub, qualified raw and live-log reads, cached-origin commit links, and metadata-only file existence checks.
