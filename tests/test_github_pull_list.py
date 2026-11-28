@@ -2108,6 +2108,31 @@ def test_catalog_response_keeps_its_reader_after_settings_change(
     assert calls == ["graphql:all:start"]
 
 
+def test_busy_catalog_checkpoint_does_not_restart_the_open_scan(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [generated_item(7)]
+    seeded = _seed(repository, items)
+    calls = _provider(monkeypatch, items)
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(hours=2))
+
+    def read_during_commit(home: Path, slug: str) -> CatalogState | None:
+        # The parallel status scan writes the same rollback-journal database.
+        # Hold its exclusive commit phase across the first best-effort read.
+        monkeypatch.setattr(pull_list_refresh, "read_catalog", read_catalog)
+        with (
+            source_alias_lock(home, slug),
+            contextlib.closing(sqlite3.connect(_path(repository))) as db,
+        ):
+            db.execute("BEGIN EXCLUSIVE")
+            return read_catalog(home, slug)
+
+    monkeypatch.setattr(pull_list_refresh, "read_catalog", read_during_commit)
+    refreshed = asyncio.run(refresh_pull_list(repository, "open"))
+    assert refreshed.epoch == seeded.epoch
+    assert calls == ["graphql:updated:start"]
+
+
 def test_catalog_next_viewer_cannot_mix_rows_or_advance_the_checkpoint(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
