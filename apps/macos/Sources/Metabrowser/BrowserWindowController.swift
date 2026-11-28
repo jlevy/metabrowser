@@ -308,7 +308,7 @@ extension BrowserWindowController {
     private func clearNavigationHints() { showPageNavigationHints(false) }
 
     func showHistory(_ direction: HistoryDirection, fromKeyboard: Bool = false) {
-        guard historyMenu == nil, page.historyAvailable, let url = page.navigationState.url,
+        guard historyMenu == nil, page.historyAvailable,
               let current = page.webView.backForwardList.currentItem
         else { return }
         let items = page.historyItems(direction)
@@ -340,7 +340,7 @@ extension BrowserWindowController {
             menuItem.toolTip = title + "\n" + entry.item.url.absoluteString
             menuItem.setAccessibilityLabel(title)
             menuItem.representedObject = HistorySelection(
-                page: page, view: page.webView, current: current, url: url, item: entry.item, direction: direction)
+                page: page, view: page.webView, current: current, item: entry.item, direction: direction)
             menu.addItem(menuItem)
         }
         let originalPage = page
@@ -355,7 +355,7 @@ extension BrowserWindowController {
 
     @objc private func selectHistory(_ sender: NSMenuItem) {
         guard let selection = sender.representedObject as? HistorySelection, selection.page === page,
-              let view = selection.view, page.navigationState.url?.absoluteString == selection.url.absoluteString
+              let view = selection.view
         else { return }
         page.traverseHistory(to: selection.item, direction: selection.direction, from: selection.current, in: view)
     }
@@ -421,7 +421,6 @@ private struct HistorySelection {
     weak var page: FolderPage?
     weak var view: WKWebView?
     let current: WKBackForwardListItem
-    let url: URL
     let item: WKBackForwardListItem
     let direction: HistoryDirection
 }

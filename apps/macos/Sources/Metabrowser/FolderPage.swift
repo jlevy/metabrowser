@@ -999,17 +999,20 @@ extension FolderPage {
     }
 
     var navigationState: FolderNavigationState {
-        let url = committedURL
+        let showingPage = endpoint != nil && !container.showsStatus && hasCommittedDocument
         return FolderNavigationState(
-            url: url, back: url != nil && !historyItems(.back).isEmpty,
-            forward: url != nil && !historyItems(.forward).isEmpty)
+            url: committedURL, back: showingPage && webView.canGoBack,
+            forward: showingPage && webView.canGoForward)
     }
 
     func historyItems(_ direction: HistoryDirection) -> [WKBackForwardListItem] {
-        guard committedURL != nil else { return [] }
+        let state = navigationState
+        guard direction == .back ? state.back : state.forward else { return [] }
         let list = webView.backForwardList
         let items = direction == .back ? Array(list.backList.reversed()) : list.forwardList
-        return Array(items.prefix { policy.isAppOrigin($0.url) })
+        return Array(items.prefix {
+            policy.decide($0.url, isMainFrame: true, isLinkClick: false) == .allow
+        })
     }
 
     func historyLabel(for item: WKBackForwardListItem) -> NavigationHistoryRequests.Label? {
@@ -1017,8 +1020,14 @@ extension FolderPage {
     }
 
     func moveInHistory(_ direction: HistoryDirection) {
-        guard let target = historyItems(direction).first else { return }
-        traverseHistory(to: target, direction: direction, from: webView.backForwardList.currentItem, in: webView)
+        guard historyAvailable, host?.page === self else { return }
+        let state = navigationState
+        switch direction {
+        case .back:
+            if state.back { webView.goBack() }
+        case .forward:
+            if state.forward { webView.goForward() }
+        }
     }
 
     func traverseHistory(
