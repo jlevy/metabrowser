@@ -420,6 +420,8 @@ class TableSourceSpec(BaseModel):
         pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
         description="For folder tables, a bounded predicate receiving the directory path.",
     )
+    pinned_offer: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    pinned_adapter: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 
 
 # The plugin that owns the table routes; a plugin declaring a [[table_source]] requires it.
@@ -584,6 +586,10 @@ class PluginManifest(BaseModel):
         local_kinds = {kr.id for kr in self.kind}
         source_kinds: set[str] = set()
         for spec in self.table_source:
+            if (spec.pinned_offer or spec.pinned_adapter) and (
+                spec.kind != "folder" or not (spec.pinned_offer and spec.pinned_adapter)
+            ):
+                problems.append("pinned folder tables require both pinned_offer and pinned_adapter")
             if spec.kind == "folder" and spec.offer is None:
                 problems.append("a folder table source requires an offer")
             elif spec.kind != "folder" and spec.offer is not None:

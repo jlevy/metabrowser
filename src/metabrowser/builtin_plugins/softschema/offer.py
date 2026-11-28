@@ -13,12 +13,12 @@ from metabrowser.ignore_filter import IgnoreMode, make_ignore_filter
 # On Patch the Conference and Universe, the median offer took 0.01 ms at
 # the root and at most 0.22 ms in people/, over 20 reads with a warm filesystem.
 # The entry cap bounds shallow traversal even when the folder holds no records.
-_ENTRY_LIMIT = 40
-_SNIFF_BYTES = 4096
+OFFER_ENTRY_LIMIT = 40
+SNIFF_BYTES = 4096
 # Resolving the sampled pointers in people/ took 14–26 ms on the same corpora,
 # after importing the reader. Reuse that inference within the refresh window.
-_POINTER_SAMPLE_LIMIT = 6
-_POINTER_BYTES = 64 * 1024
+POINTER_SAMPLE_LIMIT = 6
+POINTER_BYTES = 64 * 1024
 _DATA_SUFFIXES = (".md", ".json", ".yaml", ".yml")
 _SCHEMA_FOLDERS = ("_schemas", "schemas")
 
@@ -38,8 +38,12 @@ def _read(path: Path, limit: int) -> bytes:
 
 
 def _sniff(path: Path) -> bool:
-    prefix = _read(path, _SNIFF_BYTES)
-    if path.suffix == ".md":
+    prefix = _read(path, SNIFF_BYTES)
+    return has_schema_marker(path.suffix, prefix)
+
+
+def has_schema_marker(suffix: str, prefix: bytes) -> bool:
+    if suffix == ".md":
         parts = prefix.splitlines()
         if not parts or parts[0].strip() != b"---":
             return False
@@ -53,7 +57,7 @@ def _sniff(path: Path) -> bool:
 
 
 def _samples(folder: Path) -> Iterator[Path]:
-    remaining = _ENTRY_LIMIT
+    remaining = OFFER_ENTRY_LIMIT
     candidates = [folder]
     while candidates and remaining:
         candidate = candidates.pop(0)
@@ -86,25 +90,10 @@ def offers_collection(folder: Path) -> bool:
 
 
 def _schema_pointer(path: Path, served_root: Path) -> Path | None:
-    from softschema import parse_schema_metadata
-    from softschema.validate import parse_frontmatter_text, parse_yaml_text
-
     try:
-        content = _read(path, _POINTER_BYTES + 1)
-        if len(content) > _POINTER_BYTES:
-            return None
-        text = content.decode()
-        if path.suffix == ".md":
-            _, document = parse_frontmatter_text(text, source=path.name)
-        else:
-            document = parse_yaml_text(text, source=path.name)
-        metadata = (
-            parse_schema_metadata(document.get("softschema"))
-            if isinstance(document, dict)
-            else None
-        )
-        ref = metadata.schema_ref if metadata is not None else None
-        if not ref or Path(ref).is_absolute() or PureWindowsPath(ref).drive or "\\" in ref:
+        content = _read(path, POINTER_BYTES + 1)
+        ref = relative_schema_pointer(path.name, content)
+        if ref is None:
             return None
         target = Path(os.path.normpath(path.parent / ref))
         if (
@@ -118,6 +107,31 @@ def _schema_pointer(path: Path, served_root: Path) -> Path | None:
     return None
 
 
+def relative_schema_pointer(name: str, content: bytes) -> str | None:
+    from softschema import parse_schema_metadata
+    from softschema.validate import parse_frontmatter_text, parse_yaml_text
+
+    if len(content) > POINTER_BYTES:
+        return None
+    try:
+        text = content.decode()
+        if name.endswith(".md"):
+            _, document = parse_frontmatter_text(text, source=name)
+        else:
+            document = parse_yaml_text(text, source=name)
+        metadata = (
+            parse_schema_metadata(document.get("softschema"))
+            if isinstance(document, dict)
+            else None
+        )
+        ref = metadata.schema_ref if metadata is not None else None
+        if not ref or ref.startswith("/") or PureWindowsPath(ref).drive or chr(92) in ref:
+            return None
+        return ref
+    except ValueError:
+        return None
+
+
 def collection_root(folder: Path, served_root: Path) -> Path:
     """Find the served ancestor that contains the folder and its sampled schemas."""
     return _sample_root(folder, served_root, int(time.monotonic() // 3))
@@ -129,7 +143,7 @@ def _sample_root(folder: Path, served_root: Path, _refresh_window: int) -> Path:
 
     ignored = make_ignore_filter(served_root, IgnoreMode.default)
     schemas = []
-    for entry in islice(_samples(folder), _POINTER_SAMPLE_LIMIT):
+    for entry in islice(_samples(folder), POINTER_SAMPLE_LIMIT):
         if ignored(entry.relative_to(served_root)):
             continue
         target = _schema_pointer(entry, served_root)

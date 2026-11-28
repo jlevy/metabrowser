@@ -5625,7 +5625,12 @@ def _table_source_declarations() -> list[TableSourceDeclaration]:
             continue
         out.extend(
             TableSourceDeclaration(
-                plugin=plugin.name, kind=spec.kind, adapter=spec.adapter, offer=spec.offer
+                plugin=plugin.name,
+                kind=spec.kind,
+                adapter=spec.adapter,
+                offer=spec.offer,
+                pinned_offer=spec.pinned_offer,
+                pinned_adapter=spec.pinned_adapter,
             )
             for spec in plugin.manifest.table_source
         )
@@ -5671,6 +5676,7 @@ install_table_sources(
 def _views_for_kind(
     kind: str,
     *,
+    pinned_table: bool = False,
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
@@ -5708,7 +5714,7 @@ def _views_for_kind(
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         if _FOLDER_OFFERS:
-            out = _offered_folder_views(out, target)
+            out = _offered_folder_views(out, target, pinned_table=pinned_table)
         # The folder's tab strip groups the two data views before the Treemap.
         positions = {view["id"]: index for index, view in enumerate(out)}
         table = positions.get("table")
@@ -5726,7 +5732,9 @@ def _views_for_kind(
     return live_view_keys(out)
 
 
-def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> list[dict[str, Any]]:
+def _offered_folder_views(
+    views: list[dict[str, Any]], target: Path | None, *, pinned_table: bool = False
+) -> list[dict[str, Any]]:
     """Keep each offered folder view only where its predicate accepts *target*.
 
     A predicate that raises is logged and its view left out, so one plugin cannot take
@@ -5739,7 +5747,7 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
     offered_default: str | None = None
     for view in views:
         view_id = view["id"]
-        if view_id not in _FOLDER_OFFERS:
+        if view_id not in _FOLDER_OFFERS or (pinned_table and view_id == "table"):
             kept.append(view)
             continue
         predicate = _FOLDER_OFFERS[view_id]

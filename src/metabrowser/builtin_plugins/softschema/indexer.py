@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 _FORMAT = "softschema-collection-v2"
 _REFRESH_SECONDS = 3.0
-_INDEX_LIMIT = 4
+INDEX_LIMIT = 4
 # Leave time for the CLI's 30-second request deadline to return the index state.
 INDEX_WAIT_SECONDS = 20.0
 COLLECTION_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softschema-collection")
@@ -183,7 +183,7 @@ def index_for(root: Path, served_root: Path) -> CollectionIndex:
         if index is None:
             index = CollectionIndex(root, served_root)
             _INDEXES[key] = index
-            if len(_INDEXES) > _INDEX_LIMIT:
+            if len(_INDEXES) > INDEX_LIMIT:
                 _, oldest = _INDEXES.popitem(last=False)
                 oldest.stop()
         else:

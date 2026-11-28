@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
     schema = b'{"type":"object","x-softschema":{"contract":"example:Item/v1"}}'
     record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\n"
-    name = "records/g1-café.yaml"
+    name = "records/C:\\g1-café.yaml"
     store, commit = fast_import_store(
         tmp_path,
         {name.encode(): record, b"schemas/item.schema.json": schema, b".hidden/item.yaml": record},
@@ -202,5 +202,51 @@ def test_scoped_pinned_tables_keep_cross_folder_links(tmp_path: Path) -> None:
         finally:
             session.close()
             await subject.aclose()
+
+    asyncio.run(run())
+
+
+def test_opened_folder_scopes_pin_offer_index_table_and_source_routes(tmp_path: Path) -> None:
+    from tests.git_pin_harness import pinned_client
+
+    record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\nname: example\n"
+    files = {
+        b"a-unrelated/notes.json": b"[0" + b",0" * (600 * 1024) + b"]",
+        b"work/experiments/records/g1-person.yaml": record,
+        b"work/experiments/schemas/item.schema.json": b'{"x-softschema":{"contract":"example:Item/v1"}}',
+    }
+    store, commit = fast_import_store(tmp_path, files)
+    folder = wire_path("work/experiments/records")
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            page = await client.get("/api/file", params={"path": folder})
+            assert page.status_code == 200, page.text
+            assert "table" in {view["id"] for view in page.json()["views"]}
+            opened = await client.get(
+                "/api/plugin/softschema/collection", params={"path": folder, "wait": "1"}
+            )
+            assert opened.status_code == 200, opened.text
+            catalog = opened.json()
+            assert (catalog["state"], catalog["complete"], catalog["root"]) == (
+                "ready",
+                True,
+                wire_path("work/experiments"),
+            )
+            (table,) = catalog["tables"]
+            assert table["id"] == "example:Item/v1" and table["count"] == 1
+            address = {"path": folder, "table": table["id"]}
+            rows = await client.get("/api/plugin/table/rows", params=address)
+            assert rows.status_code == 200, rows.text
+            detail = await client.get(
+                "/api/plugin/table/record", params={**address, "key": rows.json()["rows"][0]["key"]}
+            )
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["source_path"] == wire_path(
+                "work/experiments/records/g1-person.yaml"
+            )
+            assert (
+                await client.get("/raw", params={"path": detail.json()["source_path"]})
+            ).content == record
 
     asyncio.run(run())

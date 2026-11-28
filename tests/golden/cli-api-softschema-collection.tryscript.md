@@ -75,3 +75,16 @@ $ jq -c '{label,source_path}' detail.json
 {"label":"Ada Lovelace","source_path":"people/ada.json"}
 ? 0
 ```
+
+## Test: read the same collection from a pinned Git revision
+
+```console
+$ git -C library init -q -b main && git -C library add . && git -C library -c user.name=Test -c user.email=test@example.invalid commit -q -m collection
+? 0
+```
+
+```console
+$ metab library --ref main --api '/api/plugin/softschema/collection?path=g1-cGVvcGxl&wait=1' --format json > pin.json && jq -c '{root,state,complete,tables}' pin.json
+{"root":"","state":"ready","complete":true,"tables":[{"id":"example:Person/v1","label":"Person/v1","count":1}]}
+? 0
+```

@@ -79,6 +79,7 @@ PLUGIN_API_EXPORTS = {
     "Filter",
     "FilterOp",
     "FolderTableHandle",
+    "PinnedFolderHandle",
     "FolderTableSourceAdapter",
     "Order",
     "PageReason",

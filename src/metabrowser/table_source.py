@@ -41,19 +41,24 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, get_args
 
 from metabrowser.content_errors import ContentReadError
 from metabrowser.settings import SLOW_OPERATION_LOG_SECONDS
 from metabrowser.source import (
     ContentRef,
     ContentWindow,
+    SourceSession,
     get_source_session,
     read_content_window,
     resolve_content,
     resolve_content_container,
     resolve_session_identity,
 )
+
+if TYPE_CHECKING:
+    from metabrowser.git.tree_source import GitRevisionSubject, GitTreeEntry
+
 
 # ── Bounds ─────────────────────────────────────────────────────
 #
@@ -1010,6 +1015,8 @@ class TableSourceDeclaration:
     kind: str
     adapter: str
     offer: str | None = None
+    pinned_offer: str | None = None
+    pinned_adapter: str | None = None
 
 
 ContentKindClassifier = Callable[[ContentRef], Awaitable[str | None]]
@@ -1106,6 +1113,45 @@ def _open_folder_table_source(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class PinnedFolderHandle:
+    """A canonical Git directory and the session owning its immutable subject."""
+
+    session: SourceSession
+    subject: GitRevisionSubject
+    entry: GitTreeEntry
+
+
+async def resolve_pinned_folder(session: SourceSession, path: str) -> PinnedFolderHandle | None:
+    from metabrowser.git.tree_source import GitPath, GitPathError, GitRevisionSubject
+
+    subject = session.subject
+    if not session.lease.held or not isinstance(subject, GitRevisionSubject):
+        return None
+    try:
+        located = GitPath.from_wire(path)
+    except GitPathError:
+        return None
+    entry = await subject.tree_source.resolve_path(located)
+    if entry is None or not entry.is_tree or not session.lease.held:
+        return None
+    return PinnedFolderHandle(session, subject, entry)
+
+
+async def pinned_folder_declaration(handle: PinnedFolderHandle) -> TableSourceDeclaration | None:
+    for declaration in _REGISTRY.folder_sources:
+        if declaration.pinned_offer is None:
+            continue
+        module, _, name = declaration.pinned_offer.partition(":")
+        offer = cast(
+            Callable[[PinnedFolderHandle], Awaitable[bool]],
+            getattr(importlib.import_module(module), name),
+        )
+        if await offer(handle) and handle.session.lease.held:
+            return declaration
+    return None
+
+
 async def open_table_source(
     path: str, *, selected_table: str | None = None, wait: bool = False
 ) -> OpenedTableSource:
@@ -1121,7 +1167,20 @@ async def open_table_source(
     propagate.
     """
 
-    root = get_source_session().subject.filesystem_root
+    session = get_source_session()
+    root = session.subject.filesystem_root
+    if root is None and any(item.pinned_offer for item in _REGISTRY.folder_sources):
+        pinned = await resolve_pinned_folder(session, path)
+        if pinned is not None:
+            declaration = await pinned_folder_declaration(pinned)
+            if declaration is not None and declaration.pinned_adapter is not None:
+                module, _, name = declaration.pinned_adapter.partition(":")
+                make = cast(
+                    Callable[[PinnedFolderHandle, bool], Awaitable[TableSource]],
+                    getattr(importlib.import_module(module), name),
+                )
+                source = await make(pinned, wait)
+                return OpenedTableSource(path, "folder", source, selected_table or "", folder=True)
     if root is not None and _REGISTRY.folder_sources:
         folder = await asyncio.to_thread(
             _open_folder_table_source, path, selected_table, root, wait
@@ -1198,6 +1257,7 @@ __all__ = [
     "Cell",
     "FieldRef",
     "FolderTableHandle",
+    "PinnedFolderHandle",
     "FolderTableSourceAdapter",
     "FieldType",
     "Filter",

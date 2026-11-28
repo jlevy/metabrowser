@@ -16,7 +16,7 @@ from metabrowser.plugin_api import (
 )
 
 from .offer import offers_collection
-from .source import adapter
+from .source import CollectionSource, adapter
 
 
 def _collection(path: str, *, wait: bool) -> dict[str, Any] | None:
@@ -24,6 +24,10 @@ def _collection(path: str, *, wait: bool) -> dict[str, Any] | None:
     if folder is None or not offers_collection(folder):
         return None
     source = adapter(FolderTableHandle(path, folder, served_root(), wait))
+    return _answer(path, source)
+
+
+def _answer(path: str, source: CollectionSource) -> dict[str, Any]:
     version = source.version
     snapshot = version.snapshot
     return {
@@ -45,9 +49,23 @@ def _collection(path: str, *, wait: bool) -> dict[str, Any] | None:
 async def collection_handler(request: Request) -> JSONResponse:
     path = request.query_params.get("path", "")
     try:
-        output = await run_in_threadpool(
-            _collection, path, wait=request.query_params.get("wait") == "1"
-        )
+        from metabrowser.source import get_source_session
+
+        session = get_source_session()
+        wait = request.query_params.get("wait") == "1"
+        if session.subject.filesystem_root is None:
+            from metabrowser.table_source import resolve_pinned_folder
+
+            from .pinned_index import offers_pinned, open_pinned
+
+            handle = await resolve_pinned_folder(session, path)
+            if handle is None or not await offers_pinned(handle):
+                output = None
+            else:
+                source = await open_pinned(handle, wait)
+                output = await run_in_threadpool(_answer, path, source)
+        else:
+            output = await run_in_threadpool(_collection, path, wait=wait)
     except ContentReadError as error:
         return JSONResponse(content_error_wire(error), status_code=error.http_status)
     if output is None:

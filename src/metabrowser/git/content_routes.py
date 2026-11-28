@@ -1963,7 +1963,9 @@ def _git_readme_child(
     return by_name.get(chosen), truncated
 
 
-def _folder_views(*, readme: bool, tally: GitTreeTally | None) -> list[dict[str, Any]]:
+def _folder_views(
+    *, readme: bool, tally: GitTreeTally | None, pinned_table: bool = False
+) -> list[dict[str, Any]]:
     """Overview when a README or complete tally exists; treemap needs sizes.
 
     Overview alone has no other tab to switch to, so it is served without its key.
@@ -1975,7 +1977,14 @@ def _folder_views(*, readme: bool, tally: GitTreeTally | None) -> list[dict[str,
         wanted.add("overview")
     if complete:
         wanted.add("treemap")
-    return live_view_keys([view for view in _views_for_kind("folder") if view.get("id") in wanted])
+    if pinned_table:
+        wanted.add("table")
+        from metabrowser.server import _views_for_kind as merged_views
+
+        views = merged_views("folder", pinned_table=True, active_content=False)
+    else:
+        views = _views_for_kind("folder")
+    return live_view_keys([view for view in views if view.get("id") in wanted])
 
 
 def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
@@ -1992,6 +2001,7 @@ def _tree_file_payload(
     children: tuple[GitTreeEntry, ...],
     *,
     tally: GitTreeTally | None,
+    pinned_table: bool = False,
 ) -> dict[str, Any]:
     """SPA folder chrome. Keep Git ``tree`` identity; omit mtime and ignore."""
 
@@ -2001,7 +2011,7 @@ def _tree_file_payload(
         "type": "folder",
         "kind": "folder",
         "name": _display_basename(entry.path),
-        "views": _folder_views(readme=readme is not None, tally=tally),
+        "views": _folder_views(readme=readme is not None, tally=tally, pinned_table=pinned_table),
         "readme_path": readme.path.to_wire() if readme else "",
         "readme_search_truncated": truncated,
         **_dir_tally_payload(tally),
@@ -2287,8 +2297,22 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
+            from metabrowser.source import get_source_session
+            from metabrowser.table_source import PinnedFolderHandle, pinned_folder_declaration
+
+            session = get_source_session()
+            offered = (
+                entry.path == path
+                and session.subject is subject
+                and session.lease.held
+                and await pinned_folder_declaration(PinnedFolderHandle(session, subject, entry))
+                is not None
+            )
             payload = _tree_file_payload(
-                entry, children, tally=None if index is None else index.tally()
+                entry,
+                children,
+                tally=None if index is None else index.tally(),
+                pinned_table=offered,
             )
             return _json(_with_requested_path(payload, entry, path, ages))
         if entry.is_gitlink:

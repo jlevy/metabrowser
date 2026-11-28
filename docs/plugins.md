@@ -504,8 +504,13 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   require `table`. Operator-directory plugins run without Python adapters.
 - A folder table source declares an `offer` callable that receives a directory and
   returns whether the source can serve it.
-  Its adapter takes a `FolderTableHandle`. The shared table routes accept the folder as
-  `path` and the contract or table ID as a separate `table` parameter.
+  Its adapter takes a `FolderTableHandle`. To serve cached Git revisions, add both
+  `pinned_offer` and `pinned_adapter`. These async callables receive a
+  `PinnedFolderHandle` carrying the captured source session, revision subject, and
+  directory entry. The adapter also receives the request’s `wait` flag.
+  Keep the offer bounded and start work when the table opens.
+  The shared table routes accept the folder as `path` and the contract or table ID as a
+  separate `table` parameter.
 - Read through `handle.read_window(max_bytes=...)`, which answers on a folder and on a
   Git pin alike; `handle.local_path` is the real path on a served folder, or None.
 - `generation()` only stats files and reads bounded headers.
