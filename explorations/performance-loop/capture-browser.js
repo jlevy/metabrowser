@@ -2141,6 +2141,41 @@ async function capture(options) {
         values: event.args.map((argument) => argument.value ?? argument.description ?? ""),
       });
     });
+    const responseDiagnostics = [];
+    let compactReplacements = 0;
+    session.on("Network.responseReceived", ({response}) => {
+      const url = new URL(response.url);
+      if (response.status >= 400 || url.pathname === "/api/rollup") {
+        responseDiagnostics.push({url: url.pathname + url.search, status: response.status});
+      }
+    });
+    await session.send("Network.enable");
+    if (process.env.ATTR_CASE === "nomap") {
+      session.on("Fetch.requestPaused", (event) => {
+        const body = "export function mountCompactTreemap(){return {dispose(){},follow(){},async refresh(){}}}";
+        compactReplacements += 1;
+        void session.send("Fetch.fulfillRequest", {
+          requestId: event.requestId, responseCode: 200,
+          responseHeaders: [{name: "Content-Type", value: "text/javascript"}],
+          body: Buffer.from(body).toString("base64"),
+        });
+      });
+      await session.send("Fetch.enable", {patterns: [{urlPattern: "*treemap-compact.js*"}]});
+    }
+    await session.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => {
+        window.__attrFrames = [];
+        new PerformanceObserver(list => {
+          for (const e of list.getEntries()) window.__attrFrames.push({
+            start: e.startTime, duration: e.duration, blocking: e.blockingDuration,
+            scripts: Array.from(e.scripts || [], s => ({
+              fn: s.sourceFunctionName, url: s.sourceURL, pos: s.sourceCharPosition,
+              invoker: s.invoker, duration: s.duration, forced: s.forcedStyleAndLayoutDuration,
+            })),
+          });
+        }).observe({type:"long-animation-frame", buffered:true});
+      })()`,
+    });
     await session.send("Page.enable");
     await session.send("Runtime.enable");
     await session.send("Emulation.setDeviceMetricsOverride", {
@@ -2311,6 +2346,16 @@ async function capture(options) {
       throw new Error("CDP interaction did not reach the page as trusted input");
     }
     assertControlledInputCount(payload.interaction_inputs, inputPulseCount);
+    payload.attribution = {
+      frames: await evaluate(session, "window.__attrFrames"),
+      resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
+      responses: responseDiagnostics,
+      compactReplacements,
+    };
+    if (process.env.ATTR_CASE === "nomap" && compactReplacements !== 1) {
+      throw new Error("compact module substitution count: " + compactReplacements);
+    }
+
     payload.page_exceptions = pageExceptions;
     // Close the responsiveness profile before forcing collection. Otherwise
     // measurement-only GC extends the profile after the input pulse stops,
