@@ -13,7 +13,6 @@ from starlette.responses import JSONResponse
 
 from metabrowser.checkout_revisions import checkout_revisions
 from metabrowser.content_errors import ContentReadError
-from metabrowser.git.tree_source import GitPath, GitRevisionSubject, GitRootIndexMemo
 from metabrowser.inventory_engine.contract import canonical_inventory_path
 from metabrowser.mirror_refresh import (
     InvalidSelectionError,
@@ -21,7 +20,12 @@ from metabrowser.mirror_refresh import (
     SelectionNotFoundError,
     mirror_session,
 )
-from metabrowser.source import RepositorySubject, UnsupportedSourceCapabilityError, source_for_read
+from metabrowser.source import (
+    RepositorySubject,
+    UnsupportedSourceCapabilityError,
+    as_git_revision_subject,
+    source_for_read,
+)
 from metabrowser.view_routes import TreeRoute, TreeSource, decode_tree_route, is_valid_tree_source
 
 if TYPE_CHECKING:
@@ -77,6 +81,8 @@ def _read_source(params: QueryParams) -> tuple[TreeSource, str | None] | None:
 
 def _file_query(params: QueryParams, view: TreeRoute, subject: RepositorySubject) -> bytes:
     if subject.filesystem_root is None:
+        from metabrowser.git.tree_source import GitPath
+
         path = GitPath.from_segments(*view.path).to_wire()
     else:
         try:
@@ -91,12 +97,15 @@ def _file_query(params: QueryParams, view: TreeRoute, subject: RepositorySubject
 
 
 def _reuse_root_index(app: Starlette, subject: RepositorySubject) -> None:
-    if not isinstance(subject, GitRevisionSubject):
+    pin = as_git_revision_subject(subject)
+    if pin is None:
         return
+    from metabrowser.git.tree_source import GitRootIndexMemo
+
     memo = getattr(app.state, "qualified_root_indexes", None)
     if not isinstance(memo, GitRootIndexMemo):
         memo = app.state.qualified_root_indexes = GitRootIndexMemo()
-    subject.tree_source.share_root_index(memo)
+    pin.tree_source.share_root_index(memo)
 
 
 @asynccontextmanager
