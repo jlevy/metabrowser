@@ -1,0 +1,1 @@
+- Made hour-based relative ages bold while preserving their existing color.

@@ -1323,7 +1323,7 @@
   /* as light at normal 400, */
   /* so medium (500) is the */
   /* legibility floor */
-  --file-age-weight-recent: var(--weight-bold); /* live, seconds, minutes pop */
+  --file-age-weight-recent: var(--weight-bold); /* live, seconds, minutes, hours pop */
   /* Live remains a distinct activity state, but it and the under-one-
      minute bucket share the freshest visual, a warm amber a step before
      the minute tier's yellow. It was oklch(74% 0.22 55), an orange too
@@ -3983,7 +3983,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   font-weight: var(--file-age-weight);
   font-variant-numeric: var(--tabular-numerals);
 }
-:is(.age-live, .age-sec, .age-min) {
+:is(.age-live, .age-sec, .age-min, .age-hr) {
   font-weight: var(--file-age-weight-recent);
 }
 /* No margin: indentation is the rows' own left padding (see .tree-item),
