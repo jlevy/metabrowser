@@ -5,11 +5,20 @@ title: Resolve repeatable 0.14.0 release startup and interaction regressions
 kind: bug
 status: in_progress
 priority: 1
-version: 4
+version: 5
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46196273297
     at: 2026-11-28T22:44:07.426Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/950
+    at: 2026-11-28T23:09:48.523Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46198227652
+    at: 2026-11-28T23:09:48.524Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46200062749
+    at: 2026-11-28T23:09:48.524Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -19,7 +28,7 @@ parent_id: is-01m8hmakgyx3k77mn13v0yj6ek
 hold: null
 hold_until: null
 created_at: 2026-11-28T22:39:33.225Z
-updated_at: 2026-11-28T22:45:08.587Z
+updated_at: 2026-11-28T23:09:48.524Z
 started_at: 2026-11-28T22:44:08.126Z
 ---
 Early CLI 0.14 performance run 46196273297, control v0.13.0 at 51ca65a3 and candidate a853d653. Five complete pairs passed absolute budgets and preserved ordered rows, but relative TTFB, FCP, interaction latency, and backend first row exceeded the 1.3x release tolerance repeatedly. Trace and address the cause, then rerun exact integrated candidate before publishing.
