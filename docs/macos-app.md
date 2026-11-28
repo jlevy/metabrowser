@@ -1,19 +1,25 @@
 # The macOS App
 
-The Metabrowser app is an alpha preview built from source;
-[Release Status](installation.md#release-status) says what that means today, and
-[Installation](installation.md#the-macos-app) says how to build it.
+Metabrowser opens each folder or GitHub repository in its own Mac window.
+You can open folders from Finder, switch between recent items, and return to your
+windows when you next launch the app.
+Each window shows the same files, history, and pull requests as the web browser, served
+by the `metab` the app runs for that folder.
 
-The app is a native shell over `metab`. Everything inside a window is the page `metab`
-serves, the same page a browser shows; View on GitHub shows the item’s page on
-github.com in a popover over it.
-What the app adds is what a browser tab cannot give:
+The app is a developer preview.
+To build it and select a compatible `metab`, follow
+[the installation guide](installation.md#the-macos-app).
+Once the app is open:
 
-- a window per folder or GitHub repository, each with its own server, which the app
-  starts and stops;
-- a Dock icon, and folders opened from Finder with Open With or dropped on the icon;
-- native menus, recent items, and the last session restored;
-- the item’s page on github.com a click away, with one GitHub sign-in for every window.
+- Press **Command-O** to open a folder or file.
+  To explore its contents, see [Browsing Files](browsing-files.md).
+- Press **Command-L** to open a GitHub repository or pull request.
+  See [Opening GitHub Links](#opening-github-links).
+- To show a file or review from a terminal, see
+  [Opening From a Terminal or an Agent](#opening-from-a-terminal-or-an-agent).
+- If a folder fails to start, choose **Help > Check Setup…** to see which runtime and
+  tools the app found.
+  See [Checking the Setup](#checking-the-setup).
 
 ## Opening Folders and Files
 
@@ -53,10 +59,12 @@ metab ./notes/report.md --present
 metab https://github.com/owner/repo/pull/123 --present
 ```
 
-`metab ROOT --present` hands a folder, a file, or a GitHub URL to the app and says what
-it sent; the app opens it as it opens a folder from Finder, and starts if it is not
-running. [The command-line guide](command-line.md#presenting-a-target---present) has the
-report, its codes, and `--dry-run`, which checks a target without sending it.
+`metab ROOT --present` asks the installed app to open a folder, file, or GitHub URL and
+starts the app if needed.
+With the default settings, it opens a browser when no app is installed.
+Use `--open-in app` to require the app.
+The [command-line guide](command-line.md#presenting-a-target---present) describes the
+report, exit codes, and `--dry-run`, which checks a target without sending it.
 
 - **Which app:** `--present` asks LaunchServices, so it finds the app wherever macOS has
   registered it: an installed release first, then a development build, which is what
