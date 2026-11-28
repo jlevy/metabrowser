@@ -299,10 +299,10 @@ folder’s Markdown is not changed.
   children. A list of records opens as a grid with one row per record and columns for its
   keys. **Tree** (`V`) shows the parsed hierarchy.
   **Source** (`S`) shows the file as written, including its punctuation and whitespace.
-  Use Source when a value cannot be displayed or a preview ends before the field you
-  need.
-- **Copying a field or subtree** in Values works from the row.
-  Hover over it or focus its controls with the keyboard.
+  For a large YAML file, **Load more** can request a larger preview when the control is
+  available. Use Source to read the file as written.
+- **Copying a field or subtree** in Values starts with the key, index, or value.
+  Hover over the part you want to copy or focus its button with the keyboard.
   The key or index has its own copy button.
   A leaf’s value button copies its text, so a quoted string copies without its
   surrounding quotes. For a complete mapping or list, the button beside the value copies

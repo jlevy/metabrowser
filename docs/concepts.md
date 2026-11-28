@@ -32,7 +32,9 @@ An **artifact** is an item you inspect, such as a Markdown report, a log, or a d
 Its **kind** determines which views are available.
 For a JSON file, **Values** lets you read fields and records, **Tree** exposes the
 nesting, and **Source** shows how the file was written.
-Switching views keeps the same file and revision.
+Switching views keeps the same file.
+A pinned source keeps the same revision, and a filesystem view can pick up changes as
+the file is edited.
 
 A **plugin** can recognize a kind, add a view, or supply data for an existing view.
 For example, the SoftSchema plugin recognizes a folder of records on disk and offers

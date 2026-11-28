@@ -58,9 +58,9 @@ metab --present . --path docs/plan.md --open-in browser --format json
 
 The browser handoff reports the server’s process ID and its address once ready.
 The agent can reuse that address for other pages under the same root and stop the server
-when you are done. For a page that `--present` cannot address, or when the agent runs on
-a machine whose browser you cannot see, the agent starts a server without opening a
-browser and gives you the address:
+when you are done. On the same machine, an agent can use `--no-open` if it cannot reach
+the browser or `--present` cannot address the page.
+It gives you the local address:
 
 ```shell
 metab . --no-open
@@ -75,8 +75,12 @@ Serving /path/to/repo at http://127.0.0.1:<port>/view/docs/plan.md
 ```
 
 The port is the first free one from 8411, so the agent reads it from that line.
-`--no-open` leaves the choice of browser and window to you: the agent may run headless,
-in a sandbox, or on another machine.
+`--no-open` leaves the choice of browser to you.
+The loopback address is reachable on that computer.
+For files on a remote machine, run
+`metab --remote example-host --path /srv/shared-files` on your computer to open the view
+through an SSH tunnel.
+See [Remote Directories](command-line.md#remote-directories).
 
 One server serves every page under its folder, so the agent can hand you several
 addresses on the same port.
