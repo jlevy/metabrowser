@@ -391,7 +391,7 @@ try {
   same(
     "and says one warning and its remedy",
     await evaluate(`document.querySelector(".github-pull-guide-stale").textContent`),
-    "This guide was written for an earlier version of this pull request, so steps marked changed may not match it. Its author can update the guide.",
+    "This guided review was written for an earlier version of this pull request. The author can update it to reflect the current changes.",
   );
   same(
     "the steps it marks",

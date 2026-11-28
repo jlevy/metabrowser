@@ -8116,7 +8116,10 @@ In the grid, keyed records expose a linked label, and the record’s source is a
 file link. A collection’s Tables button and a record’s return button use
 [Parent Navigation](#parent-navigation).
 [Shared structured data views](project/specs/active/plan-2026-11-26-structured-data-views.md)
-defines Table, Tree and Source for nested YAML and JSON across the main app.
+defines Values, Tree, and Source for nested YAML and JSON across the main app.
+In Values, copy controls appear beside scalar fields or values on hover, and complete
+containers offer whole-subtree copy.
+These rows have a steady background while their controls appear.
 
 | Class | Rule |
 | --- | --- |
