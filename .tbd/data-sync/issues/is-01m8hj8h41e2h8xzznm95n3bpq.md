@@ -5,7 +5,7 @@ title: Unify page history and add native Back, Forward, and URL controls
 kind: feature
 status: in_progress
 priority: 2
-version: 14
+version: 16
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -19,10 +19,12 @@ child_order_hints:
   - is-01m8hp1xrk0r5pt9a5dc0b8qef
   - is-01m8hp1yg64decx13svd9pde09
   - is-01m8hp1z3amzj1rf3m309t1hcc
+  - is-01m8j4g528gsf9jr49dgxvt1gb
+  - is-01m8j4g5xknyrgcx6tmhdj5zhy
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:11:49.109Z
-updated_at: 2026-11-28T19:19:53.666Z
+updated_at: 2026-11-28T22:30:34.157Z
 started_at: 2026-11-28T18:18:06.017Z
 ---
 Implement phase 1 after the draft spec is reviewed. Preserve browser history and verify equivalent macOS buttons, menus, shortcuts, and link copying.
