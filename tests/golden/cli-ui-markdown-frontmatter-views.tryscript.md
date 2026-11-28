@@ -19,13 +19,17 @@ $ node tests/dom/markdown-frontmatter-views-session.js
         "roles"
       ],
       [
-        "title"
+        "roles"
       ],
       [
         "roles"
       ]
     ],
-    "row": "title: Workshop",
+    "leaf": {
+      "key": "title",
+      "value": "Workshop"
+    },
+    "row": "roles: [host,\r\n editor]",
     "copied": "[host,\r\n editor]",
     "prose": "Readable prose"
   },
@@ -37,13 +41,17 @@ $ node tests/dom/markdown-frontmatter-views-session.js
         "roles"
       ],
       [
-        "title"
+        "roles"
       ],
       [
         "roles"
       ]
     ],
-    "row": "title: Workshop",
+    "leaf": {
+      "key": "title",
+      "value": "Workshop"
+    },
+    "row": "roles: [host,\r\n editor]",
     "copied": "[host,\r\n editor]",
     "prose": "Readable prose"
   }

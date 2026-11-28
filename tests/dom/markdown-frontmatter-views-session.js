@@ -405,8 +405,8 @@ async function main() {
           fetches.push(address);
           if (params.copy) {
             assert.equal(params.copy, "row");
-            assert.deepEqual(address, ["title"]);
-            return { status: "ready", copy_text: "title: Workshop" };
+            assert.deepEqual(address, ["roles"]);
+            return { status: "ready", copy_text: `roles: ${exact}` };
           }
           if (params.source) {
             assert.deepEqual(address, ["roles"]);
@@ -481,10 +481,23 @@ async function main() {
       await turn();
     }
     await click("[…] (2 items)");
-    const copy = host.find((node) => node.getAttribute?.("aria-label") === "Copy title");
-    copy.listeners.get("click")();
+    const titleRow = host.find(
+      (node) => node.localName === "tr" && node.firstChild?.textContent === "title",
+    );
+    const beforeLeafCopy = fetches.length;
+    const keyCopy = titleRow.find((node) => node.getAttribute?.("aria-label") === "Copy key");
+    keyCopy.listeners.get("click")();
     await turn();
-    assert.equal(clipboard, "title: Workshop");
+    assert.equal(clipboard, "title");
+    const leaf = { key: clipboard };
+    const valueCopy = titleRow.find((node) => node.getAttribute?.("aria-label") === "Copy value");
+    valueCopy.listeners.get("click")();
+    await turn();
+    assert.equal(clipboard, "Workshop");
+    leaf.value = clipboard;
+    assert.equal(fetches.length, beforeLeafCopy, "leaf copies need no source request");
+    await click("Copy roles");
+    assert.equal(clipboard, `roles: ${exact}`);
     await click("Tree");
     assert.ok(host.textContent.includes("Tree of roles"));
     await click("Source");
@@ -502,6 +515,7 @@ async function main() {
     summaryText.push({
       article: inert ? "sanitized" : "trusted",
       opened: fetches,
+      leaf,
       row: clipboard,
       copied: exact,
       prose: prose.textContent,

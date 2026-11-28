@@ -22,8 +22,10 @@ shell's own page, and measures what no browserless DOM computes:
   (200 in 10 seconds) writes the place once, after the keys stop, so Enter still pushes
   the record's address; its Back link returns to the grid at the row and scroll the keys
   left; and a reload returns there too.
-- the structured kind's Table tab draws a JSON record list and its nested values in the
-  shared grid, and presents a mapping and a mixed list in the structured node table;
+- the structured kind's Values tab draws a JSON record list and its nested values in
+  the shared grid, and presents a mapping and a mixed list in the structured node table;
+- scalar copy controls sit beside their own fields and reveal independently without
+  shading the row;
 - an embedded Markdown Source excerpt numbers and wraps its own lines and preserves CRLF
   in the copy payload after expanding branches in the frontmatter table;
 - the Files scan and a plugin's index status use the same type and spinner paint;
@@ -265,7 +267,7 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     assert "math" in records["trees"][0] and "born" in records["trees"][1]
     assert measured["mappingTabs"] == ["table", "tree", "source"]
     assert measured["mappingRow"] == ["name", '"metabrowser"']
-    assert measured["mappingCopy"] == '{"name": "metabrowser"}'
+    assert measured["mappingCopy"] == ["name", "metabrowser"]
     assert measured["mixed"] == [["0", '{"name": "Ada"}'], ["name", '"Ada"'], ["1", '"Grace"']]
     assert measured["branchLayout"] == {
         "usesTableTextSize": True,

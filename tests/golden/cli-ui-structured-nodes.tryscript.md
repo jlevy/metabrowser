@@ -89,6 +89,30 @@ $ node tests/dom/structured-node-table-session.js
       "This file exceeds the Values view’s parsing limit. Original rows retained; controls retired.",
       "The file changed after this view was opened. Original rows retained; controls retired."
     ]
+  },
+  "inlineCopy": {
+    "clipboardAPIs": [
+      "writeText",
+      "write"
+    ],
+    "copied": [
+      "",
+      "  first\nsecond\t ",
+      " \tquoted \"key\"\n",
+      "unquoted \"value\"\\suffix",
+      "9007199254740993",
+      "-0",
+      "false",
+      "null",
+      "partial",
+      "kept",
+      "group:\n  inside: complete\n",
+      "0",
+      "\nitem ",
+      "{inside: complete}",
+      "\troot\n",
+      "{}"
+    ]
   }
 }
 ? 0

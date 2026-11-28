@@ -9,6 +9,183 @@ process.emitWarning = (warning, ...args) => {
   }
 };
 
+function descendants(node, matches) {
+  return node.childNodes.flatMap((child) => [
+    ...(matches(child) ? [child] : []),
+    ...descendants(child, matches),
+  ]);
+}
+
+function branchButton(node) {
+  return descendants(node, (child) => child.classes?.has("structured-branch-toggle"))[0];
+}
+
+async function testInlineCopy(mountNodeTable) {
+  const { createSdkSandbox } = require("./sdk-sandbox.js");
+  const { createStructuredPageReader } = await import(
+    "../../src/metabrowser/static/structured-page-reader.js"
+  );
+  const previousDocument = global.document;
+  const runs = [];
+  for (const promised of [false, true]) {
+    const writes = [];
+    const view = createSdkSandbox({ setTimeout: () => 0 });
+    view.navigator = { clipboard: { writeText: async (text) => writes.push(text) } };
+    if (promised) {
+      view.ClipboardItem = class {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      };
+      view.navigator.clipboard.write = async ([item]) => {
+        writes.push(await (await item.parts["text/plain"]).text());
+      };
+    }
+    global.document = {
+      defaultView: view,
+      createElement: (tag) => new FakeElement(tag),
+      createComment: () => new FakeElement("#comment"),
+    };
+    const scalar = (value, kind = typeof value) => ({ kind, value, child_count: 0 });
+    const object = (children, partial = false) => ({
+      kind: "object",
+      child_count: children.length,
+      partial,
+      children: children.map(([segment, node]) => ({ segment, node })),
+    });
+    const requests = [];
+    const mounted = [];
+    async function mount(node, copied = "") {
+      const reader = createStructuredPageReader(async (_plugin, _route, query) => {
+        requests.push(query);
+        return query.copy
+          ? { status: "ready", copy_text: copied }
+          : { status: "ready", mtime_hash: "copy-revision", node, children: node.children };
+      }, "example.yaml");
+      const host = document.createElement("div");
+      const handle = mountNodeTable(host, reader.table, { copyRow: reader.copyRow });
+      mounted.push(handle);
+      await handle.ready;
+      return { host, handle };
+    }
+    function row(host, key) {
+      const found = descendants(
+        host,
+        (item) => item.localName === "tr" && item.firstChild?.scope === "row",
+      ).find((item) => item.firstChild.textContent === key);
+      assert.ok(found, key);
+      assert.equal(
+        found.childNodes.length,
+        2,
+        "copy controls stay inline, without an action column",
+      );
+      return found;
+    }
+    async function copy(cell, label, expected) {
+      const control = descendants(cell, (item) => item.getAttribute?.("aria-label") === label)[0];
+      assert.ok(control, label);
+      assert.equal(control.parentNode.childNodes[1], control, "the icon follows its key or value");
+      assert.equal(
+        control.closest(".structured-branch-toggle"),
+        null,
+        "copy is outside disclosure",
+      );
+      const before = writes.length;
+      control.listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(writes.length, before + 1);
+      assert.equal(writes.at(-1), expected);
+      assert.equal(control.dataset.tipText, "Copied");
+      return control;
+    }
+    try {
+      const whitespace = "  first\nsecond\t ";
+      const decodedKey = ' \tquoted "key"\n';
+      const { host, handle } = await mount(
+        object([
+          ["", scalar(whitespace)],
+          [decodedKey, scalar('unquoted "value"\\suffix')],
+          ["large", scalar("9007199254740993", "number")],
+          ["negativeZero", scalar("-0", "number")],
+          ["flag", scalar(false)],
+          ["nil", scalar(null, "null")],
+          ["group", object([["inside", scalar("complete")]])],
+          ["partial", object([["safe", scalar("kept")]], true)],
+        ]),
+        "group:\n  inside: complete\n",
+      );
+      const empty = row(host, '""');
+      const retired = await copy(empty.childNodes[0], "Copy key", "");
+      await copy(empty.childNodes[1], "Copy value", whitespace);
+      await copy(row(host, decodedKey).childNodes[0], "Copy key", decodedKey);
+      await copy(row(host, decodedKey).childNodes[1], "Copy value", 'unquoted "value"\\suffix');
+      for (const [key, expected] of [
+        ["large", "9007199254740993"],
+        ["negativeZero", "-0"],
+        ["flag", "false"],
+        ["nil", "null"],
+      ]) {
+        await copy(row(host, key).childNodes[1], "Copy value", expected);
+      }
+      const incomplete = row(host, "partial");
+      assert.equal(incomplete.childNodes[1].firstChild.childNodes.length, 1);
+      await copy(incomplete.childNodes[0], "Copy key", "partial");
+      await copy(row(host, "safe").childNodes[1], "Copy value", "kept");
+      assert.equal(requests.length, 1, "key and leaf copies use only the displayed projection");
+      const group = row(host, "group");
+      const disclosure = branchButton(group);
+      const expanded = disclosure.getAttribute("aria-expanded");
+      await copy(group.childNodes[1], "Copy group", "group:\n  inside: complete\n");
+      assert.equal(disclosure.getAttribute("aria-expanded"), expanded);
+      assert.equal(requests.at(-1).copy, "row");
+      assert.equal(requests.at(-1).mtime_hash, "copy-revision");
+      assert.equal(requests.at(-1).node, '["group"]');
+      handle.dispose();
+      const copiedBeforeDisposal = writes.length;
+      retired.listeners.get("click")();
+      await new Promise(setImmediate);
+      assert.equal(writes.length, copiedBeforeDisposal);
+
+      const sequence = await mount(
+        {
+          kind: "array",
+          child_count: 2,
+          children: [
+            { segment: 0, node: { kind: "object", child_count: 1 } },
+            { segment: 1, node: scalar("\nitem ") },
+          ],
+        },
+        "{inside: complete}",
+      );
+      await copy(row(sequence.host, "0").childNodes[0], "Copy index", "0");
+      await copy(row(sequence.host, "1").childNodes[1], "Copy value", "\nitem ");
+      await copy(row(sequence.host, "0").childNodes[1], "Copy 0", "{inside: complete}");
+      assert.equal(requests.at(-1).copy, "row");
+      assert.equal(requests.at(-1).mtime_hash, "copy-revision");
+      assert.equal(requests.at(-1).node, "[0]");
+
+      const root = await mount(scalar("\troot\n"));
+      const rootButtons = descendants(root.host, (item) => item.localName === "button");
+      assert.equal(rootButtons.length, 1, "a scalar root has only its value control");
+      const beforeRootCopy = requests.length;
+      await copy(root.host, "Copy value", "\troot\n");
+      assert.equal(requests.length, beforeRootCopy);
+      const emptyContainer = await mount(object([]), "{}");
+      await copy(emptyContainer.host, "Copy value", "{}");
+      assert.equal(requests.at(-1).node, "[]");
+      assert.equal(requests.at(-1).copy, "row");
+      runs.push(writes);
+    } finally {
+      for (const handle of mounted) {
+        handle.dispose();
+      }
+      global.document = previousDocument;
+    }
+  }
+  assert.deepEqual(runs[0], runs[1], "both clipboard APIs receive the same exact text");
+  return { clipboardAPIs: ["writeText", "write"], copied: runs[0] };
+}
+
 // Stand in only for the shared notice's HTML; the renderer owns its paired controls,
 // request lifetime, retry, and replacement. The production reader owns query state.
 async function testContinuation(mountNodeTable) {
@@ -296,7 +473,7 @@ async function main() {
       children: [{ segment: "value", node }],
     }));
     await preview.ready;
-    const toggle = previewHost.lastChild.firstChild.lastChild.firstChild.childNodes[1].firstChild;
+    const toggle = branchButton(previewHost);
     assert.equal(visibleText(toggle), expected);
     assert.equal(toggle.getAttribute("aria-label"), `${toggle.firstChild.textContent} (${total})`);
     assert.ok(toggle.dataset.tipText.includes(total));
@@ -311,8 +488,7 @@ async function main() {
     children: [{ segment: "value", node: array([scalar("x".repeat(10_000))], 100) }],
   }));
   await bounded.ready;
-  const boundedToggle =
-    boundedHost.lastChild.firstChild.lastChild.firstChild.childNodes[1].firstChild;
+  const boundedToggle = branchButton(boundedHost);
   assert.ok(boundedToggle.textContent.startsWith('["'));
   assert.ok(boundedToggle.textContent.includes("…"));
   assert.ok(boundedToggle.textContent.endsWith("(100 items)"));
@@ -347,8 +523,12 @@ async function main() {
   const parent = previewRows[0];
   assert.ok(parent.childNodes[1].textContent.includes("at least 1 key"));
   assert.ok(!/\\ud[89ab][0-9a-f]{2}/i.test(parent.childNodes[1].textContent));
-  assert.equal(parent.childNodes[2].childNodes.length, 0);
-  assert.equal(previewRows[1].childNodes[2].firstChild.getAttribute("aria-label"), "Copy first");
+  assert.equal(parent.childNodes.length, 2);
+  assert.equal(parent.childNodes[1].firstChild.childNodes.length, 1);
+  assert.equal(
+    previewRows[1].childNodes[1].firstChild.lastChild.getAttribute("aria-label"),
+    "Copy value",
+  );
   preview.dispose();
 
   const observed = [];
@@ -376,7 +556,7 @@ async function main() {
   assert.equal(observed.length, 1);
   assert.equal(observed[0].target, resizeHost);
   const rows = resizeHost.lastChild.firstChild.lastChild;
-  const resizeToggle = rows.firstChild.childNodes[1].firstChild;
+  const resizeToggle = branchButton(rows.firstChild);
   const previewText = resizeToggle.firstChild;
   const previewCount = resizeToggle.childNodes[1];
   assert.equal(previewCount.hidden, true);
@@ -390,7 +570,7 @@ async function main() {
   observed[0].callback();
   await new Promise(setImmediate);
   assert.equal(previewCount.hidden, true);
-  const detachedPreview = rows.childNodes[1].childNodes[1].firstChild.firstChild;
+  const detachedPreview = branchButton(rows.childNodes[1]).firstChild;
   Object.defineProperty(detachedPreview, "clientWidth", {
     get() {
       assert.fail("A collapsed branch must leave the measured previews");
@@ -473,8 +653,9 @@ async function main() {
   await mounted.ready;
   const grid = host.lastChild.firstChild;
   const sibling = grid.lastChild.lastChild;
-  const branch = grid.lastChild.childNodes.find((row) => row.firstChild?.textContent === "record")
-    .lastChild.firstChild;
+  const branch = branchButton(
+    grid.lastChild.childNodes.find((row) => row.firstChild?.textContent === "record"),
+  );
   const rootText = visibleText(host.lastChild);
   assert.equal(branch.getAttribute("aria-expanded"), "false");
   async function toggleBranch() {
@@ -545,9 +726,10 @@ async function main() {
   recordGrid.dispose();
   assert.equal(recordDisposed, true);
   const continuation = await testContinuation(mountNodeTable);
+  const inlineCopy = await testInlineCopy(mountNodeTable);
   console.log(
     JSON.stringify(
-      { summaries, root: rootText, nested, paged, positions, selections, continuation },
+      { summaries, root: rootText, nested, paged, positions, selections, continuation, inlineCopy },
       null,
       2,
     ),

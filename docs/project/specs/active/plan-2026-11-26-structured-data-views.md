@@ -30,7 +30,7 @@ Ada’s `roles` can be expanded in place to show two indexed values.
 The speaker rows and `title` stay visible.
 Tree in the frontmatter disclosure shows the same sequence.
 Source selects `[host, editor]` within the original file.
-Copy on the `roles` row includes the field and both roles.
+Copy subtree on the `roles` row includes the field and both roles.
 The equivalent JSON object, a YAML flow mapping, and a YAML block mapping produce the
 same rows and interactions.
 Source exposes differences in spelling and layout.
@@ -123,9 +123,17 @@ Source shows original quotes, whitespace, comments, anchors, delimiters, line en
 and trailing newlines as present in the selected range; exact copy reads that range from
 the original input. Visual wrapping or highlighting never changes the copy.
 
-The copy button at the end of each Values row reads a single fragment on demand at the
-displayed revision. Mapping rows include the field key and complete value.
-Sequence items copy their value, including descendants beyond the visible page.
+Values reveals a copy icon beside each scalar key and value when hovered or focused.
+Copy key uses the decoded field name, and Copy index uses the displayed sequence index.
+Copy value uses the scalar text, including decoded strings and the original precision of
+numbers. A scalar at the root offers only Copy value.
+Copy subtree on a complete container reads a standalone YAML or JSON fragment on demand
+at the displayed revision.
+A mapping entry includes its field key and complete value.
+A sequence item copies its complete value, including descendants beyond the visible
+page.
+An incomplete container has no whole-subtree action, and its complete children keep
+their copy actions. Hovering a field reveals its action without shading the row.
 The shared record grid uses the item’s source position even when rows are sorted or
 filtered. Row copy produces a standalone fragment, adding enclosing syntax or restoring
 indentation where needed.
@@ -134,7 +142,7 @@ The record grid can still browse some files outside the ordered projection’s b
 It also reads standalone JSON5 record lists and YAML record lists with aliases when a
 bounded validation confirms the values fit the grid.
 It omits row copy when the projection cannot read the file.
-Copy controls appear on row hover or keyboard focus and stay visible on touch screens.
+Copy controls stay visible on touch screens.
 
 Equivalent JSON and supported YAML values must have identical table rows, types,
 expansion, Tree behavior and keyboard navigation.

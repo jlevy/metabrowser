@@ -6607,6 +6607,41 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-node-grid:has(th[scope="row"]) thead th:first-child {
   width: 33%;
 }
+.structured-node-grid tbody tr:hover {
+  background: transparent;
+}
+.structured-node-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.structured-node-text {
+  min-inline-size: 0;
+}
+.structured-node-cell:has(> .icon-btn) {
+  padding-inline-end: calc(var(--icon-btn-size) + var(--section-disclosure-chevron-gap));
+}
+.structured-node-cell > .icon-btn {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.structured-node-cell:is(:hover, :focus-within) > .icon-btn-reveal,
+.structured-node-cell > .icon-btn-reveal.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .structured-node-cell > .icon-btn-reveal {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .structured-node-grid .structured-branch-toggle {
   display: flex;
   align-items: center;
@@ -6634,12 +6669,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: flex;
   flex-shrink: 0;
   margin-inline-start: auto;
-}
-.structured-node-grid .structured-row-action {
-  width: var(--icon-btn-size);
-  padding-block: 0;
-  text-align: end;
-  vertical-align: middle;
 }
 @media print {
   .metabrowser-structured-fence + pre[hidden] {

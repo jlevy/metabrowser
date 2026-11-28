@@ -457,38 +457,55 @@ async function main() {
       `[...document.querySelectorAll("#preview-pane .tab-btn")].map((tab) => tab.dataset.tab)`,
     );
     measured.mappingRow = await chrome.evaluate(
-      `[...document.querySelectorAll("#preview-pane .data-grid tbody tr > :not(.structured-row-action)")].map((cell) => cell.textContent)`,
+      `[...document.querySelectorAll("#preview-pane .structured-node-grid tbody tr > *")].map((cell) => cell.textContent)`,
     );
     assert.ok(await chrome.evaluate('matchMedia("(hover: hover)").matches'), "mouse hover");
-    const mappingCopy = `document.querySelector('button[aria-label="Copy name"]')`;
-    const copyPaint = (opacity, pointerEvents) =>
-      `getComputedStyle(${mappingCopy}).opacity === "${opacity}" && getComputedStyle(${mappingCopy}).pointerEvents === "${pointerEvents}"`;
+    const keyCopy = `document.querySelector('button[aria-label="Copy key"]')`;
+    const valueCopy = `document.querySelector('button[aria-label="Copy value"]')`;
+    const copyPaint = (copy, opacity, pointerEvents) =>
+      `getComputedStyle(${copy}).opacity === "${opacity}" && getComputedStyle(${copy}).pointerEvents === "${pointerEvents}"`;
     await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
-    await chrome.waitFor(copyPaint(0, "none"));
-    const mappingPoint = await chrome.evaluate(`(() => {
-      const row = ${mappingCopy}.closest("tr").getBoundingClientRect();
-      return { x: row.left + 10, y: row.top + row.height / 2 };
-    })()`);
-    await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...mappingPoint });
-    await chrome.waitFor(copyPaint(1, "auto"));
+    await chrome.waitFor(`${copyPaint(keyCopy, 0, "none")} && ${copyPaint(valueCopy, 0, "none")}`);
+    const rowBackground = () =>
+      chrome.evaluate(`getComputedStyle(${keyCopy}.closest("tr")).backgroundColor`);
+    const restingBackground = await rowBackground();
+    for (const [copy, other] of [
+      [keyCopy, valueCopy],
+      [valueCopy, keyCopy],
+    ]) {
+      const point = await chrome.evaluate(`(() => {
+        const icon = ${copy};
+        const label = document.createRange();
+        label.selectNode(icon.previousSibling);
+        const text = label.getBoundingClientRect();
+        const button = icon.getBoundingClientRect();
+        return { x: text.left + text.width / 2, y: text.top + text.height / 2,
+                 follows: button.left >= text.right - 1 && button.top < text.bottom && button.bottom > text.top };
+      })()`);
+      assert.ok(point.follows, "the icon sits directly after its field");
+      await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+      await chrome.waitFor(`${copyPaint(copy, 1, "auto")} && ${copyPaint(other, 0, "none")}`);
+      assert.equal(await rowBackground(), restingBackground);
+    }
     await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
-    await chrome.waitFor(copyPaint(0, "none"));
+    await chrome.waitFor(copyPaint(valueCopy, 0, "none"));
     await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab" });
     await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab" });
-    await chrome.evaluate(`${mappingCopy}.focus()`);
-    await chrome.waitFor(copyPaint(1, "auto"));
+    await chrome.evaluate(`${keyCopy}.focus()`);
+    await chrome.waitFor(copyPaint(keyCopy, 1, "auto"));
     await chrome.evaluate(captureCopy);
-    await chrome.evaluate(`${mappingCopy}.click()`);
-    await chrome.waitFor(`typeof window.__rowCopy === "string"`);
-    measured.mappingCopy = await chrome.evaluate("window.__rowCopy");
+    measured.mappingCopy = [];
+    for (const copy of [keyCopy, valueCopy]) {
+      await chrome.evaluate(`delete window.__rowCopy; ${copy}.click()`);
+      await chrome.waitFor(`typeof window.__rowCopy === "string"`);
+      measured.mappingCopy.push(await chrome.evaluate("window.__rowCopy"));
+    }
     await tableTab("mixed.json");
     const mixedGrid = 'document.querySelector("#preview-pane .data-grid")';
     await chrome.waitFor(`${mixedGrid}?.tBodies[0].rows.length === 3`);
     measured.mixed = await chrome.evaluate(
-      `[...${mixedGrid}.tBodies[0].rows].map((row) => [...row.cells].filter(
-        (cell) => !cell.classList.contains("structured-row-action"),
-      ).map(
-        (cell) => cell.querySelector(":scope > button")?.innerText ?? cell.textContent,
+      `[...${mixedGrid}.tBodies[0].rows].map((row) => [...row.cells].map(
+        (cell) => cell.querySelector(".structured-branch-toggle")?.innerText ?? cell.textContent,
       ))`,
     );
     measured.branchLayout = await chrome.evaluate(`(() => {
@@ -556,7 +573,9 @@ async function main() {
       slotOpen: (${rowNamed("slot")}).querySelector(".disclosure-toggle").getAttribute("aria-expanded"),
     })`);
     await chrome.evaluate(captureCopy);
-    await chrome.evaluate(`(${rowNamed("slot")}).lastElementChild.querySelector("button").click()`);
+    await chrome.evaluate(
+      `(${rowNamed("slot")}).querySelector('button[aria-label="Copy slot"]').click()`,
+    );
     await chrome.waitFor(`typeof window.__rowCopy === "string"`);
     measured.branchCopy = await chrome.evaluate("window.__rowCopy");
     await chrome.evaluate(

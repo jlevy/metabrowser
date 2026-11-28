@@ -188,21 +188,35 @@ export function mountNodeTable(host, readPage, options = {}) {
     return item;
   }
 
-  /** @param {HTMLTableRowElement} row @param {Position} address @param {AbortSignal} signal @param {boolean} available */
-  function addCopy(row, address, signal, available) {
-    if (!copyRow) {
+  /** @param {HTMLElement} text @returns {HTMLSpanElement} */
+  function inlineValue(text) {
+    const field = doc.createElement("span");
+    field.className = "structured-node-cell";
+    field.append(text);
+    return field;
+  }
+
+  /** @param {string} text */
+  function literal(text) {
+    const label = doc.createElement("span");
+    label.className = "structured-node-text";
+    label.textContent = text;
+    return label;
+  }
+
+  /** @param {HTMLElement} field @param {ProjectionNode} node @param {Position} address @param {AbortSignal} signal */
+  function addValueCopy(field, node, address, signal) {
+    if (!isContainer(node)) {
+      field.append(createCopyButton(doc, "Copy value", async () => String(node.value), signal));
       return;
     }
-    const cell = doc.createElement("td");
-    cell.className = "structured-row-action data-grid-row-action";
     const segment = address.path.at(-1);
     const subject = segment === undefined ? "value" : String(segment) || '""';
-    if (available) {
-      cell.append(
+    if (copyRow && !node.partial) {
+      field.append(
         createCopyButton(doc, `Copy ${subject}`, (attempt) => copyRow(address, attempt), signal),
       );
     }
-    row.append(cell);
   }
 
   /**
@@ -218,16 +232,26 @@ export function mountNodeTable(host, readPage, options = {}) {
       const row = doc.createElement("tr");
       const key = doc.createElement("th");
       key.scope = "row";
-      key.textContent = segment === "" ? '""' : String(segment);
+      const field = inlineValue(literal(segment === "" ? '""' : String(segment)));
+      field.append(
+        createCopyButton(
+          doc,
+          typeof segment === "number" ? "Copy index" : "Copy key",
+          async () => String(segment),
+          signal,
+        ),
+      );
+      key.append(field);
       if (parent.path.length) {
         key.style.paddingInlineStart = `${parent.path.length}em`;
       }
       const value = doc.createElement("td");
       row.append(key, value);
-      addCopy(row, address, signal, !node.partial);
       body.insertBefore(row, before);
       if (!isContainer(node) || !node.child_count) {
-        value.textContent = describe(node);
+        const text = inlineValue(literal(describe(node)));
+        addValueCopy(text, node, address, signal);
+        value.append(text);
         continue;
       }
 
@@ -270,7 +294,9 @@ export function mountNodeTable(host, readPage, options = {}) {
         previews.add({ opener, preview, count: countLabel });
       }
       opener.replaceChildren(preview, countLabel, chevron);
-      value.append(opener);
+      const text = inlineValue(opener);
+      addValueCopy(text, node, address, signal);
+      value.append(text);
       redraw();
 
       function redraw() {
@@ -289,7 +315,7 @@ export function mountNodeTable(host, readPage, options = {}) {
         }
         const controls = doc.createElement("tr");
         const cell = doc.createElement("td");
-        cell.colSpan = copyRow ? 3 : 2;
+        cell.colSpan = 2;
         if (failure) {
           showFailure(cell, failure, address);
         } else if (loading) {
@@ -503,13 +529,6 @@ export function mountNodeTable(host, readPage, options = {}) {
         cell.textContent = title;
         header.append(cell);
       }
-      if (copyRow) {
-        const action = doc.createElement("th");
-        action.className = "structured-row-action";
-        action.scope = "col";
-        action.setAttribute("aria-label", "Actions");
-        header.append(action);
-      }
       const head = doc.createElement("thead");
       head.append(header);
       const body = doc.createElement("tbody");
@@ -518,11 +537,14 @@ export function mountNodeTable(host, readPage, options = {}) {
       } else {
         const row = doc.createElement("tr");
         const value = doc.createElement("td");
-        value.textContent = container
-          ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}`
-          : describe(node);
+        const text = inlineValue(
+          literal(
+            container ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}` : describe(node),
+          ),
+        );
+        addValueCopy(text, node, address, request.signal);
+        value.append(text);
         row.append(value);
-        addCopy(row, address, request.signal, !node.partial);
         body.append(row);
       }
       table.append(head, body);
