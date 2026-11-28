@@ -264,10 +264,13 @@ class TreeSourceReads:
                     if file_view is not None:
                         if method == "HEAD":
                             exists = await _file_view_exists(file_view, subject)
-                            await Response(
+                            response = Response(
                                 status_code=200 if exists else 404,
                                 headers={"Cache-Control": "no-store"},
-                            )(scope, receive, send_response)
+                            )
+                            # The preview body size is unknown until it is built.
+                            del response.headers["Content-Length"]
+                            await response(scope, receive, send_response)
                             return
                         scope["query_string"] = _file_query(params, file_view, subject)
                     await self.app(scope, receive, send_response)

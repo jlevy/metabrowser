@@ -485,6 +485,7 @@ def test_qualified_file_head_checks_paths_without_reading_previews(
             )
             assert (response.status_code, response.content) == (status, b""), (source, path)
             assert response.headers["Cache-Control"] == "no-store"
+            assert "Content-Length" not in response.headers
 
     opaque = served.head(
         "/api/file",
