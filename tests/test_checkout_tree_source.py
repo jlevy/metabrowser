@@ -37,8 +37,8 @@ def test_golden_qualified_checkout_reads(tmp_path: Path, monkeypatch: pytest.Mon
     checkout = build_checkout(tmp_path.resolve())
     original = git(checkout, "rev-parse", "refs/heads/feature")
     updated = git(checkout, "rev-parse", "refs/heads/topic")
-    branch = "/api/file?view=/tree/branch/feature/FEATURE.md"
-    revision = f"/api/file?view=/tree/rev/{original}/FEATURE.md"
+    branch = "/api/file?tree_view=/tree/branch/feature/FEATURE.md"
+    revision = f"/api/file?tree_view=/tree/rev/{original}/FEATURE.md"
     before = run_metab([str(checkout), "--api", branch])
     git(checkout, "update-ref", "refs/heads/feature", updated)
     after = run_metab([str(checkout), "--api", branch])

@@ -203,7 +203,10 @@ def test_cold_qualified_reads_adopt_the_cached_origin_without_fetching(
     source = checkout_origin(folder.checkout)
     assert source is not None
     monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
-    asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    cached = asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    pinned_git(folder.checkout, "update-ref", "refs/pull/902/head", folder.behind)
+    pinned_git(folder.checkout, "update-ref", "refs/pull/903/head", folder.behind)
+    pinned_git(cached.git_dir, "update-ref", "refs/pull/903/head", folder.ahead)
 
     def no_fetch(_source: object) -> str:
         pytest.fail("a cold qualified read must use only the existing cache")
@@ -213,6 +216,8 @@ def test_cold_qualified_reads_adopt_the_cached_origin_without_fetching(
         ("/tree/remote/origin%2Ftrunk/", folder.ahead),
         ("/tree/tag/v2/", folder.replica["M4"]),
         (f"/tree/rev/{folder.ahead}/", folder.ahead),
+        ("/tree/pull/902/", folder.behind),
+        ("/tree/pull/903/", folder.ahead),
     ):
         server._set_root_dir(folder.checkout)
         # A one-shot request reads the cached store without any startup worker.

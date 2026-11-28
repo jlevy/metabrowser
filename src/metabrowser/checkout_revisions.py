@@ -624,9 +624,13 @@ class CheckoutRevisions:
             # taking precedence when both repositories have the name.
             from_origin, _ = await self._of_origin(origin, ref=ref, oid=revision, under=ref)
         if origin is not None and from_origin:
-            if revision is not None:
-                return await origin.mirror.open_exact_revision(revision, ref=ref)
-            return await origin.mirror.open_selection(ref=ref, oid=None)
+            try:
+                if revision is not None:
+                    return await origin.mirror.open_exact_revision(revision, ref=ref)
+                return await origin.mirror.open_selection(ref=ref, oid=None)
+            except SelectionNotFoundError:
+                if source.kind != "pull":
+                    raise
 
         target, _head = await self._repository()
         oid = revision or oid

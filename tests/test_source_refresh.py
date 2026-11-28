@@ -201,7 +201,7 @@ def test_explicit_mirror_source_does_not_replace_the_served_commit(
         assert (snapshot["pin"], snapshot["ref"]) == (origin.first, "refs/remotes/origin/topic")
         exact = client.get("/api/source/status", params={"_mb_source": fixed}).json()
         assert (exact["pin"], exact["ref"]) == (origin.first, None)
-        old = client.get("/api/file", params={"view": fixed + "README.md"})
+        old = client.get("/api/file", params={"tree_view": fixed + "README.md"})
         assert old.status_code == 200, old.text
         assert "Second revision." not in old.json()["content"]
         newest = client.get("/raw", params={"_mb_source": named, "path": _wire("README.md")})

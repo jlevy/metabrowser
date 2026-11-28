@@ -50,7 +50,6 @@ from html import escape as html_escape
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
-from urllib.parse import urlencode
 
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -320,12 +319,10 @@ from metabrowser.tree_groups import (
 from metabrowser.tree_sources import (
     WORKTREE_RAW_PREFIX,
     TreeSourceReads,
-    qualified_file_view,
     requested_worktree,
 )
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
-    TreeRoute,
     decode_safe_commit_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
@@ -4057,39 +4054,6 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
-    if (view := qualified_file_view(request.scope)) is not None:
-        return await _api_file_for_view(request, view)
-    return await _api_file_for_subject(request)
-
-
-async def _api_file_for_view(request: Request, view: TreeRoute) -> Response:
-    """Read a file named by a source-qualified URL."""
-
-    from starlette.requests import Request
-
-    from metabrowser.git.tree_source import GitPath
-
-    if get_source_session().subject.filesystem_root is not None:
-        try:
-            path = canonical_inventory_path(os.fsdecode(b"/".join(view.path)))
-        except (UnicodeError, ValueError):
-            return JSONResponse({"error": "Invalid file path"}, status_code=400)
-    else:
-        path = GitPath.from_segments(*view.path).to_wire()
-    params = [
-        (key, value)
-        for key, value in request.query_params.multi_items()
-        if key not in {"view", "path"}
-    ]
-    params.append(("path", path))
-    selected = Request(
-        {**request.scope, "query_string": urlencode(params).encode("ascii")},
-        request.receive,
-    )
-    return await _api_file_for_subject(selected)
-
-
-async def _api_file_for_subject(request: Request) -> JSONResponse | Response:
     pin = as_git_revision_subject(get_source_session().subject)
     if pin is not None:
         from metabrowser.git.content_routes import git_revision_file

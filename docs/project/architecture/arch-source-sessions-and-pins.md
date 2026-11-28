@@ -54,8 +54,8 @@ generation first, so every request that starts afterwards reads it, and then clo
 old one, which releases only its share of the store’s batch readers.
 `/api/source/status` reports the subject, its generation, and the pin.
 
-`/api/file?view=<encoded tree address>` reads the source and path named by that address.
-For example, `/tree/branch/topic/README.md` follows the branch and
+`/api/file?tree_view=<encoded tree address>` reads the source and path named by that
+address. For example, `/tree/branch/topic/README.md` follows the branch and
 `/tree/rev/<full-oid>/README.md` names an exact commit.
 A checkout can read its live working tree, and a mirror can read the refs and objects it
 has fetched.

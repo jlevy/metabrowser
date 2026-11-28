@@ -1,7 +1,7 @@
-# metab CHECKOUT --api '/api/file?view=/tree/branch/feature/FEATURE.md'
+# metab CHECKOUT --api '/api/file?tree_view=/tree/branch/feature/FEATURE.md'
 exit: 0
 --- stdout ---
-api: /api/file?view=/tree/branch/feature/FEATURE.md
+api: /api/file?tree_view=/tree/branch/feature/FEATURE.md
 status: 200
 {
   "subject": "git_revision",
@@ -49,21 +49,21 @@ status: 200
 }
 --- stderr ---
 
-# metab CHECKOUT --api '/api/file?view=/tree/branch/feature/FEATURE.md'
+# metab CHECKOUT --api '/api/file?tree_view=/tree/branch/feature/FEATURE.md'
 exit: 1
 --- stdout ---
-api: /api/file?view=/tree/branch/feature/FEATURE.md
+api: /api/file?tree_view=/tree/branch/feature/FEATURE.md
 status: 404
 {
   "error": "Not found"
 }
 --- stderr ---
-Error: /api/file?view=/tree/branch/feature/FEATURE.md returned HTTP 404
+Error: /api/file?tree_view=/tree/branch/feature/FEATURE.md returned HTTP 404
 
-# metab CHECKOUT --api '/api/file?view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md'
+# metab CHECKOUT --api '/api/file?tree_view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md'
 exit: 0
 --- stdout ---
-api: /api/file?view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md
+api: /api/file?tree_view=/tree/rev/c7ae2a331f546e6a2431ed7093e9e430a9d1269b/FEATURE.md
 status: 200
 {
   "subject": "git_revision",

@@ -417,7 +417,7 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     served: TestClient, checkout: Path
 ) -> None:
     def read(address: str) -> Any:
-        return served.get("/api/file", params={"view": address})
+        return served.get("/api/file", params={"tree_view": address})
 
     branch = "/tree/branch/feature/FEATURE.md"
     revision = f"/tree/rev/{FEATURE}/FEATURE.md"
@@ -431,20 +431,21 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     assert read(revision).json()["content"] == "Only on feature.\n"
     assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
     assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
-    live = served.get("/api/file", params={"path": "README.md"})
+    live = served.get("/api/file", params={"path": "README.md", "view": "text"})
+    assert live.status_code == 200, live.text
     assert live.json()["content"] == EDITED_README
 
     _pin(served, oid=FEATURE)
     assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
     browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
     worktree = "/tree/worktree/README.md"
-    response = served.get("/api/file", params={"view": worktree}, headers=browser)
+    response = served.get("/api/file", params={"tree_view": worktree}, headers=browser)
     assert response.status_code == 200, response.text
     assert response.json()["content"] == EDITED_README
     for extra in ({"_mb_source": "/tree/worktree/"}, {"_mb_revision": FEATURE}):
-        refused = served.get("/api/file", params={"view": worktree, **extra}, headers=browser)
+        refused = served.get("/api/file", params={"tree_view": worktree, **extra}, headers=browser)
         assert refused.status_code == 400
-    opaque = served.get("/api/file", params={"view": worktree}, headers={"Origin": "null"})
+    opaque = served.get("/api/file", params={"tree_view": worktree}, headers={"Origin": "null"})
     assert opaque.status_code == 403
     assert served.get("/api/source/status").json()["pin"] == FEATURE
     assert read("/tree/branch/feature/%2E%2E/README.md").status_code == 400

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlencode
 
 from starlette.datastructures import QueryParams
 from starlette.responses import JSONResponse
 
 from metabrowser.checkout_revisions import checkout_revisions
 from metabrowser.content_errors import ContentReadError
-from metabrowser.git.tree_source import GitRevisionSubject, GitRootIndexMemo
+from metabrowser.git.tree_source import GitPath, GitRevisionSubject, GitRootIndexMemo
+from metabrowser.inventory_engine.contract import canonical_inventory_path
 from metabrowser.mirror_refresh import (
     InvalidSelectionError,
     SelectionError,
@@ -28,8 +31,8 @@ if TYPE_CHECKING:
 
 _SOURCE_PARAM: Final = "_mb_source"
 _REVISION_PARAM: Final = "_mb_revision"
+_FILE_VIEW_PARAM: Final = "tree_view"
 _BOUND_SOURCE: Final = "metabrowser.qualified_source"
-_BOUND_FILE_VIEW: Final = "metabrowser.qualified_file_view"
 WORKTREE_RAW_PREFIX: Final = "/raw-worktree/"
 # These POST bodies carry document render options. They read the qualified file.
 _RENDER_READS: Final = frozenset({"/api/kpress/render", "/api/kpress/export"})
@@ -40,13 +43,6 @@ def qualified_source(scope: Mapping[str, Any]) -> TreeSource | None:
 
     source = scope.get(_BOUND_SOURCE)
     return source if isinstance(source, TreeSource) else None
-
-
-def qualified_file_view(scope: Mapping[str, Any]) -> TreeRoute | None:
-    """Return the file address whose source was bound to this request."""
-
-    route = scope.get(_BOUND_FILE_VIEW)
-    return route if isinstance(route, TreeRoute) else None
 
 
 def requested_worktree(scope: Mapping[str, Any]) -> bool | None:
@@ -77,6 +73,21 @@ def _read_source(params: QueryParams) -> tuple[TreeSource, str | None] | None:
     if route is None or route.path:
         raise InvalidSelectionError("the source must name a tree root")
     return route.source, revisions[0] if revisions else None
+
+
+def _file_query(params: QueryParams, view: TreeRoute, subject: RepositorySubject) -> bytes:
+    if subject.filesystem_root is None:
+        path = GitPath.from_segments(*view.path).to_wire()
+    else:
+        try:
+            path = canonical_inventory_path(os.fsdecode(b"/".join(view.path)))
+        except (UnicodeError, ValueError) as exc:
+            raise InvalidSelectionError("invalid file path") from exc
+    ordinary = [
+        (key, value) for key, value in params.multi_items() if key not in {_FILE_VIEW_PARAM, "path"}
+    ]
+    ordinary.append(("path", path))
+    return urlencode(ordinary).encode("ascii")
 
 
 def _reuse_root_index(app: Starlette, subject: RepositorySubject) -> None:
@@ -177,7 +188,7 @@ class TreeSourceReads:
         try:
             params = _query(scope)
             selection = _read_source(params)
-            views = params.getlist("view") if path == "/api/file" else []
+            views = params.getlist(_FILE_VIEW_PARAM) if path == "/api/file" else []
             if views:
                 if selection is not None or len(views) != 1:
                     raise InvalidSelectionError("give a file view or a source, separately")
@@ -214,7 +225,7 @@ class TreeSourceReads:
             async with open_tree_source(scope["app"], source, revision=revision) as subject:
                 scope[_BOUND_SOURCE] = source
                 if file_view is not None:
-                    scope[_BOUND_FILE_VIEW] = file_view
+                    scope["query_string"] = _file_query(params, file_view, subject)
                 with source_for_read(subject):
                     await self.app(scope, receive, send_response)
         except (SelectionError, ContentReadError) as exc:

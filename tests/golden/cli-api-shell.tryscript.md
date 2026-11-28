@@ -1170,6 +1170,14 @@ status: 200
       "kind": "asset"
     },
     {
+      "path": "/raw-worktree/{path:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "asset"
+    },
+    {
       "path": "/raw/{path:path}",
       "methods": [
         "GET",
@@ -1247,7 +1255,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 106
+  "count": 107
 }
 ? 0
 ```
