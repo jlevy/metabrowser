@@ -595,7 +595,7 @@ class CheckoutRevisions:
         self, source: TreeSource, *, revision: str | None
     ) -> GitRevisionSubject:
         from metabrowser.cache.pull_refs import pull_head_ref
-        from metabrowser.cache.resolve import CHECKOUT_REFS, resolve_pin
+        from metabrowser.cache.resolve import CHECKOUT_REFS, resolve_exact_commit, resolve_pin
 
         namespaces = CHECKOUT_REFS
         oid = ref = None
@@ -613,44 +613,39 @@ class CheckoutRevisions:
             assert source.kind == "tag"
             ref = CHECKOUT_REFS.tag + source.selector
 
-        origin = self.origin
         from_origin = source.kind == "pull" or (
             ref is not None and ref.startswith(PROBED_REF_PREFIX)
         )
+        if (from_origin or source.kind == "tag") and self.origin is None:
+            await self._open_origin()
+        origin = self.origin
         if origin is not None and source.kind == "tag":
             # A checkout's chooser merges both tag lists, with origin tags
             # taking precedence when both repositories have the name.
             from_origin, _ = await self._of_origin(origin, ref=ref, oid=revision, under=ref)
         if origin is not None and from_origin:
-            subject = await origin.mirror.open_selection(
-                ref=ref if revision is None else None, oid=revision
-            )
-            if revision is not None and subject.commit_oid != revision:
-                await subject.tree_source.aclose()
-                raise SelectionNotFoundError("no commit with that ID is in the origin store")
-            return subject
+            if revision is not None:
+                return await origin.mirror.open_exact_revision(revision, ref=ref)
+            return await origin.mirror.open_selection(ref=ref, oid=None)
 
         target, _head = await self._repository()
         oid = revision or oid
+        if oid is None:
+            resolved = await resolve_pin(target, ref=ref, namespaces=namespaces)
+            return await _open_revision(target, resolved.commit_oid, resolved.ref)
+
         try:
-            resolved = await resolve_pin(
-                target, oid=oid, ref=ref if oid is None else None, namespaces=namespaces
-            )
-        except SelectionNotFoundError as exc:
-            if source.kind not in ("rev", "tag") or origin is None or oid is None:
+            commit = await resolve_exact_commit(target, oid, where=namespaces.where)
+        except SelectionNotFoundError:
+            if source.kind not in ("rev", "tag"):
                 raise
-            subject = await origin.mirror.open_selection(ref=None, oid=oid)
-            if subject.commit_oid != oid:
-                await subject.tree_source.aclose()
-                raise SelectionNotFoundError(
-                    "no commit with that ID is in the origin store"
-                ) from exc
-            return subject
-        # The pin resolver also accepts abbreviations. A SHA-1-length prefix of a
-        # SHA-256 object cannot fulfill a URL that names an exact object.
-        if oid is not None and resolved.commit_oid != oid:
-            raise SelectionNotFoundError("no commit with that ID is in the checkout")
-        return await _open_revision(target, resolved.commit_oid, ref if revision else resolved.ref)
+            if origin is None:
+                await self._open_origin()
+                origin = self.origin
+            if origin is None:
+                raise
+            return await origin.mirror.open_exact_revision(oid, ref=ref)
+        return await _open_revision(target, commit, ref)
 
     async def switch_pin(
         self, *, ref: str | None, oid: str | None, under: str | None = None

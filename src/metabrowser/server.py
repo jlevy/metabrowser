@@ -271,7 +271,6 @@ from metabrowser.source import (
     require_source_capability,
     resolve_session_identity,
     session_filesystem_root,
-    source_for_read,
     unsupported_source_payload,
 )
 from metabrowser.source_kind_marks import source_kind_svg
@@ -321,18 +320,16 @@ from metabrowser.tree_groups import (
 from metabrowser.tree_sources import (
     WORKTREE_RAW_PREFIX,
     TreeSourceReads,
-    open_tree_source,
-    qualified_source,
+    qualified_file_view,
     requested_worktree,
-    tree_source_error,
 )
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
+    TreeRoute,
     decode_safe_commit_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
-    decode_tree_route,
 )
 
 if TYPE_CHECKING:
@@ -4060,49 +4057,36 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
-    if (view := request.query_params.get("view")) is not None:
+    if (view := qualified_file_view(request.scope)) is not None:
         return await _api_file_for_view(request, view)
     return await _api_file_for_subject(request)
 
 
-async def _api_file_for_view(request: Request, view: str) -> Response:
+async def _api_file_for_view(request: Request, view: TreeRoute) -> Response:
     """Read a file named by a source-qualified URL."""
 
     from starlette.requests import Request
 
     from metabrowser.git.tree_source import GitPath
-    from metabrowser.mirror_refresh import SelectionError
 
-    route = decode_tree_route(view.encode("utf-8"))
-    if (
-        route is None
-        or qualified_source(request.scope) is not None
-        or len(request.query_params.getlist("view")) != 1
-    ):
-        return JSONResponse({"error": "Invalid source-qualified view"}, status_code=400)
-    try:
-        async with open_tree_source(request.app, route.source) as subject:
-            if subject.filesystem_root is not None:
-                try:
-                    path = canonical_inventory_path(os.fsdecode(b"/".join(route.path)))
-                except (UnicodeError, ValueError):
-                    return JSONResponse({"error": "Invalid file path"}, status_code=400)
-            else:
-                path = GitPath.from_segments(*route.path).to_wire()
-            params = [
-                (key, value)
-                for key, value in request.query_params.multi_items()
-                if key not in {"view", "path"}
-            ]
-            params.append(("path", path))
-            selected = Request(
-                {**request.scope, "query_string": urlencode(params).encode("ascii")},
-                request.receive,
-            )
-            with source_for_read(subject):
-                return await _api_file_for_subject(selected)
-    except (SelectionError, ContentReadError) as exc:
-        return tree_source_error(exc)
+    if get_source_session().subject.filesystem_root is not None:
+        try:
+            path = canonical_inventory_path(os.fsdecode(b"/".join(view.path)))
+        except (UnicodeError, ValueError):
+            return JSONResponse({"error": "Invalid file path"}, status_code=400)
+    else:
+        path = GitPath.from_segments(*view.path).to_wire()
+    params = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if key not in {"view", "path"}
+    ]
+    params.append(("path", path))
+    selected = Request(
+        {**request.scope, "query_string": urlencode(params).encode("ascii")},
+        request.receive,
+    )
+    return await _api_file_for_subject(selected)
 
 
 async def _api_file_for_subject(request: Request) -> JSONResponse | Response:

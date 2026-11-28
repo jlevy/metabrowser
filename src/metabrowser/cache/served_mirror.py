@@ -44,6 +44,7 @@ from metabrowser.cache.resolve import (
     list_mirror_refs,
     ref_tip,
     ref_tips,
+    resolve_exact_commit,
     resolve_pin,
     resolve_selection,
 )
@@ -239,6 +240,18 @@ class StoreMirror:
             commit_oid=resolved.commit_oid,
             store_identity=self.store_id,
             ref=resolved.ref,
+        )
+
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        """Read a snapshot and preserve its explicitly supplied label, if any."""
+
+        commit = await resolve_exact_commit(self._target(), oid)
+        return await open_revision(
+            home=self.home,
+            store_key=self.store_key,
+            commit_oid=commit,
+            store_identity=self.store_id,
+            ref=ref,
         )
 
     async def refresh(self) -> RefreshResult:

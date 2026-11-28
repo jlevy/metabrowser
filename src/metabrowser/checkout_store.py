@@ -463,10 +463,7 @@ class CheckoutStore:
     # ── Opening and acquiring ───────────────────────────────────
 
     async def open(self) -> None:
-        """Read the checkout's origin and adopt the store the cache has, with no network.
-
-        A server then acquires a store it lacks and starts the timer that keeps it fresh.
-        """
+        """Read the checkout's origin and adopt the store the cache has, with no network."""
 
         try:
             origin = await asyncio.to_thread(_read_origin, self.root)
@@ -479,19 +476,21 @@ class CheckoutStore:
                     await self._adopt(cached)
         finally:
             self._opened = True
-        if self._serving and self._fetchable():
-            if self.session is None:
-                self.request_acquisition()
-            self._tasks.append(
-                asyncio.create_task(self._keep_fresh(), name="metabrowser-checkout-store-idle")
-            )
 
     def start(self) -> None:
-        """Open in the background, so a server's first page waits for none of it."""
+        """Open in the background, acquire a missing store, and keep an open store fresh."""
 
         self._tasks.append(
-            asyncio.create_task(self.ensure_open(), name="metabrowser-checkout-store")
+            asyncio.create_task(self._start_serving(), name="metabrowser-checkout-store")
         )
+
+    async def _start_serving(self) -> None:
+        await self.ensure_open()
+        if self._closed or not self._fetchable():
+            return
+        if self.session is None:
+            self.request_acquisition()
+        await self._keep_fresh()
 
     async def ensure_open(self) -> None:
         """Open once, whoever asks first: a server's start, or the first route that reads it.

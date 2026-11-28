@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from metabrowser.checkout_revisions import checkout_revisions
 from metabrowser.content_errors import ContentReadError
+from metabrowser.git.tree_source import GitRevisionSubject, GitRootIndexMemo
 from metabrowser.mirror_refresh import (
     InvalidSelectionError,
     SelectionError,
@@ -18,7 +19,7 @@ from metabrowser.mirror_refresh import (
     mirror_session,
 )
 from metabrowser.source import RepositorySubject, UnsupportedSourceCapabilityError, source_for_read
-from metabrowser.view_routes import TreeSource, decode_tree_route, is_valid_tree_source
+from metabrowser.view_routes import TreeRoute, TreeSource, decode_tree_route, is_valid_tree_source
 
 if TYPE_CHECKING:
     from starlette.applications import Starlette
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 _SOURCE_PARAM: Final = "_mb_source"
 _REVISION_PARAM: Final = "_mb_revision"
 _BOUND_SOURCE: Final = "metabrowser.qualified_source"
+_BOUND_FILE_VIEW: Final = "metabrowser.qualified_file_view"
 WORKTREE_RAW_PREFIX: Final = "/raw-worktree/"
 # These POST bodies carry document render options. They read the qualified file.
 _RENDER_READS: Final = frozenset({"/api/kpress/render", "/api/kpress/export"})
@@ -38,6 +40,13 @@ def qualified_source(scope: Mapping[str, Any]) -> TreeSource | None:
 
     source = scope.get(_BOUND_SOURCE)
     return source if isinstance(source, TreeSource) else None
+
+
+def qualified_file_view(scope: Mapping[str, Any]) -> TreeRoute | None:
+    """Return the file address whose source was bound to this request."""
+
+    route = scope.get(_BOUND_FILE_VIEW)
+    return route if isinstance(route, TreeRoute) else None
 
 
 def requested_worktree(scope: Mapping[str, Any]) -> bool | None:
@@ -70,6 +79,15 @@ def _read_source(params: QueryParams) -> tuple[TreeSource, str | None] | None:
     return route.source, revisions[0] if revisions else None
 
 
+def _reuse_root_index(app: Starlette, subject: RepositorySubject) -> None:
+    if not isinstance(subject, GitRevisionSubject):
+        return
+    memo = getattr(app.state, "qualified_root_indexes", None)
+    if not isinstance(memo, GitRootIndexMemo):
+        memo = app.state.qualified_root_indexes = GitRootIndexMemo()
+    subject.tree_source.share_root_index(memo)
+
+
 @asynccontextmanager
 async def open_tree_source(
     app: Starlette, source: TreeSource, *, revision: str | None = None
@@ -91,6 +109,7 @@ async def open_tree_source(
 
     if (checkout := checkout_revisions()) is not None:
         async with checkout.open_tree_source(source, revision=revision) as subject:
+            _reuse_root_index(app, subject)
             yield subject
         return
 
@@ -107,20 +126,22 @@ async def open_tree_source(
     oid = revision
     if source.kind == "rev":
         oid = source.selector
-    elif oid is None:
-        if source.kind == "pull":
-            ref = pull_head_ref(int(source.selector))
-        elif source.kind == "branch":
-            ref = MIRROR_REFS.branch + source.selector
-        elif source.kind == "remote":
-            ref = MIRROR_REFS.branch + source.selector.removeprefix("origin/")
-        else:
-            ref = MIRROR_REFS.tag + source.selector
+    elif source.kind == "pull":
+        ref = pull_head_ref(int(source.selector))
+    elif source.kind == "branch":
+        ref = MIRROR_REFS.branch + source.selector
+    elif source.kind == "remote":
+        ref = MIRROR_REFS.branch + source.selector.removeprefix("origin/")
+    else:
+        ref = MIRROR_REFS.tag + source.selector
 
-    pin = await mirror.mirror.open_selection(ref=ref, oid=oid)
+    pin = (
+        await mirror.mirror.open_exact_revision(oid, ref=ref)
+        if oid is not None
+        else await mirror.mirror.open_selection(ref=ref, oid=None)
+    )
     try:
-        if oid is not None and pin.commit_oid != oid:
-            raise SelectionNotFoundError("no commit with that ID is in the mirror")
+        _reuse_root_index(app, pin)
         yield pin
     finally:
         await pin.tree_source.aclose()
@@ -152,8 +173,18 @@ class TreeSourceReads:
         ):
             await self.app(scope, receive, send)
             return
+        file_view: TreeRoute | None = None
         try:
-            selection = _read_source(_query(scope))
+            params = _query(scope)
+            selection = _read_source(params)
+            views = params.getlist("view") if path == "/api/file" else []
+            if views:
+                if selection is not None or len(views) != 1:
+                    raise InvalidSelectionError("give a file view or a source, separately")
+                file_view = decode_tree_route(views[0].encode("utf-8"))
+                if file_view is None:
+                    raise InvalidSelectionError("invalid source-qualified view")
+                selection = (file_view.source, None)
             if raw_worktree:
                 if selection is not None:
                     raise InvalidSelectionError("this raw address already names the working tree")
@@ -182,6 +213,8 @@ class TreeSourceReads:
                 raise InvalidSelectionError("an explicit source is only accepted on reads")
             async with open_tree_source(scope["app"], source, revision=revision) as subject:
                 scope[_BOUND_SOURCE] = source
+                if file_view is not None:
+                    scope[_BOUND_FILE_VIEW] = file_view
                 with source_for_read(subject):
                     await self.app(scope, receive, send_response)
         except (SelectionError, ContentReadError) as exc:

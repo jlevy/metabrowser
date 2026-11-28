@@ -437,6 +437,10 @@ class ServedMirror(Protocol):
         """
         ...
 
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        """Open a full commit ID with the supplied ref label, if given."""
+        ...
+
     async def refresh(self) -> RefreshResult:
         """Fetch from the origin. Returns a typed outcome for every failure it can name."""
         ...

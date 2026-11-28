@@ -32,7 +32,7 @@ from metabrowser import event_log, server
 from metabrowser.cache.atomic import write_record_atomic
 from metabrowser.cache.locks import repository_store_lock, store_fetch_lock
 from metabrowser.cache.origin import BRANCH_MIRROR_PREFIX
-from metabrowser.cache.paths import store_record
+from metabrowser.cache.paths import store_git_directory, store_record
 from metabrowser.cache.records import (
     REPOSITORY_STORE_STATE_CONTRACT_ID,
     RepositoryStoreState,
@@ -187,11 +187,20 @@ def test_explicit_mirror_source_does_not_replace_the_served_commit(
     monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
     result = _serve(origin.url)
     assert result.exit_code == 0, result.output
+    published = _published(origin.path.parent, origin)
+    store = published.home / store_git_directory(published.store_key)
+    _git(store, "update-ref", "refs/pull/42/head", origin.first)
     with TestClient(server.app) as client:
         fixed = f"/tree/rev/{origin.first}/"
         named = "/tree/branch/topic/"
         branch = client.get("/api/source/status", params={"_mb_source": named}).json()
         assert (branch["pin"], branch["ref"]) == (origin.second, "refs/remotes/origin/topic")
+        snapshot = client.get(
+            "/api/source/status", params={"_mb_source": named, "_mb_revision": origin.first}
+        ).json()
+        assert (snapshot["pin"], snapshot["ref"]) == (origin.first, "refs/remotes/origin/topic")
+        exact = client.get("/api/source/status", params={"_mb_source": fixed}).json()
+        assert (exact["pin"], exact["ref"]) == (origin.first, None)
         old = client.get("/api/file", params={"view": fixed + "README.md"})
         assert old.status_code == 200, old.text
         assert "Second revision." not in old.json()["content"]
@@ -1434,6 +1443,9 @@ class _BusyMirror:
     async def open_selection(
         self, *, ref: str | None, oid: str | None, keep_refs: tuple[str, ...] = ()
     ) -> GitRevisionSubject:
+        raise AssertionError("not reached")
+
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
         raise AssertionError("not reached")
 
     async def refresh(self) -> RefreshResult:

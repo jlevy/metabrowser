@@ -49,6 +49,7 @@ from metabrowser.checkout_revisions import (
 )
 from metabrowser.commit_ids import short_commit
 from metabrowser.git import repo as git_repo
+from metabrowser.git import tree_source as git_tree_source
 from metabrowser.git.process import (
     GIT_NO_CONFIGURED_FORMAT_ARGS,
     GIT_NO_DRIVER_ARGS,
@@ -435,6 +436,16 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
 
     _pin(served, oid=FEATURE)
     assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    worktree = "/tree/worktree/README.md"
+    response = served.get("/api/file", params={"view": worktree}, headers=browser)
+    assert response.status_code == 200, response.text
+    assert response.json()["content"] == EDITED_README
+    for extra in ({"_mb_source": "/tree/worktree/"}, {"_mb_revision": FEATURE}):
+        refused = served.get("/api/file", params={"view": worktree, **extra}, headers=browser)
+        assert refused.status_code == 400
+    opaque = served.get("/api/file", params={"view": worktree}, headers={"Origin": "null"})
+    assert opaque.status_code == 403
     assert served.get("/api/source/status").json()["pin"] == FEATURE
     assert read("/tree/branch/feature/%2E%2E/README.md").status_code == 400
 
@@ -483,6 +494,31 @@ def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
     assert refused.status_code == 400
     assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
     assert served.get("/api/file", params=snapshot, headers={"Origin": "null"}).status_code == 403
+
+
+def test_qualified_tree_and_rollup_reuse_the_same_complete_root_index(
+    served: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = 0
+    parse = git_tree_source._index_blob_records  # pyright: ignore[reportPrivateUsage]
+
+    def record_index(payload: bytes) -> list[tuple[bytes, str]] | None:
+        nonlocal count
+        count += 1
+        return parse(payload)
+
+    monkeypatch.setattr(git_tree_source, "_index_blob_records", record_index)
+    feature = {"_mb_source": "/tree/branch/feature/", "_mb_revision": FEATURE}
+    tree = served.get("/api/tree", params=feature)
+    assert tree.status_code == 200, tree.text
+    assert count == 1
+    rollup = served.get("/api/rollup", params=feature)
+    assert rollup.status_code == 200, rollup.text
+    assert count == 1
+
+    other = served.get("/api/tree", params={"_mb_source": f"/tree/rev/{SECOND}/"})
+    assert other.status_code == 200, other.text
+    assert count == 2
 
 
 def test_worktree_raw_path_binds_the_live_checkout_while_a_revision_is_served(

@@ -55,6 +55,9 @@ class _Store:
     ) -> Any:
         raise AssertionError("not reached")
 
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> Any:
+        raise AssertionError("not reached")
+
     async def refresh(self) -> RefreshResult:
         self.fetches += 1
         self.fetched_at = _now()

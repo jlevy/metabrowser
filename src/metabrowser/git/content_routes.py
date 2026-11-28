@@ -159,7 +159,11 @@ from metabrowser.settings import (
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
 )
-from metabrowser.source import MAX_CONTAINER_INNER_DEPTH, UnsupportedSourceCapabilityError
+from metabrowser.source import (
+    MAX_CONTAINER_INNER_DEPTH,
+    UnsupportedSourceCapabilityError,
+    is_read_subject,
+)
 from metabrowser.tree import _tree_depth_from_query
 from metabrowser.tree_filter import TreeFilter
 from metabrowser.tree_groups import (
@@ -1512,17 +1516,22 @@ async def _git_ages_status(subject: GitRevisionSubject) -> AgesStatus:
     (`/api/index/progress`) until the state is no longer `dating`.
     """
 
-    source = subject.tree_source
+    cached = subject.tree_source.cached_root_index
+    target, tree_oid = subject.command_target, subject.tree_oid
 
     async def names() -> tuple[bytes, ...] | None:
-        index = await source.blob_index()
-        if index is None:
-            return None
-        return await source.derived(
-            ("ages-names", subject.tree_oid), lambda: tuple(rel for rel, _oid in index.blobs)
-        )
+        if cached is not None:
+            return tuple(path for path, _oid in cached.blobs)
+        reader = GitTreeSource(target=target, root_tree_oid=tree_oid)
+        try:
+            index = await reader.blob_index()
+            return None if index is None else tuple(path for path, _oid in index.blobs)
+        finally:
+            await reader.aclose()
 
-    return file_ages_service().request(subject.command_target, subject.commit_oid, names)
+    return file_ages_service().request(
+        target, subject.commit_oid, names, keep_on_switch=is_read_subject(subject)
+    )
 
 
 @_typed_git_failures
