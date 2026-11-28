@@ -1,13 +1,15 @@
 # Browsing Files
 
-`metab ROOT` serves a folder and opens it in your browser; `metab FILE` serves the
-file’s folder with that file selected.
-The page has three main tabs: **Files**, **Pulls** for a GitHub repository, and
-**Commits** for a Git repository.
-This guide covers Files.
-[Browsing history](browsing-history.md) covers Commits,
-[reviewing pull requests](reviewing-pull-requests.md) covers Pulls, and
-[the command-line guide](command-line.md) has every option.
+Open a folder with `metab ROOT` in your terminal or **File > Open Folder…** in the
+[macOS app](macos-app.md#opening-folders-and-files).
+Select a file in the **Files** tab to read it, or select a folder to explore what it
+contains. In a terminal, `metab FILE` opens the file directly in its folder.
+
+See [Reading Files](#reading-files) for views by file type,
+[Filters and the Recent View](#filters-and-the-recent-view) to find what changed, and
+[Live Updates](#live-updates) to follow a file as it is written.
+For commits or pull requests, see [Browsing History](browsing-history.md) or
+[Reviewing Pull Requests](reviewing-pull-requests.md).
 
 ## The Files Tab
 
@@ -21,8 +23,9 @@ values that do not fit leave the line from its end, each whole.
 When the folder is a checkout of a repository on github.com, or a mirror of one, the
 header’s upper right holds two marks: Metabrowser’s, the view you are in, and GitHub’s,
 which opens the same file or folder on github.com.
-A browser opens it in a new tab, since github.com cannot be shown inside the page, and
-the macOS app opens it in your default browser.
+In a browser, **View on GitHub** opens a new tab.
+In the app, it opens a [GitHub popover](macos-app.md#view-on-github).
+Command-click the button to open it in your default browser instead.
 In a narrow pane only the GitHub mark is shown.
 It opens the page at the branch you are on when your last fetch saw that branch on
 `origin`; otherwise it opens your commit, and its tooltip says that origin had no such
@@ -53,7 +56,11 @@ is incomplete. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key.
 
 ### Folders: Overview and Treemap
 
-Selecting a folder shows two views, **Overview** (`O`) and **Treemap** (`M`).
+A folder opens on **Overview** (`O`). Choose **Treemap** (`M`) to compare sizes.
+A [SoftSchema collection](#softschema-collections) also offers **Table**. The folder
+tables and the **Values** view below are in the source checkout.
+If your installed CLI shows different tabs, check
+[Release Status](installation.md#release-status).
 
 **Overview** has a **File Overview** section and, when the folder has one, its
 **README** rendered as a document, with the table of contents it has opened as a file;
@@ -76,6 +83,21 @@ The Files or Bytes choice and Show ignored apply to Treemap too.
 The Details table lists each family’s extensions; the
 [File Rollup Format](project/architecture/file-rollup-format/file-rollup-format.md)
 defines the families.
+
+### SoftSchema Collections
+
+When you open a filesystem folder with recognized SoftSchema records or a schema
+directory, choose **Table** to browse the records by contract.
+For example, a `people/` folder might offer a **Person/v1** table with one row per
+person.
+Open a row to read the record, follow its source file, or see which other records
+refer to it. The table lists records under the folder you selected.
+References can lead to records elsewhere in the same collection.
+
+To browse a collection in a Git repository, open the checkout on disk and select
+**Working tree**. A cached Git revision has no collection table.
+If the scan reaches a limit, the catalog marks counts as lower bounds and explains why
+records may be missing.
 
 ### Filters and the Recent View
 
@@ -138,7 +160,7 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 | --- | --- |
 | Markdown (`.md`) | Document, rendered by KPress, and Source |
 | Mermaid diagrams (`.mmd`, `.mermaid`) | Diagram and Source |
-| JSON and YAML | Tree, a collapsible view of the parsed structure; Table, a list of records as a table; and Source |
+| JSON and YAML | Values for fields, nested lists, and records, Tree for the parsed structure, and Source for the file’s text |
 | JSONL logs | Log, a timeline of events, and Raw JSON; a coding agent’s session log opens on Session and adds Charts, and Codex’s compressed rollouts (`rollout-*.jsonl.zst`) open as Session and Log |
 | Event logs (`events-*.jsonl`) | Timeline, Latency, By kind, Errors, and Raw JSON: Metabrowser’s own log of what it served and how long each took |
 | CSV and TSV | Table and Source |
@@ -175,10 +197,12 @@ The Document view renders Markdown with KPress: headings with a table of content
 tables, footnotes, highlighted code, math, images, and YAML frontmatter, which shows as
 a closed **Frontmatter** disclosure.
 Open **Frontmatter** or choose **Explore YAML** or **Explore JSON** above an eligible
-code fence to inspect it in Table, Tree, or Source.
-Source highlights YAML and JSON with the same colors as diffs and keeps the Markdown
-file’s line numbers.
-Hover over a table row or focus it with the keyboard to reveal its copy button.
+code fence to inspect its **Values**, **Tree**, or **Source**. Expand a field in Values
+and switch to Source to read that value as written, with line numbers starting at the
+beginning of the excerpt.
+To see it in context, choose the Markdown file’s own **Source** tab.
+Values has the same [field and subtree copy controls](#data-logs-and-code) as a
+standalone YAML or JSON file.
 When the window is wide enough to show the document as a card, a print button at the
 card’s top right prints the document without the rest of the page, and the README on a
 folder’s Overview has the same button.
@@ -271,15 +295,20 @@ folder’s Markdown is not changed.
   The table’s sort, filters, search, and columns are in the page’s address, so a link or
   Back returns to them.
   **Source** shows the file’s text.
-- **JSON and YAML:** Tree shows the parsed document with collapsible levels and draws
-  only the rows in view.
-  **Table** (`A`) shows a file whose top level is a list of mappings as a table, one row
-  a mapping and one column a key, with the CSV table’s sort, filters, search, and
-  records; a nested value is its JSON in the table and a collapsible tree in the record.
-  A YAML file of several documents that are mappings is a table of them, one row each.
-  Only such a file has the tab: Metabrowser decides from the file’s start, so a list
-  that begins with a mapping but holds something else further on has the tab, which then
-  says why it shows no table.
+- **JSON and YAML** open in **Values** (`A`). Expand a field or list item to see its
+  children. A list of records opens as a grid with one row per record and columns for its
+  keys. **Tree** (`V`) shows the parsed hierarchy.
+  **Source** (`S`) shows the file as written, including its punctuation and whitespace.
+  Use Source when a value cannot be displayed or a preview ends before the field you
+  need.
+- **Copying a field or subtree** in Values works from the row.
+  Hover over it or focus its controls with the keyboard.
+  The key or index has its own copy button.
+  A leaf’s value button copies its text, so a quoted string copies without its
+  surrounding quotes. For a complete mapping or list, the button beside the value copies
+  the whole subtree, including its field name when it is a mapping entry.
+  For example, copying the list beside `roles` in `roles: [host, editor]` includes
+  `roles:`. Copy a list item to take that item on its own.
 - **JSONL:** Log lists one row per event, with filter chips by kind of event, such as
   text, tool calls, and tool results, and each row expands to its raw JSON. For the
   session logs of Claude Code, Codex, Gemini CLI, and Pi, Metabrowser shows the agent in
