@@ -160,7 +160,11 @@ from metabrowser.settings import (
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
 )
-from metabrowser.source import MAX_CONTAINER_INNER_DEPTH, UnsupportedSourceCapabilityError
+from metabrowser.source import (
+    MAX_CONTAINER_INNER_DEPTH,
+    SourceSession,
+    UnsupportedSourceCapabilityError,
+)
 from metabrowser.tree import _tree_depth_from_query
 from metabrowser.tree_filter import TreeFilter
 from metabrowser.tree_groups import (
@@ -2259,7 +2263,23 @@ def _container_child_payload(
 
 
 @_typed_git_failures
-async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JSONResponse:
+async def git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
+    """Publish a file envelope only while the requesting pin remains active."""
+    try:
+        response = await _git_revision_file(request, session, subject)
+    except GitError:
+        # Switching sources may close the old Git reader while a request is waiting.
+        session.lease.require_held()
+        raise
+    session.lease.require_held()
+    return response
+
+
+async def _git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
     """File or folder envelope for one GitPath. No ignore state; the time
     of its last commit when the answer for the revision has it (`_with_requested_path`)."""
 
@@ -2300,10 +2320,8 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
-            from metabrowser.source import get_source_session
             from metabrowser.table_source import PinnedFolderHandle, pinned_folder_declaration
 
-            session = get_source_session()
             offered = (
                 entry.path == path
                 and session.subject is subject

@@ -4041,11 +4041,12 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
-    pin = as_git_revision_subject(get_source_session().subject)
+    session = get_source_session()
+    pin = as_git_revision_subject(session.subject)
     if pin is not None:
         from metabrowser.git.content_routes import git_revision_file
 
-        return await git_revision_file(request, pin)
+        return await git_revision_file(request, session, pin)
     subpath = request.query_params.get("path", "")
     try:
         return await _api_file_impl(request)

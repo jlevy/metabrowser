@@ -387,3 +387,30 @@ def test_file_returns_source_changed_during_pinned_folder_offer(
             assert "views" not in response.json()
 
     asyncio.run(run())
+
+
+def test_file_discards_old_folder_after_source_swap_during_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git.tree_source import GitTreeEntry
+    from metabrowser.source import AttachedFilesystemSubject, attach_subject
+    from tests.git_pin_harness import pinned_client
+
+    store, commit = fast_import_store(tmp_path, {b"original.txt": b"old folder"})
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, subject):
+            original = subject.tree_source.list_tree
+
+            async def swap_after_listing(path: GitPath | None = None) -> tuple[GitTreeEntry, ...]:
+                result = await original(path)
+                attach_subject(AttachedFilesystemSubject(tmp_path))
+                return result
+
+            monkeypatch.setattr(subject.tree_source, "list_tree", swap_after_listing)
+            response = await client.get("/api/file", params={"path": ""})
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "source_changed"
+            assert "views" not in response.json()
+
+    asyncio.run(run())
