@@ -3,10 +3,11 @@ type: is
 id: is-01m8hj8hnhgn8342g68ddfp1ra
 title: Restore explicit Git source choices through history and copied addresses
 kind: feature
-status: open
+status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+delegate: codex@spud10.local
 labels: []
 dependencies: []
 child_order_hints:
@@ -14,8 +15,11 @@ child_order_hints:
   - is-01m8hsk0bzwxtsfvqgkar9p35w
   - is-01m8hsk0z0medz8myn1ftjdyyx
   - is-01m8hsk1j3j63phape41hbvq5f
+hold: null
+hold_until: null
 created_at: 2026-11-28T17:11:49.680Z
-updated_at: 2026-11-28T19:28:46.211Z
+updated_at: 2026-11-28T22:19:48.656Z
+started_at: 2026-11-28T22:19:48.634Z
 ---
 Implement phase 2 after the draft spec is reviewed. Specify source-qualified routes and validate restoration in browsers and the native host without changing other windows.
 
