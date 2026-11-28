@@ -782,8 +782,10 @@
       }
     }
 
-    async function poll() {
-      if (disposed || polling || !deps.isVisible()) {
+    const qualifiedRef = Boolean(deps.qualifiedHref && shown?.ref);
+
+    async function poll(presented = false) {
+      if (disposed || polling || (!deps.isVisible() && !(presented && qualifiedRef))) {
         return;
       }
       polling = true;
@@ -796,6 +798,18 @@
           accept(response.body);
           etag = response.etag;
           error = null;
+        } else if (
+          qualifiedRef &&
+          response.status === 404 &&
+          /** @type {{code?: unknown} | null} */ (response.body)?.code === "selection_not_found"
+        ) {
+          // The named ref disappeared. Reopen this address for its missing-source page.
+          if (!following) {
+            following = true;
+            deps.reload();
+          }
+          notifyChange();
+          return;
         } else if (response.status === 304) {
           error = null;
         } else {
@@ -807,6 +821,13 @@
         polling = false;
       }
       if (disposed) {
+        return;
+      }
+      if (!deps.isVisible()) {
+        // A presented WKWebView can still be occluded. Follow local ref changes once;
+        // probing the origin and scheduling the next check wait for a visible page.
+        render();
+        notifyChange();
         return;
       }
       if (status?.stale && !status.refreshing && !refreshAskedWhileVisible) {
@@ -1158,7 +1179,7 @@
     }
 
     return Object.freeze({
-      start: () => poll(),
+      start: () => poll(true),
       poll,
       requestRefresh,
       refreshNow,
@@ -1389,18 +1410,17 @@
     document.addEventListener("visibilitychange", controller.onVisibilityChange, {
       signal: listening.signal,
     });
-    // A data request refused as pin_changed: ask the status route now, not at the next
-    // slow poll, so the reload offer appears while the refusal is on screen.
     const polled = controller;
     window.addEventListener(
       "pageshow",
       (event) => {
         if (event.persisted) {
-          polled.onVisibilityChange();
+          void polled.start();
         }
       },
       { signal: listening.signal },
     );
+    // Ask for an updated offer immediately when a data request reports pin_changed.
     window.addEventListener("metabrowser:pin-changed", () => void polled.poll(), {
       signal: listening.signal,
     });

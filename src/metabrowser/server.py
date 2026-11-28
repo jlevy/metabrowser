@@ -2977,6 +2977,7 @@ async def tree_shell(request: Request) -> Response:
     """Serve a code view on the source named by its URL."""
 
     from metabrowser.mirror_refresh import SelectionError
+    from metabrowser.source import source_for_read
     from metabrowser.tree_sources import open_tree_source
 
     raw_path = request.scope.get("raw_path")
@@ -3027,6 +3028,8 @@ async def commit_shell(request: Request) -> Response:
         return PlainTextResponse("This address is not a commit.", status_code=400)
     if (checkout := checkout_revisions()) is not None:
         from metabrowser.mirror_refresh import SelectionError
+        from metabrowser.source import source_for_read
+        from metabrowser.tree_sources import open_tree_source
         from metabrowser.view_routes import TreeSource, is_valid_tree_source
 
         source = TreeSource("rev", route[0])

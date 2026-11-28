@@ -534,7 +534,7 @@ struct SourceHistoryWebKitTests {
         try "after-advance\n".write(to: liveFile, atomically: true, encoding: .utf8)
         try await runGit("commit", "-qam", "second")
         let after = try await runGit("rev-parse", "HEAD")
-        try await runGit("update-ref", "refs/heads/main", before, after)
+        try await runGit("update-ref", "refs/heads/topic", before)
         try "live-checkout\n".write(to: liveFile, atomically: true, encoding: .utf8)
 
         let launch = CLIServeLaunch()
@@ -550,7 +550,7 @@ struct SourceHistoryWebKitTests {
                 Issue.record("expected ready, got \(server.state)")
                 return
             }
-            let named = try #require(PageAddress(reference: "/tree/branch/main/file.txt")?.url(on: endpoint.origin))
+            let named = try #require(PageAddress(reference: "/tree/branch/topic/file.txt")?.url(on: endpoint.origin))
             let fixed = try #require(PageAddress(reference: "/tree/rev/\(before)/file.txt")?.url(on: endpoint.origin))
             let working = try #require(PageAddress(reference: "/tree/worktree/file.txt")?.url(on: endpoint.origin))
 
@@ -580,12 +580,17 @@ struct SourceHistoryWebKitTests {
 
             moving.load(working)
             try await rendered(moving, at: working, containing: "live-checkout")
-            try await runGit("update-ref", "refs/heads/main", after, before)
+            try await runGit("update-ref", "refs/heads/topic", after, before)
 
             try #require(moving.webView.goBack() != nil)
             try await rendered(moving, at: named, containing: "after-advance")
             pinned.webView.reload()
             try await rendered(pinned, at: fixed, containing: "before-advance")
+            try #require(moving.webView.goForward() != nil)
+            try await rendered(moving, at: working, containing: "live-checkout")
+            try await runGit("update-ref", "-d", "refs/heads/topic", after)
+            try #require(moving.webView.goBack() != nil)
+            try await rendered(moving, at: named, containing: "no branch or tag with that name")
             try #require(moving.webView.goForward() != nil)
             try await rendered(moving, at: working, containing: "live-checkout")
         }
@@ -609,7 +614,7 @@ struct SourceHistoryWebKitTests {
         while ContinuousClock.now < deadline {
             if page.webView.url == url, !page.webView.isLoading,
                let text = (try? await page.webView.evaluateJavaScript(
-                    "document.querySelector('#preview-pane')?.innerText ?? ''")) as? String {
+                    "document.querySelector('#preview-pane')?.innerText ?? document.body.innerText")) as? String {
                 preview = text
                 if text.contains(marker), page.webView.url == url {
                     matched = true
