@@ -16,22 +16,20 @@ from metabrowser.plugin_api import (
 )
 
 from .offer import offers_collection
-from .source import CollectionSource
+from .source import adapter
 
 
 def _collection(path: str, *, wait: bool) -> dict[str, Any] | None:
     folder = resolve_directory(path)
     if folder is None or not offers_collection(folder):
         return None
-    source = CollectionSource(FolderTableHandle(path, folder, served_root(), wait))
+    source = adapter(FolderTableHandle(path, folder, served_root(), wait))
     version = source.version
     snapshot = version.snapshot
     return {
         "type": "softschema_collection",
         "path": path,
-        "root": source.root.relative_to(source.index.served_root).as_posix()
-        if source.root != source.index.served_root
-        else "",
+        "root": source.root_wire,
         "generation": version.generation,
         "state": "failed" if version.failed else "indexing" if version.indexing else "ready",
         "paths_checked": version.paths_checked,

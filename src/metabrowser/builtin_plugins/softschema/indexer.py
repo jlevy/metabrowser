@@ -30,7 +30,7 @@ _REFRESH_SECONDS = 3.0
 _INDEX_LIMIT = 4
 # Leave time for the CLI's 30-second request deadline to return the index state.
 INDEX_WAIT_SECONDS = 20.0
-_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softschema-collection")
+COLLECTION_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softschema-collection")
 _LOCK = threading.Lock()
 
 
@@ -66,7 +66,7 @@ class CollectionIndex:
                 self._ready.clear()
                 self._paths_checked = 0
                 self._view = replace(self._view, indexing=True, failed=False)
-                _WORKERS.submit(self._refresh)
+                COLLECTION_WORKER.submit(self._refresh)
         if wait is not None:
             self._ready.wait(wait)
         with self._lock:

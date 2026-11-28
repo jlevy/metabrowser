@@ -1,0 +1,206 @@
+"""A pinned collection reads immutable Git blobs without a checkout."""
+
+from __future__ import annotations
+
+import asyncio
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from metabrowser.builtin_plugins.softschema.indexer import CollectionVersion
+from metabrowser.builtin_plugins.softschema.pinned_reader import (
+    pinned_table,
+    scan_pinned_collection,
+    wire_path,
+)
+from metabrowser.git.process import repository_store_target
+from metabrowser.git.tree_source import GitPath, git_revision_subject
+from metabrowser.source import SourceLease, SourceSession
+from metabrowser.table_source import Budget, TableQuery
+from tests.git_pin_harness import fast_import_store, git_env
+
+if TYPE_CHECKING:
+    from softschema.collection import CollectionScan
+
+
+def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
+    schema = b'{"type":"object","x-softschema":{"contract":"example:Item/v1"}}'
+    record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\n"
+    name = "records/g1-café.yaml"
+    store, commit = fast_import_store(
+        tmp_path,
+        {name.encode(): record, b"schemas/item.schema.json": schema, b".hidden/item.yaml": record},
+        symlinks={b"linked.yaml": name.encode()},
+    )
+
+    async def run() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+
+            async def scan(entries: int) -> CollectionScan:
+                return await scan_pinned_collection(
+                    session, max_entries=entries, max_file_bytes=512, max_total_bytes=2048
+                )
+
+            partial = await scan(1)
+            assert not partial.complete
+            assert [p["code"] for p in partial.problems] == ["entry_limit"]
+            result = await scan(10)
+            assert result.complete and len(result.records) == 1
+            row = result.records[0]
+            assert (row.path, row.schema) == (name, "schemas/item.schema.json")
+            assert GitPath.from_wire(wire_path(row.path)).segments == (
+                b"records",
+                name.split("/")[1].encode(),
+            )
+            tables = pinned_table(
+                subject, GitPath.from_segments(b"records"), CollectionVersion(result, commit, False)
+            )
+            table = tables.tables()[0].id
+            budget = Budget.start(5)
+            key = tables.rows(table, TableQuery(), budget).rows[0].key
+            assert tables.record(table, key, budget).source_path == wire_path(name)
+            session.close()
+            with pytest.raises(asyncio.CancelledError):
+                await scan(10)
+        finally:
+            await subject.aclose()
+
+    asyncio.run(run())
+
+
+def test_missing_object_and_second_pin_do_not_inherit_closed_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        b"schemas/item.schema.json": b'{"x-softschema":{"contract":"example:Item/v1"}}',
+        b"records/item.yaml": b"softschema: example:Item/v1\nname: example\n",
+    }
+    store, first = fast_import_store(tmp_path, files)
+
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "--git-dir",
+                str(store),
+                *args,
+            ],
+            input=data,
+            capture_output=True,
+            check=True,
+            env=git_env(tmp_path),
+        ).stdout
+
+    # A second commit adds a regular-file tree entry whose blob is absent locally.
+    listing = git("ls-tree", "-z", first)
+    tree = (
+        git(
+            "mktree",
+            "--missing",
+            "-z",
+            data=listing + b"100644 blob " + b"1" * len(first) + b"\tmissing.yaml\0",
+        )
+        .decode()
+        .strip()
+    )
+    second = git("commit-tree", tree, "-p", first, "-m", "Incomplete pin").decode().strip()
+
+    async def scan(
+        session: SourceSession, previous: CollectionScan | None = None
+    ) -> CollectionScan:
+        return await scan_pinned_collection(
+            session, max_entries=20, max_file_bytes=1024, max_total_bytes=4096, previous=previous
+        )
+
+    async def run() -> None:
+        prior: CollectionScan | None = None
+        for generation, commit in enumerate([first, second]):
+            subject = await git_revision_subject(
+                target=repository_store_target(git_dir=store),
+                commit_oid=commit,
+                store_identity="fixture",
+            )
+            session = SourceSession(subject, generation, SourceLease(generation))
+            try:
+                if prior is None:
+                    prior = await scan(session)
+                    assert prior.complete and prior.records[0].schema == "schemas/item.schema.json"
+
+                    async def unexpected_read(*args: object, **kwargs: object) -> tuple[bytes, int]:
+                        pytest.fail("An unchanged pinned revision reopened a payload")
+
+                    monkeypatch.setattr(subject.tree_source, "read_blob_window", unexpected_read)
+                    assert (await scan(session, prior)).records == prior.records
+                else:
+                    changed = await scan(session, prior)
+                    assert not changed.complete
+                    assert {"path": "missing.yaml", "code": "file_unreadable"} in changed.problems
+                    assert changed.records[0].schema is None
+                    assert changed.records[0].errors == ({"kind": "schema_discovery_incomplete"},)
+            finally:
+                session.close()
+                await subject.aclose()
+
+    asyncio.run(run())
+
+
+def test_scoped_pinned_tables_keep_cross_folder_links(tmp_path: Path) -> None:
+    from tests.test_softschema_table_source import (
+        _record,  # pyright: ignore[reportPrivateUsage]
+        _schema,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    fixture = tmp_path / "fixture"
+    contracts = fixture / "contracts"
+    contracts.mkdir(parents=True)
+    _schema(contracts, "Person", {"name": {"type": "string"}})
+    _schema(contracts, "Order", {"buyer": {"type": "string"}})
+    _record(fixture, "people", "Person", "person-one", {"name": "Reader"})
+    _record(fixture, "orders", "Order", "order-one", {"buyer": "Person:person-one"})
+    store, commit = fast_import_store(
+        tmp_path,
+        {
+            p.relative_to(fixture).as_posix().encode(): p.read_bytes()
+            for p in fixture.rglob("*.json")
+        },
+    )
+
+    async def run() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+            snapshot = await scan_pinned_collection(
+                session, max_entries=30, max_file_bytes=2048, max_total_bytes=8192
+            )
+            version = CollectionVersion(snapshot, commit, False)
+            people = pinned_table(subject, GitPath.from_segments(b"people"), version)
+            (table,) = people.tables()
+            assert table.id == "test.collection:Person/v1"
+            budget = Budget.start(5)
+            (row,) = people.rows(table.id, TableQuery(), budget).rows
+            detail = people.record(table.id, row.key, budget)
+            assert detail.source_path == wire_path("people/person-one.json")
+            assert [(incoming.count, incoming.ref.fields) for incoming in detail.referenced_by] == [
+                (1, ("buyer",))
+            ]
+        finally:
+            session.close()
+            await subject.aclose()
+
+    asyncio.run(run())

@@ -7,7 +7,7 @@ import json
 import threading
 from array import array
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any, cast
@@ -41,7 +41,7 @@ from metabrowser.plugin_api import (
     text_cell,
 )
 
-from .indexer import INDEX_WAIT_SECONDS, index_for
+from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
 from .offer import collection_root
 
 if TYPE_CHECKING:
@@ -414,11 +414,20 @@ _PROJECTIONS = memory.MemoryCache[_Projection](
 
 
 class CollectionSource:
-    def __init__(self, handle: FolderTableHandle) -> None:
-        self.root = collection_root(handle.path, handle.root)
-        self.index = index_for(self.root, handle.root)
-        self.folder = handle.path
-        self.version = self.index.request(wait=INDEX_WAIT_SECONDS if handle.wait else None)
+    def __init__(
+        self,
+        version: CollectionVersion,
+        *,
+        identity: tuple[str, ...],
+        root_wire: str,
+        folder_prefix: str,
+        source_wire: Callable[[str], str],
+    ) -> None:
+        self.version = version
+        self.identity = identity
+        self.root_wire = root_wire
+        self.folder_prefix = folder_prefix
+        self.source_wire = source_wire
 
     def _projection(self, *, collection_wide: bool = False) -> _Projection:
         version = self.version
@@ -430,8 +439,7 @@ class CollectionSource:
                 else "The collection index is building."
             )
             raise SourceUnreadableError(reason)
-        folder = self.root if collection_wide else self.folder
-        prefix = folder.relative_to(self.root).as_posix()
+        prefix = "" if collection_wide else self.folder_prefix
 
         def build() -> _Projection:
             groups = _group(snapshot)
@@ -439,7 +447,7 @@ class CollectionSource:
             tables: dict[str, _Memory] = {}
             for name, all_rows in groups.items():
                 rows = tuple(
-                    row for row in all_rows if prefix == "." or row.path.startswith(prefix + "/")
+                    row for row in all_rows if not prefix or row.path.startswith(prefix + "/")
                 )
                 if rows:
                     schema = _schema(snapshot, name, all_rows, locations)
@@ -448,9 +456,7 @@ class CollectionSource:
                     )
             return _Projection(version.generation, tables)
 
-        return _PROJECTIONS.load(
-            (self.index.served_root, self.root, folder), version.generation, build
-        )
+        return _PROJECTIONS.load((self.identity, prefix), version.generation, build)
 
     def generation(self) -> str:
         return self.version.generation
@@ -544,9 +550,7 @@ class CollectionSource:
             False,
             tuple(incoming),
             label=_label(selected),
-            source_path=(self.root / selected.path).relative_to(self.index.served_root).as_posix()
-            if selected.record is not None
-            else None,
+            source_path=self.source_wire(selected.path) if selected.record is not None else None,
             diagnostics=_diagnostics(selected),
         )
 
@@ -558,7 +562,16 @@ class CollectionSource:
 
 
 def adapter(handle: FolderTableHandle) -> CollectionSource:
-    return CollectionSource(handle)
+    root = collection_root(handle.path, handle.root)
+    index = index_for(root, handle.root)
+    version = index.request(wait=INDEX_WAIT_SECONDS if handle.wait else None)
+    return CollectionSource(
+        version,
+        identity=("filesystem", str(handle.root), str(root)),
+        root_wire=root.relative_to(handle.root).as_posix() if root != handle.root else "",
+        folder_prefix=handle.path.relative_to(root).as_posix() if handle.path != root else "",
+        source_wire=lambda path: (root / path).relative_to(handle.root).as_posix(),
+    )
 
 
 def _table_label(name: str) -> str:
