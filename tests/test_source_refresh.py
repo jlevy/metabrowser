@@ -181,6 +181,25 @@ def served(origin: _Origin) -> Iterator[TestClient]:
 # ── Status ───────────────────────────────────────────────────────────
 
 
+def test_explicit_mirror_source_does_not_replace_the_served_commit(
+    origin: _Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    result = _serve(origin.url)
+    assert result.exit_code == 0, result.output
+    with TestClient(server.app) as client:
+        fixed = f"/tree/rev/{origin.first}/"
+        named = "/tree/branch/topic/"
+        branch = client.get("/api/source/status", params={"_mb_source": named}).json()
+        assert (branch["pin"], branch["ref"]) == (origin.second, "refs/remotes/origin/topic")
+        old = client.get("/api/file", params={"view": fixed + "README.md"})
+        assert old.status_code == 200, old.text
+        assert "Second revision." not in old.json()["content"]
+        newest = client.get("/raw", params={"_mb_source": named, "path": _wire("README.md")})
+        assert "Second revision." in newest.text
+        assert client.get("/api/source/status").json()["pin"] == origin.second
+
+
 def test_status_reports_freshness_from_memory_and_revalidates(
     served: TestClient, origin: _Origin
 ) -> None:

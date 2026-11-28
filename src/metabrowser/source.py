@@ -656,17 +656,30 @@ def get_source_session() -> SourceSession:
     request with none attached raises :class:`SubjectNotOpenError` instead.
     """
 
-    global _session
     selected = _read_session.get()
     if selected is not None:
         if not selected.lease.held:
             raise SubjectNotOpenError
         return selected
+    return get_served_source_session()
+
+
+def get_served_source_session() -> SourceSession:
+    """Return the server's selection independently of a qualified read."""
+
+    global _session
     if _session is None:
         if _subject_opener is not None:
             raise SubjectNotOpenError
         return attach_subject(AttachedFilesystemSubject(paths_safe.ROOT_DIR))
     return _session
+
+
+def is_read_subject(subject: object) -> bool:
+    """Whether *subject* is the explicitly qualified subject of this read."""
+
+    selected = _read_session.get()
+    return selected is not None and selected.lease.held and subject is selected.subject
 
 
 def as_git_revision_subject(subject: RepositorySubject) -> GitRevisionSubject | None:

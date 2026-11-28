@@ -439,6 +439,101 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     assert read("/tree/branch/feature/%2E%2E/README.md").status_code == 400
 
 
+def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
+    served: TestClient, checkout: Path
+) -> None:
+    source = "/tree/branch/feature/"
+    scoped = {"_mb_source": source}
+    request = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    status = served.get("/api/source/status", params=scoped, headers=request)
+    assert status.status_code == 200, status.text
+    assert (status.json()["pin"], status.json()["ref"]) == (FEATURE, "refs/heads/feature")
+    snapshot = {**scoped, "_mb_revision": status.json()["pin"]}
+
+    git(checkout, "update-ref", "refs/heads/feature", SECOND)
+    now = served.get("/api/source/status", params=scoped, headers=request)
+    assert (now.json()["pin"], now.json()["latest"]) == (SECOND, SECOND)
+    remote = served.get(
+        "/api/source/status", params={"_mb_source": "/tree/remote/origin%2Ffeature/"}
+    )
+    assert (remote.json()["pin"], remote.json()["ref"]) == (FEATURE, "refs/remotes/origin/feature")
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+    path = _wire("FEATURE.md")
+    file = served.get("/api/file", params={**snapshot, "path": path}, headers=request)
+    assert file.json()["content"] == "Only on feature.\n"
+    raw = served.get("/raw", params={**snapshot, "path": path})
+    assert raw.text == "Only on feature.\n"
+    assert "allow-scripts" not in raw.headers["content-security-policy"]
+    assert served.get("/api/file", params={**scoped, "path": path}).status_code == 404
+    listing = served.get("/api/tree", params={**snapshot, "depth": "1"}, headers=request)
+    assert "FEATURE.md" in {node["name"] for node in listing.json()["tree"]}
+    identity = served.get("/api/identity", params=snapshot, headers=request)
+    assert identity.json()["kind"] == "git"
+    rendered = served.post(
+        "/api/kpress/render",
+        params=snapshot,
+        json={"path": path, "source_text": "# Qualified document"},
+        headers=request,
+    )
+    assert rendered.status_code == 200, rendered.text
+    assert "Qualified document" in rendered.json()["html"]
+
+    refused = served.post("/api/source/pin", params=scoped, json={"oid": FEATURE}, headers=_JSON)
+    assert refused.status_code == 400
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+    assert served.get("/api/file", params=snapshot, headers={"Origin": "null"}).status_code == 403
+
+
+def test_worktree_raw_path_binds_the_live_checkout_while_a_revision_is_served(
+    served: TestClient, checkout: Path
+) -> None:
+    _pin(served, oid=FEATURE)
+    css = checkout / "assets" / "page.css"
+    css.parent.mkdir()
+    css.write_text("body { color: navy; }\n")
+    headers = {"sec-fetch-dest": "style"}
+    live = served.get("/raw-worktree/assets/page.css", headers=headers)
+    assert live.status_code == 200
+    assert live.text == css.read_text()
+    assert "allow-scripts" in live.headers["content-security-policy"]
+    assert served.get("/raw/assets/page.css", headers=headers).status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+
+    conflicting = served.get(
+        "/raw-worktree/assets/page.css", params={"_mb_source": "/tree/branch/feature/"}
+    )
+    assert conflicting.status_code == 400
+    assert "sandbox" in conflicting.headers["content-security-policy"]
+
+
+def test_explicit_worktree_watch_polls_disk_while_a_revision_is_served(
+    served: TestClient, checkout: Path
+) -> None:
+    portal = served.portal
+    assert portal is not None
+    bus = server.app.state.inventory_event_bus
+    snapshot, queue = portal.call(bus.snapshot_and_attach, "root-depth-2")
+    watched_path = "README.md"
+    try:
+        _pin(served, oid=FEATURE)
+        watch = served.post(
+            "/api/events/watch",
+            params={"_mb_source": "/tree/worktree/"},
+            json={"connection": snapshot.connection, "path": watched_path},
+        )
+        assert watch.status_code == 200, watch.text
+        initial = watch.json()["generation"]
+        assert initial is not None
+        (checkout / watched_path).write_text("A different working tree file.", encoding="utf-8")
+        portal.call(bus.watches.poll)
+        updated = portal.call(bus.watches.watched, snapshot.connection)[watched_path]
+        assert updated is not None and updated != initial
+        assert served.get("/api/source/status").json()["pin"] == FEATURE
+    finally:
+        portal.call(bus.detach_connection, queue)
+
+
 def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate_choice(
     served: TestClient,
 ) -> None:

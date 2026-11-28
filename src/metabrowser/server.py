@@ -318,6 +318,14 @@ from metabrowser.tree_groups import (
     parse_group,
     parse_group_by,
 )
+from metabrowser.tree_sources import (
+    WORKTREE_RAW_PREFIX,
+    TreeSourceReads,
+    open_tree_source,
+    qualified_source,
+    requested_worktree,
+    tree_source_error,
+)
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_commit_route,
@@ -1121,14 +1129,16 @@ class _RawTrustHeaderMiddleware:
 
     @staticmethod
     def _is_raw_scope(scope: dict[str, Any]) -> bool:
-        """True for ``/raw`` and ``/raw/...``, false for ``/rawfoo``.
+        """True for either raw namespace, false for other paths.
 
         ``_route_path`` strips any ``root_path`` first, so the check
         still names the route when the app is mounted under a prefix.
         """
 
         path = _route_path(scope)
-        return path == "/raw" or path.startswith("/raw/")
+        return path in ("/raw", WORKTREE_RAW_PREFIX.rstrip("/")) or path.startswith(
+            ("/raw/", WORKTREE_RAW_PREFIX)
+        )
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http" or not self._is_raw_scope(scope):
@@ -1136,11 +1146,16 @@ class _RawTrustHeaderMiddleware:
             return
 
         started = False
-        # The profile of the subject served as the request arrives: a pin is never
-        # trusted. The handler resolves the subject again and marks the scope when it
-        # answers a pin (`_RAW_PINNED_SCOPE`), so a pin attached in between still gets a
-        # pin's headers; a pin replaced in between keeps the stricter ones it began with.
-        process_active = capabilities_for(pinned_revision=_pin_is_served()).active_content
+        # Classify the source before code requests can reach the router. The handler
+        # also marks responses that read a revision, so an unqualified read that sees
+        # a concurrent pin switch keeps the stricter of the two profiles.
+        worktree = (
+            True
+            if _route_path(scope).startswith(WORKTREE_RAW_PREFIX)
+            else requested_worktree(scope)
+        )
+        pinned = _pin_is_served() if worktree is None else not worktree
+        process_active = capabilities_for(pinned_revision=pinned).active_content
 
         # ``MutableMapping``, not ``dict``: this wrapper is handed to
         # ``Response.__call__`` below, whose ``Send`` alias is written
@@ -4051,7 +4066,7 @@ async def api_file(request: Request) -> JSONResponse | Response:
 
 
 async def _api_file_for_view(request: Request, view: str) -> Response:
-    """Read the file named by a source-qualified URL on this checkout."""
+    """Read a file named by a source-qualified URL."""
 
     from starlette.requests import Request
 
@@ -4059,14 +4074,14 @@ async def _api_file_for_view(request: Request, view: str) -> Response:
     from metabrowser.mirror_refresh import SelectionError
 
     route = decode_tree_route(view.encode("utf-8"))
-    if route is None or len(request.query_params.getlist("view")) != 1:
+    if (
+        route is None
+        or qualified_source(request.scope) is not None
+        or len(request.query_params.getlist("view")) != 1
+    ):
         return JSONResponse({"error": "Invalid source-qualified view"}, status_code=400)
-    checkout = checkout_revisions()
-    if checkout is None:
-        error = UnsupportedSourceCapabilityError("source-qualified checkout")
-        return JSONResponse(unsupported_source_payload(error), status_code=409)
     try:
-        async with checkout.open_tree_source(route.source) as subject:
+        async with open_tree_source(request.app, route.source) as subject:
             if subject.filesystem_root is not None:
                 try:
                     path = canonical_inventory_path(os.fsdecode(b"/".join(route.path)))
@@ -4086,12 +4101,8 @@ async def _api_file_for_view(request: Request, view: str) -> Response:
             )
             with source_for_read(subject):
                 return await _api_file_for_subject(selected)
-    except SelectionError as exc:
-        return JSONResponse({"error": str(exc), "code": exc.code}, status_code=exc.http_status)
-    except ContentReadError as exc:
-        return JSONResponse(
-            {"error": exc.reader_message, "code": exc.code}, status_code=exc.http_status
-        )
+    except (SelectionError, ContentReadError) as exc:
+        return tree_source_error(exc)
 
 
 async def _api_file_for_subject(request: Request) -> JSONResponse | Response:
@@ -6119,6 +6130,7 @@ routes = [
     Route("/_debug/inventory", _debug_inventory),
     Route("/raw", raw_file),
     Route("/raw/{path:path}", raw_file),
+    Route("/raw-worktree/{path:path}", raw_file),
     Route("/kpress-static/{path:path}", kpress_static_asset),
     Mount(
         "/static",
@@ -6157,6 +6169,7 @@ middleware = [
     # inner layer never got to shape — still leaves ``/raw`` sandboxed.
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
+    Middleware(TreeSourceReads, route_path=_route_path),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),

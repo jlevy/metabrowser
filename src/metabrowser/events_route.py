@@ -80,6 +80,7 @@ from metabrowser.file_watches import (
     FileWatches,
     TooManyWatchesError,
     UnknownConnectionError,
+    WatchGeneration,
     watch_generation,
 )
 from metabrowser.http_caching import (
@@ -140,10 +141,12 @@ from metabrowser.settings import (
     SSE_RING_BUFFER_CAPACITY,
 )
 from metabrowser.source import (
+    AttachedFilesystemSubject,
     as_git_revision_subject,
     get_source_session,
     require_filesystem_hooks,
     require_source_capability,
+    source_for_read,
 )
 
 if TYPE_CHECKING:
@@ -211,7 +214,15 @@ async def build_lifespan(
             await runtime.open(root)
             LOG.debug("inventory opened at %s", root)
             cursor, _version, _state = await runtime.coordinator.checkpoint()
-            bus = _EventBus(runtime.coordinator, config=config)
+            watch_source = AttachedFilesystemSubject(root)
+
+            async def worktree_generation(path: str) -> str | None:
+                # The inventory bus watches this filesystem even while a legacy
+                # page switches the server selection to a Git revision.
+                with source_for_read(watch_source):
+                    return await watch_generation(path)
+
+            bus = _EventBus(runtime.coordinator, config=config, generation_of=worktree_generation)
             app.state.inventory_event_bus = bus
             await bus.start(after=cursor)
             active_task = asyncio.create_task(
@@ -308,7 +319,13 @@ def _catalog_change(
 class _EventBus:
     """Project coordinator invalidations into the stable browser event wire."""
 
-    def __init__(self, coordinator: InventoryCoordinator, *, config: InventoryConfig) -> None:
+    def __init__(
+        self,
+        coordinator: InventoryCoordinator,
+        *,
+        config: InventoryConfig,
+        generation_of: WatchGeneration = watch_generation,
+    ) -> None:
         self._coordinator = coordinator
         self._config = config
         self._ring = RingBuffer(capacity=RING_BUFFER_CAPACITY)
@@ -320,7 +337,7 @@ class _EventBus:
         # Each attached connection's id, which its snapshot carries and a file watch names.
         self._ids: dict[str, asyncio.Queue[EventEnvelope]] = {}
         self._queue_ids: dict[asyncio.Queue[EventEnvelope], str] = {}
-        self.watches = FileWatches(send=self._send_to_connection)
+        self.watches = FileWatches(send=self._send_to_connection, generation_of=generation_of)
 
     async def start(self, *, after: HostCursor) -> None:
         """Start once from an explicit captured coordinator cursor."""

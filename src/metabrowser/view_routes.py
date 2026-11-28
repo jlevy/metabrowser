@@ -42,8 +42,8 @@ _MALFORMED_ESCAPE = re.compile(rb"%(?![0-9A-Fa-f]{2})")
 # recognize the route; the API resolves the revision for real.
 _ROUTE_REVISION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._/@^~-]{0,255}$")
 
-TreeSourceKind = Literal["worktree", "branch", "tag", "rev", "pull"]
-_TREE_SOURCE_KINDS = (b"worktree", b"branch", b"tag", b"rev", b"pull")
+TreeSourceKind = Literal["worktree", "branch", "remote", "tag", "rev", "pull"]
+_TREE_SOURCE_KINDS = (b"worktree", b"branch", b"remote", b"tag", b"rev", b"pull")
 
 
 class TreeSource(NamedTuple):
@@ -188,6 +188,8 @@ def is_valid_tree_source(source: TreeSource) -> bool:
         return not source.selector
     if source.kind in ("branch", "tag"):
         return is_valid_ref_name(source.selector)
+    if source.kind == "remote":
+        return "/" in source.selector and is_valid_ref_name(source.selector)
     if source.kind == "rev":
         return is_full_revision(source.selector)
     return source.kind == "pull" and parse_pull_number(source.selector) is not None
@@ -214,7 +216,9 @@ def decode_tree_route(raw_path: bytes) -> TreeRoute | None:
     if kind != "worktree":
         if not tail:
             return None
-        raw_selector = _decode_route_segment(tail.pop(0), allow_slash=kind in ("branch", "tag"))
+        raw_selector = _decode_route_segment(
+            tail.pop(0), allow_slash=kind in ("branch", "remote", "tag")
+        )
         if raw_selector is None:
             return None
         try:

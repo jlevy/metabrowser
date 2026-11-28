@@ -100,6 +100,7 @@ from metabrowser.source import (
     get_source_session,
     unsupported_source_payload,
 )
+from metabrowser.tree_sources import qualified_source
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_view_path,
@@ -327,7 +328,18 @@ def _status_etag(status: SourceStatus) -> str:
 async def api_source_status(request: Request) -> Response:
     """``GET /api/source/status`` — the active subject, its pin, and its freshness."""
 
-    status = source_status(mirror_session(request.app), checkout_revisions())
+    mirror = mirror_session(request.app)
+    checkout = checkout_revisions()
+    status = source_status(mirror, checkout)
+    source = qualified_source(request.scope)
+    if source is not None:
+        follows = source.kind in ("branch", "remote", "tag", "pull")
+        status["follows"] = follows
+        status["latest"] = status["pin"] if follows else None
+        status["probe_every_s"] = None
+        status["selection_state"] = None
+        status["selection_href"] = None
+        status["pull_request"] = int(source.selector) if source.kind == "pull" else None
     etag = _status_etag(status)
     headers = etag_headers(etag)
     if matches_if_none_match(request, etag):
@@ -1565,7 +1577,7 @@ class SourcePinGuard:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") == "http" and _guarded(scope):
+        if scope.get("type") == "http" and qualified_source(scope) is None and _guarded(scope):
             claimed = _header(scope, PIN_HEADER.encode())
             if (
                 claimed is None

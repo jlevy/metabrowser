@@ -176,6 +176,16 @@ def test_a_served_checkout_lists_its_origins_refs_from_metabrowsers_own_store(
     assert not any(row["checked_out"] for row in listing["refs"])
     tags = _by_name(_refs(served, "tag"))
     assert tags == {"v2": folder.replica["M4"], "local-only": folder.behind}
+    for address, commit in (
+        ("/tree/tag/v2/", folder.replica["M4"]),
+        ("/tree/tag/local-only/", folder.behind),
+        ("/tree/remote/origin%2Ftrunk/", folder.ahead),
+        ("/tree/rev/" + folder.ahead + "/", folder.ahead),
+    ):
+        status = served.get("/api/source/status", params={"_mb_source": address})
+        assert status.status_code == 200, status.text
+        assert status.json()["pin"] == commit
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
     # The checkout's own branches are read from the checkout, as before.
     branches = _refs(served, "branch")
     assert _by_name(branches) == {"trunk": folder.behind}

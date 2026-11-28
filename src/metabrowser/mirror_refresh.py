@@ -78,6 +78,7 @@ from metabrowser.repository_context import RepositoryContext
 from metabrowser.source import (
     SourceSession,
     as_git_revision_subject,
+    get_served_source_session,
     get_source_session,
     replace_owned_subject,
 )
@@ -2419,7 +2420,7 @@ class MirrorSession(StoreSession):
 
 
 def _served_revision() -> GitRevisionSubject | None:
-    return as_git_revision_subject(get_source_session().subject)
+    return as_git_revision_subject(get_served_source_session().subject)
 
 
 # ── Configuration and lifespan ──────────────────────────────────

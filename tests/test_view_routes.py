@@ -56,6 +56,9 @@ def test_tree_routes_distinguish_ref_segments_and_file_segments() -> None:
         TreeSource("worktree"), (b"docs",)
     )
     assert decode_tree_route(b"/tree/branch/main") == TreeRoute(TreeSource("branch", "main"))
+    assert decode_tree_route(b"/tree/remote/upstream%2Fmain/a") == TreeRoute(
+        TreeSource("remote", "upstream/main"), (b"a",)
+    )
     assert decode_tree_route(b"/tree/worktree/%252E%252E") == TreeRoute(
         TreeSource("worktree"), (b"%2E%2E",)
     )
@@ -72,6 +75,7 @@ def test_tree_routes_distinguish_ref_segments_and_file_segments() -> None:
         b"/tree/branch/main%2F..%2Fother/",
         b"/tree/branch/main%7E2/",
         b"/tree/branch/%FF/",
+        b"/tree/remote/missing-branch/",
         b"/tree/tag/v1.lock/",
         b"/tree/tag/v1%2F/",
         b"/tree/rev/abc123/",
