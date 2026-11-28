@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -23,6 +24,8 @@ from tests.git_pin_harness import fast_import_store, git_env
 
 if TYPE_CHECKING:
     from softschema.collection import CollectionScan
+
+    from metabrowser.table_source import TableInfo
 
 
 def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
@@ -248,5 +251,109 @@ def test_opened_folder_scopes_pin_offer_index_table_and_source_routes(tmp_path: 
             assert (
                 await client.get("/raw", params={"path": detail.json()["source_path"]})
             ).content == record
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stage", ["hash", "summary", "tables"])
+def test_released_pin_cannot_publish_a_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    from softschema.collection import CollectionScan
+
+    from metabrowser.builtin_plugins.softschema.source import CollectionSource
+    from metabrowser.source import get_source_session
+    from tests.git_pin_harness import pinned_client
+
+    store, commit = fast_import_store(tmp_path, {b"schemas/item.json": b"{}"})
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            lease = get_source_session().lease
+            if stage == "tables":
+                original = CollectionSource.tables
+
+                def released_tables(self: CollectionSource) -> Sequence[TableInfo]:
+                    result = original(self)
+                    lease.release()
+                    return result
+
+                monkeypatch.setattr(CollectionSource, "tables", released_tables)
+            else:
+                name = "snapshot_json" if stage == "hash" else "summary"
+                method = getattr(CollectionScan, name)
+
+                def released(self: CollectionScan) -> str | dict[str, Any]:
+                    result = method(self)
+                    lease.release()
+                    return result
+
+                monkeypatch.setattr(CollectionScan, name, released)
+            route = "table/tables" if stage == "tables" else "softschema/collection"
+            response = await client.get(f"/api/plugin/{route}", params={"path": "", "wait": "1"})
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "source_changed"
+
+    asyncio.run(run())
+
+
+def test_pinned_scope_declines_unrepresentable_relative_folder(tmp_path: Path) -> None:
+    from tests.git_pin_harness import pinned_client
+
+    record = b"softschema:\n  contract: example:Item/v1\n  schema: ../../schemas/item.json\n"
+    store, commit = fast_import_store(
+        tmp_path, {b"records-\xff/ascii/item.yaml": record, b"schemas/item.json": b"{}"}
+    )
+    path = GitPath.from_segments(b"records-\xff", b"ascii").to_wire()
+
+    async def run() -> None:
+        async with pinned_client(store, commit) as (client, _subject):
+            folder = await client.get("/api/file", params={"path": path})
+            assert folder.status_code == 200
+            assert "table" not in {view["id"] for view in folder.json()["views"]}
+            response = await client.get("/api/plugin/softschema/collection", params={"path": path})
+            assert response.status_code == 404
+
+    asyncio.run(run())
+
+
+def test_index_capacity_preserves_waiting_scans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.softschema import pinned_index
+    from metabrowser.git.tree_source import GitTreeEntry
+    from metabrowser.table_source import PinnedFolderHandle
+    from tests.git_pin_harness import pinned_client
+
+    store, commit = fast_import_store(
+        tmp_path, {b"a/schemas/i.json": b"{}", b"b/schemas/i.json": b"{}"}
+    )
+    monkeypatch.setattr(pinned_index, "INDEX_LIMIT", 1)
+
+    async def run() -> None:
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def hold(handle: PinnedFolderHandle, root: GitTreeEntry) -> CollectionVersion:
+            entered.set()
+            await finish.wait()
+            return CollectionVersion(indexing=False)
+
+        monkeypatch.setattr(pinned_index, "_scan", hold)
+        async with pinned_client(store, commit) as (client, _subject):
+            url = "/api/plugin/softschema/collection"
+            first = asyncio.create_task(
+                client.get(url, params={"path": wire_path("a"), "wait": "1"})
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                other = await client.get(url, params={"path": wire_path("b"), "wait": "1"})
+                assert other.json()["state"] == "indexing"
+            finally:
+                finish.set()
+            assert (await first).json()["state"] == "ready"
+            assert (await client.get(url, params={"path": wire_path("b"), "wait": "1"})).json()[
+                "state"
+            ] == "ready"
 
     asyncio.run(run())

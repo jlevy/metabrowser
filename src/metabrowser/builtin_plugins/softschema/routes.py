@@ -64,6 +64,7 @@ async def collection_handler(request: Request) -> JSONResponse:
             else:
                 source = await open_pinned(handle, wait)
                 output = await run_in_threadpool(_answer, path, source)
+            session.lease.require_held()
         else:
             output = await run_in_threadpool(_collection, path, wait=wait)
     except ContentReadError as error:

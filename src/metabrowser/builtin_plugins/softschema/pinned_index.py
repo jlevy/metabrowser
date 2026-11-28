@@ -38,8 +38,7 @@ _state: _State | None = None
 
 def _current(handle: PinnedFolderHandle) -> _State:
     global _state
-    if not handle.session.lease.held or handle.session.subject is not handle.subject:
-        raise asyncio.CancelledError
+    handle.session.lease.require_held()
     loop = asyncio.get_running_loop()
     if _state is None or _state.session is not handle.session or _state.loop is not loop:
         if _state is not None:
@@ -127,13 +126,20 @@ async def _scope(handle: PinnedFolderHandle) -> GitTreeEntry | None:
                 break
     # The filesystem adapter also ships with SoftSchema 0.10.0. Its reader
     # capability is needed only after discovery identifies a pinned collection.
+    # The root's Git wire path can carry arbitrary bytes. Only the selected
+    # folder prefix relative to that root becomes a SoftSchema logical string.
+    try:
+        b"/".join(folder.path.segments[len(prefix) :]).decode("utf-8")
+    except UnicodeDecodeError:
+        offered = False
     if offered:
         from softschema import collection
 
         offered = hasattr(collection, "scan_collection_reader")
     # Probe only: no payload scan starts while composing the folder's view list.
     answer = await tree.resolve_path(GitPath(prefix)) if offered else None
-    if readable and handle.session.lease.held:
+    handle.session.lease.require_held()
+    if readable:
         state.scopes[wire] = answer
         if len(state.scopes) > 128:
             state.scopes.popitem(last=False)
@@ -166,16 +172,21 @@ async def open_pinned(handle: PinnedFolderHandle, wait: bool) -> CollectionSourc
     key = root.path.to_wire()
     task = state.scans.get(key)
     if task is None or (task.done() and time.monotonic() >= state.refresh.get(key, float("inf"))):
+        if key not in state.scans and len(state.scans) >= INDEX_LIMIT:
+            old = next((name for name, scan in state.scans.items() if scan.done()), None)
+            if old is None:
+                return pinned_table(
+                    handle.subject, handle.entry.path, CollectionVersion(), root=root.path
+                )
+            del state.scans[old]
+            state.refresh.pop(old, None)
         task = asyncio.create_task(_scan(handle, root))
         state.scans[key] = task
         state.refresh.pop(key, None)
-        if len(state.scans) > INDEX_LIMIT:
-            old, removed = state.scans.popitem(last=False)
-            removed.cancel()
-            state.refresh.pop(old, None)
     state.scans.move_to_end(key)
     if wait and not task.done():
         await asyncio.wait({task}, timeout=INDEX_WAIT_SECONDS)
+    handle.session.lease.require_held()
     if task.done():
         version = task.result()
         if version.snapshot is None or not version.snapshot.complete:

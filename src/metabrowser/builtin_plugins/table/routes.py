@@ -25,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from metabrowser.content_errors import ContentReadError, content_error_wire
+from metabrowser.source import get_source_session
 from metabrowser.table_source import (
     Budget,
     OpenedTableSource,
@@ -54,6 +55,7 @@ async def _answer(request: Request, answer: Answer) -> JSONResponse:
         waiting = request.query_params.getlist("wait")
         if waiting and waiting != ["1"]:
             raise TableQueryError("wait must be 1", param="wait")
+        session = get_source_session()
         opened = await open_table_source(
             path,
             selected_table=selected[0] if selected else None,
@@ -62,6 +64,8 @@ async def _answer(request: Request, answer: Answer) -> JSONResponse:
         if waiting:
             budget = Budget.start()
         payload = await run_in_threadpool(answer, opened, budget)
+        if session.subject.filesystem_root is None:
+            session.lease.require_held()
     except TableSourceError as exc:
         return JSONResponse(error_wire(path, exc), status_code=exc.http_status)
     except ContentReadError as exc:

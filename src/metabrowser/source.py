@@ -26,7 +26,7 @@ from typing import IO, TYPE_CHECKING, Protocol, runtime_checkable
 from strif import clean_alphanum_hash
 
 import metabrowser.paths_safe as paths_safe
-from metabrowser.content_errors import ContentReadError, ContentUnavailableError
+from metabrowser.content_errors import ContentReadError, ContentUnavailableError, SourceChangedError
 from metabrowser.gz_io import ArtifactCompressionError, ArtifactPath
 from metabrowser.inventory_engine.contract import canonical_inventory_path, native_inventory_path
 from metabrowser.paths_safe import _is_within, _relativize, register_root_callback
@@ -506,6 +506,10 @@ class SourceLease:
     @property
     def held(self) -> bool:
         return self._held
+
+    def require_held(self) -> None:
+        if not self.held:
+            raise SourceChangedError("The captured source lease was released.")
 
     def release(self) -> None:
         self._held = False
