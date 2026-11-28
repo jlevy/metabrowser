@@ -70,7 +70,26 @@ $ node tests/dom/structured-node-table-session.js
       "record"
     ],
     []
-  ]
+  ],
+  "continuation": {
+    "requests": [
+      "initial",
+      "expanded",
+      "expanded"
+    ],
+    "pairedControls": "one pending request; both disabled",
+    "failure": "The Values view could not be loaded. Original rows retained; both controls can retry.",
+    "expandedRows": [
+      "first",
+      "second"
+    ],
+    "followingReads": "table, Source, Tree and copy keep the expanded window and pinned revision",
+    "disposal": "aborts the read, ignores its late answer and does not retain the expanded window",
+    "terminalFailures": [
+      "This file exceeds the Values view’s parsing limit. Original rows retained; controls retired.",
+      "The file changed after this view was opened. Original rows retained; controls retired."
+    ]
+  }
 }
 ? 0
 ```

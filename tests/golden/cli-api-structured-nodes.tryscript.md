@@ -499,8 +499,8 @@ $ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.
 ```
 
 ```console
-$ jq -c '{status,preview,partial:.node.partial,child_preview:(.children[]|select(.segment=="entries")|.node.partial),has_source_range:(.node|has("source_range"))}' oversized-preview.json
-{"status":"ready","preview":true,"partial":true,"child_preview":true,"has_source_range":false}
+$ jq -c '{status,preview,can_load_more,partial:.node.partial,child_preview:(.children[]|select(.segment=="entries")|.node.partial),has_source_range:(.node|has("source_range"))}' oversized-preview.json
+{"status":"ready","preview":true,"can_load_more":true,"partial":true,"child_preview":true,"has_source_range":false}
 ? 0
 ```
 
@@ -512,5 +512,16 @@ $ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.
 ```console
 $ jq -c '{status,copy_text}' oversized-copy.json
 {"status":"ready","copy_text":"entry_0001: generated member for the documented inventory"}
+? 0
+```
+
+```console
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2&values_window=expanded' --format json > expanded-values.json
+? 0
+```
+
+```console
+$ jq -c '{status,preview:(.preview // false),can_load_more:(.can_load_more // false),entries:(.children[]|select(.segment=="entries")|.node.child_count)}' expanded-values.json
+{"status":"ready","preview":false,"can_load_more":false,"entries":1200}
 ? 0
 ```

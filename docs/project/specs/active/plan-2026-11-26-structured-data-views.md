@@ -194,7 +194,13 @@ Each page keeps the file revision and uses the same preview window.
 
 The open mapping or sequence gives a lower-bound count.
 A completed entry can still copy its authored source range.
-The preview notice offers Source for the full file.
+The shared partial-file notice offers **Load more** when the server reports a larger
+window. That request can complete a moderately sized file or produce a larger preview of
+a much bigger one. Expansion, pagination, and row copying keep the chosen window and
+check the original file revision.
+The terminal notice keeps **Open Source** available when the preview reaches its limit.
+The input limits and measurements are recorded next to `projection_byte_limit` in
+[`structured_nodes.py`](../../../../src/metabrowser/structured_nodes.py).
 Full Values paging will need a bounded parser or position index that can address later
 entries without loading the complete document into memory.
 

@@ -9,6 +9,247 @@ process.emitWarning = (warning, ...args) => {
   }
 };
 
+// Stand in only for the shared notice's HTML; the renderer owns its paired controls,
+// request lifetime, retry, and replacement. The production reader owns query state.
+async function testContinuation(mountNodeTable) {
+  const { createStructuredPageReader } = await import(
+    "../../src/metabrowser/static/structured-page-reader.js"
+  );
+  class Element extends FakeElement {
+    querySelectorAll(selector) {
+      const [tag, className] = selector.split(".");
+      const found = [];
+      function visit(parent) {
+        for (const child of parent.childNodes) {
+          if (!(child instanceof Element)) {
+            continue;
+          }
+          if ((!tag || child.localName === tag) && (!className || child.classes.has(className))) {
+            found.push(child);
+          }
+          visit(child);
+        }
+      }
+      visit(this);
+      return found;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+    set innerHTML(markup) {
+      if (!markup.startsWith("notice:")) {
+        super.innerHTML = markup;
+        return;
+      }
+      const { readout, placement, label, showControl } = JSON.parse(markup.slice(7));
+      const notice = new Element("div");
+      notice.className = "partial-notice";
+      notice.dataset.placement = placement;
+      notice.append(label);
+      const text = new Element("span");
+      text.className = "partial-notice-readout";
+      text.textContent = readout;
+      notice.append(text);
+      if (showControl) {
+        const button = new Button("button");
+        button.className = "metabrowser-load-more";
+        button.textContent = "Load more";
+        notice.append(button);
+      }
+      this.replaceChildren(notice);
+    }
+  }
+  class Button extends Element {}
+  const previousDocument = global.document;
+  const previousButton = global.HTMLButtonElement;
+  global.document = {
+    createElement: (tag) => (tag === "button" ? new Button(tag) : new Element(tag)),
+    createComment: () => new Element("#comment"),
+  };
+  global.HTMLButtonElement = Button;
+  const partialNotice = ({ readout }, placement, { action, ...options }) => {
+    assert.equal(action, null, "the continuation is owned by this mount");
+    return `notice:${JSON.stringify({ readout, placement, ...options })}`;
+  };
+  const page = (names, preview = false) => ({
+    status: "ready",
+    mtime_hash: "revision-1",
+    preview,
+    can_load_more: preview,
+    node: { kind: "object", child_count: names.length, partial: preview },
+    children: names.map((segment) => ({
+      segment,
+      node: { kind: "string", child_count: 0, value: segment },
+    })),
+  });
+  const requests = [];
+  let resolve;
+  let reject;
+  let waiting = true;
+  const reader = createStructuredPageReader(async (_plugin, _route, query, { signal }) => {
+    requests.push({ query, signal });
+    if (requests.length === 1) {
+      return page(["first"], true);
+    }
+    if (waiting) {
+      return new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+    }
+    return {
+      ...page(["second"]),
+      source_text: "second",
+      copy_text: "second",
+      tree_value: "second",
+    };
+  }, "example.yaml");
+  const host = new Element("div");
+  const mounted = mountNodeTable(host, reader.table, { loadMore: reader.loadMore, partialNotice });
+  try {
+    await mounted.ready;
+    const grid = host.querySelector("table");
+    const rows = grid.querySelector("tbody").childNodes;
+    const content = host.lastChild;
+    const [top, bottom] = host.querySelectorAll("button.metabrowser-load-more");
+    assert.ok(top && bottom, "both ends of a preview offer continuation");
+    const firstAttempt = top.listeners.get("click")();
+    await bottom.listeners.get("click")();
+    assert.equal(requests.length, 2, "paired controls share one pending read");
+    assert.ok(top.disabled && bottom.disabled);
+    assert.equal(content.getAttribute("aria-busy"), "true");
+    assert.equal(host.querySelector("table"), grid);
+    reject(new Error("connection interrupted"));
+    await firstAttempt;
+    assert.equal(host.querySelector("table"), grid);
+    assert.equal(grid.querySelector("tbody").childNodes, rows);
+    assert.ok(!top.disabled && !bottom.disabled);
+    assert.equal(content.getAttribute("aria-busy"), null);
+    const failure = host
+      .querySelectorAll(".partial-notice-readout")
+      .map((item) => item.textContent);
+    assert.equal(failure.length, 2);
+    assert.equal(failure[0], failure[1]);
+    assert.ok(failure[0].includes("could not be loaded"));
+
+    const retry = bottom.listeners.get("click")();
+    assert.equal(requests.length, 3);
+    waiting = false;
+    resolve(page(["first", "second"]));
+    await retry;
+    assert.equal(requests.length, 3, "install the expanded response without reading it again");
+    assert.notEqual(host.querySelector("table"), grid);
+    const expandedRows = host
+      .querySelector("tbody")
+      .childNodes.map((row) => row.firstChild.textContent);
+    assert.deepEqual(expandedRows, ["first", "second"]);
+    assert.equal(host.querySelectorAll("button.metabrowser-load-more").length, 0);
+    assert.equal(host.lastChild.getAttribute("aria-busy"), null);
+    assert.deepEqual(
+      requests.map(({ query }) => query.values_window ?? "initial"),
+      ["initial", "expanded", "expanded"],
+    );
+    assert.ok(requests.slice(1).every(({ query }) => query.mtime_hash === "revision-1"));
+
+    const selected = { document: 0, path: ["second"], offset: 0 };
+    const signal = new AbortController().signal;
+    await reader.table(selected, signal, 1);
+    await reader.source(selected, signal);
+    assert.equal(await reader.tree(selected, signal), "second");
+    assert.equal(await reader.copyRow(selected, signal), "second");
+    for (const request of requests.slice(3)) {
+      assert.equal(request.query.values_window, "expanded");
+      assert.equal(request.query.mtime_hash, "revision-1");
+      assert.equal(request.query.node, '["second"]');
+      assert.equal(request.signal, signal);
+    }
+
+    const abortRequests = [];
+    let finish;
+    const abortReader = createStructuredPageReader(async (_plugin, _route, query, { signal }) => {
+      abortRequests.push({ query, signal });
+      return query.values_window
+        ? new Promise((done) => {
+            finish = done;
+          })
+        : page(["kept"], true);
+    }, "example.yaml");
+    const abortHost = new Element("div");
+    const abortMount = mountNodeTable(abortHost, abortReader.table, {
+      loadMore: abortReader.loadMore,
+      partialNotice,
+    });
+    await abortMount.ready;
+    const retained = abortHost.querySelector("table");
+    const control = abortHost.querySelector("button.metabrowser-load-more");
+    const pending = control.listeners.get("click")();
+    abortMount.dispose();
+    assert.equal(abortRequests[1].signal.aborted, true);
+    finish(page(["obsolete"]));
+    await pending;
+    assert.equal(abortHost.querySelector("table"), retained);
+    assert.ok(!abortHost.textContent.includes("obsolete"));
+    await control.listeners.get("click")();
+    assert.equal(abortRequests.length, 2, "a disposed control cannot retry");
+    await abortReader.table(selected, signal, 1);
+    assert.equal(
+      abortRequests[2].query.values_window,
+      undefined,
+      "an aborted expansion is not kept",
+    );
+    const terminalFailures = [];
+    for (const [response, rejection, expected] of [
+      [{ status: "too_large" }, null, "parsing limit"],
+      [null, { status: 409 }, "file changed"],
+    ]) {
+      const terminalHost = new Element("div");
+      const terminalMount = mountNodeTable(terminalHost, async () => page(["kept"], true), {
+        partialNotice,
+        loadMore: async () => {
+          if (rejection) {
+            throw Object.assign(new Error("stale revision"), rejection);
+          }
+          return response;
+        },
+      });
+      try {
+        await terminalMount.ready;
+        const retained = terminalHost.querySelector("table");
+        const controls = terminalHost.querySelectorAll("button.metabrowser-load-more");
+        await controls[0].listeners.get("click")();
+        assert.equal(terminalHost.querySelector("table"), retained);
+        assert.ok(controls.every((control) => control.hidden || !terminalHost.contains(control)));
+        const readouts = terminalHost.querySelectorAll(".partial-notice-readout");
+        assert.equal(readouts.length, 2);
+        assert.ok(readouts.every((item) => item.textContent.includes(expected)));
+        assert.equal(terminalHost.lastChild.getAttribute("aria-busy"), null);
+        terminalFailures.push(
+          `${readouts[0].textContent} Original rows retained; controls retired.`,
+        );
+      } finally {
+        terminalMount.dispose();
+      }
+    }
+    return {
+      requests: requests.slice(0, 3).map(({ query }) => query.values_window ?? "initial"),
+      pairedControls: "one pending request; both disabled",
+      failure: `${failure[0]} Original rows retained; both controls can retry.`,
+      expandedRows,
+      followingReads: "table, Source, Tree and copy keep the expanded window and pinned revision",
+      disposal: "aborts the read, ignores its late answer and does not retain the expanded window",
+      terminalFailures,
+    };
+  } finally {
+    mounted.dispose();
+    global.document = previousDocument;
+    if (previousButton === undefined) {
+      delete global.HTMLButtonElement;
+    } else {
+      global.HTMLButtonElement = previousButton;
+    }
+  }
+}
+
 async function main() {
   const { mountNodeTable } = await import("../../src/metabrowser/static/structured-node-table.js");
   global.document = {
@@ -303,8 +544,13 @@ async function main() {
   assert.ok(host.textContent.includes("Record grid"));
   recordGrid.dispose();
   assert.equal(recordDisposed, true);
+  const continuation = await testContinuation(mountNodeTable);
   console.log(
-    JSON.stringify({ summaries, root: rootText, nested, paged, positions, selections }, null, 2),
+    JSON.stringify(
+      { summaries, root: rootText, nested, paged, positions, selections, continuation },
+      null,
+      2,
+    ),
   );
 }
 main().catch((error) => {

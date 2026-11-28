@@ -1938,7 +1938,7 @@
    * than a view is willing to load. That is still a partial-content notice; a
    * reader who cannot see the whole file needs telling either way.
    *
-   * @param {{loaded: string, total: string}} progress
+   * @param {{loaded: string, total: string} | {readout: string}} progress
    * @param {"top" | "bottom"} position
    * @param {{useSiteClass?: string, action?: string | null, hidden?: boolean,
    *          label?: string, showControl?: boolean}} [options]
@@ -1948,6 +1948,8 @@
     const useSiteClass = options?.useSiteClass ? ` ${options.useSiteClass}` : "";
     const hidden = options?.hidden ? " hidden" : "";
     const label = options?.label ?? "Partial file.";
+    const readout =
+      "readout" in progress ? progress.readout : `Showing ${progress.loaded} of ${progress.total}.`;
     const control =
       options?.showControl === false ? "" : loadMoreButtonHtml(position, options?.action);
     return (
@@ -1956,11 +1958,7 @@
       // The progress figures live in their own element so a view that updates
       // in place can rewrite them without taking the label with them.
       `<span><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
-      '<span class="partial-notice-readout">Showing ' +
-      escapeHtml(progress.loaded) +
-      " of " +
-      escapeHtml(progress.total) +
-      ".</span></span>" +
+      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></span>` +
       // The notice carries its own button. It used to say "Select Load more to
       // continue" and point at a control in the pane header, which puts the
       // explanation and the remedy in different places.
@@ -3457,9 +3455,9 @@
   }
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
-  const mountStructuredNodeTable = async (...args) => {
+  const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
-    return mountNodeTable(...args);
+    return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
   };
 
   /** @type {Window["metabrowser"]["createStructuredPageReader"]} */

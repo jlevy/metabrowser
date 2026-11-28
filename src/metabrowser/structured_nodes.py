@@ -65,8 +65,13 @@ class _Refusal(ValueError):
         self.budget = budget
 
 
-def projection_byte_limit(format: Format) -> int:
+def projection_byte_limit(format: Format, *, expanded_yaml: bool = False) -> int:
     """Reuse the measured input bounds of the structured diff's parsers."""
+    if expanded_yaml and format == "yaml":
+        # Explicit Values expansion on a 12 MB block mapping: 48/96/192 KiB
+        # yielded 319/636/1270 entries in 59/103/241 ms. Copy took up to
+        # 209 ms; cumulative process peak was 50.7 MiB with the same node cap.
+        return 192 * 1024
     return STRUCTURED_DIFF_MAX_BYTES if format == "json" else SLOW_PARSE_MAX_BYTES
 
 
@@ -451,6 +456,7 @@ def project_structured(
     copy_row: bool = False,
     tree: bool = False,
     truncated_yaml: bool = False,
+    expanded_yaml: bool = False,
 ) -> dict[str, Any]:
     """Return one node and a page of immediate children. Ranges are half-open UTF-8 bytes.
 
@@ -467,7 +473,9 @@ def project_structured(
         or not 1 <= depth <= INLINE_DEPTH_MAX
     ):
         return {"status": "invalid", "diagnostic": "Invalid projection parameters"}
-    if len(path) > YAML_MAX_DEPTH or len(data) > projection_byte_limit(format):
+    if len(path) > YAML_MAX_DEPTH or len(data) > projection_byte_limit(
+        format, expanded_yaml=expanded_yaml
+    ):
         return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
     unavailable = {"status": "too_large", "preview": True, "record_table": False}
     partial_collection = None
@@ -499,6 +507,22 @@ def project_structured(
             "error_byte": offsets[exc.position],
         }
     except (_NodeBudgetError, MaxDepthExceededError, RecursionError):
+        if expanded_yaml and not truncated_yaml and format == "yaml":
+            # All bytes arrived but the full composition exhausted its budget.
+            # Keep the same completed-sibling guarantees for the partial tree.
+            return project_structured(
+                data,
+                format,
+                document=document,
+                path=path,
+                offset=offset,
+                limit=limit,
+                depth=depth,
+                copy_row=copy_row,
+                tree=tree,
+                truncated_yaml=True,
+                expanded_yaml=True,
+            )
         return {"status": "too_large", "diagnostic": "Projection exceeds its node or depth budget"}
     except json.JSONDecodeError as exc:
         return {"status": "invalid", "diagnostic": exc.msg, "error_byte": offsets[exc.pos]}

@@ -6,7 +6,7 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
 /** @typedef {string | number} Segment */
 /** @typedef {{kind: string, child_count: number, partial?: boolean, value?: unknown, children?: Child[]}} ProjectionNode */
 /** @typedef {{segment: Segment, node: ProjectionNode}} Child */
-/** @typedef {{status: string, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
+/** @typedef {{status: string, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
 /** @typedef {{document: number, path: Segment[], offset: number}} Position */
 /** @typedef {(position: Position, signal: AbortSignal, depth: number) => Promise<Page>} ReadPage */
 /** @typedef {(label: string, position: Position) => HTMLButtonElement} CreateRowCopy */
@@ -121,6 +121,8 @@ function valuePreview(node, budget) {
  *   openSource?: (position: Position) => void,
  *   onSelect?: (position: Position) => void,
  *   copyRow?: (position: Position, signal: AbortSignal) => Promise<string>,
+ *   loadMore?: ReadPage,
+ *   partialNotice?: MetabrowserPublicSdk["partialNoticeHtml"],
  * }} [options]
  */
 export function mountNodeTable(host, readPage, options = {}) {
@@ -346,7 +348,8 @@ export function mountNodeTable(host, readPage, options = {}) {
     }
   }
 
-  async function show() {
+  /** @param {Page} [loaded] */
+  async function show(loaded) {
     pending?.abort();
     records?.dispose();
     records = undefined;
@@ -359,8 +362,85 @@ export function mountNodeTable(host, readPage, options = {}) {
     content.setAttribute("aria-busy", "true");
     host.replaceChildren(controls, content);
     options.onSelect?.(address);
+
+    /** @type {HTMLButtonElement[]} */
+    const continueButtons = [];
+    let loadingMore = false;
+    /** @param {"top" | "bottom"} placement @param {Page} page */
+    function showPartial(placement, page) {
+      const loadMore = page.can_load_more ? options.loadMore : undefined;
+      const readout =
+        page.preview && page.node
+          ? "This preview shows the first complete YAML values."
+          : structuredFailure(page, "Values");
+      const open = options.openSource;
+      const notice = doc.createElement("div");
+      const partialNotice = options.partialNotice;
+      if (!partialNotice) {
+        if (placement === "top") {
+          notice.className = "structured-values-notice";
+          showStructuredNotice(notice, readout, open ? () => open(address) : undefined);
+          content.append(notice);
+        }
+        return;
+      }
+      notice.innerHTML = partialNotice({ readout }, placement, {
+        action: null,
+        label: loadMore ? "Partial file." : "Preview limit reached.",
+        showControl: !!loadMore,
+      });
+      const action = /** @type {HTMLButtonElement | null} */ (
+        notice.querySelector("button.metabrowser-load-more")
+      );
+      if (loadMore && action) {
+        continueButtons.push(action);
+        action.addEventListener("click", async () => {
+          if (loadingMore || request.signal.aborted) {
+            return;
+          }
+          loadingMore = true;
+          for (const control of continueButtons) {
+            control.disabled = true;
+          }
+          content.setAttribute("aria-busy", "true");
+          let failure;
+          let status;
+          try {
+            const expanded = await loadMore(address, request.signal, PREVIEW_DEPTH);
+            if (!request.signal.aborted && expanded.status === "ready" && expanded.node) {
+              await show(expanded);
+              return;
+            }
+            failure = structuredFailure(expanded, "Values");
+            status = expanded.status;
+          } catch (error) {
+            failure = structuredFailure(error, "Values");
+            status = error && typeof error === "object" && "status" in error ? error.status : null;
+          }
+          if (!request.signal.aborted) {
+            // A refused or stale projection cannot be repaired by repeating the same request.
+            const retry =
+              status == null || (typeof status === "number" && (status === 429 || status >= 500));
+            for (const item of content.querySelectorAll(".partial-notice-readout")) {
+              item.textContent = failure;
+            }
+            for (const control of continueButtons) {
+              control.disabled = !retry;
+              control.hidden = !retry;
+            }
+            content.removeAttribute("aria-busy");
+            loadingMore = false;
+          }
+        });
+      }
+      if (placement === "top" && open) {
+        notice.firstElementChild?.append(button("Open Source", () => open(address)));
+      }
+      content.append(notice);
+    }
+
     try {
-      const page = await readPage(address, request.signal, PREVIEW_DEPTH);
+      const page = loaded ?? (await readPage(address, request.signal, PREVIEW_DEPTH));
       if (request.signal.aborted) {
         return;
       }
@@ -381,21 +461,15 @@ export function mountNodeTable(host, readPage, options = {}) {
         return;
       }
       if (page.status !== "ready" || !page.node) {
-        showFailure(content, structuredFailure(page, "Values"), address);
+        if (page.can_load_more && options.loadMore && options.partialNotice) {
+          showPartial("top", page);
+        } else {
+          showFailure(content, structuredFailure(page, "Values"), address);
+        }
         return;
       }
       if (page.preview) {
-        const preview = doc.createElement("div");
-        preview.className = "structured-values-notice";
-        const open = options.openSource;
-        showStructuredNotice(
-          preview,
-          "This preview shows the first complete YAML values.",
-          open ? () => open({ document: 0, path: [], offset: 0 }) : undefined,
-          "Open Source",
-          "info",
-        );
-        content.append(preview);
+        showPartial("top", page);
       }
       if ((page.document_count ?? 0) > 1) {
         const picker = doc.createElement("select");
@@ -472,6 +546,9 @@ export function mountNodeTable(host, readPage, options = {}) {
             void show();
           }),
         );
+      }
+      if (page.preview) {
+        showPartial("bottom", page);
       }
     } catch (error) {
       if (!request.signal.aborted) {

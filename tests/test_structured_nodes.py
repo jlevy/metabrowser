@@ -441,3 +441,74 @@ def test_large_yaml_nested_mapping_keeps_complete_entry_ranges(tmp_path: Path) -
             assert copied.json()[field] == expected[field]
         refused = client.get(url, params={**params, "node": '["entries"]', "copy": "row"}).json()
         assert refused["status"] == "too_large" and "copy_text" not in refused
+
+
+@pytest.mark.parametrize(("items", "past_expanded"), [(1100, False), (3600, True)])
+def test_explicit_larger_yaml_window(tmp_path: Path, items: int, past_expanded: bool) -> None:
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    name = "catalog.yaml"
+    source = b"title: sample\nentries:\n" + (b"- " + b"x" * 60 + b"\n") * items
+    (tmp_path / name).write_bytes(source)
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        url = "/api/plugin/structured/parsed"
+        params = {"path": name, "projection": "nodes", "node": '["entries"]'}
+        first = client.get(url, params=params).json()
+        assert first["status"] == "ready" and first["can_load_more"] and first["node"]["partial"]
+        assert first["window_bytes"] == projection_byte_limit("yaml")
+        expanded = {**params, "values_window": "expanded", "mtime_hash": first["mtime_hash"]}
+        page = client.get(url, params=expanded).json()
+        assert page["status"] == "ready" and not page.get("can_load_more")
+        assert page["node"]["child_count"] > first["node"]["child_count"]
+        if past_expanded:
+            assert page["preview"] and page["node"]["partial"]
+            assert page["window_bytes"] == projection_byte_limit("yaml", expanded_yaml=True)
+        else:
+            assert page["document_count"] == 1 and not page.get("preview")
+            assert page["node"]["child_count"] == items
+            assert page["node"]["source_range"]["end_byte"] == len(source)
+        assert client.get(url, params={**expanded, "mtime_hash": "stale"}).status_code == 409
+        assert client.get(url, params={**params, "values_window": "larger"}).status_code == 400
+
+
+def test_larger_window_can_complete_first_scalar(tmp_path: Path) -> None:
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    (tmp_path / "large.yml").write_bytes(b"note: " + b"x" * 50000 + b"\nnext: done\n")
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        url = "/api/plugin/structured/parsed"
+        params = {"path": "large.yml", "projection": "nodes"}
+        before = client.get(url, params=params).json()
+        assert before["status"] == "too_large" and before["can_load_more"]
+        after = client.get(url, params={**params, "values_window": "expanded"}).json()
+        assert after["status"] == "ready" and after["node"]["child_count"] == 2
+        assert not after.get("can_load_more")
+
+
+def test_expanded_eof_preserves_preview_when_node_budget_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser import structured_nodes
+
+    monkeypatch.setattr(structured_nodes, "STRUCTURED_YAML_MAX_NODES", 12)
+    page = project_structured(
+        b"title: sample\nvalues:\n" + b"- entry\n" * 30,
+        "yaml",
+        path=["values"],
+        expanded_yaml=True,
+    )
+    assert page["status"] == "ready" and page["preview"] and page["node"]["partial"]
+    assert "document_count" not in page and "source_range" not in page["node"]
+    assert 0 < page["node"]["child_count"] < 30

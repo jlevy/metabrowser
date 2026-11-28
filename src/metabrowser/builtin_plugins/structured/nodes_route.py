@@ -229,6 +229,14 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
         return JSONResponse({**address, "status": "changed"}, status_code=409)
     try:
         selection = _parse_selection(query)
+        expanded = "values_window" in query
+        if expanded and (
+            query.getlist("values_window") != ["expanded"]
+            or ref.logical_ext not in {".yml", ".yaml"}
+            or "frontmatter" in query
+            or "fence_line" in query
+        ):
+            raise ValueError("values_window=expanded selects a standalone YAML file")
         fence_line = int(query["fence_line"]) if "fence_line" in query else None
         if fence_line is not None and (
             ref.logical_ext != ".md" or fence_line < 1 or query.get("frontmatter") == "1"
@@ -250,7 +258,7 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
     max_bytes = (
         FRONTMATTER_MAX_BYTES
         if frontmatter
-        else min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit(format))
+        else min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit(format, expanded_yaml=expanded))
     )
     if fence_line is not None:
         from metabrowser.markdown_limits import MARKDOWN_DIFF_MAX_BYTES
@@ -313,11 +321,22 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
         copy_row=selection.copy_row,
         tree=selection.tree,
         truncated_yaml=window.has_more,
+        expanded_yaml=expanded,
     )
+    if projection.get("preview"):
+        projection["window_bytes"] = len(window.data)
+        if (
+            window.has_more
+            and not expanded
+            and max_bytes
+            < min(STRUCTURED_PARSE_MAX_BYTES, projection_byte_limit("yaml", expanded_yaml=True))
+        ):
+            projection["can_load_more"] = True
     error_byte = projection.get("error_byte")
     if (
         not window.has_more
         and projection["status"] == "invalid"
+        and len(window.data) <= projection_byte_limit(format)
         and isinstance(error_byte, int)
         and not selection.path
         and selection.document == selection.offset == 0

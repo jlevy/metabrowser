@@ -169,6 +169,7 @@ mb.registerView("structured", "table", {
       {
         openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
         copyRow: async (...args) => (await pages()).copyRow(...args),
+        loadMore: async (...args) => (await pages()).loadMore(...args),
         async mountRecords(host, createRowCopy) {
           table ??= /** @type {Promise<TableExports>} */ (mb.plugins.load("table"));
           const { mountTable } = await table;

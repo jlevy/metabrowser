@@ -69,13 +69,15 @@ export function showStructuredNotice(
  */
 export function createStructuredPageReader(fetchPluginData, path, options = {}) {
   let revision = options.revision;
+  let expanded = false;
 
   /**
    * @param {Position} position
    * @param {AbortSignal} signal
    * @param {{depth?: number, source?: 1, tree?: 1, copy?: "row"}} query
+   * @param {boolean} [more]
    */
-  async function read(position, signal, query) {
+  async function read(position, signal, query, more = expanded) {
     const page = /** @type {StructuredPage & Record<string, unknown>} */ (
       await fetchPluginData(
         "structured",
@@ -89,6 +91,7 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
           document: position.document,
           node: JSON.stringify(position.path),
           offset: position.offset,
+          values_window: more ? "expanded" : undefined,
           ...query,
         },
         { signal },
@@ -101,6 +104,14 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
   return {
     /** @type {import("./structured-node-table.js").ReadPage} */
     table: (position, signal, depth) => read(position, signal, { depth }),
+    /** @type {import("./structured-node-table.js").ReadPage} */
+    async loadMore(position, signal, depth) {
+      const page = await read(position, signal, { depth }, true);
+      if (!signal.aborted && page.status === "ready" && page.node) {
+        expanded = true;
+      }
+      return page;
+    },
     /** @param {Position} position @param {AbortSignal} signal */
     source: (position, signal) => read(position, signal, { source: 1 }),
     /** @param {Position} position @param {AbortSignal} signal */
