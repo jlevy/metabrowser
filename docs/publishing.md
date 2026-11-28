@@ -151,37 +151,38 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
 10. Verify a fresh, project-local installation of the public Agent Skill.
     Review and record an exact `skills` installer version under the
-    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md), then replace the installer
-    placeholder below. Pin the skill source separately to the approved `RELEASE_COMMIT`;
-    the installer’s
-    [command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
-    documents the `owner/repo@ref` syntax for a tag or full commit.
+    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
+    Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
+    installer. This keeps the source pin independent of the installer’s GitHub ref
+    handling.
 
-    From the repository, save the approved skill and npm configuration path before
-    entering a fresh temporary directory.
-    Passing that configuration explicitly keeps npm’s lifecycle-script, release-age and
-    engine checks active there:
+    From the repository, save the npm configuration path before entering a fresh
+    project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
+    active.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
     skill_check_dir="$(mktemp -d)"
-    git show "${RELEASE_COMMIT}:skills/metabrowser/SKILL.md" \
-      > "$skill_check_dir/expected-SKILL.md"
+    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
+    git archive --format=tar --output="$skill_check_dir/skill.tar" \
+      "$RELEASE_COMMIT" skills/metabrowser
+    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
     (
-      cd "$skill_check_dir" || exit 1
+      cd "$skill_check_dir/project" || exit 1
+      git init -q
       npx --userconfig "$release_npmrc" \
         "skills@$SKILLS_INSTALLER_VERSION" add \
-        "jlevy/metabrowser@$RELEASE_COMMIT" --skill metabrowser
+        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )
     ```
 
     Select project-local installation in that directory when prompted.
-    Record the absolute path of its installed `SKILL.md` within that directory as
+    Record the absolute path of its installed `SKILL.md` within that project as
     `INSTALLED_SKILL`, then verify its bytes:
 
     ```shell
-    cmp "$skill_check_dir/expected-SKILL.md" "$INSTALLED_SKILL"
+    cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" "$INSTALLED_SKILL"
     ```
 
     Confirm that the installed skill retains the documented local-`metab` or
