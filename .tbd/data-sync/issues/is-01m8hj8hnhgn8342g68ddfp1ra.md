@@ -5,7 +5,7 @@ title: Restore explicit Git source choices through history and copied addresses
 kind: feature
 status: open
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ child_order_hints:
   - is-01m8hsk0z0medz8myn1ftjdyyx
   - is-01m8hsk1j3j63phape41hbvq5f
 created_at: 2026-11-28T17:11:49.680Z
-updated_at: 2026-11-28T19:19:53.666Z
+updated_at: 2026-11-28T19:28:46.211Z
 ---
 Implement phase 2 after the draft spec is reviewed. Specify source-qualified routes and validate restoration in browsers and the native host without changing other windows.
 
@@ -26,3 +26,5 @@ Phase 2 routing decision. The URL describes the intended view, including Git sou
 Astra reviewed design PR #927 and the current serving code. Preferred candidate: one code-browsing family using /tree/worktree/<path>, /tree/branch/<name>/<path>, /tree/rev/<oid>/<path>, and /tree/pull/<number>/<path>. Percent-encode a branch name as one segment. Keep existing PR and commit-diff pages, and preserve the documented behavior of old unqualified links. Produce scoped source reads for the rendered page, including its data and raw files. A render may use its resolved object ID for consistency across its reads; links and browser history keep the selector from the URL. Browse code becomes an ordinary link.
 
 Acceptance: open a file on main, leave the page, advance main, then go Back in Chromium and native WebKit. Ordinary foreground refresh should bring the view to the new tip. Repeat with a fixed revision, a second window on a different source, and a direct copied URL. Test browser back-forward cache using the existing page lifecycle and measure whether a stale first paint occurs. Cache headers alone are not a guarantee. The URL spelling is a proposal pending this validation.
+
+Implementation started in codex/source-qualified-routing at d1db06f95 from main. Codec and checkout file API are tested; qualified browser code pages, raw and plugin reads, Browse code links, and cross-host history verification remain.
