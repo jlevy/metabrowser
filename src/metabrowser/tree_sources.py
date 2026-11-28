@@ -170,8 +170,16 @@ async def open_tree_source(
 def tree_source_error(exc: SelectionError | ContentReadError) -> JSONResponse:
     """Render a source failure using the existing read-response vocabulary."""
 
-    message = str(exc) if isinstance(exc, SelectionError) else exc.reader_message
-    return JSONResponse({"error": message, "code": exc.code}, status_code=exc.http_status)
+    if isinstance(exc, SelectionNotFoundError):
+        message = "This Git source could not be found."
+    elif isinstance(exc, InvalidSelectionError):
+        message = "This code address is invalid."
+    else:
+        message = "The requested source could not be read."
+    detail = str(exc) if isinstance(exc, SelectionError) else exc.reader_message
+    return JSONResponse(
+        {"error": message, "code": exc.code, "detail": detail}, status_code=exc.http_status
+    )
 
 
 class TreeSourceReads:

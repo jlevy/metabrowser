@@ -448,7 +448,13 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     opaque = served.get("/api/file", params={"tree_view": worktree}, headers={"Origin": "null"})
     assert opaque.status_code == 403
     assert served.get("/api/source/status").json()["pin"] == FEATURE
-    assert read("/tree/branch/feature/%2E%2E/README.md").status_code == 400
+    invalid = read("/tree/branch/feature/%2E%2E/README.md")
+    assert invalid.status_code == 400
+    assert invalid.json() == {
+        "error": "This code address is invalid.",
+        "code": "invalid_selection",
+        "detail": "invalid source-qualified view",
+    }
 
 
 def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
