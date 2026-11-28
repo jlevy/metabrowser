@@ -753,7 +753,15 @@ async function main() {
   );
   const changed = dir("src", "src", [...TREE.children, file("new.py", "src/new.py", 4000, ".py")]);
   refreshing.watch.apply({ index_status: "done", node: changed });
+  const refreshedCells = refreshing.inspect().cells;
   refreshing.handle.follow(breakdownAnswer("done", changed));
+  refreshing.setControls({ metric: "size", includeIgnored: true });
+  refreshing.resize(refreshing.viewport.clientWidth);
+  assert.equal(
+    refreshing.inspect().cells,
+    refreshedCells,
+    "unchanged presentation keeps the layout",
+  );
   assert.equal(refreshing.viewport.children[0], canvas, "the completed rollup reuses the canvas");
   assert.ok(refreshing.inspect().cells.some((cell) => cell.path === "src/new.py"));
   assert.equal(focusedPath(refreshing.inspect()), selected, "refresh keeps the chosen cell");

@@ -1500,11 +1500,6 @@ export function createTreemapMap(mb, palette, viewport, options) {
     iconOfRect = iconRects.map((rect) => cellIcon(cells[rect.cell]));
     readPaintColors();
     paintMap();
-    // Both marks canvases take the map's size with its layout, so the one a hover draws
-    // on first changes no box under it.
-    for (const canvas of ensureLayers().marks) {
-      sizeCanvas(canvas, box);
-    }
     paintIcons();
     reconcileLabels(state);
     // The focus proxy walks every folder and file cell in layout order;

@@ -75,6 +75,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   /** @type {Record<string, any> | null} */
   let envelope = null;
   let failed = false;
+  let lastWidth = -1;
   /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
   let watch = null;
 
@@ -146,20 +147,32 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     );
   }
 
+  // The breakdown controls only the box. Its tallies may change while the deep
+  // watch still holds exactly the same tree, in which case there is nothing to draw.
+  function sectionPresentation() {
+    const availability = section === undefined ? "loading" : treemapAvailability(section, false);
+    if (
+      section === null ||
+      availability === "unavailable" ||
+      (availability === "map" && section?.node && shownFiles(section.node) === 0)
+    ) {
+      return "hidden";
+    }
+    return availability;
+  }
+
   function relayout() {
     if (disposed) {
       return;
     }
-    // Before the breakdown answers, a map is likely: the box waits with its skeleton.
-    const sectionState = section === undefined ? "loading" : treemapAvailability(section, false);
-    const empty = sectionState === "map" && section?.node && shownFiles(section.node) === 0;
-    if (section === null || sectionState === "unavailable" || empty) {
+    const presentation = sectionPresentation();
+    if (presentation === "hidden") {
       container.hidden = true;
       map.render(null);
       return;
     }
     container.hidden = false;
-    if (sectionState !== "map") {
+    if (presentation !== "map") {
       // Still scanning: the map's own request waits for the index to settle.
       map.render(null, { placeholderHtml: TREEMAP_LOADING_HTML });
       return;
@@ -174,6 +187,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       });
       return;
     }
+    lastWidth = viewport.clientWidth;
     map.render(envelope?.node ? withOuterBox(envelope.node) : null, {
       placeholderHtml: TREEMAP_LOADING_HTML,
     });
@@ -181,8 +195,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   relayout();
 
   const unsubscribeControls = rollupControls.subscribe((next) => {
-    state = next;
-    relayout();
+    if (next.metric !== state.metric || next.includeIgnored !== state.includeIgnored) {
+      state = next;
+      relayout();
+    }
   });
   const unsubscribeActive = mb.viewState.subscribeActive(activeContainer, (active) => {
     if (active && watch?.stale()) {
@@ -190,7 +206,6 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     }
   });
   // The map's width follows the pane; its height is fixed in styles.css.
-  let lastWidth = -1;
   const resizeObserver =
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
@@ -230,8 +245,11 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       ) {
         return;
       }
+      const previous = sectionPresentation();
       section = snapshot;
-      relayout();
+      if (previous !== sectionPresentation()) {
+        relayout();
+      }
     },
     async refresh() {
       await watch?.refresh();

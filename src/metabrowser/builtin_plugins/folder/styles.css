@@ -90,6 +90,9 @@
    (file_type_summary.css): two canvases cross-fade as the hover moves from one
    cell to the next (treemap-map.js, drawCellHover). */
 .tm-marks {
+  /* Reserve the overlay box before the first hover allocates its backing pixels. */
+  width: 100%;
+  height: 100%;
   filter: var(--viz-data-mark-hover-filter);
   opacity: 0;
   transition: opacity var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
