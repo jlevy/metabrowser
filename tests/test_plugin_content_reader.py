@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from strif import file_mtime_hash
 
-from metabrowser import paths_safe
+from metabrowser import paths_safe, source
 from metabrowser.git.tree_source import (
     GitBlobTooLargeError,
     GitObjectUnavailableError,
@@ -134,6 +134,14 @@ def _both[T](
 
 
 # ── The port itself ───────────────────────────────────────────────
+
+
+def test_source_imports_still_expose_the_plugin_content_contract() -> None:
+    assert source.ContentRef is ContentRef
+    assert source.ContentStat is ContentStat
+    assert source.ContentWindow is ContentWindow
+    assert source.read_content_window is read_content_window
+    assert source.stat_content is stat_content
 
 
 def test_a_bounded_window_reads_the_same_bytes_on_both_source_kinds(tmp_path: Path) -> None:
