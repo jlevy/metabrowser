@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Collection
@@ -190,6 +191,12 @@ def select_watch_mode(path: Path) -> tuple[WatchMode, str]:
     *path*. Returns ``(mode, reason)`` so the capabilities
     surface (``/api/capabilities``) can show the operator why
     the badge says what it does."""
+
+    # Match watchfiles' documented opt-in while reporting the backend we actually start.
+    # Its false spellings leave filesystem selection (including remote polling) intact.
+    force_polling = os.environ.get("WATCHFILES_FORCE_POLLING", "").lower()
+    if force_polling and force_polling not in {"false", "disable", "disabled"}:
+        return "polling", "env=WATCHFILES_FORCE_POLLING"
 
     fs_type = detect_fs_type(path)
     if not fs_type:
