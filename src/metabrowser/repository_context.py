@@ -18,6 +18,11 @@ _FULL_REVISION_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _REPOSITORY_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
+REMOTE_SECTION = re.compile(r'^remote\s+"(.*)"$', re.IGNORECASE | re.DOTALL)
+
+_REMOTE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,254}$")
+
+
 class RepositoryContext(TypedDict):
     """Public-safe GitHub identity used to verify localizable repository URLs."""
 
@@ -147,6 +152,90 @@ def resolve_common_dir(git_dir: Path) -> Path:
         return git_dir
     raw_path = pointer.strip()
     return (git_dir / raw_path).resolve() if raw_path and "\0" not in raw_path else git_dir
+
+
+def checkout_common_dir(root: Path) -> Path | None:
+    """The directory holding the objects of the checkout at *root*, or ``None``.
+
+    A checkout has ``.git``, a directory or for a linked worktree a file naming one, and
+    that directory's ``commondir`` file names where its objects are. A path that is itself
+    a Git directory, such as a bare clone, is taken as it is.
+    """
+
+    try:
+        if os.path.lexists(root / ".git"):
+            git_dir = resolve_git_dir(root)
+        elif read_bounded_text(root / "HEAD", MAX_GIT_POINTER_BYTES) is not None:
+            git_dir = root
+        else:
+            return None
+        return None if git_dir is None else resolve_common_dir(git_dir)
+    except (OSError, RuntimeError):
+        # A symbolic link that loops, as a planted ``.git`` can be.
+        return None
+
+
+def read_checkout_config(common_dir: Path) -> configparser.ConfigParser | None:
+    """The checkout's own configuration file, as data; never Git's reading of it.
+
+    Lines are stripped first, because the parser reads a more indented line as a
+    continuation of the key above it, which would hide a setting. ``[include]`` is not
+    followed: what decides anything here is also on disk, as a ``.promisor`` pack.
+    """
+
+    source = read_bounded_text(common_dir / "config", MAX_GIT_CONFIG_BYTES)
+    if source is None:
+        return None
+    parser = configparser.ConfigParser(
+        interpolation=None, strict=False, allow_no_value=True, delimiters=("=",)
+    )
+    try:
+        parser.read_string("\n".join(line.strip() for line in source.splitlines()))
+    except (configparser.Error, ValueError):
+        return None
+    return parser
+
+
+def checkout_remote_urls(parser: configparser.ConfigParser) -> list[tuple[str, str]]:
+    """Each ``remote.<name>.url`` with a name usable as a ref path, ``origin`` first."""
+
+    found: list[tuple[str, str]] = []
+    for section in parser.sections():
+        matched = REMOTE_SECTION.match(section)
+        if matched is None:
+            continue
+        url = parser.get(section, "url", fallback=None)
+        name = matched.group(1)
+        if url and _REMOTE_NAME.fullmatch(name) and ".." not in name:
+            found.append((name, url.strip().strip('"')))
+    return sorted(found, key=lambda pair: (pair[0] != "origin", pair[0]))
+
+
+def checkout_root_for_common_dir(common_dir: Path) -> Path:
+    """What every worktree of the repository shares, and where a relative remote resolves.
+
+    A linked worktree can be removed while the objects stay, so the name shown should
+    outlast it; a bare clone's root is its Git directory.
+    """
+
+    return common_dir.parent if common_dir.name == ".git" else common_dir
+
+
+def read_checkout_origin_url(root: Path) -> tuple[str, Path] | None:
+    """The URL the ``origin`` remote of the checkout at *root* names, and what it is relative to."""
+
+    try:
+        resolved = root.expanduser().resolve()
+    except (OSError, RuntimeError):
+        return None
+    common_dir = checkout_common_dir(resolved)
+    parser = None if common_dir is None else read_checkout_config(common_dir)
+    if common_dir is None or parser is None:
+        return None
+    for name, url in checkout_remote_urls(parser):
+        if name == "origin":
+            return url, checkout_root_for_common_dir(common_dir)
+    return None
 
 
 def _read_git_config(config_path: Path) -> configparser.ConfigParser | None:
