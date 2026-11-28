@@ -1,16 +1,21 @@
 # Publishing
 
-Metabrowser versions come from Git tags.
-Publishing is performed by the `publish.yml` workflow with PyPI trusted publishing; no
-long-lived PyPI token belongs in the repository.
+The Python package and the native macOS app have separate releases.
+
+- **Python package.** The [release checklist](#release-checklist) publishes the CLI from
+  a `v` tag through `publish.yml` and PyPI trusted publishing.
+  Keep long-lived PyPI tokens out of the repository.
+- **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
+  tag and a signed, notarized disk image.
+  The owner unlocks the signing keychain on the build Mac and publishes the verified
+  draft.
 
 ## Agent-Operated Releases
 
-The release process is designed to be operated end to end by a coding agent: the agent
-runs the checklist below, lands the release-preparation pull request, creates the GitHub
-release, watches the publish workflow, and runs the post-release verification.
-The human maintainer’s role is review and the platform entitlements, not manual release
-mechanics.
+For a Python package release, the coding agent runs the checklist, lands the
+release-preparation pull request, creates the approved GitHub release, watches the
+publish workflow, and runs post-release verification.
+The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
 approval. Obtain approval for that exact commit and the complete release notes.

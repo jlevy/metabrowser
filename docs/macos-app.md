@@ -17,9 +17,11 @@ Once the app is open:
   See [Opening GitHub Links](#opening-github-links).
 - To show a file or review from a terminal, see
   [Opening From a Terminal or an Agent](#opening-from-a-terminal-or-an-agent).
-- If a folder fails to start, choose **Help > Check Setup…** to see which runtime and
-  tools the app found.
-  See [Checking the Setup](#checking-the-setup).
+- If a folder fails to start, use [Help > Check Setup…](#checking-the-setup) to inspect
+  the runtime and **Help > Reveal Logs Folder** to read that folder’s server output.
+- If a running server is slow or a request fails, **Help > Open Event Log** shows
+  request timings and errors.
+  See [Browsing the Log](realtime-debugging.md#browsing-the-log).
 
 ## Opening Folders and Files
 
