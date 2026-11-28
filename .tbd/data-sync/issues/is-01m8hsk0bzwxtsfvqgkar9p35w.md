@@ -5,7 +5,7 @@ title: Read a Git source without switching the served source
 kind: task
 status: in_progress
 priority: 2
-version: 12
+version: 14
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -22,10 +22,11 @@ child_order_hints:
   - is-01m8j5an7wwd04zk2effecmkg0
   - is-01m8j5pj7mhje7m3c3q9c30r02
   - is-01m8j5pk0240yyp5z62rk25rkb
+  - is-01m8j6zbxxafzfg7hqmkq0sde3
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:52.446Z
-updated_at: 2026-11-28T22:51:32.737Z
+updated_at: 2026-11-28T23:24:43.205Z
 started_at: 2026-11-28T19:19:54.454Z
 ---
 Resolve typed sources against the repository authority and scope the returned subject to each read. Preserve checkout and mirror resource lifetime and existing content trust.
@@ -33,3 +34,5 @@ Resolve typed sources against the repository authority and scope the returned su
 ## Notes
 
 Checkout resolver and qualified file and folder data reads are implemented in d1db06f95 on codex/source-qualified-routing, with request-local binding and a CLI golden. Moving the branch does not change the fixed revision or the server selection. Standalone mirror support and wiring the rest of the source-scoped serving surface remain.
+
+Serving layer #940 at 0cf8e380 has its clean Astra follow-up in review G. The request-scoped reader keeps cache, file-age, and SQLite identities safe across explicit sources. The admitted-Git cold-start finding is tracked in mb-k8ze.

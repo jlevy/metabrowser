@@ -5,7 +5,7 @@ title: Restore explicit Git source choices through history and copied addresses
 kind: feature
 status: in_progress
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -18,7 +18,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:11:49.680Z
-updated_at: 2026-11-28T22:19:48.656Z
+updated_at: 2026-11-28T23:24:42.520Z
 started_at: 2026-11-28T22:19:48.634Z
 ---
 Implement phase 2 after the draft spec is reviewed. Specify source-qualified routes and validate restoration in browsers and the native host without changing other windows.
@@ -32,3 +32,5 @@ Astra reviewed design PR #927 and the current serving code. Preferred candidate:
 Acceptance: open a file on main, leave the page, advance main, then go Back in Chromium and native WebKit. Ordinary foreground refresh should bring the view to the new tip. Repeat with a fixed revision, a second window on a different source, and a direct copied URL. Test browser back-forward cache using the existing page lifecycle and measure whether a stale first paint occurs. Cache headers alone are not a guarantee. The URL spelling is a proposal pending this validation.
 
 Implementation started in codex/source-qualified-routing at d1db06f95 from main. Codec and checkout file API are tested; qualified browser code pages, raw and plugin reads, Browse code links, and cross-host history verification remain.
+
+Implementation is in GitHub stack #942 (#930, #940, #941). Independent tbd follow-ups are pinned to the current heads. In Chromium and native WebKit, revisiting a named branch resolves the current tip and a fixed revision keeps its commit. The guides show each layer and their shared acceptance checks.
