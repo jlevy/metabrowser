@@ -917,8 +917,13 @@ export function createTreemapMap(mb, palette, viewport, options) {
   }
 
   function paintMap() {
-    const { paint } = ensureLayers();
+    const { paint, marks } = ensureLayers();
     const ctx = sizeCanvas(paint, laidOutBox);
+    // Reserve the exact rounded CSS box without allocating overlay pixels until hover.
+    for (const mark of marks) {
+      mark.style.width = paint.style.width;
+      mark.style.height = paint.style.height;
+    }
     if (!ctx) {
       return;
     }
