@@ -520,17 +520,17 @@ class GitRootIndexMemo:
     _MAX_BYTES = 32 * 1024 * 1024
 
     def __init__(self) -> None:
-        self._entries: OrderedDict[tuple[RepositoryStoreTarget, str], tuple[GitBlobIndex, int]] = (
+        self._roots: OrderedDict[tuple[RepositoryStoreTarget, str], tuple[GitBlobIndex, int]] = (
             OrderedDict()
         )
         self._bytes = 0
 
     def get(self, target: RepositoryStoreTarget, oid: str) -> GitBlobIndex | None:
         key = (target, oid)
-        entry = self._entries.get(key)
+        entry = self._roots.get(key)
         if entry is None:
             return None
-        self._entries.move_to_end(key)
+        self._roots.move_to_end(key)
         return entry[0]
 
     def put(
@@ -541,13 +541,13 @@ class GitRootIndexMemo:
         if index.tally().total_size is None or weight > self._MAX_BYTES:
             return
         key = (target, oid)
-        previous = self._entries.pop(key, None)
+        previous = self._roots.pop(key, None)
         if previous is not None:
             self._bytes -= previous[1]
-        self._entries[key] = (index, weight)
+        self._roots[key] = (index, weight)
         self._bytes += weight
-        while len(self._entries) > self._MAX_ENTRIES or self._bytes > self._MAX_BYTES:
-            _, (_, removed) = self._entries.popitem(last=False)
+        while len(self._roots) > self._MAX_ENTRIES or self._bytes > self._MAX_BYTES:
+            _, (_, removed) = self._roots.popitem(last=False)
             self._bytes -= removed
 
 
