@@ -7,8 +7,8 @@ The Python package and the native macOS app have separate releases.
   Keep long-lived PyPI tokens out of the repository.
 - **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
   tag and a signed, notarized disk image.
-  The owner unlocks the signing keychain on the build Mac and publishes the verified
-  draft.
+  The owner unlocks the signing keychain, checks the download, and approves the image
+  checksum and notes. The agent publishes the approved draft.
 
 ## Agent-Operated Releases
 
@@ -236,9 +236,10 @@ Proposed and not yet decided by the owner
 
 ## macOS App Releases
 
-The native app is released on its own, under `macos-v<version>` tags, as a draft release
-that the owner publishes ([apps/macos/README.md](../apps/macos/README.md#each-release)).
-Its tag is created on GitHub before the draft, since a draft does not create its tag and
+The native app is released on its own under `macos-v<version>` tags.
+The [app release runbook](../apps/macos/README.md#each-release) describes how the owner
+approves the draft and the agent publishes it with `--latest=false`. Its tag is created
+on GitHub before the draft, since a draft does not create its tag and
 `gh release create --verify-tag` refuses a missing one.
 One rule covers every app release:
 
