@@ -55,6 +55,7 @@ from typing import Final, Literal
 from metabrowser.builtin_plugins.pdf import preview_isolation, render_child
 from metabrowser.builtin_plugins.pdf.preview_isolation import Isolation
 from metabrowser.builtin_plugins.pdf.preview_store import ENTRY_MAX_BYTES, PreviewStore
+from metabrowser.isolation.child import stop_pipe_session
 
 LOG = logging.getLogger(__name__)
 
@@ -433,17 +434,8 @@ async def render(data: bytes, isolation: Isolation) -> tuple[PngFacts, bytes]:
         str(ADDRESS_SPACE_BYTES),
         str(MAX_INPUT_BYTES),
     ]
-    command = preview_isolation.child_command(isolation, arguments)
     try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            cwd="/",
-            env=preview_isolation.child_environment(),
-            start_new_session=True,
-        )
+        process = await preview_isolation.start_child(isolation, arguments, pipe_input=True)
     except OSError as exc:
         LOG.warning("pdf preview: the render child did not start: %s", exc)
         raise PreviewRefusedError("failed") from exc
@@ -456,9 +448,7 @@ async def render(data: bytes, isolation: Isolation) -> tuple[PngFacts, bytes]:
     except TimeoutError as exc:
         raise PreviewRefusedError("timed_out") from exc
     finally:
-        if process.returncode is None:
-            preview_isolation.kill_group(process.pid)
-            await process.wait()
+        await stop_pipe_session(process)
     if out is None or code != 0:
         LOG.warning(
             "pdf preview: the render child ended with %s", code if out else "too much output"
