@@ -538,7 +538,7 @@ async function main() {
       `Boolean(document.querySelector('#preview-pane [aria-label="More… values"]'))`,
     );
     // Preview, count, and chevron stay in one target even when the preview clips.
-    measured.previewFit = await chrome.evaluate(`(() => {
+    measured.previewFit = await chrome.evaluate(`(async () => {
       const rows = () => [...document.querySelectorAll("#preview-pane .structured-node-grid tbody tr")];
       const key = (row) => row.querySelector("th .structured-node-text")?.textContent;
       const named = (name) => rows().find((row) => key(row) === name);
@@ -554,8 +554,15 @@ async function main() {
         named,
       };
       const tiny = named("tiny");
-      const tinyCount = tiny.querySelector(".structured-branch-count");
       const long = named("long");
+      for (const row of [tiny, long]) {
+        const opener = row.querySelector(".structured-branch-toggle");
+        if (opener.getAttribute("aria-expanded") === "true") opener.click();
+      }
+      const body = tiny.closest("tbody");
+      await Promise.allSettled(body.getAnimations({subtree:true}).filter((flight) =>
+        "transitionProperty" in flight).map((flight) => flight.finished));
+      const tinyCount = tiny.querySelector(".structured-branch-count");
       const small = tiny.querySelector(".structured-branch-preview");
       const preview = long.querySelector(".structured-branch-preview");
       const count = long.querySelector(".structured-branch-count");
@@ -570,10 +577,11 @@ async function main() {
       const countMuted = getComputedStyle(count).color === getComputedStyle(ink).color;
       ink.remove();
       return {
-        tinyWhole: small.textContent === "[1, 2]" && small.scrollWidth <= small.clientWidth,
+        tinyWhole: small.getClientRects().length > 0 && small.textContent === "[1, 2]" && small.scrollWidth <= small.clientWidth,
         tinyCountShown: tinyCount.getBoundingClientRect().width > 0 && tinyCount.innerText === "(2 items)",
         completeLongPreview: !preview.textContent.includes("…"),
         longClipped: preview.scrollWidth > preview.clientWidth,
+        noDuplicateTooltip: !button.hasAttribute("data-tip-text") && !button.hasAttribute("title"),
         longCountShown: countBox.width > 0 && count.innerText === "(1 item)",
         countFits: countBox.left >= preview.getBoundingClientRect().right && countBox.right <= cell.right,
         controlFitsAfterCount: chevron.left >= countBox.right && control.right <= cell.right,
@@ -622,12 +630,14 @@ async function main() {
       assert.deepEqual(await chrome.evaluate(children(name)), indices(0, length));
     }
     assert.equal(await chrome.evaluate(valuesControl("More… in small")), null);
-    const continuation = await chrome.evaluate(`(() => {
+    const continuation = await chrome.evaluate(`(async () => {
       const button = ${valuesControl("More… in large")};
       const ellipsis = button.previousElementSibling;
+      const child = window.__values.named("large").nextElementSibling;
+      const flights = [child, button.closest("tr")].flatMap((row) => row.getAnimations({ subtree: true }));
+      await Promise.allSettled(flights.filter((flight) => "transitionProperty" in flight).map((flight) => flight.finished));
       const glyph = ellipsis.getBoundingClientRect();
       const more = button.getBoundingClientRect();
-      const child = window.__values.named("large").nextElementSibling;
       const childKey = child.querySelector("th .structured-node-text").getBoundingClientRect();
       return {
         marker: ellipsis.textContent,
@@ -681,7 +691,6 @@ async function main() {
       slotOpen: (${rowNamed("slot")}).querySelector(".disclosure-toggle").getAttribute("aria-expanded"),
       slotPreview: (${rowNamed("slot")}).querySelector(".structured-branch-preview").textContent,
       slotPreviewKeys: [...(${rowNamed("slot")}).querySelectorAll(".structured-branch-preview .tok-key")]
-        .filter((key) => getComputedStyle(key).color !== getComputedStyle(key.parentElement).color)
         .map((key) => key.textContent),
     })`);
     await chrome.evaluate(captureCopy);
@@ -760,7 +769,7 @@ async function main() {
     await chrome.evaluate(`${jsonFence}.querySelector('[data-chip-value="Source"]').click()`);
     await chrome.waitFor(`Boolean(${jsonFence}.querySelector("[data-mb-copy-payload]"))`);
     await chrome.waitFor(hasSourceColor(jsonFence, "json"));
-    measured.fencedViews = await chrome.evaluate(`(() => {
+    measured.fencedViews = await chrome.evaluate(`(async () => {
       const json = ${jsonFence};
       const firstLine = Number(json.querySelector(".source-excerpt-line").dataset.line);
       const code = json.querySelector("pre.source-excerpt > code");
@@ -768,7 +777,25 @@ async function main() {
       const rows = code.querySelectorAll(".source-excerpt-line");
       const wraps = code.scrollWidth <= code.clientWidth + 1 && rows[1].offsetHeight > rows[0].offsetHeight;
       const source = json.querySelector("[data-mb-copy-payload]").textContent;
+      const body = json.lastElementChild;
+      const own = () => body.getAnimations().filter((flight) =>
+        flight.transitionProperty === "grid-template-rows");
+      await Promise.allSettled(own().map((flight) => flight.finished));
+      const before = json.getBoundingClientRect().height;
+      const toggled = new Promise((resolve) => json.addEventListener("toggle", resolve, {once:true}));
       json.querySelector("summary").click();
+      await toggled;
+      const flight = own()[0];
+      if (!flight) throw Error("Managed KPress disclosure did not start the grid transition");
+      flight.pause();
+      flight.currentTime = flight.effect.getComputedTiming().duration / 2;
+      const middle = json.getBoundingClientRect().height;
+      if (!json.lastElementChild.inert || !json.nextElementSibling.hidden) {
+        throw Error("The closing fence lost its inert content or exposed the fallback during travel");
+      }
+      flight.finish();
+      const after = json.getBoundingClientRect().height;
+      if (!(before > middle && middle > after)) throw Error("Fence close did not travel");
       return { firstLine, source, wraps, yamlTableStaysOpen: ${yamlFence}.open && Boolean(${yamlFence}.querySelector(".structured-node-grid")) };
     })()`);
     await chrome.waitFor(`!${jsonFence}.nextElementSibling.hidden`);
@@ -804,6 +831,7 @@ async function main() {
       const tree = await palette("#preview-pane .structured-tree");
       assert.ok(tree.every(Boolean));
       assert.equal(new Set(tree.map((part) => part.color)).size, syntaxKinds.length);
+      assert.equal(tree[0].color, await chrome.evaluate("getComputedStyle(document.body).color"));
       const weights = await chrome.evaluate(`(() => {
         const style = getComputedStyle(document.documentElement);
         return ${JSON.stringify(syntaxKinds)}.map((kind) =>

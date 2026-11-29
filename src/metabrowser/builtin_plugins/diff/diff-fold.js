@@ -4,8 +4,8 @@
 // Markdown file's run of unchanged blocks (diff-markdown.js), are folds of one kind, so
 // all draw this bar and open and close alike: the bar comes first, the group it controls
 // follows it, and the group grows from nothing when it opens. The bar owns its state; what
-// the group holds is its caller's, which fills the group when it opens and empties it when
-// it closes.
+// the group holds is its caller's, which fills the group when it opens and releases its
+// paint once closing motion ends.
 
 /**
  * The shell's icon of that name, or nothing outside the shell. The diff view's glyphs
@@ -19,6 +19,24 @@ export function shellIcon(name) {
     /** @type {unknown} */ (globalThis)
   );
   return shell.metabrowser?.icons?.[name] ?? "";
+}
+
+/**
+ * Retain closing paint only for a height transition the browser actually started.
+ * Reduced motion, engines without intrinsic-size interpolation, and detached groups
+ * have no such transition and clean up synchronously. Callers guard stale completions.
+ * @param {HTMLElement} group
+ * @param {() => void} done
+ */
+export function afterHeightTransition(group, done) {
+  const transitions = (group.getAnimations?.() ?? []).filter(
+    (animation) => "transitionProperty" in animation && animation.transitionProperty === "height",
+  );
+  if (transitions.length === 0) {
+    done();
+    return;
+  }
+  void Promise.all(transitions.map((animation) => animation.finished.catch(() => {}))).then(done);
 }
 
 /**
@@ -40,21 +58,32 @@ export function shellIcon(name) {
  * separator, its ranges between `@@` marks, does where its bar stands (styles.css,
  * `.diff-fold-detail`).
  * *onToggle* runs after every change of state, a click's or `set`'s, with the new state,
- * and fills or empties the group; a fold drawn open calls it once the caller has the bar,
- * to fill the group (`open` is for that).
+ * and starts or cancels its work. *onCollapsed* releases paint after the closing height
+ * transition, immediately when there is none. A fold drawn open fills its group once
+ * the caller has the bar (`open` is for that).
  *
  * @param {{
  *   id: string,
  *   expanded: boolean,
  *   label: (expanded: boolean) => string,
  *   onToggle: (expanded: boolean) => void,
+ *   onCollapsed?: () => void,
  *   groupClass?: string,
  *   detail?: string,
  * }} options
  * @returns {FoldExpander}
  */
-export function foldExpander({ id, expanded, label, onToggle, groupClass = "", detail = "" }) {
+export function foldExpander({
+  id,
+  expanded,
+  label,
+  onToggle,
+  onCollapsed = () => {},
+  groupClass = "",
+  detail = "",
+}) {
   let open = expanded;
+  let generation = 0;
   const group = document.createElement("div");
   group.className = `diff-fold-group${groupClass ? ` ${groupClass}` : ""}`;
   group.id = id;
@@ -77,6 +106,8 @@ export function foldExpander({ id, expanded, label, onToggle, groupClass = "", d
   function draw() {
     control.setAttribute("aria-expanded", String(open));
     group.classList.toggle("diff-fold-collapsed", !open);
+    group.inert = !open;
+    group.setAttribute("aria-hidden", String(!open));
     text.textContent = label(open);
   }
 
@@ -86,8 +117,19 @@ export function foldExpander({ id, expanded, label, onToggle, groupClass = "", d
       return;
     }
     open = next;
+    const current = ++generation;
+    if (!open && group.contains(document.activeElement)) {
+      control.focus();
+    }
     draw();
     onToggle(open);
+    if (!open) {
+      afterHeightTransition(group, () => {
+        if (!open && generation === current) {
+          onCollapsed();
+        }
+      });
+    }
   }
 
   control.addEventListener("click", (event) => {

@@ -871,6 +871,36 @@ try {
     JSON.stringify(asks) === JSON.stringify(["HEAD src/app.py end=597 count=250"]),
     JSON.stringify(asks),
   );
+  const motion = await chrome.evaluate(
+    inPage(`
+    const bar = ${between};
+    const group = document.getElementById(bar.getAttribute("aria-controls"));
+    const full = group.getBoundingClientRect().height;
+    bar.click();
+    const retained = group.children.length;
+    const animation = group.getAnimations().find((a) => a.transitionProperty === "height");
+    let midpoint = 0;
+    if (animation) {
+      animation.pause();
+      animation.currentTime = animation.effect.getTiming().duration / 2;
+      midpoint = group.getBoundingClientRect().height;
+      animation.finish();
+      await new Promise(requestAnimationFrame);
+    }
+    return { full, midpoint, retained, released: group.children.length === 0,
+      inert: group.inert, closed: bar.getAttribute("aria-expanded") === "false" };
+  `),
+  );
+  check(
+    "a gap contracts its retained rows through a painted midpoint before releasing them",
+    motion.midpoint > 0 &&
+      motion.midpoint < motion.full &&
+      motion.retained > 0 &&
+      motion.released &&
+      motion.inert &&
+      motion.closed,
+    JSON.stringify(motion),
+  );
   process.stderr.write(`${JSON.stringify(record, rounded)}\n`);
 } finally {
   await chrome?.close();

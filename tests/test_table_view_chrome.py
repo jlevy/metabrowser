@@ -299,6 +299,7 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "tinyCountShown": True,
         "completeLongPreview": True,
         "longClipped": True,
+        "noDuplicateTooltip": True,
         "longCountShown": True,
         "countFits": True,
         "controlFitsAfterCount": True,

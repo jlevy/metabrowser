@@ -665,6 +665,7 @@
 
   /* Transitions */
   --transition-fast: 150ms ease;
+  --transition-disclosure: var(--transition-fast);
   /* Reveals: chrome that appears because the reader asked to see it, such as
      the Shift reveal's key badges and its strip, eases in on this one curve,
      a short decelerating fade (with a slight grow for a badge), so it settles
@@ -2066,7 +2067,7 @@ body {
   mask:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
     center / contain no-repeat;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
   width: var(--section-disclosure-chevron-size);
 }
 
@@ -3995,8 +3996,8 @@ html[data-prose-font="sans"] .kpress-prose h2,
   height: auto;
   overflow: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 .tree-folder .tree-item-icon {
   color: var(--text);
@@ -4389,7 +4390,7 @@ a.tab-btn {
    reader. */
 .filter-drawer-toggle svg {
   transform: rotate(90deg);
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
 }
 .filter-drawer-toggle[aria-pressed="true"] svg {
   transform: rotate(-90deg);
@@ -4544,7 +4545,7 @@ a.tab-btn {
   z-index: 2;
   transition:
     box-shadow var(--transition-fast),
-    row-gap var(--transition-fast);
+    row-gap var(--transition-disclosure);
 }
 /* The tree holds its first paint until the bar has its controls (mb-kiqm). The server
    ships the bar one line tall around the pending placeholder, and app.js fills it
@@ -4843,7 +4844,7 @@ a.tab-btn {
   display: grid;
   grid-template-rows: 0fr;
   width: 100%;
-  transition: grid-template-rows var(--transition-fast);
+  transition: grid-template-rows var(--transition-disclosure);
 }
 .filter-drawer[data-open="true"] {
   grid-template-rows: 1fr;
@@ -6602,7 +6603,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 /* Shared syntax colors and weights for the structured Tree and Values views. */
 .tok-key {
-  color: var(--color-syntax-key);
+  color: var(--text);
   font-weight: var(--weight-normal);
 }
 .tok-string,
@@ -6638,6 +6639,42 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .structured-node-grid:has(th[scope="row"]) thead th:first-child {
   width: 33%;
+}
+.structured-node-grid tbody :is(th, td) {
+  padding: 0;
+}
+.structured-row-slide {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.structured-row-clip {
+  min-block-size: 0;
+  overflow: hidden;
+}
+.structured-row-content {
+  padding: var(--panel-cell-padding);
+}
+.structured-row-enter .structured-row-slide,
+.structured-row-closing .structured-row-slide {
+  transition: grid-template-rows var(--transition-disclosure);
+}
+.structured-row-enter > :is(th, td),
+.structured-row-closing > :is(th, td) {
+  transition: border-bottom-width var(--transition-disclosure);
+}
+.structured-row-closing .structured-row-slide {
+  grid-template-rows: 0fr;
+}
+.structured-row-closing > :is(th, td) {
+  border-bottom-width: 0;
+}
+@starting-style {
+  .structured-row-enter .structured-row-slide {
+    grid-template-rows: 0fr;
+  }
+  .structured-row-enter > :is(th, td) {
+    border-bottom-width: 0;
+  }
 }
 .structured-node-grid tbody th[scope="row"] {
   color: var(--muted);
@@ -6769,7 +6806,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .frontmatter-block summary:hover {
   background: var(--hover-bg);
 }
-.frontmatter-block[open] .toggle-chevron {
+.frontmatter-block[open] > summary .toggle-chevron {
   transform: rotate(90deg);
 }
 .frontmatter-block pre {
@@ -7314,13 +7351,65 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 /* ── Disclosure motion — one travel for every toggle ─────────────
-   Expand/collapse bodies travel on the same var(--transition-fast)
+   Expand/collapse bodies travel on the same var(--transition-disclosure)
    their chevrons rotate with, via height auto<->0. interpolate-size is
    scoped to each animated body (Chromium animates keyword heights;
    elsewhere the swap is instant, which was the prior behavior).
    Collapsed bodies drop visibility so hidden rows leave the tab order
    and the accessibility tree. Same recipe in the diff and folder
    plugins' stylesheets; test_design_vocabulary.py pins all of it. */
+/* A retained disclosure with one content wrapper uses intrinsic grid tracks.
+   Keep spacing inside the wrapper so the closed track can shrink to zero. */
+.disclosure-slide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--transition-disclosure);
+}
+.disclosure-slide[inert] {
+  grid-template-rows: 0fr;
+}
+@starting-style {
+  .disclosure-slide-enter {
+    grid-template-rows: 0fr;
+  }
+}
+.disclosure-slide > .disclosure-slide-content,
+.disclosure-native > :not(summary) {
+  min-block-size: 0;
+  overflow: clip;
+}
+/* Host-owned details retain native keyboard activation and use the same
+   intrinsic track. Authored details and summaries that open menus keep
+   their own layout. */
+.disclosure-native::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-native::details-content {
+  block-size: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  overflow: clip;
+  transition:
+    grid-template-rows var(--transition-disclosure),
+    content-visibility var(--transition-disclosure) allow-discrete;
+}
+.disclosure-native[open]::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-native[open]::details-content {
+  grid-template-rows: 1fr;
+}
+/* Lazy native disclosures keep the native content slot visible during a
+   close. Animate the managed body itself so its completion can be observed
+   on an ordinary element, including engines that hide the pseudo-animation. */
+.disclosure-managed::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-managed::details-content {
+  block-size: auto;
+  display: block;
+  transition: content-visibility var(--transition-disclosure) allow-discrete;
+}
+.disclosure-managed:not([open]) > .disclosure-slide {
+  grid-template-rows: 0fr;
+}
+
 .tree-children-collapsed {
   height: 0;
   visibility: hidden;
@@ -7432,19 +7521,27 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-self: baseline;
 }
 
-/* Shared toggle chevron (used by tree folders and tally tree) */
+/* Rotate only the toggle's own glyph so a parent disclosure never turns a
+   collapsed child disclosure's chevron. */
 .toggle-chevron {
   width: var(--toggle-chevron-size);
   height: var(--toggle-chevron-size);
   flex-shrink: 0;
   color: var(--muted);
   stroke-width: 2.5;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
 }
-.collapsed .toggle-chevron {
-  transform: rotate(0deg);
-}
-.expanded .toggle-chevron {
+:where(.disclosure-toggle:not([aria-haspopup], .nav-collapse-toggle, .filter-drawer-toggle)):is(
+    [aria-expanded="true"],
+    .expanded
+  )
+  > .toggle-chevron,
+:where(.disclosure-toggle:not([aria-haspopup], .nav-collapse-toggle, .filter-drawer-toggle)):is(
+    [aria-expanded="true"],
+    .expanded
+  )
+  > *
+  > .toggle-chevron {
   transform: rotate(90deg);
 }
 /* Left-align folder names with file names. A file row leads with its icon
@@ -7529,14 +7626,24 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding: 8px 12px;
   font-family: var(--font-sans);
 }
-.tally-node {
-  cursor: pointer;
-  -webkit-user-select: var(--toggle-user-select);
-  user-select: var(--toggle-user-select);
-}
-.tally-node:hover {
-  background: var(--hover-bg);
+.tally-node.disclosure-toggle {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-chrome);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tally-node.disclosure-toggle:hover {
+  background: var(--hover-bg);
+}
+.tally-node.disclosure-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .tally-toggle {
   display: inline-flex;
@@ -7555,11 +7662,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   color: var(--text);
   font-variant-numeric: var(--tabular-numerals);
 }
-.tally-children {
-  padding-left: 16px;
-}
-.tally-children.collapsed {
-  display: none;
+.tally-children > .disclosure-slide-content {
+  padding-inline-start: var(--tree-indent);
 }
 .tally-metadata {
   font-size: var(--nav-font-size);
@@ -7734,23 +7838,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
     animation: none;
     opacity: 0.7;
   }
-  /* Drawers and disclosure chevrons still change state, just without
-     the travel. */
-  .filter-drawer,
-  .filter-drawer-toggle svg,
-  .section-disclosure-trigger::after,
-  .metabrowser-kpress-host .kpress details > summary::after,
-  .tree-children {
-    transition-duration: 1ms;
-  }
-  /* The bar's row-gap tracks the drawer, so it has to stop travelling
-     with it. Named individually rather than by transition-duration
-     because the same shorthand carries the scroll shadow, and a fade is
-     not motion — that one keeps its timing. */
-  .nav-filter-bar {
-    transition:
-      box-shadow var(--transition-fast),
-      row-gap 1ms;
+  :root {
+    --transition-disclosure: 1ms ease;
   }
 }
 

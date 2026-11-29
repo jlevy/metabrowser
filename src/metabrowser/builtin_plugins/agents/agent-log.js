@@ -184,9 +184,10 @@ function renderLogEventHtml(evt, idx, state) {
     renderSummary(evt) +
     "</span>" +
     "</div>" +
+    '<div class="disclosure-slide" inert><div class="disclosure-slide-content">' +
     '<div class="log-event-raw" data-raw-idx="' +
     idx +
-    '"></div>' +
+    '"></div></div></div>' +
     "</div>"
   );
 }

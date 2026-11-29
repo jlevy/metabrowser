@@ -147,7 +147,7 @@ class FakeElement {
   /** What a sighted reader sees: nothing hidden and nothing for screen readers only. */
   get textContent() {
     const visible = this.children.filter(
-      (child) => !child.hidden && !child.classList.contains("sr-only"),
+      (child) => !child.hidden && !child.inert && !child.classList.contains("sr-only"),
     );
     return [
       this.ownText,

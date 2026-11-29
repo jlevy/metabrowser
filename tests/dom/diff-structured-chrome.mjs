@@ -43,6 +43,8 @@ const PAGE_HTML = `<!doctype html><html style="--doc-max-chars: ${process.env.DO
 <link rel="stylesheet" href="/static/styles.css">
 <link rel="stylesheet" href="/static/structured-tree.css">
 <link rel="stylesheet" href="/plugins/diff/styles.css">
+<script src="/static/icons.js"></script>
+<script>window.metabrowser = { icons: window.MetabrowserIcons };</script>
 <script src="/static/structured-preview.js"></script>
 <script src="/static/structured-tree.js"></script>
 <script type="module">
@@ -330,6 +332,71 @@ try {
       `${data.height}`,
     );
 
+    const branchMotion = await chrome.evaluate(`(async () => {
+      await window.page.mount([{ change: "added", value: { branch: { leaf: 1 }, sibling: 2 } }]);
+      const find = (path) => window.page.rows().find((row) => row.dataset.path === path);
+      const initial = document.querySelectorAll(".srow-chevron").length > 0 &&
+        document.querySelectorAll(".srow-disclosure-changed").length === 0;
+      const toggle = async (closing) => {
+        const branch = find("$/0");
+        branch.tabIndex = 0;
+        const focused = closing ? find("$/0/0") : branch;
+        focused.tabIndex = 0;
+        focused.focus();
+        branch.click();
+        const replacement = find("$/0");
+        const chevron = replacement.querySelector(".srow-chevron");
+        const animation = chevron.getAnimations().find((a) => a.transitionProperty === "transform");
+        const moving = window.page.rows().filter((row) =>
+          row.querySelector(".srow-chevron").getAnimations().some((a) => a.transitionProperty === "transform"))
+          .map((row) => row.dataset.path);
+        let midpoint = 0;
+        if (animation) {
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration / 2;
+          const matrix = new DOMMatrixReadOnly(getComputedStyle(chevron).transform);
+          midpoint = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+          animation.finish();
+          await new Promise(requestAnimationFrame);
+        }
+        return { midpoint, focused: document.activeElement === replacement && replacement.tabIndex === 0,
+          drawnChild: !!find("$/0/0"), glyphs: chevron.querySelectorAll("svg").length,
+          markers: document.querySelectorAll(".srow-disclosure-changed").length, moving };
+      };
+      const closed = await toggle(true);
+      const opened = await toggle(false);
+      const tree = document.getElementById("tree");
+      tree.hidden = true;
+      tree.getBoundingClientRect();
+      tree.hidden = false;
+      const replayed = [...tree.querySelectorAll(".srow-chevron")].some((glyph) => glyph.getAnimations().length > 0);
+      return { initial, closed, opened, replayed };
+    })()`);
+    check(
+      "structured diff initial mount stays still",
+      branchMotion.initial,
+      JSON.stringify(branchMotion),
+    );
+    for (const state of ["closed", "opened"]) {
+      const motion = branchMotion[state];
+      check(
+        `${state}: only the clicked branch turns through a real midpoint and keeps focus`,
+        motion.midpoint > 0 &&
+          motion.midpoint < 90 &&
+          motion.focused &&
+          motion.glyphs === 1 &&
+          motion.markers === 0 &&
+          JSON.stringify(motion.moving) === JSON.stringify(["$/0"]) &&
+          motion.drawnChild === (state === "opened"),
+        JSON.stringify(motion),
+      );
+    }
+    check(
+      "showing a retained structured diff never replays a previous turn",
+      !branchMotion.replayed,
+      JSON.stringify(branchMotion),
+    );
+
     // A top-level row starts the tree column. Measure the chevron and content together.
     const geometry = await chrome.evaluate(`(async () => {
       await window.page.mount([{ key: "mode", change: "added", value: "fast" }]);
@@ -355,9 +422,23 @@ try {
       };
       const wide = read(1000);
       const narrow = read(360);
+      const full = tree.getBoundingClientRect().height;
+      tree.classList.add("diff-file-body-collapsed");
+      const animation = tree.getAnimations().find((a) => a.transitionProperty === "height");
+      let midpoint = 0;
+      if (animation) {
+        animation.pause();
+        animation.currentTime = animation.effect.getTiming().duration / 2;
+        midpoint = tree.getBoundingClientRect().height;
+      }
+      for (const running of tree.getAnimations()) running.finish();
+      await new Promise(requestAnimationFrame);
+      const closed = tree.getBoundingClientRect().height;
+      const clip = getComputedStyle(tree).overflow;
       // The format controller sets hidden on a rendered tree when selecting Source.
       tree.hidden = true;
-      return { wide, narrow, hiddenDisplay: getComputedStyle(tree).display };
+      return { wide, narrow, full, midpoint, closed, clip,
+        hiddenDisplay: getComputedStyle(tree).display };
     })()`);
     for (const [size, measured] of [
       ["wide", geometry.wide],
@@ -386,6 +467,14 @@ try {
       "Source hides the rendered tree",
       geometry.hiddenDisplay === "none",
       geometry.hiddenDisplay,
+    );
+    check(
+      "a rendered structured card contracts its clipped body through a painted midpoint",
+      geometry.midpoint > 0 &&
+        geometry.midpoint < geometry.full &&
+        geometry.closed === 0 &&
+        geometry.clip === "clip",
+      JSON.stringify(geometry),
     );
 
     // The note above a source-only tree is quiet chrome, in the app's muted token.

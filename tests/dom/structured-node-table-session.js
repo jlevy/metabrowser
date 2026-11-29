@@ -596,8 +596,8 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     );
     const continuation = button.closest("tr");
     assert.equal(
-      continuation.firstChild.style.paddingInlineStart,
-      precedingValue.firstChild.style.paddingInlineStart,
+      branchPart(continuation, "structured-row-content").style.paddingInlineStart,
+      branchPart(precedingValue, "structured-row-content").style.paddingInlineStart,
     );
     assert.equal(precedingValue.nextElementSibling, continuation);
     return button;
@@ -621,6 +621,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   assert.equal(visibleText(branchPart(readersRow, "structured-branch-count")), "(6 items)");
   assert.deepEqual(between(readersRow, afterReaders), []);
   assert.equal(branchButton(afterReaders).getAttribute("aria-expanded"), "true");
+  assert.equal(branchPart(afterReaders, "structured-branch-preview").hidden, true);
   assert.deepEqual(
     keys(between(afterReaders, byKey("setting-1"))),
     settings.slice(0, 16).map((_, i) => String(i)),
@@ -630,7 +631,9 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   assert.equal(requests.length, 1, "automatic expansion stays within the initial projection");
   await activate(readersToggle);
   assert.equal(readersToggle.getAttribute("aria-expanded"), "true");
-  assert.ok(readersToggle.getAttribute("aria-label").includes("Collapse readers"));
+  assert.equal(readersToggle.getAttribute("aria-label"), "Collapse readers: (6 items)");
+  assert.equal(branchPart(readersRow, "structured-branch-preview").hidden, true);
+  assert.equal(readersToggle.getAttribute("data-tip-text"), null);
   assert.equal(document.activeElement, readersToggle);
   const roleRows = between(readersRow, afterReaders);
   const roleValues = roleRows.map((row) => visibleText(row.lastChild));
@@ -728,7 +731,10 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     "paging preserves the other open branch's rows",
   );
 
-  const rootRows = () => valueRows().filter((row) => !row.firstChild.style.paddingInlineStart);
+  const rootRows = () =>
+    valueRows().filter(
+      (row) => !branchPart(row, "structured-row-content").style.paddingInlineStart,
+    );
   const firstRootRows = [...rootRows()];
   const rootCounts = [firstRootRows.length];
   for (const expected of [32, 64, 128, 256, 270]) {
@@ -828,6 +834,103 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   };
 }
 
+// Keep the closing rows mounted as a real transition does, while delayed reads race
+// collapse and reopen. Their logical lifetime must end before animation completion.
+async function testDisclosureOwnership(mountNodeTable) {
+  const previousDocument = global.document;
+  const previousElement = global.Element;
+  global.Element = FakeElement;
+  global.document = {
+    createElement: (tag) => new FakeElement(tag),
+    createComment: () => new FakeElement("#comment"),
+  };
+  const scalar = (value) => ({ kind: "string", value, child_count: 0 });
+  const children = Array.from({ length: 20 }, (_, index) => ({
+    segment: String(index),
+    node: scalar(String(index)),
+  }));
+  children[0].node = { kind: "object", child_count: 1 };
+  const group = { kind: "object", child_count: 20, children: children.slice(0, 16) };
+  const requests = [];
+  const host = document.createElement("div");
+  const mounted = mountNodeTable(host, async (position, signal) => {
+    if (!position.path.length) {
+      return {
+        status: "ready",
+        node: { kind: "object", child_count: 1 },
+        children: [{ segment: "group", node: group }],
+      };
+    }
+    return new Promise((resolve) => requests.push({ position, signal, resolve }));
+  });
+  try {
+    await mounted.ready;
+    const outer = branchButton(host);
+    const inner = descendants(host, (item) => item.classes?.has("structured-branch-toggle"))[1];
+    inner.listeners.get("click")();
+    const more = descendants(
+      host,
+      (item) => item.getAttribute?.("aria-label") === "More… in group",
+    )[0];
+    more.listeners.get("click")();
+    assert.equal(requests.length, 2);
+    const body = outer.closest("tbody");
+    const outgoing = body.childNodes.filter((item) => item.localName === "tr").slice(1);
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    outgoing[0].getAnimations = () => [
+      { finished: new Promise(() => {}) }, // A loading spinner never finishes.
+      { transitionProperty: "grid-template-rows", finished },
+    ];
+    outgoing[0].firstChild.focus();
+    outer.listeners.get("click")();
+    assert.equal(outer.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, outer);
+    assert.ok(
+      requests[0].signal.aborted && !requests[1].signal.aborted,
+      "outgoing descendants abort; the opener keeps its own pending page",
+    );
+    assert.ok(outgoing.every((row) => row.inert && row.getAttribute("aria-hidden") === "true"));
+    assert.ok(
+      outgoing.every((row) => row.parentNode === body),
+      "CSS owns cosmetic exit completion",
+    );
+    requests[0].resolve({
+      status: "ready",
+      node: { kind: "object", child_count: 1 },
+      children: [{ segment: "stale", node: scalar("retired") }],
+    });
+    requests[1].resolve({
+      status: "ready",
+      node: group,
+      children: children.slice(16),
+      next_offset: null,
+    });
+    await new Promise(setImmediate);
+    assert.equal(outer.getAttribute("aria-expanded"), "false");
+    assert.ok(!host.textContent.includes("stale"));
+    outer.listeners.get("click")();
+    const freshRows = body.childNodes.filter((item) => item.localName === "tr");
+    assert.ok(outgoing.every((row) => !row.parentNode));
+    assert.ok(freshRows.every((row) => !row.inert && row.getAttribute("aria-hidden") !== "true"));
+    assert.equal(freshRows.length, 21, "the opener's page fills its cache while closed");
+    assert.equal(requests.length, 2, "reopen uses the cached page without a second read");
+    finish();
+    await new Promise(setImmediate);
+    assert.deepEqual(
+      body.childNodes.filter((item) => item.localName === "tr"),
+      freshRows,
+      "the superseded exit cannot remove reopened rows",
+    );
+  } finally {
+    mounted.dispose();
+    global.document = previousDocument;
+    global.Element = previousElement;
+  }
+}
+
 async function main() {
   const { mountNodeTable } = await import("../../src/metabrowser/static/structured-node-table.js");
   global.document = {
@@ -897,6 +1000,12 @@ async function main() {
     const row = toggle.closest("tr");
     const previewText = branchPart(row, "structured-branch-preview");
     const count = branchPart(row, "structured-branch-count");
+    const initiallyExpanded = toggle.getAttribute("aria-expanded") === "true";
+    assert.equal(previewText.hidden, initiallyExpanded);
+    if (initiallyExpanded) {
+      toggle.listeners.get("click")();
+    }
+    assert.equal(previewText.hidden, false);
     assert.equal(visibleText(previewText), expected);
     assert.deepEqual(
       descendants(previewText, (item) => item.classList?.contains("tok-key")).map(visibleText),
@@ -905,7 +1014,11 @@ async function main() {
     assert.equal(visibleText(count), `(${total})`);
     assert.ok(toggle.contains(previewText) && toggle.contains(count));
     assert.ok(toggle.getAttribute("aria-label").includes(total));
-    assert.ok(toggle.dataset.tipText.includes(total));
+    assert.equal(
+      toggle.dataset.tipText,
+      undefined,
+      "the inline preview needs no duplicate tooltip",
+    );
     assert.equal(toggle.lastChild.getAttribute("aria-hidden"), "true");
     summaries.push(`${visibleText(previewText)} ${visibleText(count)}`);
     preview.dispose();
@@ -962,7 +1075,9 @@ async function main() {
     0,
   );
   assert.equal(
-    previewRows[1].childNodes[1].firstChild.lastChild.getAttribute("aria-label"),
+    branchPart(previewRows[1].childNodes[1], "structured-node-cell").lastChild.getAttribute(
+      "aria-label",
+    ),
     "Copy value",
   );
   preview.dispose();
@@ -1016,6 +1131,7 @@ async function main() {
   assert.equal(recordDisposed, true);
   const continuation = await testContinuation(mountNodeTable);
   const inlineCopy = await testInlineCopy(mountNodeTable);
+  await testDisclosureOwnership(mountNodeTable);
   console.log(JSON.stringify({ summaries, pagination, continuation, inlineCopy }, null, 2));
 }
 main().catch((error) => {

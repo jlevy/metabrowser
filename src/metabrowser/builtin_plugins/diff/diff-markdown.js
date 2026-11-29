@@ -20,7 +20,7 @@
 // the page scrolls as the whole document would, and is drawn as the reader comes near it,
 // follows a link into it, or prints; find and Select All reach only what is drawn.
 
-import { foldExpander } from "./diff-fold.js";
+import { afterHeightTransition, foldExpander } from "./diff-fold.js";
 import { isStructuredProjection, mountStructuredDiff } from "./diff-structured.js";
 
 // The formats a changed file renders as, by its extension, as the server's route admits
@@ -161,7 +161,7 @@ const UNREADABLE = {
  *   control: HTMLElement, expand: HTMLButtonElement, fallback: HTMLElement, fallbackMessage: HTMLElement,
  *   id: string, format: RenderedFormat, mode: Mode, pending: boolean,
  *   expandedContext: boolean, forceFull: boolean, automaticView: View | null, fullFailed: boolean,
- *   expanded: boolean, holding: boolean,
+ *   expanded: boolean, holding: boolean, disclosureGeneration: number,
  *   tree: ReturnType<typeof mountStructuredDiff> | null,
  *   retryAt: number, retries: number,
  *   model: Model | null, build: ((html: string) => Node) | null,
@@ -291,7 +291,7 @@ export function frontmatterRow(frontmatter) {
     whole ? frontmatter.change : "context"
   }`;
   const details = document.createElement("details");
-  details.className = "kpress-frontmatter";
+  details.className = "kpress-frontmatter disclosure-native";
   details.open = frontmatter.change !== "context";
   const heading = document.createElement("summary");
   heading.className = "disclosure-toggle";
@@ -1345,7 +1345,30 @@ export function createMarkdownViews(deps) {
     // Nothing shows below a file whose first drawing is still to come (styles.css), so
     // its body, whenever it arrives, moves nothing a reader can see or press.
     file.section.classList.toggle(WAITING_CLASS, waiting);
-    file.rendered.hidden = !file.expanded || !rich;
+    const generation = ++file.disclosureGeneration;
+    const chunked =
+      (file.top?.chunks.length ?? 0) > 1 ||
+      Array.from(file.foldViews.values()).some((view) => (view.region?.chunks.length ?? 0) > 1);
+    if (rich && file.expanded && file.rendered.hidden) {
+      file.rendered.hidden = false;
+      // Establish the closed size before reopening a body hidden after its last close.
+      if (!chunked && file.rendered.classList.contains("diff-file-body-collapsed")) {
+        file.rendered.getBoundingClientRect?.();
+      }
+    }
+    file.rendered.classList.toggle("diff-disclosure-instant", chunked);
+    file.rendered.classList.toggle("diff-file-body-collapsed", !file.expanded);
+    file.rendered.inert = !file.expanded;
+    file.rendered.setAttribute("aria-hidden", String(!file.expanded || !rich));
+    if (!rich || file.expanded) {
+      file.rendered.hidden = !rich;
+    } else {
+      afterHeightTransition(file.rendered, () => {
+        if (!disposed && generation === file.disclosureGeneration && !file.expanded) {
+          file.rendered.hidden = true;
+        }
+      });
+    }
     const markdown = wanted && file.format === "markdown" && file.model !== null;
     const shortened = shown === "full" && file.drawn === "concise";
     const hasContext = shown === "diff" && (file.model?.folds.length ?? 0) > 0;
@@ -2025,6 +2048,7 @@ export function createMarkdownViews(deps) {
               ? `Could not load ${count} unchanged ${blocks}. Retry`
               : `${count} unchanged ${blocks}`,
         onToggle: (expanded) => toggleFold(file, view, expanded),
+        onCollapsed: () => view.expander.group.replaceChildren(),
         groupClass: "diff-markdown-fold",
       }),
     };
@@ -2058,10 +2082,10 @@ export function createMarkdownViews(deps) {
         }
       }
       view.region = null;
-      expander.group.replaceChildren();
       return;
     }
     file.openFolds.add(fold.at);
+    expander.group.replaceChildren();
     view.status.failed = false;
     const model = /** @type {Model} */ (file.model);
     if (holds(model, fold.at, fold.at + fold.count)) {
@@ -2103,6 +2127,7 @@ export function createMarkdownViews(deps) {
       index: at + offset,
     }));
     view.region = fillRegion(file, view.expander.group, units, false);
+    view.expander.group.classList.toggle("diff-disclosure-instant", view.region.chunks.length > 1);
     observeSpacers(file);
   }
 
@@ -2327,6 +2352,7 @@ export function createMarkdownViews(deps) {
         forceFull: false,
         fullFailed: false,
         expanded: true,
+        disclosureGeneration: 0,
         pending: false,
         holding: unavailable === undefined,
         retryAt: 0,

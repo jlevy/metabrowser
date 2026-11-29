@@ -163,7 +163,7 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
   }
   assert.equal(yaml.hidden, true);
   assert.equal(json.hidden, true);
-  const [yamlViews, jsonViews] = disclosures.map((node) => node.lastChild);
+  const [yamlViews, jsonViews] = disclosures.map((node) => node.lastChild.firstChild);
   const switchJson = modes.get(jsonViews.firstChild);
   switchJson("structured-excerpt-view", "Tree");
   await turn();
@@ -492,7 +492,7 @@ async function main() {
       if (item) {
         item.listeners.get("click")();
       } else {
-        assert.ok(details.lastChild.firstChild.markup.includes(`data-chip-value="${label}"`));
+        assert.ok(host.find((node) => node.markup?.includes(`data-chip-value="${label}"`)));
         changeMode("structured-excerpt-view", label, "one");
       }
       await turn();

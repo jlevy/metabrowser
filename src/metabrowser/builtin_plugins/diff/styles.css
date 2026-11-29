@@ -133,8 +133,8 @@
   overflow: clip;
   border-bottom: 1px solid var(--border);
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-summary-body-collapsed {
@@ -495,8 +495,8 @@
   overflow-x: auto;
   overflow-y: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-file-body-collapsed {
@@ -662,20 +662,13 @@
   height: auto;
   overflow: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-fold-collapsed {
   height: 0;
   visibility: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .metabrowser-diff-host .diff-file-body,
-  .metabrowser-diff-host .diff-fold-group {
-    transition-duration: 1ms;
-  }
 }
 
 /* Progress is a box with the app's spinner, never prose; the delayed
@@ -761,6 +754,26 @@
     calc((100cqi - var(--doc-measure)) / 2)
   );
   padding-block: 4px;
+  interpolate-size: allow-keywords;
+  height: auto;
+  overflow: clip;
+  transition:
+    height var(--transition-disclosure),
+    padding-block var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
+}
+
+.metabrowser-diff-host :is(.diff-markdown, .diff-structured).diff-file-body-collapsed {
+  height: 0;
+  padding-block: 0;
+  visibility: hidden;
+}
+
+/* Chunked Markdown keeps estimated offscreen spacers. Its height changes as those
+   materialize, so its folds and file cards close immediately instead of interpolating
+   a virtual extent. The bounded, whole regions use the shared disclosure recipe. */
+.metabrowser-diff-host .diff-disclosure-instant {
+  transition: none;
 }
 
 /* The comparison's article is a KPress fragment outside the document host; the shell's
@@ -870,7 +883,10 @@
 
 /* A changed YAML or JSON file's tree is the file view's (static/structured-tree.css), at its
    own height, with each added or removed row in the change gutter Markdown blocks use. */
-.metabrowser-diff-host .diff-structured.structured-tree,
+.metabrowser-diff-host .diff-structured.structured-tree {
+  overflow: clip;
+}
+
 .metabrowser-diff-host .diff-structured .tree-viewport-flat {
   height: auto;
   overflow: visible;

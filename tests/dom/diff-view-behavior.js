@@ -3249,6 +3249,32 @@ async function main() {
   control.click();
   check("collapsing hides it again", group.classList.contains("diff-fold-collapsed"));
   check("collapsing releases surplus row DOM", group.find("diff-line").length === 0);
+  control.click();
+  await nextTask();
+  let finishClose;
+  const closing = new Promise((resolve) => {
+    finishClose = resolve;
+  });
+  group.getAnimations = () => [{ transitionProperty: "height", finished: closing }];
+  control.click();
+  check(
+    "closing stops work and makes retained row paint inaccessible",
+    group.find("diff-line").length === 40 &&
+      group.inert &&
+      group.getAttribute("aria-hidden") === "true",
+  );
+  control.click();
+  await nextTask();
+  finishClose();
+  await nextTask();
+  check(
+    "a completed old close cannot clear reopened rows",
+    group.find("diff-line").length === 40 &&
+      !group.inert &&
+      control.getAttribute("aria-expanded") === "true",
+  );
+  delete group.getAnimations;
+  control.click();
   check("short runs do not fold", container.find("diff-fold-control").length === 0);
 
   const hugeDoc = JSON.parse(JSON.stringify(longDoc));
