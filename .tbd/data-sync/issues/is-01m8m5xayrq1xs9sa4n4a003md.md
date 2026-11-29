@@ -3,9 +3,9 @@ type: is
 id: is-01m8m5xayrq1xs9sa4n4a003md
 title: Use shared weights for structured keys and values
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -33,8 +33,12 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:33:42.743Z
-updated_at: 2026-11-29T18:31:48.246Z
+updated_at: 2026-11-29T18:44:06.175Z
 started_at: 2026-11-29T17:34:23.972Z
+closed_at: 2026-11-29T18:44:06.175Z
+close_reason: "PR #961 merged as cc5047c9c. Full make verify 46290641432 and post-merge main CI 46295690455 attempt 2 passed. Verified the native preview serves the merged renderer and stylesheet."
+resolution: null
+duplicate_of: null
 ---
 Keep the shared syntax palette while making typed scalar values bold and mapping keys regular in YAML and JSON Values and Tree. Use the existing design-system weight tokens.
 

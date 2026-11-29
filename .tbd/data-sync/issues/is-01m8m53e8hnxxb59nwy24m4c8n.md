@@ -3,9 +3,9 @@ type: is
 id: is-01m8m53e8hnxxb59nwy24m4c8n
 title: Grow expanded Values rows cumulatively
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -30,8 +30,12 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:19:34.160Z
-updated_at: 2026-11-29T18:31:47.835Z
+updated_at: 2026-11-29T18:44:06.161Z
 started_at: 2026-11-29T17:21:42.973Z
+closed_at: 2026-11-29T18:44:06.161Z
+close_reason: "PR #961 merged as cc5047c9c. Full make verify 46290641432 and post-merge main CI 46295690455 attempt 2 passed. Verified the native preview serves the merged renderer and stylesheet."
+resolution: null
+duplicate_of: null
 ---
 Keep every already-visible row. More adds 16, then 32, then 64, and keeps doubling until the collection ends, at the root and in each branch. Keep continuation aligned with the rows.
 
