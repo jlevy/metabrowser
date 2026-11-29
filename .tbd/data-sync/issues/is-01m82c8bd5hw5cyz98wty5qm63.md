@@ -5,12 +5,15 @@ title: "Nightly soak time-limits red since 2026-11-19: chrome 1/4, goldens-and-s
 kind: task
 status: in_progress
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/698
     at: 2026-11-22T21:09:42.919Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46209310282/job/141179233224
+    at: 2026-11-29T01:21:30.916Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -20,7 +23,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-22T19:38:15.330Z
-updated_at: 2026-11-28T18:13:11.481Z
+updated_at: 2026-11-29T01:21:30.918Z
 started_at: 2026-11-22T19:55:40.236Z
 closed_at: null
 close_reason: null

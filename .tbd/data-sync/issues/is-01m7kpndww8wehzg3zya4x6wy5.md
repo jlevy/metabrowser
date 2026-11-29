@@ -5,7 +5,7 @@ title: "Chrome flake: tests/test_github_pulls_stacks_chrome.py stalls at 'phase 
 kind: bug
 status: closed
 priority: 2
-version: 10
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
@@ -14,6 +14,21 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/894
     at: 2026-11-27T11:02:54.163Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46214082031/job/141194058517
+    at: 2026-11-29T02:41:01.358Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46214406056
+    at: 2026-11-29T02:41:01.359Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/955
+    at: 2026-11-29T02:44:36.712Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46217416731
+    at: 2026-11-29T03:22:15.308Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46217783777
+    at: 2026-11-29T03:22:15.318Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -21,10 +36,10 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:33.147Z
-updated_at: 2026-11-27T11:29:51.324Z
+updated_at: 2026-11-29T03:22:15.701Z
 started_at: 2026-11-27T10:03:23.659Z
-closed_at: 2026-11-27T11:29:51.308Z
-close_reason: "The tested #894 fixture now waits for real shared membership and samples focus and disclosure together. The exact stack workflows and the complete post-stack main run 45989707886 passed."
+closed_at: 2026-11-29T03:22:15.700Z
+close_reason: "Fixed the fixture to check the focused neighbor, then verify that the virtualized row retained its disclosure after return. Merged #955; focused Chrome, normal CI, exact post-merge CI, and full make verify all passed."
 resolution: null
 duplicate_of: null
 ---
@@ -39,3 +54,5 @@ Found by the CI speed assessment (research-2026-11-16-ci-speed.md). Run 43987478
 2026-11-27: main 63a00c89, CI 45976882655, Chrome 3.14t shard 3/4 job 140430833587. All 23 other tests passed. The known Pulls stack fixture had its earlier alternate-membership symptom: PR 10 moved to stack 300, with stack 286 still showing 4 members and menu [10, 9, 8, 7]. One targeted retry requested under AGENTS main CI gate.
 
 2026-11-27: former #907 stack-integration Chrome run 45977287785, job 140432248617, hit the other symptom logged on #894. ArrowDown focused #105, and the independently sampled #106 accordion was temporarily outside the rendered window. The following read found #106 again. Main 63a00c89 retry passed. Checking a same-frame keyboard observation and waiting for target membership in the rendered stack before the final projection.
+
+2026-11-28: exact CLI 0.14.0 full make verify at 47fbd9526 failed in run 46214082031 attempt 1, job 141194058517. Same keyboard state as the November 26 occurrence: ArrowDown focuses #105 and the #106 disclosure cannot be sampled because its row is outside the mounted virtual window; the last observed state is ["#105",null,0]. The other 92 Chrome tests passed. The exact same release source tree passed all four Python versions in the sharded post-merge run. Retrying the full unchanged candidate once, and independently reviewing how the fixture checks disclosure after virtualization.

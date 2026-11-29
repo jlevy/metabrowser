@@ -1,0 +1,18 @@
+---
+type: is
+id: is-01m8jhfbv8jc1s7abmec6zqdpn
+title: Report the validation phase during a cold SoftSchema collection index
+kind: bug
+status: open
+priority: 2
+version: 1
+spec_path: docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md
+labels: []
+dependencies: []
+parent_id: is-01m8amwhv15ckjw7prckfmmggr
+created_at: 2026-11-29T02:17:18.949Z
+updated_at: 2026-11-29T02:17:18.949Z
+---
+The current path counter has accurate discovery semantics but stays at its final value while SoftSchema reads, binds, and validates records. In an empty external cache on macOS, the default branch of the Universe repository reported 5,472 paths by the two-second poll and remained in indexing until the 50-second poll. It validated 4,971 records across the shared kb root and returned 577 People rows. The previously populated index served the filtered table at the first three-second poll. This was a development CLI check of the unchanged 0.14.0 candidate runtime on the owner host, with other local work running.
+
+Distinguish discovery from record processing and report real progress through the existing shared scan status. Measure each phase on the same collection and include cold and warm runs with and without the supported YAML accelerator. Keep the bounded discovery, schema-root semantics, cancellation, shared status styling, and incremental cache reuse. Use an optional scanner callback only if the current API cannot expose the phase honestly. Cover the state through the CLI/API and give the browser the same phase.
