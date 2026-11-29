@@ -89,7 +89,7 @@
   border: 0;
   color: inherit;
   font-family: inherit;
-  font-size: inherit;
+  font-size: var(--mono-block-font-size);
   font-weight: inherit;
   padding-block: 0;
   text-align: start;
