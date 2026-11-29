@@ -5,8 +5,12 @@ title: Verify Values previews and continuation controls across surfaces
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/959
+    at: 2026-11-29T05:19:55.554Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m8jv44wsghj23229py0fxzgv
 hold: null
 hold_until: null
 created_at: 2026-11-29T05:14:18.536Z
-updated_at: 2026-11-29T05:17:37.383Z
+updated_at: 2026-11-29T05:19:55.560Z
 started_at: 2026-11-29T05:17:36.557Z
 ---
 Astra first-principles design and review. Exercise short and large branches, separate preview/count/action, child alignment in Chrome, keyboard labels, focus, errors, retry offsets and disposal in the shared renderer.
