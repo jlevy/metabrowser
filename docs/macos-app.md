@@ -248,9 +248,9 @@ page history. Hold either button or secondary-click it to open a menu of pages i
 direction, nearest first.
 Choose a page to jump directly to it.
 
-The address field shows the current page on the local Metabrowser server.
-Click the address to select it or open it in your default browser.
-The link icon copies the address to the clipboard.
+The title bar shows the current page’s address on the local Metabrowser server as plain
+text. The two icons before it let you copy the full address with the link icon or open
+that page in your default browser with the arrow.
 
 Edit > Find (Command-F) opens a find bar above the page.
 It searches as a browser’s find does: the whole page, the navigation pane included,

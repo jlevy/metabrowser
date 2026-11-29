@@ -105,6 +105,15 @@ import WebKit
             window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
         ).view
         let field = try #require(navigation.subviews.compactMap { $0 as? NSBox }.first)
+        let address = try #require(navigation.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(!address.isEditable && !address.isSelectable)
+        #expect(address.font?.pointSize == 13)
+        #expect(navigation.openInBrowser.target === controller.page)
+        #expect(navigation.openInBrowser.action == #selector(FolderPage.openInDefaultBrowser(_:)))
+        let path = "/tree/branch/main/notes/title-bar.txt"
+        let url = try #require(URL(string: "http://127.0.0.1:8457" + path))
+        navigation.update(FolderNavigationState(url: url, back: true, forward: true))
+        #expect(navigation.copy.isEnabled && navigation.openInBrowser.isEnabled)
 
         for width in [window.minSize.width, 1_000] {
             var frame = window.frame
@@ -116,15 +125,23 @@ import WebKit
 
             let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
             let tolerance = 1 / window.backingScaleFactor
-            for view in [navigation.chooser, navigation.back, navigation.forward, field, navigation.copy, mark] {
+            for view in [navigation.chooser, navigation.back, navigation.forward, field, navigation.copy,
+                         navigation.openInBrowser, address, mark] {
                 #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
             }
             let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
                 - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
             #expect(arrowSpacing == 5)
-            // Keep 65 points for the compact address, plus 31 for the icon and insets.
-            #expect(field.frame.width >= 96)
+            let iconSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
+                - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
+            #expect(iconSpacing == 4)
+            #expect(address.frame.width >= 65)
+            let compact = width == window.minSize.width
+            #expect(address.stringValue == (compact ? path : url.absoluteString))
+            #expect(address.accessibilityHelp() == (compact ? url.absoluteString : nil))
         }
+        navigation.update(FolderNavigationState(url: nil, back: false, forward: false))
+        #expect(!navigation.copy.isEnabled && !navigation.openInBrowser.isEnabled)
         await harness.closeAll()
     }
 
