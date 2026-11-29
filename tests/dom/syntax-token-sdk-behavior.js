@@ -403,26 +403,54 @@ async function main() {
   const trailing = await ready.metabrowser.highlightSyntax("const value = 1;\n", "javascript");
   check(trailing?.length === 2, "a trailing newline must retain its empty final token line");
 
-  const yaml = `$schema: "$value"
-"$other": true
-'quoted$property': 4
+  const yaml = String.raw`$schema: "$value"
+café: "café"
+"@context": true
+"say \"Hi\"": "say \"Hi\""
+'can''t': 'can''t'
+config: {"$schema":true,"space key":4,inner:[foo:true,"quoted: scalar"]}
+link: https://example.org
+nested:
+  - café: 12
 ordinary: "$schema"
 `;
-  const yamlTokens = await ready.metabrowser.highlightSyntax(yaml, "yaml");
-  assert.equal(yamlTokens?.map((runs) => runs.map((run) => run.text).join("")).join("\n"), yaml);
-  const yamlKeys = yamlTokens.flat().filter((run) => run.classes.includes("hljs-attr"));
-  assert.deepEqual(
-    Array.from(yamlKeys, (run) => run.text),
-    ["$schema:", '"$other":', "'quoted$property':", "ordinary:"],
-  );
-  assert.equal(
-    yamlTokens
-      .at(-2)
-      .find((run) => run.text === '"$schema"')
-      ?.classes.includes("hljs-string"),
-    true,
-    "the same dollar-prefixed text is a string in a value position",
-  );
+  for (const alias of ["yaml", "yml"]) {
+    const yamlTokens = await ready.metabrowser.highlightSyntax(yaml, alias);
+    assert.equal(yamlTokens?.map((runs) => runs.map((run) => run.text).join("")).join("\n"), yaml);
+    const runs = yamlTokens.flat();
+    const withClass = (kind) =>
+      Array.from(
+        runs.filter((run) => run.classes.includes(kind)),
+        (run) => run.text,
+      );
+    assert.deepEqual(withClass("hljs-attr"), [
+      "$schema:",
+      "café:",
+      '"@context":',
+      String.raw`"say \"Hi\"":`,
+      "'can''t':",
+      "config:",
+      '"$schema":',
+      '"space key":',
+      "inner:",
+      "link:",
+      "nested:",
+      "café:",
+      "ordinary:",
+    ]);
+    for (const value of [
+      '"$schema"',
+      '"café"',
+      String.raw`"say \"Hi\""`,
+      "foo:true",
+      '"quoted: scalar"',
+      "https://example.org",
+    ]) {
+      assert.ok(withClass("hljs-string").includes(value), `${alias} keeps ${value} a string`);
+    }
+    assert.deepEqual(withClass("hljs-literal"), ["true", "true"]);
+    assert.deepEqual(withClass("hljs-number"), ["4", "12"]);
+  }
 
   const vendoredEntities = ready.hljs.highlight("&<>\"'", {
     language: "plaintext",

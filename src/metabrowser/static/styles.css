@@ -5709,11 +5709,11 @@ a.tab-btn {
     --kpress-code-border: var(--code-border);
   }
 
-  /* In these two Pygments lexers, the tag token is a mapping key. */
-  .kpress .kpress-code > code:is(.language-json, .language-yaml) {
+  /* Pygments emits a tag token for JSON keys and for YAML keys and directives.
+     YAML mapping colons immediately follow the key in the token stream. */
+  .kpress .kpress-code > code.language-json .kpress-token-nt,
+  .kpress .kpress-code > code.language-yaml .kpress-token-nt:has(+ .kpress-token-p) {
     --kpress-syntax-tag: var(--text);
-  }
-  .kpress .kpress-code > code:is(.language-json, .language-yaml) .kpress-token-nt {
     font-weight: var(--weight-normal);
   }
 }

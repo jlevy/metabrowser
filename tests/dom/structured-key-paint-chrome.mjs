@@ -9,6 +9,9 @@ const chrome = await launchChrome(process.env.CHROME_BIN, {
 const pane = "#preview-pane";
 const activeCode = `${pane} .metabrowser-source-lines > code.hljs`;
 const dollarKeys = ["$schema", "$custom", "$quoted"];
+const yamlKeys = [...dollarKeys, "café", "@context"];
+const sourceKeys = (language) =>
+  language === "yaml" ? [...yamlKeys, "@nested", "quantity"] : [...dollarKeys, "quantity"];
 const block = (lang) => `${activeCode}.language-${lang}`;
 const testTheme = (theme) => `document.documentElement.dataset.theme === "${theme}"`;
 
@@ -92,37 +95,52 @@ try {
       await open(`/view/settings.${extension}`, theme);
       await clickNamed(`${pane} .tab-bar button`, "Source");
       const host = block(lang);
-      const sourcePaint = await keys(
-        `${host} .hljs-attr`,
-        [...dollarKeys, "quantity"],
-        `${lang} Source`,
-      );
+      const sourcePaint = await keys(`${host} .hljs-attr`, sourceKeys(lang), `${lang} Source`);
       await scalarPaint(host, sourcePaint, `${lang} Source`);
       for (const view of ["Values", "Tree"]) {
         await clickNamed(`${pane} .tab-bar button`, view);
-        await keys(`${pane} .tok-key`, dollarKeys, `${lang} ${view}`, sourcePaint);
+        await keys(
+          `${pane} .tok-key`,
+          lang === "yaml" ? yamlKeys : dollarKeys,
+          `${lang} ${view}`,
+          sourcePaint,
+        );
       }
     }
 
     await open("/view/guide.md", theme);
     await clickNamed(`${pane} .tab-bar button`, "Source");
-    await keys(`${block("yaml")} .hljs-attr`, dollarKeys, "Markdown front matter");
+    await keys(`${block("yaml")} .hljs-attr`, sourceKeys("yaml"), "Markdown front matter");
 
     await clickNamed(`${pane} .tab-bar button`, "Document");
     for (const lang of ["yaml", "json"]) {
       const fenceLang = `${pane} .kpress-code code.language-${lang}`;
       // Pygments marks plain YAML keys and JSON keys with the same token.
-      await keys(
+      const fenceText = await keys(
         `${fenceLang} .kpress-token-nt`,
         ["$schema", "$custom", "quantity"],
         `${lang} Document fence`,
       );
+      if (lang === "yaml") {
+        const directives = await chrome.evaluate(`[...document.querySelectorAll(
+          ${JSON.stringify(`${fenceLang} .kpress-token-nt`)})]
+          .filter((token) => token.textContent.startsWith("%"))
+          .map((token) => [token.textContent, getComputedStyle(token).color, getComputedStyle(token).fontWeight])`);
+        assert.deepEqual(
+          directives.map(([name]) => name),
+          ["%YAML", "%TAG"],
+        );
+        for (const [name, color, weight] of directives) {
+          assert.notEqual(color, fenceText.color, `${name} keeps its accent`);
+          assert.notEqual(weight, fenceText.fontWeight, `${name} keeps its weight`);
+        }
+      }
       const details = `${pane} .metabrowser-structured-fence`;
       await clickNamed(`${details} summary`, `Explore ${lang.toUpperCase()}`);
       await clickNamed(`${details}[open] button`, "Source");
       await keys(
         `${details} .source-excerpt code.language-${lang} .hljs-attr`,
-        dollarKeys,
+        sourceKeys(lang),
         `${lang} fence Source`,
       );
       await clickNamed(`${details}[open] summary`, `Explore ${lang.toUpperCase()}`);
@@ -131,11 +149,7 @@ try {
     await open(`/commit/${revision}`, theme);
     for (const lang of ["yaml", "json"]) {
       const line = `${pane} .diff-line-text.language-${lang}`;
-      const diffPaint = await keys(
-        `${line} .hljs-attr`,
-        ["$custom", "$quoted", "quantity"],
-        `${lang} diff`,
-      );
+      const diffPaint = await keys(`${line} .hljs-attr`, sourceKeys(lang), `${lang} diff`);
       // $custom's value is the same string as the schema property's name.
       await scalarPaint(line, diffPaint, `${lang} diff`);
     }

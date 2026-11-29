@@ -1620,11 +1620,33 @@
   });
   /** @type {TextEncoder | null} */
   let syntaxTextEncoder = null;
-  // Highlight.js 11.9 omits dollar signs from its YAML mapping-key character
-  // sets. Extend the YAML definition at registration, retaining its other modes.
-  // Use the bundled grammar's fresh definition because autodetection may already
-  // have compiled the original before the view helpers loaded.
-  function allowDollarInYamlKeys() {
+  /** @param {boolean} flow */
+  function yamlKeyVariants(flow) {
+    // Start at a collection entry, so a long plain scalar does not get scanned
+    // again as a potential key at each word. YAML permits properties and
+    // sequence markers before a block entry.
+    const entry = flow
+      ? String.raw`(?<=[{[,]\s*(?:\?[ \t]+)?)`
+      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
+    const flowPunctuation = flow ? String.raw`,\[\]{}` : "";
+    const separation = String.raw`[ \t${flowPunctuation}]|$`;
+    const nonSeparator = String.raw`[^\s${flowPunctuation}]`;
+    const plainFirst = String.raw`[^\s,\[\]{}#&*!|>'"%@\x60?:-]`;
+    const plainPart = String.raw`[^\s:#${flowPunctuation}]`;
+    const plain = String.raw`(?:${plainFirst}|[?:-](?=${nonSeparator}))(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
+    // Quoted flow keys permit an adjacent value as in JSON. Plain keys still
+    // require a separator, so a scalar such as foo:true keeps its meaning.
+    const quotedSeparator = flow ? "" : `(?=${separation})`;
+    return [
+      { begin: String.raw`${entry}${plain}[ \t]*:(?=${separation})` },
+      { begin: String.raw`${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
+    ];
+  }
+
+  // Highlight.js 11.9 shares its ASCII key mode between block and flow
+  // collections. Extend the two contexts separately before they compile.
+  function registerYamlKeys() {
     const highlighter = global.hljs;
     if (
       typeof highlighter?.getLanguage !== "function" ||
@@ -1632,30 +1654,43 @@
     ) {
       return;
     }
-    /** @typedef {Record<string, unknown> & {
-     *   contains: Array<{className?: string, scope?: string, variants?: Array<{begin: string}>}>
-     * }} YamlGrammar */
+    /** @typedef {{
+     *   className?: string, scope?: string, variants?: Array<{begin: string}>, contains?: YamlMode[]
+     * }} YamlMode */
+    /** @typedef {Record<string, unknown> & {contains: YamlMode[]}} YamlGrammar */
     const yaml = /** @type {{rawDefinition?: () => YamlGrammar} | undefined} */ (
       highlighter.getLanguage("yaml")
     );
     if (typeof yaml?.rawDefinition !== "function") {
       return;
     }
+    // Autodetection may have compiled the previous definition already.
     const yamlDefinition = yaml.rawDefinition;
     highlighter.registerLanguage("yaml", () => {
       const grammar = yamlDefinition();
-      const key = grammar.contains.find(
+      const block = grammar.contains.find(
         (mode) => mode.className === "attr" || mode.scope === "attr",
       );
-      for (const variant of key?.variants ?? []) {
-        variant.begin = variant.begin.replace(String.raw`\w[\w`, String.raw`[\w$][\w$`);
+      if (block) {
+        const flow = { ...block, variants: yamlKeyVariants(true) };
+        // The two flow collections use one entry mode. Swap its key mode
+        // without changing the surrounding quoting and value rules.
+        for (const collection of grammar.contains) {
+          for (const entry of collection.contains ?? []) {
+            const index = entry.contains?.indexOf(block) ?? -1;
+            if (entry.contains && index >= 0) {
+              entry.contains[index] = flow;
+            }
+          }
+        }
+        block.variants = yamlKeyVariants(false);
       }
       return grammar;
     });
-    global.removeEventListener?.("metabrowser:optional-asset-loaded", allowDollarInYamlKeys);
+    global.removeEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
   }
-  global.addEventListener?.("metabrowser:optional-asset-loaded", allowDollarInYamlKeys);
-  allowDollarInYamlKeys();
+  global.addEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  registerYamlKeys();
 
   // The shell leaves the terminal flag behind for view helpers that arrive later.
   let syntaxAssetsSettled = global.METABROWSER_OPTIONAL_ASSETS_SETTLED === true;

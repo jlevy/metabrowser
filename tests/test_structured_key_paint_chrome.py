@@ -32,7 +32,17 @@ LIFECYCLE_S = (
 )
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
-YAML = '$schema: "example"\n$custom: "$schema"\n"$quoted": true\nquantity: 12\n'
+YAML = (
+    '$schema: "example"\n'
+    '$custom: "$schema"\n'
+    'café: "café"\n'
+    '"@context": true\n'
+    'service: {"$schema":true,"@nested":12}\n'
+    '"$quoted": true\n'
+    "quantity: 12\n"
+    'name: "ready"\n'
+)
+YAML_DIRECTIVES = "%YAML 1.2\n%TAG !m! tag:example.org,2026:\n---\n"
 JSON = (
     '{\n  "$schema": "example",\n  "$custom": "$schema",\n  "$quoted": true,\n  "quantity": 12\n}\n'
 )
@@ -55,13 +65,16 @@ def test_structured_key_paint_in_chrome(tmp_path: Path, chrome_profile: Path) ->
     ]
     subprocess.run([*git, "init", "-qb", "main"], check=True)
     for value in ("earlier", "example"):
-        (root / "settings.yml").write_text(YAML.replace("example", value), encoding="utf-8")
+        state = "ready" if value == "example" else "waiting"
+        (root / "settings.yml").write_text(
+            YAML.replace("example", value).replace("ready", state), encoding="utf-8"
+        )
         (root / "settings.json").write_text(JSON.replace("example", value), encoding="utf-8")
         subprocess.run([*git, "add", "."], check=True)
         subprocess.run([*git, "commit", "-qm", f"Set schema to {value}"], check=True)
     revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     (root / "guide.md").write_text(
-        f"---\n{YAML}---\n# Examples\n\n```yaml\n{YAML}```\n\n```json\n{JSON}```\n",
+        f"---\n{YAML}---\n# Examples\n\n```yaml\n{YAML_DIRECTIVES}{YAML}```\n\n```json\n{JSON}```\n",
         encoding="utf-8",
     )
     (root / "sample.html").write_text('<div title="example">Text</div>\n', encoding="utf-8")
