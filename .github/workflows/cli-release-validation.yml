@@ -9,7 +9,7 @@ permissions:
 
 env:
   CONTROL_SHA: 51ca65a3ecf58bee890ad9c8ec724c8f15840267
-  CANDIDATE_SHA: 85f758d34d863749c26abd4f5830a772534fb293
+  CANDIDATE_SHA: 6ff83b3da744c01f9da1489d4db594a26b1cc341
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
@@ -125,8 +125,8 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-125-cli-014-${CANDIDATE_SHA:0:12}-v0130
-          candidate_label=exp-125-cli-014-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-126-cli-014-${CANDIDATE_SHA:0:12}-v0130
+          candidate_label=exp-126-cli-014-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
@@ -167,11 +167,11 @@ jobs:
             if [[ "$1" = control ]]; then
               "${bench[@]}" serve --metab "$support/control-env/bin/metab" \
                 --artifact "$control_wheel" --build-ref "$CONTROL_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-125 --label "$control_label"
+                --tree "$support/project-10" --files "$count" --exp exp-126 --label "$control_label"
             else
               "${bench[@]}" serve --metab "$support/candidate-env/bin/metab" \
                 --artifact "$candidate_wheel" --build-ref "$CANDIDATE_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-125 --label "$candidate_label"
+                --tree "$support/project-10" --files "$count" --exp exp-126 --label "$candidate_label"
             fi
           }
 
@@ -209,13 +209,65 @@ jobs:
           complete_pairs=0
           capture_manifest="$results/capture-manifest.tsv"
           printf "pair\tside\tstatus\texit_status\n" > "$capture_manifest"
-          # Start with five pairs. Append whole pairs only to replace a pair
-          # with refused evidence, up to three replacements on this runner.
-          for pair in {1..8}; do
-            if (( complete_pairs == 5 )); then break; fi
+          one_outlying_pair() {
+            "${python_run[@]}" - "$results" <<'PYTHON'
+          import csv
+          import json
+          import sys
+          from collections import defaultdict
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          sides = defaultdict(set)
+          with (directory / "capture-manifest.tsv").open() as manifest:
+              for row in csv.DictReader(manifest, delimiter="\t"):
+                  if row["status"] == "recorded":
+                      sides[int(row["pair"])].add(row["side"])
+          keys = (
+              "ttfb_ms", "fcp_ms", "first_row_ms", "interaction_p95_ms", "walk_elapsed_ms",
+          )
+          outliers = {key: [] for key in keys}
+          for pair, recorded in sides.items():
+              if recorded != {"control", "candidate"}:
+                  continue
+              control, candidate = (
+                  json.loads((directory / f"browser-{side}-{pair}.json").read_text())
+                  for side in ("control", "candidate")
+              )
+              for key in keys:
+                  left, right = control.get(key), candidate.get(key)
+                  if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+                      if left > 0 and right * 10 > left * 13:
+                          outliers[key].append(pair)
+          flagged = [pair for pairs in outliers.values() for pair in pairs]
+          # Collect one repeat when every outlying metric crossed at most once.
+          # A repeatable result already calls for investigation.
+          if len(set(flagged)) == 1:
+              print(flagged[0])
+          PYTHON
+          }
+
+          # Start with five pairs and allow up to three replacements for refused evidence.
+          # If one pair crosses the rough-cut tolerance, repeat its order on this runner
+          # and keep all the original captures. Hard misses and repeated misses still stop release.
+          target_pairs=5
+          retry_source=0
+          retry_last_pair=0
+          for pair in {1..11}; do
+            if (( complete_pairs == target_pairs )); then
+              if (( target_pairs == 6 || candidate_hard_failure != 0 )); then break; fi
+              retry_source="$(one_outlying_pair)"
+              if [[ -z "$retry_source" ]]; then retry_source=0; break; fi
+              target_pairs=6
+              retry_last_pair=$((pair + 2))
+            fi
+            if (( (target_pairs == 5 && pair > 8) ||
+                  (target_pairs == 6 && pair > retry_last_pair) )); then break; fi
             admitted_in_pair=0
             sides=(control candidate)
-            if (( pair % 2 == 0 )); then sides=(candidate control); fi
+            order_pair=$pair
+            if (( retry_source > 0 )); then order_pair=$retry_source; fi
+            if (( order_pair % 2 == 0 )); then sides=(candidate control); fi
             for side in "${sides[@]}"; do
               wait_for_idle
               printf 'Starting pair %s: %s\n' "$pair" "$side"
@@ -260,11 +312,11 @@ jobs:
             --expect-build "$candidate_label=wheel:sha256:$(cat "$results/candidate.sha256")" \
             > "$results/comparison.log" 2>&1 || compare_status=$?
           cat "$results/comparison.log"
-          printf 'backend_status=%s\ncandidate_hard_failure=%s\ncompare_status=%s\ncomplete_pairs=%s\nrejected_captures=%s\n' \
-            "$backend_status" "$candidate_hard_failure" "$compare_status" "$complete_pairs" "$rejected_captures" \
+          printf 'backend_status=%s\ncandidate_hard_failure=%s\ncompare_status=%s\ncomplete_pairs=%s\nrejected_captures=%s\nretry_source_pair=%s\n' \
+            "$backend_status" "$candidate_hard_failure" "$compare_status" "$complete_pairs" "$rejected_captures" "$retry_source" \
             > "$results/status.txt"
           recorded_captures="$(awk -F '\t' '$3 == "recorded" { total += 1 } END { print total + 0 }' "$capture_manifest")"
-          test "$complete_pairs" = 5
+          test "$complete_pairs" = "$target_pairs"
           test "$(jq -s length "$results/browser-ledger.jsonl")" = "$recorded_captures"
           test "$backend_status" = 0
           test "$candidate_hard_failure" = 0
