@@ -5,7 +5,7 @@ title: Show complete small branches and clear paging controls in Values
 kind: bug
 status: in_progress
 priority: 2
-version: 8
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -14,6 +14,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46228786717
     at: 2026-11-29T05:22:43.658Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46229172652
+    at: 2026-11-29T05:33:53.466Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46229092009
+    at: 2026-11-29T05:33:53.468Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -24,7 +30,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T05:05:57.126Z
-updated_at: 2026-11-29T05:22:43.659Z
+updated_at: 2026-11-29T05:33:53.468Z
 started_at: 2026-11-29T05:14:09.354Z
 ---
 The shared inline projection budget can leave one visible item in a small branch and show More for its last few children. Show small branches together, limit explicitly expanded branch pages to sixteen items, and keep preview text, ellipsis, muted count, and the More… action separate. Align continuation controls at their item indentation across files and excerpts.
@@ -34,3 +40,5 @@ The shared inline projection budget can leave one visible item in a small branch
 PR #959 uses a complete first-page rule and a shared Values page size of 16. Both actual JSON and YAML routes returned all six keys in order after opening a mapping where the ordinary shared preview had space for five. There was no next offset. The DOM golden separately covers an even smaller first preview, 16/16/3 paging, prior offsets, root and branch focus, DOM identity during failed reads, retry, and disposal. Real Chrome verified complete short expansion, root and nested paging, child indentation, compact row height, plain-text preview and muted count. The existing record grid, copy, and embedded frontmatter and fence cases ran in the same Chrome session.
 
 Astra designed the shared contract and reviewed exact PR head dadef6dbbd40419728eb64e5798ee94242fa727d. The label-in-name and pending/failed descendant preservation findings were fixed before the final approval. Exact guided-review checks passed. Normal CI and complete make verify are running on this head.
+
+Normal CI found one obsolete preview-as-button assumption in the shared Markdown interaction session. The test-only follow-up updates both embedded entry points and explicitly checks the 16-entry requests, separate label/count, and existing copy, Tree and Source behavior. Exact d94aaccadd39d34ea5c6833b235ea9aa33bc5855 passed focused session/golden, the complete parity checker and PR CI 46229092009. Astra independently approved exact Review B. Exact full make verify runs in 46229172652.
