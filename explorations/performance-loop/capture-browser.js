@@ -2141,96 +2141,48 @@ async function capture(options) {
         values: event.args.map((argument) => argument.value ?? argument.description ?? ""),
       });
     });
-    const raster = [];
-    const traceDone = new Promise(resolve=>session.on("Tracing.tracingComplete",resolve));
-    session.on("Tracing.dataCollected",({value})=>{for(const e of value) if((["Paint","RasterTask","CompositeLayers","DrawFrame","EventLatency","Display::DrawAndSwap","CompositorFrameReporter","SubmitCompositorFrame","SwapBuffers","Display::Draw","BeginMainFrame","ReceiveCompositorFrame","FramePresented"].includes(e.name)||(/ToPresentation|ToCompositorFrame|ToSwapEnd|ToSwapStart|PresentationFeedback/.test(e.name))) && raster.length<300000) raster.push({name:e.name,ts:e.ts,dur:e.dur,tid:e.tid,pid:e.pid,ph:e.ph,ev:e.args?.data?.event_type,layer:e.args?.tileData?.layerId,node:e.args?.data?.nodeId});});
-    await session.send("Tracing.start",{categories:"devtools.timeline,disabled-by-default-devtools.timeline,benchmark,latencyInfo,cc,viz",transferMode:"ReportEvents"});
-    const layerPaints = [];
-    const layers = new Map();
-    session.on("LayerTree.layerPainted", ({layerId,clip}) => {
-      if (layerPaints.length < 12000) layerPaints.push({layerId,clip,tickUs:Number(process.hrtime.bigint()/1000n)});
-    });
-    session.on("LayerTree.layerTreeDidChange", (event) => {
-      for (const layer of event.layers || []) layers.set(layer.layerId,{id:layer.layerId,node:layer.backendNodeId,w:layer.width,h:layer.height,paints:layer.paintCount,draws:layer.drawsContent});
-    });
-    await session.send("LayerTree.enable");
-    const responseDiagnostics = [];
-    let compactReplacements = 0;
-    session.on("Network.responseReceived", ({response}) => {
-      const url = new URL(response.url);
-      if (response.status >= 400 || ["/api/rollup","/view/","/static/styles.css"].includes(url.pathname)) {
-        responseDiagnostics.push({url: url.pathname + url.search, status: response.status, timing: response.timing, headers: response.headers});
-      }
-    });
-    await session.send("Network.enable");
-    await session.send("Performance.enable");
-    await session.send("Profiler.enable");
-    await session.send("Profiler.setSamplingInterval", {interval: 500});
-    await session.send("Profiler.start");
-    if (process.env.ATTR_CASE === "nomap") {
-      session.on("Fetch.requestPaused", (event) => {
-        const body = "export function mountCompactTreemap(){return {dispose(){},follow(){},async refresh(){}}}";
-        compactReplacements += 1;
-        void session.send("Fetch.fulfillRequest", {
-          requestId: event.requestId, responseCode: 200,
-          responseHeaders: [{name: "Content-Type", value: "text/javascript"}],
-          body: Buffer.from(body).toString("base64"),
-        });
+    const mode = process.env.ATTR_CASE;
+    if (mode === "nomap") {
+      session.on("Fetch.requestPaused", event => {
+        const body="export function mountCompactTreemap(){return {dispose(){},follow(){},async refresh(){}}}";
+        void session.send("Fetch.fulfillRequest",{requestId:event.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"text/javascript"}],body:Buffer.from(body).toString("base64")});
       });
-      await session.send("Fetch.enable", {patterns: [{urlPattern: "*treemap-compact.js*"}]});
+      await session.send("Fetch.enable",{patterns:[{urlPattern:"*treemap-compact.js*"}]});
     }
-    await session.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: `(() => {
-        window.__attrFirstMap = null;
-        window.__attrBudgetRequests = [];
-        const budget = ${JSON.stringify(({nodes1200:1200,nodes2400:2400})[process.env.ATTR_CASE] || 0)};
-        if (budget) {
-          const initialFetch = window.fetch.bind(window);
-          window.fetch = (input, init) => {
-            if (typeof input === "string" || input instanceof URL) {
-              const url = new URL(input, location.href);
-              if (url.pathname === "/api/rollup" && url.searchParams.get("depth") === "max" && url.searchParams.get("encoding") === "compact" && !url.searchParams.has("nodes")) {
-                url.searchParams.set("nodes",String(budget));
-                window.__attrBudgetRequests.push(url.href);
-                return initialFetch(url.href,init);
-              }
-            }
-            return initialFetch(input,init);
-          };
+    await session.send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
+      const mode=${JSON.stringify(mode)},a=window.__phase={mode,inputs:[],reveals:[],firstMap:null,viewportMounted:null,placeholder:null};
+      const selector=".tm-viewport-compact";
+      new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.interactionId)a.inputs.push({id:e.interactionId,type:e.name,start:e.startTime,duration:e.duration,begin:e.processingStart,end:e.processingEnd});}).observe({type:"event",durationThreshold:16,buffered:true});
+      const get=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(...args){
+        if(this.classList.contains("tm-paint") && this.closest(selector)) {
+          a.firstMap=performance.now(); HTMLCanvasElement.prototype.getContext=get;
         }
-        const treatment = ${JSON.stringify(process.env.ATTR_CASE)};
-        const target = ".tm-viewport-compact";
-        const css = treatment === "isolate" ? target+"{contain:paint!important;transform:translateZ(0)!important}" : treatment === "hidebase" ? target+" .tm-paint{visibility:hidden!important}" : treatment === "hidefg" ? [".tm-labels",".tm-icons",".tm-marks",".tm-focus",".tm-hover-anchor"].map(s=>target+" "+s+"{visibility:hidden!important}").join("") : "";
-        if (css) addEventListener("DOMContentLoaded",()=>{const style=document.createElement("style");style.textContent=css;document.head.append(style);},{once:true});
-        const getContext = HTMLCanvasElement.prototype.getContext;
-        HTMLCanvasElement.prototype.getContext = function(...args) {
-          if (!window.__attrFirstMap && this.classList.contains("tm-paint") && this.closest(".tm-viewport-compact")) {
-            const sample = window.__attrFirstMap = {contextAt:performance.now(),nextFrame:null};
-            requestAnimationFrame(() => requestAnimationFrame(() => {sample.nextFrame=performance.now();}));
-          }
-          if (args[0]==="2d" && this.closest(target)) {
-            const base = this.classList.contains("tm-paint");
-            const icons = this.classList.contains("tm-icons");
-            if (base && ["opaque","opaquesoftware"].includes(treatment)) args[1]={...args[1],alpha:false};
-            if ((base && ["softwareboth","opaquesoftware"].includes(treatment)) ||
-                (icons && ["softwareicons","softwareboth"].includes(treatment))) args[1]={...args[1],willReadFrequently:true};
-          }
-          return getContext.apply(this,args);
-        };
-        window.__attrFrames = [];
-        window.__attrInputs = [];
-        new PerformanceObserver(list => {for(const e of list.getEntries()) if(e.interactionId) window.__attrInputs.push({id:e.interactionId, type:e.name, start:e.startTime, duration:e.duration, begin:e.processingStart, end:e.processingEnd});}).observe({type:"event",durationThreshold:16,buffered:true});
-        new PerformanceObserver(list => {
-          for (const e of list.getEntries()) window.__attrFrames.push({
-            start: e.startTime, duration: e.duration, blocking: e.blockingDuration,
-            scripts: Array.from(e.scripts || [], s => ({
-              fn: s.sourceFunctionName, url: s.sourceURL, pos: s.sourceCharPosition,
-              invoker: s.invoker, duration: s.duration, forced: s.forcedStyleAndLayoutDuration,
-            })),
-          });
-        }).observe({type:"long-animation-frame", buffered:true});
-      })()`,
-    });
+        return get.apply(this,args);
+      };
+      addEventListener("DOMContentLoaded",()=>{
+        if(mode==="pendingflat" || mode==="staticpending") {
+          const style=document.createElement("style");
+          style.textContent=selector+":not(:has(> .tm-paint)){transform:none!important;contain:none!important}"+
+            (mode==="staticpending" ? selector+" .tm-loading{animation:none!important;visibility:visible!important;background:none!important}" : "");
+          document.head.append(style);
+        }
+        if(mode!=="nomap"){
+          const read=()=>{
+            const v=document.querySelector(selector);
+            if(!v || !v.querySelector(".tm-loading"))return false;
+            a.viewportMounted=performance.now();
+            setTimeout(()=>{
+              const s=v.querySelector(".tm-loading");
+              if(s){const css=getComputedStyle(s);a.placeholder={at:performance.now(),size:[v.clientWidth,v.clientHeight],contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,visibility:css.visibility,animation:css.animationName,background:css.backgroundColor};}
+            },50);
+            return true;
+          };
+          if(!read()){const observer=new MutationObserver(()=>{if(read())observer.disconnect();});observer.observe(document.getElementById("preview-pane") || document.body,{childList:true,subtree:true});}
+        }
+      },{once:true});
+      for(const type of ["animationstart","animationend"])addEventListener(type,e=>{if(e.target.classList?.contains("tm-loading"))a.reveals.push({at:performance.now(),type,name:e.animationName});});
+    })()`});
     await session.send("Page.enable");
     await session.send("Runtime.enable");
     await session.send("Emulation.setDeviceMetricsOverride", {
@@ -2349,9 +2301,7 @@ async function capture(options) {
       if (gitFilesRoundTrip) {
         payload.git_files_roundtrip = gitFilesRoundTrip;
       }
-      if (/^nodes/.test(process.env.ATTR_CASE) && !payload.attribution.budgetRequests.length) throw Error("Missing expected bounded deep request");
-    if (process.env.ATTR_CASE !== "nomap" && !payload.attribution.firstMap) throw Error("Map not drawn before normal export");
-    payload.page_exceptions = pageExceptions;
+      payload.page_exceptions = pageExceptions;
       if (pageExceptions !== 0) {
         throw new Error(
           `${options.scenario} scenario observed ${pageExceptions} uncaught page exception(s)`,
@@ -2363,26 +2313,7 @@ async function capture(options) {
       payload.js_heap_after_gc_mb = Number((heapUsage.usedSize / (1024 * 1024)).toFixed(1));
       fs.mkdirSync(path.dirname(options.output), { recursive: true });
       fs.writeFileSync(options.output, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-      if (process.env.ATTR_COVERAGE === "1") {
-      try {
-        const coverage = await evaluate(session,fs.readFileSync(path.resolve(__dirname,"../../devtools/cli014_attribution/coverage.js"),"utf8"),true);
-        fs.writeFileSync(options.output+".coverage.json",JSON.stringify(coverage));
-      } catch(error) { fs.writeFileSync(options.output+".coverage-error.txt",String(error)); }
-    }
-    await session.send("DOM.enable");
-    const rootNode=(await session.send("DOM.getDocument")).root.nodeId;
-    const viewportNode=(await session.send("DOM.querySelector",{nodeId:rootNode,selector:".tm-viewport-compact"})).nodeId;
-    const vp=(await session.send("DOM.describeNode",{nodeId:viewportNode})).node;
-    await session.send("LayerTree.disable");
-    let actual=[];
-    session.on("LayerTree.layerTreeDidChange",e=>{if(e.layers?.length)actual=e.layers;});
-    await session.send("LayerTree.enable");
-    await session.send("Page.captureScreenshot",{format:"png"});
-    await delay(300);
-    const matching=actual.filter(l=>l.backendNodeId===vp.backendNodeId || (Math.abs(l.width-719)<3 && Math.abs(l.height-220)<4));
-    const layerReasons=[];for(const l of matching){layerReasons.push({layer:l,reasons:await session.send("LayerTree.compositingReasons",{layerId:l.layerId})});}
-    fs.writeFileSync(options.output+".promotion.json",JSON.stringify({node:vp.backendNodeId,actual:actual.map(l=>[l.layerId,l.backendNodeId,l.width,l.height,l.drawsContent]),layerReasons}));
-    process.stdout.write(`${options.output}\n`);
+      process.stdout.write(`${options.output}\n`);
       return payload;
     }
     // A single early interaction can miss the exact update storm this loop is
@@ -2392,8 +2323,10 @@ async function capture(options) {
     // application state or adding application work to one side of a comparison.
     const inputPulse = await startTrustedInputPulse(session);
     let inputPulseCount;
+    let indexSettledAt;
     try {
       await waitForIndex(options.url, options.timeoutMs);
+      indexSettledAt = await evaluate(session, "performance.now()");
       // Completion can arm idle and timeout work (subtree warming, optional
       // assets). Let those callbacks become observable before declaring the
       // client quiet, then require a stable zero-in-flight window.
@@ -2422,30 +2355,9 @@ async function capture(options) {
       throw new Error("CDP interaction did not reach the page as trusted input");
     }
     assertControlledInputCount(payload.interaction_inputs, inputPulseCount);
-    const {profile} = await session.send("Profiler.stop");
-    const {metrics} = await session.send("Performance.getMetrics");
-    fs.writeFileSync(options.output+".cpu.json",JSON.stringify({profile,metrics}));
-    await session.send("Tracing.end");
-    await traceDone;
-    fs.writeFileSync(options.output+".raster.json",JSON.stringify(raster));
-    payload.attribution = {
-      inputs: await evaluate(session,"window.__attrInputs"),
-      navigation: await evaluate(session,"performance.getEntriesByType('navigation')[0].toJSON()"),
-      frames: await evaluate(session, "window.__attrFrames"),
-      resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
-      responses: responseDiagnostics,
-      presentation: await evaluate(session,`(()=>{const v=document.querySelector(".tm-viewport-compact"),p=v?.querySelector(".tm-paint");return v&&p ? {rect:v.getBoundingClientRect().toJSON(),innerHeight,contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,base:getComputedStyle(p).visibility,labels:getComputedStyle(v.querySelector(".tm-labels")).visibility,icons:getComputedStyle(v.querySelector(".tm-icons")).visibility,attributes:p.getContext("2d").getContextAttributes(),iconAttributes:v.querySelector(".tm-icons").getContext("2d").getContextAttributes()} : null})()`),
-      firstMap: await evaluate(session,"window.__attrFirstMap"),
-      budgetRequests: await evaluate(session,"window.__attrBudgetRequests"),
-      layout: await evaluate(session,"(() => {const v=document.querySelector('.tm-viewport-compact');return v ? {w:v.clientWidth,h:v.clientHeight,dpr:devicePixelRatio} : null})()"),
-      layers:[...layers.values()], layerPaints, metrics,
-      compactReplacements,
-    };
-    if (process.env.ATTR_CASE === "nomap" && compactReplacements !== 1) {
-      throw new Error("compact module substitution count: " + compactReplacements);
-    }
-
-    if (!payload.attribution.firstMap || !payload.attribution.presentation) throw Error("Compact geometry missing at normal export");
+    payload.attribution = await evaluate(session,`(()=>{const a=window.__phase,v=document.querySelector(".tm-viewport-compact"),p=v?.querySelector(".tm-paint");return {...a,layout:v ? [v.clientWidth,v.clientHeight] : null,final:p ? {contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,labels:v.querySelector(".tm-labels").childElementCount} : null,resources:performance.getEntriesByType("resource").filter(r=>r.name.includes("/api/rollup") || r.name.includes("/treemap-")).map(r=>({url:new URL(r.name).pathname+new URL(r.name).search,start:r.startTime,end:r.responseEnd,bytes:r.encodedBodySize}))};})()`);
+    payload.attribution.indexSettledAt=indexSettledAt;
+    if(mode==="nomap" ? payload.attribution.firstMap!==null : !payload.attribution.final?.labels) throw Error("incorrect final compact map state");
     payload.page_exceptions = pageExceptions;
     // Close the responsiveness profile before forcing collection. Otherwise
     // measurement-only GC extends the profile after the input pulse stops,

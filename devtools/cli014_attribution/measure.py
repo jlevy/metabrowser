@@ -125,11 +125,12 @@ if __name__ == "__main__":
             for side, case in cases:
                 run(side,case,trial,False)
     else:
+        run("candidate","default",0,True)
         cases = [
-            ("default", "opaque", "softwareicons", "softwareboth", "opaquesoftware"),
-            ("softwareicons", "opaquesoftware", "opaque", "default", "softwareboth"),
-            ("softwareboth", "default", "opaquesoftware", "softwareicons", "opaque"),
-            ("opaquesoftware", "softwareboth", "default", "opaque", "softwareicons"),
+            ("default", "nomap", "pendingflat", "staticpending"),
+            ("nomap", "staticpending", "default", "pendingflat"),
+            ("staticpending", "pendingflat", "nomap", "default"),
+            ("pendingflat", "default", "staticpending", "nomap"),
         ]
         for trial, order in enumerate(cases, 1):
             for case in order:
