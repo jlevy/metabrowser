@@ -5,7 +5,7 @@ title: "Native macOS app: thin AppKit shell over metab"
 kind: epic
 status: in_progress
 priority: 1
-version: 168
+version: 169
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -218,8 +218,9 @@ child_order_hints:
   - is-01m774q0ep0jq6vhb790rart0v
   - is-01m88neq949qcww91exfehyas3
   - is-01m88pf9e36vd3c65ybr0cakhc
+  - is-01m8mkf1n9g1pekvvnwg3e4swt
 created_at: 2026-11-11T03:02:47.974Z
-updated_at: 2026-11-25T12:13:17.608Z
+updated_at: 2026-11-29T21:30:34.535Z
 extensions:
   linear:
     id: 92793121-e71d-4d48-964f-9c3f40100392
