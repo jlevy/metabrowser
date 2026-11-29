@@ -1519,7 +1519,17 @@ type StructuredMaterializeOptions = {
   shown?: ReadonlyMap<string, number>;
 };
 
-/** The file view's first-draw expansion (static/structured-tree.js `EXPANSION`). */
+/** Optional first-draw budget. Counts logical rows, including representation chrome. */
+type StructuredInitialExpansion = Readonly<{ maxRows: number; maxDepth?: number }>;
+type StructuredTreeOptions = {
+  initialExpansion?: StructuredInitialExpansion;
+  maxLines?: number;
+  maxExpandThreshold?: number;
+  indentChars?: number;
+  virtualize?: boolean;
+};
+
+/** Explicit Tree line/branch limits (static/structured-tree.js `EXPANSION`). */
 type StructuredExpansion = Readonly<{
   maxLines: number;
   maxExpandThreshold: number;
@@ -1544,7 +1554,7 @@ type StructuredExports = {
   renderInlineTree(
     container: HTMLElement,
     data: unknown,
-    options?: Record<string, unknown>,
+    options?: StructuredTreeOptions,
   ): DisposableHandle | undefined;
   renderSource: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderTree: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
@@ -2212,7 +2222,7 @@ type StructuredTreeGlobal = {
   renderInlineTree: (
     container: HTMLElement,
     data: unknown,
-    options?: Record<string, unknown>,
+    options?: StructuredTreeOptions,
   ) => DisposableHandle | undefined;
 };
 
@@ -5358,6 +5368,7 @@ declare global {
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
+  type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
   type MetabrowserPublicViewDescriptor = MetabrowserViewDescriptor;
   type MetabrowserPublicViewRenderHandle = MetabrowserViewRenderHandle;
   type MetabrowserPublicViewSpec = MetabrowserViewSpec;
@@ -5381,9 +5392,32 @@ declare global {
     _metabrowserMount?: (() => void) | null;
   }
 
+  var MetabrowserStructuredExpansion: {
+    standalone: Readonly<{ maxRows: number; maxDepth: number }>;
+    embedded: Readonly<{ maxRows: number; maxDepth: number }>;
+    normalize(policy: StructuredInitialExpansion): { maxRows: number; maxDepth: number };
+    plan<T>(
+      root: T,
+      policy: StructuredInitialExpansion,
+      page: (
+        value: T,
+        path: string,
+        bound: number,
+      ) => { children: { value: T; path: string }[]; more?: boolean } | null,
+      rootPage?: { children: { value: T; path: string }[]; more?: boolean },
+    ): { expanded: Set<string>; rows: number };
+    rawPage(
+      value: unknown,
+      path: string,
+      bound: number,
+    ): { children: { value: unknown; path: string }[] } | null;
+  };
+
   interface Window {
+    MetabrowserStructuredExpansion: typeof MetabrowserStructuredExpansion;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
+
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
     METABROWSER_ASSET_BUNDLES?: Record<

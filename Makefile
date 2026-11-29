@@ -371,6 +371,7 @@ GOLDEN_RECORDERS := \
 	tests/test_diff_view_file_session.py \
 	tests/test_diff_markdown_session.py \
 	tests/test_diff_structured_session.py \
+	tests/test_structured_initial_expansion.py \
 	tests/test_pdf_surfaces_session.py \
 	tests/test_github_pull_page_session.py \
 	tests/test_github_pull_readiness_page.py \

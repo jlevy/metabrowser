@@ -1,3 +1,4 @@
+import "./structured-expansion.js";
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
 /** @typedef {import("./structured-node-table.js").Position} Position */
 /** @typedef {ReturnType<typeof import("./structured-page-reader.js").createStructuredPageReader>} Pages */
@@ -12,6 +13,7 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
  *   ext: string,
  *   path: string,
  *   pages: () => Promise<Pages>,
+ *   initialExpansion?: MetabrowserStructuredInitialExpansion,
  *   readTree?: (position: Position, signal: AbortSignal) => unknown,
  * }} options
  */
@@ -101,7 +103,10 @@ export function mountStructuredExcerpt(host, mb, options) {
       const mount = doc.createElement("div");
       mount.className = "structured-tree-mount";
       alternate.append(mount);
-      treeHandle = structured.renderInlineTree(mount, value, { virtualize: true });
+      treeHandle = structured.renderInlineTree(mount, value, {
+        virtualize: true,
+        initialExpansion: options.initialExpansion,
+      });
     } catch (error) {
       if (!attempt.signal.aborted) {
         showStructuredNotice(
@@ -126,6 +131,7 @@ export function mountStructuredExcerpt(host, mb, options) {
         ? undefined
         : mb.mountStructuredNodeTable(table, readTable, {
             copyRow,
+            initialExpansion: options.initialExpansion,
             openSource(position) {
               selection = position;
               void select("Source");

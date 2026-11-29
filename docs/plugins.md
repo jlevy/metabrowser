@@ -769,7 +769,8 @@ Useful helpers include:
   The table previews nested rows and expands branches in place.
   Use `options.onSelect` to update a companion view and `options.copyRow` to read a
   complete row on demand.
-  Dispose the returned handle when the host unmounts.
+  Pass `options.initialExpansion` to apply the shared initial row and depth policy
+  described below. Dispose the returned handle when the host unmounts.
 - `createStructuredPageReader(path, options)` builds revision-pinned Table, Tree, Source
   excerpt and row-copy readers.
   Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
@@ -778,6 +779,7 @@ Useful helpers include:
 - `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
   controls inside an existing view.
   Pass a reader factory, a Source extension and an accessible label.
+  Its optional `initialExpansion` applies to both Values and Tree.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
@@ -970,7 +972,28 @@ toolbar or an empty state, keeps the chrome face without a face of its own
 `await mb.loadStructuredTree()` loads the shared structured Tree renderer and its
 stylesheet. Call `renderInlineTree(container, value, options)` on the returned object,
 and dispose its handle when replacing the view.
-The `expansion` property supplies the file view’s initial expansion settings.
+Pass `initialExpansion: {maxRows, maxDepth}` to apply the same shallow expansion policy
+to Tree, `mountStructuredNodeTable` and `mountStructuredExcerpt`. The planner opens
+complete available pages by depth, with smaller sibling pages first and source order
+breaking ties. The root is depth zero.
+`maxRows` counts logical rows, including the Values column header and continuation
+controls or the Tree root; wrapped text and surrounding view controls do not add logical
+rows. `maxDepth` defaults to `DEFAULT_MAX_DEPTH`; `normalize` validates both parameters
+in [structured-expansion.js](../src/metabrowser/static/structured-expansion.js).
+
+The file views use `STANDALONE` in that module.
+Markdown frontmatter and structured fences use its shorter `EMBEDDED` policy because
+they sit within an article.
+Automatic Values expansion uses only complete pages already present in its bounded
+projection. A partial child page stays closed; opening it manually reads its first page.
+Tree has the parsed value available, so it can open a complete branch that Values has
+not received yet. A wide Tree root may stay closed where Values can show a bounded page.
+Both stay within their row budget, and explicit expansion and pagination can continue
+beyond it.
+
+Without `initialExpansion`, reusable callers keep their existing renderer limits.
+The Tree’s `maxLines` and `maxExpandThreshold` options, and its `expansion` preset,
+remain available to callers such as rendered diffs and log payloads.
 
 `ensureAsset(name)` loads a vendored library the shell does not put on every page, and
 resolves once its globals are present.

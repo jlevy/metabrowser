@@ -111,7 +111,7 @@ function renderTree(container, ctx) {
 
     _activeTreeHandle = renderInlineTree(treeMount, data.parsed, {
       virtualize: true,
-      ...expansion,
+      initialExpansion: globalThis.MetabrowserStructuredExpansion.standalone,
     });
   });
 }
@@ -169,6 +169,7 @@ mb.registerView("structured", "table", {
       container,
       async (...args) => (await pages()).table(...args),
       {
+        initialExpansion: globalThis.MetabrowserStructuredExpansion.standalone,
         openSource: () => void mb.navigation.open({ path }, { viewId: "source" }),
         copyRow: async (...args) => (await pages()).copyRow(...args),
         loadMore: async (...args) => (await pages()).loadMore(...args),

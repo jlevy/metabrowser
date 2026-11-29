@@ -2528,6 +2528,10 @@ async def index(
         ],
         "source-append": [{"src": source_append_url}],
         "structured-tree": [
+            {
+                "src": _static_asset_url("structured-expansion.js"),
+                "provides": "MetabrowserStructuredExpansion",
+            },
             {"src": _static_asset_url("structured-preview.js"), "provides": "__structuredPreview"},
             {"src": _static_asset_url("structured-tree.js"), "provides": "__structuredTree"},
         ],

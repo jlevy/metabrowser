@@ -9,8 +9,8 @@
 //     opts: {path, level, key, isArrayIndex, limit, shown}; see materializeRows
 //   renderRowHtml(row, indentChars) -> string
 //   renderInlineTree(container, parsed, opts) -> {dispose}
-//     opts: {maxLines, maxExpandThreshold, indentChars, virtualize}
-//   expansion: the file view's first-draw expansion options
+//     opts: {initialExpansion, maxLines, maxExpandThreshold, indentChars, virtualize}
+//   expansion: explicit line/branch limits used by rendered diffs
 //
 // A row's path is positional: the root is "$" and each child appends "/" and its
 // index among its parent's entries, so "$/3/0" is the first entry of the root's fourth.
@@ -36,8 +36,8 @@
   // Below this row count we skip virtualization — the DOM cost is
   // trivial and the windowed-list scroll-listener overhead is wasted.
   var VIRTUALIZE_ROW_THRESHOLD = 200;
-  // The file view's first-draw expansion, which a pull request's rendered diff reads
-  // too (diff-structured.js), so a value opens alike in both. The JsonViewer reference
+  // Explicit line/branch limits for rendered diffs (diff-structured.js). The file
+  // view opts into the shared row/depth policy instead. The JsonViewer reference
   // picked 8 lines for a sidebar embed; the structured browser is a full pane. With
   // virtualization the DOM cost of an open row bottoms out at zero (only visible rows
   // are mounted), so maxLines is a UX choice: how many lines of context the reader
@@ -387,11 +387,14 @@
     var maxExpandThreshold = opts.maxExpandThreshold || 80;
     var indentChars = opts.indentChars || 2;
 
-    var expandedPaths = pv.calculateOptimalExpansion(parsed, {
-      maxLines: maxLines,
-      maxExpandThreshold: maxExpandThreshold,
-      indentChars: indentChars,
-    });
+    var planner = global.MetabrowserStructuredExpansion;
+    var expandedPaths = opts.initialExpansion
+      ? planner.plan(parsed, opts.initialExpansion, planner.rawPage).expanded
+      : pv.calculateOptimalExpansion(parsed, {
+          maxLines: maxLines,
+          maxExpandThreshold: maxExpandThreshold,
+          indentChars: indentChars,
+        });
 
     var rows = materializeRows(parsed, expandedPaths);
 

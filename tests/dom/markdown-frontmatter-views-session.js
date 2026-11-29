@@ -115,7 +115,7 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
       }
       assert.deepEqual(
         [JSON.parse(params.node), params.offset, params.depth, params.limit, params.presentation],
-        [[], 0, 3, 16, "values"],
+        [[], 0, 3, 14, "values"],
       );
       return {
         status: "ready",
@@ -426,7 +426,7 @@ async function main() {
           }
           assert.deepEqual(
             [params.offset, params.depth, params.limit, params.presentation],
-            [0, address.length ? 1 : 3, 16, "values"],
+            [0, address.length ? 1 : 3, address.length ? 16 : 14, "values"],
           );
           const array = { kind: "array", child_count: 2, preview: "[host, editor]" };
           return !address.length
