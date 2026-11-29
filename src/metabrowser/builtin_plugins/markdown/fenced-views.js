@@ -11,7 +11,7 @@ import { attachStructuredDisclosure } from "./structured-disclosure.js";
  * @param {AbortSignal} lifetime
  */
 export function attachFencedViews(host, path, revision, fences, mb, lifetime) {
-  if (lifetime.aborted || !mb.filterControls) {
+  if (lifetime.aborted) {
     return;
   }
   const doc = host.ownerDocument;

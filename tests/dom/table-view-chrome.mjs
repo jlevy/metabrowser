@@ -533,6 +533,64 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    await tableTab("copy-fields.json");
+    await chrome.waitFor(
+      `document.querySelectorAll('#preview-pane .structured-node-grid tbody button[aria-label^="Copy "]').length >= 4`,
+    );
+    measured.copyFields = await chrome.evaluate(`(() => {
+      const grid = document.querySelector("#preview-pane .structured-node-grid");
+      const rows = [...grid.tBodies[0].rows].slice(0, 2);
+      const rowHeights = rows.map((row) => row.getBoundingClientRect().height);
+      const geometry = rows.map((row) => [...row.cells].map((cell) => {
+        const field = cell.querySelector(".structured-node-cell");
+        const button = field.querySelector("button");
+        const text = document.createRange();
+        text.selectNodeContents(field.querySelector(".structured-node-text"));
+        const lines = [...text.getClientRects()];
+        const clip = field.closest(".structured-row-clip").getBoundingClientRect();
+        const icon = button.getBoundingClientRect();
+        const box = field.getBoundingClientRect();
+        return {
+          wraps: lines.at(-1).top > lines[0].top,
+          contained: icon.left >= clip.left - 1 && icon.right <= clip.right + 1
+            && icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1,
+          upperRight: Math.abs(icon.top - box.top) <= 1 && Math.abs(icon.right - box.right) <= 1
+            && lines.every((line) => line.right <= icon.left + 1),
+        };
+      }));
+      const buttons = rows.flatMap((row) => [...row.querySelectorAll(".icon-btn")]);
+      const visible = buttons.every((button) => {
+        button.focus();
+        return document.activeElement === button && getComputedStyle(button).pointerEvents === "auto";
+      });
+      return {
+        longWrapped: geometry[0].every((cell) => cell.wraps),
+        shortFitsOneLine: geometry[1].every((cell) => !cell.wraps),
+        contained: geometry.flat().every((cell) => cell.contained),
+        upperRight: geometry.flat().every((cell) => cell.upperRight),
+        keyboardVisible: visible,
+        heightStable: rows.every((row, index) => row.getBoundingClientRect().height === rowHeights[index]),
+      };
+    })()`);
+    const namedField = (
+      key,
+    ) => `[...document.querySelectorAll('#preview-pane .structured-node-grid tbody th')].find(
+      (cell) => cell.querySelector('.structured-node-text')?.textContent === ${JSON.stringify(key)}
+    )`;
+    for (const key of ["nest", ...Array.from({ length: 8 }, (_, index) => `depth-${index + 1}`)]) {
+      const toggle = `(${namedField(key)})?.parentElement.querySelector(".structured-branch-toggle")`;
+      await chrome.waitFor(toggle);
+      await chrome.evaluate(
+        `if ((${toggle}).getAttribute("aria-expanded") === "false") (${toggle}).click()`,
+      );
+    }
+    await chrome.waitFor(namedField("bottom"));
+    measured.deepCopyFits = await chrome.evaluate(`(() => {
+      const cell = (${namedField("bottom")});
+      const icon = cell.querySelector("button").getBoundingClientRect();
+      const bounds = cell.getBoundingClientRect();
+      return icon.left >= bounds.left && icon.right <= bounds.right + 1;
+    })()`);
     await tableTab("previews.json");
     await chrome.waitFor(
       `Boolean(document.querySelector('#preview-pane [aria-label="More… values"]'))`,
@@ -677,8 +735,10 @@ async function main() {
     );
     await chrome.send("Page.navigate", { url: `${base}/view/frontmatter.md` });
     const frontmatter = "details.kpress-frontmatter";
-    await chrome.waitFor(`Boolean(document.querySelector("${frontmatter} > summary"))`);
-    await chrome.evaluate(`document.querySelector("${frontmatter} > summary").click()`);
+    const chooseExcerptTab = (section, label) =>
+      chrome.evaluate(`[...(${section}).querySelectorAll('[role="tab"]')].find(
+        (tab) => tab.textContent === ${JSON.stringify(label)}
+      ).click()`);
     const frontGrid = `document.querySelector("${frontmatter} .data-grid")`;
     const rowNamed = (name) =>
       `[...document.querySelectorAll("${frontmatter} .data-grid tbody tr")].find(
@@ -731,9 +791,7 @@ async function main() {
     measured.frontmatterFits = await chrome.evaluate(
       `${frontGrid}.getBoundingClientRect().right <= document.querySelector("${frontmatter}").getBoundingClientRect().right`,
     );
-    await chrome.evaluate(
-      `[...document.querySelectorAll("${frontmatter} button")].find((button) => button.textContent === "Source").click()`,
-    );
+    await chooseExcerptTab(`document.querySelector("${frontmatter}")`, "Source");
     await chrome.waitFor(
       `Boolean(document.querySelector("${frontmatter} [data-mb-copy-payload]"))`,
     );
@@ -757,16 +815,16 @@ async function main() {
     measured.fencedValues = await chrome.evaluate(
       `[${yamlFence}, ${jsonFence}].map((fence) => fence.querySelector(".structured-branch-preview").textContent)`,
     );
-    await chrome.evaluate(`${yamlFence}.querySelector('[data-chip-value="Source"]').click()`);
+    await chooseExcerptTab(yamlFence, "Source");
     const hasSourceColor = (fence, language) => `(() => {
       const token = ${fence}.querySelector(".language-${language}.hljs .hljs-attr");
       return token && getComputedStyle(token).color !== getComputedStyle(token.closest("code")).color;
     })()`;
     await chrome.waitFor(hasSourceColor(yamlFence, "yaml"));
-    await chrome.evaluate(`${yamlFence}.querySelector('[data-chip-value="Table"]').click()`);
-    await chrome.evaluate(`${jsonFence}.querySelector('[data-chip-value="Tree"]').click()`);
+    await chooseExcerptTab(yamlFence, "Values");
+    await chooseExcerptTab(jsonFence, "Tree");
     await chrome.waitFor(`Boolean(${jsonFence}.querySelector(".structured-tree"))`);
-    await chrome.evaluate(`${jsonFence}.querySelector('[data-chip-value="Source"]').click()`);
+    await chooseExcerptTab(jsonFence, "Source");
     await chrome.waitFor(`Boolean(${jsonFence}.querySelector("[data-mb-copy-payload]"))`);
     await chrome.waitFor(hasSourceColor(jsonFence, "json"));
     measured.fencedViews = await chrome.evaluate(`(async () => {

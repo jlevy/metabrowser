@@ -976,9 +976,10 @@ Pass `initialExpansion: {maxRows, maxDepth}` to apply the same shallow expansion
 to Tree, `mountStructuredNodeTable` and `mountStructuredExcerpt`. The planner opens
 complete available pages by depth, with smaller sibling pages first and source order
 breaking ties. The root is depth zero; Values always shows its root page.
-`maxRows` counts logical rows, including the Values column header and continuation
-controls or the Tree root; wrapped text and surrounding view controls do not add logical
-rows. `maxDepth` defaults to `DEFAULT_MAX_DEPTH`; `normalize` validates both parameters
+`maxRows` counts data rows, including the Tree root.
+Column headers, paging controls, and wrapped lines within a data row are outside the
+budget.
+`maxDepth` defaults to `DEFAULT_MAX_DEPTH`. `normalize` validates both parameters
 in [structured-expansion.js](../src/metabrowser/static/structured-expansion.js).
 The public presets `initialExpansion: "standalone"` and `initialExpansion: "embedded"`
 select the same defaults.

@@ -18,7 +18,10 @@ def test_recording_matches_the_bounded_projection() -> None:
     }
     shapes = {
         "mixed": mixed,
+        "exact-root": {f"field-{index}": index for index in range(16)},
+        "overflow-root": {f"field-{index}": index for index in range(17)},
         "large-root": {f"field-{index}": index for index in range(40)},
+        "nested-exact": {"branch": {"leaf": True}, **{f"field-{i}": i for i in range(14)}},
         "incomplete": {f"group-{index}": list(range(20)) for index in range(7)},
     }
 
@@ -39,18 +42,14 @@ def test_recording_matches_the_bounded_projection() -> None:
         recording[name] = {
             "raw": value,
             "pages": {
-                str(limit): semantic(
-                    project_structured(data, "json", depth=3, limit=limit, presentation="json")
+                "16": semantic(
+                    project_structured(data, "json", depth=3, limit=16, presentation="json")
                 )
-                for limit in (15, 16)
             },
         }
-        pages = recording[name]["pages"]
-        if pages["15"] == pages["16"]:
-            pages["16"] = {"same_as": "15"}
-        if name == "large-root":
+        if name in ("overflow-root", "large-root"):
             recording[name]["continuation"] = semantic(
-                project_structured(data, "json", depth=3, offset=14, limit=14, presentation="json")
+                project_structured(data, "json", depth=3, offset=16, limit=16, presentation="json")
             )
     custom = {"outer": {"inner": {"last": {"leaf": 1}}}}
     recording["mixed"]["custom"] = {
@@ -73,6 +72,6 @@ def test_recording_matches_the_bounded_projection() -> None:
 
 def test_initial_expansion_session() -> None:
     transcript = run_session("structured-initial-expansion-session.js")
-    assert len(transcript["contexts"]) == 6
+    assert len(transcript["contexts"]) == 12
     assert transcript["manual"] == "A collapsed descendant stays closed after reopening its parent."
     assert transcript["reads"] == "One bounded projection per mount; no automatic continuation."

@@ -44,9 +44,8 @@ Source exposes differences in spelling and layout.
   [Structured manifest](../../../../src/metabrowser/builtin_plugins/structured/manifest.toml),
   [node model](../../../../src/metabrowser/structured_nodes.py), and
   [core table renderer](../../../../src/metabrowser/static/structured-node-table.js).
-- Metabrowser enhances the closed KPress Frontmatter disclosure with Values, Tree, and
-  Source when a Markdown file provides frontmatter.
-  Opening it requests the bounded projection.
+- Metabrowser opens the Frontmatter disclosure in Values when a Markdown file provides
+  frontmatter. The initial Values draw requests a bounded projection.
   Switching to Tree or Source retains the selected value.
   The main app provides the Values, Tree and Source renderers and the revision-aware
   page reader. The Markdown plugin connects them to the disclosure and file envelope.

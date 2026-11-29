@@ -1,7 +1,7 @@
 // Shared first-draw policy. This small planner loads on demand with structured views;
 // it has no DOM, fetches or mutable rendering state.
-// UX budgets requested for a page and a Markdown excerpt, in logical rows rather
-// than wrapped text lines. Depth matches the existing bounded Values projection.
+// First-draw budgets for a page and a Markdown excerpt, in data rows.
+// Depth matches the existing bounded Values projection.
 export const DEFAULT_MAX_DEPTH = 3;
 export const STANDALONE = Object.freeze({ maxRows: 32, maxDepth: DEFAULT_MAX_DEPTH });
 export const EMBEDDED = Object.freeze({ maxRows: 16, maxDepth: DEFAULT_MAX_DEPTH });
@@ -27,14 +27,14 @@ export function normalize(policy) {
 /**
  * Open shallow complete pages first, then cheapest siblings, in source order on
  * ties. An adapter returns null for incomplete pages or a page exceeding its bound.
- * The root normally costs one row. Values uses that row for its column header and
- * supplies a forced root page, whose rows and continuation are already visible.
+ * Tree counts its root row. Values supplies a root page of data rows already
+ * visible; the column header and paging controls are outside that budget.
  * No rejected branch is visited below its summary, and no adapter reads remotely.
  * @template T
  * @param {T} root
  * @param {MetabrowserStructuredInitialExpansion} policy
- * @param {(value: T, path: string, bound: number) => {children: {value: T, path: string}[], more?: boolean} | null} page
- * @param {{children: {value: T, path: string}[], more?: boolean}} [rootPage]
+ * @param {(value: T, path: string, bound: number) => {children: {value: T, path: string}[]} | null} page
+ * @param {{children: {value: T, path: string}[]}} [rootPage]
  */
 export function plan(root, policy, page, rootPage) {
   const { maxRows, maxDepth } = normalize(policy);
@@ -44,7 +44,7 @@ export function plan(root, policy, page, rootPage) {
   let level = [{ value: root, path: "$" }];
   let depth = 0;
   if (rootPage) {
-    rows += rootPage.children.length + Number(!!rootPage.more);
+    rows = rootPage.children.length;
     expanded.add("$");
     level = rootPage.children;
     depth = 1;
@@ -53,7 +53,7 @@ export function plan(root, policy, page, rootPage) {
     const candidates = level.flatMap(({ value, path }) => {
       const children = page(value, path, maxRows - 1);
       return children?.children.length
-        ? [{ path, ...children, cost: children.children.length + Number(!!children.more) }]
+        ? [{ path, ...children, cost: children.children.length }]
         : [];
     });
     const sourceOrder = [...candidates];

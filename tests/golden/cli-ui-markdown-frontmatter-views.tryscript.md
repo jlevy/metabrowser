@@ -13,6 +13,12 @@ $ node tests/dom/markdown-frontmatter-views-session.js
 [
   {
     "article": "trusted",
+    "tabs": [
+      "Values",
+      "Tree",
+      "Source"
+    ],
+    "onDocumentOpen": "Values",
     "disclosure": "Expand roles: [host, editor] (2 items)",
     "opened": [
       [],
@@ -36,6 +42,12 @@ $ node tests/dom/markdown-frontmatter-views-session.js
   },
   {
     "article": "sanitized",
+    "tabs": [
+      "Values",
+      "Tree",
+      "Source"
+    ],
+    "onDocumentOpen": "Values",
     "disclosure": "Expand roles: [host, editor] (2 items)",
     "opened": [
       [],
@@ -82,7 +94,8 @@ $ node tests/dom/markdown-frontmatter-views-session.js
 {
   "standalone": "@pin:notes/data.yaml",
   "excerpt": "Source",
-  "unavailableExcerpt": "@pin:article.md"
+  "unavailableExcerpt": "@pin:article.md",
+  "staleTabReplyDiscarded": true
 }
 ? 0
 ```

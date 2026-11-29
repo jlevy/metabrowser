@@ -15,7 +15,7 @@ $ node tests/dom/structured-initial-expansion-session.js
     {
       "shape": "mixed",
       "context": "standalone",
-      "valuesRows": 29,
+      "valuesRows": 27,
       "treeRows": 32,
       "opened": [
         "wide",
@@ -28,7 +28,7 @@ $ node tests/dom/structured-initial-expansion-session.js
     {
       "shape": "mixed",
       "context": "embedded",
-      "valuesRows": 12,
+      "valuesRows": 11,
       "treeRows": 12,
       "opened": [
         "deep",
@@ -38,9 +38,37 @@ $ node tests/dom/structured-initial-expansion-session.js
       ]
     },
     {
+      "shape": "exact-root",
+      "context": "standalone",
+      "valuesRows": 16,
+      "treeRows": 17,
+      "opened": []
+    },
+    {
+      "shape": "exact-root",
+      "context": "embedded",
+      "valuesRows": 16,
+      "treeRows": 1,
+      "opened": []
+    },
+    {
+      "shape": "overflow-root",
+      "context": "standalone",
+      "valuesRows": 16,
+      "treeRows": 18,
+      "opened": []
+    },
+    {
+      "shape": "overflow-root",
+      "context": "embedded",
+      "valuesRows": 16,
+      "treeRows": 1,
+      "opened": []
+    },
+    {
       "shape": "large-root",
       "context": "standalone",
-      "valuesRows": 18,
+      "valuesRows": 16,
       "treeRows": 1,
       "opened": []
     },
@@ -52,16 +80,34 @@ $ node tests/dom/structured-initial-expansion-session.js
       "opened": []
     },
     {
+      "shape": "nested-exact",
+      "context": "standalone",
+      "valuesRows": 16,
+      "treeRows": 17,
+      "opened": [
+        "branch"
+      ]
+    },
+    {
+      "shape": "nested-exact",
+      "context": "embedded",
+      "valuesRows": 16,
+      "treeRows": 16,
+      "opened": [
+        "branch"
+      ]
+    },
+    {
       "shape": "incomplete",
       "context": "standalone",
-      "valuesRows": 8,
+      "valuesRows": 7,
       "treeRows": 28,
       "opened": []
     },
     {
       "shape": "incomplete",
       "context": "embedded",
-      "valuesRows": 8,
+      "valuesRows": 7,
       "treeRows": 8,
       "opened": []
     }
@@ -70,31 +116,31 @@ $ node tests/dom/structured-initial-expansion-session.js
     {
       "requested": 0,
       "wire": 1,
-      "values": 2,
+      "values": 1,
       "tree": 1
     },
     {
       "requested": 1,
       "wire": 1,
-      "values": 2,
+      "values": 1,
       "tree": 2
     },
     {
       "requested": 2,
       "wire": 2,
-      "values": 3,
+      "values": 2,
       "tree": 3
     },
     {
       "requested": 4,
       "wire": 4,
-      "values": 5,
+      "values": 4,
       "tree": 5
     },
     {
       "requested": 9,
       "wire": 4,
-      "values": 5,
+      "values": 4,
       "tree": 5
     }
   ],

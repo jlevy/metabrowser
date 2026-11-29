@@ -30,6 +30,17 @@ function descendants(node, matches) {
 }
 const turn = () => new Promise(setImmediate);
 const tableRows = (host) => descendants(host, (node) => node.localName === "tr");
+const valuesRows = (host) =>
+  tableRows(host).filter(
+    (row) => row.parentNode.localName === "tbody" && row.firstChild.colSpan !== 2,
+  );
+const rootMore = (host) =>
+  descendants(host, (node) => node.getAttribute?.("aria-label") === "More… values")[0];
+function chooseTab(host, label) {
+  const tab = host.firstChild.childNodes.find((node) => node.textContent === label);
+  tab.listeners.get("click")();
+  return host.childNodes.find((node) => node.id === tab.getAttribute("aria-controls"));
+}
 const toggles = (host) =>
   descendants(host, (node) => node.classes?.has("structured-branch-toggle"));
 const openBranches = (host) =>
@@ -58,7 +69,6 @@ async function main() {
   };
   globalThis.window = globalThis;
   const views = new Map();
-  const modes = new Map();
   const requests = [];
   let current;
   let valuesHandle;
@@ -80,13 +90,13 @@ async function main() {
       table: async (position, _signal, depth, limit) => {
         requests.push({ position, depth, limit });
         if (position.offset) {
-          assert.equal(position.offset, 14);
-          assert.equal(limit, 14, "a capped root page still doubles its visible rows");
+          assert.equal(position.offset, 16);
+          assert.equal(limit, position.offset, "More requests as many siblings as are visible");
           return structuredClone(current.continuation);
         }
         const page = current.pages[limit];
         assert.ok(page, `missing recorded projection at limit ${limit}`);
-        return structuredClone(page.same_as === undefined ? page : current.pages[page.same_as]);
+        return structuredClone(page);
       },
     }),
     async mountStructuredNodeTable(...args) {
@@ -95,14 +105,6 @@ async function main() {
     },
     navigation: { open: () => assert.fail("Source navigation is explicit") },
     ownDelegate() {},
-    filterControls: {
-      groupHtml: () => "controls",
-      keepFocus: () => () => {},
-      bind(host, { onChange }) {
-        modes.set(host, onChange);
-        return () => modes.delete(host);
-      },
-    },
   };
   globalThis.metabrowser = mb;
   await import("../../src/metabrowser/builtin_plugins/structured/index.js");
@@ -135,11 +137,10 @@ async function main() {
         await turn();
         await valuesHandle.ready;
         dispose = () => handle.dispose();
-        modes.get(host.firstChild)("structured-excerpt-view", "Tree");
+        treeHost = chooseTab(host, "Tree");
         await turn();
-        treeHost = host.lastChild;
       }
-      const valueCount = tableRows(host).length;
+      const valueCount = valuesRows(host).length;
       const treeCount = treeRows(treeHost);
       assert.ok(valueCount <= policy.maxRows, `${context}/${name} Values ${valueCount}`);
       assert.ok(treeCount <= policy.maxRows, `${context}/${name} Tree ${treeCount}`);
@@ -149,7 +150,7 @@ async function main() {
         "both entry points pass the same context policy",
       );
       assert.equal(requests.length, before + 1);
-      assert.equal(requests[before].limit, context === "embedded" ? 15 : 16);
+      assert.equal(requests[before].limit, 16);
       const opened = openBranches(host);
       if (name === "mixed") {
         assert.ok(opened.includes("small") && opened.includes("roles"));
@@ -169,29 +170,39 @@ async function main() {
       if (name === "incomplete") {
         assert.deepEqual(opened, [], "an incomplete projection is never auto-fetched");
       }
+      if (name === "nested-exact") {
+        assert.deepEqual(opened, ["branch"]);
+        assert.equal(
+          valueCount,
+          16,
+          "the branch fits exactly when the heading is outside the budget",
+        );
+      }
       if (name === "mixed" && context === "embedded") {
         const wide = toggles(host).find(
           (node) => node.closest("tr").firstChild.textContent === "wide",
         );
         wide.listeners.get("click")();
         assert.ok(
-          tableRows(host).length > policy.maxRows,
+          valuesRows(host).length > policy.maxRows,
           "manual expansion can exceed the initial budget",
         );
         assert.equal(requests.length, before + 1, "a supplied complete page needs no read");
         wide.listeners.get("click")();
       }
       contexts.push({ shape: name, context, valuesRows: valueCount, treeRows: treeCount, opened });
-      if (name === "large-root" && context === "embedded") {
-        modes.get(host.firstChild)("structured-excerpt-view", "Table");
+      if (name.endsWith("-root")) {
+        assert.equal(valueCount, 16);
+        assert.equal(Boolean(rootMore(host)), Object.keys(data.raw).length > valueCount);
+      }
+      if (data.continuation && context === "embedded") {
+        chooseTab(host, "Values");
         await turn();
-        const more = descendants(
-          host,
-          (node) => node.getAttribute?.("aria-label") === "More… values",
-        )[0];
-        more.listeners.get("click")();
+        rootMore(host).listeners.get("click")();
         await turn();
-        assert.equal(tableRows(host).length, 30, "header, doubled 28 rows and continuation");
+        const count = Object.keys(data.raw).length;
+        assert.equal(valuesRows(host).length, Math.min(count, valueCount * 2));
+        assert.equal(Boolean(rootMore(host)), count > valuesRows(host).length);
       }
       dispose();
       views.get("tree").dispose();
@@ -219,12 +230,12 @@ async function main() {
     await valuesHandle.ready;
     assert.equal(requests.at(-1).depth, depth);
     assert.equal(requests.at(-1).limit, 16);
-    modes.get(host.firstChild)("structured-excerpt-view", "Tree");
+    const treeHost = chooseTab(host, "Tree");
     await turn();
     assert.equal(planner.normalize(treePolicy).maxDepth, maxDepth);
-    const values = tableRows(host).length;
-    const treeCount = treeRows(host.lastChild);
-    assert.equal(values, maxDepth ? Math.min(maxDepth, 4) + 1 : 2);
+    const values = valuesRows(host).length;
+    const treeCount = treeRows(treeHost);
+    assert.equal(values, depth);
     assert.equal(treeCount, maxDepth ? Math.min(maxDepth, 4) + 1 : 1);
     assert.equal(requests.length, before + 1);
     customDepths.push({ requested: maxDepth, wire: depth, values, tree: treeCount });

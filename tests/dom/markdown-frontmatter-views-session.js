@@ -3,8 +3,6 @@
 const assert = require("node:assert/strict");
 const { FakeElement } = require("./pulls-test-dom.js");
 
-const { createSdkSandbox } = require("./sdk-sandbox.js");
-
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...args) => {
   if (!String(warning).includes("is not specified and it doesn't parse as CommonJS")) {
@@ -63,6 +61,18 @@ class Element extends FakeElement {
   }
 }
 
+function findTab(host, label) {
+  const tab = host.find(
+    (item) => item.getAttribute?.("role") === "tab" && item.textContent === label,
+  );
+  assert.ok(tab, label);
+  return tab;
+}
+
+function visiblePanel(host) {
+  return host.find((item) => item.getAttribute?.("role") === "tabpanel" && !item.hidden);
+}
+
 async function testFences(doc, mount, mountNodeTable, pageReader) {
   const { attachFencedViews } = await import(
     "../../src/metabrowser/builtin_plugins/markdown/fenced-views.js"
@@ -84,17 +94,7 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
   code("duplicate");
   const lifetime = new AbortController();
   const reads = [];
-  const modes = new Map();
-  const filterControls = createSdkSandbox().metabrowser.filterControls;
   const mb = {
-    filterControls: {
-      groupHtml: filterControls.groupHtml,
-      keepFocus: () => () => {},
-      bind(controls, { onChange }) {
-        modes.set(controls, onChange);
-        return () => modes.delete(controls);
-      },
-    },
     mountStructuredNodeTable: async (...args) => mountNodeTable(...args),
     async mountStructuredExcerpt(element, options) {
       return mount(element, this, options);
@@ -115,7 +115,7 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
       }
       assert.deepEqual(
         [JSON.parse(params.node), params.offset, params.depth, params.limit, params.presentation],
-        [[], 0, 3, 15, "values"],
+        [[], 0, 3, 16, "values"],
       );
       return {
         status: "ready",
@@ -166,17 +166,16 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
   const [yamlViews, jsonViews] = disclosures.map((node) =>
     node.querySelector(".managed-disclosure-content"),
   );
-  const switchJson = modes.get(jsonViews.firstChild);
-  switchJson("structured-excerpt-view", "Tree");
+  findTab(jsonViews, "Tree").listeners.get("click")();
   await turn();
-  assert.equal(jsonViews.lastChild.textContent, "Tree");
-  switchJson("structured-excerpt-view", "Source");
+  assert.equal(visiblePanel(jsonViews).textContent, "Tree");
+  findTab(jsonViews, "Source").listeners.get("click")();
   await turn();
   assert.ok(yamlViews.textContent.includes("sample"));
-  assert.equal(jsonViews.lastChild.textContent, '\r\n{"key": null}\r\n');
-  const result = { reads, source: jsonViews.lastChild.textContent };
+  assert.equal(visiblePanel(jsonViews).textContent, '\r\n{"key": null}\r\n');
+  const result = { reads, source: visiblePanel(jsonViews).textContent };
   lifetime.abort();
-  assert.equal(modes.size, 0);
+  assert.ok(!host.find((node) => node.getAttribute?.("role") === "tablist"));
   assert.equal(yaml.hidden, false);
   assert.equal(json.hidden, false);
   return result;
@@ -190,7 +189,6 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
   const calls = [];
   let response;
   const mb = {
-    filterControls: { groupHtml: () => "", keepFocus: () => () => {}, bind: () => () => {} },
     navigation: { open: (target, options) => destinations.push([target, options]) },
     loadStructuredTree: async () => ({}),
     registerView: (_kind, view, shape) => views.set(view, shape),
@@ -283,7 +281,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     await turn();
     assert.deepEqual(calls, ["Values", "Source"]);
     if (available) {
-      assert.equal(host.lastChild.textContent, "key: [\r\n");
+      assert.equal(visiblePanel(host).textContent, "key: [\r\n");
       assert.equal(destinations.length, 0);
     } else {
       action("View file in Source");
@@ -296,6 +294,28 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
   action("View file in Source");
   assert.deepEqual(destinations.pop(), [{ path: embeddedPath }, { viewId: "source" }]);
   failed.dispose();
+  let sourceAttempt;
+  let finishSource;
+  const pending = mount(host, mb, {
+    ...options,
+    pages: async () => ({
+      table: async () => ({ status: "too_large" }),
+      source(_position, signal) {
+        sourceAttempt = signal;
+        return new Promise((resolve) => {
+          finishSource = resolve;
+        });
+      },
+    }),
+  });
+  findTab(host, "Source").listeners.get("click")();
+  await turn();
+  findTab(host, "Values").listeners.get("click")();
+  assert.ok(sourceAttempt.aborted);
+  finishSource({ status: "ready", source_text: "stale excerpt" });
+  await turn();
+  assert.ok(!host.textContent.includes("stale excerpt"));
+  pending.dispose();
   const { attachStructuredDisclosure } = await import(
     "../../src/metabrowser/builtin_plugins/markdown/structured-disclosure.js"
   );
@@ -325,7 +345,12 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
   action("View file in Source");
   assert.deepEqual(destinations.pop(), [{ path: embeddedPath }, { viewId: "source" }]);
   lifetime.abort();
-  return { standalone: path, excerpt: "Source", unavailableExcerpt: embeddedPath };
+  return {
+    standalone: path,
+    excerpt: "Source",
+    unavailableExcerpt: embeddedPath,
+    staleTabReplyDiscarded: true,
+  };
 }
 
 async function main() {
@@ -382,8 +407,6 @@ async function main() {
     const lifetime = new AbortController();
     const fetches = [];
     let treeDisposed = 0;
-    let changeMode;
-    const filterControls = createSdkSandbox().metabrowser.filterControls;
     const raw = {
       frontmatter: { title: "Workshop", roles: ["host", "editor"] },
       mtime_hash: "revision",
@@ -395,16 +418,6 @@ async function main() {
       path,
       raw,
       {
-        filterControls: {
-          groupHtml: filterControls.groupHtml,
-          keepFocus: () => () => {},
-          bind(_controls, { onChange }) {
-            changeMode = onChange;
-            return () => {
-              changeMode = undefined;
-            };
-          },
-        },
         mountStructuredNodeTable: async (...args) => mountNodeTable(...args),
         async mountStructuredExcerpt(host, options) {
           return mountStructuredExcerpt(host, this, options);
@@ -428,7 +441,7 @@ async function main() {
           }
           assert.deepEqual(
             [params.offset, params.depth, params.limit, params.presentation],
-            [0, address.length ? 1 : 3, address.length ? 16 : 15, "values"],
+            [0, address.length ? 1 : 3, 16, "values"],
           );
           const array = { kind: "array", child_count: 2, preview: "[host, editor]" };
           return !address.length
@@ -479,24 +492,45 @@ async function main() {
       },
       lifetime.signal,
     );
-    assert.equal(fetches.length, 0);
     const details = article.firstChild;
-    details.open = true;
-    details.listeners.get("toggle")();
+    assert.equal(details.open, true);
     const turn = () => new Promise(setImmediate);
     await turn();
+    const shownOnOpen = fetches.map((address) => [...address]);
+    assert.deepEqual(shownOnOpen, [[]], "opening the document draws Values once");
+    assert.ok(host.querySelector(".structured-node-grid"));
+    const tabs = host.find((item) => item.getAttribute?.("role") === "tablist");
+    const initialTab = tabs.childNodes.find(
+      (item) => item.getAttribute("aria-selected") === "true",
+    );
+    const labels = tabs.childNodes.map((item) => item.textContent);
+    assert.deepEqual(labels, ["Values", "Tree", "Source"]);
+    assert.equal(initialTab.textContent, "Values");
+    assert.equal(visiblePanel(host).id, initialTab.getAttribute("aria-controls"));
+    initialTab.focus();
+    let handled = false;
+    initialTab.listeners.get("keydown")({
+      key: "ArrowLeft",
+      preventDefault: () => {
+        handled = true;
+      },
+      stopPropagation() {},
+    });
+    assert.equal(handled, true);
+    assert.equal(doc.activeElement, findTab(host, "Source"), "focus wraps without a new request");
+    assert.equal(initialTab.getAttribute("aria-selected"), "true");
+    // Setting the native open attribute schedules a toggle after attachment.
+    details.listeners.get("toggle")();
+    await turn();
+    assert.deepEqual(fetches, shownOnOpen, "the native toggle keeps the initial mount");
     async function click(label) {
       const item = host.find(
         (node) =>
           node.localName === "button" &&
           (node.textContent === label || node.getAttribute?.("aria-label") === label),
       );
-      if (item) {
-        item.listeners.get("click")();
-      } else {
-        assert.ok(host.find((node) => node.markup?.includes(`data-chip-value="${label}"`)));
-        changeMode("structured-excerpt-view", label, "one");
-      }
+      assert.ok(item, label);
+      item.listeners.get("click")();
       await turn();
     }
     const rolesRow = host.find(
@@ -540,19 +574,28 @@ async function main() {
     await click("Source");
     assert.equal(treeDisposed, 1);
     assert.equal(host.querySelector(".content-copy-wrap").textContent, exact);
-    await click("Table");
+    await click("Values");
     assert.ok(host.textContent.includes("editor"));
     details.open = false;
     details.listeners.get("toggle")();
-    assert.equal(changeMode, undefined);
+    assert.ok(!host.find((item) => item.getAttribute?.("role") === "tablist"));
     assert.equal(details.textContent, "Frontmatter");
     assert.equal(prose.textContent, "Readable prose");
+    const opened = [...fetches];
+    details.open = true;
+    details.listeners.get("toggle")();
+    await turn();
+    assert.ok(host.querySelector(".structured-node-grid"));
+    assert.ok(!host.querySelector(".content-copy-wrap"));
+    assert.deepEqual(fetches.slice(opened.length), shownOnOpen);
     lifetime.abort();
     assert.equal(details.listeners.has("toggle"), false);
     summaryText.push({
       article: inert ? "sanitized" : "trusted",
+      tabs: labels,
+      onDocumentOpen: initialTab.textContent,
       disclosure: openRoles,
-      opened: fetches,
+      opened,
       leaf,
       row: clipboard,
       copied: exact,

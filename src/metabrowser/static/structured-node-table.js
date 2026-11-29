@@ -88,9 +88,7 @@ export function mountNodeTable(host, readPage, options = {}) {
   const initialDepth = policy
     ? Math.max(1, Math.min(MAX_PROJECTION_DEPTH, policy.maxDepth))
     : PREVIEW_DEPTH;
-  // Read enough siblings to recognize an exactly fitting last page; reserve a More
-  // row only after the response says there are additional siblings.
-  const initialLimit = policy ? Math.min(VALUES_PAGE_SIZE, policy.maxRows - 1) : VALUES_PAGE_SIZE;
+  const initialLimit = policy ? Math.min(VALUES_PAGE_SIZE, policy.maxRows) : VALUES_PAGE_SIZE;
   /** @type {ReadonlySet<string> | undefined} */
   let automaticExpansion;
   /** @type {Set<string>} */
@@ -181,7 +179,12 @@ export function mountNodeTable(host, readPage, options = {}) {
     const content = doc.createElement("div");
     content.className = "structured-row-content";
     if (depth) {
-      content.style.paddingInlineStart = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
+      // A narrow key column can run out of indent before it runs out of nesting.
+      // Leave room for the label and the copy control at any depth.
+      const indent = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
+      const available =
+        "calc(100% - var(--panel-cell-padding-inline) - var(--icon-btn-size) - var(--tree-indent))";
+      content.style.paddingInlineStart = `clamp(var(--panel-cell-padding-inline), ${indent}, ${available})`;
     }
     clip.append(content);
     slide.append(clip);
@@ -758,16 +761,15 @@ export function mountNodeTable(host, readPage, options = {}) {
       }
       const node = page.node;
       if (policy) {
-        const children = page.children ?? [];
-        const room = policy.maxRows - 1;
-        if (children.length + Number(page.next_offset != null) > room) {
-          const visible = children.slice(0, room - 1);
-          page = { ...page, children: visible, next_offset: address.offset + visible.length };
+        if (page.children && page.children.length > initialLimit) {
+          page = {
+            ...page,
+            children: page.children.slice(0, initialLimit),
+            next_offset: address.offset + initialLimit,
+          };
         }
-      }
-      if (policy) {
-        // The root is already a bounded page. Its header and continuation count too.
-        // Nested pages must be complete; partial previews remain useful as summaries.
+        // The root is already a bounded page. Auto-open only nested pages whose
+        // rows are all present in that projection.
         /** @param {Child[]} children @param {import("./structured-node-table.js").Segment[]} path */
         const entries = (children, path) =>
           children.map(({ segment, node }) => ({
@@ -788,12 +790,9 @@ export function mountNodeTable(host, readPage, options = {}) {
             ) {
               return null;
             }
-            return {
-              children: entries(node.children?.slice(0, count) ?? [], path),
-              more: count < node.child_count,
-            };
+            return { children: entries(node.children?.slice(0, count) ?? [], path) };
           },
-          { children: entries(page.children ?? [], address.path), more: page.next_offset != null },
+          { children: entries(page.children ?? [], address.path) },
         ).expanded;
       }
       const container = isContainer(node);

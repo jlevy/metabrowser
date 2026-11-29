@@ -2159,7 +2159,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "markdown/fenced-views.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
-    "markdown/rendered.js": ('class="section-disclosure-trigger disclosure-toggle">Diagnostics',),
+    "markdown/rendered.js": ('summary.className = "section-disclosure-trigger disclosure-toggle"',),
     "folder/distribution-view.js": (
         "file-type-summary-details-toggle disclosure-toggle",
         '"file-type-summary-disclosure section-disclosure-trigger disclosure-toggle"',
@@ -2244,7 +2244,10 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "markdown/rendered.js": (
-        ("<summary", 'class="section-disclosure-trigger disclosure-toggle">Diagnostics'),
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
     ),
     "diff/diff-view.js": (
         ('shellIcon("toggle")', '"diff-file-toggle disclosure-toggle expanded"'),
