@@ -451,7 +451,7 @@ async function main() {
     await shot("6-record");
     await chrome.send("Page.navigate", { url: `${base}/view/mapping.json` });
     await chrome.waitFor(
-      `(() => { const pane = document.querySelector("#preview-pane"); return pane?.dataset.renderedPath === "mapping.json" && Boolean(pane.querySelector(".data-grid tbody tr")); })()`,
+      `(() => { const pane = document.querySelector("#preview-pane"); return pane?.dataset.renderedPath === "mapping.json" && Boolean(pane.querySelector('.structured-node-grid button[aria-label="Copy value"]')); })()`,
     );
     measured.mappingTabs = await chrome.evaluate(
       `[...document.querySelectorAll("#preview-pane .tab-btn")].map((tab) => tab.dataset.tab)`,
@@ -505,7 +505,7 @@ async function main() {
     await chrome.waitFor(`${mixedGrid}?.tBodies[0].rows.length === 3`);
     measured.mixed = await chrome.evaluate(
       `[...${mixedGrid}.tBodies[0].rows].map((row) => [...row.cells].map(
-        (cell) => cell.querySelector(".structured-branch-toggle")?.innerText ?? cell.textContent,
+        (cell) => cell.querySelector(".structured-branch-preview")?.textContent ?? cell.textContent,
       ))`,
     );
     measured.branchLayout = await chrome.evaluate(`(() => {
@@ -515,7 +515,7 @@ async function main() {
       const icon = button.querySelector(".toggle-chevron").getBoundingClientRect();
       const box = button.getBoundingClientRect();
       const label = document.createRange();
-      label.selectNodeContents(button.querySelector(".structured-branch-preview"));
+      label.selectNodeContents(first.querySelector(".structured-branch-preview"));
       return {
         usesTableTextSize: getComputedStyle(button).fontSize === getComputedStyle(button.closest("td")).fontSize,
         iconAfterLabel: label.getBoundingClientRect().right <= icon.left,
@@ -531,32 +531,125 @@ async function main() {
     });
     await tableTab("previews.json");
     await chrome.waitFor(
-      `document.querySelectorAll("#preview-pane .structured-branch-toggle").length === 2`,
+      `Boolean(document.querySelector('#preview-pane [aria-label="More… values"]'))`,
     );
-    // Both values are complete projections; only the wider one needs a visible total.
-    // Wait for the host observer's layout pass before measuring the actual glyphs.
-    await chrome.waitFor(
-      `!document.querySelectorAll("#preview-pane .structured-branch-count")[1].hidden`,
-    );
+    // A branch's preview and muted count remain legible beside its disclosure at narrow widths.
     measured.previewFit = await chrome.evaluate(`(() => {
-      const [tiny, long] = document.querySelectorAll("#preview-pane .structured-branch-toggle");
+      const rows = () => [...document.querySelectorAll("#preview-pane .structured-node-grid tbody tr")];
+      const key = (row) => row.querySelector("th .structured-node-text")?.textContent;
+      const named = (name) => rows().find((row) => key(row) === name);
+      window.__values = {
+        rootKeys: () => rows().map(key).filter((key) => key && !/^\\d+$/.test(key)),
+        children: (name) => {
+          const keys = [];
+          for (let row = named(name)?.nextElementSibling; row && /^\\d+$/.test(key(row)); row = row.nextElementSibling) {
+            keys.push(Number(key(row)));
+          }
+          return keys;
+        },
+        named,
+      };
+      const tiny = named("tiny");
+      const tinyCount = tiny.querySelector(".structured-branch-count");
+      const long = named("long");
       const small = tiny.querySelector(".structured-branch-preview");
       const preview = long.querySelector(".structured-branch-preview");
       const count = long.querySelector(".structured-branch-count");
+      const button = long.querySelector(".structured-branch-toggle");
       const countBox = count.getBoundingClientRect();
-      const icon = long.querySelector(".toggle-chevron").getBoundingClientRect();
-      const cell = long.closest("td").getBoundingClientRect();
+      const control = button.getBoundingClientRect();
+      const cell = button.closest("td").getBoundingClientRect();
+      const ink = document.createElement("span");
+      ink.style.color = "var(--muted)";
+      count.after(ink);
+      const countMuted = getComputedStyle(count).color === getComputedStyle(ink).color;
+      ink.remove();
       return {
-        tinyWhole: tiny.innerText === "[1, 2]" && small.scrollWidth <= small.clientWidth,
-        tinyCountHidden: tiny.querySelector(".structured-branch-count").hidden,
+        tinyWhole: small.textContent === "[1, 2]" && small.scrollWidth <= small.clientWidth,
+        tinyCountShown: tinyCount.getBoundingClientRect().width > 0 && tinyCount.innerText === "(2 items)",
         completeLongPreview: !preview.textContent.includes("…"),
         longClipped: preview.scrollWidth > preview.clientWidth,
-        longCountShown: !count.hidden && count.textContent.trim() === "(1 item)",
-        countFits: countBox.left >= cell.left && countBox.right <= cell.right,
-        chevronFits: icon.left >= cell.left && icon.right <= cell.right,
-        chevronAfterCount: icon.left >= countBox.right,
+        longCountShown: countBox.width > 0 && count.innerText === "(1 item)",
+        countFits: countBox.left >= preview.getBoundingClientRect().right && countBox.right <= cell.right,
+        controlFitsAfterCount: control.left >= countBox.right && control.right <= cell.right,
+        outsideControl: !preview.closest("button") && !count.closest("button"),
+        countMuted,
       };
     })()`);
+    const valuesControl = (label) =>
+      `document.querySelector('#preview-pane button[aria-label="${label}"]')`;
+    const clickValues = async (label, text) => {
+      const button = valuesControl(label);
+      assert.equal(await chrome.evaluate(`${button}?.innerText.trim()`), text, label);
+      await chrome.evaluate(`${button}.click()`);
+    };
+    const children = (name) => `window.__values.children("${name}")`;
+    const indices = (start, count) => Array.from({ length: count }, (_, i) => start + i);
+    const firstRootPage = [
+      "tiny",
+      "long",
+      "small",
+      "large",
+      ...indices(0, 12).map((i) => `sibling-${i}`),
+    ];
+    assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), firstRootPage);
+    assert.deepEqual(
+      await chrome.evaluate(`(() => {
+      const row = window.__values.named("small");
+      return [...row.querySelectorAll(".structured-branch-preview, .structured-branch-count")].map((part) => {
+        part.click();
+        return row.querySelector(".structured-branch-toggle").getAttribute("aria-expanded");
+      });
+    })()`),
+      ["false", "false"],
+      "only the separate disclosure expands a partial branch",
+    );
+    for (const [name, count] of [
+      ["small", 9],
+      ["large", 19],
+    ]) {
+      assert.deepEqual(await chrome.evaluate(children(name)), []);
+      await clickValues(`More… expand ${name} (${count} items)`, "More…");
+      const length = Math.min(count, 16);
+      await chrome.waitFor(`${children(name)}.length === ${length}`);
+      assert.deepEqual(await chrome.evaluate(children(name)), indices(0, length));
+    }
+    assert.equal(await chrome.evaluate(valuesControl("More… in small")), null);
+    const continuation = await chrome.evaluate(`(() => {
+      const button = ${valuesControl("More… in large")};
+      const ellipsis = button.previousElementSibling;
+      const glyph = ellipsis.getBoundingClientRect();
+      const more = button.getBoundingClientRect();
+      const child = window.__values.named("large").nextElementSibling;
+      const childKey = child.querySelector("th .structured-node-text").getBoundingClientRect();
+      return {
+        marker: ellipsis.textContent,
+        separate: !ellipsis.closest("button") && glyph.width > 0 && glyph.right <= more.left,
+        leftOffset: glyph.left - childKey.left,
+        extraRowHeight: button.closest("tr").getBoundingClientRect().height - child.getBoundingClientRect().height,
+      };
+    })()`);
+    assert.equal(continuation.marker, "…");
+    assert.ok(continuation.separate);
+    assert.ok(Math.abs(continuation.leftOffset) <= 1, JSON.stringify(continuation));
+    assert.ok(continuation.extraRowHeight <= 1, JSON.stringify(continuation));
+    await clickValues("More… in large", "More…");
+    await chrome.waitFor(`${children("large")}[0] === 16`);
+    assert.deepEqual(await chrome.evaluate(children("large")), indices(16, 3));
+    assert.deepEqual(await chrome.evaluate(children("small")), indices(0, 9));
+    await clickValues("Previous page in large", "Previous page");
+    await chrome.waitFor(`${children("large")}[0] === 0`);
+    assert.deepEqual(await chrome.evaluate(children("large")), indices(0, 16));
+    await clickValues("More… values", "More…");
+    await chrome.waitFor('window.__values.rootKeys()[0] === "sibling-12"');
+    assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), [
+      "sibling-12",
+      "sibling-13",
+      "sibling-14",
+    ]);
+    await clickValues("Previous page values", "Previous page");
+    await chrome.waitFor('window.__values.rootKeys()[0] === "tiny"');
+    assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), firstRootPage);
     await chrome.send("Page.navigate", { url: `${base}/view/frontmatter.md` });
     const frontmatter = "details.kpress-frontmatter";
     await chrome.waitFor(`Boolean(document.querySelector("${frontmatter} > summary"))`);

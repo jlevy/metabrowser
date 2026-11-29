@@ -74,7 +74,7 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
   /**
    * @param {Position} position
    * @param {AbortSignal} signal
-   * @param {{depth?: number, source?: 1, tree?: 1, copy?: "row"}} query
+   * @param {{depth?: number, limit?: number, source?: 1, tree?: 1, copy?: "row"}} query
    * @param {boolean} [more]
    */
   async function read(position, signal, query, more = expanded) {
@@ -103,10 +103,10 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
 
   return {
     /** @type {import("./structured-node-table.js").ReadPage} */
-    table: (position, signal, depth) => read(position, signal, { depth }),
+    table: (position, signal, depth, limit) => read(position, signal, { depth, limit }),
     /** @type {import("./structured-node-table.js").ReadPage} */
-    async loadMore(position, signal, depth) {
-      const page = await read(position, signal, { depth }, true);
+    async loadMore(position, signal, depth, limit) {
+      const page = await read(position, signal, { depth, limit }, true);
       if (!signal.aborted && page.status === "ready" && page.node) {
         expanded = true;
       }

@@ -20,6 +20,10 @@ function branchButton(node) {
   return descendants(node, (child) => child.classes?.has("structured-branch-toggle"))[0];
 }
 
+function branchPart(row, className) {
+  return descendants(row, (item) => item.classList?.contains(className))[0];
+}
+
 async function testInlineCopy(mountNodeTable) {
   const { createSdkSandbox } = require("./sdk-sandbox.js");
   const { createStructuredPageReader } = await import(
@@ -84,7 +88,7 @@ async function testInlineCopy(mountNodeTable) {
     async function copy(cell, label, expected) {
       const control = descendants(cell, (item) => item.getAttribute?.("aria-label") === label)[0];
       assert.ok(control, label);
-      assert.equal(control.parentNode.childNodes[1], control, "the icon follows its key or value");
+      assert.equal(control.parentNode.lastChild, control, "the icon follows its key or value");
       assert.equal(
         control.closest(".structured-branch-toggle"),
         null,
@@ -128,7 +132,13 @@ async function testInlineCopy(mountNodeTable) {
         await copy(row(host, key).childNodes[1], "Copy value", expected);
       }
       const incomplete = row(host, "partial");
-      assert.equal(incomplete.childNodes[1].firstChild.childNodes.length, 1);
+      assert.equal(
+        descendants(
+          incomplete.childNodes[1],
+          (item) => item.getAttribute?.("aria-label") === "Copy partial",
+        ).length,
+        0,
+      );
       await copy(incomplete.childNodes[0], "Copy key", "partial");
       await copy(row(host, "safe").childNodes[1], "Copy value", "kept");
       assert.equal(requests.length, 1, "key and leaf copies use only the displayed projection");
@@ -427,6 +437,263 @@ async function testContinuation(mountNodeTable) {
   }
 }
 
+async function testPagination(mountNodeTable, host, { scalar, array, object, visibleText }) {
+  const { createStructuredPageReader } = await import(
+    "../../src/metabrowser/static/structured-page-reader.js"
+  );
+  const roles = ["host", "editor", "author", "reviewer", "reader", "guest"];
+  const record = object(
+    Array.from({ length: 35 }, (_, index) => [
+      index ? `field-${index + 1}` : "id",
+      index === 1
+        ? { kind: "object", child_count: 1 }
+        : scalar(index ? String(index) : "9007199254740993", "number"),
+    ]),
+  );
+  // The wire budget holds 16 root rows, 82 immediate children and two grandchildren.
+  // In round-robin order those last slots go to "record" and the first reader.
+  const settings = Array.from({ length: 80 }, (_, i) => scalar(`option-${i + 1}`));
+  const root = object([
+    ["0", array([object([["record", { kind: "object", child_count: record.child_count }]])])],
+    ["access", object([["readers", array([scalar(roles[0])], roles.length)]])],
+    ["options", array(settings)],
+    ...Array.from({ length: 12 }, (_, i) => [`setting-${i + 1}`, scalar(i)]),
+    ["keep", scalar("sibling")],
+    ["last", scalar("final root entry")],
+  ]);
+  const readers = array(roles.map((role) => scalar(role)));
+  const recordPath = ["0", 0, "record"];
+  const requests = [];
+  const selections = [];
+  const continuations = new Set();
+  let pause = false;
+  let finish;
+  let failNextRecordPage = true;
+  let rejectPage;
+  const reader = createStructuredPageReader(async (_plugin, _route, query, { signal }) => {
+    const { offset, depth, limit } = query;
+    const path = JSON.parse(query.node);
+    requests.push({ path, offset, depth, limit });
+    assert.equal(query.mtime_hash, requests.length === 1 ? undefined : "fixture-version");
+    assert.equal(depth, path.length ? 1 : 3);
+    assert.equal(limit, 16);
+    let collection = root;
+    if (path.length) {
+      if (path[0] === "access") {
+        assert.deepEqual(path, ["access", "readers"]);
+        collection = readers;
+      } else if (path.at(-1) === "field-2") {
+        assert.deepEqual(path, [...recordPath, "field-2"]);
+        collection = object([["source", scalar("nested value")]]);
+      } else {
+        assert.deepEqual(path, recordPath);
+        collection = record;
+        if (offset === 16 && failNextRecordPage) {
+          failNextRecordPage = false;
+          return new Promise((_resolve, reject) => {
+            rejectPage = reject;
+          });
+        }
+      }
+    }
+    if (pause) {
+      return new Promise((resolve) => {
+        finish = () => {
+          assert.equal(signal.aborted, true);
+          resolve({ status: "ready", node: scalar("obsolete") });
+        };
+      });
+    }
+    const { kind, child_count, children } = collection;
+    return {
+      status: "ready",
+      mtime_hash: "fixture-version",
+      node: { kind, child_count },
+      children: children.slice(offset, offset + limit),
+      next_offset: offset + limit < child_count ? offset + limit : null,
+    };
+  }, "settings.yaml");
+  const mounted = mountNodeTable(host, reader.table, {
+    onSelect: ({ path }) => selections.push(path),
+  });
+  const grid = () => descendants(host, (item) => item.localName === "table")[0];
+  const valueRows = () =>
+    grid().lastChild.childNodes.filter((row) => row.firstChild?.scope === "row");
+  const keys = (rows) => rows.map((row) => row.firstChild.textContent);
+  const byKey = (key) => valueRows().find((row) => row.firstChild.textContent === key);
+  const pageButton = (label) =>
+    descendants(
+      host,
+      (item) => item.localName === "button" && item.getAttribute("aria-label") === label,
+    )[0];
+  const between = (start, end) => {
+    const rows = valueRows();
+    return rows.slice(rows.indexOf(start) + 1, rows.indexOf(end));
+  };
+  async function activate(button) {
+    assert.equal(button?.localName, "button");
+    assert.equal(button.type, "button");
+    button.focus();
+    button.listeners.get("click")();
+    await new Promise(setImmediate);
+  }
+  function nextButton(label, precedingValue) {
+    const button = pageButton(label);
+    assert.equal(visibleText(button), "More…");
+    const marker = button.parentNode.firstChild;
+    assert.equal(visibleText(marker), "…");
+    assert.equal(marker.getAttribute("aria-hidden"), "true");
+    continuations.add(
+      `${visibleText(marker)} ${visibleText(button)} (${button.getAttribute("aria-label")})`,
+    );
+    const continuation = button.closest("tr");
+    assert.equal(
+      continuation.firstChild.style.paddingInlineStart,
+      precedingValue.firstChild.style.paddingInlineStart,
+    );
+    assert.equal(precedingValue.nextElementSibling, continuation);
+    return button;
+  }
+
+  await mounted.ready;
+  const firstGrid = grid();
+  const sibling = byKey("keep");
+  const recordRow = byKey("record");
+  const afterRecord = byKey("access");
+  const readersRow = byKey("readers");
+  const afterReaders = byKey("options");
+  const readersToggle = branchButton(readersRow);
+  assert.equal(readersToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(visibleText(readersToggle), "More…");
+  assert.equal(readersToggle.getAttribute("aria-label"), "More… expand readers (6 items)");
+  assert.equal(visibleText(branchPart(readersRow, "structured-branch-preview")), '["host", …]');
+  assert.equal(visibleText(branchPart(readersRow, "structured-branch-count")), "(6 items)");
+  assert.deepEqual(between(readersRow, afterReaders), []);
+  assert.equal(branchButton(afterReaders).getAttribute("aria-expanded"), "true");
+  assert.deepEqual(
+    keys(between(afterReaders, byKey("setting-1"))),
+    settings.slice(0, 16).map((_, i) => String(i)),
+    "a supplied first page opens automatically and stops at 16",
+  );
+  assert.ok(pageButton("More… in options"));
+  assert.equal(requests.length, 1, "automatic expansion stays within the initial projection");
+  await activate(readersToggle);
+  assert.equal(readersToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(visibleText(readersToggle), "");
+  assert.ok(readersToggle.getAttribute("aria-label").includes("Collapse readers"));
+  assert.equal(document.activeElement, readersToggle);
+  const roleRows = between(readersRow, afterReaders);
+  const roleValues = roleRows.map((row) => visibleText(row.lastChild));
+  assert.deepEqual(
+    keys(roleRows),
+    roles.map((_, i) => String(i)),
+  );
+  assert.deepEqual(
+    roleValues,
+    roles.map((role) => JSON.stringify(role)),
+  );
+  assert.equal(pageButton("More… in readers"), undefined);
+  assert.equal(requests.length, 2, "one shallow read opens all six children");
+
+  const opener = branchButton(recordRow);
+  assert.equal(opener.getAttribute("aria-expanded"), "false");
+  await activate(opener);
+  assert.equal(opener.getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, opener);
+  const first = keys(between(recordRow, afterRecord));
+  assert.equal(visibleText(byKey("id").lastChild), "9007199254740993");
+  assert.equal(first.length, 16);
+  await activate(opener);
+  assert.deepEqual(between(recordRow, afterRecord), []);
+  await activate(opener);
+  assert.deepEqual(keys(between(recordRow, afterRecord)), first);
+  assert.equal(requests.length, 3, "reopening a previously loaded page reuses it");
+  const nestedToggle = branchButton(byKey("field-2"));
+  await activate(nestedToggle);
+  const nestedValue = byKey("source");
+  assert.equal(visibleText(nestedValue.lastChild), '"nested value"');
+  const retainedRows = between(recordRow, afterRecord);
+  function assertRetainedPage() {
+    const currentRows = between(recordRow, afterRecord);
+    assert.equal(currentRows.length, retainedRows.length);
+    assert.ok(currentRows.every((row, index) => row === retainedRows[index]));
+    assert.equal(nestedToggle.getAttribute("aria-expanded"), "true");
+    assert.equal(byKey("source"), nestedValue);
+  }
+  await activate(nextButton("More… in record", byKey(first.at(-1))));
+  assertRetainedPage();
+  nestedToggle.focus();
+  rejectPage(new Error("Temporary read failure"));
+  await new Promise(setImmediate);
+  assertRetainedPage();
+  assert.equal(document.activeElement, nestedToggle);
+  const retryMessage = descendants(host, (item) => item.getAttribute?.("role") === "status")
+    .map((item) => visibleText(item))
+    .find((message) => message.includes("could not be loaded"));
+  assert.ok(retryMessage);
+  await activate(nextButton("More… in record", byKey(first.at(-1))));
+  assert.equal(document.activeElement, opener);
+  assert.equal(byKey("source"), undefined);
+  assert.ok(!visibleText(host).includes(retryMessage));
+  const second = keys(between(recordRow, afterRecord));
+  assert.equal(second.length, 16);
+  await activate(nextButton("More… in record", byKey(second.at(-1))));
+  const last = keys(between(recordRow, afterRecord));
+  assert.deepEqual(
+    [...first, ...second, ...last],
+    record.children.map(({ segment }) => segment),
+  );
+  assert.equal(pageButton("More… in record"), undefined);
+  await activate(pageButton("Previous page in record"));
+  assert.deepEqual(
+    keys(between(recordRow, afterRecord)),
+    second,
+    "back from page three restores page two",
+  );
+  assert.equal(document.activeElement, opener);
+  assert.equal(firstGrid, grid());
+  assert.equal(byKey("keep"), sibling);
+  assert.deepEqual(
+    between(readersRow, afterReaders),
+    roleRows,
+    "paging preserves the other open branch's rows",
+  );
+
+  const rootKeys = keys(valueRows().filter((row) => !row.firstChild.style.paddingInlineStart));
+  await activate(nextButton("More… values", sibling));
+  assert.deepEqual(keys(valueRows()), ["last"]);
+  assert.deepEqual(
+    [...rootKeys, ...keys(valueRows())],
+    root.children.map(({ segment }) => segment),
+  );
+  assert.equal(document.activeElement, grid());
+  await activate(pageButton("Previous page values"));
+  assert.equal(document.activeElement, grid());
+  assert.deepEqual(
+    keys(valueRows().filter((row) => !row.firstChild.style.paddingInlineStart)),
+    rootKeys,
+  );
+  pause = true;
+  await activate(nextButton("More… values", byKey("keep")));
+  mounted.dispose();
+  finish();
+  await new Promise(setImmediate);
+  assert.ok(!host.textContent.includes("obsolete"));
+  return {
+    readers: roleValues.join(", "),
+    failedPage: `${retryMessage} Expanded rows and focus retained until retry.`,
+    continuations: [...continuations],
+    recordPages: [first, second, last].map(
+      (page) => `${page.length} keys: ${page[0]} through ${page.at(-1)}`,
+    ),
+    requests: requests.map(
+      ({ path, offset, depth, limit }) =>
+        `${JSON.stringify(path)} offset=${offset} depth=${depth} limit=${limit}`,
+    ),
+    selections: selections.map((path) => JSON.stringify(path)),
+  };
+}
+
 async function main() {
   const { mountNodeTable } = await import("../../src/metabrowser/static/structured-node-table.js");
   global.document = {
@@ -463,8 +730,8 @@ async function main() {
     ],
     [object([['quote"', scalar("line\nnext")]]), '{"quote\\"": "line\\nnext"}', "1 key"],
     [array([scalar("9007199254740993", "number")]), "[9007199254740993]", "1 item"],
-    [array([scalar(1)], 12), "[1, …] (12 items)", "12 items"],
-    [object([], 2), "{…} (2 keys)", "2 keys"],
+    [array([scalar(1)], 12), "[1, …]", "12 items"],
+    [object([], 2), "{…}", "2 keys"],
   ]) {
     const previewHost = document.createElement("div");
     const preview = mountNodeTable(previewHost, async () => ({
@@ -474,11 +741,16 @@ async function main() {
     }));
     await preview.ready;
     const toggle = branchButton(previewHost);
-    assert.equal(visibleText(toggle), expected);
-    assert.equal(toggle.getAttribute("aria-label"), `${toggle.firstChild.textContent} (${total})`);
-    assert.ok(toggle.dataset.tipText.includes(total));
+    const row = toggle.closest("tr");
+    const previewText = branchPart(row, "structured-branch-preview");
+    const count = branchPart(row, "structured-branch-count");
+    assert.equal(visibleText(previewText), expected);
+    assert.equal(visibleText(count), `(${total})`);
+    assert.ok(!toggle.contains(previewText) && !toggle.contains(count));
+    assert.ok(toggle.getAttribute("aria-label").includes(total));
+    assert.ok(previewText.dataset.tipText.includes(total));
     assert.equal(toggle.lastChild.getAttribute("aria-hidden"), "true");
-    summaries.push(expected);
+    summaries.push(`${visibleText(previewText)} ${visibleText(count)}`);
     preview.dispose();
   }
   const boundedHost = document.createElement("div");
@@ -488,11 +760,12 @@ async function main() {
     children: [{ segment: "value", node: array([scalar("x".repeat(10_000))], 100) }],
   }));
   await bounded.ready;
-  const boundedToggle = branchButton(boundedHost);
-  assert.ok(boundedToggle.textContent.startsWith('["'));
-  assert.ok(boundedToggle.textContent.includes("…"));
-  assert.ok(boundedToggle.textContent.endsWith("(100 items)"));
-  assert.ok(boundedToggle.textContent.length < 120);
+  const boundedRow = branchButton(boundedHost).closest("tr");
+  const boundedText = branchPart(boundedRow, "structured-branch-preview").textContent;
+  assert.ok(boundedText.startsWith('["'));
+  assert.ok(boundedText.includes("…"));
+  assert.equal(visibleText(branchPart(boundedRow, "structured-branch-count")), "(100 items)");
+  assert.ok(boundedText.length < 120);
   bounded.dispose();
 
   const previewHost = document.createElement("div");
@@ -524,167 +797,23 @@ async function main() {
   assert.ok(parent.childNodes[1].textContent.includes("at least 1 key"));
   assert.ok(!/\\ud[89ab][0-9a-f]{2}/i.test(parent.childNodes[1].textContent));
   assert.equal(parent.childNodes.length, 2);
-  assert.equal(parent.childNodes[1].firstChild.childNodes.length, 1);
+  assert.equal(
+    descendants(parent, (item) => item.getAttribute?.("aria-label") === "Copy entries").length,
+    0,
+  );
   assert.equal(
     previewRows[1].childNodes[1].firstChild.lastChild.getAttribute("aria-label"),
     "Copy value",
   );
   preview.dispose();
 
-  const observed = [];
-  document.defaultView = {
-    ResizeObserver: class {
-      constructor(callback) {
-        this.callback = callback;
-        observed.push(this);
-      }
-      observe(target) {
-        this.target = target;
-      }
-      disconnect() {
-        this.disconnected = true;
-      }
-    },
-  };
-  const resizeHost = document.createElement("div");
-  const resizing = mountNodeTable(resizeHost, async () => ({
-    status: "ready",
-    node: object([], 1),
-    children: [{ segment: "value", node: array([array([scalar("host")])]) }],
-  }));
-  await resizing.ready;
-  assert.equal(observed.length, 1);
-  assert.equal(observed[0].target, resizeHost);
-  const rows = resizeHost.lastChild.firstChild.lastChild;
-  const resizeToggle = branchButton(rows.firstChild);
-  const previewText = resizeToggle.firstChild;
-  const previewCount = resizeToggle.childNodes[1];
-  assert.equal(previewCount.hidden, true);
-  previewText.scrollWidth = 140;
-  previewText.clientWidth = 50;
-  observed[0].callback();
-  await new Promise(setImmediate);
-  assert.equal(previewCount.hidden, false);
-  assert.ok(visibleText(resizeToggle).endsWith("(1 item)"));
-  previewText.clientWidth = 180;
-  observed[0].callback();
-  await new Promise(setImmediate);
-  assert.equal(previewCount.hidden, true);
-  const detachedPreview = branchButton(rows.childNodes[1]).firstChild;
-  Object.defineProperty(detachedPreview, "clientWidth", {
-    get() {
-      assert.fail("A collapsed branch must leave the measured previews");
-    },
-  });
-  resizeToggle.listeners.get("click")();
-  await new Promise(setImmediate);
-  resizing.dispose();
-  assert.equal(observed[0].disconnected, true);
-  Object.defineProperty(previewText, "clientWidth", {
-    get() {
-      assert.fail("A disposed table must not measure its old rows");
-    },
-  });
-  observed[0].callback();
-  await new Promise(setImmediate);
-  delete document.defaultView;
   const host = document.createElement("div");
-  const root = { kind: "object", child_count: 2 };
-  const list = { kind: "array", child_count: 1 };
-  const mapping = { kind: "object", child_count: 2 };
-  const number = { kind: "number", value: "9007199254740993" };
-  const positions = [];
-  const selections = [];
-  let finish;
-  const mounted = mountNodeTable(
-    host,
-    ({ path, offset }, signal, depth) => {
-      positions.push({ path, offset, depth });
-      if (path.length) {
-        assert.deepEqual(path, ["0", 0, "record"]);
-        return {
-          status: "ready",
-          node: mapping,
-          children: [{ segment: offset ? "last" : "id", node: number }],
-          next_offset: offset ? null : 1,
-        };
-      }
-      if (offset) {
-        return new Promise((resolve) => {
-          finish = () => {
-            assert.equal(signal.aborted, true);
-            resolve({ status: "ready", node: { kind: "string", value: "obsolete" } });
-          };
-        });
-      }
-      const preview = {
-        kind: "object",
-        child_count: 1,
-        children: [{ segment: "record", node: mapping }],
-      };
-      const array = { ...list, children: [{ segment: 0, node: preview }] };
-      return {
-        status: "ready",
-        node: root,
-        children: [
-          { segment: "0", node: array },
-          { segment: "keep", node: { kind: "string", value: "sibling" } },
-        ],
-        next_offset: 1,
-      };
-    },
-    { onSelect: ({ path }) => selections.push(path) },
-  );
-  function findButton(label) {
-    function seek(node) {
-      if (node.localName === "button" && node.textContent === label) {
-        return node;
-      }
-      return node.childNodes?.map(seek).find(Boolean);
-    }
-    return seek(host);
-  }
-  function click(label) {
-    const item = findButton(label);
-    assert.ok(item, label);
-    item.listeners.get("click")();
-    return new Promise(setImmediate);
-  }
-  await mounted.ready;
-  const grid = host.lastChild.firstChild;
-  const sibling = grid.lastChild.lastChild;
-  const branch = branchButton(
-    grid.lastChild.childNodes.find((row) => row.firstChild?.textContent === "record"),
-  );
-  const rootText = visibleText(host.lastChild);
-  assert.equal(branch.getAttribute("aria-expanded"), "false");
-  async function toggleBranch() {
-    branch.focus();
-    branch.listeners.get("click")();
-    await new Promise(setImmediate);
-  }
-  await toggleBranch();
-  const nested = visibleText(host.lastChild);
-  assert.ok(nested.includes("id9007199254740993"));
-  assert.equal(branch.getAttribute("aria-expanded"), "true");
-  assert.equal(host.lastChild.firstChild, grid);
-  assert.equal(grid.lastChild.lastChild, sibling);
-  assert.equal(document.activeElement, branch);
-  await toggleBranch();
-  assert.equal(visibleText(host.lastChild), rootText);
-  assert.equal(branch.getAttribute("aria-expanded"), "false");
-  await toggleBranch();
-  assert.equal(visibleText(host.lastChild), nested);
-  assert.equal(positions.length, 2);
-  await click("More");
-  const paged = visibleText(host.lastChild);
-  assert.ok(paged.includes("last9007199254740993"));
-  assert.equal(grid.lastChild.lastChild, sibling);
-  await click("Next page");
-  mounted.dispose();
-  finish();
-  await new Promise(setImmediate);
-  assert.ok(!host.textContent.includes("obsolete"));
+  const pagination = await testPagination(mountNodeTable, host, {
+    scalar,
+    array,
+    object,
+    visibleText,
+  });
   const documents = mountNodeTable(host, async ({ document }) => ({
     status: "ready",
     document_count: 2,
@@ -727,13 +856,7 @@ async function main() {
   assert.equal(recordDisposed, true);
   const continuation = await testContinuation(mountNodeTable);
   const inlineCopy = await testInlineCopy(mountNodeTable);
-  console.log(
-    JSON.stringify(
-      { summaries, root: rootText, nested, paged, positions, selections, continuation, inlineCopy },
-      null,
-      2,
-    ),
-  );
+  console.log(JSON.stringify({ summaries, pagination, continuation, inlineCopy }, null, 2));
 }
 main().catch((error) => {
   console.error(error);

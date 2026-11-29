@@ -12,65 +12,49 @@ env:
 $ node tests/dom/structured-node-table-session.js
 {
   "summaries": [
-    "[\"host\", \"editor\"]",
-    "{\"a\": 1, \"b\": [true, null]}",
-    "{\"quote\\\"\": \"line\\nnext\"}",
-    "[9007199254740993]",
+    "[\"host\", \"editor\"] (2 items)",
+    "{\"a\": 1, \"b\": [true, null]} (2 keys)",
+    "{\"quote\\\"\": \"line\\nnext\"} (1 key)",
+    "[9007199254740993] (1 item)",
     "[1, …] (12 items)",
     "{…} (2 keys)"
   ],
-  "root": "FieldValue0[{\"record\": {…}}] (1 item)0{\"record\": {…}} (1 key)record{…} (2 keys)keep\"sibling\"Next page",
-  "nested": "FieldValue0[{\"record\": {…}}] (1 item)0{\"record\": {…}} (1 key)record{…} (2 keys)id9007199254740993Morekeep\"sibling\"Next page",
-  "paged": "FieldValue0[{\"record\": {…}}] (1 item)0{\"record\": {…}} (1 key)record{…} (2 keys)last9007199254740993First pagekeep\"sibling\"Next page",
-  "positions": [
-    {
-      "path": [],
-      "offset": 0,
-      "depth": 3
-    },
-    {
-      "path": [
-        "0",
-        0,
-        "record"
-      ],
-      "offset": 0,
-      "depth": 1
-    },
-    {
-      "path": [
-        "0",
-        0,
-        "record"
-      ],
-      "offset": 1,
-      "depth": 1
-    },
-    {
-      "path": [],
-      "offset": 1,
-      "depth": 3
-    }
-  ],
-  "selections": [
-    [],
-    [
-      "0",
-      0,
-      "record"
+  "pagination": {
+    "readers": "\"host\", \"editor\", \"author\", \"reviewer\", \"reader\", \"guest\"",
+    "failedPage": "The Values view could not be loaded. Expanded rows and focus retained until retry.",
+    "continuations": [
+      "… More… (More… in record)",
+      "… More… (More… values)"
     ],
-    [
-      "0",
-      0,
-      "record"
+    "recordPages": [
+      "16 keys: id through field-16",
+      "16 keys: field-17 through field-32",
+      "3 keys: field-33 through field-35"
     ],
-    [
-      "0",
-      0,
-      "record"
+    "requests": [
+      "[] offset=0 depth=3 limit=16",
+      "[\"access\",\"readers\"] offset=0 depth=1 limit=16",
+      "[\"0\",0,\"record\"] offset=0 depth=1 limit=16",
+      "[\"0\",0,\"record\",\"field-2\"] offset=0 depth=1 limit=16",
+      "[\"0\",0,\"record\"] offset=16 depth=1 limit=16",
+      "[\"0\",0,\"record\"] offset=16 depth=1 limit=16",
+      "[\"0\",0,\"record\"] offset=32 depth=1 limit=16",
+      "[\"0\",0,\"record\"] offset=16 depth=1 limit=16",
+      "[] offset=16 depth=3 limit=16",
+      "[] offset=0 depth=3 limit=16",
+      "[] offset=16 depth=3 limit=16"
     ],
-    []
-  ],
+    "selections": [
+      "[]",
+      "[\"access\",\"readers\"]",
+      "[\"0\",0,\"record\"]",
+      "[\"0\",0,\"record\"]",
+      "[\"0\",0,\"record\"]",
+      "[\"0\",0,\"record\",\"field-2\"]",
+      "[]",
+      "[]"
+    ]
+  },
   "continuation": {
     "requests": [
       "initial",
