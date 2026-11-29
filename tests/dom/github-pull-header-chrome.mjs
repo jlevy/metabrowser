@@ -1182,6 +1182,7 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
     em: block ? round(parseFloat(getComputedStyle(block).fontSize)) : null,
     centre: block ? round((box(block).top + box(block).bottom) / 2 - (box(row).top + box(row).bottom) / 2) : null,
     row: round(box(row).height),
+    metadataRow: round(box(header.querySelector(".github-pull-meta")).height),
     places: places(),
     brief: (() => {
       const line = row.querySelector(".github-pull-summary-brief");
@@ -2255,14 +2256,17 @@ async function main() {
                 JSON.stringify(shape.edges),
               );
             }
-            // The stack's strut holds the row of ages at a chip's height, so a chip arriving
-            // changes no row's height; the author's row is its lead, a line (mb-646g).
+            // Both rows use the shared envelope: the strut and the single-line lead
+            // fit inside it, so a stack chip arriving changes neither row's height.
             check(
-              `${where}: the row of ages is as tall as the stack strut, and the author's row one line`,
+              `${where}: the shared rows contain the stack strut and the author's single-line lead`,
               shape.strut !== null &&
-                Math.abs(shape.agesRowHeight - shape.strut) <= 0.5 &&
+                shape.strut > 0 &&
+                shape.strut <= shape.agesRowHeight + 0.5 &&
                 shape.metaLead !== null &&
-                Math.abs(shape.meta - shape.metaLead) <= 0.5,
+                shape.metaLead > 0 &&
+                shape.metaLead <= shape.meta + 0.5 &&
+                Math.abs(shape.meta - shape.agesRowHeight) <= 0.5,
               JSON.stringify({
                 agesRow: shape.agesRowHeight,
                 strut: shape.strut,
@@ -2314,12 +2318,8 @@ async function main() {
                   shape.remedy.height <= tall(statusLine) + 0.5),
               JSON.stringify({ remedy: shape.remedy, lines: shape.lines }),
             );
-            // The title has the shared gap; both sides of the size line get an extra
-            // half-gap. The bottom padding gives that space back.
-            const gapBetween = (before, after) =>
-              before.row === "title"
-                ? shape.titleGap
-                : shape.rowGap * (before.row === "size" || after.row === "size" ? 1.5 : 1);
+            // The title keeps its larger gap. Every pair of metadata rows uses one gap.
+            const gapBetween = (before) => (before.row === "title" ? shape.titleGap : shape.rowGap);
             check(
               `${where}: the title, the size line and surrounding rows keep their gaps`,
               shape.titleGap > shape.rowGap &&
@@ -2328,7 +2328,7 @@ async function main() {
                   (each, at) =>
                     at === 0 ||
                     Math.abs(
-                      each.top - shape.lines[at - 1].bottom - gapBetween(shape.lines[at - 1], each),
+                      each.top - shape.lines[at - 1].bottom - gapBetween(shape.lines[at - 1]),
                     ) <= 0.5,
                 ),
               JSON.stringify({
@@ -2346,8 +2346,8 @@ async function main() {
               JSON.stringify(shape.lines),
             );
             check(
-              `${where}: the padding below the Diff summary gives the space around the size line back`,
-              Math.abs(shape.bottomPadding - (shape.contentPadding - shape.rowGap)) <= 0.5,
+              `${where}: the Diff summary keeps the shared content inset below it`,
+              Math.abs(shape.bottomPadding - shape.contentPadding) <= 0.5,
               JSON.stringify([shape.bottomPadding, shape.contentPadding, shape.rowGap]),
             );
             if (shape.recordLabels === 0) {
@@ -2355,11 +2355,11 @@ async function main() {
               const branches = shape.lines[branchesAt];
               const next = shape.lines[branchesAt + 1];
               check(
-                `${where}: a pull request with no labels has no labels row or gap after the branches`,
+                `${where}: a pull request with no labels omits its labels row and keeps the shared gap`,
                 line("labels") === undefined &&
                   branches !== undefined &&
                   next !== undefined &&
-                  Math.abs(next.top - branches.bottom - gapBetween(branches, next)) <= 0.5,
+                  Math.abs(next.top - branches.bottom - gapBetween(branches)) <= 0.5,
                 JSON.stringify(shape.lines),
               );
             }
@@ -2450,7 +2450,7 @@ async function main() {
                 Math.abs(waiting.centre) <= 0.5 &&
                 Math.abs(waiting.width - PENDING_EM * waiting.em) <= 0.5 &&
                 Math.abs(waiting.height - 0.85 * waiting.em) <= 0.5 &&
-                Math.abs(waiting.row - 24) <= 0.5,
+                Math.abs(waiting.row - waiting.metadataRow) <= 0.5,
               JSON.stringify(waiting),
             );
             check(
@@ -2473,7 +2473,7 @@ async function main() {
               brief !== null &&
                 briefed.waiting.shown === null &&
                 brief.text === briefed.arrived.text &&
-                Math.abs(briefed.waiting.row - 24) <= 0.5,
+                Math.abs(briefed.waiting.row - briefed.waiting.metadataRow) <= 0.5,
               JSON.stringify(briefed),
             );
             check(

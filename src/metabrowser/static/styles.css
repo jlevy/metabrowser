@@ -382,6 +382,10 @@
      the author's text, the title's held second line, and under a two-line one 4 px
      (measured 2026-11-18 in Chrome 152). */
   --page-title-gap: 12px;
+  /* A labelled button's vertical dimensions also set the page header's common
+     metadata envelope, below. Keep them shared so a control cannot outgrow its row. */
+  --btn-padding-y: 3px;
+  --btn-border-width: 1px;
   /* A ref chip is one size everywhere: the size it has in the navigation
      column, --git-ref-font-scale of that column's text, and no part of it
      follows the text the chip sits in (mb-uokj). As a ratio of the
@@ -2002,11 +2006,11 @@ body {
    A compact action with a persistent surface and border. Use-site
    classes position the control; they do not restyle it. */
 .btn {
-  border: 1px solid var(--border);
+  border: var(--btn-border-width) solid var(--border);
   background: var(--bg);
   color: var(--text);
   border-radius: var(--radius-chrome);
-  padding: 3px 8px;
+  padding: var(--btn-padding-y) 8px;
   font: inherit;
   font-size: var(--ui-small-font-size);
   cursor: pointer;
@@ -2092,7 +2096,7 @@ body {
    inside the box, so the header and its rows hover and focus as one tree. Each surface
    sets its own line: its display, gap, ink, and size. */
 .summary-toggle {
-  min-height: var(--ui-row-height);
+  min-height: var(--summary-toggle-height, var(--ui-row-height));
   margin: 0 0 0 calc(-1 * var(--summary-toggle-pull));
   padding: 0 6px 0 var(--summary-toggle-pull);
   border: 0;
@@ -5760,7 +5764,10 @@ a.tab-btn {
 /* A page's header, a commit's summary and a pull request's (docs/design-system.md, "Page
    Headers"): its title, then its lines, the first `--page-title-gap` under the title, as a
    view header's metadata line is after its title. The remaining rows use the line gap.
-   A size line can use additional margin on both sides, drawn from the end padding.
+   Each metadata row centers its content in one envelope, tall enough for its controls.
+   Wrapped commit refs use that envelope and gap on each continuation; the title keeps its
+   own larger gap. Header summary controls fill the envelope so opening their bodies
+   leaves the controls in place.
    The title is as tall as its lines: a commit's subject held two lines, so the
    diff under a one-line subject started where it starts under a two-line one, and the
    held line stood between the subject and its author, 34 px of space where a two-line
@@ -5770,23 +5777,45 @@ a.tab-btn {
    an age does everywhere. The one row that is not is a pull request's labels, a row of
    chips. A chip in a line keeps its own size (Branch Chips, Label Colors), and a revision
    takes the line's, as a short commit ID does everywhere (Short Commit IDs). */
+/* Resolve the font-relative envelope once on the common header. Without a typed
+   inherited length, each child re-evaluates lh in its own font, so a browser's minimum
+   font setting makes the stack button taller than its neighbours and changes ref strides.
+   Chrome 152 measured the default ages row at 26 px, plain rows at 21, labels at 16 and
+   summaries at 24 (2026-11-29, tests/dom/page-header-chrome.mjs). The same test reads the
+   real minimum-font preference: the button's used line box, padding and border win over
+   the body-line and summary minima, and every child inherits those resolved pixels. */
+@property --page-header-row-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
 .page-header {
   --page-header-line-gap: 6px;
-  --page-header-size-margin: 0px;
-  --page-header-end-padding: calc(var(--content-padding-y) - 2 * var(--page-header-size-margin));
+  --page-header-row-height: max(
+    calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
+    calc(1.5 * var(--body-font-size)),
+    var(--ui-row-height)
+  );
+  font-size: var(--ui-small-font-size);
+  --summary-toggle-height: var(--page-header-row-height);
+  --page-header-end-padding: var(--content-padding-y);
   display: flex;
   flex-direction: column;
   gap: var(--page-header-line-gap);
+}
+/* The small font above computes the envelope; content inherits body type. Zero
+   specificity preserves every explicit role, including titles, labels, and controls,
+   while Agent Session facts and family links and open Pull Details keep reading size. */
+:where(.page-header > *) {
+  font-size: var(--body-font-size);
 }
 .page-header > .page-heading {
   margin: 0 0 calc(var(--page-title-gap) - var(--page-header-line-gap));
 }
 .page-header-line {
-  min-height: 1lh;
+  min-height: var(--page-header-row-height);
+  align-content: center;
   font-size: var(--body-font-size);
-}
-.page-header > .page-header-size {
-  margin-block: var(--page-header-size-margin);
 }
 
 /* Reading width: the one bridge from --doc-measure (the app's resolved reading
@@ -8565,6 +8594,19 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: center;
   min-width: 0;
 }
+/* Wrapped revision groups keep the same row envelope as the compact metadata. A ref's
+   chip stays its own size, centered by equal margins inside each flex line. Scope this
+   to page headers so the compact hover summary keeps its own layout. */
+.page-header .git-commit-identity,
+.page-header .git-commit-refs {
+  row-gap: var(--page-header-line-gap);
+}
+.page-header .git-commit-revision {
+  min-height: var(--page-header-row-height);
+}
+.page-header .git-commit-refs > .git-ref {
+  margin-block: calc((var(--page-header-row-height) - var(--compact-chip-height)) / 2);
+}
 .git-commit-ages {
   gap: 0.3em;
   color: var(--muted);
@@ -8583,6 +8625,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .git-commit-diff-summary {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: flex-start;
 }
 /* No diff, as when its comparison failed: the place takes no room. */

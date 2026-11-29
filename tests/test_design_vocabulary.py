@@ -1255,8 +1255,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     One since mb-26zj, and the stack's since mb-cm31.
 
     Each is a `.page-header`, with its first line `--page-title-gap` under the title and
-    the common line gap beneath it. The pull request adds half a gap on each side of its
-    size line. Every line under the title but the labels and a stack's members card is a
+    the common line gap beneath it. Each metadata row reserves the same envelope. Every
+    line under the title but the labels and a stack's members card is a
     `.page-header-line` at
     `--body-font-size`, including the ages and Diff summary, whose text the diff plugin sets at the
     same token: the owner found the summary and the pull request's
@@ -1270,16 +1270,11 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     assert "### Page Headers" in doc
     assert "test_page_headers_set_every_line_under_the_title_at_the_body_size" in doc
     shell = dict(_rules_of(STATIC / "styles.css"))
-    assert shell[".page-header"] == {
-        "--page-header-line-gap": "6px",
-        "--page-header-size-margin": "0px",
-        "--page-header-end-padding": (
-            "calc(var(--content-padding-y) - 2 * var(--page-header-size-margin))"
-        ),
-        "display": "flex",
-        "flex-direction": "column",
-        "gap": "var(--page-header-line-gap)",
-    }
+    # Geometry belongs to the Chrome invariants, including the browser's minimum-font
+    # preference. Keep only the ownership contract here: header summary controls consume
+    # the common envelope, and metadata spacing comes from the header's shared token.
+    assert shell[".page-header"]["--summary-toggle-height"] == "var(--page-header-row-height)"
+    assert shell[".page-header"]["gap"] == "var(--page-header-line-gap)"
     # The first line is `--page-title-gap` under the title, the gap a view header leaves
     # between its title and the metadata line after it (mb-wcbc).
     assert shell[".page-header > .page-heading"] == {
@@ -1289,9 +1284,6 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "var(--page-title-gap)"
     )
     assert shell[".page-header-line"]["font-size"] == "var(--body-font-size)"
-    assert shell[".page-header > .page-header-size"]["margin-block"] == (
-        "var(--page-header-size-margin)"
-    )
     # An age in a line takes the line's size because the age primitive sets none
     # (tests/test_age_single_source.py), so no rule restates it here.
     assert not any(":is(.age-live" in selector for selector in shell if ".page-header" in selector)
@@ -1651,6 +1643,10 @@ def test_font_sizes_come_from_the_type_scale() -> None:
 _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".app-header"): "the navigation header's controls; its path sets its own",
     ("styles.css", ".btn"): "a button",
+    (
+        "styles.css",
+        ".page-header",
+    ): "the button font context for its typed row envelope; each visible row sets its own text role",
     ("styles.css", ".parent-nav-arrow"): "a button's glyph",
     ("styles.css", ".fold-expander"): "a control row (Fold Expanders)",
     ("styles.css", ".menu-item"): "a menu",

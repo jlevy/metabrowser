@@ -386,6 +386,7 @@ try {
       card: Math.round(page.querySelector(".github-pull-stack-members")?.getBoundingClientRect().height ?? -1),
       visibility: body === null ? null : getComputedStyle(body).visibility,
       toggleLeft: left(toggle),
+      toggleOffset: toggle === null ? null : Math.round((toggle.getBoundingClientRect().top - toggle.parentElement.getBoundingClientRect().top) * 100) / 100,
       summaryLeft: left(summary),
       wordsLeft: firstText(toggle),
       summaryWordsLeft: firstText(summary),
@@ -418,6 +419,13 @@ try {
       openedMembers.height >= openedMembers.card &&
       openedMembers.bodyBelowToggle &&
       openedMembers.summaryBelow,
+    JSON.stringify(measured.members),
+  );
+  check(
+    "the members' toggle stays on its metadata baseline while its list opens",
+    closedFirst.toggleOffset !== null &&
+      openedMembers.toggleOffset !== null &&
+      Math.abs(closedFirst.toggleOffset - openedMembers.toggleOffset) <= 0.5,
     JSON.stringify(measured.members),
   );
   check(
