@@ -6117,7 +6117,7 @@ export function mountPullPage(container, ctx, mb) {
       github ? "github-pull-external-action" : "",
     );
     link.setAttribute("aria-label", action.name);
-    return github ? mb.decorateExternalLink(link, { icon: "github", position: "before" }) : link;
+    return github ? mb.decorateExternalLink(link, { icon: "github" }) : link;
   };
 
   /** The text elements a section being built makes, which it keeps with it. @type {HTMLElement[] | null} */
@@ -7615,7 +7615,7 @@ export function mountPullPage(container, ctx, mb) {
         : null,
       mb.decorateExternalLink(
         outside(mb, href, "", [mb.shortCommit(event.oid)], "github-pull-commit-id git-commit-sha"),
-        { icon: "github", position: "before" },
+        { icon: "github" },
       ),
     ]);
   }

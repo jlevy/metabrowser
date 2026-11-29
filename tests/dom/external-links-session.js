@@ -120,19 +120,17 @@ for (const [href, expected] of [
   const image = document.createElement("img");
   link.append(text, image);
   assert.equal(decorate(link), link);
-  const icon = link.children[2];
-  assert.equal(icon?.getAttribute("data-external-kind") ?? null, expected);
-  assert.equal(icon?.getAttribute("aria-hidden") ?? null, expected === null ? null : "true");
+  const icon = link.children.find((node) => node.getAttribute?.("data-external-kind")) ?? null;
+  assert.equal(icon?.getAttribute?.("data-external-kind") ?? null, expected);
+  assert.equal(icon?.getAttribute?.("aria-hidden") ?? null, expected === null ? null : "true");
   decorate(link);
   assert.equal(link.children.length, expected === null ? 2 : 3);
-  assert.equal(link.children[0], text);
-  assert.equal(link.children[1], image);
+  assert.deepEqual(link.children, icon === null ? [text, image] : [icon, text, image]);
   assert.equal(link.getAttribute("href"), href);
   assert.equal(link.getAttribute("aria-label"), "Authored name");
   assert.equal(link.getAttribute("target"), "_blank");
   assert.equal(link.getAttribute("rel"), "noopener noreferrer");
   if (expected !== null) {
-    assert.equal(link.children[2], icon);
     assert.match(icon.innerHTML, /<svg/);
   }
   report.push({ href, icon: expected });
@@ -158,10 +156,18 @@ assert.deepEqual(
 decorate(explicit);
 assert.deepEqual(
   explicit.children,
-  [label, brand],
+  [brand, label],
   "default decoration restores destination semantics",
 );
 assert.equal(brand.getAttribute("data-external-kind"), "pull");
+const defaultOrder = explicit.children.map(
+  (node) => node.nodeValue ?? node.getAttribute("data-external-kind"),
+);
+decorate(explicit, { position: "after" });
+assert.deepEqual(explicit.children, [label, brand], "explicit trailing placement reuses the mark");
+const trailingOrder = explicit.children.map(
+  (node) => node.nodeValue ?? node.getAttribute("data-external-kind"),
+);
 
 const link = document.createElement("a");
 link.setAttribute("href", "https://github.com/octo/demo/pull/7");
@@ -169,18 +175,18 @@ const authored = document.createElement("span");
 authored.setAttribute("data-external-kind", "forged");
 link.append(authored);
 decorate(link);
-const owned = link.children[1];
+const owned = link.firstChild;
 const known = document.createElement("span");
 known.setAttribute("data-state", "merged");
 decorate(link, { icon: known });
-assert.equal(link.children[1], owned);
+assert.equal(link.firstChild, owned);
 assert.equal(owned.children[0], known);
 link.setAttribute("href", "/pull/7");
 decorate(link);
 assert.deepEqual(link.children, [authored]);
 link.setAttribute("href", "https://github.com/octo/demo/issues/8");
 decorate(link);
-assert.equal(link.children[1].getAttribute("data-external-kind"), "issue");
+assert.equal(link.firstChild.getAttribute("data-external-kind"), "issue");
 // A link whose whole content is images -- a badge, or the fallback for an image the page
 // does not load -- takes no mark, which github.com draws none on and which wrapped under
 // the badges; one with any text of its own, or a mark already on it that its content
@@ -265,6 +271,8 @@ const summary = {
     "new destination reclassified",
   ],
   explicitBrandAction: { position: "before", destination: "github", label: "View on GitHub" },
+  defaultOrder,
+  trailingOrder,
   providerCalls: 0,
 };
 
@@ -308,11 +316,11 @@ const summary = {
     assert.equal(clean.getAttribute("data-external-kind"), null);
     assert.ok(!clean.children.some((node) => node.tagName === "SVG"));
     page.decoratePullLink(clean, pull, sandbox.metabrowser);
-    const mark = clean.children[1];
+    const mark = clean.firstChild?.nodeType === 1 ? clean.firstChild : null;
     const state = mark?.children[0]?.dataset?.state ?? null;
     const exact = page.samePullDestination(href, pull.htmlUrl);
     assert.equal(state, exact ? "merged" : null);
-    assert.equal(clean.children[0].nodeValue, "Authored");
+    assert.equal((mark ? clean.children[1] : clean.firstChild).nodeValue, "Authored");
     assert.equal(clean.getAttribute("target"), "_blank");
     assert.equal(clean.getAttribute("rel"), "noopener noreferrer");
     links.push({ href, icon: mark?.getAttribute("data-external-kind") ?? null, state });

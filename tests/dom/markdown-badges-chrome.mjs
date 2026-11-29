@@ -1,5 +1,5 @@
 // A README's badge row drawn in headless Chrome against a live `metab`, as github.com draws
-// it: badges on one line, each going where its author sent it, and no mark after a link
+// it: badges on one line, each going where its author sent it, and no mark on a link
 // that holds only an image. Trusted, `--untrusted`, and `--untrusted` after the reader
 // ticks "Block remote images" in the Metabrowser menu.
 //
@@ -16,8 +16,8 @@
 //   others (a link wrapping under its siblings, as the GitHub mark did, is a failure);
 // - each badge is in a link to its author's destination, and no link is empty or holds
 //   a second one, whatever draws it: an image, or the fallback chip;
-// - no mark follows a link that holds only an image, the GitHub link included, and the
-//   link with words of its own is marked as before;
+// - the GitHub link with words of its own has a mark before its label, and links
+//   that hold only images have no marks;
 // - trusted: every image loads. Untrusted: the https images load, with no `Referer`
 //   sent, under a policy that admits https images, and the http one is the fallback
 //   chip in its link, with the address it stands for in its tooltip;
@@ -186,10 +186,18 @@ const MEASURE = `(() => {
     images: row.querySelectorAll("img").length,
     marks: row.querySelectorAll(".external-link-icon").length,
     row: box(row),
-    afterLinks: [...after.querySelectorAll("a")].map((link) => ({
-      href: link.getAttribute("href"),
-      marks: link.querySelectorAll(".external-link-icon").length,
-    })),
+    afterLinks: [...after.querySelectorAll("a")].map((link) => {
+      const marks = link.querySelectorAll(".external-link-icon");
+      const mark = marks[0];
+      const text = [...link.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+      const label = document.createRange();
+      label.selectNode(text);
+      return {
+        href: link.getAttribute("href"),
+        marks: marks.length,
+        gapBeforeLabel: mark ? label.getBoundingClientRect().left - box(mark).right : null,
+      };
+    }),
   };
 })()`;
 
@@ -229,12 +237,15 @@ function checkLinks(profile, { badges, links, marks, afterLinks }) {
     links,
   );
   check(
-    `${profile} a link with words of its own is marked as before: the GitHub one, and not another`,
-    afterLinks.length === 2 && afterLinks[0].marks === 0 && afterLinks[1].marks === 1,
+    `${profile} the GitHub mark leads the link label with a visible gap`,
+    afterLinks.length === 2 &&
+      afterLinks[0].marks === 0 &&
+      afterLinks[1].marks === 1 &&
+      afterLinks[1].gapBeforeLabel > 0,
     afterLinks,
   );
   check(
-    `${profile} a link that holds only an image has no mark after it`,
+    `${profile} a link that holds only an image has no mark`,
     links
       .filter((link) => link.holds.length > 0 && link.text === "")
       .every((link) => link.marks === 0) && marks === 0,

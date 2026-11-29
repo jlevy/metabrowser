@@ -34,6 +34,16 @@ class FakeElement extends ElementShim {
   get childNodes() {
     return this.children;
   }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  insertBefore(node, before) {
+    node.remove();
+    node.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index, 0, node);
+    return node;
+  }
   append(...nodes) {
     for (const node of nodes) {
       node.parentNode = this;
@@ -368,6 +378,8 @@ async function loadModule() {
     href: `https://github.com/example/docs/blob/${revision}/docs/guide.md#Install`,
   });
   const externalIssue = new FakeElement("a", { href: "//github.com/another/repo/issues/23" });
+  const issueLabel = new FakeElement("strong");
+  externalIssue.append(issueLabel);
   // An inert render gives every outside link a new tab; an in-app one loses it.
   const githubPull = new FakeElement("a", {
     href: "https://github.com/example/docs/pull/12/files",
@@ -513,8 +525,9 @@ async function loadModule() {
     github.getAttribute("data-metabrowser-github-localization") === "revision",
   );
   check(
-    "external issue has neutral mark",
-    externalIssue.children[0]?.getAttribute("data-external-kind") === "issue",
+    "the external issue's neutral mark leads its authored label",
+    externalIssue.firstChild?.getAttribute("data-external-kind") === "issue" &&
+      externalIssue.children[1] === issueLabel,
   );
   check("localized GitHub link has no external mark", github.children.length === 0);
   check(

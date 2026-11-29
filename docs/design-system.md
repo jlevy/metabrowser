@@ -1489,14 +1489,16 @@ console line or an error’s own text is not held to it.
 
 ### External GitHub Links
 
-External GitHub destinations share a small inline icon beside the link label.
+An icon that identifies a link’s destination goes before its label in reading order.
+Keep the icon inline so the link’s text can wrap with the surrounding prose.
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
-The explicit **View on GitHub** action uses the GitHub brand mark before its text,
-including when its destination is a PR. Other PR references retain their entity/state
-icon. Icons preserve text, wrapping, focus and safe external-navigation attributes.
+The explicit **View on GitHub** action uses the GitHub brand mark even when its
+destination is a PR. Other PR references use their entity or state icon.
+The icon is hidden from assistive technology.
+The link keeps its label, focus behavior, and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
 sanitization.
@@ -1511,7 +1513,7 @@ prefix keep their authored form.
 A link whose whole content is images, a badge, or the chip an image the page does not
 load becomes ([Images the Page Does Not Load](#images-the-page-does-not-load)), takes no
 mark: github.com draws none on one, and the mark wrapped onto a line of its own under a
-row of badges. A link with words of its own is marked as before.
+row of badges. A link with words of its own takes the icon before its content.
 `decorateExternalLink` decides this from the link’s content (`holdsImagesOnly`), so
 every caller, a trusted render and an untrusted one alike, gets it.
 

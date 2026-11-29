@@ -789,8 +789,10 @@ Useful helpers include:
   write the same markup;
 - `decorateExternalLink(anchor, {icon, position})` for the shared external GitHub
   treatment: the GitHub mark, or neutral entity glyphs for an issue or pull-request
-  address whose state is unknown; `icon: "github"` and `position: "before"` mark an
-  explicit GitHub action.
+  address whose state is unknown.
+  The icon precedes the label by default.
+  An explicit GitHub action can pass `icon: "github"` to use the brand mark.
+  Pass `position: "after"` for a trailing icon.
   Decorate after localization and sanitization;
 - `refChipHtml(name, options)` and `refChip(name, options)` for the shared Git ref chip,
   where `name` is the copy value, `label` the display, and `kind` is `local`, `remote`,
