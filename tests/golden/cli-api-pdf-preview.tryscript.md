@@ -104,7 +104,7 @@ one key for the same bytes
 ## Test: a changed file is a new preview under a new key
 
 ```console
-$ sed -i.bak 's/0.2 0.4 0.8 rg/0.8 0.4 0.2 rg/' papers/report.pdf && rm papers/report.pdf.bak
+$ LC_ALL=C sed -i.bak 's/0.2 0.4 0.8 rg/0.8 0.4 0.2 rg/' papers/report.pdf && rm papers/report.pdf.bak
 ? 0
 ```
 
