@@ -13,8 +13,11 @@ The registry’s two Control chords, Control-N and Control-P, are the exception 
 request in a stack on a Mac, the session’s navigator, where they walk the stack and are
 the only chords taken; Quick Search’s field keeps them there too.
 In each place the session presses every letter, digit, and named key with Command,
-Shift-Command, Control, and Option, and fails if a chord other than those is taken, runs
-a command, or moves focus.
+Shift-Command, Control, Control-Command, and Option.
+It fails if a chord other than the two stack keys is taken, runs a command, or moves
+focus.
+This includes the macOS app’s Command-M to minimize a window and Control-Command-F
+to enter or exit full screen.
 `presses` counts them; Option-Tab is left out, since a modal’s focus trap keeps it for
 Safari, which moves focus with it.
 
@@ -22,13 +25,13 @@ Safari, which moves focus with it.
 $ node tests/dom/key-reveal-session.js modified
 {
   "part": "modified",
-  "chords": ["Command","Shift-Command","Control","Option"],
+  "chords": ["Command","Shift-Command","Control","Control-Command","Option"],
   "keys": 50,
   "steps": [
     {
       "place": "the page",
       "focus": "body",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -37,7 +40,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "a tree row",
       "focus": "README.md",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -46,7 +49,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "Quick Search's field",
       "focus": "Find a known file",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -55,7 +58,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "Help",
       "focus": "Close Help",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -64,7 +67,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "the file type filter's open menu",
       "focus": "Any type row",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -73,7 +76,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "the Group by menu, whose rows have letters",
       "focus": "No grouping row",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
@@ -82,7 +85,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "a pull request in a stack",
       "focus": "body",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": ["Control-n","Control-p"],
       "did": ["moved toward the stack's top","moved toward its base"],
@@ -91,7 +94,7 @@ $ node tests/dom/key-reveal-session.js modified
     {
       "place": "Quick Search's field on a pull request in a stack",
       "focus": "Find a known file",
-      "presses": 199,
+      "presses": 249,
       "commandR": "left to the browser",
       "taken": [],
       "did": [],
