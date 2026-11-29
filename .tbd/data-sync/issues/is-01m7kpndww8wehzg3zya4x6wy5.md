@@ -3,9 +3,9 @@ type: is
 id: is-01m7kpndww8wehzg3zya4x6wy5
 title: "Chrome flake: tests/test_github_pulls_stacks_chrome.py stalls at 'phase keys' (line 157), seen twice, once on main"
 kind: bug
-status: closed
+status: in_progress
 priority: 2
-version: 10
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
@@ -21,10 +21,10 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:33.147Z
-updated_at: 2026-11-27T11:29:51.324Z
+updated_at: 2026-11-29T02:40:36.844Z
 started_at: 2026-11-27T10:03:23.659Z
-closed_at: 2026-11-27T11:29:51.308Z
-close_reason: "The tested #894 fixture now waits for real shared membership and samples focus and disclosure together. The exact stack workflows and the complete post-stack main run 45989707886 passed."
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
