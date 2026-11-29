@@ -5,7 +5,7 @@ title: Prepare CLI v0.14.0 ahead of the first native app release
 kind: task
 status: in_progress
 priority: 1
-version: 28
+version: 30
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/937
@@ -64,6 +64,15 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46217416731
     at: 2026-11-29T02:52:59.868Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/releases/tag/v0.14.0
+    at: 2026-11-29T03:22:16.795Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46219989298
+    at: 2026-11-29T03:22:16.796Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46217783777
+    at: 2026-11-29T03:22:16.796Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -81,7 +90,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:47:54.269Z
-updated_at: 2026-11-29T03:06:05.551Z
+updated_at: 2026-11-29T03:22:16.796Z
 started_at: 2026-11-28T17:58:59.663Z
 ---
 Readiness survey at main f40a784913cd52e4244558f6ae109e4d4f11192d. Prepare the CLI changelog and exact release candidate, run the published v0.13.0 performance comparison, and verify the candidate against the complete release gate. Prioritize bounded legacy structured parsing (mb-7th1) and a Markdown worker memory ceiling (mb-zrng) before proposing a tag. Review the recurring CI timing headroom under mb-j5j2 and the owner-host watcher issue under mb-4bu6. Coordinate the native app runtime minimum and published flag with mb-1d8p. Publication follows review of the exact candidate commit and notes.
@@ -95,3 +104,9 @@ Release prep #954 is reviewed, with its guided review and eight file references 
 Release-prep PR #954 merged as 2ae7a60208fc2551357618fcb42675b8f52a7059. The merge has the exact verified PR source tree and matches the measured runtime. Waiting for post-merge CI and full verify 46214082031 before tagging.
 
 The test-only fix #955 merged at b0c894fe71f927827b0a30ea9f366e3ad04f24d3 after independent review, focused Chrome runs, and normal CI. This is the publication source if its exact full gate and post-merge CI pass. Shipping source and lock inputs still match measured runtime 62340bb7. Full verify run 46217416731 checks exact candidate source d4de5483.
+RELEASE_COMMIT=b0c894fe71f927827b0a30ea9f366e3ad04f24d3
+RELEASE_NOTES_SHA256=4f5b52495922d1eed266627c457b94a897a07b6f85ce648052b8fcf562e4830e
+POST_MERGE_CI=46217783777
+VERIFY_RUN=46217416731
+
+Published the GitHub release v0.14.0 at the exact commit above. Trusted PyPI publication run 46219989298 is in progress. Public artifact smoke, global uv update, native app restart, and browser demonstration are pending.
