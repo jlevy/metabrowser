@@ -77,8 +77,8 @@ experiment:
 ---
 # CLI 0.14.0 Startup Fixes Compared With Main
 
-**Accepted for merge.** Five interleaved installed-wheel pairs isolate the changes in
-[PR #950](https://github.com/jlevy/metabrowser/pull/950) from changes already on main.
+**Accepted for merge.** Five interleaved installed-wheel pairs isolate the startup
+changes from changes already on main.
 Every candidate capture passed the hard budgets.
 First paint and first row improved in every pair.
 Interaction p95 matched main in two pairs and improved in three.
