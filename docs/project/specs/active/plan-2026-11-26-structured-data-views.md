@@ -116,6 +116,8 @@ Field labels are muted and use regular weight.
 Values use the theme’s text color, and the copy control remains separate.
 
 The root and each branch page through immediate siblings.
+Nested fields and sequence indexes keep the table’s cell inset and add one
+`--tree-indent` step per level.
 An indented ellipsis and **More…** follow the visible entries when another page exists.
 Paging replaces the current page in place and retains its previous offset.
 Failed reads leave the current rows available.

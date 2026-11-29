@@ -485,8 +485,8 @@
      2px pads — and exactly --icon-btn-size, so a revealed icon button
      never stretches a row. */
   --ui-row-height: 24px;
-  /* One nesting step in the file tree. Rows keep a full-width box and add
-     this to their left padding per level, so depth reads in the text
+  /* One nesting step in trees and structured tables. Rows add this to
+     their starting padding per level, so depth reads in the text
      position while the hover and selection shapes stay constant. */
   --tree-indent: 16px;
   /* A tree row's leading slot: a folder's or a container's chevron, a file's
@@ -525,7 +525,8 @@
      literals at each site. */
   --panel-border: 1px solid var(--border);
   --panel-header-bg: var(--sidebar-bg);
-  --panel-cell-padding: 0.35rem 0.6rem;
+  --panel-cell-padding-inline: 0.6rem;
+  --panel-cell-padding: 0.35rem var(--panel-cell-padding-inline);
 
   /* Aggregate distributions — the marks that join a stacked bar to the rows
      below it. Text never sits on these colors.

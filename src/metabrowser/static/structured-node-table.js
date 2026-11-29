@@ -100,7 +100,7 @@ export function mountNodeTable(host, readPage, options = {}) {
   /** @param {HTMLTableCellElement} cell @param {number} depth */
   function indent(cell, depth) {
     if (depth) {
-      cell.style.paddingInlineStart = `${depth}em`;
+      cell.style.paddingInlineStart = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
     }
   }
 

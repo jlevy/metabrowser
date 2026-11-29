@@ -698,6 +698,19 @@ async function main() {
     measured.inlineExpansion = await chrome.evaluate(
       `window.__frontGrid === ${frontGrid} && window.__titleRow === ${rowNamed("title")}`,
     );
+    // The outer inset must remain in the first step, and mixed mapping and sequence
+    // rows must advance by the same distance at every depth.
+    measured.nestedIndent = await chrome.evaluate(`(() => {
+      const fields = ["person", "section", "slot", "roles", "0"];
+      const cells = [...${frontGrid}.querySelectorAll("th[scope=row]")];
+      const labels = fields.map((field) => cells.find((cell) => cell.textContent === field)
+        .querySelector(".structured-node-text"));
+      const left = labels.map((label) => label.getBoundingClientRect().left);
+      return {
+        rowFontSize: parseFloat(getComputedStyle(labels[0]).fontSize),
+        steps: left.slice(1).map((value, index) => value - left[index]),
+      };
+    })()`);
     measured.frontmatterFits = await chrome.evaluate(
       `${frontGrid}.getBoundingClientRect().right <= document.querySelector("${frontmatter}").getBoundingClientRect().right`,
     );

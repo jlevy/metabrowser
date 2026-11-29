@@ -307,6 +307,10 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     }
     assert measured["branchCopy"] == "{slot: {roles: [host,\r\n editor]}}"
     assert measured["inlineExpansion"] is True
+    indent = measured["nestedIndent"]
+    first, *later = indent["steps"]
+    assert first >= indent["rowFontSize"], indent
+    assert all(abs(step - first) <= 1 for step in later), indent
     assert measured["frontmatterFits"] is True
     assert measured["frontmatter"] == {"firstLine": 1, "copy": "[host,\r\n editor]"}
     assert measured["fencedViews"] == {
