@@ -5,7 +5,7 @@ title: Fit initial Values and Tree expansion within context row budgets
 kind: feature
 status: in_progress
 priority: 2
-version: 7
+version: 10
 delegate: codex@spud10.local
 labels:
   - design-system
@@ -16,10 +16,13 @@ child_order_hints:
   - is-01m8mdgp0hr73n1xvv9d3xst55
   - is-01m8mdgpwf9zn2fq8jf1j6t8v3
   - is-01m8mdmevyrxz4hz59tdsd6c39
+  - is-01m8mpqxx52asbpkeqnpxmf5zq
+  - is-01m8mpr32att9bk45881nqe6vp
+  - is-01m8mpra245c0fzhaxcgcmk8ed
 hold: null
 hold_until: null
 created_at: 2026-11-29T19:30:07.186Z
-updated_at: 2026-11-29T21:33:06.043Z
+updated_at: 2026-11-29T22:28:03.775Z
 started_at: 2026-11-29T19:32:49.093Z
 ---
 Make the shared structured renderers accept reusable initial logical-row and depth policies. Use 32 rows standalone and 16 for Markdown frontmatter and structured fences, with default depth three. Allocate shallow complete projected pages deterministically, count representation overhead, preserve manual cumulative paging and virtualized wide Trees, and avoid automatic extra reads.
