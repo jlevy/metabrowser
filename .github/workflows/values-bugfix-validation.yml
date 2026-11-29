@@ -1,4 +1,4 @@
-name: Values bugfix exact full make verify
+name: Exact candidate full make verify
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE_SHA: b236c8331611ee94417ec958e5ce8434dfc134cf
+  CANDIDATE_SHA: 068db03db86c77fc62f7bc7a24011d35140bdf27
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
