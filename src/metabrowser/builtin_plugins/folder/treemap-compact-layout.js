@@ -33,20 +33,23 @@ export function createCompactLayout() {
   let worker = null;
   /** @type {TreeNode | null} */
   let sent = null;
-  let pending = false;
+  /** @type {(() => void) | null} */
+  let finish = null;
+  let painted = Promise.resolve();
   let unavailable = false;
 
   function dispose() {
     worker?.terminate();
     worker = null;
     sent = null;
-    pending = false;
+    finish?.();
+    finish = null;
   }
 
   function cancel() {
     // A worker doing synchronous geometry cannot receive a cancellation message
     // until it finishes. Terminate only an outstanding job; reuse an idle worker.
-    if (pending) {
+    if (finish) {
       dispose();
     }
   }
@@ -73,12 +76,17 @@ export function createCompactLayout() {
         if (current !== worker) {
           return;
         }
-        pending = false;
-        publish(event.data);
+        const completed = finish;
+        finish = null;
+        try {
+          publish(event.data);
+        } finally {
+          completed?.();
+        }
       };
       current.onerror = current.onmessageerror = () => {
         if (current === worker) {
-          const needsLayout = pending;
+          const needsLayout = Boolean(finish);
           dispose();
           unavailable = true;
           if (needsLayout) {
@@ -87,7 +95,9 @@ export function createCompactLayout() {
         }
       };
       const tree = node === sent ? undefined : { node, types: treeTypes(node, typeOf) };
-      pending = true;
+      painted = new Promise((resolve) => {
+        finish = resolve;
+      });
       current.postMessage({ tree, box, options });
       sent = node;
     } catch {
@@ -97,5 +107,12 @@ export function createCompactLayout() {
     }
   }
 
-  return { run, cancel, dispose };
+  async function whenPainted() {
+    // A newer size or measure may supersede the awaited layout.
+    while (finish) {
+      await painted;
+    }
+  }
+
+  return { run, cancel, dispose, whenPainted };
 }

@@ -94,9 +94,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   status.setAttribute("data-severity", "warning");
   container.append(viewport, status);
 
+  const backgroundLayout = typeof Worker === "function" ? createCompactLayout() : undefined;
   const map = createTreemapMap(mb, palette, viewport, {
     size: "compact",
-    backgroundLayout: typeof Worker === "function" ? createCompactLayout() : undefined,
+    backgroundLayout,
     getState: () => state,
     hover: options.hover,
     onActivate(cell) {
@@ -260,6 +261,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     },
     async refresh() {
       await watch?.refresh();
+      await backgroundLayout?.whenPainted();
     },
   });
 }

@@ -1094,13 +1094,21 @@ async function main() {
   background.handle.follow(breakdownAnswer("done", TREE));
   assert.equal(background.watch.options.encoding, "compact");
   background.watch.apply({ index_status: "done", node: TREE });
+  let refreshed = false;
+  const refresh = background.handle.refresh().then(() => {
+    refreshed = true;
+  });
+  await Promise.resolve();
   const first = workers[0];
   background.setControls({ metric: "files", includeIgnored: true });
   const second = workers[1];
   assert.ok(first.terminated);
   await first.reply();
   assert.equal(background.inspect().cells.length, 0, "a superseded layout cannot draw");
+  assert.equal(refreshed, false, "refresh waits for the replacement layout");
   await second.reply();
+  await refresh;
+  assert.equal(refreshed, true);
   delete global.Worker;
   const synchronous = mount();
   synchronous.setControls({ metric: "files", includeIgnored: true });
