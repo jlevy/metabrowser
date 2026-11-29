@@ -3,9 +3,9 @@ type: is
 id: is-01m8amasgvvv1ydqchcttqw0dc
 title: "PDF preview golden fails under devtools.run_goldens on macOS: C.UTF-8 locale makes BSD sed reject PDF bytes"
 kind: bug
-status: in_progress
+status: closed
 priority: 3
-version: 6
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/957
@@ -16,10 +16,10 @@ dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-11-26T00:33:19.386Z
-updated_at: 2026-11-29T03:30:32.079Z
+updated_at: 2026-11-29T03:49:12.339Z
 started_at: 2026-11-29T03:12:39.757Z
-closed_at: 2026-11-29T03:13:55.090Z
-close_reason: Fixed locally in b160d2c9ec1a7d3e39d5d0418b4116dc099468db. The binary PDF sed sets LC_ALL=C only for its own process. Reproduced on unchanged b0c894fe7 with env -u LC_ALL make test-goldens GOLDENS=tests/golden/cli-api-pdf-preview.tryscript.md (16 passed, 2 failed, BSD sed illegal byte sequence); identical command after fix passed 18/18. Pinned Flowmark 0.3.2 check, codespell, normal commit hooks, and git diff --check passed. Local commit awaits integration.
+closed_at: 2026-11-29T03:49:12.338Z
+close_reason: "Merged PR #957 exact reviewed head b160d2c9ec1a7d3e39d5d0418b4116dc099468db as338b0f044f4026d587500191dbcd5bc8d5ef9700 after successful exact main46220735735. Independent senior Review A https://github.com/jlevy/metabrowser/pull/957#pullrequestreview-6101209341 clear and independently passed18/18 macOS golden commands. Exact candidate CI46219468597 success with documented golden-only Chrome skip. Exact postmerge mainCI46221419015 attempt1 completed success:47 successful jobs including all20Chrome, only standalone stack-integration skip. https://github.com/jlevy/metabrowser/actions/runs/46221419015. The golden scopes LC_ALL=C to its binary sed operation; production renderer and surrounding locale unchanged."
 resolution: null
 duplicate_of: null
 ---
