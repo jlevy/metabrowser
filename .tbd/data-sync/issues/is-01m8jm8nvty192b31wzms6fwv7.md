@@ -3,9 +3,9 @@ type: is
 id: is-01m8jm8nvty192b31wzms6fwv7
 title: Distinguish canceled Pulls catalog reads in the link-card Chrome test
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/956
@@ -17,8 +17,12 @@ parent_id: is-01m8hmakgyx3k77mn13v0yj6ek
 hold: null
 hold_until: null
 created_at: 2026-11-29T03:06:05.551Z
-updated_at: 2026-11-29T03:15:23.950Z
+updated_at: 2026-11-29T03:40:31.243Z
 started_at: 2026-11-29T03:08:28.284Z
+closed_at: 2026-11-29T03:40:31.242Z
+close_reason: "Merged PR #956 exact reviewed head 0804e95b54751929aa3e5651d27498e3d71eecb9 as cb1c7dcb260a11740c907f804320b482f4e361a3. Independent senior Review A https://github.com/jlevy/metabrowser/pull/956#pullrequestreview-6101208019 clear; exact candidate CI46219429700 success. Exact postmerge main CI46220735735 attempt1 completed success:47 successful jobs including all20Chrome, only standalone stack-integration skip. https://github.com/jlevy/metabrowser/actions/runs/46220735735. Test-only conditional-304 cancellation correction; production code unchanged."
+resolution: null
+duplicate_of: null
 ---
 Native preflight mb-gxxe reproduced net::ERR_ABORTED for the pull-list API after the served-document link-card test completed its behavioral checks. Identify the request initiator and cancellation reason, preserve card and network failure coverage, and keep the native preflight finding independent of the CLI release gate unless runtime behavior is implicated.
 
