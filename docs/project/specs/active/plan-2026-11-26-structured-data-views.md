@@ -95,16 +95,26 @@ container.
 | Empty mapping or sequence | Empty-state text identifies the container kind | Tree and Source remain available |
 | Multi-document YAML | A document index with ordered, individually addressable roots | Open a document using the same shape rules |
 
-The node table renders the initial preview at `PREVIEW_DEPTH` in
-`structured-node-table.js`. Each page reserves its root rows first and shares the
+The node table requests `PREVIEW_DEPTH` and `VALUES_PAGE_SIZE` from
+`structured-node-table.js`. The projection reserves its root rows first and shares the
 remaining `PAGE_MAX` rows among sibling containers.
-A disclosure chevron expands the rows below its field in place.
-It keeps focus on that control and leaves the surrounding rows visible.
-A compact JSON preview identifies the value in the disclosure.
-A condensed preview uses an ellipsis and gives the total number of keys or items.
-The chevron follows the text, and the control fits the existing row height.
-Use More to page through a branch beyond its preview.
-Tree keeps its disclosure, expansion and virtualization behavior.
+An inline preview opens a branch only when it includes the whole first page.
+A shorter preview can label a collapsed branch.
+Opening that branch reads its first page directly, so a small mapping’s keys appear
+together.
+
+A compact JSON preview appears as text with a muted count of keys or items.
+The preview’s ellipsis marks omitted text.
+A separate **More…** disclosure expands the branch in place, keeps focus on the opener,
+and fits the existing row height.
+When the branch is open, its chevron collapses it.
+
+The root and each branch page through immediate siblings.
+An indented ellipsis and **More…** follow the visible entries when another page exists.
+Paging replaces the current page in place and retains its previous offset.
+Failed reads leave the current rows available.
+Document changes cancel pending reads and reset page history.
+Oversized-file **Load more** remains a separate file-level action.
 
 Three levels show the useful nested fields in the Universe People sample without
 reaching the inline row cap.

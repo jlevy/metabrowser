@@ -8,11 +8,15 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
 /** @typedef {{segment: Segment, node: ProjectionNode}} Child */
 /** @typedef {{status: string, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
 /** @typedef {{document: number, path: Segment[], offset: number}} Position */
-/** @typedef {(position: Position, signal: AbortSignal, depth: number) => Promise<Page>} ReadPage */
+/** @typedef {(position: Position, signal: AbortSignal, depth: number, limit?: number) => Promise<Page>} ReadPage */
 /** @typedef {(label: string, position: Position) => HTMLButtonElement} CreateRowCopy */
 
 // The depth-three Universe preview fit within the row budget across the sampled records.
 const PREVIEW_DEPTH = 3;
+// Keep each expanded page to a short list. The server separately bounds the
+// combined descendants included with the initial preview.
+const VALUES_PAGE_SIZE = 16;
+const MORE_LABEL = "More…";
 // Match the Tree preview's character budget. Work stops within that budget and uses
 // only the projected children already present, preserving numeric spelling and order.
 const PREVIEW_CHARS = 80;
@@ -141,42 +145,6 @@ export function mountNodeTable(host, readPage, options = {}) {
   let pending;
   /** @type {{dispose: () => void} | undefined} */
   let records;
-  let disposed = false;
-  let fitting = false;
-  /** @type {Set<{opener: HTMLElement, preview: HTMLElement, count: HTMLElement}>} */
-  const previews = new Set();
-
-  function fitPreviews() {
-    if (disposed || fitting) {
-      return;
-    }
-    fitting = true;
-    queueMicrotask(() => {
-      fitting = false;
-      if (disposed) {
-        return;
-      }
-      // Test the complete preview without its count, then reveal counts in one batch.
-      // One observer watches the table host, not each row; removed branches are pruned.
-      for (const item of previews) {
-        if (host.contains(item.opener)) {
-          item.count.hidden = true;
-        } else {
-          previews.delete(item);
-        }
-      }
-      const clipped = [...previews].filter(
-        ({ preview }) => preview.clientWidth > 0 && preview.scrollWidth > preview.clientWidth,
-      );
-      for (const item of clipped) {
-        item.count.hidden = false;
-      }
-    });
-  }
-  const observer = doc.defaultView?.ResizeObserver
-    ? new doc.defaultView.ResizeObserver(fitPreviews)
-    : undefined;
-  observer?.observe(host);
 
   /** @param {string} title @param {() => void} action */
   function button(title, action) {
@@ -202,6 +170,53 @@ export function mountNodeTable(host, readPage, options = {}) {
     label.className = "structured-node-text";
     label.textContent = text;
     return label;
+  }
+
+  /** @param {HTMLTableCellElement} cell @param {number} depth */
+  function indent(cell, depth) {
+    if (depth) {
+      cell.style.paddingInlineStart = `${depth}em`;
+    }
+  }
+
+  /** @param {HTMLTableSectionElement} body @param {number} depth @param {Node | null} before */
+  function controlCell(body, depth, before) {
+    const row = doc.createElement("tr");
+    const cell = doc.createElement("td");
+    cell.colSpan = 2;
+    indent(cell, depth);
+    row.append(cell);
+    body.insertBefore(row, before);
+    return { row, cell };
+  }
+
+  /**
+   * @param {HTMLTableCellElement} cell
+   * @param {(() => void) | undefined} previous
+   * @param {(() => void) | undefined} next
+   * @param {string} context
+   */
+  function addPaging(cell, previous, next, context) {
+    const controls = doc.createElement("div");
+    controls.className = "structured-page-controls";
+    if (next) {
+      const continuation = doc.createElement("span");
+      continuation.className = "structured-page-continuation";
+      const ellipsis = doc.createElement("span");
+      ellipsis.className = "structured-branch-count";
+      ellipsis.textContent = "…";
+      ellipsis.setAttribute("aria-hidden", "true");
+      const more = button(MORE_LABEL, next);
+      more.setAttribute("aria-label", `${MORE_LABEL} ${context}`);
+      continuation.append(ellipsis, more);
+      controls.append(continuation);
+    }
+    if (previous) {
+      const back = button("Previous page", previous);
+      back.setAttribute("aria-label", `Previous page ${context}`);
+      controls.append(back);
+    }
+    cell.append(controls);
   }
 
   /** @param {HTMLElement} field @param {ProjectionNode} node @param {Position} address @param {AbortSignal} signal */
@@ -242,9 +257,7 @@ export function mountNodeTable(host, readPage, options = {}) {
         ),
       );
       key.append(field);
-      if (parent.path.length) {
-        key.style.paddingInlineStart = `${parent.path.length}em`;
-      }
+      indent(key, parent.path.length);
       const value = doc.createElement("td");
       row.append(key, value);
       body.insertBefore(row, before);
@@ -259,65 +272,88 @@ export function mountNodeTable(host, readPage, options = {}) {
       const end = doc.createComment("");
       body.insertBefore(end, before);
       const initial = node.children ?? [];
-      let visible = initial;
+      const firstPageSize = Math.min(node.child_count, VALUES_PAGE_SIZE);
+      // The projection shares a budget across siblings and can supply just a
+      // prefix here. It is useful as a label, but cannot stand in for a page.
+      let visible = initial.length >= firstPageSize ? initial.slice(0, firstPageSize) : [];
       let offset = 0;
-      let next = initial.length < node.child_count ? initial.length : null;
-      let expanded = initial.length > 0;
+      let next = visible.length && visible.length < node.child_count ? visible.length : null;
+      let expanded = visible.length > 0;
+      /** @type {number[]} */
+      const previousOffsets = [];
       let loading = false;
       let failure = "";
+      /** @type {HTMLTableRowElement | undefined} */
+      let controlsRow;
+      const subject = typeof segment === "number" ? `item ${segment}` : segment || '""';
       const opener = button("", () => {
         options.onSelect?.(address);
         expanded = !expanded;
+        redraw();
         if (expanded && !visible.length && !failure && !loading) {
           void load(0);
-        } else {
-          redraw();
         }
       });
       opener.className = "btn structured-branch-toggle disclosure-toggle";
+      const moreLabel = doc.createElement("span");
+      moreLabel.textContent = MORE_LABEL;
       const chevron = doc.createElement("span");
       chevron.className = "structured-branch-chevron";
       chevron.setAttribute("aria-hidden", "true");
       chevron.innerHTML = doc.defaultView?.MetabrowserIcons?.toggle ?? "";
       const summary = valuePreview(node, PREVIEW_CHARS);
       const count = total(node);
-      opener.setAttribute("aria-label", `${summary.text} (${count})`);
-      opener.setAttribute("data-tip-text", `${summary.text} (${count})`);
       const preview = doc.createElement("span");
       preview.className = "structured-branch-preview";
       preview.textContent = summary.text;
+      preview.setAttribute("data-tip-text", `${summary.text} (${count})`);
       const countLabel = doc.createElement("span");
       countLabel.className = "structured-branch-count";
-      countLabel.textContent = ` (${count})`;
-      countLabel.hidden = summary.complete;
-      if (summary.complete) {
-        previews.add({ opener, preview, count: countLabel });
-      }
-      opener.replaceChildren(preview, countLabel, chevron);
-      const text = inlineValue(opener);
+      countLabel.textContent = `(${count})`;
+      opener.replaceChildren(moreLabel, chevron);
+      const text = inlineValue(preview);
+      text.classList.add("structured-branch-summary");
+      text.append(countLabel, opener);
       addValueCopy(text, node, address, signal);
       value.append(text);
       redraw();
 
       function redraw() {
-        fitPreviews();
         opener.setAttribute("aria-expanded", String(expanded));
+        opener.setAttribute(
+          "aria-label",
+          expanded
+            ? `Collapse ${subject} (${count})`
+            : `${MORE_LABEL} expand ${subject} (${count})`,
+        );
+        moreLabel.hidden = expanded;
         opener.classList.toggle("expanded", expanded);
         while (row.nextSibling && row.nextSibling !== end) {
+          if (row.nextSibling.contains(doc.activeElement)) {
+            opener.focus({ preventScroll: true });
+          }
           row.nextSibling.remove();
         }
-        if (!expanded) {
+        if (expanded) {
+          drawChildren(body, visible, address, end, signal);
+        }
+        drawControls();
+      }
+
+      function drawControls() {
+        controlsRow?.remove();
+        controlsRow = undefined;
+        const previous = previousOffsets.at(-1);
+        if (!expanded || (!loading && !failure && previous === undefined && next === null)) {
           return;
         }
-        drawChildren(body, visible, address, end, signal);
-        if (!loading && !failure && !offset && next === null) {
-          return;
-        }
-        const controls = doc.createElement("tr");
-        const cell = doc.createElement("td");
-        cell.colSpan = 2;
+        const { row: pagingRow, cell } = controlCell(body, address.path.length, end);
+        controlsRow = pagingRow;
         if (failure) {
           showFailure(cell, failure, address);
+          if (!visible.length) {
+            cell.append(button("Retry", () => void load(offset, "open")));
+          }
         } else if (loading) {
           cell.setAttribute("role", "status");
           const delayed = doc.createElement("div");
@@ -331,55 +367,68 @@ export function mountNodeTable(host, readPage, options = {}) {
           delayed.append(spinner);
           cell.append(delayed, label);
         }
-        if (!loading && offset) {
-          cell.append(button("First page", () => void load(0, true)));
-        }
-        if (!loading && next !== null) {
+        if (!loading) {
           const target = next;
-          cell.append(button(failure ? "Retry" : "More", () => void load(target, true)));
+          addPaging(
+            cell,
+            previous !== undefined ? () => void load(previous, "back") : undefined,
+            target !== null ? () => void load(target, "forward") : undefined,
+            `in ${subject}`,
+          );
         }
-        controls.append(cell);
-        body.insertBefore(controls, end);
       }
 
-      /** @param {number} target @param {boolean} [restoreFocus] */
-      async function load(target, restoreFocus = false) {
+      /** @param {number} target @param {"open" | "back" | "forward"} [direction] */
+      async function load(target, direction = "open") {
         if (loading || signal.aborted) {
           return;
         }
-        loading = true;
-        failure = "";
-        if (restoreFocus) {
+        if (direction !== "open" || failure) {
           opener.focus();
         }
-        redraw();
+        loading = true;
+        failure = "";
+        drawControls();
+        let changedPage = false;
         try {
-          const page = await readPage({ ...address, offset: target }, signal, 1);
+          const page = await readPage({ ...address, offset: target }, signal, 1, VALUES_PAGE_SIZE);
+          if (signal.aborted || end.parentNode !== body) {
+            return;
+          }
           if (page.status !== "ready" || !page.node) {
             failure = structuredFailure(page, "Values");
             return;
           }
+          if (direction === "forward") {
+            previousOffsets.push(offset);
+          } else if (direction === "back") {
+            previousOffsets.pop();
+          }
           visible = page.children ?? [];
           offset = target;
           next = page.next_offset ?? null;
+          changedPage = true;
         } catch (error) {
           failure = structuredFailure(error, "Values");
         } finally {
           loading = false;
           if (!signal.aborted && end.parentNode === body) {
-            redraw();
+            if (changedPage) {
+              redraw();
+            } else {
+              drawControls();
+            }
           }
         }
       }
     }
   }
 
-  /** @param {Page} [loaded] */
-  async function show(loaded) {
+  /** @param {Page} [loaded] @param {boolean} [focusTable] */
+  async function show(loaded, focusTable = false) {
     pending?.abort();
     records?.dispose();
     records = undefined;
-    previews.clear();
     const request = new AbortController();
     pending = request;
     const address = position;
@@ -392,6 +441,7 @@ export function mountNodeTable(host, readPage, options = {}) {
     /** @type {HTMLButtonElement[]} */
     const continueButtons = [];
     let loadingMore = false;
+    let paging = false;
     /** @param {"top" | "bottom"} placement @param {Page} page */
     function showPartial(placement, page) {
       const loadMore = page.can_load_more ? options.loadMore : undefined;
@@ -421,7 +471,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       if (loadMore && action) {
         continueButtons.push(action);
         action.addEventListener("click", async () => {
-          if (loadingMore || request.signal.aborted) {
+          if (loadingMore || paging || request.signal.aborted) {
             return;
           }
           loadingMore = true;
@@ -432,7 +482,12 @@ export function mountNodeTable(host, readPage, options = {}) {
           let failure;
           let status;
           try {
-            const expanded = await loadMore(address, request.signal, PREVIEW_DEPTH);
+            const expanded = await loadMore(
+              address,
+              request.signal,
+              PREVIEW_DEPTH,
+              VALUES_PAGE_SIZE,
+            );
             if (!request.signal.aborted && expanded.status === "ready" && expanded.node) {
               await show(expanded);
               return;
@@ -466,7 +521,8 @@ export function mountNodeTable(host, readPage, options = {}) {
     }
 
     try {
-      const page = loaded ?? (await readPage(address, request.signal, PREVIEW_DEPTH));
+      const page =
+        loaded ?? (await readPage(address, request.signal, PREVIEW_DEPTH, VALUES_PAGE_SIZE));
       if (request.signal.aborted) {
         return;
       }
@@ -518,6 +574,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       const container = isContainer(node);
       const table = doc.createElement("table");
       table.className = "data-grid structured-node-grid";
+      table.tabIndex = -1;
       const header = doc.createElement("tr");
       const hasChildren = container && node.child_count > 0;
       const headers = hasChildren
@@ -547,27 +604,65 @@ export function mountNodeTable(host, readPage, options = {}) {
         row.append(value);
         body.append(row);
       }
-      table.append(head, body);
-      content.append(table);
       const previous = earlierPages.at(-1);
-      if (previous !== undefined) {
-        content.append(
-          button("Previous page", () => {
-            earlierPages.pop();
-            position = { ...address, offset: previous };
-            void show();
-          }),
+      const next = page.next_offset;
+      if (previous !== undefined || next != null) {
+        const { cell } = controlCell(body, 0, null);
+        const notice = doc.createElement("div");
+        /** @param {number} target @param {boolean} forward */
+        async function turnPage(target, forward) {
+          if (paging || loadingMore || request.signal.aborted) {
+            return;
+          }
+          paging = true;
+          table.setAttribute("aria-busy", "true");
+          notice.replaceChildren();
+          let message;
+          const nextPosition = { ...address, offset: target };
+          try {
+            const result = await readPage(
+              nextPosition,
+              request.signal,
+              PREVIEW_DEPTH,
+              VALUES_PAGE_SIZE,
+            );
+            if (request.signal.aborted) {
+              return;
+            }
+            if (result.status === "ready" && result.node) {
+              if (forward) {
+                earlierPages.push(address.offset);
+              } else {
+                earlierPages.pop();
+              }
+              position = nextPosition;
+              // Retain focus if it stayed in the table while the read ran.
+              void show(result, table.contains(doc.activeElement));
+              return;
+            }
+            message = structuredFailure(result, "Values");
+          } catch (error) {
+            message = structuredFailure(error, "Values");
+          } finally {
+            paging = false;
+            table.removeAttribute("aria-busy");
+          }
+          if (!request.signal.aborted) {
+            showFailure(notice, message, address);
+          }
+        }
+        cell.append(notice);
+        addPaging(
+          cell,
+          previous !== undefined ? () => void turnPage(previous, false) : undefined,
+          next != null ? () => void turnPage(next, true) : undefined,
+          "values",
         );
       }
-      const next = page.next_offset;
-      if (next != null) {
-        content.append(
-          button("Next page", () => {
-            earlierPages.push(address.offset);
-            position = { ...address, offset: next };
-            void show();
-          }),
-        );
+      table.append(head, body);
+      content.append(table);
+      if (focusTable) {
+        table.focus({ preventScroll: true });
       }
       if (page.preview) {
         showPartial("bottom", page);
@@ -584,9 +679,6 @@ export function mountNodeTable(host, readPage, options = {}) {
   return {
     ready: show(),
     dispose() {
-      disposed = true;
-      observer?.disconnect();
-      previews.clear();
       pending?.abort();
       records?.dispose();
     },

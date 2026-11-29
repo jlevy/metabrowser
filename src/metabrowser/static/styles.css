@@ -6642,14 +6642,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
     pointer-events: auto;
   }
 }
-.structured-node-grid .structured-branch-toggle {
+.structured-branch-summary,
+.structured-page-controls,
+.structured-page-continuation {
   display: flex;
   align-items: center;
   gap: var(--section-disclosure-chevron-gap);
-  box-sizing: border-box;
-  inline-size: max-content;
-  max-inline-size: 100%;
-  min-inline-size: 0;
+}
+.structured-page-controls {
+  flex-wrap: wrap;
+}
+.structured-node-grid .structured-branch-toggle,
+.structured-node-grid .structured-page-controls .btn {
+  display: flex;
+  align-items: center;
+  gap: var(--section-disclosure-chevron-gap);
+  flex-shrink: 0;
   block-size: 1lh;
   padding-block: 0;
   font-size: var(--body-font-size);
@@ -6660,15 +6668,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .structured-branch-count {
   flex-shrink: 0;
   color: var(--muted);
+  white-space: nowrap;
 }
 .structured-branch-chevron {
   display: flex;
   flex-shrink: 0;
-  margin-inline-start: auto;
 }
 @media print {
   .metabrowser-structured-fence + pre[hidden] {

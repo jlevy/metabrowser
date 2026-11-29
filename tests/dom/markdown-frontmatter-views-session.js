@@ -113,6 +113,10 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
       if (params.tree) {
         return { status: "ready", tree_value: { key: null } };
       }
+      assert.deepEqual(
+        [JSON.parse(params.node), params.offset, params.depth, params.limit],
+        [[], 0, 3, 16],
+      );
       return { status: "ready", node: { kind: "string", child_count: 0, value: "sample" } };
     },
     async loadStructuredTree() {
@@ -412,7 +416,10 @@ async function main() {
             assert.deepEqual(address, ["roles"]);
             return { status: "ready", source_text: exact, source_start_line: 7 };
           }
-          assert.equal(params.depth, address.length ? 1 : 3);
+          assert.deepEqual(
+            [params.offset, params.depth, params.limit],
+            [0, address.length ? 1 : 3, 16],
+          );
           const array = { kind: "array", child_count: 2 };
           return !address.length
             ? {
@@ -480,7 +487,21 @@ async function main() {
       }
       await turn();
     }
-    await click("[…] (2 items)");
+    const rolesRow = host.find(
+      (node) => node.localName === "tr" && node.firstChild?.textContent === "roles",
+    );
+    const disclosure = rolesRow.find((node) => node.getAttribute?.("aria-expanded") === "false");
+    const preview = rolesRow.querySelector(".structured-branch-preview");
+    const count = rolesRow.querySelector(".structured-branch-count");
+    assert.equal(preview.textContent, "[…]");
+    assert.equal(count.textContent, "(2 items)");
+    assert.ok(!disclosure.contains(preview) && !disclosure.contains(count));
+    const openRoles = disclosure.getAttribute("aria-label");
+    assert.equal(openRoles, "More… expand roles (2 items)");
+    await click(openRoles);
+    assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(fetches, [[], ["roles"]]);
+    assert.ok(host.textContent.includes("editor"));
     const titleRow = host.find(
       (node) => node.localName === "tr" && node.firstChild?.textContent === "title",
     );
@@ -514,6 +535,7 @@ async function main() {
     assert.equal(details.listeners.has("toggle"), false);
     summaryText.push({
       article: inert ? "sanitized" : "trusted",
+      disclosure: openRoles,
       opened: fetches,
       leaf,
       row: clipboard,

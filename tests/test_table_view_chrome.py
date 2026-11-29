@@ -24,6 +24,8 @@ shell's own page, and measures what no browserless DOM computes:
   left; and a reload returns there too.
 - the structured kind's Values tab draws a JSON record list and its nested values in
   the shared grid, and presents a mapping and a mixed list in the structured node table;
+- Values paging replaces rows at the root and inside a branch, and its continuation
+  aligns with the child keys without making the row taller;
 - scalar copy controls sit beside their own fields and reveal independently without
   shading the row;
 - an embedded Markdown Source excerpt numbers and wraps its own lines and preserves CRLF
@@ -107,9 +109,16 @@ def _write_folder(root: Path) -> None:
     (root / "records.json").write_text(json.dumps(records), encoding="utf-8")
     (root / "mapping.json").write_text('{"name": "metabrowser"}', encoding="utf-8")
     (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
-    (root / "previews.json").write_text(
-        json.dumps({"tiny": [1, 2], "long": ["wide" * 15]}), encoding="utf-8"
-    )
+    # Siblings share the inline projection budget, so "small" and "large" both
+    # start with a partial preview. The root and the large branch cross a page.
+    previews = {
+        "tiny": [1, 2],
+        "long": ["wide" * 15],
+        "small": list(range(9)),
+        "large": list(range(19)),
+        **{f"sibling-{index}": list(range(16)) for index in range(15)},
+    }
+    (root / "previews.json").write_text(json.dumps(previews), encoding="utf-8")
     (root / "frontmatter.md").write_bytes(
         b"---\r\ntitle: " + b"unbroken" * 30 + b"\r\n"
         b"person: {section: {slot: {roles: [host,\r\n editor]}}}\r\n"
@@ -277,13 +286,14 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     }
     assert measured["previewFit"] == {
         "tinyWhole": True,
-        "tinyCountHidden": True,
+        "tinyCountShown": True,
         "completeLongPreview": True,
         "longClipped": True,
         "longCountShown": True,
         "countFits": True,
-        "chevronFits": True,
-        "chevronAfterCount": True,
+        "controlFitsAfterCount": True,
+        "outsideControl": True,
+        "countMuted": True,
     }
     assert measured["initialFrontmatter"] == {
         "keys": ["title", "person", "section", "slot"],
