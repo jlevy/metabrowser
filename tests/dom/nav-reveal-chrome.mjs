@@ -690,24 +690,35 @@ try {
     `document.querySelector('#tab-pulls .github-pulls-item[data-number="106"] .github-pull-file-row') !== null`,
     "#106's changed files are read",
   );
-  // The file tree draws the rows near the view, so the list is scrolled down to the file.
-  await waitFor(
-    `(async () => {
-      const scroller = document.getElementById("tree-content");
-      for (let turn = 0; turn < 40 && document.querySelector(${JSON.stringify(clicked)}) === null; turn += 1) {
-        scroller.scrollTop += 300;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // A virtualized row can be mounted below the viewport. Scroll within the list
+  // until the row is visible, then capture its position and click in the same turn.
+  const clickedFrom = await evaluate(`(async () => {
+    const scroller = document.getElementById("tree-content");
+    const deadline = performance.now() + ${STEP_MS};
+    while (performance.now() < deadline) {
+      const row = document.querySelector(${JSON.stringify(clicked)});
+      const before = ${PANE(clicked)};
+      if (row && before.row?.inView && scroller.scrollTop > 0) {
+        row.click();
+        return before;
       }
-      return document.querySelector(${JSON.stringify(clicked)}) !== null;
-    })()`,
-    "#106's mod_040.py is drawn",
-  );
-  await evaluate(
-    `document.querySelector(${JSON.stringify(clicked)}).scrollIntoView({ block: "center" })`,
-  );
-  await frames();
-  const beforeClick = await scrollTop();
-  await evaluate(`document.querySelector(${JSON.stringify(clicked)}).click()`);
+      if (!row) {
+        scroller.scrollBy({ top: 300, behavior: "instant" });
+      } else if (!before.row?.travelling) {
+        const view = scroller.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        scroller.scrollBy({ top: (box.top + box.bottom - view.top - view.bottom) / 2, behavior: "instant" });
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    return null;
+  })()`);
+  if (clickedFrom === null) {
+    throw new Error(
+      `#106's mod_040.py never came into view: ${JSON.stringify(await evaluate(PANE(clicked)))}`,
+    );
+  }
+  const beforeClick = clickedFrom.row.at[4];
   await waitFor(
     `location.pathname === "/pull/106/files/src/app/plugins/github/mod_040.py"`,
     "the clicked file's address",
