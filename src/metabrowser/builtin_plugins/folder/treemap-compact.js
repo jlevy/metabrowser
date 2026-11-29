@@ -21,6 +21,7 @@
 // deep one is the costliest body the route serves (ROLLUP_BODY_CACHE_ENTRIES
 // in settings.py).
 
+import { createCompactLayout } from "./treemap-compact-layout.js";
 import {
   createTreemapMap,
   isCompleteSnapshot,
@@ -31,6 +32,7 @@ import {
   treemapRollupQuery,
   withOuterBox,
 } from "./treemap-map.js";
+import { decodeRollupEnvelope } from "./treemap-rollup-decode.js";
 
 /** @typedef {{classFor: (key: string) => string, styleFor: (key: string) => string, paint: (element: HTMLElement, key: string) => void}} TreemapPalette */
 /** @typedef {{metric: "size" | "files", includeIgnored: boolean}} TreemapState */
@@ -74,6 +76,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   /** The map's own last answer. */
   /** @type {Record<string, any> | null} */
   let envelope = null;
+  /** @type {Record<string, any> | null} */
+  let tree = null;
   let failed = false;
   let lastWidth = -1;
   /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
@@ -92,6 +96,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
 
   const map = createTreemapMap(mb, palette, viewport, {
     size: "compact",
+    backgroundLayout: typeof Worker === "function" ? createCompactLayout() : undefined,
     getState: () => state,
     hover: options.hover,
     onActivate(cell) {
@@ -118,6 +123,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       {
         active: () => mb.viewState.isActive(activeContainer),
         ...treemapRollupQuery(),
+        encoding: "compact",
         /** @param {unknown} error */
         onError(error) {
           if (disposed) {
@@ -138,7 +144,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
         if (disposed || retainTreemap(envelope, next)) {
           return;
         }
-        envelope = next;
+        envelope = decodeRollupEnvelope(next);
+        tree = envelope.node ? withOuterBox(envelope.node) : null;
         failed = false;
         status.textContent = "";
         status.className = "";
@@ -188,7 +195,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       return;
     }
     lastWidth = viewport.clientWidth;
-    map.render(envelope?.node ? withOuterBox(envelope.node) : null, {
+    map.render(tree, {
       placeholderHtml: TREEMAP_LOADING_HTML,
     });
   }

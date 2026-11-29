@@ -1066,6 +1066,59 @@ async function main() {
   });
   narrow.handle.dispose();
 
+  // A resize or measure change can overtake a worker reply, even after terminate().
+  // Deliver replies deliberately out of order over the real worker entry point.
+  const workers = [];
+  global.Worker = class {
+    constructor(url) {
+      this.url = new URL(url);
+      this.url.searchParams.set("testWorker", String(workers.length));
+      workers.push(this);
+    }
+    postMessage(request) {
+      this.request = structuredClone(request);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+    async reply() {
+      if (!this.receive) {
+        await import(this.url);
+        this.receive = global.onmessage;
+      }
+      global.postMessage = (data) => this.onmessage({ data: structuredClone(data) });
+      this.receive({ data: this.request });
+    }
+  };
+  const background = mount();
+  background.handle.follow(breakdownAnswer("done", TREE));
+  assert.equal(background.watch.options.encoding, "compact");
+  background.watch.apply({ index_status: "done", node: TREE });
+  const first = workers[0];
+  background.setControls({ metric: "files", includeIgnored: true });
+  const second = workers[1];
+  assert.ok(first.terminated);
+  await first.reply();
+  assert.equal(background.inspect().cells.length, 0, "a superseded layout cannot draw");
+  await second.reply();
+  delete global.Worker;
+  const synchronous = mount();
+  synchronous.setControls({ metric: "files", includeIgnored: true });
+  synchronous.handle.follow(breakdownAnswer("done", TREE));
+  synchronous.watch.apply({ index_status: "done", node: TREE });
+  assert.deepEqual(background.inspect().cells, synchronous.inspect().cells, "same visible cells");
+  background.resize(650);
+  assert.equal(second.request.tree, undefined, "a resize reuses the worker's tree");
+  await second.reply();
+  background.resize(550);
+  background.handle.dispose();
+  await second.reply();
+  assert.equal(background.inspect(), null, "a disposed worker cannot recreate the map");
+  assert.ok(second.terminated);
+  synchronous.handle.dispose();
+  delete global.onmessage;
+  delete global.postMessage;
+
   console.log(JSON.stringify({ steps, warnings }, null, 2));
 }
 
