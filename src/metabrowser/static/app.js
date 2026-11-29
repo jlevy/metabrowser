@@ -629,9 +629,6 @@ function applyDocMaxChars(chars, persist) {
 
 function applyInterfaceFont(font, persist) {
   document.documentElement.setAttribute("data-app-font", font);
-  const host =
-    /** @type {Window & {MetabrowserNativeNavigation?: {reportInterfaceFont(): void}}} */ (window);
-  host.MetabrowserNativeNavigation?.reportInterfaceFont?.();
   if (persist) {
     writePrefCookie(INTERFACE_FONT_KEY, font);
   }
@@ -676,28 +673,18 @@ function initSettingsControl() {
     // Font-set dropdown: options come from the markup (server _FONT_SETS). Keep
     // the stored value if it is still a known option, else fall back to the
     // first (default) option, then apply and wire instant change.
-    const fontSelect = /** @type {HTMLSelectElement | null} */ (
+    var fontSelect = /** @type {HTMLSelectElement | null} */ (
       document.getElementById("app-font-select")
     );
     if (fontSelect) {
-      const syncInterfaceFont = () => {
-        fontSelect.value = getStoredInterfaceFont();
-        if (!fontSelect.value) {
-          fontSelect.selectedIndex = 0;
-        }
-        applyInterfaceFont(fontSelect.value, false);
-      };
-      syncInterfaceFont();
-      // Already-open pages share the preference cookie with other project windows.
-      window.addEventListener("focus", syncInterfaceFont);
-      window.addEventListener("pageshow", syncInterfaceFont);
-      window.cookieStore?.addEventListener("change", (event) => {
-        if (
-          [...event.changed, ...event.deleted].some((cookie) => cookie.name === INTERFACE_FONT_KEY)
-        ) {
-          syncInterfaceFont();
-        }
-      });
+      var storedFont = getStoredInterfaceFont();
+      if (storedFont) {
+        fontSelect.value = storedFont;
+      }
+      if (!fontSelect.value) {
+        fontSelect.selectedIndex = 0;
+      }
+      applyInterfaceFont(fontSelect.value, false);
       fontSelect.addEventListener("change", (event) => {
         var select = event.currentTarget;
         if (select instanceof HTMLSelectElement) {
