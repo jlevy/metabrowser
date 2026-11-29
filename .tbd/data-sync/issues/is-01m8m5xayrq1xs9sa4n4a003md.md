@@ -5,7 +5,7 @@ title: Use shared weights for structured keys and values
 kind: task
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -20,6 +20,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/961#pullrequestreview-6104012549
     at: 2026-11-29T17:39:56.147Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/cc5047c9cc0b2dcdbf947a3d17d4c6eb8e56ed11
+    at: 2026-11-29T18:31:48.245Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46295690455
+    at: 2026-11-29T18:31:48.246Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -27,7 +33,7 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:33:42.743Z
-updated_at: 2026-11-29T17:39:56.148Z
+updated_at: 2026-11-29T18:31:48.246Z
 started_at: 2026-11-29T17:34:23.972Z
 ---
 Keep the shared syntax palette while making typed scalar values bold and mapping keys regular in YAML and JSON Values and Tree. Use the existing design-system weight tokens.
