@@ -1,6 +1,9 @@
 // Execute the production planner, file adapter, excerpt adapter and both renderers.
 const assert = require("node:assert/strict");
-const fixture = require("../fixtures/structured-initial-expansion.json");
+const fixture = {
+  ...require("../fixtures/structured-initial-expansion.json"),
+  ...require("../fixtures/structured-initial-expansion-boundary.json"),
+};
 const { FakeElement } = require("./pulls-test-dom.js");
 class Element extends FakeElement {
   scrollTop = 0;

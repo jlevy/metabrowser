@@ -63,9 +63,16 @@ def test_recording_matches_the_bounded_projection() -> None:
             for depth in (1, 2, 4)
         },
     }
+    edge_cases = ("exact-root", "overflow-root", "nested-exact")
+    boundary = {name: recording.pop(name) for name in edge_cases}
     check_recording(
         "structured-initial-expansion.json",
         recording,
+        transcript="cli-ui-structured-initial-expansion.tryscript.md",
+    )
+    check_recording(
+        "structured-initial-expansion-boundary.json",
+        boundary,
         transcript="cli-ui-structured-initial-expansion.tryscript.md",
     )
 

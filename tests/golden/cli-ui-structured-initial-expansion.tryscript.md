@@ -38,6 +38,34 @@ $ node tests/dom/structured-initial-expansion-session.js
       ]
     },
     {
+      "shape": "large-root",
+      "context": "standalone",
+      "valuesRows": 16,
+      "treeRows": 1,
+      "opened": []
+    },
+    {
+      "shape": "large-root",
+      "context": "embedded",
+      "valuesRows": 16,
+      "treeRows": 1,
+      "opened": []
+    },
+    {
+      "shape": "incomplete",
+      "context": "standalone",
+      "valuesRows": 7,
+      "treeRows": 28,
+      "opened": []
+    },
+    {
+      "shape": "incomplete",
+      "context": "embedded",
+      "valuesRows": 7,
+      "treeRows": 8,
+      "opened": []
+    },
+    {
       "shape": "exact-root",
       "context": "standalone",
       "valuesRows": 16,
@@ -66,20 +94,6 @@ $ node tests/dom/structured-initial-expansion-session.js
       "opened": []
     },
     {
-      "shape": "large-root",
-      "context": "standalone",
-      "valuesRows": 16,
-      "treeRows": 1,
-      "opened": []
-    },
-    {
-      "shape": "large-root",
-      "context": "embedded",
-      "valuesRows": 16,
-      "treeRows": 1,
-      "opened": []
-    },
-    {
       "shape": "nested-exact",
       "context": "standalone",
       "valuesRows": 16,
@@ -96,20 +110,6 @@ $ node tests/dom/structured-initial-expansion-session.js
       "opened": [
         "branch"
       ]
-    },
-    {
-      "shape": "incomplete",
-      "context": "standalone",
-      "valuesRows": 7,
-      "treeRows": 28,
-      "opened": []
-    },
-    {
-      "shape": "incomplete",
-      "context": "embedded",
-      "valuesRows": 7,
-      "treeRows": 8,
-      "opened": []
     }
   ],
   "customDepths": [
