@@ -1,12 +1,13 @@
 // Render an ordered page of typed nodes. The caller owns the resource identity and
 // supplies the page reader so an embedded view can use the same rendering path.
+
+import { createCopyButton } from "./copy-button.js";
 import {
   DEFAULT_MAX_DEPTH,
   MAX_PROJECTION_DEPTH,
   normalize,
   plan,
 } from "./structured-expansion.js";
-import { createCopyButton } from "./copy-button.js";
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
 
 /** @typedef {string | number} Segment */
@@ -262,7 +263,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       let cursor = next;
       /** @type {number | null} */
       let followingCursor = next;
-      let remaining = Math.max(VALUES_PAGE_SIZE, count);
+      let remaining = count || VALUES_PAGE_SIZE;
       let bound = pageLimit;
       /** @type {Child[]} */
       const staged = [];

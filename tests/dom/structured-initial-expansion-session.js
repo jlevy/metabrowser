@@ -78,7 +78,11 @@ async function main() {
     createStructuredPageReader: async () => ({
       table: async (position, _signal, depth, limit) => {
         requests.push({ position, depth, limit });
-        assert.equal(position.offset, 0, "no automatic paging");
+        if (position.offset) {
+          assert.equal(position.offset, 14);
+          assert.equal(limit, 14, "a capped root page still doubles its visible rows");
+          return structuredClone(current.continuation);
+        }
         return structuredClone(current.pages[limit] ?? current.pages[16]);
       },
     }),
@@ -174,6 +178,17 @@ async function main() {
         wide.listeners.get("click")();
       }
       contexts.push({ shape: name, context, valuesRows: valueCount, treeRows: treeCount, opened });
+      if (name === "large-root" && context === "embedded") {
+        modes.get(host.firstChild)("structured-excerpt-view", "Table");
+        await turn();
+        const more = descendants(
+          host,
+          (node) => node.getAttribute?.("aria-label") === "More… values",
+        )[0];
+        more.listeners.get("click")();
+        await turn();
+        assert.equal(tableRows(host).length, 30, "header, doubled 28 rows and continuation");
+      }
       dispose();
       views.get("tree").dispose();
       host.remove();
