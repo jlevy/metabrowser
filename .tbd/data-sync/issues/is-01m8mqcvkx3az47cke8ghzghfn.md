@@ -5,7 +5,11 @@ title: Open Markdown Frontmatter with a bounded Values preview and consistent sp
 kind: bug
 status: in_progress
 priority: 2
-version: 6
+version: 7
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/969
+    at: 2026-11-29T23:11:11.450Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -19,7 +23,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:39:17.116Z
-updated_at: 2026-11-29T22:56:38.706Z
+updated_at: 2026-11-29T23:11:11.456Z
 started_at: 2026-11-29T22:46:49.520Z
 ---
 Open valid Markdown frontmatter in Values by default. Keep the embedded first draw within sixteen logical rows with More adjacent to the hidden entries. Tighten the heading-to-chooser gap and align the chooser-to-content gap across Values, Tree, and Source. Exercise navigation reset and keep diagnostic and fence behavior intact.
