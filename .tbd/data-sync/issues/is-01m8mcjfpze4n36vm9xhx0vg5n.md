@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m8mcjfpze4n36vm9xhx0vg5n
-title: Fit initial structured Values expansion within a context row budget
+title: Fit initial Values and Tree expansion within context row budgets
 kind: feature
 status: in_progress
 priority: 2
-version: 5
+version: 6
 delegate: codex@spud10.local
 labels:
   - design-system
@@ -17,7 +17,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T19:30:07.186Z
-updated_at: 2026-11-29T19:48:40.444Z
+updated_at: 2026-11-29T21:15:24.446Z
 started_at: 2026-11-29T19:32:49.093Z
 ---
-Make the shared structured Values renderer accept an initial line budget and depth limit. Use a 32-row standalone default and a 16-row default for Markdown frontmatter. Expand shallow complete branches deterministically while budget remains. Preserve manual cumulative paging and keep the rule reusable for YAML and JSON.
+Make the shared structured renderers accept reusable initial logical-row and depth policies. Use 32 rows standalone and 16 for Markdown frontmatter and structured fences, with default depth three. Allocate shallow complete projected pages deterministically, count representation overhead, preserve manual cumulative paging and virtualized wide Trees, and avoid automatic extra reads.
+
+## Notes
+
+Implemented in independent main-based PR https://github.com/jlevy/metabrowser/pull/964 at 9a8936a38ba26a66ddfbfbf6ba2651b8a1890d11. Five-step guided review is ready and pinned. Hosted CI and macOS passed. Local focused regressions, affected goldens, design/served Chrome, 80 serial tests, locked audits, and distribution/installed-wheel checks passed. Local full parallel tier passed 11,210 tests before existing parity timeout mb-8kpf and external-volume watcher failure mb-vk94. Remaining Chrome and goldens are running; Files-tab Chrome has a failure pending detailed report. Review-fix children mb-31j0, mb-4hgu and mb-jzqs are closed. Parent will coordinate independent review and combined regression with disclosure-motion PR #963; no merge authorized for this workroom.
