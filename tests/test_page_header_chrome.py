@@ -19,6 +19,9 @@ The same production renderers exercise one shared vertical rhythm (mb-wdoq): all
 compact metadata rows, labels and the summary included, have equal envelopes and gaps;
 the title keeps its larger gap, and wrapped commit refs keep the compact row stride,
 with Chrome’s default and raised minimum font preferences.
+Production Agent Session facts and family links and status, and an actually opened Pull
+error Details panel, retain the body role beneath the header’s measurement font; their
+explicit label and title roles remain intact.
 The stack's corresponding rows are measured against Pull in
 ``tests/test_github_stack_page_chrome.py``.
 

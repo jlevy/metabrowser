@@ -668,8 +668,11 @@ body line, summary control, and labelled button boxes in `static/styles.css`. It
 registered inherited length, computed once in the common header’s button font context,
 so a browser’s minimum font preference gives every row and wrapped ref the same resolved
 envelope. A label or ref chip keeps its own size inside that envelope.
-Header summary controls fill the envelope so opening their children keeps the toggle on
-its metadata baseline.
+The small measurement context stops at the header: its content children default to body
+type through a zero-specificity rule, so explicit title, label, and control roles still
+win. Agent Session facts and family links and an open Pull error’s Details retain their
+reading size. Header summary controls fill the envelope so opening their children keeps
+the toggle on its metadata baseline.
 The same `--page-header-line-gap` separates every pair of metadata rows, including the
 size line, and each header keeps the content inset below its summary.
 Wrapped commit refs keep that row envelope and gap on every continuation; a failure

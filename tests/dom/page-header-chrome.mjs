@@ -30,6 +30,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 const STATIC = path.join(root, "src/metabrowser/static");
 const GITHUB = path.join(root, "src/metabrowser/builtin_plugins/github");
 const DIFF = path.join(root, "src/metabrowser/builtin_plugins/diff");
+const AGENTS = path.join(root, "src/metabrowser/builtin_plugins/agents");
 const FIXTURES = path.join(root, "tests/fixtures/github-pull-page-responses.json");
 const KPRESS = process.env.KPRESS_STATIC ? path.resolve(process.env.KPRESS_STATIC) : null;
 const failures = [];
@@ -95,6 +96,8 @@ function serve() {
       file = path.join(STATIC, url.pathname.slice(8));
     } else if (url.pathname.startsWith("/github/")) {
       file = path.join(GITHUB, url.pathname.slice(8));
+    } else if (url.pathname.startsWith("/agents/")) {
+      file = path.join(AGENTS, url.pathname.slice(8));
     } else if (url.pathname.startsWith("/diff/")) {
       file = path.join(DIFF, url.pathname.slice(6));
     } else if (KPRESS && url.pathname.startsWith("/kpress/")) {
@@ -344,6 +347,85 @@ const MEASURE = `async (which, width, wrapped = false) => {
 const textRuns = (page) =>
   page.lines.flatMap((line) => line.runs.filter((run) => run.kind === "text"));
 
+// The header's measurement font must not become its reading content's font. Mount
+// the production Agent Session and Pull Details builders with synthetic route answers.
+const MEASURE_BODY = `async (width) => {
+  const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const pane = document.getElementById("preview-pane");
+  pane.style.width = width + "px";
+  window.__handle?.dispose?.();
+  const mb = window.metabrowser;
+  const read = (node) => node ? { size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight } : null;
+  const reference = (tag, cls) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = "Reading text";
+    document.body.append(node);
+    const style = read(node);
+    node.remove();
+    return style;
+  };
+  const sessions = await import("/agents/session.js");
+  const now = Date.now() / 1000;
+  const row = {
+    agent: "claude", session_id: "session", title: "Session metadata", origin: "human",
+    project: "example", git_branch: "main", models: ["example-model"],
+    started_at: now - 60, last_activity: now - 10, duration_seconds: 50,
+    turns: 2, records: 12, replayed_records: 0, size_bytes: 2048, status: "finished",
+    source_paths: ["sessions/current.jsonl"], parent_id: "parent", child_ids: ["child"],
+    summarized: false, ended_at: now,
+  };
+  const container = document.createElement("div");
+  pane.replaceChildren(container);
+  const session = sessions.mountSession(container, { path: row.source_paths[0] }, {
+    ...mb, filterControls: undefined,
+    navigation: { href: ({path}) => "/view/" + path },
+    fetchPluginData: async (_plugin, hook) => hook === "session"
+      ? { session: row, now, children_total: 1,
+          parent: { ...row, title: "Parent session", source_paths: ["sessions/parent.jsonl"] },
+          children: [{ ...row, title: "Child session", status: "running", source_paths: ["sessions/child.jsonl"] }],
+        }
+      : { events: [], next_cursor: null, truncated: false },
+  }, true);
+  await session.ready;
+  await frames();
+  const agents = {
+    values: [...container.querySelectorAll(".agents-stat-value")].map(read),
+    parent: read(container.querySelector(".agents-relatives > a")),
+    child: read(container.querySelector(".agents-children a")),
+    status: read(container.querySelector(".agents-children .agents-muted")),
+    labels: [...container.querySelectorAll(".agents-stat-label")].map(read),
+    title: read(container.querySelector(".agents-title")),
+    labelRole: reference("span", "agents-stat-label"),
+    titleRole: reference("h2", "agents-title page-heading"),
+  };
+  session.dispose();
+  const body = structuredClone(window.__recorded.failed.body);
+  const page = await import("/github/pull-page.js");
+  const failed = document.createElement("div");
+  pane.replaceChildren(failed);
+  const handle = page.mountPullPage(failed, {
+    number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
+    ensureAsset: async () => {}, ensureKindAssets: async () => {},
+    whenIdle: () => () => {}, navigation: { href: () => "/view/" },
+    sourceKind: () => "filesystem", icons: { toggle: "" },
+  });
+  await frames();
+  const toggle = failed.querySelector('.github-pull-details-toggle[data-details="failure"]');
+  if (!toggle) throw new Error("The failed Pull has no Details control");
+  toggle.click();
+  await frames();
+  const details = {
+    expanded: toggle.getAttribute("aria-expanded") === "true",
+    text: read(failed.querySelector(".github-pull-details .event-log-details-note")),
+  };
+  handle.dispose();
+  return { agents, details, bodyRole: reference("p", "") };
+}`;
+
 async function main() {
   const bin = process.env.CHROME_BIN;
   if (!bin) {
@@ -380,6 +462,7 @@ async function main() {
           commit: await browser.evaluate(`(${MEASURE})("commit", ${width})`),
           pull: await browser.evaluate(`(${MEASURE})("pull", ${width})`),
           wrapped: await browser.evaluate(`(${MEASURE})("commit", ${width}, true)`),
+          content: await browser.evaluate(`(${MEASURE_BODY})(${width})`),
         };
       }
       lap("both headers drawn at every width");
@@ -388,6 +471,32 @@ async function main() {
         const where = `at ${width} px`;
         const body = `${Math.max(Number.parseFloat(commit.body), minimumFontSize)}px`;
         check(`${where}: the body token is 14 px`, commit.body === "14px", commit.body);
+        const content = measured[width].content;
+        const { agents, details, bodyRole } = content;
+        check(
+          `${where}: Agent Session values retain body type`,
+          agents.values.length > 0 && agents.values.every((value) => value.size === bodyRole.size),
+          JSON.stringify(content),
+        );
+        check(
+          `${where}: Agent Session family links and status retain body type`,
+          [agents.parent, agents.child, agents.status].every(
+            (value) => value?.size === bodyRole.size,
+          ),
+          JSON.stringify(agents),
+        );
+        check(
+          `${where}: explicit Agent Session label and title roles stay intact`,
+          agents.labels.length > 0 &&
+            agents.labels.every((value) => value.size === agents.labelRole.size) &&
+            agents.title?.size === agents.titleRole.size,
+          JSON.stringify(agents),
+        );
+        check(
+          `${where}: expanded Pull error Details retain body type`,
+          details.expanded && details.text?.size === bodyRole.size,
+          JSON.stringify(details),
+        );
         // One title: the same size, weight, and line on both pages, each as tall as its own
         // lines, with no line held empty under it (mb-wcbc).
         const lines = (title) => title.height / Number.parseFloat(title.lineHeight);

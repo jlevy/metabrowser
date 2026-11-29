@@ -5795,6 +5795,12 @@ a.tab-btn {
   flex-direction: column;
   gap: var(--page-header-line-gap);
 }
+/* The small font above computes the envelope; content inherits body type. Zero
+   specificity preserves every explicit role, including titles, labels, and controls,
+   while Agent Session facts and family links and open Pull Details keep reading size. */
+:where(.page-header > *) {
+  font-size: var(--body-font-size);
+}
 .page-header > .page-heading {
   margin: 0 0 calc(var(--page-title-gap) - var(--page-header-line-gap));
 }
