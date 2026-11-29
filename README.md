@@ -80,7 +80,6 @@ Check [release status](docs/installation.md#release-status) for availability.
 
 #### Developer preview
 
-The preview requires `metab` 0.13.0 or later.
 Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
 the app from source.
 If the published CLI is too old for your build, select the checkout’s `.venv/bin/metab`

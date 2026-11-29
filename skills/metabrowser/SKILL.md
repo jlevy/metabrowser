@@ -70,7 +70,7 @@ build’s own `--help` and report any version mismatch.
 Use one build for one cache: an older `metab` reads a record a newer one wrote as
 `absent`, with the reason `schema_mismatch` or `unreadable`. The macOS app is a separate
 front end over the same server, and this skill hands it pages with `--present`. For that
-handoff, the app needs `metab` 0.13.0 or later.
+handoff, the app needs `metab` 0.14.0 or later.
 
 ## Route the Task
 

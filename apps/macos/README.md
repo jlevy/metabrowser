@@ -15,11 +15,10 @@ how it works.
 You need a Mac on the macOS release that `Package.swift` declares in `platforms`, with
 an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app accepts:
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
-oldest. While `MetabRequirement.isReleased` is false, only a source checkout’s `metab`
-meets it: `make install` at the repository root builds `.venv/bin/metab`, and Settings >
-Runtime > Choose metab… points the app at it (so does `open --env METABROWSER_METAB=…`).
-Once the floor is published, a CLI install does, as
-[the installation guide](../../docs/installation.md) describes.
+oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
+Select it in Settings > Runtime > Choose metab… or launch the app with
+`open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
+minimum. [Installation](../../docs/installation.md) covers both routes.
 
 From the repository root (each target delegates to `apps/macos/Makefile`, whose header
 documents it, and prints a skip message on systems other than macOS):

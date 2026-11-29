@@ -51,18 +51,11 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 /// PyPI. "Choosing a Version" in `docs/publishing.md` has the rule and its reason, and
 /// `tests/test_macos_app_pins.py` checks it.
 public nonisolated enum MetabRequirement {
-    /// The first release with `GET /api/identity`, which names each window, with
-    /// `--exit-on-eof`, which ends a server with the app, with `--present`, whose dry run
-    /// resolves a GitHub link (`PresentDryRun`), with `--recent`, which File > Open
-    /// Recent lists, and with `POST /api/source/link`, which opens every link into a
-    /// repository in its one mirror (`SourceLink`). 0.12.0, the latest published release,
-    /// lacks all five, so the next release is a minor one. Until it is on PyPI, only builds
-    /// from a source checkout meet this, and `RuntimeDiscovery.validate` finds one built
-    /// before any of the flags too old, whatever its number: the check runs with them all
-    /// (`requiredFlags`). A route cannot be probed that way; a development build from
-    /// before the link route opens a link's repository and leaves its window on the
-    /// entry page, which the app logs.
-    public static let minimumRelease = [0, 13, 0]
+    /// The first native release needs the file-opening contract in `metab-contract.toml`:
+    /// the PDF view marks Open links for the app, and `/raw` supplies the media type used
+    /// to name a downloaded copy. The 0.13 series already has the identity and source-link
+    /// routes and the launch flags below.
+    public static let minimumRelease = [0, 14, 0]
 
     /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
     /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`
@@ -80,11 +73,8 @@ public nonisolated enum MetabRequirement {
 
     /// A pre-release or development build of the minimum counts as the minimum. A source
     /// checkout reports the next release with `.devN`, which PEP 440 orders before that
-    /// release, so without this no development build would run. Its number says only
-    /// that it was built after 0.12.0, not which changes it has, so
-    /// `RuntimeDiscovery.validate` also runs it with `requiredFlags`, and one that rejects
-    /// any of them is too old. Each reached the source after the one before it and the
-    /// identity route, so a build that has the newest has them all.
+    /// release. Discovery also probes the candidate with `requiredFlags`, since a development
+    /// version by itself cannot establish which flags the checkout accepts.
     public static func accepts(_ version: MetabVersion) -> Bool {
         version.hasRelease(atLeast: minimumRelease)
     }

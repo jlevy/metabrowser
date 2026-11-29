@@ -423,9 +423,11 @@ shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, 
 ### The Version Floor
 
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
-oldest `metab` the app runs: the first release with `GET /api/identity`,
-`--exit-on-eof`, `--present`, and `--recent` (`MetabRequirement.requiredFlags`). A
-development build of that release counts as it, or no checkout would run, so the number
+oldest `metab` the app runs.
+The app needs the [Open File bridge](#open-links-and-the-host-descriptor): the server
+marks files it can open and supplies the media type for a downloaded copy.
+The app also uses `GET /api/identity`, `--exit-on-eof`, `--present`, and `--recent`. A
+development build of the minimum counts as it, or no checkout would run, so the number
 alone does not prove the flags, and `RuntimeDiscovery.validate` runs
 `metab --exit-on-eof --present --recent --version`. A printed version decides by its
 number; exit status 2 naming any of the flags means a build that predates it, which is
