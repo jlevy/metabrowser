@@ -5,19 +5,34 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
 
 /** @typedef {string | number} Segment */
 /** @typedef {"json" | "yaml"} Format */
-/** @typedef {{kind: string, child_count: number, partial?: boolean, value?: unknown, children?: Child[], preview?: string, quoted?: boolean}} ProjectionNode */
+/** @typedef {"string" | "number" | "boolean" | "null" | "object" | "array"} NodeKind */
+/** @typedef {"key" | "string" | "number" | "boolean" | "null" | "punct" | "summary"} TokenKind */
+/** @typedef {[number, number, TokenKind]} PreviewToken A half-open range of Unicode code points and its syntax kind. */
+/** @typedef {{kind: NodeKind, child_count: number, partial?: boolean, value?: unknown, children?: Child[], preview?: string, preview_tokens?: PreviewToken[], quoted?: boolean}} ProjectionNode */
 /** @typedef {{segment: Segment, node: ProjectionNode}} Child */
-/** @typedef {{status: string, format?: Format, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
+/** @typedef {{status: string, format?: Format, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, page_limit?: number, copy_text?: string}} Page */
 /** @typedef {{document: number, path: Segment[], offset: number}} Position */
 /** @typedef {(position: Position, signal: AbortSignal, depth: number, limit?: number) => Promise<Page>} ReadPage */
 /** @typedef {(label: string, position: Position) => HTMLButtonElement} CreateRowCopy */
 
 // The depth-three Universe preview fit within the row budget across the sampled records.
 const PREVIEW_DEPTH = 3;
-// Keep each expanded page to a short list. The server separately bounds the
-// combined descendants included with the initial preview.
+// Begin with a short list; each continuation adds as many siblings as are visible.
+// The server separately bounds each request and the initial inline descendants.
 const VALUES_PAGE_SIZE = 16;
 const MORE_LABEL = "More…";
+/** @type {Record<TokenKind | NodeKind, string>} */
+const TOKEN_CLASS = {
+  key: "tok-key",
+  string: "tok-string",
+  number: "tok-number",
+  boolean: "tok-bool",
+  null: "tok-null",
+  punct: "tok-punct",
+  summary: "tok-summary",
+  object: "tok-summary",
+  array: "tok-summary",
+};
 
 /** @param {ProjectionNode} node */
 function isContainer(node) {
@@ -64,8 +79,6 @@ export function mountNodeTable(host, readPage, options = {}) {
   }
   /** @type {Position} */
   let position = { document: 0, path: [], offset: 0 };
-  /** @type {number[]} */
-  const earlierPages = [];
   /** @type {AbortController | undefined} */
   let pending;
   /** @type {{dispose: () => void} | undefined} */
@@ -89,18 +102,42 @@ export function mountNodeTable(host, readPage, options = {}) {
     return field;
   }
 
-  /** @param {string} text */
-  function literal(text) {
+  /** @param {string} text @param {TokenKind | NodeKind} [kind] */
+  function literal(text, kind) {
     const label = doc.createElement("span");
     label.className = "structured-node-text";
+    if (kind) {
+      label.classList.add(TOKEN_CLASS[kind]);
+    }
     label.textContent = text;
     return label;
+  }
+
+  /** @param {string} text @param {PreviewToken[]} [tokens] */
+  function branchPreview(text, tokens) {
+    const preview = doc.createElement("span");
+    preview.className = "structured-branch-preview";
+    if (!tokens?.length) {
+      preview.textContent = text;
+      return preview;
+    }
+    const characters = Array.from(text);
+    let offset = 0;
+    for (const [start, end, kind] of tokens) {
+      const token = doc.createElement("span");
+      token.className = TOKEN_CLASS[kind];
+      token.textContent = characters.slice(start, end).join("");
+      preview.append(characters.slice(offset, start).join(""), token);
+      offset = end;
+    }
+    preview.append(characters.slice(offset).join(""));
+    return preview;
   }
 
   /** @param {HTMLTableCellElement} cell @param {number} depth */
   function indent(cell, depth) {
     if (depth) {
-      cell.style.paddingInlineStart = `${depth}em`;
+      cell.style.paddingInlineStart = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
     }
   }
 
@@ -117,31 +154,166 @@ export function mountNodeTable(host, readPage, options = {}) {
 
   /**
    * @param {HTMLTableCellElement} cell
-   * @param {(() => void) | undefined} previous
-   * @param {(() => void) | undefined} next
+   * @param {() => void} next
    * @param {string} context
    */
-  function addPaging(cell, previous, next, context) {
+  function addPaging(cell, next, context) {
     const controls = doc.createElement("div");
     controls.className = "structured-page-controls";
-    if (next) {
-      const continuation = doc.createElement("span");
-      continuation.className = "structured-page-continuation";
-      const ellipsis = doc.createElement("span");
-      ellipsis.className = "structured-branch-count";
-      ellipsis.textContent = "…";
-      ellipsis.setAttribute("aria-hidden", "true");
-      const more = button(MORE_LABEL, next);
-      more.setAttribute("aria-label", `${MORE_LABEL} ${context}`);
-      continuation.append(ellipsis, more);
-      controls.append(continuation);
-    }
-    if (previous) {
-      const back = button("Previous page", previous);
-      back.setAttribute("aria-label", `Previous page ${context}`);
-      controls.append(back);
-    }
+    const continuation = doc.createElement("span");
+    continuation.className = "structured-page-continuation";
+    const ellipsis = doc.createElement("span");
+    ellipsis.className = "structured-branch-count";
+    ellipsis.textContent = "…";
+    ellipsis.setAttribute("aria-hidden", "true");
+    const more = button(MORE_LABEL, next);
+    more.setAttribute("aria-label", `${MORE_LABEL} ${context}`);
+    continuation.append(ellipsis, more);
+    controls.append(continuation);
     cell.append(controls);
+    return more;
+  }
+
+  /**
+   * Stage one logical continuation before publishing any rows or advancing its cursor.
+   * Root and branch continuations share request bounds, retry and focus behavior.
+   * @param {HTMLTableSectionElement} body
+   * @param {Position} address
+   * @param {Node | null} before
+   * @param {AbortSignal} signal
+   * @param {{
+   *   count: number, next: number | null, pageLimit?: number, depth: number,
+   *   context: string, focus: HTMLElement, visible: () => boolean, alive: () => boolean,
+   *   append: (children: Child[], pageLimit: number) => void,
+   *   blocked?: () => boolean, busy?: (loading: boolean) => void,
+   * }} options
+   */
+  function continuation(body, address, before, signal, options) {
+    let count = options.count;
+    let next = options.next;
+    let pageLimit = options.pageLimit ?? VALUES_PAGE_SIZE;
+    let loading = false;
+    let failure = "";
+    const { row, cell } = controlCell(body, address.path.length, before);
+    const notice = doc.createElement("div");
+    cell.append(notice);
+    const more = addPaging(cell, () => void load(), options.context);
+
+    function render() {
+      if (!options.visible() || next === null) {
+        if (row.contains(doc.activeElement)) {
+          options.focus.focus({ preventScroll: true });
+        }
+        row.remove();
+        return;
+      }
+      if (row.parentNode !== body || row.nextSibling !== before) {
+        body.insertBefore(row, before);
+      }
+      more.setAttribute("aria-disabled", String(loading));
+      cell.setAttribute("aria-busy", String(loading));
+      if (failure) {
+        notice.removeAttribute("role");
+        showFailure(notice, failure, address);
+      } else if (loading) {
+        notice.setAttribute("role", "status");
+        const delayed = doc.createElement("div");
+        delayed.className = "mb-delayed-loading";
+        const spinner = doc.createElement("div");
+        spinner.className = "spinner spinner-sm";
+        spinner.setAttribute("aria-hidden", "true");
+        const label = doc.createElement("span");
+        label.className = "sr-only";
+        label.textContent = "Loading more rows…";
+        delayed.append(spinner);
+        notice.replaceChildren(delayed, label);
+      } else {
+        notice.removeAttribute("role");
+        notice.replaceChildren();
+      }
+    }
+
+    async function load() {
+      if (loading || next === null || signal.aborted || !options.alive() || options.blocked?.()) {
+        return;
+      }
+      loading = true;
+      failure = "";
+      options.busy?.(true);
+      render();
+      let cursor = next;
+      /** @type {number | null} */
+      let followingCursor = next;
+      let remaining = Math.max(VALUES_PAGE_SIZE, count);
+      let bound = pageLimit;
+      /** @type {Child[]} */
+      const staged = [];
+      try {
+        while (remaining > 0) {
+          const limit = Math.min(remaining, bound);
+          const page = await readPage({ ...address, offset: cursor }, signal, options.depth, limit);
+          if (signal.aborted || !options.alive()) {
+            return;
+          }
+          if (page.status !== "ready" || !page.node) {
+            failure = structuredFailure(page, "Values");
+            return;
+          }
+          const children = page.children ?? [];
+          const following = page.next_offset ?? null;
+          // Reject stalled or skipped cursors before another read or a partial append.
+          if (
+            children.length > limit ||
+            (following !== null &&
+              (!children.length ||
+                !Number.isInteger(following) ||
+                following !== cursor + children.length))
+          ) {
+            throw new Error("The Values continuation did not advance through its rows.");
+          }
+          staged.push(...children);
+          remaining -= children.length;
+          if (page.page_limit !== undefined) {
+            if (!Number.isInteger(page.page_limit) || page.page_limit < 1) {
+              throw new Error("The Values continuation has an invalid page limit.");
+            }
+            bound = page.page_limit;
+          }
+          if (following === null) {
+            followingCursor = null;
+            break;
+          }
+          cursor = following;
+          followingCursor = following;
+        }
+        next = followingCursor;
+        count += staged.length;
+        pageLimit = bound;
+        options.append(staged, pageLimit);
+      } catch (error) {
+        failure = structuredFailure(error, "Values");
+      } finally {
+        loading = false;
+        options.busy?.(false);
+        if (!signal.aborted && options.alive()) {
+          render();
+        }
+      }
+    }
+    return {
+      row,
+      load,
+      render,
+      get empty() {
+        return count === 0;
+      },
+      get pending() {
+        return loading;
+      },
+      get failed() {
+        return !!failure;
+      },
+    };
   }
 
   /** @param {HTMLElement} field @param {ProjectionNode} node @param {Position} address @param {AbortSignal} signal */
@@ -166,14 +338,20 @@ export function mountNodeTable(host, readPage, options = {}) {
    * @param {Node | null} before
    * @param {AbortSignal} signal
    * @param {Format | undefined} format
+   * @param {number | undefined} pageLimit
    */
-  function drawChildren(body, children, parent, before, signal, format) {
+  function drawChildren(body, children, parent, before, signal, format, pageLimit) {
     for (const { segment, node } of children) {
       const address = { document: parent.document, path: [...parent.path, segment], offset: 0 };
       const row = doc.createElement("tr");
       const key = doc.createElement("th");
       key.scope = "row";
-      const field = inlineValue(literal(segment === "" ? '""' : String(segment)));
+      const field = inlineValue(
+        literal(
+          segment === "" ? '""' : String(segment),
+          typeof segment === "string" ? "key" : undefined,
+        ),
+      );
       field.append(
         createCopyButton(
           doc,
@@ -188,7 +366,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       row.append(key, value);
       body.insertBefore(row, before);
       if (!isContainer(node) || !node.child_count) {
-        const text = inlineValue(literal(describe(node, format)));
+        const text = inlineValue(literal(describe(node, format), node.kind));
         addValueCopy(text, node, address, signal);
         value.append(text);
         continue;
@@ -201,23 +379,15 @@ export function mountNodeTable(host, readPage, options = {}) {
       const firstPageSize = Math.min(node.child_count, VALUES_PAGE_SIZE);
       // The projection shares a budget across siblings and can supply just a
       // prefix here. It is useful as a label, but cannot stand in for a page.
-      let visible = initial.length >= firstPageSize ? initial.slice(0, firstPageSize) : [];
-      let offset = 0;
-      let next = visible.length && visible.length < node.child_count ? visible.length : null;
+      const visible = initial.length >= firstPageSize ? initial.slice(0, firstPageSize) : [];
       let expanded = visible.length > 0;
-      /** @type {number[]} */
-      const previousOffsets = [];
-      let loading = false;
-      let failure = "";
-      /** @type {HTMLTableRowElement | undefined} */
-      let controlsRow;
       const subject = typeof segment === "number" ? `item ${segment}` : segment || '""';
       const opener = button("", () => {
         options.onSelect?.(address);
         expanded = !expanded;
         redraw();
-        if (expanded && !visible.length && !failure && !loading) {
-          void load(0);
+        if (expanded && pager.empty && !pager.failed && !pager.pending) {
+          void pager.load();
         }
       });
       opener.className = "structured-branch-toggle disclosure-toggle";
@@ -227,9 +397,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       chevron.innerHTML = doc.defaultView?.MetabrowserIcons?.toggle ?? "";
       const summary = describe(node, format);
       const count = total(node);
-      const preview = doc.createElement("span");
-      preview.className = "structured-branch-preview";
-      preview.textContent = summary;
+      const preview = branchPreview(summary, node.preview_tokens);
       opener.setAttribute("data-tip-text", `${summary} (${count})`);
       const countLabel = doc.createElement("span");
       countLabel.className = "structured-branch-count";
@@ -238,6 +406,23 @@ export function mountNodeTable(host, readPage, options = {}) {
       const text = inlineValue(opener);
       addValueCopy(text, node, address, signal);
       value.append(text);
+      const pager = continuation(body, address, end, signal, {
+        count: visible.length,
+        next: visible.length < node.child_count ? visible.length : null,
+        pageLimit,
+        depth: 1,
+        context: `in ${subject}`,
+        focus: opener,
+        visible: () => expanded,
+        alive: () => end.parentNode === body,
+        append(children, limit) {
+          visible.push(...children);
+          pageLimit = limit;
+          if (expanded) {
+            drawChildren(body, children, address, pager.row, signal, format, limit);
+          }
+        },
+      });
       redraw();
 
       function redraw() {
@@ -254,97 +439,15 @@ export function mountNodeTable(host, readPage, options = {}) {
           row.nextSibling.remove();
         }
         if (expanded) {
-          drawChildren(body, visible, address, end, signal, format);
+          drawChildren(body, visible, address, end, signal, format, pageLimit);
         }
-        drawControls();
-      }
-
-      function drawControls() {
-        controlsRow?.remove();
-        controlsRow = undefined;
-        const previous = previousOffsets.at(-1);
-        if (!expanded || (!loading && !failure && previous === undefined && next === null)) {
-          return;
-        }
-        const { row: pagingRow, cell } = controlCell(body, address.path.length, end);
-        controlsRow = pagingRow;
-        if (failure) {
-          const alert = showFailure(cell, failure, address);
-          if (!visible.length) {
-            alert.append(button("Retry", () => void load(offset, "open")));
-          }
-        } else if (loading) {
-          cell.setAttribute("role", "status");
-          const delayed = doc.createElement("div");
-          delayed.className = "mb-delayed-loading";
-          const spinner = doc.createElement("div");
-          spinner.className = "spinner spinner-sm";
-          spinner.setAttribute("aria-hidden", "true");
-          const label = doc.createElement("span");
-          label.className = "sr-only";
-          label.textContent = "Loading rows";
-          delayed.append(spinner);
-          cell.append(delayed, label);
-        }
-        if (!loading) {
-          const target = next;
-          addPaging(
-            cell,
-            previous !== undefined ? () => void load(previous, "back") : undefined,
-            target !== null ? () => void load(target, "forward") : undefined,
-            `in ${subject}`,
-          );
-        }
-      }
-
-      /** @param {number} target @param {"open" | "back" | "forward"} [direction] */
-      async function load(target, direction = "open") {
-        if (loading || signal.aborted) {
-          return;
-        }
-        if (direction !== "open" || failure) {
-          opener.focus();
-        }
-        loading = true;
-        failure = "";
-        drawControls();
-        let changedPage = false;
-        try {
-          const page = await readPage({ ...address, offset: target }, signal, 1, VALUES_PAGE_SIZE);
-          if (signal.aborted || end.parentNode !== body) {
-            return;
-          }
-          if (page.status !== "ready" || !page.node) {
-            failure = structuredFailure(page, "Values");
-            return;
-          }
-          if (direction === "forward") {
-            previousOffsets.push(offset);
-          } else if (direction === "back") {
-            previousOffsets.pop();
-          }
-          visible = page.children ?? [];
-          offset = target;
-          next = page.next_offset ?? null;
-          changedPage = true;
-        } catch (error) {
-          failure = structuredFailure(error, "Values");
-        } finally {
-          loading = false;
-          if (!signal.aborted && end.parentNode === body) {
-            if (changedPage) {
-              redraw();
-            } else {
-              drawControls();
-            }
-          }
-        }
+        pager.render();
       }
     }
   }
 
-  /** @param {Page} [loaded] @param {boolean} [focusTable] */
-  async function show(loaded, focusTable = false) {
+  /** @param {Page} [loaded] */
+  async function show(loaded) {
     pending?.abort();
     records?.dispose();
     records = undefined;
@@ -483,7 +586,6 @@ export function mountNodeTable(host, readPage, options = {}) {
         }
         picker.value = String(address.document);
         picker.addEventListener("change", () => {
-          earlierPages.length = 0;
           position = { document: Number(picker.value), path: [], offset: 0 };
           void show();
         });
@@ -509,7 +611,15 @@ export function mountNodeTable(host, readPage, options = {}) {
       head.append(header);
       const body = doc.createElement("tbody");
       if (hasChildren) {
-        drawChildren(body, page.children ?? [], address, null, request.signal, page.format);
+        drawChildren(
+          body,
+          page.children ?? [],
+          address,
+          null,
+          request.signal,
+          page.format,
+          page.page_limit,
+        );
       } else {
         const row = doc.createElement("tr");
         const value = doc.createElement("td");
@@ -518,6 +628,7 @@ export function mountNodeTable(host, readPage, options = {}) {
             container
               ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}`
               : describe(node, page.format),
+            node.kind,
           ),
         );
         addValueCopy(text, node, address, request.signal);
@@ -525,66 +636,29 @@ export function mountNodeTable(host, readPage, options = {}) {
         row.append(value);
         body.append(row);
       }
-      const previous = earlierPages.at(-1);
-      const next = page.next_offset;
-      if (previous !== undefined || next != null) {
-        const { cell } = controlCell(body, 0, null);
-        const notice = doc.createElement("div");
-        /** @param {number} target @param {boolean} forward */
-        async function turnPage(target, forward) {
-          if (paging || loadingMore || request.signal.aborted) {
-            return;
-          }
-          paging = true;
-          table.setAttribute("aria-busy", "true");
-          notice.replaceChildren();
-          let message;
-          const nextPosition = { ...address, offset: target };
-          try {
-            const result = await readPage(
-              nextPosition,
-              request.signal,
-              PREVIEW_DEPTH,
-              VALUES_PAGE_SIZE,
-            );
-            if (request.signal.aborted) {
-              return;
-            }
-            if (result.status === "ready" && result.node) {
-              if (forward) {
-                earlierPages.push(address.offset);
-              } else {
-                earlierPages.pop();
-              }
-              position = nextPosition;
-              // Retain focus if it stayed in the table while the read ran.
-              void show(result, table.contains(doc.activeElement));
-              return;
-            }
-            message = structuredFailure(result, "Values");
-          } catch (error) {
-            message = structuredFailure(error, "Values");
-          } finally {
-            paging = false;
-            table.removeAttribute("aria-busy");
-          }
-          if (!request.signal.aborted) {
-            showFailure(notice, message, address);
-          }
-        }
-        cell.append(notice);
-        addPaging(
-          cell,
-          previous !== undefined ? () => void turnPage(previous, false) : undefined,
-          next != null ? () => void turnPage(next, true) : undefined,
-          "values",
-        );
+      if (page.next_offset != null) {
+        const pager = continuation(body, address, null, request.signal, {
+          count: page.children?.length ?? 0,
+          next: page.next_offset,
+          pageLimit: page.page_limit,
+          depth: PREVIEW_DEPTH,
+          context: "values",
+          focus: table,
+          visible: () => true,
+          alive: () => body.parentNode === table,
+          blocked: () => loadingMore,
+          busy(loading) {
+            paging = loading;
+            table.setAttribute("aria-busy", String(loading));
+          },
+          append(children, limit) {
+            drawChildren(body, children, address, pager.row, request.signal, page.format, limit);
+          },
+        });
+        pager.render();
       }
       table.append(head, body);
       content.append(table);
-      if (focusTable) {
-        table.focus({ preventScroll: true });
-      }
       if (page.preview) {
         showPartial("bottom", page);
       }

@@ -306,6 +306,12 @@ def _tree_value(node: _Value) -> object:
     return node.value
 
 
+type _PreviewKind = Literal["key", "string", "number", "boolean", "null", "punct", "summary"]
+# Text, balancing delimiters, and the corresponding Structured Tree token kind.
+type _PreviewPart = tuple[str, str, _PreviewKind]
+type _PreviewToken = tuple[int, int, _PreviewKind]
+
+
 class _ValuesPreview:
     def __init__(self, format: Format) -> None:
         self.format = format
@@ -327,56 +333,83 @@ class _ValuesPreview:
             or self.resolver.resolve(ScalarNode, value, (True, False)) != _PREFIX + "str"
         )
 
-    def _string_parts(self, value: str, closing: str) -> Iterator[tuple[str, str]]:
+    def _string_parts(
+        self, value: str, closing: str, kind: Literal["key", "string"]
+    ) -> Iterator[_PreviewPart]:
         sample = value[: _PREVIEW_CHARS + 1]
         if self.format == "yaml" and not self.yaml_needs_quotes(sample):
-            yield from ((char, closing) for char in sample)
+            for char in sample:
+                yield char, closing, kind
             return
         quoted = '"' + closing
-        yield '"', quoted
+        yield '"', quoted, kind
         for char in sample:
             if char.isprintable() and char not in '\\"':
-                yield char, quoted
+                yield char, quoted, kind
             elif self.format == "yaml" and ord(char) > 0xFFFF:
-                yield f"\\U{ord(char):08x}", quoted
+                yield f"\\U{ord(char):08x}", quoted, kind
             else:
-                yield json.dumps(char)[1:-1], quoted
-        yield '"', closing
+                yield json.dumps(char)[1:-1], quoted, kind
+        yield '"', closing, kind
 
-    def _parts(self, node: _Value, closing: str) -> Iterator[tuple[str, str]]:
-        """Yield indivisible text and its closing delimiters. Visit only the visible prefix."""
+    def _parts(self, node: _Value, closing: str) -> Iterator[_PreviewPart]:
+        """Yield indivisible parts. Visit only the visible prefix."""
         if node.children is None:
             if isinstance(node.value, str) and node.kind == "string":
-                yield from self._string_parts(node.value, closing)
+                yield from self._string_parts(node.value, closing, "string")
             elif isinstance(node.value, str):
-                yield from ((char, closing) for char in node.value[: _PREVIEW_CHARS + 1])
+                for char in node.value[: _PREVIEW_CHARS + 1]:
+                    yield char, closing, "number"
             else:
-                yield json.dumps(node.value), closing
+                yield json.dumps(node.value), closing, "null" if node.value is None else "boolean"
             return
         opening, end = ("{", "}") if node.kind == "object" else ("[", "]")
         nested = end + closing
-        yield opening, nested
+        yield opening, nested, "punct"
         for i, (key, child) in enumerate(node.children.items()):
             if i:
-                yield ", ", nested
+                yield ", ", nested, "punct"
             if isinstance(key, str):
-                yield from self._string_parts(key, nested)
-                yield ": ", nested
+                yield from self._string_parts(key, nested, "key")
+                yield ": ", nested, "punct"
             yield from self._parts(child, nested)
         if node.partial:
-            yield ", …" if node.children else "…", nested
-        yield end, closing
+            yield ", …" if node.children else "…", nested, "summary"
+        yield end, closing, "punct"
 
-    def branch(self, node: _Value) -> str:
+    def branch(self, node: _Value) -> tuple[str, list[_PreviewToken]]:
+        """Return the label and its token ranges in Unicode code points."""
         text = closing = ""
         keep = 0
-        for part, suffix in self._parts(node, ""):
+        quote_kind = None
+        tokens: list[_PreviewToken] = []
+        for part, suffix, kind in self._parts(node, ""):
+            start = len(text)
             text += part
             if len(text) > _PREVIEW_CHARS:
-                return text[:keep] + "…" + closing
+                tokens = [
+                    (first, min(last, keep), token) for first, last, token in tokens if first < keep
+                ]
+                tokens.append((keep, keep + 1, "summary"))
+                suffix_start = keep + 1
+                if quote_kind is not None:
+                    tokens.append((suffix_start, suffix_start + 1, quote_kind))
+                    suffix_start += 1
+                if suffix_start < keep + 1 + len(closing):
+                    tokens.append((suffix_start, keep + 1 + len(closing), "punct"))
+                return text[:keep] + "…" + closing, tokens
+            if kind == "summary" and len(part) > 1:
+                # Keep the separator and omission marker indivisible for shortening.
+                tokens.append((start, len(text) - 1, "punct"))
+                start = len(text) - 1
+            if tokens and tokens[-1][2] == kind:
+                tokens[-1] = (tokens[-1][0], len(text), kind)
+            else:
+                tokens.append((start, len(text), kind))
             if len(text) + len(suffix) < _PREVIEW_CHARS:
                 keep, closing = len(text), suffix
-        return text
+                quote_kind = kind if suffix.startswith('"') else None
+        return text, tokens
 
 
 def _summary(
@@ -400,7 +433,7 @@ def _summary(
         ):
             result["quoted"] = True
     elif presentation and node.children:
-        result["preview"] = presentation.branch(node)
+        result["preview"], result["preview_tokens"] = presentation.branch(node)
     return result
 
 
@@ -659,7 +692,7 @@ def project_structured(
         ),
         **({"tree_value": _tree_value(node)} if tree else {}),
         "status": "ready",
-        **({"format": presentation} if presentation else {}),
+        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
         **({"preview": True} if truncated_yaml else {"document_count": len(docs)}),
         "record_table": (
             len(docs) == 1
