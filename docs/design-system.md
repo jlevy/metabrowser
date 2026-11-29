@@ -4,6 +4,13 @@ Metabrowser’s interface is an information-dense developer tool.
 Its design system prioritizes readable file contents, stable spatial relationships,
 keyboard-sized controls, and consistent status cues over decorative chrome.
 
+Use the [token layers](#token-layers) for colors and spacing and the
+[control families](#control-families) for actions.
+The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
+object.
+[Reader Messages](design-system-messages.md) covers errors, notices, and recovery
+instructions.
+
 ## Principles
 
 1. **The selected item is primary.** Navigation and controls stay compact so a file’s

@@ -216,8 +216,6 @@ also lists:
   `<invocation> --present --version` checks without presenting anything: it prints the
   version when the build has `--present`, and the usage error that names `--present`
   when the build predates it.
-  Until a release has it, `uvx metabrowser@latest` lacks it, so with that fallback serve
-  directly
 
 ### When a Sandbox Blocks It
 

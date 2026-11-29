@@ -54,7 +54,7 @@ make test-serial
 make test-chrome SHARD=1/4
 make test-goldens
 
-# Run every gate before a pull request or release.
+# Run the repository handoff gate.
 make verify
 
 # Audit the frozen Python and npm dependency graphs.
@@ -123,6 +123,8 @@ repository-only metadata, then runs an isolated installed-wheel smoke test of th
 KPress rendering, the in-process navigation API check, and `metab --doctor`. The last
 makes the release gate validate the plugin diagnostics a user sees rather than only
 importing plugin internals.
+
+The macOS app has its own [test and build checks](e2e-testing.md#native-macos-app).
 
 ## Inventory Providers
 

@@ -1,16 +1,21 @@
 # Publishing
 
-Metabrowser versions come from Git tags.
-Publishing is performed by the `publish.yml` workflow with PyPI trusted publishing; no
-long-lived PyPI token belongs in the repository.
+The Python package and the native macOS app have separate releases.
+
+- **Python package.** The [release checklist](#release-checklist) publishes the CLI from
+  a `v` tag through `publish.yml` and PyPI trusted publishing.
+  Keep long-lived PyPI tokens out of the repository.
+- **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
+  tag and a signed, notarized disk image.
+  The owner unlocks the signing keychain, checks the download, and approves the image
+  checksum and notes. The agent publishes the approved draft.
 
 ## Agent-Operated Releases
 
-The release process is designed to be operated end to end by a coding agent: the agent
-runs the checklist below, lands the release-preparation pull request, creates the GitHub
-release, watches the publish workflow, and runs the post-release verification.
-The human maintainer’s role is review and the platform entitlements, not manual release
-mechanics.
+For a Python package release, the coding agent runs the checklist, lands the
+release-preparation pull request, creates the approved GitHub release, watches the
+publish workflow, and runs post-release verification.
+The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
 approval. Obtain approval for that exact commit and the complete release notes.
@@ -146,37 +151,38 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
 10. Verify a fresh, project-local installation of the public Agent Skill.
     Review and record an exact `skills` installer version under the
-    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md), then replace the installer
-    placeholder below. Pin the skill source separately to the approved `RELEASE_COMMIT`;
-    the installer’s
-    [command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
-    documents the `owner/repo@ref` syntax for a tag or full commit.
+    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
+    Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
+    installer. This keeps the source pin independent of the installer’s GitHub ref
+    handling.
 
-    From the repository, save the approved skill and npm configuration path before
-    entering a fresh temporary directory.
-    Passing that configuration explicitly keeps npm’s lifecycle-script, release-age and
-    engine checks active there:
+    From the repository, save the npm configuration path before entering a fresh
+    project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
+    active.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
     skill_check_dir="$(mktemp -d)"
-    git show "${RELEASE_COMMIT}:skills/metabrowser/SKILL.md" \
-      > "$skill_check_dir/expected-SKILL.md"
+    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
+    git archive --format=tar --output="$skill_check_dir/skill.tar" \
+      "$RELEASE_COMMIT" skills/metabrowser
+    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
     (
-      cd "$skill_check_dir" || exit 1
+      cd "$skill_check_dir/project" || exit 1
+      git init -q
       npx --userconfig "$release_npmrc" \
         "skills@$SKILLS_INSTALLER_VERSION" add \
-        "jlevy/metabrowser@$RELEASE_COMMIT" --skill metabrowser
+        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )
     ```
 
     Select project-local installation in that directory when prompted.
-    Record the absolute path of its installed `SKILL.md` within that directory as
+    Record the absolute path of its installed `SKILL.md` within that project as
     `INSTALLED_SKILL`, then verify its bytes:
 
     ```shell
-    cmp "$skill_check_dir/expected-SKILL.md" "$INSTALLED_SKILL"
+    cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" "$INSTALLED_SKILL"
     ```
 
     Confirm that the installed skill retains the documented local-`metab` or
@@ -231,9 +237,10 @@ Proposed and not yet decided by the owner
 
 ## macOS App Releases
 
-The native app is released on its own, under `macos-v<version>` tags, as a draft release
-that the owner publishes ([apps/macos/README.md](../apps/macos/README.md#each-release)).
-Its tag is created on GitHub before the draft, since a draft does not create its tag and
+The native app is released on its own under `macos-v<version>` tags.
+The [app release runbook](../apps/macos/README.md#each-release) describes how the owner
+approves the draft and the agent publishes it with `--latest=false`. Its tag is created
+on GitHub before the draft, since a draft does not create its tag and
 `gh release create --verify-tag` refuses a missing one.
 One rule covers every app release:
 
