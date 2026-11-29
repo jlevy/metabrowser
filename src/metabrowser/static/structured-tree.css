@@ -107,7 +107,7 @@
   width: 1em;
   text-align: center;
   margin-right: 4px;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
   color: var(--muted);
 }
 
@@ -117,6 +117,16 @@
 
 .srow-expanded .srow-chevron {
   transform: rotate(90deg);
+}
+/* The flat tree replaces a window of rows. Animate only the glyph of the
+   row the reader toggled, from its previous direction. */
+@starting-style {
+  .srow-disclosure-changed.srow-expanded .srow-chevron {
+    transform: rotate(0deg);
+  }
+  .srow-disclosure-changed.srow-collapsed .srow-chevron {
+    transform: rotate(90deg);
+  }
 }
 
 .srow-chevron-leaf,

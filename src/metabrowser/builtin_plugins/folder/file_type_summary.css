@@ -181,7 +181,6 @@
    its cell is, and this button has no such cell. */
 .file-type-summary-details {
   display: grid;
-  gap: 4px;
 }
 
 .file-type-summary-details-toggle {
@@ -189,12 +188,42 @@
   font-weight: var(--weight-bold);
 }
 
-.file-type-summary-details > [hidden] {
-  display: none;
+.file-type-summary-details .disclosure-slide-content > table {
+  margin-block-start: 4px;
 }
 
 .file-type-summary-child-row .file-type-summary-type-content {
   padding-left: 18px;
+}
+
+/* Animate inside each real cell: table rows and their row/column relationships stay
+   native, and both columns clip to the same shared disclosure progress. */
+.file-type-summary-cell-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+
+.file-type-summary-cell-clip {
+  min-height: 0;
+  min-width: 0;
+  overflow: clip;
+}
+
+.file-type-summary-row-motion .file-type-summary-cell-reveal {
+  transition: grid-template-rows var(--transition-disclosure);
+}
+
+.file-type-summary-row-motion > :is(th, td) {
+  transition: padding-block var(--transition-disclosure);
+}
+
+.file-type-summary-row-collapsed .file-type-summary-cell-reveal {
+  grid-template-rows: 0fr;
+}
+
+.file-type-summary-row-collapsed > :is(th, td) {
+  padding-block: 0;
 }
 
 .file-type-summary-group:not(:first-of-type) .file-type-summary-group-row th {

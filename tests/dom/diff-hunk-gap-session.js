@@ -918,7 +918,7 @@ async function main() {
     "A bar below a hunk that ends the file goes, and the keyboard goes on from the file's bar",
     diff,
     ["tail.py"],
-    { focused: document.activeElement?.className ?? null },
+    { focused: document.activeElement === diff.sectionOf("tail.py").find("diff-file-toggle")[0] },
   );
 
   await diff.press("end.txt", "Rest of the file");

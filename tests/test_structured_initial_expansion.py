@@ -42,15 +42,13 @@ def test_recording_matches_the_bounded_projection() -> None:
                 str(limit): semantic(
                     project_structured(data, "json", depth=3, limit=limit, presentation="json")
                 )
-                for limit in (14, 16)
+                for limit in (15, 16)
             },
         }
         if name == "large-root":
             recording[name]["continuation"] = semantic(
                 project_structured(data, "json", depth=3, offset=14, limit=14, presentation="json")
             )
-        if recording[name]["pages"]["14"] == recording[name]["pages"]["16"]:
-            del recording[name]["pages"]["14"]
     custom = {"outer": {"inner": {"last": {"leaf": 1}}}}
     recording["mixed"]["custom"] = {
         "raw": custom,

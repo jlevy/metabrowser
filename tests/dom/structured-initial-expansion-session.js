@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fixture = require("../fixtures/structured-initial-expansion.json");
 const { FakeElement } = require("./pulls-test-dom.js");
 class Element extends FakeElement {
+  scrollTop = 0;
   removeEventListener(name) {
     this.listeners.delete(name);
   }
@@ -83,7 +84,8 @@ async function main() {
           assert.equal(limit, 14, "a capped root page still doubles its visible rows");
           return structuredClone(current.continuation);
         }
-        return structuredClone(current.pages[limit] ?? current.pages[16]);
+        assert.ok(current.pages[limit], `missing recorded projection at limit ${limit}`);
+        return structuredClone(current.pages[limit]);
       },
     }),
     async mountStructuredNodeTable(...args) {
@@ -146,6 +148,7 @@ async function main() {
         "both entry points pass the same context policy",
       );
       assert.equal(requests.length, before + 1);
+      assert.equal(requests[before].limit, context === "embedded" ? 15 : 16);
       const opened = openBranches(host);
       if (name === "mixed") {
         assert.ok(opened.includes("small") && opened.includes("roles"));
@@ -309,6 +312,7 @@ async function main() {
   const spacer = viewport.firstChild;
   assert.ok(spacer, "a small initial draw keeps the large-data virtualizer");
   const initialHeight = parseFloat(spacer.style.height);
+  assert.match(spacer.markup, /data-path="\$"/, "the initially closed root is drawn");
   const rootButton = document.createElement("button");
   rootButton.className = "srow srow-container";
   rootButton.attributes.set("data-path", "$");
@@ -318,7 +322,8 @@ async function main() {
     mountedRows: [...spacer.markup.matchAll(/class="srow-slot"/g)].length,
   };
   assert.equal(manualTree.logicalRows, 2001);
-  assert.ok(manualTree.mountedRows < 100);
+  assert.ok(manualTree.mountedRows > 1 && manualTree.mountedRows < 100);
+  assert.match(spacer.markup, /data-path="\$\/0"/, "an expanded child is visible");
   viewport.listeners.get("click")({ target: rootButton });
   assert.equal(parseFloat(spacer.style.height), initialHeight);
   wideTree.dispose();

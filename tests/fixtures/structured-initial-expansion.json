@@ -43,6 +43,279 @@
       ]
     },
     "pages": {
+      "15": {
+        "status": "ready",
+        "format": "json",
+        "page_limit": 100,
+        "document_count": 1,
+        "record_table": false,
+        "node": {
+          "kind": "object",
+          "child_count": 4,
+          "preview": "{\"wide\": {\"field-0\": 0, \"field-1\": 1, \"field-2\": 2, \"field-3\": 3, \"field-4\": …}}"
+        },
+        "children": [
+          {
+            "segment": "wide",
+            "node": {
+              "kind": "object",
+              "child_count": 20,
+              "preview": "{\"field-0\": 0, \"field-1\": 1, \"field-2\": 2, \"field-3\": 3, \"field-4\": 4, \"field…\"}",
+              "children": [
+                {
+                  "segment": "field-0",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": "field-1",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": "field-2",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": "field-3",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": "field-4",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": "field-5",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": "field-6",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": "field-7",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": "field-8",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": "field-9",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": "field-10",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": "field-11",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": "field-12",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                },
+                {
+                  "segment": "field-13",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "13"
+                  }
+                },
+                {
+                  "segment": "field-14",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "14"
+                  }
+                },
+                {
+                  "segment": "field-15",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "15"
+                  }
+                },
+                {
+                  "segment": "field-16",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "16"
+                  }
+                },
+                {
+                  "segment": "field-17",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "17"
+                  }
+                },
+                {
+                  "segment": "field-18",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "18"
+                  }
+                },
+                {
+                  "segment": "field-19",
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "19"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "deep",
+            "node": {
+              "kind": "object",
+              "child_count": 1,
+              "preview": "{\"a\": {\"b\": {\"c\": {\"leaf\": 1}}}}",
+              "children": [
+                {
+                  "segment": "a",
+                  "node": {
+                    "kind": "object",
+                    "child_count": 1,
+                    "preview": "{\"b\": {\"c\": {\"leaf\": 1}}}",
+                    "children": [
+                      {
+                        "segment": "b",
+                        "node": {
+                          "kind": "object",
+                          "child_count": 1,
+                          "preview": "{\"c\": {\"leaf\": 1}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "small",
+            "node": {
+              "kind": "object",
+              "child_count": 2,
+              "preview": "{\"yes\": true, \"no\": false}",
+              "children": [
+                {
+                  "segment": "yes",
+                  "node": {
+                    "kind": "boolean",
+                    "child_count": 0,
+                    "value": true
+                  }
+                },
+                {
+                  "segment": "no",
+                  "node": {
+                    "kind": "boolean",
+                    "child_count": 0,
+                    "value": false
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "roles",
+            "node": {
+              "kind": "array",
+              "child_count": 3,
+              "preview": "[\"host\", \"editor\", \"reader\"]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "string",
+                    "child_count": 0,
+                    "value": "host"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "string",
+                    "child_count": 0,
+                    "value": "editor"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "string",
+                    "child_count": 0,
+                    "value": "reader"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "next_offset": null
+      },
       "16": {
         "status": "ready",
         "format": "json",
@@ -484,7 +757,7 @@
       "field-39": 39
     },
     "pages": {
-      "14": {
+      "15": {
         "status": "ready",
         "format": "json",
         "page_limit": 100,
@@ -607,9 +880,17 @@
               "child_count": 0,
               "value": "13"
             }
+          },
+          {
+            "segment": "field-14",
+            "node": {
+              "kind": "number",
+              "child_count": 0,
+              "value": "14"
+            }
           }
         ],
-        "next_offset": 14
+        "next_offset": 15
       },
       "16": {
         "status": "ready",
@@ -1041,6 +1322,835 @@
       ]
     },
     "pages": {
+      "15": {
+        "status": "ready",
+        "format": "json",
+        "page_limit": 100,
+        "document_count": 1,
+        "record_table": false,
+        "node": {
+          "kind": "object",
+          "child_count": 7,
+          "preview": "{\"group-0\": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18…]}"
+        },
+        "children": [
+          {
+            "segment": "group-0",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                },
+                {
+                  "segment": 13,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "13"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-1",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                },
+                {
+                  "segment": 13,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "13"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-2",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-3",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-4",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-5",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "segment": "group-6",
+            "node": {
+              "kind": "array",
+              "child_count": 20,
+              "preview": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]",
+              "children": [
+                {
+                  "segment": 0,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "0"
+                  }
+                },
+                {
+                  "segment": 1,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "1"
+                  }
+                },
+                {
+                  "segment": 2,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "2"
+                  }
+                },
+                {
+                  "segment": 3,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "3"
+                  }
+                },
+                {
+                  "segment": 4,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "4"
+                  }
+                },
+                {
+                  "segment": 5,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "5"
+                  }
+                },
+                {
+                  "segment": 6,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "6"
+                  }
+                },
+                {
+                  "segment": 7,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "7"
+                  }
+                },
+                {
+                  "segment": 8,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "8"
+                  }
+                },
+                {
+                  "segment": 9,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "9"
+                  }
+                },
+                {
+                  "segment": 10,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "10"
+                  }
+                },
+                {
+                  "segment": 11,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "11"
+                  }
+                },
+                {
+                  "segment": 12,
+                  "node": {
+                    "kind": "number",
+                    "child_count": 0,
+                    "value": "12"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "next_offset": null
+      },
       "16": {
         "status": "ready",
         "format": "json",

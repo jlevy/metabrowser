@@ -85,7 +85,8 @@ ${INPUT.sheets.map((sheet) => `<link rel="stylesheet" href="/kpress/${sheet}">`)
 <script type="module">
 import { blockRow, createMarkdownViews, renderedFormat, sanitizeBlock } from "/diff/diff-markdown.js";
 import { foldExpander } from "/diff/diff-fold.js";
-window.diffFold = { blockRow, createMarkdownViews, renderedFormat, sanitizeBlock, foldExpander };
+import { mountFilePatch } from "/diff/diff-view.js";
+window.diffFold = { blockRow, createMarkdownViews, renderedFormat, sanitizeBlock, foldExpander, mountFilePatch };
 </script>
 </head><body><div id="preview-pane" class="preview-pane" style="width: 900px"></div></body></html>`;
 
@@ -125,7 +126,7 @@ function serve() {
 // diff-view.js builds one, beside a document with a `<details>` of its own. Resolves with
 // the comparison's fold bars once it is drawn.
 const MOUNT = `async (answer) => {
-  const { createMarkdownViews, renderedFormat, foldExpander } = window.diffFold;
+  const { createMarkdownViews, renderedFormat, foldExpander, mountFilePatch } = window.diffFold;
   const el = (tag, className, children = []) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -156,6 +157,15 @@ const MOUNT = `async (answer) => {
     host,
     el("div", "metabrowser-kpress-host", [documentArticle]),
   );
+  const codeBody = el("div", "diff-file-body");
+  const motionSource = el("div", "metabrowser-diff-host", [codeBody]);
+  motionSource.id = "diff-motion-source";
+  document.getElementById("preview-pane").append(motionSource);
+  window.diffCodePatch = mountFilePatch(codeBody,
+    { new: { entry_type: "file", path: "code.txt" } },
+    { hunks: [{ old_start: 0, old_count: 0, new_start: 1, new_count: 60,
+      lines: Array.from({ length: 60 }, (_, i) => ({ op: "add", text: "line " + i })) }] },
+    { langForPath: () => "", highlightSyntax: async () => null, isLargeTextPreview: () => false });
   const views = createMarkdownViews({
     controls: window.metabrowser.filterControls,
     load: async () => structuredClone(answer),
@@ -165,7 +175,7 @@ const MOUNT = `async (answer) => {
     opens: "concise",
     holdMs: 0,
   });
-  views.add({
+  window.diffFoldFile = views.add({
     section, bar, end, source, id: "docs/guide.md",
     format: renderedFormat({ new: { entry_type: "file", path: "docs/guide.md" } }),
   });
@@ -348,6 +358,70 @@ const SETTLE = `new Promise((resolve) => {
 })`;
 const CLICK = `document.querySelector("article.diff-markdown .fold-expander").click()`;
 
+// Seek the production CSS transition directly, without depending on a frame's timing.
+const FOLD_MOTION = (selector) => `async () => {
+  const control = document.querySelector(${JSON.stringify(selector)});
+  const group = document.getElementById(control.getAttribute("aria-controls"));
+  control.click();
+  for (let frame = 0; frame < 120 && group.children.length === 0; frame++) {
+    await new Promise(requestAnimationFrame);
+  }
+  for (const animation of group.getAnimations()) animation.finish();
+  await Promise.resolve();
+  const full = group.getBoundingClientRect().height;
+  const focus = document.createElement("button");
+  group.append(focus);
+  focus.focus();
+  control.click();
+  const animation = group.getAnimations().find((a) => a.transitionProperty === "height");
+  const immediate = { children: group.children.length, inert: group.inert,
+    hidden: group.getAttribute("aria-hidden"), expanded: control.getAttribute("aria-expanded"),
+    focus: document.activeElement === control };
+  let midpoint = 0;
+  let visible = false;
+  if (animation) {
+    animation.pause();
+    animation.currentTime = animation.effect.getTiming().duration / 2;
+    midpoint = group.getBoundingClientRect().height;
+    visible = getComputedStyle(group).visibility === "visible";
+    animation.finish();
+    await new Promise(requestAnimationFrame);
+  }
+  return { full, midpoint, visible, animated: !!animation,
+    duration: animation?.effect.getTiming().duration ?? 0, immediate, after: group.children.length };
+}`;
+
+const CARD_MOTION = `async () => {
+  const article = document.querySelector("article.diff-markdown");
+  const file = window.diffFoldFile;
+  const finish = async () => {
+    for (const animation of article.getAnimations()) animation.finish();
+    await new Promise(requestAnimationFrame);
+  };
+  const full = article.getBoundingClientRect().height;
+  file.setExpanded(false);
+  const animation = article.getAnimations().find((a) => a.transitionProperty === "height");
+  const immediate = { hidden: article.hidden, inert: article.inert,
+    aria: article.getAttribute("aria-hidden") };
+  let midpoint = 0;
+  let visible = false;
+  if (animation) {
+    animation.pause();
+    animation.currentTime = animation.effect.getTiming().duration / 2;
+    midpoint = article.getBoundingClientRect().height;
+    visible = getComputedStyle(article).visibility === "visible";
+  }
+  await finish();
+  const closed = article.hidden && article.getBoundingClientRect().height === 0;
+  file.setExpanded(true);
+  await finish();
+  file.setExpanded(false);
+  file.setExpanded(true);
+  await finish();
+  return { full, midpoint, visible, animated: !!animation, immediate, closed,
+    reopened: !article.hidden && !article.inert && article.getBoundingClientRect().height === full };
+}`;
+
 // A bar's background once its transition is over (one value for five frames), and its
 // centre, to put the pointer on.
 const BACKGROUND = (/** @type {string} */ selector) => `new Promise((resolve) => {
@@ -421,6 +495,7 @@ const INK = (/** @type {string} */ selector) => `(() => {
   };
 })()`;
 const CODE_BAR = ".diff-file-code .fold-expander";
+const SOURCE_MOTION_BAR = "#diff-motion-source .fold-expander";
 // A document's own summary, whose trailing chevron the shell masks too.
 const OWN_SUMMARY = ".metabrowser-kpress-host .kpress-doc details > summary";
 // In the page, with forced colors emulated: the ink of the glyph the control *selector*
@@ -599,7 +674,7 @@ const centre = (selector) =>
   })()`);
 /** @param {boolean} open Opens, or closes, the code fold and the review comment's fold. */
 const OPEN_FOLDS = (open) =>
-  `(document.querySelector(${JSON.stringify(CODE_BAR)}).click(), document.querySelector(${JSON.stringify(SUMMARY_DETAILS)}).open = ${open}, true)`;
+  `(document.querySelector(${JSON.stringify(CODE_BAR)}).click(), document.querySelector(${JSON.stringify(SUMMARY_DETAILS)}).open = ${open}, document.activeElement?.blur(), true)`;
 // A data URI as the page computes it, with its escapes undone, to find a path in.
 const decoded = (/** @type {string} */ value) => {
   try {
@@ -657,6 +732,59 @@ try {
   await chrome.evaluate(CLICK);
   await chrome.evaluate(SETTLE);
   const reclosed = await chrome.evaluate(`(${READ})()`);
+  for (const [name, selector] of [
+    ["Markdown", MARKDOWN_BAR],
+    ["Source", SOURCE_MOTION_BAR],
+  ]) {
+    const motion = await chrome.evaluate(`(${FOLD_MOTION(selector)})()`);
+    check(
+      `${name}: close paints the retained rows at an intermediate height`,
+      motion.animated && motion.visible && motion.midpoint > 0 && motion.midpoint < motion.full,
+      JSON.stringify(motion),
+    );
+    check(
+      `${name}: close changes state and returns focus before paint cleanup`,
+      motion.immediate.children > 0 &&
+        motion.immediate.inert &&
+        motion.immediate.hidden === "true" &&
+        motion.immediate.expanded === "false" &&
+        motion.immediate.focus &&
+        motion.after === 0,
+      JSON.stringify(motion),
+    );
+  }
+  const cardMotion = await chrome.evaluate(`(${CARD_MOTION})()`);
+  check(
+    "Rendered file card contracts through a painted midpoint and hides after motion",
+    cardMotion.animated &&
+      cardMotion.visible &&
+      cardMotion.midpoint > 0 &&
+      cardMotion.midpoint < cardMotion.full &&
+      !cardMotion.immediate.hidden &&
+      cardMotion.immediate.inert &&
+      cardMotion.immediate.aria === "true" &&
+      cardMotion.closed &&
+      cardMotion.reopened,
+    JSON.stringify(cardMotion),
+  );
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  for (const selector of [MARKDOWN_BAR, SOURCE_MOTION_BAR]) {
+    const motion = await chrome.evaluate(`(${FOLD_MOTION(selector)})()`);
+    check(
+      "reduced motion settles within the shared near-instant token",
+      motion.duration <= 1 && motion.after === 0,
+      JSON.stringify(motion),
+    );
+  }
+  await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  await chrome.evaluate(`(() => {
+    document.activeElement?.blur();
+    window.diffCodePatch.dispose();
+    document.getElementById("diff-motion-source").remove();
+    return true;
+  })()`);
   // The pointer has not entered the page yet; then it rests on each bar.
   const resting = await chrome.evaluate(BACKGROUND(MARKDOWN_BAR));
   const codeResting = await chrome.evaluate(BACKGROUND(CODE_BAR));
@@ -686,6 +814,7 @@ try {
   // The glyph's ink in each theme, on a code fold's bar and on a native summary's fold, at
   // rest, under the pointer, and open, with the pointer off the page's folds between.
   await chrome.evaluate(`(${MOUNT_SUMMARY})()`);
+  await chrome.evaluate("(document.activeElement?.blur(), true)");
   const away = { x: 1, y: 1 };
   const pictured = [".diff-file-code", SUMMARY_DETAILS];
   /** @type {Record<string, any>} */

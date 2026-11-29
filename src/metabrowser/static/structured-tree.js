@@ -240,7 +240,7 @@
     return global.metabrowser?.icons.toggle || "";
   }
 
-  function renderRowHtml(row, indentChars) {
+  function renderRowHtml(row, indentChars, animateDisclosure = false) {
     var indentStyle = pv.calculateIndentStyle(row.level, indentChars);
     var stylePart = ` style="padding-left:${indentStyle.paddingLeft};"`;
     var rowClass = "srow";
@@ -248,6 +248,9 @@
     if (row.kind === "open") {
       rowClass += " srow-container disclosure-toggle";
       rowClass += row.expanded ? " srow-expanded" : " srow-collapsed";
+      if (animateDisclosure) {
+        rowClass += " srow-disclosure-changed";
+      }
       chevronHtml = `<span class="srow-chevron" aria-hidden="true">${disclosureIcon()}</span>`;
     } else if (row.kind === "empty") {
       rowClass += " srow-empty";
@@ -318,7 +321,7 @@
 
     var tag = row.kind === "open" ? "button" : "div";
     var interaction =
-      row.kind === "open" ? ' type="button" aria-expanded="' + String(row.expanded) + '"' : "";
+      row.kind === "open" ? ` type="button" aria-expanded="${String(row.expanded)}"` : "";
     return (
       "<" +
       tag +
@@ -378,7 +381,7 @@
     }
   }
 
-  function _renderVirtualWindow(state) {
+  function _renderVirtualWindow(state, toggledPath) {
     var focused = _focusedPath(state.viewport);
     var rowH = state.rowHeight;
     var scrollTop = state.viewport.scrollTop;
@@ -398,21 +401,35 @@
         "px;left:0;right:0;height:" +
         rowH +
         'px;">' +
-        renderRowHtml(row, state.indentChars) +
+        renderRowHtml(row, state.indentChars, row.path === toggledPath) +
         "</div>";
     }
     state.spacer.innerHTML = html;
+    startDisclosureMotion(state.spacer, toggledPath);
     _restoreFocus(state.viewport, focused);
   }
 
-  function _renderFlat(state) {
+  function _renderFlat(state, toggledPath) {
     var focused = _focusedPath(state.viewport);
     var html = "";
     for (var i = 0; i < state.rows.length; i++) {
-      html += renderRowHtml(state.rows[i], state.indentChars);
+      var row = state.rows[i];
+      html += renderRowHtml(row, state.indentChars, row.path === toggledPath);
     }
     state.viewport.innerHTML = html;
+    startDisclosureMotion(state.viewport, toggledPath);
     _restoreFocus(state.viewport, focused);
+  }
+
+  // Resolve the starting style once, then retire the marker. Re-showing a
+  // retained view must never replay an earlier click.
+  function startDisclosureMotion(viewport, toggledPath) {
+    if (!toggledPath) {
+      return;
+    }
+    var changed = viewport.querySelector?.(".srow-disclosure-changed");
+    changed?.firstElementChild?.getAnimations?.();
+    changed?.classList.remove("srow-disclosure-changed");
   }
 
   function _handleClick(ev, state, rebuildFn) {
@@ -431,7 +448,7 @@
         } else {
           state.expandedPaths.add(path);
         }
-        rebuildFn();
+        rebuildFn(path);
         return;
       }
       target = target.parentNode;
@@ -473,9 +490,9 @@
         expandedPaths: expandedPaths,
       };
       _renderFlat(state);
-      function rebuildFlat() {
+      function rebuildFlat(toggledPath) {
         state.rows = materializeRows(parsed, state.expandedPaths);
-        _renderFlat(state);
+        _renderFlat(state, toggledPath);
       }
       flatViewport.addEventListener("click", (ev) => {
         _handleClick(ev, state, rebuildFlat);
@@ -509,10 +526,10 @@
       expandedPaths: expandedPaths,
     };
 
-    function rebuild() {
+    function rebuild(toggledPath) {
       vstate.rows = materializeRows(parsed, vstate.expandedPaths);
       spacer.style.height = `${vstate.rows.length * vstate.rowHeight}px`;
-      _renderVirtualWindow(vstate);
+      _renderVirtualWindow(vstate, toggledPath);
     }
 
     _renderVirtualWindow(vstate);

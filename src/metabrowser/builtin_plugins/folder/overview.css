@@ -44,19 +44,13 @@
   height: auto;
   overflow: clip;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .folder-overview-panel-body-collapsed {
   height: 0;
   visibility: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .folder-overview-panel-body {
-    transition-duration: 1ms;
-  }
 }
 
 /* A collapsed panel is a heading and nothing else. The rule underlines content

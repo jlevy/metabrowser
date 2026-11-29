@@ -113,10 +113,6 @@
   display: inline-flex;
 }
 
-.event-log-row-head[aria-expanded="true"] .event-log-chevron {
-  transform: rotate(90deg);
-}
-
 .event-log-kind {
   background: var(--hover-bg);
   color: var(--muted);

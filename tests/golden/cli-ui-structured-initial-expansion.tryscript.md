@@ -100,11 +100,12 @@ $ node tests/dom/structured-initial-expansion-session.js
   ],
   "manualTree": {
     "logicalRows": 2001,
-    "mountedRows": 0
+    "mountedRows": 26
   },
   "manual": "A collapsed descendant stays closed after reopening its parent.",
   "reads": "One bounded projection per mount; no automatic continuation."
 }
+? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

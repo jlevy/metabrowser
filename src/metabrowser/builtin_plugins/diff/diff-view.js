@@ -1609,20 +1609,24 @@ function renderFoldControl(id, hiddenRows, renderRow, state, key) {
         scheduleMaterialization();
       } else {
         state.expandedFolds.delete(key);
-        cancelMaterialization();
+        cancelMaterialization(false);
       }
     },
+    onCollapsed: () => group.replaceChildren(),
   });
   const { group } = fold;
 
-  function cancelMaterialization() {
+  /** @param {boolean} [clear] */
+  function cancelMaterialization(clear = true) {
     const task = state.foldTasks.get(key);
     if (task) {
       clearTimeout(task.timer);
       state.foldTasks.delete(key);
     }
     state.textHosts = state.textHosts.filter(({ host }) => !group.contains(host));
-    group.replaceChildren();
+    if (clear) {
+      group.replaceChildren();
+    }
   }
 
   function scheduleMaterialization() {
@@ -2040,7 +2044,7 @@ function refuseGaps(state) {
  * @param {string} detail The hunk's separator, beside the label, for a gap above a hunk.
  * @param {(line: DiffLine) => HTMLElement} renderRow
  * @param {{relabel: () => void} | null} parent The fold this one is a step of.
- * @returns {import("./diff-fold.js").FoldExpander & {shown: () => number, cancel: () => void}}
+ * @returns {import("./diff-fold.js").FoldExpander & {shown: () => number, cancel: (clear?: boolean) => void}}
  */
 function renderGapFold(state, gap, toward, detail, renderRow, parent) {
   const key = `gap:${gap.start}-${toward === "down" ? "end" : gap.end}`;
@@ -2079,15 +2083,17 @@ function renderGapFold(state, gap, toward, detail, renderRow, parent) {
       if (expanded) {
         state.expandedFolds.add(key);
         status.failed = false;
+        cancel();
         open(true);
       } else {
         state.expandedFolds.delete(key);
         // Its steps close with it, so it opens again to its first lines.
         step?.set(false);
-        cancel();
+        cancel(false);
       }
       parent?.relabel();
     },
+    onCollapsed: () => group.replaceChildren(),
   });
   fold.control.classList.add("diff-gap-control");
   const { group } = fold;
@@ -2113,17 +2119,20 @@ function renderGapFold(state, gap, toward, detail, renderRow, parent) {
     return { from: gap.start, to: known === null ? to : Math.min(known, to) };
   }
 
-  function cancel() {
+  /** @param {boolean} [clear] */
+  function cancel(clear = true) {
     const task = state.foldTasks.get(key);
     if (task) {
       clearTimeout(task.timer);
       state.foldTasks.delete(key);
     }
-    step?.cancel();
+    step?.cancel(clear);
     step = null;
     own = 0;
     state.textHosts = state.textHosts.filter(({ host }) => !group.contains(host));
-    group.replaceChildren();
+    if (clear) {
+      group.replaceChildren();
+    }
   }
 
   /**
@@ -2506,7 +2515,9 @@ export function fileDisclosure(section, folded, changed) {
   section.setAttribute("aria-labelledby", toggleId);
   folded.setAttribute("id", bodyId);
   const bar = el("div", "diff-file-bar disclosure-toggle");
-  const toggle = /** @type {HTMLButtonElement} */ (el("button", "diff-file-toggle expanded"));
+  const toggle = /** @type {HTMLButtonElement} */ (
+    el("button", "diff-file-toggle disclosure-toggle expanded")
+  );
   toggle.setAttribute("type", "button");
   toggle.setAttribute("id", toggleId);
   toggle.setAttribute("aria-controls", bodyId);
@@ -2520,10 +2531,19 @@ export function fileDisclosure(section, folded, changed) {
   /** @param {boolean} next */
   const setExpanded = (next) => {
     expanded = next;
+    if (
+      !expanded &&
+      section.contains(document.activeElement) &&
+      !bar.contains(document.activeElement)
+    ) {
+      toggle.focus();
+    }
     toggle.setAttribute("aria-expanded", String(expanded));
     toggle.classList.toggle("expanded", expanded);
     toggle.classList.toggle("collapsed", !expanded);
     folded.classList.toggle("diff-file-body-collapsed", !expanded);
+    folded.inert = !expanded;
+    folded.setAttribute("aria-hidden", String(!expanded));
     section.classList.toggle("diff-file-collapsed", !expanded);
     changed?.(expanded);
   };
