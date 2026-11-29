@@ -1144,23 +1144,31 @@ try {
     const LINE = `document.querySelector('.github-pulls-change[data-number="106"]')`;
     // Observe focus, disclosure and the number of expanded pull requests in the same
     // browser turn. An opening tree may still be waiting for its cached files.
-    const state = async (expanded) => {
+    const state = async (focus, expanded) => {
       const deadline = Date.now() + STEP_MS;
       let sample;
       do {
-        sample = await evaluate(`[${FOCUSED}, ${ROW106}?.getAttribute("aria-expanded") ?? null,
+        // A keyboard move can unmount the previous row. Check #105 itself here;
+        // ArrowUp checks #106's disclosure and the mounted count once it returns.
+        if (focus === "#105") {
+          sample = await evaluate(
+            `[${FOCUSED}, document.activeElement?.getAttribute("aria-expanded")]`,
+          );
+        } else {
+          sample = await evaluate(`[${FOCUSED}, ${ROW106}?.getAttribute("aria-expanded") ?? null,
           document.querySelectorAll('a.github-pulls-row[aria-expanded="true"]:not(.github-pulls-whole-row)').length]`);
-        if (sample[1] === expanded) {
+        }
+        if (sample[0] === focus && sample[1] === expanded) {
           return sample;
         }
         await frames();
       } while (Date.now() < deadline);
       throw new Error(
-        `#106 disclosure did not settle; last keyboard state ${JSON.stringify(sample)}`,
+        `${focus} disclosure did not settle; last keyboard state ${JSON.stringify(sample)}`,
       );
     };
     // The previous walk finishes at Stack #286. Start this walk with its two adjacent
-    // rows in view so both remain observable when Down moves the focus from #106.
+    // rows visible before the first key. Moving focus can change the rendered window.
     await evaluate(`document.querySelector(".tree-content").scrollTop = 0`);
     await waitFor(`[105, 106].every((number) => {
       const row = document.querySelector('a.github-pulls-row[data-number="' + number + '"]');
@@ -1175,13 +1183,13 @@ try {
     for (const [key, want] of [
       [" ", ["#106", "true", 1]],
       [" ", ["#106", "false", 0]],
-      ["ArrowDown", ["#105", "false", 0]],
+      ["ArrowDown", ["#105", "false"]],
       ["ArrowUp", ["#106", "false", 0]],
       ["ArrowRight", ["#106", "true", 1]],
       ["ArrowLeft", ["#106", "false", 0]],
       ["ArrowLeft", ["#106", "false", 0]],
       ["ArrowRight", ["#106", "true", 1]],
-      ["ArrowDown", ["#105", "true", 1]],
+      ["ArrowDown", ["#105", "false"]],
       ["ArrowUp", ["#106", "true", 1]],
       ["ArrowRight", ["file", "true", 1]],
     ]) {
@@ -1193,7 +1201,7 @@ try {
         );
       }
       await press(key);
-      walk.push([key, ...(await state(want[1]))]);
+      walk.push([key, ...(await state(want[0], want[1]))]);
       if (walk.length === 2) {
         measured.spaceOnRow = { before: spaceBefore, after: await evaluate(scrolled) };
       }
@@ -1210,13 +1218,13 @@ try {
         JSON.stringify([
           [" ", "#106", "true", 1],
           [" ", "#106", "false", 0],
-          ["ArrowDown", "#105", "false", 0],
+          ["ArrowDown", "#105", "false"],
           ["ArrowUp", "#106", "false", 0],
           ["ArrowRight", "#106", "true", 1],
           ["ArrowLeft", "#106", "false", 0],
           ["ArrowLeft", "#106", "false", 0],
           ["ArrowRight", "#106", "true", 1],
-          ["ArrowDown", "#105", "true", 1],
+          ["ArrowDown", "#105", "false"],
           ["ArrowUp", "#106", "true", 1],
           ["ArrowRight", "file", "true", 1],
         ]),
