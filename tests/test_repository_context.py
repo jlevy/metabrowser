@@ -3,17 +3,49 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 from pathlib import Path
 
-from metabrowser import server
+import pytest
+
+from metabrowser import checkout_store, server
 from metabrowser.repository_context import (
     CheckedOutHead,
     checked_out_head,
     discover_repository_context,
+    read_checkout_origin_url,
 )
 from tests.shell_request import shell_request
 
 _OVERSIZED_GIT_CONFIG_BYTES = 1024 * 1024 + 1
+
+
+def test_originless_checkout_needs_no_mirror_or_lender(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for module in ("metabrowser.cache.lender", "metabrowser.cache.served_mirror"):
+        monkeypatch.setitem(sys.modules, module, None)
+    marker = tmp_path / ".git"
+    marker.write_text("ordinary fixture marker\n")
+    assert checkout_store._read_origin(tmp_path) is None
+    marker.unlink()
+    marker.mkdir()
+    assert checkout_store._read_origin(tmp_path) is None
+    (marker / "config").write_text('[remote "upstream"]\nurl = https://example.org/other\n')
+    assert checkout_store._read_origin(tmp_path) is None
+
+
+def test_linked_worktree_origin_uses_shared_config_and_relative_base(tmp_path: Path) -> None:
+    checkout = tmp_path / "primary"
+    shared = checkout / ".git"
+    pointer = shared / "worktrees" / "linked"
+    pointer.mkdir(parents=True)
+    (pointer / "commondir").write_text("../..\n")
+    (shared / "config").write_text('[REMOTE "origin"]\n  url = "../other.git"\n')
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / ".git").write_text("gitdir: ../primary/.git/worktrees/linked\n")
+    assert read_checkout_origin_url(linked) == ("../other.git", checkout.resolve())
 
 
 def _write_repository(root: Path, *, remote: str, head: str, revision: str) -> None:

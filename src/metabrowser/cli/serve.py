@@ -383,9 +383,11 @@ def serve_until_interrupted(
         kpress_adapter.prepare_browser_assets()
     except (ImportError, kpress_adapter.KPressAssetNotFoundError) as exc:
         raise CLIError(f"KPress cannot provide the browser shell's assets: {exc}") from exc
-    # The same for the static and plugin asset stamps: read their files now, not on the
-    # first page.
-    server.prepare_asset_stamps()
+    # Prepare the fixed palette and stylesheet before the inventory can contend for CPU.
+    local_delivery = (
+        local_client and delivery.loopback_host(host) and not delivery.remote_session(os.environ)
+    )
+    server.prepare_browser_shell(precompress=not local_delivery)
 
     # The port is held from here on, so the `Serving` line names a port only this
     # server can answer on, however long the rest of startup takes.
@@ -406,7 +408,7 @@ def serve_until_interrupted(
             mode=mode,
             place=place,
             banner=banner,
-            local_client=local_client,
+            local_delivery=local_delivery,
         )
 
 
@@ -421,7 +423,7 @@ def _serve_on(
     mode: Literal["folder", "mirror"],
     place: Path | None,
     banner: Sequence[str],
-    local_client: bool,
+    local_delivery: bool,
 ) -> None:
     """Attach the root, print the banner, and serve on *listener* until stopped.
 
@@ -440,9 +442,7 @@ def _serve_on(
     # (which the allowlist always permits) instead of an unroutable
     # 0.0.0.0-style name, and an IPv6 literal is bracketed (`url_host`).
     server._register_allowed_host(host)
-    delivery.serve_locally(
-        local_client and delivery.loopback_host(host) and not delivery.remote_session(os.environ)
-    )
+    delivery.serve_locally(local_delivery)
     display_host = url_host(host, listener)
     url = f"http://{display_host}:{actual_port}{view_href}"
 

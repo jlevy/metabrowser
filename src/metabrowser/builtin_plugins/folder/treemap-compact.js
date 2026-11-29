@@ -21,6 +21,7 @@
 // deep one is the costliest body the route serves (ROLLUP_BODY_CACHE_ENTRIES
 // in settings.py).
 
+import { createCompactLayout } from "./treemap-compact-layout.js";
 import {
   createTreemapMap,
   isCompleteSnapshot,
@@ -31,6 +32,7 @@ import {
   treemapRollupQuery,
   withOuterBox,
 } from "./treemap-map.js";
+import { decodeRollupEnvelope } from "./treemap-rollup-decode.js";
 
 /** @typedef {{classFor: (key: string) => string, styleFor: (key: string) => string, paint: (element: HTMLElement, key: string) => void}} TreemapPalette */
 /** @typedef {{metric: "size" | "files", includeIgnored: boolean}} TreemapState */
@@ -74,7 +76,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   /** The map's own last answer. */
   /** @type {Record<string, any> | null} */
   let envelope = null;
+  /** @type {Record<string, any> | null} */
+  let tree = null;
   let failed = false;
+  let lastWidth = -1;
   /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
   let watch = null;
 
@@ -89,8 +94,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   status.setAttribute("data-severity", "warning");
   container.append(viewport, status);
 
+  const backgroundLayout = typeof Worker === "function" ? createCompactLayout() : undefined;
   const map = createTreemapMap(mb, palette, viewport, {
     size: "compact",
+    backgroundLayout,
     getState: () => state,
     hover: options.hover,
     onActivate(cell) {
@@ -117,6 +124,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       {
         active: () => mb.viewState.isActive(activeContainer),
         ...treemapRollupQuery(),
+        encoding: "compact",
         /** @param {unknown} error */
         onError(error) {
           if (disposed) {
@@ -137,7 +145,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
         if (disposed || retainTreemap(envelope, next)) {
           return;
         }
-        envelope = next;
+        envelope = decodeRollupEnvelope(next);
+        tree = envelope.node ? withOuterBox(envelope.node) : null;
         failed = false;
         status.textContent = "";
         status.className = "";
@@ -146,20 +155,32 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     );
   }
 
+  // The breakdown controls only the box. Its tallies may change while the deep
+  // watch still holds exactly the same tree, in which case there is nothing to draw.
+  function sectionPresentation() {
+    const availability = section === undefined ? "loading" : treemapAvailability(section, false);
+    if (
+      section === null ||
+      availability === "unavailable" ||
+      (availability === "map" && section?.node && shownFiles(section.node) === 0)
+    ) {
+      return "hidden";
+    }
+    return availability;
+  }
+
   function relayout() {
     if (disposed) {
       return;
     }
-    // Before the breakdown answers, a map is likely: the box waits with its skeleton.
-    const sectionState = section === undefined ? "loading" : treemapAvailability(section, false);
-    const empty = sectionState === "map" && section?.node && shownFiles(section.node) === 0;
-    if (section === null || sectionState === "unavailable" || empty) {
+    const presentation = sectionPresentation();
+    if (presentation === "hidden") {
       container.hidden = true;
       map.render(null);
       return;
     }
     container.hidden = false;
-    if (sectionState !== "map") {
+    if (presentation !== "map") {
       // Still scanning: the map's own request waits for the index to settle.
       map.render(null, { placeholderHtml: TREEMAP_LOADING_HTML });
       return;
@@ -174,15 +195,18 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       });
       return;
     }
-    map.render(envelope?.node ? withOuterBox(envelope.node) : null, {
+    lastWidth = viewport.clientWidth;
+    map.render(tree, {
       placeholderHtml: TREEMAP_LOADING_HTML,
     });
   }
   relayout();
 
   const unsubscribeControls = rollupControls.subscribe((next) => {
-    state = next;
-    relayout();
+    if (next.metric !== state.metric || next.includeIgnored !== state.includeIgnored) {
+      state = next;
+      relayout();
+    }
   });
   const unsubscribeActive = mb.viewState.subscribeActive(activeContainer, (active) => {
     if (active && watch?.stale()) {
@@ -190,7 +214,6 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     }
   });
   // The map's width follows the pane; its height is fixed in styles.css.
-  let lastWidth = -1;
   const resizeObserver =
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
@@ -230,11 +253,15 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
       ) {
         return;
       }
+      const previous = sectionPresentation();
       section = snapshot;
-      relayout();
+      if (previous !== sectionPresentation()) {
+        relayout();
+      }
     },
     async refresh() {
       await watch?.refresh();
+      await backgroundLayout?.whenPainted();
     },
   });
 }

@@ -54,14 +54,17 @@ from metabrowser.git.wire import is_full_revision
 from metabrowser.invisible_chars import display_segment
 from metabrowser.paths_safe import tilde_path
 from metabrowser.repository_context import (
-    MAX_GIT_CONFIG_BYTES,
     MAX_GIT_POINTER_BYTES,
     MAX_PACKED_REFS_BYTES,
+    REMOTE_SECTION,
+    checkout_common_dir,
+    checkout_remote_urls,
+    checkout_root_for_common_dir,
     find_git_root,
     read_bounded_text,
+    read_checkout_config,
+    read_checkout_origin_url,
     read_regular_file_head,
-    resolve_common_dir,
-    resolve_git_dir,
 )
 
 log = logging.getLogger(__name__)
@@ -94,8 +97,6 @@ _SCHEME_USERINFO: Final = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/]*@", re.IGNORE
 _SCP_USERINFO: Final = re.compile(r"^[^/]*@(?=[^/@]*:)")
 _SCHEME: Final = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _SCP_FORM: Final = re.compile(r"^[^/]+:")
-_REMOTE_SECTION: Final = re.compile(r'^remote\s+"(.*)"$', re.IGNORECASE | re.DOTALL)
-_REMOTE_NAME: Final = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,254}$")
 
 type LenderRefusalCode = Literal[
     "partial_clone",
@@ -176,63 +177,6 @@ def checkout_command(source_url: str, checkout: Path | str) -> str:
     return f"metab {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
 
 
-def _common_dir_of(root: Path) -> Path | None:
-    """The directory holding the objects of the checkout at *root*, or ``None``.
-
-    A checkout has ``.git``, a directory or for a linked worktree a file naming one, and
-    that directory's ``commondir`` file names where its objects are. A path that is itself
-    a Git directory, such as a bare clone, is taken as it is.
-    """
-
-    try:
-        if os.path.lexists(root / ".git"):
-            git_dir = resolve_git_dir(root)
-        elif read_bounded_text(root / "HEAD", MAX_GIT_POINTER_BYTES) is not None:
-            git_dir = root
-        else:
-            return None
-        return None if git_dir is None else resolve_common_dir(git_dir)
-    except (OSError, RuntimeError):
-        # A symbolic link that loops, as a planted ``.git`` can be.
-        return None
-
-
-def _read_config(common_dir: Path) -> configparser.ConfigParser | None:
-    """The checkout's own configuration file, as data; never Git's reading of it.
-
-    Lines are stripped first, because the parser reads a more indented line as a
-    continuation of the key above it, which would hide a setting. ``[include]`` is not
-    followed: what decides anything here is also on disk, as a ``.promisor`` pack.
-    """
-
-    source = read_bounded_text(common_dir / "config", MAX_GIT_CONFIG_BYTES)
-    if source is None:
-        return None
-    parser = configparser.ConfigParser(
-        interpolation=None, strict=False, allow_no_value=True, delimiters=("=",)
-    )
-    try:
-        parser.read_string("\n".join(line.strip() for line in source.splitlines()))
-    except (configparser.Error, ValueError):
-        return None
-    return parser
-
-
-def _remotes(parser: configparser.ConfigParser) -> list[tuple[str, str]]:
-    """Each ``remote.<name>.url`` with a name usable as a ref path, ``origin`` first."""
-
-    found: list[tuple[str, str]] = []
-    for section in parser.sections():
-        matched = _REMOTE_SECTION.match(section)
-        if matched is None:
-            continue
-        url = parser.get(section, "url", fallback=None)
-        name = matched.group(1)
-        if url and _REMOTE_NAME.fullmatch(name) and ".." not in name:
-            found.append((name, url.strip().strip('"')))
-    return sorted(found, key=lambda pair: (pair[0] != "origin", pair[0]))
-
-
 def redact_userinfo(url: str, *, keep_user: bool = False) -> str:
     """*url* without its userinfo, whatever its scheme, the scp form included.
 
@@ -266,7 +210,7 @@ def _as_file_url(url: str, base: Path) -> str | None:
     return f"file://{candidate}" if os.path.isabs(candidate) else None
 
 
-def _identity(url: str, base: Path) -> GitSource | None:
+def checkout_remote_source(url: str, base: Path) -> GitSource | None:
     """The source a remote's URL names in the same grammar as the command line's.
 
     So every spelling a provider claims, ``git@github.com:o/r.git`` among them, is one
@@ -297,7 +241,7 @@ def _same_repository(remote: GitSource, source: GitSource) -> bool:
 
 def _matching_remote(remotes: list[tuple[str, str]], source: GitSource, base: Path) -> str | None:
     for name, url in remotes:
-        identity = _identity(url, base)
+        identity = checkout_remote_source(url, base)
         if identity is not None and _same_repository(identity, source):
             return name
     return None
@@ -306,28 +250,18 @@ def _matching_remote(remotes: list[tuple[str, str]], source: GitSource, base: Pa
 def _describe_remotes(remotes: list[tuple[str, str]], base: Path) -> str:
     shown: list[str] = []
     for name, url in remotes[:_MAX_REMOTES_NAMED]:
-        identity = _identity(url, base)
+        identity = checkout_remote_source(url, base)
         # An scp spelling's normalized form keeps its user, which can be a token too.
         address = redact_userinfo(identity.normalized if identity is not None else url)
         shown.append(f"{name} is {display_segment(address.encode('utf-8', 'surrogateescape'))}")
     return "; ".join(shown) if shown else "it has no remote"
 
 
-def _checkout_root(common_dir: Path) -> Path:
-    """What every worktree of the repository shares, and where a relative remote resolves.
-
-    A linked worktree can be removed while the objects stay, so the name shown should
-    outlast it; a bare clone's root is its Git directory.
-    """
-
-    return common_dir.parent if common_dir.name == ".git" else common_dir
-
-
 def _partial_clone(parser: configparser.ConfigParser, common_dir: Path) -> bool:
     if parser.get("extensions", "partialclone", fallback=None):
         return True
     for section in parser.sections():
-        if _REMOTE_SECTION.match(section) and (
+        if REMOTE_SECTION.match(section) and (
             (parser.get(section, "promisor", fallback="") or "").strip().lower()
             in {"true", "yes", "on", "1"}
         ):
@@ -409,19 +343,19 @@ def check_lender(named: Path, source: GitSource) -> Lender | LenderRefusal:
     except (OSError, RuntimeError) as exc:
         raise CheckoutRefusedError(f"--checkout {show_path(named)} cannot be read") from exc
     shown = show_path(root)
-    common_dir = _common_dir_of(root)
+    common_dir = checkout_common_dir(root)
     if common_dir is None:
         raise CheckoutRefusedError(
             f"--checkout {shown} is not a Git checkout: it has no .git and is no Git directory"
         )
-    parser = _read_config(common_dir)
+    parser = read_checkout_config(common_dir)
     if parser is None:
         raise CheckoutRefusedError(
             f"--checkout {shown}: its Git configuration could not be read, so which repository "
             "it holds is unknown"
         )
-    remotes = _remotes(parser)
-    base = _checkout_root(common_dir)
+    remotes = checkout_remote_urls(parser)
+    base = checkout_root_for_common_dir(common_dir)
     remote = _matching_remote(remotes, source, base)
     if remote is None:
         raise CheckoutRefusedError(
@@ -490,17 +424,18 @@ def suggested_checkout(source: GitSource, working_directory: Path) -> Path | Non
         return None
     if root is None:
         return None
-    common_dir = _common_dir_of(root)
-    parser = None if common_dir is None else _read_config(common_dir)
+    common_dir = checkout_common_dir(root)
+    parser = None if common_dir is None else read_checkout_config(common_dir)
     if common_dir is None or parser is None:
         return None
-    if _matching_remote(_remotes(parser), source, _checkout_root(common_dir)) is None:
+    if (
+        _matching_remote(
+            checkout_remote_urls(parser), source, checkout_root_for_common_dir(common_dir)
+        )
+        is None
+    ):
         return None
     return root
-
-
-# The remote whose repository a checkout's own store mirrors: the one ``git clone`` names.
-ORIGIN_REMOTE: Final = "origin"
 
 
 def checkout_origin(root: Path) -> GitSource | None:
@@ -514,44 +449,13 @@ def checkout_origin(root: Path) -> GitSource | None:
     off the event loop.
     """
 
-    spelled = _origin_url(root)
-    return None if spelled is None else _identity(*spelled)
+    spelled = read_checkout_origin_url(root)
+    return None if spelled is None else checkout_remote_source(*spelled)
 
 
-def _origin_url(root: Path) -> tuple[str, Path] | None:
-    """The URL the ``origin`` remote of the checkout at *root* names, and what it is relative to."""
+def unfetched_origin_address(url: str) -> str | None:
+    """Display address for an origin rejected by checkout_remote_source, if remote."""
 
-    try:
-        resolved = root.expanduser().resolve()
-    except (OSError, RuntimeError):
-        return None
-    common_dir = _common_dir_of(resolved)
-    parser = None if common_dir is None else _read_config(common_dir)
-    if common_dir is None or parser is None:
-        return None
-    for name, url in _remotes(parser):
-        if name == ORIGIN_REMOTE:
-            return url, _checkout_root(common_dir)
-    return None
-
-
-def unfetched_origin_address(root: Path) -> str | None:
-    """The origin of the checkout at *root* when it is on another machine by a transport
-    the grammar refuses, without its userinfo, query, or fragment; ``None`` otherwise.
-
-    ``http://`` and ``git://`` are these: both name a repository elsewhere, and
-    Metabrowser fetches over neither, since neither is encrypted and the acquisition
-    allows Git only ``https`` and ``file`` (``PROTOCOL_ARGS``). :func:`checkout_origin`
-    answers ``None`` for them as for a checkout with no origin, and a caller that tells
-    a reader why an origin is not fetched asks here which it was. A path, a ``file://``
-    address, an ``https`` one, and every spelling the grammar accepts are not this
-    function's. Blocking and bounded, as :func:`checkout_origin` is.
-    """
-
-    spelled = _origin_url(root)
-    if spelled is None or _identity(*spelled) is not None:
-        return None
-    url = spelled[0]
     scheme = _SCHEME.match(url)
     # An ``https`` address the grammar refuses is misspelled, not reached another way.
     if scheme is None or scheme.group().lower() in ("file://", "https://"):
@@ -1131,7 +1035,6 @@ __all__ = [
     "redact_userinfo",
     "sweep_dangling_refs",
     "MAX_NEGOTIATION_TIPS",
-    "ORIGIN_REMOTE",
     "CheckoutRefusedError",
     "Lender",
     "LenderRefusal",
@@ -1139,6 +1042,7 @@ __all__ = [
     "attach_lender",
     "check_lender",
     "checkout_origin",
+    "checkout_remote_source",
     "unfetched_origin_address",
     "checkout_command",
     "lender_boundary_path",
