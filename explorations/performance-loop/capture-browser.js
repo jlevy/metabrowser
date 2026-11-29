@@ -2141,6 +2141,19 @@ async function capture(options) {
         values: event.args.map((argument) => argument.value ?? argument.description ?? ""),
       });
     });
+    const raster = [];
+    const traceDone = new Promise(resolve=>session.on("Tracing.tracingComplete",resolve));
+    session.on("Tracing.dataCollected",({value})=>{for(const e of value) if(["Paint","RasterTask","CompositeLayers","DrawFrame"].includes(e.name) && raster.length<100000) raster.push({name:e.name,ts:e.ts,dur:e.dur,tid:e.tid,layer:e.args?.tileData?.layerId,node:e.args?.data?.nodeId});});
+    await session.send("Tracing.start",{categories:"devtools.timeline,disabled-by-default-devtools.timeline",transferMode:"ReportEvents"});
+    const layerPaints = [];
+    const layers = new Map();
+    session.on("LayerTree.layerPainted", ({layerId,clip}) => {
+      if (layerPaints.length < 12000) layerPaints.push({layerId,clip,tickUs:Number(process.hrtime.bigint()/1000n)});
+    });
+    session.on("LayerTree.layerTreeDidChange", (event) => {
+      for (const layer of event.layers || []) layers.set(layer.layerId,{id:layer.layerId,node:layer.backendNodeId,w:layer.width,h:layer.height,paints:layer.paintCount,draws:layer.drawsContent});
+    });
+    await session.send("LayerTree.enable");
     const responseDiagnostics = [];
     let compactReplacements = 0;
     session.on("Network.responseReceived", ({response}) => {
@@ -2168,6 +2181,31 @@ async function capture(options) {
     }
     await session.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `(() => {
+        window.__attrFirstMap = null;
+        window.__attrBudgetRequests = [];
+        const budget = ${JSON.stringify(({nodes1200:1200,nodes2400:2400})[process.env.ATTR_CASE] || 0)};
+        if (budget) {
+          const initialFetch = window.fetch.bind(window);
+          window.fetch = (input, init) => {
+            if (typeof input === "string" || input instanceof URL) {
+              const url = new URL(input, location.href);
+              if (url.pathname === "/api/rollup" && url.searchParams.get("depth") === "max" && url.searchParams.get("encoding") === "compact" && !url.searchParams.has("nodes")) {
+                url.searchParams.set("nodes",String(budget));
+                window.__attrBudgetRequests.push(url.href);
+                return initialFetch(url.href,init);
+              }
+            }
+            return initialFetch(input,init);
+          };
+        }
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(...args) {
+          if (!window.__attrFirstMap && this.classList.contains("tm-paint") && this.closest(".tm-viewport-compact")) {
+            const sample = window.__attrFirstMap = {contextAt:performance.now(),nextFrame:null};
+            requestAnimationFrame(() => requestAnimationFrame(() => {sample.nextFrame=performance.now();}));
+          }
+          return getContext.apply(this,args);
+        };
         window.__attrFrames = [];
         window.__attrInputs = [];
         new PerformanceObserver(list => {for(const e of list.getEntries()) if(e.interactionId) window.__attrInputs.push({id:e.interactionId, type:e.name, start:e.startTime, duration:e.duration, begin:e.processingStart, end:e.processingEnd});}).observe({type:"event",durationThreshold:16,buffered:true});
@@ -2300,7 +2338,9 @@ async function capture(options) {
       if (gitFilesRoundTrip) {
         payload.git_files_roundtrip = gitFilesRoundTrip;
       }
-      payload.page_exceptions = pageExceptions;
+      if (/^nodes/.test(process.env.ATTR_CASE) && !payload.attribution.budgetRequests.length) throw Error("Missing expected bounded deep request");
+    if (process.env.ATTR_CASE !== "nomap" && !payload.attribution.firstMap) throw Error("Map not drawn before normal export");
+    payload.page_exceptions = pageExceptions;
       if (pageExceptions !== 0) {
         throw new Error(
           `${options.scenario} scenario observed ${pageExceptions} uncaught page exception(s)`,
@@ -2312,7 +2352,13 @@ async function capture(options) {
       payload.js_heap_after_gc_mb = Number((heapUsage.usedSize / (1024 * 1024)).toFixed(1));
       fs.mkdirSync(path.dirname(options.output), { recursive: true });
       fs.writeFileSync(options.output, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-      process.stdout.write(`${options.output}\n`);
+      if (process.env.ATTR_COVERAGE === "1") {
+      try {
+        const coverage = await evaluate(session,fs.readFileSync(path.resolve(__dirname,"../../devtools/cli014_attribution/coverage.js"),"utf8"),true);
+        fs.writeFileSync(options.output+".coverage.json",JSON.stringify(coverage));
+      } catch(error) { fs.writeFileSync(options.output+".coverage-error.txt",String(error)); }
+    }
+    process.stdout.write(`${options.output}\n`);
       return payload;
     }
     // A single early interaction can miss the exact update storm this loop is
@@ -2355,12 +2401,19 @@ async function capture(options) {
     const {profile} = await session.send("Profiler.stop");
     const {metrics} = await session.send("Performance.getMetrics");
     fs.writeFileSync(options.output+".cpu.json",JSON.stringify({profile,metrics}));
+    await session.send("Tracing.end");
+    await traceDone;
+    fs.writeFileSync(options.output+".raster.json",JSON.stringify(raster));
     payload.attribution = {
       inputs: await evaluate(session,"window.__attrInputs"),
       navigation: await evaluate(session,"performance.getEntriesByType('navigation')[0].toJSON()"),
       frames: await evaluate(session, "window.__attrFrames"),
       resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
       responses: responseDiagnostics,
+      firstMap: await evaluate(session,"window.__attrFirstMap"),
+      budgetRequests: await evaluate(session,"window.__attrBudgetRequests"),
+      layout: await evaluate(session,"(() => {const v=document.querySelector('.tm-viewport-compact');return v ? {w:v.clientWidth,h:v.clientHeight,dpr:devicePixelRatio} : null})()"),
+      layers:[...layers.values()], layerPaints, metrics,
       compactReplacements,
     };
     if (process.env.ATTR_CASE === "nomap" && compactReplacements !== 1) {

@@ -9,7 +9,7 @@ permissions:
 
 env:
   CONTROL_SHA: 51ca65a3ecf58bee890ad9c8ec724c8f15840267
-  CANDIDATE_SHA: 089c76121d583c785d98de6b7ffbc94ddb0e5410
+  CANDIDATE_SHA: 08c8aadba597c4c51073591bd46fb904a8935823
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
           git worktree add --detach "$support/control" "$CONTROL_SHA"
           git worktree add --detach "$support/candidate" "$CANDIDATE_SHA"
           df -h "$support"
-          for side in control candidate; do
+          for side in candidate; do
             (
               cd "$support/$side"
               uv --config-file uv.toml sync --locked --all-extras --all-groups

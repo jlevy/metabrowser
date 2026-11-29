@@ -37,9 +37,6 @@ def run(side, case, trial, browser):
     if browser:
         env["METABROWSER_DEBUG"] = "1"
         env["METABROWSER_INVENTORY_PROVIDER"] = "python"
-    if browser:
-        env["PYTHONPATH"] = str(repo / "devtools/cli014_attribution/hooks")
-        env["ATTR_SPANS"] = str(output.with_suffix(".spans.jsonl"))
     if case == "noorigin":
         env["METABROWSER_ORIGIN_STORE"] = "0"
     cmd = [str(work / f"{side}-env/bin/metab"), str(work / "project-10"), "--port", str(port), "--no-open"]
@@ -79,7 +76,14 @@ def run(side, case, trial, browser):
                     "--url", origin + "/view/?measurement_run_id=" + secrets.token_hex(16),
                     "--output", str(output.with_suffix(".profile.json")),
                 ]
-                subprocess.run(cmd, check=True, env={**os.environ, "ATTR_CASE":case}, stdout=log, stderr=log)
+                subprocess.run(cmd, check=True, env={**os.environ, "ATTR_CASE":case, "ATTR_COVERAGE":str(int(case=="default" and trial==1))}, stdout=log, stderr=log)
+                profile = json.loads(output.with_suffix(".profile.json").read_text())
+                print(label, "ttfb", profile["ttfb_ms"], "p95", profile["interaction_p95_ms"], "max", profile["interaction_max_ms"], "map", profile["attribution"]["firstMap"], flush=True)
+                if case == "default" and trial == 1:
+                    import gzip
+                    for nodes in (1200, 2400, 4000):
+                        body = get(f"/api/rollup?path=&depth=max&top=max&ext_rank=dual&encoding=compact&nodes={nodes}", timeout=60)
+                        (out / f"project10-nodes-{nodes}.json.gz").write_bytes(gzip.compress(body))
             else:
                 if path.endswith("depth=0"):
                     first = get("/api/tree")
@@ -121,9 +125,12 @@ if __name__ == "__main__":
             for side, case in cases:
                 run(side,case,trial,False)
     else:
-        for trial in range(1, 4):
-            cases = [("control","default"),("candidate","default"),("candidate","nomap")]
-            if trial % 2 == 0:
-                cases.reverse()
-            for side, case in cases:
-                run(side,case,trial,True)
+        cases = [
+            ("default", "nodes2400", "nomap", "nodes1200"),
+            ("nodes2400", "nodes1200", "default", "nomap"),
+            ("nodes1200", "nomap", "nodes2400", "default"),
+            ("nomap", "default", "nodes1200", "nodes2400"),
+        ]
+        for trial, order in enumerate(cases, 1):
+            for case in order:
+                run("candidate", case, trial, True)
