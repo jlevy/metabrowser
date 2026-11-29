@@ -70,9 +70,9 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - Folder Table appears before Treemap when the folder offers both views.
 
-- Markdown frontmatter uses the shared Table and adds Tree and Source views for the
-  selected value. Source keeps the original file line numbers and copy preserves the
-  excerpt’s original whitespace.
+- Markdown frontmatter uses the shared Values, Tree, and Source views.
+  Source numbers the excerpt from line one and preserves its original whitespace when
+  copied.
 
 - Markdown’s top-level YAML and JSON code fences can open the same three views.
 
@@ -83,13 +83,12 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   its Structured and Table dependencies.
   The macOS app displays discovered plugins from this list.
 
-- Standalone JSON and YAML files open in a Table view with nested values, paging, and
-  document selection. Tree and Source are available on the same tab bar, and lists of
-  records keep the shared grid.
+- Standalone JSON and YAML files open in Values with nested data, paging, and document
+  selection. Tree and Source are available on the same tab bar, and lists of records keep
+  the shared grid.
 
-- Structured tables and Markdown frontmatter preview nested rows and expand deeper
-  branches in place. Hover over a row or focus it with the keyboard to reveal the copy
-  button for its complete field or value.
+- Values previews nested JSON, YAML, and Markdown frontmatter and expands branches in
+  place. The copy controls are available on hover or keyboard focus.
 
 - **A pull request’s status speaks one visual vocabulary.** Merge conflicts are orange,
   a tone of their own (Primer’s severe), so they never read as failing checks, which
@@ -1258,12 +1257,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   report again, and Copy Report still copies all of it
   ([Checking the Setup](docs/macos-app.md#checking-the-setup)).
 
-- **The Table tab appears only on a JSON or YAML list of records.** A file that starts
-  as a list of mappings, or a YAML stream of mappings, has the tab; a mapping, a scalar,
-  an empty list, or a list of anything else no longer shows a Table tab that says it is
-  not a list of records.
-  Metabrowser decides from the file’s first bytes, so a list that starts with a mapping
-  but holds something else further on keeps the tab, which says why it shows no table.
+- **JSON and YAML record lists use the shared grid in Values.** Other structures open in
+  the nested Values view.
 
 - **Plugins:** a text file kind’s `[[view]]` may now set `offer`, a predicate given the
   file’s leading bytes and its extension, to serve the view only on the files it suits,
