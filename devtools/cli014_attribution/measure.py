@@ -126,9 +126,10 @@ if __name__ == "__main__":
                 run(side,case,trial,False)
     else:
         cases = [
-            ("default", "hidebase", "isolate", "hidefg", "software"),
-            ("software", "hidefg", "default", "isolate", "hidebase"),
-            ("isolate", "software", "hidebase", "default", "hidefg"),
+            ("default", "opaque", "softwareicons", "softwareboth", "opaquesoftware"),
+            ("softwareicons", "opaquesoftware", "opaque", "default", "softwareboth"),
+            ("softwareboth", "default", "opaquesoftware", "softwareicons", "opaque"),
+            ("opaquesoftware", "softwareboth", "default", "opaque", "softwareicons"),
         ]
         for trial, order in enumerate(cases, 1):
             for case in order:

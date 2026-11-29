@@ -2208,7 +2208,13 @@ async function capture(options) {
             const sample = window.__attrFirstMap = {contextAt:performance.now(),nextFrame:null};
             requestAnimationFrame(() => requestAnimationFrame(() => {sample.nextFrame=performance.now();}));
           }
-          if (treatment==="software" && args[0]==="2d" && this.classList.contains("tm-paint") && this.closest(".tm-viewport-compact")) args[1]={...args[1],willReadFrequently:true};
+          if (args[0]==="2d" && this.closest(target)) {
+            const base = this.classList.contains("tm-paint");
+            const icons = this.classList.contains("tm-icons");
+            if (base && ["opaque","opaquesoftware"].includes(treatment)) args[1]={...args[1],alpha:false};
+            if ((base && ["softwareboth","opaquesoftware"].includes(treatment)) ||
+                (icons && ["softwareicons","softwareboth"].includes(treatment))) args[1]={...args[1],willReadFrequently:true};
+          }
           return getContext.apply(this,args);
         };
         window.__attrFrames = [];
@@ -2363,6 +2369,19 @@ async function capture(options) {
         fs.writeFileSync(options.output+".coverage.json",JSON.stringify(coverage));
       } catch(error) { fs.writeFileSync(options.output+".coverage-error.txt",String(error)); }
     }
+    await session.send("DOM.enable");
+    const rootNode=(await session.send("DOM.getDocument")).root.nodeId;
+    const viewportNode=(await session.send("DOM.querySelector",{nodeId:rootNode,selector:".tm-viewport-compact"})).nodeId;
+    const vp=(await session.send("DOM.describeNode",{nodeId:viewportNode})).node;
+    await session.send("LayerTree.disable");
+    let actual=[];
+    session.on("LayerTree.layerTreeDidChange",e=>{if(e.layers?.length)actual=e.layers;});
+    await session.send("LayerTree.enable");
+    await session.send("Page.captureScreenshot",{format:"png"});
+    await delay(300);
+    const matching=actual.filter(l=>l.backendNodeId===vp.backendNodeId || (Math.abs(l.width-719)<3 && Math.abs(l.height-220)<4));
+    const layerReasons=[];for(const l of matching){layerReasons.push({layer:l,reasons:await session.send("LayerTree.compositingReasons",{layerId:l.layerId})});}
+    fs.writeFileSync(options.output+".promotion.json",JSON.stringify({node:vp.backendNodeId,actual:actual.map(l=>[l.layerId,l.backendNodeId,l.width,l.height,l.drawsContent]),layerReasons}));
     process.stdout.write(`${options.output}\n`);
       return payload;
     }
@@ -2415,7 +2434,7 @@ async function capture(options) {
       frames: await evaluate(session, "window.__attrFrames"),
       resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
       responses: responseDiagnostics,
-      presentation: await evaluate(session,`(()=>{const v=document.querySelector(".tm-viewport-compact"),p=v?.querySelector(".tm-paint");return v&&p ? {rect:v.getBoundingClientRect().toJSON(),innerHeight,contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,base:getComputedStyle(p).visibility,labels:getComputedStyle(v.querySelector(".tm-labels")).visibility,icons:getComputedStyle(v.querySelector(".tm-icons")).visibility,attributes:p.getContext("2d").getContextAttributes()} : null})()`),
+      presentation: await evaluate(session,`(()=>{const v=document.querySelector(".tm-viewport-compact"),p=v?.querySelector(".tm-paint");return v&&p ? {rect:v.getBoundingClientRect().toJSON(),innerHeight,contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,base:getComputedStyle(p).visibility,labels:getComputedStyle(v.querySelector(".tm-labels")).visibility,icons:getComputedStyle(v.querySelector(".tm-icons")).visibility,attributes:p.getContext("2d").getContextAttributes(),iconAttributes:v.querySelector(".tm-icons").getContext("2d").getContextAttributes()} : null})()`),
       firstMap: await evaluate(session,"window.__attrFirstMap"),
       budgetRequests: await evaluate(session,"window.__attrBudgetRequests"),
       layout: await evaluate(session,"(() => {const v=document.querySelector('.tm-viewport-compact');return v ? {w:v.clientWidth,h:v.clientHeight,dpr:devicePixelRatio} : null})()"),
