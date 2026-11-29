@@ -3,9 +3,9 @@ type: is
 id: is-01m8j9kg0gdrkprqfxzqvx9wpa
 title: Chrome chip audit can sample the Changes toolbar before it is visible
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 6
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/952
@@ -19,8 +19,12 @@ parent_id: is-01m8hmakgyx3k77mn13v0yj6ek
 hold: null
 hold_until: null
 created_at: 2026-11-28T23:59:45.678Z
-updated_at: 2026-11-29T00:37:32.615Z
+updated_at: 2026-11-29T00:43:26.698Z
 started_at: 2026-11-29T00:00:51.807Z
+closed_at: 2026-11-29T00:43:26.697Z
+close_reason: "Fixed by PR #952, head c2630ad947e4a199fff451bff8516d33febb023b, merged as9237538d7f54e73d74dc714534e72db4dfd24185. Independent senior A approved with no findings; PR CI46204911723 passed with exact latest-main-red proof. Postmerge main CI46206054474 passed all20Chrome shards, confirming this regression fixed; its separate unit3.14t deadline/RSS fixture failure is tracked as mb-2whl."
+resolution: null
+duplicate_of: null
 ---
 Main CI 46202870759 at 5bc6a5f53afe83c94f59c6a20fa5b940cae7ecc0 failed Chrome 3.14t shard 2/5, job 141159434130. test_every_chip_says_whether_it_is_clickable_in_chrome[dark] failed its nonvacuous Changes-tab chip-family assertion: only header chips were measured, with no self button.chip toolbar control (1 of 293 checks failed). No matching known-flake bead was found in open or closed full-text searches after tbd sync, so the run was not rerun.
 
