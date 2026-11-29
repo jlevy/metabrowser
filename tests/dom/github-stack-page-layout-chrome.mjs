@@ -112,6 +112,14 @@ const MEASURE = (root) => `(() => {
   const card = page.querySelector(".github-pull-stack-members");
   const badge = page.querySelector(".github-pull-guide-card-head .github-pull-guide-badge");
   return {
+    rhythm: [...page.querySelector(".page-header").children]
+      .filter((node) => getComputedStyle(node).display !== "none" && !node.classList.contains("view-header-end"))
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        const content = node.firstElementChild?.getBoundingClientRect();
+        return { cls: node.className, top: box.top, height: box.height, bottom: box.bottom, center: content ? (content.top + content.bottom - box.top - box.bottom) / 2 : null };
+      }),
+    gap: parseFloat(getComputedStyle(page.querySelector(".page-header")).rowGap),
     theme: document.documentElement.getAttribute("data-theme"),
     width: window.innerWidth,
     parts: found,
@@ -361,6 +369,28 @@ try {
   check("Guided Review after a switch of tabs: drawn in place", guidedKept === true);
   compare("Changes after a switch of tabs", stackSwitchedChanges, pullChanges, DIFF);
   compare("Guided Review after a switch of tabs", stackSwitchedGuided, pullGuided, GUIDED);
+
+  for (const [at, stack] of Object.entries(stackGuided)) {
+    const pull = pullGuided[at];
+    const rows = stack.rhythm.slice(1);
+    const height = pull.rhythm[1].height;
+    check(
+      `the stack header, ${at}: every compact row shares the pull header's envelope`,
+      rows.length >= 6 && rows.every((row) => near(row.height, height)),
+      JSON.stringify({ height, rows }),
+    );
+    check(
+      `the stack header, ${at}: every compact row centers its contents`,
+      rows.every((row) => row.center === null || near(row.center, 0)),
+      JSON.stringify(rows),
+    );
+    check(
+      `the stack header, ${at}: every metadata row uses the shared gap`,
+      rows.slice(1).every((row, i) => near(row.top - rows[i].bottom, stack.gap)) &&
+        stack.gap === pull.gap,
+      JSON.stringify(rows),
+    );
+  }
 
   // The members: on the page's ground with no border, as the Diff summary's files under its
   // toggle are; the bordered card is the stack popover menu's alone (the owner's word of

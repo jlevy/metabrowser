@@ -33,6 +33,17 @@ px from its Diff summary to its description card.
 The pull request has 9 px on each side of its size row and 10 px from its Diff summary
 to its tabs.
 
+On 2026-11-29, Chrome 152 measured the same fixture before the metadata rows shared a
+minimum envelope (mb-wdoq).
+At every pane width above, Pull’s state and ages row was 26 px, author, branches, and
+size rows 21 px, labels 16 px, and Diff summary 24 px.
+The regular gap was 6 px and the gaps on either side of the size row were 9 px.
+Commit’s metadata rows were 21 px and its summary 24 px.
+The shared envelope follows the tallest existing compact control, the stack button;
+chips retain their own boxes and sit centered inside it.
+The regression fixture compares compact row heights and gaps and wrapped ref rows,
+rather than pinning a second copy of the envelope’s value.
+
 ## Type by Role
 
 For [Type Scale](../../docs/design-system.md#type-scale), recorded on 2026-11-16, when
