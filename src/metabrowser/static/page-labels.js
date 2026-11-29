@@ -83,7 +83,7 @@
       case "rev":
         return `Commit ${window.MetabrowserFormatters.shortCommit(selector)}`;
       case "pull":
-        return `PR #${selector}`;
+        return `Pull request #${selector}`;
       default:
         return null;
     }

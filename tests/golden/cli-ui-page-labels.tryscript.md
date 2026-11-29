@@ -31,10 +31,10 @@ $ node tests/dom/page-labels-session.js
 {"name":"checkout entry identifies the working tree","browser":"proof.txt","messages":12,"native":{"title":"proof.txt","icon":"fileText","context":"Working tree"}}
 {"name":"qualified working tree","browser":"proof.txt","messages":13,"native":{"title":"proof.txt","icon":"fileText","context":"Working tree"}}
 {"name":"named branch","browser":"proof.txt","messages":14,"native":{"title":"proof.txt","icon":"fileText","context":"main"}}
-{"name":"remote branch","browser":"proof.txt","messages":15,"native":{"title":"proof.txt","icon":"fileText","context":"Remote origin/main"}}
+{"name":"remote branch","browser":"proof.txt","messages":15,"native":{"title":"proof.txt","icon":"fileText","context":"Remote upstream/main"}}
 {"name":"tag with the branch's name","browser":"proof.txt","messages":16,"native":{"title":"proof.txt","icon":"fileText","context":"Tag main"}}
 {"name":"fixed revision","browser":"proof.txt","messages":17,"native":{"title":"proof.txt","icon":"fileText","context":"Commit abc1234"}}
-{"name":"pull request head","browser":"proof.txt","messages":18,"native":{"title":"proof.txt","icon":"fileText","context":"PR #23"}}
+{"name":"pull request head","browser":"proof.txt","messages":18,"native":{"title":"proof.txt","icon":"fileText","context":"Pull request #23"}}
 {"name":"ordinary browser updates its title without posting","browser":"index.md","messages":18,"native":null}
 ? 0
 ```

@@ -175,7 +175,7 @@ const oid = "abc1234567890".padEnd(40, "0");
 for (const [kind, selector, name] of [
   ["worktree", "", "qualified working tree"],
   ["branch", "main", "named branch"],
-  ["remote", "origin/main", "remote branch"],
+  ["remote", "upstream/main", "remote branch"],
   ["tag", "main", "tag with the branch's name"],
   ["rev", oid, "fixed revision"],
   ["pull", "23", "pull request head"],
