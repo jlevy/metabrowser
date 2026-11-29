@@ -63,6 +63,32 @@
     return parts.filter(Boolean).join(" · ");
   }
 
+  function sourceContext() {
+    const href = window.METABROWSER_TREE_SOURCE?.href;
+    if (!href) {
+      return window.METABROWSER_SOURCE_CHECKOUT?.working_tree ? "Working tree" : null;
+    }
+    // The shell supplies a canonical source root. Decode the selector once for display.
+    const [, , kind, encoded] = href.split("/");
+    const selector = decodeURIComponent(encoded);
+    switch (kind) {
+      case "worktree":
+        return "Working tree";
+      case "branch":
+        return selector;
+      case "remote":
+        return `Remote ${selector}`;
+      case "tag":
+        return `Tag ${selector}`;
+      case "rev":
+        return `Commit ${window.MetabrowserFormatters.shortCommit(selector)}`;
+      case "pull":
+        return `PR #${selector}`;
+      default:
+        return null;
+    }
+  }
+
   /** @param {string | undefined} fragment */
   function lineContext(fragment) {
     const anchors = window.MetabrowserSourceLineAnchors;
@@ -79,10 +105,12 @@
     const { pathname, search, hash } = window.location;
     const target = routes.parse(pathname, search, hash);
     if (target) {
+      const source = sourceContext();
       if (!target.path && window.history.state?.gitLanding === true) {
         return {
           title: "Commits",
           icon: "gitCommit",
+          context: source,
           committed: preview?.dataset.previewOwner === "git",
         };
       }
@@ -116,6 +144,7 @@
                 ? fileIcon
                 : "file",
         context: contextText(
+          source,
           basenameContext,
           lineContext(target.fragment) ?? target.fragment ?? viewContext,
         ),

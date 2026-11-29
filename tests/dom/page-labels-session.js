@@ -35,6 +35,8 @@ const calls = [];
 let observer;
 const sandbox = {
   Element,
+  atob,
+  btoa,
   document,
   history,
   URLSearchParams,
@@ -101,6 +103,8 @@ for (const name of [
   "formatters.js",
   "plugin-sdk-views.js",
   "icons.js",
+  "git-path.js",
+  "source-qualified.js",
   "page-labels.js",
 ]) {
   load(name);
@@ -158,6 +162,35 @@ preview.dataset.previewOwner = "git";
 address("/view/");
 show("neutral Commits entry owns the preview");
 history.state = null;
+
+const proof = new Element({ "data-path": "proof.txt" });
+proof.children.set(".view-header-title", new Element({}, "proof.txt"));
+proof.children.set(".view-header-icon", new Element({ "data-page-icon": "fileText" }));
+sandbox.METABROWSER_SOURCE_CHECKOUT = { working_tree: true };
+address("/view/proof.txt");
+commit(":scope > .view-header", proof);
+show("checkout entry identifies the working tree");
+delete sandbox.METABROWSER_SOURCE_CHECKOUT;
+const oid = "abc1234567890".padEnd(40, "0");
+for (const [kind, selector, name] of [
+  ["worktree", "", "qualified working tree"],
+  ["branch", "main", "named branch"],
+  ["remote", "origin/main", "remote branch"],
+  ["tag", "main", "tag with the branch's name"],
+  ["rev", oid, "fixed revision"],
+  ["pull", "23", "pull request head"],
+]) {
+  const href = sandbox.MetabrowserSourceRoutes.codeHref(kind, selector);
+  sandbox.METABROWSER_TREE_SOURCE = { href, oid: kind === "worktree" ? null : oid };
+  sandbox.METABROWSER_SOURCE_KIND = kind === "worktree" ? "filesystem" : "git_revision";
+  proof.attributes["data-path"] =
+    kind === "worktree" ? "proof.txt" : sandbox.MetabrowserGitPath.wire("proof.txt");
+  address(`${href}proof.txt`);
+  commit(":scope > .view-header", proof);
+  show(name);
+}
+delete sandbox.METABROWSER_TREE_SOURCE;
+delete sandbox.METABROWSER_SOURCE_KIND;
 
 sandbox.metabrowserHost = undefined;
 address("/view/docs/index.md", "popstate");
