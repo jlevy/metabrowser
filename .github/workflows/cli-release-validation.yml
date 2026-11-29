@@ -1,59 +1,18 @@
-name: CLI 0.14.0 release validation
+name: CLI startup fixes compared with main
 
 on:
   push:
-    branches: [codex/cli-014-release-validation]
+    branches: [codex/cli-014-main-comparison]
 
 permissions:
   contents: read
 
 env:
-  CONTROL_SHA: 51ca65a3ecf58bee890ad9c8ec724c8f15840267
+  CONTROL_SHA: bebf84608ba123ad29b7f2fb5433cd26c1c062b9
   CANDIDATE_SHA: 62340bb757119ca3dbcd98cba552dc4aa174f7c9
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 0
-          persist-credentials: false
-      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
-      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
-      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
-      - name: Install uv
-        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
-        with:
-          version: "0.11.26"
-          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
-          enable-cache: false
-          python-version: "3.13"
-
-      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
-      # file by file, and each has stalled for over a minute; it does neither when the
-      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
-      # download fetched with retries (devtools/install_node.sh).
-      - name: Install Node
-        run: bash devtools/install_node.sh 24.18.0
-
-      - name: Set up Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "24.18.0"
-
-      - name: Set up Python
-        run: uv python install
-
-      - name: Run the complete release gate
-        run: make verify
-
   release-comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -76,7 +35,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'v0.13.0^{commit}')" = "$CONTROL_SHA"
           test -z "$(git status --porcelain)"
           command -v xvfb-run
           command -v google-chrome
@@ -125,8 +83,8 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-128-cli-014-${CANDIDATE_SHA:0:12}-v0130
-          candidate_label=exp-128-cli-014-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-129-cli-014-${CANDIDATE_SHA:0:12}-main
+          candidate_label=exp-129-cli-014-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
@@ -167,11 +125,11 @@ jobs:
             if [[ "$1" = control ]]; then
               "${bench[@]}" serve --metab "$support/control-env/bin/metab" \
                 --artifact "$control_wheel" --build-ref "$CONTROL_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-128 --label "$control_label"
+                --tree "$support/project-10" --files "$count" --exp exp-129 --label "$control_label"
             else
               "${bench[@]}" serve --metab "$support/candidate-env/bin/metab" \
                 --artifact "$candidate_wheel" --build-ref "$CANDIDATE_SHA" \
-                --tree "$support/project-10" --files "$count" --exp exp-128 --label "$candidate_label"
+                --tree "$support/project-10" --files "$count" --exp exp-129 --label "$candidate_label"
             fi
           }
 
