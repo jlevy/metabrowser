@@ -7,7 +7,7 @@ stops the child and is refused with a code, kept by the document's blob ID or a 
 its text, so a reload is refused without rendering again; the next document starts a new
 child. These tests pin the refusal, the kept verdict, the identity it is kept by, the
 renders it does not stack, and what the child renders: plain code and the inert
-allowlist. Timings are asserted only against costs minutes apart.
+allowlist.
 """
 
 from __future__ import annotations
@@ -37,16 +37,16 @@ from tests.github_pull_fixture import allowlist_violations
 from tests.required_tools import needs_git
 from tests.test_inert_html import HOSTILE_README
 
-# The review of mb-273l timed 1,000 unpaired `[` before 239 KB of `%` at 23.1 s, and the
-# cost is linear in the run of `%` (about 90 µs a byte at load average 11, 2026-11-17):
-# this one would hold a thread for minutes, far past the deadline and its margin below.
-PATHOLOGICAL = "[" * 1000 + "%" * (2 * 1024 * 1024)
+# The review of mb-273l timed 1,000 unpaired `[` before 239 KB of `%` at 23.1 s
+# (load average 11, 2026-11-17), past the render deadline. Keep that measured input:
+# a multi-MiB run can reach the independent RSS guard first on Python 3.14t (mb-2whl).
+PATHOLOGICAL = "[" * 1000 + "%" * (239 * 1024)
 # The same shape at the pull request text's bound takes seconds: past a shortened deadline.
 SLOW = "[" * 100 + "%" * (60 * 1024)
 SLOW_WIRE = GitPath.from_segments(b"slow.md").to_wire()
 README_WIRE = GitPath.from_segments(b"README.md").to_wire()
 # What the refused render may take beyond the deadline and the start it waits for: the
-# frame's encoding, the kill, and a loaded machine. The render itself would take minutes.
+# frame's encoding, the kill, and a loaded machine. The measured render exceeds the deadline.
 MARGIN_S = 20.0
 
 
