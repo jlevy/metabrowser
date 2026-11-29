@@ -88,6 +88,19 @@ class FakeElement {
       this.children.push(child);
     }
   }
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) throw new Error("reference child is missing");
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   replaceChildren(...children) {
     this.children = [];
     this.html = "";

@@ -607,7 +607,7 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
       continue;
     }
     if (handle.table.children[groupPosition] !== group.body) {
-      handle.table.append(group.body);
+      handle.table.insertBefore(group.body, handle.table.children[groupPosition] ?? null);
     }
     groupPosition += 1;
     let rowPosition = 1;
@@ -734,7 +734,7 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
       rowHandle.metricFill.style.width = `${isFiles ? row.fileShare : row.byteShare}%`;
       rowHandle.metricPercent.textContent = isFiles ? row.filePercent : row.bytePercent;
       if (group.body.children[rowPosition] !== rowHandle.tr) {
-        group.body.append(rowHandle.tr);
+        group.body.insertBefore(rowHandle.tr, group.body.children[rowPosition] ?? null);
       }
       rowPosition += 1;
     }

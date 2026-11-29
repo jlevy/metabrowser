@@ -123,7 +123,9 @@ class LaidOutElement {
 
   contains(node) {
     for (let at = node; at; at = at.parentNode) {
-      if (at === this) return true;
+      if (at === this) {
+        return true;
+      }
     }
     return false;
   }

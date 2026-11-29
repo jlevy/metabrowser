@@ -39,8 +39,11 @@ class RowElement {
       add: (name) => this.classNames.add(name),
       contains: (name) => this.classNames.has(name),
       toggle: (name, force = !this.classNames.has(name)) => {
-        if (force) this.classNames.add(name);
-        else this.classNames.delete(name);
+        if (force) {
+          this.classNames.add(name);
+        } else {
+          this.classNames.delete(name);
+        }
         return force;
       },
     };
@@ -61,18 +64,25 @@ class RowElement {
     return null;
   }
   querySelector(selector) {
-    if (selector === ":scope > .disclosure-slide") return this.disclosure ?? null;
+    if (selector === ":scope > .disclosure-slide") {
+      return this.disclosure ?? null;
+    }
     return selector === ".log-event-raw" ? this.raw : null;
   }
   contains(node) {
     for (let at = node; at; at = at.parentElement) {
-      if (at === this) return true;
+      if (at === this) {
+        return true;
+      }
     }
     return false;
   }
   toggleAttribute(name, force) {
-    if (force) this.setAttribute(name, "");
-    else delete this.attributes[name];
+    if (force) {
+      this.setAttribute(name, "");
+    } else {
+      delete this.attributes[name];
+    }
   }
   /** Where an opened payload's tree is drawn. */
   appendChild(child) {

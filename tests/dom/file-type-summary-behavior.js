@@ -59,6 +59,19 @@ class Element {
     }
   }
 
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) throw new Error("reference child is missing");
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   prepend(...children) {
     for (const child of [...children].reverse()) {
       child.parentNode?.removeChild(child);
@@ -417,6 +430,28 @@ function familyRow() {
       handle.metricHeader.textContent === "Bytes" &&
       handle.rows.get(".py").metricFill.className === filesColorClass,
   );
+
+  const [a, b, c] = [
+    updated.rows[1],
+    row(".js", ".js", "code", 20, 60, "20%", "60%"),
+    row(".rs", ".rs", "code", 5, 30, "5%", "30%"),
+  ];
+  view.updateDistributionView(handle, { ...updated, rows: [updated.rows[0], a, b, c] });
+  const beforeCycle = handle.rows.get(a.key).tr;
+  view.updateDistributionView(handle, {
+    ...updated,
+    metric: "size",
+    rows: [updated.rows[0], b, c, a],
+  });
+  check(
+    "a cyclic rerank keeps the displayed order and existing rows",
+    handle.groups
+      .get("code")
+      .body.children.slice(1)
+      .map((child) => child.dataset.typeKey)
+      .join(",") === ".js,.rs,.py" && handle.rows.get(a.key).tr === beforeCycle,
+  );
+  view.updateDistributionView(handle, { ...updated, metric: "size", showIgnored: false });
 
   const legendModel = {
     ...updated,
