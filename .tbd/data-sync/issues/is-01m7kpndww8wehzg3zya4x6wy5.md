@@ -5,7 +5,7 @@ title: "Chrome flake: tests/test_github_pulls_stacks_chrome.py stalls at 'phase 
 kind: bug
 status: in_progress
 priority: 2
-version: 12
+version: 14
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
@@ -14,6 +14,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/894
     at: 2026-11-27T11:02:54.163Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46214082031/job/141194058517
+    at: 2026-11-29T02:41:01.358Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46214406056
+    at: 2026-11-29T02:41:01.359Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -21,7 +27,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:33.147Z
-updated_at: 2026-11-29T02:40:36.844Z
+updated_at: 2026-11-29T02:41:01.359Z
 started_at: 2026-11-27T10:03:23.659Z
 closed_at: null
 close_reason: null
@@ -39,3 +45,5 @@ Found by the CI speed assessment (research-2026-11-16-ci-speed.md). Run 43987478
 2026-11-27: main 63a00c89, CI 45976882655, Chrome 3.14t shard 3/4 job 140430833587. All 23 other tests passed. The known Pulls stack fixture had its earlier alternate-membership symptom: PR 10 moved to stack 300, with stack 286 still showing 4 members and menu [10, 9, 8, 7]. One targeted retry requested under AGENTS main CI gate.
 
 2026-11-27: former #907 stack-integration Chrome run 45977287785, job 140432248617, hit the other symptom logged on #894. ArrowDown focused #105, and the independently sampled #106 accordion was temporarily outside the rendered window. The following read found #106 again. Main 63a00c89 retry passed. Checking a same-frame keyboard observation and waiting for target membership in the rendered stack before the final projection.
+
+2026-11-28: exact CLI 0.14.0 full make verify at 47fbd9526 failed in run 46214082031 attempt 1, job 141194058517. Same keyboard state as the November 26 occurrence: ArrowDown focuses #105 and the #106 disclosure cannot be sampled because its row is outside the mounted virtual window; the last observed state is ["#105",null,0]. The other 92 Chrome tests passed. The exact same release source tree passed all four Python versions in the sharded post-merge run. Retrying the full unchanged candidate once, and independently reviewing how the fixture checks disclosure after virtualization.
