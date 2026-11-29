@@ -320,12 +320,11 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     assert "flex-wrap: nowrap;" in meta and "white-space: nowrap;" in meta
     details = _rule(css, ".github-pull-meta-details")
     assert "min-width: 0;" in details and "overflow: hidden;" in details
-    # The branches are on a line of their own under the sentence (mb-fon5), a line tall
-    # while no record is shown too.
+    # The branches are on a line of their own under the sentence (mb-fon5). The shared
+    # metadata envelope is measured in tests/dom/page-header-chrome.mjs.
     branches = _rule(css, ".github-pull-branches")
     assert "flex-wrap: nowrap;" in branches and "white-space: nowrap;" in branches
     assert "min-width: 0;" in branches and "overflow: hidden;" in branches
-    assert "min-height: 1lh;" in branches
     # A chip is a grid item of the merge group, whose floor keeps the names legible; a
     # width of the chip's own would overflow the group's track rather than hold it. The
     # header sets nothing on its chips at all: `.git-ref` alone sizes a chip
@@ -403,7 +402,7 @@ def test_the_state_badge_is_as_wide_as_the_widest_state() -> None:
 
 
 def test_labels_have_a_row_while_unknown_or_present() -> None:
-    """A label's height, held while the record is on its way; none for no labels (mb-2u08).
+    """A metadata row held while labels are unknown; none for no labels (mb-2u08).
 
     The stack's chip is on the row of ages. A record's labels come with it, so whether the
     row is there is decided with the record's first paint; a label's color arriving later
@@ -412,7 +411,7 @@ def test_labels_have_a_row_while_unknown_or_present() -> None:
 
     css = _github_css()
     rule = _rule(css, ".github-pull-labels")
-    assert "min-height: var(--compact-chip-height);" in rule
+    # Its row envelope and the chips' own sizes are measured in page-header-chrome.mjs.
     assert "flex-wrap: nowrap;" in rule
     assert "overflow" not in rule
     labels = _rule(css, ".github-pull-label-list")

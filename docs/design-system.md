@@ -663,11 +663,27 @@ Its refs and the pull request’s branches say where the change lives.
 `test_page_headers_set_every_line_under_the_title_at_the_body_size` in
 `tests/test_design_vocabulary.py` holds that each page writes the classes on every line
 but the labels, and that no rule sets another size on a line.
-The pull request adds half the shared line gap above and below its size line and reduces
-the padding below its Diff summary by the same total amount.
+Every metadata row centers its contents in `--page-header-row-height`, derived from the
+body line, summary control, and labelled button boxes in `static/styles.css`. It is a
+registered inherited length, computed once in the common header’s button font context,
+so a browser’s minimum font preference gives every row and wrapped ref the same resolved
+envelope. A label or ref chip keeps its own size inside that envelope.
+The small measurement context stops at the header: its content children default to body
+type through a zero-specificity rule, so explicit title, label, and control roles still
+win. Agent Session facts and family links and an open Pull error’s Details retain their
+reading size. Header summary controls fill the envelope so opening their children keeps
+the toggle on its metadata baseline.
+The same `--page-header-line-gap` separates every pair of metadata rows, including the
+size line, and each header keeps the content inset below its summary.
+Wrapped commit refs keep that row envelope and gap on every continuation; a failure
+message can grow to show its remedy.
+The title keeps the larger `--page-title-gap`, so it remains distinct from metadata.
 `tests/dom/git-panel-behavior.js` checks the commit’s header order.
 `tests/test_page_header_chrome.py` draws both headers with their Diff summaries and
-checks the row order, type sizes, title gap, and gaps around the size lines.
+checks the row order, type sizes, title gap, equal compact row heights and gaps, and
+wrapped commit refs under the default and raised browser minimum font preferences.
+`tests/test_github_stack_page_chrome.py` measures the stack against the pull request in
+both themes at desktop and phone widths, including the members toggle.
 Its measurements are in
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#page-headers).
 
@@ -1877,9 +1893,12 @@ shell’s summary toggle, `.summary-toggle`, as the Diff summary’s header it s
 is, one rule for both ([The Stack Page](#the-stack-page)). A
 [fold expander](#fold-expanders) takes no chevron: it sets withheld content back in
 place rather than opening a row’s children, so it draws its own pair of glyphs.
-Row-like activation targets share `--ui-row-height` and `--hover-bg`. These agreements
-are enforced by `tests/test_design_vocabulary.py`, which fails when a surface forks the
-glyph, the row height, or the hover token, or puts the chevron on a fold.
+Row-like activation targets share `--ui-row-height` and `--hover-bg`. A page header
+gives its summary toggles `--page-header-row-height` through `--summary-toggle-height`,
+so their controls fill the metadata row as their children open below.
+These agreements are enforced by `tests/test_design_vocabulary.py`, which fails when a
+surface forks the glyph, the row height, or the hover token, or puts the chevron on a
+fold.
 
 ### Row Text Shares a Baseline
 
@@ -3295,7 +3314,7 @@ in `builtin_plugins/github/styles.css`, and `tests/test_github_pull_header_chrom
 `cold-landing` part holds it.
 The header’s last row is the pull request’s [Diff summary](#diff-summary), on every tab,
 so its counts are at the page’s top and not inside Changes.
-The row is held at `--ui-row-height` from first paint, holding the
+The row is held at `--page-header-row-height` from first paint, holding the
 [pending placeholder](#diff-summary) from first paint while the comparison is on its way
 and while it is read, and the summary’s header is one line, its breakdown cut short at
 its end, so the summary that arrives moves nothing; opened, its tree pushes the tabs

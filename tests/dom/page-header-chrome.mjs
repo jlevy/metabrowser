@@ -30,6 +30,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 const STATIC = path.join(root, "src/metabrowser/static");
 const GITHUB = path.join(root, "src/metabrowser/builtin_plugins/github");
 const DIFF = path.join(root, "src/metabrowser/builtin_plugins/diff");
+const AGENTS = path.join(root, "src/metabrowser/builtin_plugins/agents");
 const FIXTURES = path.join(root, "tests/fixtures/github-pull-page-responses.json");
 const KPRESS = process.env.KPRESS_STATIC ? path.resolve(process.env.KPRESS_STATIC) : null;
 const failures = [];
@@ -95,6 +96,8 @@ function serve() {
       file = path.join(STATIC, url.pathname.slice(8));
     } else if (url.pathname.startsWith("/github/")) {
       file = path.join(GITHUB, url.pathname.slice(8));
+    } else if (url.pathname.startsWith("/agents/")) {
+      file = path.join(AGENTS, url.pathname.slice(8));
     } else if (url.pathname.startsWith("/diff/")) {
       file = path.join(DIFF, url.pathname.slice(6));
     } else if (KPRESS && url.pathname.startsWith("/kpress/")) {
@@ -114,12 +117,14 @@ function serve() {
 
 // The pane widths the headers are read at: a wide pane, the default, and a narrow one.
 const WIDTHS = [980, 560, 360];
+// Shared token geometry can round to fractional pixels between nested boxes.
+const NEAR = 0.5;
 
 // In the page: draw one page's header at a width, its Diff summary drawn in its place, and read
 // its title and every line under it: each line's computed type, and each run of text in it
 // with the type it computes to, by what the run is. Then put an avatar in the author's box,
 // in the glyph's place, and read where the name starts and every line's height again.
-const MEASURE = `async (which, width) => {
+const MEASURE = `async (which, width, wrapped = false) => {
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const round = (value) => Math.round(value * 100) / 100;
   const diff = (window.__diff ??= await import("/diff/diff-view.js"));
@@ -145,15 +150,19 @@ const MEASURE = `async (which, width) => {
         id: "c".repeat(40), short_id: "ccccccc", parent_ids: ["d".repeat(40)],
         author: { name: "Jane Author", email: "a@example.invalid" },
         authored_at: now, committed_at: now, subject: "feat(diff): consolidate the diff summaries",
+        // One short ref keeps this case compact even with a browser minimum font;
+        // the wrapped case below replaces it with six longer refs.
         refs: [
           { name: "main", kind: "local", is_trunk: true, is_head: true },
-          { name: "upstream/main", kind: "remote", is_trunk: true },
         ],
       },
       stats: { files_changed: 35, files_added: 2, files_deleted: 3, files_modified: 30, additions: 1234, deletions: 3423 },
       body: "Its counts are the Diff summary's header.",
       files: [],
     };
+    if (wrapped) {
+      detail.commit.refs = Array.from({ length: 6 }, (_, i) => ({ name: "feature/review-metadata-spacing-" + i, kind: "local" }));
+    }
     const stage = document.createElement("div");
     stage.className = "git-commit-stage";
     stage.innerHTML = '<div class="git-commit-view">' + window.MetabrowserGitPanel._internals.renderCommitSummary(detail) + "</div>";
@@ -272,6 +281,7 @@ const MEASURE = `async (which, width) => {
       cls: line.className,
       top: round(box.top - title.getBoundingClientRect().top),
       height: round(box.height),
+      contentCenter: line.firstElementChild ? round((line.firstElementChild.getBoundingClientRect().top + line.firstElementChild.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
       ...type(text),
       runs: runs(text),
     };
@@ -299,6 +309,7 @@ const MEASURE = `async (which, width) => {
   };
   const out = {
     lineSpace,
+    bounds: { left: contentLeft, right: headerBox.right - parseFloat(getComputedStyle(header).paddingRight) },
     title: { cls: title.className, height: round(title.getBoundingClientRect().height), ...type(title) },
     gap: getComputedStyle(header).rowGap,
     // The space under the title, a page title's gap to its metadata (mb-wcbc).
@@ -307,6 +318,10 @@ const MEASURE = `async (which, width) => {
     lines: read(),
     author: author(),
     diffSizePaint,
+    refs: [...header.querySelectorAll(".git-commit-refs .git-ref")].map((ref) => {
+      const box = ref.getBoundingClientRect();
+      return { top: round(box.top), bottom: round(box.bottom), left: round(box.left), right: round(box.right) };
+    }),
   };
   // An avatar arriving in the box, in the glyph's place: a data image, so nothing is asked of
   // the network. Nothing moves: the name starts where it did, and every line keeps its place.
@@ -332,6 +347,85 @@ const MEASURE = `async (which, width) => {
 const textRuns = (page) =>
   page.lines.flatMap((line) => line.runs.filter((run) => run.kind === "text"));
 
+// The header's measurement font must not become its reading content's font. Mount
+// the production Agent Session and Pull Details builders with synthetic route answers.
+const MEASURE_BODY = `async (width) => {
+  const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const pane = document.getElementById("preview-pane");
+  pane.style.width = width + "px";
+  window.__handle?.dispose?.();
+  const mb = window.metabrowser;
+  const read = (node) => node ? { size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight } : null;
+  const reference = (tag, cls) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = "Reading text";
+    document.body.append(node);
+    const style = read(node);
+    node.remove();
+    return style;
+  };
+  const sessions = await import("/agents/session.js");
+  const now = Date.now() / 1000;
+  const row = {
+    agent: "claude", session_id: "session", title: "Session metadata", origin: "human",
+    project: "example", git_branch: "main", models: ["example-model"],
+    started_at: now - 60, last_activity: now - 10, duration_seconds: 50,
+    turns: 2, records: 12, replayed_records: 0, size_bytes: 2048, status: "finished",
+    source_paths: ["sessions/current.jsonl"], parent_id: "parent", child_ids: ["child"],
+    summarized: false, ended_at: now,
+  };
+  const container = document.createElement("div");
+  pane.replaceChildren(container);
+  const session = sessions.mountSession(container, { path: row.source_paths[0] }, {
+    ...mb, filterControls: undefined,
+    navigation: { href: ({path}) => "/view/" + path },
+    fetchPluginData: async (_plugin, hook) => hook === "session"
+      ? { session: row, now, children_total: 1,
+          parent: { ...row, title: "Parent session", source_paths: ["sessions/parent.jsonl"] },
+          children: [{ ...row, title: "Child session", status: "running", source_paths: ["sessions/child.jsonl"] }],
+        }
+      : { events: [], next_cursor: null, truncated: false },
+  }, true);
+  await session.ready;
+  await frames();
+  const agents = {
+    values: [...container.querySelectorAll(".agents-stat-value")].map(read),
+    parent: read(container.querySelector(".agents-relatives > a")),
+    child: read(container.querySelector(".agents-children a")),
+    status: read(container.querySelector(".agents-children .agents-muted")),
+    labels: [...container.querySelectorAll(".agents-stat-label")].map(read),
+    title: read(container.querySelector(".agents-title")),
+    labelRole: reference("span", "agents-stat-label"),
+    titleRole: reference("h2", "agents-title page-heading"),
+  };
+  session.dispose();
+  const body = structuredClone(window.__recorded.failed.body);
+  const page = await import("/github/pull-page.js");
+  const failed = document.createElement("div");
+  pane.replaceChildren(failed);
+  const handle = page.mountPullPage(failed, {
+    number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
+    ensureAsset: async () => {}, ensureKindAssets: async () => {},
+    whenIdle: () => () => {}, navigation: { href: () => "/view/" },
+    sourceKind: () => "filesystem", icons: { toggle: "" },
+  });
+  await frames();
+  const toggle = failed.querySelector('.github-pull-details-toggle[data-details="failure"]');
+  if (!toggle) throw new Error("The failed Pull has no Details control");
+  toggle.click();
+  await frames();
+  const details = {
+    expanded: toggle.getAttribute("aria-expanded") === "true",
+    text: read(failed.querySelector(".github-pull-details .event-log-details-note")),
+  };
+  handle.dispose();
+  return { agents, details, bodyRole: reference("p", "") };
+}`;
+
 async function main() {
   const bin = process.env.CHROME_BIN;
   if (!bin) {
@@ -347,9 +441,13 @@ async function main() {
   const began = performance.now();
   const lap = (step) =>
     process.stderr.write(`${step} at ${Math.round(performance.now() - began)} ms\n`);
+  const minimumFontSize = Number(process.env.CHROME_MINIMUM_FONT_SIZE ?? 0);
   const server = await serve();
   try {
-    const browser = await launchChrome(bin, { profiles });
+    const browser = await launchChrome(bin, {
+      profiles,
+      minimumFontSize: minimumFontSize || undefined,
+    });
     lap("Chrome started");
     try {
       await browser.send("Page.enable");
@@ -363,14 +461,42 @@ async function main() {
         measured[width] = {
           commit: await browser.evaluate(`(${MEASURE})("commit", ${width})`),
           pull: await browser.evaluate(`(${MEASURE})("pull", ${width})`),
+          wrapped: await browser.evaluate(`(${MEASURE})("commit", ${width}, true)`),
+          content: await browser.evaluate(`(${MEASURE_BODY})(${width})`),
         };
       }
       lap("both headers drawn at every width");
       for (const width of WIDTHS) {
         const { commit, pull } = measured[width];
         const where = `at ${width} px`;
-        const body = commit.body;
-        check(`${where}: the body size is 14 px`, body === "14px", body);
+        const body = `${Math.max(Number.parseFloat(commit.body), minimumFontSize)}px`;
+        check(`${where}: the body token is 14 px`, commit.body === "14px", commit.body);
+        const content = measured[width].content;
+        const { agents, details, bodyRole } = content;
+        check(
+          `${where}: Agent Session values retain body type`,
+          agents.values.length > 0 && agents.values.every((value) => value.size === bodyRole.size),
+          JSON.stringify(content),
+        );
+        check(
+          `${where}: Agent Session family links and status retain body type`,
+          [agents.parent, agents.child, agents.status].every(
+            (value) => value?.size === bodyRole.size,
+          ),
+          JSON.stringify(agents),
+        );
+        check(
+          `${where}: explicit Agent Session label and title roles stay intact`,
+          agents.labels.length > 0 &&
+            agents.labels.every((value) => value.size === agents.labelRole.size) &&
+            agents.title?.size === agents.titleRole.size,
+          JSON.stringify(agents),
+        );
+        check(
+          `${where}: expanded Pull error Details retain body type`,
+          details.expanded && details.text?.size === bodyRole.size,
+          JSON.stringify(details),
+        );
         // One title: the same size, weight, and line on both pages, each as tall as its own
         // lines, with no line held empty under it (mb-wcbc).
         const lines = (title) => title.height / Number.parseFloat(title.lineHeight);
@@ -488,15 +614,54 @@ async function main() {
             [...commit.lines, ...pull.lines].map((line) => [line.cls, line.lineHeight]),
           ),
         );
+        for (const [name, page] of [
+          ["commit", commit],
+          ["pull", pull],
+        ]) {
+          const height = pull.lines[0].height;
+          check(
+            `${where}: every compact ${name} metadata row has the same envelope`,
+            page.lines.every((line) => Math.abs(line.height - height) <= NEAR),
+            JSON.stringify(page.lines.map(({ cls, height }) => ({ cls, height }))),
+          );
+          check(
+            `${where}: every compact ${name} row centers its contents`,
+            page.lines.every(
+              (line) => line.contentCenter === null || Math.abs(line.contentCenter) <= NEAR,
+            ),
+            JSON.stringify(page.lines.map(({ cls, contentCenter }) => ({ cls, contentCenter }))),
+          );
+          check(
+            `${where}: every ${name} metadata gap is the shared gap`,
+            page.lines
+              .slice(1)
+              .every(
+                (line, i) =>
+                  Math.abs(
+                    line.top - page.lines[i].top - page.lines[i].height - page.lineSpace.regular,
+                  ) <= NEAR,
+              ),
+            JSON.stringify(page.lines.map(({ top, height }) => ({ top, height }))),
+          );
+          check(
+            `${where}: the ${name} summary keeps the content inset below it`,
+            page.lineSpace.afterSummary === page.lineSpace.contentPadding,
+            JSON.stringify(page.lineSpace),
+          );
+        }
+        const wrapped = measured[width].wrapped;
+        const rows = [...new Set(wrapped.refs.map((ref) => ref.top))].sort((a, b) => a - b);
+        const stride = pull.lines[0].height + pull.lineSpace.regular;
         check(
-          `${where}: Commit keeps the reference gaps while Pull adds equal room around the size`,
-          commit.lineSpace.aboveSize === commit.lineSpace.regular &&
-            commit.lineSpace.belowSize === commit.lineSpace.regular &&
-            pull.lineSpace.sizeHeight === commit.lineSpace.sizeHeight &&
-            pull.lineSpace.aboveSize === pull.lineSpace.regular * 1.5 &&
-            pull.lineSpace.belowSize === pull.lineSpace.aboveSize &&
-            pull.lineSpace.afterSummary === pull.lineSpace.contentPadding - pull.lineSpace.regular,
-          JSON.stringify({ commit: commit.lineSpace, pull: pull.lineSpace }),
+          `${where}: wrapped commit references keep the compact row rhythm`,
+          wrapped.refs.length === 6 &&
+            rows.length > 1 &&
+            wrapped.refs.every(
+              (ref) =>
+                ref.left >= wrapped.bounds.left - NEAR && ref.right <= wrapped.bounds.right + NEAR,
+            ) &&
+            rows.slice(1).every((top, i) => Math.abs(top - rows[i] - stride) <= NEAR),
+          JSON.stringify({ rows, stride }),
         );
         // The pull request puts its state and ages first. A commit puts its author and
         // revision before its age. The size line and Diff summary end both headers.
