@@ -155,12 +155,28 @@ async function abandon(chrome, exited, profile, spawned) {
  * from DevToolsActivePort, an answer on it, and a socket open to its page. A start that
  * fails is abandoned and says why, with the end of what Chrome wrote to stderr.
  * @param {string} bin @param {string} profiles @param {number} width @param {number} height
- * @param {number} boundMs @param {string[]} args
+ * @param {number} boundMs @param {string[]} args @param {number | undefined} minimumFontSize
  */
-async function startChrome(bin, profiles, width, height, boundMs, args) {
+async function startChrome(bin, profiles, width, height, boundMs, args, minimumFontSize) {
   const began = Date.now();
   const deadline = began + boundMs;
   const profile = fs.mkdtempSync(path.join(profiles, "chrome-"));
+  if (minimumFontSize !== undefined) {
+    // Use the real accessibility preference so layout uses the browser’s clamped
+    // font metrics rather than changing the stylesheet’s type tokens.
+    fs.mkdirSync(path.join(profile, "Default"));
+    fs.writeFileSync(
+      path.join(profile, "Default", "Preferences"),
+      JSON.stringify({
+        webkit: {
+          webprefs: {
+            minimum_font_size: minimumFontSize,
+            minimum_logical_font_size: minimumFontSize,
+          },
+        },
+      }),
+    );
+  }
   const chrome = spawn(
     bin,
     [
@@ -287,7 +303,7 @@ async function startChrome(bin, profiles, width, height, boundMs, args) {
  * other sessions use the default retry timing.
  * @param {string} bin
  * @param {{profiles: string, width?: number, height?: number, startBoundMs?: number,
- *   attempts?: number, args?: string[]}} options
+ *   attempts?: number, args?: string[], minimumFontSize?: number}} options
  */
 export async function launchChrome(
   bin,
@@ -298,12 +314,21 @@ export async function launchChrome(
     startBoundMs = START_BOUND_MS,
     attempts = START_ATTEMPTS,
     args = [],
+    minimumFontSize,
   },
 ) {
   /** @type {string[]} */
   const failures = [];
   for (let attempt = 1; ; attempt += 1) {
-    const start = await startChrome(bin, profiles, width, height, startBoundMs, args);
+    const start = await startChrome(
+      bin,
+      profiles,
+      width,
+      height,
+      startBoundMs,
+      args,
+      minimumFontSize,
+    );
     if (start.ok) {
       noteStart({ attempt, ok: true, ms: start.ms });
       return session(start);

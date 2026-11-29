@@ -664,8 +664,10 @@ Its refs and the pull request’s branches say where the change lives.
 `tests/test_design_vocabulary.py` holds that each page writes the classes on every line
 but the labels, and that no rule sets another size on a line.
 Every metadata row centers its contents in `--page-header-row-height`, derived from the
-body line, summary control, and labelled button boxes in `static/styles.css`. A label or
-ref chip keeps its own size inside that envelope.
+body line, summary control, and labelled button boxes in `static/styles.css`. It is a
+registered inherited length, computed once in the common header’s button font context,
+so a browser’s minimum font preference gives every row and wrapped ref the same resolved
+envelope. A label or ref chip keeps its own size inside that envelope.
 Header summary controls fill the envelope so opening their children keeps the toggle on
 its metadata baseline.
 The same `--page-header-line-gap` separates every pair of metadata rows, including the
@@ -676,7 +678,7 @@ The title keeps the larger `--page-title-gap`, so it remains distinct from metad
 `tests/dom/git-panel-behavior.js` checks the commit’s header order.
 `tests/test_page_header_chrome.py` draws both headers with their Diff summaries and
 checks the row order, type sizes, title gap, equal compact row heights and gaps, and
-wrapped commit refs.
+wrapped commit refs under the default and raised browser minimum font preferences.
 `tests/test_github_stack_page_chrome.py` measures the stack against the pull request in
 both themes at desktop and phone widths, including the members toggle.
 Its measurements are in

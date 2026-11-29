@@ -382,20 +382,10 @@
      the author's text, the title's held second line, and under a two-line one 4 px
      (measured 2026-11-18 in Chrome 152). */
   --page-title-gap: 12px;
-  /* A labelled button's outer box at the shell's normal line height. Page headers
-     reserve this envelope for every metadata row: Chrome 152 measured the ages row
-     with its stack button at 26 px, plain rows at 21, labels at 16 and summaries at 24
-     (2026-11-29, tests/dom/page-header-chrome.mjs). */
+  /* A labelled button's vertical dimensions also set the page header's common
+     metadata envelope, below. Keep them shared so a control cannot outgrow its row. */
   --btn-padding-y: 3px;
   --btn-border-width: 1px;
-  --btn-height: calc(
-    1.5 *
-    var(--ui-small-font-size) +
-    2 *
-    var(--btn-padding-y) +
-    2 *
-    var(--btn-border-width)
-  );
   /* A ref chip is one size everywhere: the size it has in the navigation
      column, --git-ref-font-scale of that column's text, and no part of it
      follows the text the chip sits in (mb-uokj). As a ratio of the
@@ -5778,9 +5768,26 @@ a.tab-btn {
    an age does everywhere. The one row that is not is a pull request's labels, a row of
    chips. A chip in a line keeps its own size (Branch Chips, Label Colors), and a revision
    takes the line's, as a short commit ID does everywhere (Short Commit IDs). */
+/* Resolve the font-relative envelope once on the common header. Without a typed
+   inherited length, each child re-evaluates lh in its own font, so a browser's minimum
+   font setting makes the stack button taller than its neighbours and changes ref strides.
+   Chrome 152 measured the default ages row at 26 px, plain rows at 21, labels at 16 and
+   summaries at 24 (2026-11-29, tests/dom/page-header-chrome.mjs). The same test reads the
+   real minimum-font preference: the button's used line box, padding and border win over
+   the body-line and summary minima, and every child inherits those resolved pixels. */
+@property --page-header-row-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
 .page-header {
   --page-header-line-gap: 6px;
-  --page-header-row-height: max(1lh, var(--ui-row-height), var(--btn-height));
+  --page-header-row-height: max(
+    calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
+    calc(1.5 * var(--body-font-size)),
+    var(--ui-row-height)
+  );
+  font-size: var(--ui-small-font-size);
   --summary-toggle-height: var(--page-header-row-height);
   --page-header-end-padding: var(--content-padding-y);
   display: flex;

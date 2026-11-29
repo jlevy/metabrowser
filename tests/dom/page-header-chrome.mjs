@@ -147,9 +147,10 @@ const MEASURE = `async (which, width, wrapped = false) => {
         id: "c".repeat(40), short_id: "ccccccc", parent_ids: ["d".repeat(40)],
         author: { name: "Jane Author", email: "a@example.invalid" },
         authored_at: now, committed_at: now, subject: "feat(diff): consolidate the diff summaries",
+        // One short ref keeps this case compact even with a browser minimum font;
+        // the wrapped case below replaces it with six longer refs.
         refs: [
           { name: "main", kind: "local", is_trunk: true, is_head: true },
-          { name: "upstream/main", kind: "remote", is_trunk: true },
         ],
       },
       stats: { files_changed: 35, files_added: 2, files_deleted: 3, files_modified: 30, additions: 1234, deletions: 3423 },
@@ -358,9 +359,13 @@ async function main() {
   const began = performance.now();
   const lap = (step) =>
     process.stderr.write(`${step} at ${Math.round(performance.now() - began)} ms\n`);
+  const minimumFontSize = Number(process.env.CHROME_MINIMUM_FONT_SIZE ?? 0);
   const server = await serve();
   try {
-    const browser = await launchChrome(bin, { profiles });
+    const browser = await launchChrome(bin, {
+      profiles,
+      minimumFontSize: minimumFontSize || undefined,
+    });
     lap("Chrome started");
     try {
       await browser.send("Page.enable");
@@ -381,8 +386,8 @@ async function main() {
       for (const width of WIDTHS) {
         const { commit, pull } = measured[width];
         const where = `at ${width} px`;
-        const body = commit.body;
-        check(`${where}: the body size is 14 px`, body === "14px", body);
+        const body = `${Math.max(Number.parseFloat(commit.body), minimumFontSize)}px`;
+        check(`${where}: the body token is 14 px`, commit.body === "14px", commit.body);
         // One title: the same size, weight, and line on both pages, each as tall as its own
         // lines, with no line held empty under it (mb-wcbc).
         const lines = (title) => title.height / Number.parseFloat(title.lineHeight);

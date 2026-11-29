@@ -17,7 +17,8 @@ Headers" and "Actor Identity").
 
 The same production renderers exercise one shared vertical rhythm (mb-wdoq): all
 compact metadata rows, labels and the summary included, have equal envelopes and gaps;
-the title keeps its larger gap, and wrapped commit refs keep the compact row stride.
+the title keeps its larger gap, and wrapped commit refs keep the compact row stride,
+with Chrome’s default and raised minimum font preferences.
 The stack's corresponding rows are measured against Pull in
 ``tests/test_github_stack_page_chrome.py``.
 
@@ -49,8 +50,11 @@ LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
 
+@pytest.mark.parametrize(
+    "minimum_font_size", [None, 16, 20], ids=["default", "minimum-16", "minimum-20"]
+)
 def test_the_commit_and_pull_request_headers_are_one_design_in_chrome(
-    tmp_path: Path, chrome_profile: Path
+    tmp_path: Path, chrome_profile: Path, minimum_font_size: int | None
 ) -> None:
     chrome = require_chrome()
     # The session leads a process group of its own, which Chrome joins, and the whole group
@@ -63,6 +67,7 @@ def test_the_commit_and_pull_request_headers_are_one_design_in_chrome(
             "CHROME_BIN": chrome,
             "CHROME_PROFILES": str(chrome_profile),
             "KPRESS_STATIC": str(_kpress_faces(tmp_path / "kpress")),
+            "CHROME_MINIMUM_FONT_SIZE": str(minimum_font_size) if minimum_font_size else "",
         },
     )
     if result.timed_out:
