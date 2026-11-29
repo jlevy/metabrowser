@@ -1622,25 +1622,30 @@
   let syntaxTextEncoder = null;
   /** @param {boolean} flow */
   function yamlKeyVariants(flow) {
-    // Start at a collection entry, so a long plain scalar does not get scanned
-    // again as a potential key at each word. YAML permits properties and
-    // sequence markers before a block entry.
-    const entry = flow
-      ? String.raw`(?<=[{[,]\s*(?:\?[ \t]+)?)`
-      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
     const flowPunctuation = flow ? String.raw`,\[\]{}` : "";
     const separation = String.raw`[ \t${flowPunctuation}]|$`;
     const nonSeparator = String.raw`[^\s${flowPunctuation}]`;
     const plainFirst = String.raw`[^\s,\[\]{}#&*!|>'"%@\x60?:-]`;
     const plainPart = String.raw`[^\s:#${flowPunctuation}]`;
-    const plain = String.raw`(?:${plainFirst}|[?:-](?=${nonSeparator}))(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
-    // Quoted flow keys permit an adjacent value as in JSON. Plain keys still
-    // require a separator, so a scalar such as foo:true keeps its meaning.
+    const plainStart = `(?:${plainFirst}|[?:-](?=${nonSeparator}))`;
+    const plain = String.raw`${plainStart}(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
+
+    // A flow entry can follow comments or an explicit-key marker, and a
+    // key can carry a tag and an anchor in either order.
+    const flowGap = String.raw`(?:\s|#[^\r\n]*[\r\n])*`;
+    const flowProperty = String.raw`(?:!<[^>\r\n]+>|!(?!<)[^\s${flowPunctuation}]*|&[^\s${flowPunctuation}]+)(?=\s)`;
+    const entry = flow
+      ? String.raw`(?<=[{[,]${flowGap}(?:\?(?=\s)${flowGap})?(?:${flowProperty}${flowGap}){0,2})`
+      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
+
+    // Check the key's first character before looking back at indentation.
+    // A quoted flow key can touch its value. Plain keys still need a
+    // separator so a scalar such as foo:true keeps its meaning.
     const quotedSeparator = flow ? "" : `(?=${separation})`;
     return [
-      { begin: String.raw`${entry}${plain}[ \t]*:(?=${separation})` },
-      { begin: String.raw`${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
-      { begin: String.raw`${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`(?=${plainStart})${entry}${plain}[ \t]*:(?=${separation})` },
+      { begin: String.raw`(?=")${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`(?=')${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
     ];
   }
 

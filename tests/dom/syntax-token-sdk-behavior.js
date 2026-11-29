@@ -409,6 +409,11 @@ café: "café"
 "say \"Hi\"": "say \"Hi\""
 'can''t': 'can''t'
 config: {"$schema":true,"space key":4,inner:[foo:true,"quoted: scalar"]}
+commented: { # comment before the first key
+  first: true, # comment before the second key
+  &anchor !!str second: false,
+  !<tag:yaml.org,2002:str> &other third: https://example.org
+}
 link: https://example.org
 nested:
   - café: 12
@@ -433,6 +438,10 @@ ordinary: "$schema"
       '"$schema":',
       '"space key":',
       "inner:",
+      "commented:",
+      "first:",
+      "second:",
+      "third:",
       "link:",
       "nested:",
       "café:",
@@ -448,7 +457,7 @@ ordinary: "$schema"
     ]) {
       assert.ok(withClass("hljs-string").includes(value), `${alias} keeps ${value} a string`);
     }
-    assert.deepEqual(withClass("hljs-literal"), ["true", "true"]);
+    assert.deepEqual(withClass("hljs-literal"), ["true", "true", "true", "false"]);
     assert.deepEqual(withClass("hljs-number"), ["4", "12"]);
   }
 

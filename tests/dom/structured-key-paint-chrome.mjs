@@ -13,7 +13,7 @@ const yamlKeys = [...dollarKeys, "café", "@context"];
 const sourceKeys = (language) =>
   language === "yaml" ? [...yamlKeys, "@nested", "quantity"] : [...dollarKeys, "quantity"];
 const block = (lang) => `${activeCode}.language-${lang}`;
-const testTheme = (theme) => `document.documentElement.dataset.theme === "${theme}"`;
+const testTheme = (theme) => `document.documentElement?.dataset.theme === "${theme}"`;
 
 async function open(path, theme) {
   await chrome.send("Page.navigate", { url: `${base}${path}` });
