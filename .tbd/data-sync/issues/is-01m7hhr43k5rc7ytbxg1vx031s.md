@@ -5,12 +5,14 @@ title: "Release 0.13: app PR B (isReleased, floor 0.13.0, docs), WebKit gate rer
 kind: task
 status: open
 priority: 1
-version: 7
+version: 8
 labels: []
 dependencies: []
 parent_id: is-01m7hgpc9550w78kmwqsvv64xh
+child_order_hints:
+  - is-01m8jgrweze68w5w297vw5q06j
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-11-23T06:38:09.688Z
+updated_at: 2026-11-29T02:05:02.302Z
 ---
 
 ## Notes
