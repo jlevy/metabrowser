@@ -46,7 +46,7 @@ SLOW = "[" * 100 + "%" * (60 * 1024)
 SLOW_WIRE = GitPath.from_segments(b"slow.md").to_wire()
 README_WIRE = GitPath.from_segments(b"README.md").to_wire()
 # What the refused render may take beyond the deadline and the start it waits for: the
-# frame's encoding, the kill, and a loaded machine. The render itself would take minutes.
+# frame's encoding, the kill, and a loaded machine. The measured render exceeds the deadline.
 MARGIN_S = 20.0
 
 
