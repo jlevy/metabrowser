@@ -5,7 +5,7 @@ title: Plugin sources, process isolation, and out-of-process plugin environments
 kind: epic
 status: in_progress
 priority: 1
-version: 41
+version: 42
 spec_path: docs/project/specs/active/plan-2026-11-12-plugin-sources.md
 refs:
   - kind: pr
@@ -53,7 +53,7 @@ child_order_hints:
   - is-01m8j50ed08390hhrzagr165ya
   - is-01m8j5x3es6vv0rc476xwc52nj
 created_at: 2026-11-12T18:20:18.805Z
-updated_at: 2026-11-28T22:55:06.200Z
+updated_at: 2026-11-29T05:25:47.235Z
 extensions:
   linear:
     id: 2c899caa-16c3-454c-acd8-d66b8a42baf7
@@ -64,3 +64,5 @@ A system-installed Metabrowser (the metab uv tool and the macOS app) uses new pl
 ## Notes
 
 2026-11-26: second revision of the design in draft PR #380, after a review against main. Adds the isolation layer and Key Decision 11, fixes the trust bindings, drops the second executable, renames the runtime, reorders the phases, and defers managed packages (mb-8ii8). Ten beads added: mb-e7t8, mb-v2m7, mb-gmut, mb-nes2, mb-x1j5, mb-i6i6, mb-sbjf, mb-p62c, mb-5qw0, mb-qoh1. The key decisions still await the owner; the beads are open. 2026-11-20 audit: The design is in draft PR #380 and its key decisions await the owner; the beads are open.
+
+2026-11-28, foundation stack 948 was rebased onto 2cde5c676 and all five published heads passed hosted CI through c70f11b79. The plan now starts with the dependency and authority model. The 12-step stack guide on PR #947 renders with current pins and references. The upstream runnable plugin example selects hello-document and the card view. Astra reviewed the final wording and the 98 focused local tests passed. Keep the first live worker tracked under its existing platform and downstream SDK gates.
