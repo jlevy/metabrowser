@@ -123,6 +123,8 @@ async function main() {
       load(ready, `${syntaxDir}/${name}`);
     }
   }
+  // An earlier auto-detected block can compile YAML before the view helpers arrive.
+  ready.hljs.highlightAuto("one line of generic text");
   loadSdk(ready);
   const readySyntaxFallbacks = [];
   ready.metabrowser.perf = {
@@ -401,6 +403,27 @@ async function main() {
   const trailing = await ready.metabrowser.highlightSyntax("const value = 1;\n", "javascript");
   check(trailing?.length === 2, "a trailing newline must retain its empty final token line");
 
+  const yaml = `$schema: "$value"
+"$other": true
+'quoted$property': 4
+ordinary: "$schema"
+`;
+  const yamlTokens = await ready.metabrowser.highlightSyntax(yaml, "yaml");
+  assert.equal(yamlTokens?.map((runs) => runs.map((run) => run.text).join("")).join("\n"), yaml);
+  const yamlKeys = yamlTokens.flat().filter((run) => run.classes.includes("hljs-attr"));
+  assert.deepEqual(
+    Array.from(yamlKeys, (run) => run.text),
+    ["$schema:", '"$other":', "'quoted$property':", "ordinary:"],
+  );
+  assert.equal(
+    yamlTokens
+      .at(-2)
+      .find((run) => run.text === '"$schema"')
+      ?.classes.includes("hljs-string"),
+    true,
+    "the same dollar-prefixed text is a string in a value position",
+  );
+
   const vendoredEntities = ready.hljs.highlight("&<>\"'", {
     language: "plaintext",
     ignoreIllegals: true,
@@ -522,18 +545,20 @@ async function main() {
   const delayed = createSandbox();
   loadSdk(delayed);
   let settled = false;
-  const pending = delayed.metabrowser
-    .highlightSyntax("const value = 1;", "javascript")
-    .then((value) => {
-      settled = true;
-      return value;
-    });
+  const pending = delayed.metabrowser.highlightSyntax("$schema: one", "yaml").then((value) => {
+    settled = true;
+    return value;
+  });
   await new Promise((resolve) => setTimeout(resolve, 0));
   check(!settled, "syntax request should wait while prefetched assets are pending");
   load(delayed, "src/metabrowser/static/vendor/highlight.min.js");
   delayed.dispatchEvent({ type: "metabrowser:optional-asset-loaded" });
   const delayedLines = await pending;
-  check(Array.isArray(delayedLines), "an individual asset event should settle a ready grammar");
+  assert.equal(
+    delayedLines?.[0]?.find((run) => run.text === "$schema:")?.classes.includes("hljs-attr"),
+    true,
+    "a pending token request uses the extended grammar when the library arrives",
+  );
 
   const unavailable = createSandbox();
   loadSdk(unavailable);

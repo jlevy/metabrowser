@@ -1620,9 +1620,44 @@
   });
   /** @type {TextEncoder | null} */
   let syntaxTextEncoder = null;
-  // Whether the prefetched optional assets have all settled. The event says so once;
-  // this module loads with the first view, which can be after it, so the shell's
-  // prefetch chain also leaves METABROWSER_OPTIONAL_ASSETS_SETTLED behind it.
+  // Highlight.js 11.9 omits dollar signs from its YAML mapping-key character
+  // sets. Extend the YAML definition at registration, retaining its other modes.
+  // Use the bundled grammar's fresh definition because autodetection may already
+  // have compiled the original before the view helpers loaded.
+  function allowDollarInYamlKeys() {
+    const highlighter = global.hljs;
+    if (
+      typeof highlighter?.getLanguage !== "function" ||
+      typeof highlighter.registerLanguage !== "function"
+    ) {
+      return;
+    }
+    /** @typedef {Record<string, unknown> & {
+     *   contains: Array<{className?: string, scope?: string, variants?: Array<{begin: string}>}>
+     * }} YamlGrammar */
+    const yaml = /** @type {{rawDefinition?: () => YamlGrammar} | undefined} */ (
+      highlighter.getLanguage("yaml")
+    );
+    if (typeof yaml?.rawDefinition !== "function") {
+      return;
+    }
+    const yamlDefinition = yaml.rawDefinition;
+    highlighter.registerLanguage("yaml", () => {
+      const grammar = yamlDefinition();
+      const key = grammar.contains.find(
+        (mode) => mode.className === "attr" || mode.scope === "attr",
+      );
+      for (const variant of key?.variants ?? []) {
+        variant.begin = variant.begin.replace(String.raw`\w[\w`, String.raw`[\w$][\w$`);
+      }
+      return grammar;
+    });
+    global.removeEventListener?.("metabrowser:optional-asset-loaded", allowDollarInYamlKeys);
+  }
+  global.addEventListener?.("metabrowser:optional-asset-loaded", allowDollarInYamlKeys);
+  allowDollarInYamlKeys();
+
+  // The shell leaves the terminal flag behind for view helpers that arrive later.
   let syntaxAssetsSettled = global.METABROWSER_OPTIONAL_ASSETS_SETTLED === true;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:optional-assets-loaded", () => {

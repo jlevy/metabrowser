@@ -737,7 +737,9 @@ function renderTextHost(state, line, side) {
   // `hljs` marks this as already owned by the token pipeline. The
   // first paint remains complete plain text, and the shell's global
   // `pre code:not(.hljs)` enhancer cannot select this span.
-  const host = el("span", "diff-line-text hljs", line.text);
+  const language = side === "old" ? state.renderModel.oldLanguage : state.renderModel.newLanguage;
+  const classes = language ? `diff-line-text hljs language-${language}` : "diff-line-text hljs";
+  const host = el("span", classes, line.text);
   const runs = sideTokens(line, side);
   const intralineRanges = sideIntralineRanges(line, side);
   if (runs !== null || intralineRanges.length > 0) {

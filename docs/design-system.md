@@ -8132,6 +8132,11 @@ Use structured rows rather than syntax-colored walls of punctuation when the use
 inspecting object relationships.
 Keys, scalar values, array counts, and expansion controls each have consistent roles.
 
+A YAML or JSON mapping key uses the standard text color and regular weight, including
+dollar-prefixed keys such as `$schema`. Values, Tree, Source, and syntax-highlighted
+diffs share that rule from `static/styles.css`. Markdown front matter and structured
+fence Source excerpts use the same syntax highlighting as standalone Source.
+
 ## Data Tables
 
 Every table of data the app draws is one component, with one definition of each rule in
