@@ -5,7 +5,7 @@ title: Serve and link source-qualified code views
 kind: task
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -24,10 +24,11 @@ child_order_hints:
   - is-01m8j5znhvpagsgj2ydxr7qq8s
   - is-01m8j6e58v78yc102fm4fqw6vr
   - is-01m8j7yys1ydcfr2d07nsgants
+  - is-01m8jvbck8gr2h0f0appbpap4q
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:53.055Z
-updated_at: 2026-11-28T23:31:04.086Z
+updated_at: 2026-11-29T05:09:54.401Z
 started_at: 2026-11-28T22:19:48.682Z
 ---
 Keep the source in page, data, raw media, and generated links. Point Browse code and source selection at ordinary links. Use the existing shared page lifecycle for freshness.
