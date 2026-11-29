@@ -5,7 +5,7 @@ title: Prepare the first signed macOS 0.1.0 app release on CLI 0.14.0
 kind: task
 status: in_progress
 priority: 1
-version: 12
+version: 13
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
@@ -19,7 +19,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-11-29T04:40:23.157Z
+updated_at: 2026-11-29T05:02:59.471Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -40,3 +40,9 @@ Owner requested clear release titles on 2026-11-22 PT. Use metabrowser-desktop f
 PR #958 sets the first native app’s floor to the published metab 0.14.0 and enables released setup. On 5038f146f906f270720bf8c3e852fe06a29f50d1, the exact PyPI runtime passed make macos-test including LiveMetabTests (850 Swift tests), release-logic script checks and 40 WebKit driver tests. The native signed distribution still follows the separate build, signing, notarization, owner approval and download checks in the app release runbook; this PR begins none of those operations.
 
 The current desktop baseline is CLI 0.14.0. The earlier version-floor and isReleased portion of this bead was completed by mb-gxxe and merged in #958. Exact post-merge macOS and general CI and full repository verification passed. A local arm64 developer bundle with that floor built and verified with an ad hoc signature. The remaining work here is the live WebKit release gate and the first signed, notarized desktop distribution, including its artifact verification.
+
+### November 28 desktop preflight
+
+The current proposed 0.1.0 desktop source is main at 2cde5c676d3bde493049d46458a67c73cdd86abd. The version is already 0.1.0, the published 0.14.0 CLI is installed, the exact main CI and macOS workflow passed, and the native baseline full gate passed on its identical tree. The desktop tag is absent. The first release should stay on this qualified baseline while the navigation, plugin and inventory changes are reviewed independently. Cached Universe tables follow a separate dependency chain starting with SoftSchema #81.
+
+The read-only signing doctor found Xcode 26.6 and notarytool available. The dedicated release keychain, installed Developer ID G2 intermediate and metabrowser-notary profile are missing. GitHub reports immutable releases disabled and no repository rulesets. The Mac is on AC, with Low Power Mode enabled and a one-minute load average over 120 at preflight. This is unsuitable for interpreting the live WebKit release benchmark.
