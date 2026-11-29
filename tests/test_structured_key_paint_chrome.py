@@ -12,13 +12,25 @@ import pytest
 
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_git, require_node
-from tests.test_prose_faces_chrome import SERVER_START_TIMEOUT_S, _free_port, _serving
+from tests.test_prose_faces_chrome import (
+    SERVER_KILL_S,
+    SERVER_START_TIMEOUT_S,
+    SERVER_TERM_S,
+    _free_port,
+    _serving,
+)
 
 SESSION = Path(__file__).resolve().parent / "dom" / "structured-key-paint-chrome.mjs"
 MEASUREMENT_BUDGET_S = 60
-pytestmark = pytest.mark.timeout(
-    SERVER_START_TIMEOUT_S + MEASUREMENT_BUDGET_S + GROUP_STOP_S + PROFILE_TEARDOWN_S + 20
+LIFECYCLE_S = (
+    SERVER_START_TIMEOUT_S
+    + MEASUREMENT_BUDGET_S
+    + GROUP_STOP_S
+    + SERVER_TERM_S
+    + SERVER_KILL_S
+    + PROFILE_TEARDOWN_S
 )
+pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
 YAML = '$schema: "example"\n$custom: "$schema"\n"$quoted": true\nquantity: 12\n'
 JSON = (

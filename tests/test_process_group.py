@@ -153,6 +153,7 @@ CHROME_TESTS = (
     "tests.test_root_kind_mark_chrome",
     "tests.test_shortcut_strip_chrome",
     "tests.test_staged_fonts_chrome",
+    "tests.test_structured_key_paint_chrome",
     "tests.test_structured_values_motion_chrome",
     "tests.test_title_prefix_chrome",
     "tests.test_transitions_instrument",
