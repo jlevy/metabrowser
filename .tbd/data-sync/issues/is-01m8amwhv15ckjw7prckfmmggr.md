@@ -5,7 +5,7 @@ title: "SoftSchema collection tables: folders of records as linked tables"
 kind: epic
 status: in_progress
 priority: 2
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md
 refs:
   - kind: pr
@@ -32,6 +32,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/960
     at: 2026-11-29T08:19:47.743Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/961
+    at: 2026-11-29T17:29:47.346Z
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -51,7 +54,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T00:43:01.343Z
-updated_at: 2026-11-29T17:19:34.160Z
+updated_at: 2026-11-29T17:29:47.347Z
 started_at: 2026-11-26T09:36:57.919Z
 ---
 Open a folder of SoftSchema records as tables (one per contract) from a cached collection index built by a SoftSchema collection API. Research: docs/project/research/research-2026-11-26-softschema-collection-tables.md.

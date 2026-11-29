@@ -5,8 +5,12 @@ title: Share Tree syntax colors with YAML and JSON Values
 kind: task
 status: in_progress
 priority: 2
-version: 2
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/961
+    at: 2026-11-29T17:29:46.320Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +18,11 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:19:33.562Z
-updated_at: 2026-11-29T17:21:42.952Z
+updated_at: 2026-11-29T17:29:48.277Z
 started_at: 2026-11-29T17:21:42.940Z
 ---
 Color preview tokens and expanded scalar rows using the same syntax colors as Tree. Preserve YAML and JSON spelling and semantic token boundaries when preview text is truncated.
+
+## Notes
+
+Chrome compared Values preview and expanded Colors against Tree for all five semantic colors in both JSON and YAML. API golden captures typed Unicode code-point ranges and bounded page size. The global CSS relocation added 88 bytes in a matching gzip sample.

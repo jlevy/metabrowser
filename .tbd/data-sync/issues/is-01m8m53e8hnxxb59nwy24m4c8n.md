@@ -5,8 +5,12 @@ title: Grow expanded Values rows cumulatively
 kind: task
 status: in_progress
 priority: 2
-version: 2
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/961
+    at: 2026-11-29T17:29:46.821Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +18,11 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:19:34.160Z
-updated_at: 2026-11-29T17:21:42.973Z
+updated_at: 2026-11-29T17:29:48.668Z
 started_at: 2026-11-29T17:21:42.973Z
 ---
 Keep every already-visible row. More adds 16, then 32, then 64, and keeps doubling until the collection ends, at the root and in each branch. Keep continuation aligned with the rows.
+
+## Notes
+
+Chrome preserved row identity while appending through a 72-row root and 142-item branch. Browserless sessions covered root and branch through 270, split continuation, mid-batch error and retry, focus, and cancellation.
