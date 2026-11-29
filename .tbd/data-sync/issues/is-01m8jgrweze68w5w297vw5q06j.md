@@ -3,9 +3,9 @@ type: is
 id: is-01m8jgrweze68w5w297vw5q06j
 title: Prepare the first native app to require the 0.14.0 runtime
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 7
+version: 9
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
@@ -26,8 +26,12 @@ parent_id: is-01m7hhr43k5rc7ytbxg1vx031s
 hold: null
 hold_until: null
 created_at: 2026-11-29T02:05:02.302Z
-updated_at: 2026-11-29T04:21:22.005Z
+updated_at: 2026-11-29T04:39:13.831Z
 started_at: 2026-11-29T02:05:30.215Z
+closed_at: 2026-11-29T04:39:13.827Z
+close_reason: Merged reviewed native 0.14.0 runtime baseline. Exact PyPI wheel passed 850 Swift tests, 40 WebKit driver tests and focused contract checks. Developer arm64 bundle and all official PR, post-merge and complete gate runs passed.
+resolution: null
+duplicate_of: null
 ---
 Raise the native app floor and its actual behavioral fixtures to 0.14.0, update operator guidance, and verify the packaged Python runtime before enabling released setup. The native app has its own release and signing steps.
 
@@ -44,3 +48,5 @@ Still pending: exact published wheel against native shell and release-mode setup
 Published-runtime preflight on 5038f146f906f270720bf8c3e852fe06a29f50d1, PR #958: /Users/levy/.local/bin/metab --version reported exactly metab 0.14.0 from PyPI. With isReleased=true, uv --config-file uv.toml run --frozen pytest -q tests/test_macos_app_pins.py tests/test_app_contract_golden.py tests/test_user_guide_values.py passed all 27. METABROWSER_SHELL_TEST_METAB=/Users/levy/.local/bin/metab make macos-test exited 0: 777 + 58 + 14 + 1 Swift tests (including LiveMetabTests), script and release-logic checks, and 40 WebKit driver tests. Published CLI v0.14.0 at b0c894fe; PyPI run 46219989298 passed. Native signing and distribution remain with the parent release.
 
 Native baseline PR #958 merged at 2cde5c676d3bde493049d46458a67c73cdd86abd. Its tree is byte-identical to independently reviewed source 5038f146f906f270720bf8c3e852fe06a29f50d1. Exact PR CI and macOS workflow passed. Exact main CI 46223657761 and macOS 46223657766 both passed. The local developer bundle built with arm64 and the 0.14.0 minimum, with a verified ad hoc signature. Full repository verification at the exact reviewed source is still in progress in 46223183449. Signed desktop publication remains a separate native release task under mb-1d8p.
+
+The exact source passed full make verify in 46223183449, including goldens, dependency audits, distribution inspection, and isolated installed-wheel smoke. This completes the native runtime baseline.
