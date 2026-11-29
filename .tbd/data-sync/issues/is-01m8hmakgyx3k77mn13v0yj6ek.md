@@ -5,7 +5,7 @@ title: Prepare CLI v0.14.0 ahead of the first native app release
 kind: task
 status: in_progress
 priority: 1
-version: 25
+version: 27
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/937
@@ -61,6 +61,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/955
     at: 2026-11-29T02:44:37.119Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46217416731
+    at: 2026-11-29T02:52:59.868Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -77,7 +80,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:47:54.269Z
-updated_at: 2026-11-29T02:46:00.333Z
+updated_at: 2026-11-29T02:52:59.869Z
 started_at: 2026-11-28T17:58:59.663Z
 ---
 Readiness survey at main f40a784913cd52e4244558f6ae109e4d4f11192d. Prepare the CLI changelog and exact release candidate, run the published v0.13.0 performance comparison, and verify the candidate against the complete release gate. Prioritize bounded legacy structured parsing (mb-7th1) and a Markdown worker memory ceiling (mb-zrng) before proposing a tag. Review the recurring CI timing headroom under mb-j5j2 and the owner-host watcher issue under mb-4bu6. Coordinate the native app runtime minimum and published flag with mb-1d8p. Publication follows review of the exact candidate commit and notes.
@@ -89,3 +92,5 @@ Latest reviewed stack merged and main CI/macOS CI passed. Before tagging: resolv
 Release prep #954 is reviewed, with its guided review and eight file references verified on 47fbd95262722ac969ddede053fb6264adba3973. The shipping source tree and packaging inputs match full-verify and benchmark source 62340bb757119ca3dbcd98cba552dc4aa174f7c9. The explicit 0.14.0 interaction-p95 disposition is in experiment 129 and the remaining work stays open under mb-5w2j. Draft public notes exact SHA-256: 4f5b52495922d1eed266627c457b94a897a07b6f85ce648052b8fcf562e4830e. Still waiting for exact prep and then post-merge CI and publication.
 
 Release-prep PR #954 merged as 2ae7a60208fc2551357618fcb42675b8f52a7059. The merge has the exact verified PR source tree and matches the measured runtime. Waiting for post-merge CI and full verify 46214082031 before tagging.
+
+The test-only fix #955 merged at b0c894fe71f927827b0a30ea9f366e3ad04f24d3 after independent review, focused Chrome runs, and normal CI. This is the publication source if its exact full gate and post-merge CI pass. Shipping source and lock inputs still match measured runtime 62340bb7. Full verify run 46217416731 checks exact candidate source d4de5483.
