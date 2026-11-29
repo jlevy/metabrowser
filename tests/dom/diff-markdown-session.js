@@ -743,15 +743,29 @@ function frontmatter(row) {
   const whole = ["added", "removed"].find((change) =>
     row.classList.contains(`diff-markdown-${change}`),
   );
-  const [summary, list] = details.childNodes;
+  const [summary, content] = details.childNodes;
+  const [table] = content.children;
+  const [head, body] = table.children;
+  assert(summary.tagName === "SUMMARY" && table.tagName === "TABLE");
+  assert(summary.classList.contains("disclosure-toggle"), "the summary is a disclosure toggle");
+  const columns = head.firstElementChild.children;
+  assert(
+    columns.every((cell) => cell.tagName === "TH" && cell.scope === "col") &&
+      columns.map((cell) => cell.textContent).join(" ") === "Field Value",
+    "front matter has Field and Value column headers",
+  );
   const shown = [
     `[${summary.textContent}${details.open ? ", open" : ""}${whole ? `, ${whole}` : ""}]`,
   ];
-  for (let index = 0; index < list.childNodes.length; index += 2) {
-    const [term, value] = list.childNodes.slice(index, index + 2);
-    const change = term.className.replace("diff-frontmatter-", "");
-    const key = term.childNodes.filter((node) => node.className !== "sr-only")[0].textContent;
-    shown.push(`  ${change || whole || "context"}: ${key} = ${value.textContent}`);
+  for (const field of body.children) {
+    if (field.hidden) {
+      continue;
+    }
+    const [term, value] = field.children;
+    assert(term.tagName === "TH" && term.scope === "row" && value.tagName === "TD");
+    const change = field.className.replace("diff-frontmatter-", "");
+    const key = term.querySelectorAll("span").find((part) => !part.classList.contains("sr-only"));
+    shown.push(`  ${change || whole || "context"}: ${key.textContent} = ${value.textContent}`);
   }
   return shown;
 }

@@ -2063,6 +2063,7 @@ body {
 }
 
 .section-disclosure-trigger::after,
+.kpress .metabrowser-doc-meta > details > summary::after,
 .metabrowser-kpress-host .kpress details > summary::after {
   background-color: var(--section-disclosure-chevron-color);
   content: "";
@@ -2076,6 +2077,7 @@ body {
 }
 
 .section-disclosure-trigger[aria-expanded="true"]::after,
+.kpress .metabrowser-doc-meta > details[open] > summary::after,
 .metabrowser-kpress-host .kpress details[open] > summary::after {
   transform: rotate(90deg);
 }
@@ -2083,6 +2085,7 @@ body {
    out of sight, so it is drawn in the mode's text ink; a system color is not forced. */
 @media (forced-colors: active) {
   .section-disclosure-trigger::after,
+  .kpress .metabrowser-doc-meta > details > summary::after,
   .metabrowser-kpress-host .kpress details > summary::after {
     background-color: CanvasText;
   }
@@ -5852,26 +5855,26 @@ a.tab-btn {
    — a label with content beneath it, not a titled box. The error alert keeps
    its box: that one has to stay conspicuous. Spacing between them comes from
    the flex gap, so each child's own vertical margin is cleared. */
-.metabrowser-kpress-host .metabrowser-doc-meta {
+.kpress .metabrowser-doc-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > * {
+.kpress .metabrowser-doc-meta > * {
   margin: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details {
+.kpress .metabrowser-doc-meta > details {
   border: 0;
 }
-/* Preamble disclosures align their title with the prose edge. Their shared
+/* Document and diff disclosures align their title with the prose edge. Their shared
    trailing chevron follows the title instead of hanging in the card gutter. */
-.metabrowser-kpress-host .metabrowser-doc-meta > details > summary {
+.kpress .metabrowser-doc-meta > details > summary {
   padding-inline: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details[open] > summary {
+.kpress .metabrowser-doc-meta > details[open] > summary {
   border-bottom: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details > :not(summary) {
+.kpress .metabrowser-doc-meta > details > :not(summary) {
   padding: 0.25rem 0 0.5rem;
 }
 
@@ -5907,6 +5910,7 @@ a.tab-btn {
 }
 
 /* Disclosure controls use the same label system as unselected tabs. */
+.kpress .metabrowser-doc-meta > details > summary,
 .metabrowser-kpress-host .kpress details > summary {
   color: var(--label-color);
   font-size: var(--label-font-size);
@@ -5920,10 +5924,12 @@ a.tab-btn {
 /* KPress supplies the same Lucide mark before its standalone summaries.
    Embedded documents use the host section-disclosure placement after the
    title while retaining native details/summary interaction. */
+.kpress .metabrowser-doc-meta > details > summary::before,
 .metabrowser-kpress-host .kpress details > summary::before {
   content: none;
   display: none;
 }
+.kpress .metabrowser-doc-meta > details > summary:hover,
 .metabrowser-kpress-host .kpress details > summary:hover {
   color: var(--text);
 }
@@ -7412,6 +7418,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
    intrinsic track. Authored details and summaries that open menus keep
    their own layout. */
 .disclosure-native::details-content,
+.kpress .metabrowser-doc-meta > details.disclosure-native::details-content,
 .metabrowser-kpress-host .kpress details.disclosure-native::details-content {
   block-size: auto;
   display: grid;
@@ -7423,6 +7430,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
     content-visibility var(--transition-disclosure) allow-discrete;
 }
 .disclosure-native[open]::details-content,
+.kpress .metabrowser-doc-meta > details.disclosure-native[open]::details-content,
 .metabrowser-kpress-host .kpress details.disclosure-native[open]::details-content {
   grid-template-rows: 1fr;
 }

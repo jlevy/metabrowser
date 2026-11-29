@@ -277,59 +277,91 @@ function isFrontmatter(value) {
 }
 
 /**
- * Front matter as the Document view's Frontmatter disclosure shows it (KPress's
- * `kpress-frontmatter`), closed when nothing in it changed, as the Document view's is,
- * and open with each changed key in the change gutter otherwise. Every key and value is
- * text, set as text.
+ * One Field/Value row using the shared Values styles. Changes carry a spoken label in
+ * their row header, and values from the diff projection remain plain text.
+ * @param {string} key
+ * @param {string} text
+ * @param {FrontmatterEntry["change"]} [change]
+ */
+function frontmatterField(key, text, change = "context") {
+  const row = document.createElement("tr");
+  const field = document.createElement("th");
+  field.scope = "row";
+  const fieldContent = document.createElement("div");
+  fieldContent.className = "structured-row-content";
+  if (change !== "context") {
+    row.className = `diff-frontmatter-${change}`;
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = change === "added" ? "Added: " : "Removed: ";
+    fieldContent.append(label);
+  }
+  const name = document.createElement("span");
+  name.className = "tok-key";
+  name.textContent = key;
+  fieldContent.append(name);
+  field.append(fieldContent);
+
+  const value = document.createElement("td");
+  const valueContent = document.createElement("div");
+  valueContent.className = "structured-row-content";
+  const literal = document.createElement("span");
+  literal.className = "tok-string";
+  literal.textContent = text;
+  valueContent.append(literal);
+  value.append(valueContent);
+  row.append(field, value);
+  return row;
+}
+
+/**
+ * Front matter in the Document view's disclosure and Values grid, closed when
+ * unchanged and open with a gutter for each change otherwise.
  * @param {Frontmatter} frontmatter
  * @returns {HTMLElement}
  */
 export function frontmatterRow(frontmatter) {
   const whole = frontmatter.change === "added" || frontmatter.change === "removed";
   const row = document.createElement("div");
-  row.className = `diff-markdown-block diff-markdown-frontmatter diff-markdown-${
+  row.className = `diff-markdown-block diff-markdown-frontmatter metabrowser-doc-meta diff-markdown-${
     whole ? frontmatter.change : "context"
   }`;
   const details = document.createElement("details");
   details.className = "kpress-frontmatter disclosure-native";
   details.open = frontmatter.change !== "context";
   const heading = document.createElement("summary");
-  heading.className = "disclosure-toggle";
+  heading.className = "section-disclosure-trigger";
+  heading.classList.add("disclosure-toggle");
   heading.textContent = "Frontmatter";
-  const list = document.createElement("dl");
+  const table = document.createElement("table");
+  table.className = "data-grid structured-node-grid";
+  const head = document.createElement("thead");
+  const header = document.createElement("tr");
+  for (const title of ["Field", "Value"]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = title;
+    header.append(cell);
+  }
+  head.append(header);
+
+  const body = document.createElement("tbody");
   const added = new Set(
     frontmatter.entries.filter((entry) => entry.change === "added").map((entry) => entry.key),
   );
   for (const entry of frontmatter.entries) {
-    const term = document.createElement("dt");
-    const value = document.createElement("dd");
-    value.textContent = entry.text;
-    if (!whole && entry.change !== "context") {
-      const label = document.createElement("span");
-      label.className = "sr-only";
-      label.textContent = entry.change === "added" ? "Added: " : "Removed: ";
-      const key = document.createElement("span");
-      key.textContent = entry.key;
-      term.append(label, key);
-      term.className = `diff-frontmatter-${entry.change}`;
-      value.className = `diff-frontmatter-${entry.change}`;
-    } else {
-      term.textContent = entry.key;
-    }
-    list.append(term, value);
+    body.append(frontmatterField(entry.key, entry.text, whole ? "context" : entry.change));
     if (!whole && entry.change === "removed" && !added.has(entry.key)) {
-      const removedKey = document.createElement("dt");
-      const marker = document.createElement("dd");
-      removedKey.textContent = entry.key;
-      marker.textContent = "Removed. See Diff.";
-      for (const part of [removedKey, marker]) {
-        part.className = "diff-frontmatter-removal-marker";
-        part.hidden = true;
-      }
-      list.append(removedKey, marker);
+      const marker = frontmatterField(entry.key, "Removed. See Diff.");
+      marker.className = "diff-frontmatter-removal-marker";
+      marker.hidden = true;
+      body.append(marker);
     }
   }
-  details.append(heading, list);
+  table.append(head, body);
+  const content = document.createElement("div");
+  content.append(table);
+  details.append(heading, content);
   if (whole) {
     const label = document.createElement("span");
     label.className = "sr-only";
@@ -1109,25 +1141,13 @@ function emptiedModel(model) {
  * together, so a hidden run draws no band, and a row says by its own attribute whether it
  * shows. Every deleted word is in a removed block (`<del>` marks only those), so what is
  * left is the new version, its added blocks still marked. A fold holds only unchanged
- * blocks, so the rows are the article's own and the front matter's terms.
+ * blocks, so the rows are the article's own and the front matter's fields.
  * @param {Iterable<Element>} rows What `changeRuns` placed.
  * @returns {HTMLElement[]}
  */
 export function removedParts(rows) {
   /** @type {HTMLElement[]} */
   const parts = [];
-  /** @param {Element} node */
-  const keys = (node) => {
-    for (const child of node.children) {
-      if (
-        child.classList.contains("diff-frontmatter-removed") ||
-        child.classList.contains("diff-frontmatter-removal-marker")
-      ) {
-        parts.push(/** @type {HTMLElement} */ (child));
-      }
-      keys(child);
-    }
-  };
   for (const row of rows) {
     if (isChange(row)) {
       for (const run of row.children) {
@@ -1137,7 +1157,14 @@ export function removedParts(rows) {
         }
       }
     } else if (row.classList.contains("diff-markdown-frontmatter")) {
-      keys(row);
+      for (const field of row.querySelectorAll("tr")) {
+        if (
+          field.classList.contains("diff-frontmatter-removed") ||
+          field.classList.contains("diff-frontmatter-removal-marker")
+        ) {
+          parts.push(field);
+        }
+      }
     }
   }
   return parts;
