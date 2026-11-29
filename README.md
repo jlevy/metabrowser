@@ -80,13 +80,12 @@ Check [release status](docs/installation.md#release-status) for availability.
 
 #### Developer preview
 
-The preview requires `metab` 0.13.0 or later.
 Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
 the app from source.
-If the published CLI is too old for your build, select the checkout’s `.venv/bin/metab`
-in **Settings > Runtime > Choose metab…**. After a CLI upgrade, choose **Refresh** and
-restart any servers the app offers to restart.
-**Help > Check Setup…** checks the runtime and tools the app actually uses.
+The app can use the published CLI installed with `uv tool install metabrowser`. To use
+the checkout’s `.venv/bin/metab`, select it in **Settings > Runtime > Choose metab…**.
+After a CLI upgrade, choose **Refresh** and restart any servers the app offers to
+restart. **Help > Check Setup…** checks the runtime and tools the app actually uses.
 See [Choosing a metab](docs/macos-app.md#choosing-a-metab) if the app rejects an
 executable.
 

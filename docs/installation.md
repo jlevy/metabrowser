@@ -17,7 +17,7 @@ The macOS app is a developer preview built from source on your Mac.
 A public disk image and Homebrew cask are pending.
 Published downloads appear on
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-For this preview, the app needs `metab` 0.13.0 or later.
+For this preview, the app needs `metab` 0.14.0 or later, available from PyPI.
 [The macOS App](#the-macos-app) explains how to select a compatible runtime.
 
 ## Requirements
@@ -195,9 +195,10 @@ See
 
 If the published CLI meets the app’s minimum, `uv tool install metabrowser` installs it
 where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime >
-Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
-to open a folder. The app starts its server and displays its files in a window.
+To upgrade an existing uv installation, run `uv tool upgrade metabrowser`. If your
+preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime > Choose
+metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…** to
+open a folder. The app starts its server and displays its files in a window.
 
 If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
 the app uses. If you installed or updated `metab` while the app was running, click
