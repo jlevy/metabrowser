@@ -536,7 +536,10 @@ const rollupError = (status) =>
           if (element.dataset.segmentKey !== undefined) {
             return `${rowOf(element)} ${element.dataset.segmentKey}`;
           }
-          const detailsRow = element.parentNode?.parentNode?.parentNode?.parentNode;
+          let detailsRow = element.parentNode;
+          while (detailsRow && detailsRow.dataset.typeKey === undefined) {
+            detailsRow = detailsRow.parentNode;
+          }
           return detailsRow?.dataset.typeKey !== undefined
             ? `Details ${detailsRow.dataset.typeKey}`
             : `not a mark: ${element.className}`;

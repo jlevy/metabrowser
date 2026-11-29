@@ -2040,8 +2040,9 @@ A nested disclosure owns its own glyph.
   when necessary.
 - Managed native `details` with one content child use `.disclosure-native`. The browser
   owns the open state, keyboard activation, and summary.
-  The grid track on `::details-content` follows `open` where the engine supports that
-  pseudo-element.
+  A retained body can travel on `::details-content` where that pseudo-element is
+  available. A lazy excerpt animates its managed child, so the renderer can observe
+  completion and release the mounted view.
 - Existing tree groups, diff folds, and other height-based bodies scope
   `interpolate-size: allow-keywords` to the body and travel between `auto` and `0`. An
   engine without intrinsic height interpolation swaps those bodies in place.
@@ -2049,6 +2050,8 @@ A nested disclosure owns its own glyph.
   travel. Larger branches update in place at once and their chevron keeps the same
   motion. The limit and measurement are beside the Values renderer.
   Flat and windowed trees place their rows immediately and animate the toggled chevron.
+- File-type families inside Overview Details also clip the cells of a native table.
+  Their measured limit is `FAMILY_MOTION_MAX_ROWS` in the folder distribution renderer.
 
 Structured keys use the regular text color and weight in Tree and Values.
 A Values branch has an abbreviated preview while collapsed.

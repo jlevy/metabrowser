@@ -121,6 +121,13 @@ class LaidOutElement {
     }
   }
 
+  contains(node) {
+    for (let at = node; at; at = at.parentNode) {
+      if (at === this) return true;
+    }
+    return false;
+  }
+
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
   }

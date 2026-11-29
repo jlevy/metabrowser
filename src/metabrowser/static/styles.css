@@ -7409,6 +7409,20 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .disclosure-managed:not([open]) > .disclosure-slide {
   grid-template-rows: 0fr;
 }
+/* Keep KPress's content inset inside the clip so it can close all the way. */
+.kpress details.disclosure-managed > .disclosure-slide,
+.metabrowser-kpress-host .metabrowser-doc-meta > details.disclosure-managed > .disclosure-slide {
+  padding: 0;
+}
+.kpress details.disclosure-managed .managed-disclosure-content {
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+.metabrowser-kpress-host
+  .metabrowser-doc-meta
+  > details.disclosure-managed
+  .managed-disclosure-content {
+  padding-inline: 0;
+}
 
 .tree-children-collapsed {
   height: 0;

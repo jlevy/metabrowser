@@ -38,10 +38,10 @@ class RowElement {
     this.classList = {
       add: (name) => this.classNames.add(name),
       contains: (name) => this.classNames.has(name),
-      toggle: (name) => {
-        if (!this.classNames.delete(name)) {
-          this.classNames.add(name);
-        }
+      toggle: (name, force = !this.classNames.has(name)) => {
+        if (force) this.classNames.add(name);
+        else this.classNames.delete(name);
+        return force;
       },
     };
   }
@@ -61,7 +61,18 @@ class RowElement {
     return null;
   }
   querySelector(selector) {
+    if (selector === ":scope > .disclosure-slide") return this.disclosure ?? null;
     return selector === ".log-event-raw" ? this.raw : null;
+  }
+  contains(node) {
+    for (let at = node; at; at = at.parentElement) {
+      if (at === this) return true;
+    }
+    return false;
+  }
+  toggleAttribute(name, force) {
+    if (force) this.setAttribute(name, "");
+    else delete this.attributes[name];
   }
   /** Where an opened payload's tree is drawn. */
   appendChild(child) {
@@ -117,7 +128,13 @@ function rowsIn(pane) {
     const row = new RowElement({ class: "log-event" }, pane);
     const header = new RowElement(attributes, row);
     row.header = header;
-    row.raw = new RowElement({ class: "log-event-raw", "data-raw-idx": match[1] }, row);
+    assert(
+      pane.innerHTML.includes('class="disclosure-slide" inert'),
+      "the closed row has an inert body",
+    );
+    row.disclosure = new RowElement({ class: "disclosure-slide", inert: "" }, row);
+    const clip = new RowElement({ class: "disclosure-slide-content" }, row.disclosure);
+    row.raw = new RowElement({ class: "log-event-raw", "data-raw-idx": match[1] }, clip);
     row.summary = new RowElement({ class: "log-event-summary" }, header);
     rows.push(row);
   }
@@ -280,11 +297,19 @@ function dispatch(pane, type, target, keys = {}) {
     assert(steps["Enter opens the row"].expanded, `${kind}: Enter did not open the row`);
     assert(steps["Enter opens the row"].rawMounted, `${kind}: Enter did not mount the payload`);
     assert(enter.defaultPrevented, `${kind}: Enter was left to the browser`);
+    assert(
+      row.disclosure.getAttribute("inert") === null,
+      `${kind}: the opened payload stays inert`,
+    );
 
     const space = dispatch(pane, "keydown", row.header, { key: " " });
     steps["Space closes it"] = read(row, space);
     assert(!steps["Space closes it"].expanded, `${kind}: Space did not close the row`);
     assert(space.defaultPrevented, `${kind}: Space would scroll the pane`);
+    assert(
+      row.disclosure.getAttribute("inert") !== null,
+      `${kind}: the closed payload stays active`,
+    );
 
     // Keys that are not a button's, and the ones a button does not act on, change nothing
     // and stay the browser's.

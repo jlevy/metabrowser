@@ -793,9 +793,16 @@ async function main() {
       if (!json.lastElementChild.inert || !json.nextElementSibling.hidden) {
         throw Error("The closing fence lost its inert content or exposed the fallback during travel");
       }
+      flight.currentTime = flight.effect.getComputedTiming().duration * 0.999;
+      const nearEnd = json.getBoundingClientRect().height;
       flight.finish();
+      await flight.finished;
+      await Promise.resolve();
       const after = json.getBoundingClientRect().height;
       if (!(before > middle && middle > after)) throw Error("Fence close did not travel");
+      if (Math.abs(nearEnd - after) > 1 || body.isConnected) {
+        throw Error("Fence retained its inset at the end of closing: " + [nearEnd, after].join(", "));
+      }
       return { firstLine, source, wraps, yamlTableStaysOpen: ${yamlFence}.open && Boolean(${yamlFence}.querySelector(".structured-node-grid")) };
     })()`);
     await chrome.waitFor(`!${jsonFence}.nextElementSibling.hidden`);

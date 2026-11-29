@@ -39,9 +39,12 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
     finishClose?.();
     const body = details.ownerDocument.createElement("div");
     body.className = event ? "disclosure-slide disclosure-slide-enter" : "disclosure-slide";
+    const clip = details.ownerDocument.createElement("div");
+    clip.className = "disclosure-slide-content";
     const content = details.ownerDocument.createElement("div");
-    content.className = "disclosure-slide-content";
-    body.append(content);
+    content.className = "managed-disclosure-content";
+    clip.append(content);
+    body.append(clip);
     details.replaceChildren(trigger, body);
     if (event) {
       body.getAnimations?.();
@@ -61,9 +64,13 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
         body.remove();
       };
       const flights = animate
-        ? body.getAnimations?.().filter(
-            (flight) => "transitionProperty" in flight && flight.transitionProperty === "grid-template-rows",
-          )
+        ? body
+            .getAnimations?.()
+            .filter(
+              (flight) =>
+                "transitionProperty" in flight &&
+                flight.transitionProperty === "grid-template-rows",
+            )
         : undefined;
       if (!flights?.length) {
         dispose();
