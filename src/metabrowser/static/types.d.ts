@@ -1994,7 +1994,8 @@ type MetabrowserSdk = {
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
   prefetchCounterpart(page: string): Promise<void>;
-  /** View-phase destination mark; a state icon may come only from trusted view metadata. */
+  /** A view-phase destination mark before the label by default.
+   * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
     anchor: T,
     options?: { icon?: Element | "github"; position?: "before" | "after" },

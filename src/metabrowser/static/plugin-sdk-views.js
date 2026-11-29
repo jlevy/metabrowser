@@ -2301,7 +2301,7 @@
 
   /**
    * Whether *anchor*'s whole content is images: a badge, or the fallback an image the page
-   * does not load becomes, with no text of its own to put a mark after. github.com draws no
+   * does not load becomes, with no label for a mark to accompany. github.com draws no
    * mark on one, and here it landed on a line of its own under the badges. The *mark* the
    * decorator put in it is not content.
    *
@@ -2330,7 +2330,8 @@
   }
 
   /** Decorate a final external destination without changing authored content or navigation.
-   * Only the calling view may supply a state icon; document attributes are never read.
+   * The icon leads the label by default. Only the calling view may supply a state icon;
+   * document attributes are never read.
    * @template {HTMLElement} T
    * @param {T} anchor
    * @param {{icon?: Element | "github", position?: "before" | "after"}} [options]
@@ -2349,11 +2350,9 @@
     const supplied = kind === "github" || options.icon === "github" ? undefined : options.icon;
     if (!mark || mark.node.parentNode !== anchor) {
       const node = anchor.ownerDocument.createElement("span");
-      node.className = "external-link-icon";
       node.setAttribute("aria-hidden", "true");
       mark = { node, kind: "", supplied: undefined };
       linkMarks.set(anchor, mark);
-      anchor.append(node);
     }
     if (mark.kind !== kind || mark.supplied !== supplied) {
       if (supplied) {
@@ -2365,7 +2364,7 @@
       mark.kind = kind;
       mark.supplied = supplied;
     }
-    const leading = options.position === "before";
+    const leading = options.position !== "after";
     mark.node.className = leading
       ? "external-link-icon external-link-icon-leading"
       : "external-link-icon";
