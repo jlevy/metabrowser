@@ -224,6 +224,7 @@ export function withOuterBox(node) {
 /**
  * @typedef {object} TreemapMapOptions
  * @property {"full" | "compact"} [size]
+ * @property {ReturnType<typeof import("./treemap-compact-layout.js").createCompactLayout>} [backgroundLayout]
  * @property {() => TreemapState} getState
  * @property {(cell: Record<string, any>) => void} onActivate  a folder or file cell was chosen
  * @property {DistributionHover} [hover]  the hover the map shares with its bars and legend
@@ -295,6 +296,9 @@ export function createTreemapMap(mb, palette, viewport, options) {
   const win = doc.defaultView ?? (typeof window === "undefined" ? null : window);
   /** @type {Record<string, any>[]} */
   let cells = [];
+  // Pointer, focus and icon callbacks continue to describe the visible map while a
+  // different measure or tree is being laid out. Publish its state with its pixels.
+  let paintedState = options.getState();
   /**
    * Each cell's palette key, which changes only with a layout. A family hover reads
    * every cell's; looked up again on each hover, it was most of the hover's cost in
@@ -519,7 +523,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
    * @returns {string}
    */
   function cellStyleKey(cell) {
-    const state = options.getState();
+    const state = paintedState;
     const parts = {
       paletteKey: cellPaletteKey(cell),
       rest: cell.kind === "rest",
@@ -678,7 +682,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
     const room = Math.max(0, cell.w - 1 - 2 * preset.padX);
     const valueWidth =
       preset.values && showLabel && cell.kind !== "rest"
-        ? cellValueText(cell, options.getState()).length * cell.valuePx * VALUE_CHAR_EM
+        ? cellValueText(cell, paintedState).length * cell.valuePx * VALUE_CHAR_EM
         : Infinity;
     // Nested parents suppress the sublabel: the reserved header strip
     // is one line tall, and a second line would overlap child cells.
@@ -1235,7 +1239,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
     own.anchor = anchor;
     viewport.style.cursor = cellIsActionable(cell) ? "pointer" : "";
     hoveredIndex = index;
-    const state = options.getState();
+    const state = paintedState;
     mb.tooltip.show(tooltipHtml(cell, state), anchor);
     if (hover) {
       /** @type {DistributionHoverTarget} */
@@ -1327,7 +1331,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
     }
     focus.hidden = false;
     focus.setAttribute("style", boxStyle(cells[index]));
-    focus.setAttribute("aria-label", cellAriaLabel(index, options.getState()));
+    focus.setAttribute("aria-label", cellAriaLabel(index, paintedState));
     focus.dataset.tmCell = String(index);
   }
 
@@ -1427,42 +1431,59 @@ export function createTreemapMap(mb, palette, viewport, options) {
       // state. Keep the placeholder and its quiet-period timer until the state changes.
       return 0;
     }
-    lastRender = { node, content: content ?? {} };
-    try {
-      return renderCells(node, content ?? {});
-    } finally {
-      drawCellHover();
-      // A canvas raises no mouseover when what is under a still pointer changes,
-      // so the map asks itself which cell the pointer is on now.
-      if (pointer && hitGrid) {
-        pointAt(cellAtClient(pointer));
+    const request = { node, content: content ?? {} };
+    lastRender = request;
+    options.backgroundLayout?.cancel();
+    const box = node ? drawableBox() : { w: 0, h: 0 };
+    const state = options.getState();
+    const ratio = Math.min(
+      devicePixelRatio(),
+      Math.sqrt(MAX_BACKING_PIXELS / Math.max(1, box.w * box.h)),
+    );
+    /** Publish pixels, hit regions and focus together, only for the most recent layout. */
+    const publish = (/** @type {Record<string, any>[]} */ laidOut) => {
+      if (disposed || lastRender !== request) {
+        return 0;
       }
+      dpr = ratio;
+      paintedState = state;
+      try {
+        return renderCells(laidOut, box, state, node, request.content);
+      } finally {
+        drawCellHover();
+        if (pointer && hitGrid) {
+          pointAt(cellAtClient(pointer));
+        }
+      }
+    };
+    if (!node || box.w < 10 || box.h < 10) {
+      return publish([]);
     }
+    extensionKeys.clear();
+    const layoutOptions = {
+      ...preset.layout,
+      minCellPx: 1 / ratio,
+      labelMinW: preset.labelMinW,
+      labelMinH: preset.labelMinH,
+      metric: state.metric,
+      includeIgnored: state.includeIgnored,
+    };
+    const typeOf = (/** @type {string} */ ext) => extensionKey(ext || "(none)");
+    if (options.backgroundLayout) {
+      options.backgroundLayout.run(node, box, layoutOptions, typeOf, publish);
+      return 0;
+    }
+    return publish(layoutTree(node, box, { ...layoutOptions, typeOf }));
   }
 
   /**
+   * @param {Record<string, any>[]} laidOut
+   * @param {{w: number, h: number}} box
+   * @param {TreemapState} state
    * @param {Record<string, any> | null} node
    * @param {{placeholderHtml?: string, emptyHtml?: string}} content
    */
-  function renderCells(node, content) {
-    const box = node ? drawableBox() : { w: 0, h: 0 };
-    const state = options.getState();
-    dpr = Math.min(devicePixelRatio(), Math.sqrt(MAX_BACKING_PIXELS / Math.max(1, box.w * box.h)));
-    // Read the registry again for this layout, as its children's order (typeOf) and
-    // their cells' colors (cellPaletteKey) both do.
-    extensionKeys.clear();
-    const laidOut =
-      node && box.w >= 10 && box.h >= 10
-        ? layoutTree(node, box, {
-            typeOf: (/** @type {string} */ ext) => extensionKey(ext || "(none)"),
-            ...preset.layout,
-            minCellPx: 1 / dpr,
-            labelMinW: preset.labelMinW,
-            labelMinH: preset.labelMinH,
-            metric: state.metric,
-            includeIgnored: state.includeIgnored,
-          })
-        : [];
+  function renderCells(laidOut, box, state, node, content) {
     // The cell the focus proxy is on, so a relayout keeps it there: a key
     // pressed after a refresh acts on the cell the user chose.
     const focusedCell = cells[actionableIndexes[focusPos]];
@@ -1562,6 +1583,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
       return;
     }
     disposed = true;
+    options.backgroundLayout?.dispose();
     if (pointerFrame && win?.cancelAnimationFrame) {
       win.cancelAnimationFrame(pointerFrame);
     }
