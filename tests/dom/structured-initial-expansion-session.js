@@ -84,8 +84,9 @@ async function main() {
           assert.equal(limit, 14, "a capped root page still doubles its visible rows");
           return structuredClone(current.continuation);
         }
-        assert.ok(current.pages[limit], `missing recorded projection at limit ${limit}`);
-        return structuredClone(current.pages[limit]);
+        const page = current.pages[limit];
+        assert.ok(page, `missing recorded projection at limit ${limit}`);
+        return structuredClone(page.same_as === undefined ? page : current.pages[page.same_as]);
       },
     }),
     async mountStructuredNodeTable(...args) {

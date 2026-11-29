@@ -45,6 +45,9 @@ def test_recording_matches_the_bounded_projection() -> None:
                 for limit in (15, 16)
             },
         }
+        pages = recording[name]["pages"]
+        if pages["15"] == pages["16"]:
+            pages["16"] = {"same_as": "15"}
         if name == "large-root":
             recording[name]["continuation"] = semantic(
                 project_structured(data, "json", depth=3, offset=14, limit=14, presentation="json")
