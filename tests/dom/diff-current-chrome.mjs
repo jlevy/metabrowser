@@ -794,7 +794,7 @@ const FRONTMATTER_STYLES = `(async () => {
     const style = (node, keys, part) => keys.map((key) => getComputedStyle(node, part)[key]);
     return {
       frame: style(details, ["borderBlockStartWidth"]),
-      heading: style(summary, ["color", "fontSize", "fontWeight", "letterSpacing", "paddingInlineStart"]),
+      heading: style(summary, ["color", "fontSize", "fontWeight", "letterSpacing", "paddingInlineStart", "userSelect"]),
       chevron: style(summary, ["maskImage", "transform"], "::after"),
       column: style(details.querySelector("thead th"), ["fontSize", "paddingInlineStart"]),
       field: style(row.querySelector(".tok-key"), ["color", "fontFamily", "fontWeight"]),
@@ -822,9 +822,44 @@ const FRONTMATTER_ROWS = `(hostId) => {
       style.backgroundColor,
       mark.borderInlineStartWidth,
       mark.borderInlineStartColor,
+      mark.borderInlineStartStyle,
     ];
   });
 }`;
+
+// Measure rendered text ranges inside a narrow diff. A newline and a space must land
+// differently, and the long unbroken value must fit within the cell's right edge.
+const NARROW_FRONTMATTER = `(() => {
+  const host = document.getElementById("bare");
+  const width = host.style.width;
+  host.style.width = "320px";
+  const sample = window.diffCurrent.markdownViews.frontmatterRow({
+    change: "modified",
+    entries: [
+      { key: "notes", change: "removed", text: "alpha\\nbeta" },
+      { key: "notes", change: "added", text: "alpha beta" },
+      { key: "identifier", change: "context", text: "x".repeat(250) },
+    ],
+  });
+  host.querySelector("article.diff-markdown").append(sample);
+  const [multiline, inline, long] = sample.querySelectorAll("tbody td");
+  const textRect = (cell, index) => {
+    const text = cell.querySelector(".tok-string").firstChild;
+    const range = document.createRange();
+    range.setStart(text, index);
+    range.setEnd(text, index + 1);
+    return range.getBoundingClientRect();
+  };
+  const result = {
+    multiline: textRect(multiline, 6).top - textRect(multiline, 0).top,
+    inline: textRect(inline, 6).top - textRect(inline, 0).top,
+    long: textRect(long, 249).top - textRect(long, 0).top,
+    overflow: Math.max(0, long.scrollWidth - long.clientWidth),
+  };
+  sample.remove();
+  host.style.width = width;
+  return result;
+})()`;
 
 // Choosing keeps every chooser where it was. Only the chosen chip's word changes, to the
 // medium weight a selected chip takes ("Choosing Among Values"), so a chooser's width moves
@@ -982,6 +1017,27 @@ try {
       addedField[3] === removedField[3] &&
       addedField[4] !== removedField[4],
     JSON.stringify(comparedFields),
+  );
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  const forcedFields = await frontmatterRows("bare");
+  await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  check(
+    "forced colors retain distinguishable gutters for each direction",
+    forcedFields[0][3] !== "0px" &&
+      forcedFields[1][3] !== "0px" &&
+      forcedFields[0][5] !== forcedFields[1][5],
+    JSON.stringify(forcedFields),
+  );
+  const narrowFields = await chrome.evaluate(NARROW_FRONTMATTER);
+  check(
+    "at 320 px a newline is visible and an unbroken value wraps without overflow",
+    narrowFields.multiline > 0 &&
+      narrowFields.inline === 0 &&
+      narrowFields.long > 0 &&
+      narrowFields.overflow === 0,
+    JSON.stringify(narrowFields),
   );
   const fullFields = await frontmatterRows("docs");
   check(

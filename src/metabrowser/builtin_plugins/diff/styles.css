@@ -955,6 +955,12 @@
   color: var(--muted);
 }
 
+/* A newline in a projected value is part of the change. The Values grid still wraps
+   an unbroken value at the cell's edge. */
+.metabrowser-diff-host .diff-markdown-frontmatter .tok-string {
+  white-space: pre-wrap;
+}
+
 /* The field header anchors the change gutter without moving either cell's content. */
 .metabrowser-diff-host :is(.diff-frontmatter-added, .diff-frontmatter-removed) > th {
   position: relative;
@@ -980,6 +986,9 @@
       .diff-frontmatter-removed
     ) {
     --diff-entry-gutter: CanvasText;
+  }
+  .metabrowser-diff-host .diff-frontmatter-removed > th::before {
+    border-inline-start-style: dashed;
   }
   .metabrowser-diff-host .diff-markdown-removed del {
     text-decoration-color: CanvasText;

@@ -747,6 +747,7 @@ function frontmatter(row) {
   const [table] = content.children;
   const [head, body] = table.children;
   assert(summary.tagName === "SUMMARY" && table.tagName === "TABLE");
+  assert(summary.classList.contains("disclosure-toggle"), "the summary is a disclosure toggle");
   const columns = head.firstElementChild.children;
   assert(
     columns.every((cell) => cell.tagName === "TH" && cell.scope === "col") &&

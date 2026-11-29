@@ -830,11 +830,25 @@ function checks({
     ],
   });
   const [details] = frontmatter.children;
-  const [, list] = details.children;
-  assert.deepEqual(
-    list.children.filter((node) => !node.hidden).map((node) => node.textContent),
-    [`Removed: ${hostile}`, quoted, `Added: __proto__`, hostile, quoted, hostile],
-  );
+  const [, content] = details.children;
+  const [table] = content.children;
+  const [, body] = table.children;
+  assert.equal(body.tagName, "TBODY");
+  const cells = body.children
+    .filter((row) => !row.hidden)
+    .map((row) => {
+      assert.equal(row.tagName, "TR");
+      assert.deepEqual(
+        row.children.map((cell) => cell.tagName),
+        ["TH", "TD"],
+      );
+      return row.children.map((cell) => cell.textContent);
+    });
+  assert.deepEqual(cells, [
+    [`Removed: ${hostile}`, quoted],
+    ["Added: __proto__", hostile],
+    [quoted, hostile],
+  ]);
 
   // B1 and A14: a long key above many rows is written once, and no path grows with it.
   const longKey = "k".repeat(20_000);

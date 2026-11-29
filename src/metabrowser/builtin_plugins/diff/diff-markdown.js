@@ -330,7 +330,8 @@ export function frontmatterRow(frontmatter) {
   details.className = "kpress-frontmatter disclosure-native";
   details.open = frontmatter.change !== "context";
   const heading = document.createElement("summary");
-  heading.className = "section-disclosure-trigger disclosure-toggle";
+  heading.className = "section-disclosure-trigger";
+  heading.classList.add("disclosure-toggle");
   heading.textContent = "Frontmatter";
   const table = document.createElement("table");
   table.className = "data-grid structured-node-grid";
