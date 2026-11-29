@@ -57,6 +57,7 @@ function makeElement(tag = "div") {
     parentNode: null,
     className: "",
     hidden: false,
+    childrenVersion: 0,
     listeners: {},
     attributes: {},
     dataset: {},
@@ -65,6 +66,7 @@ function makeElement(tag = "div") {
       child.remove?.();
       child.parentNode = el;
       el.children.push(child);
+      el.childrenVersion++;
       return child;
     },
     insertBefore(child, reference) {
@@ -76,6 +78,7 @@ function makeElement(tag = "div") {
     },
     remove() {
       if (el.parentNode) {
+        el.parentNode.childrenVersion++;
         el.parentNode.children = el.parentNode.children.filter((child) => child !== el);
         el.parentNode = null;
       }
@@ -217,7 +220,11 @@ const probedClasses = [];
 const probedStyles = [];
 sandbox.getComputedStyle = (element) => {
   probedClasses.push(element.className);
-  probedStyles.push({ className: element.className, style: element.getAttribute?.("style") ?? "" });
+  probedStyles.push({
+    className: element.className,
+    style: element.getAttribute?.("style") ?? "",
+    childrenVersion: element.parentNode?.childrenVersion,
+  });
   return { backgroundColor: element.getAttribute?.("style") ?? "", opacity: "1" };
 };
 // The shell's tooltip, recording what each hide is given: the map's disposal puts away only
@@ -819,6 +826,11 @@ sandbox.MetabrowserNavigationRoute.attachController({
     const pipeProbes = probedStyles
       .slice(probesBefore)
       .filter((probe) => probe.className.includes("tm-type-fill"));
+    check(
+      "the first paint reads every cell color without changing the probe tree between reads",
+      pipeProbes.length > 1 && new Set(pipeProbes.map((probe) => probe.childrenVersion)).size === 1,
+      JSON.stringify(pipeProbes),
+    );
     check(
       "a cell whose extension holds a | paints in its own family, dimmed as ignored",
       cellIndexOf(pipePane, "x.b|c") >= 0 &&

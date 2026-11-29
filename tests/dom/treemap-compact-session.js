@@ -56,6 +56,8 @@ class FakeElement {
       contains: (name) => names().includes(name),
     };
     this._html = "";
+    this.markupWrites = 0;
+    this.boxReads = 0;
     this.clientWidth = 0;
     this.clientHeight = 0;
     this.clientLeft = 0;
@@ -63,6 +65,7 @@ class FakeElement {
   }
   /** Markup replaces the children; the session reads placeholders back as text. */
   set innerHTML(html) {
+    this.markupWrites += 1;
     for (const child of this.children) {
       child.parentNode = null;
     }
@@ -140,6 +143,7 @@ class FakeElement {
   }
   /** The border box: the client box and a border of clientLeft and clientTop on each side. */
   getBoundingClientRect() {
+    this.boxReads += 1;
     return {
       width: this.clientWidth + 2 * this.clientLeft,
       height: this.clientHeight + 2 * this.clientTop,
@@ -689,7 +693,10 @@ async function main() {
   const page = mount();
   steps.push({ step: "mounted, before the breakdown answers", ...summary(page) });
 
+  const pendingWrites = page.viewport.markupWrites;
   page.handle.follow(breakdownAnswer("scanning", TREE, "pending"));
+  assert.equal(page.viewport.markupWrites, pendingWrites, "a scan update preserves the skeleton");
+  assert.equal(page.viewport.boxReads, 0, "a map with no cells has no geometry to measure");
   steps.push({ step: "the breakdown says the index is still scanning", ...summary(page) });
 
   page.handle.follow(breakdownAnswer("done", TREE));
@@ -746,7 +753,15 @@ async function main() {
   );
   const changed = dir("src", "src", [...TREE.children, file("new.py", "src/new.py", 4000, ".py")]);
   refreshing.watch.apply({ index_status: "done", node: changed });
+  const refreshedCells = refreshing.inspect().cells;
   refreshing.handle.follow(breakdownAnswer("done", changed));
+  refreshing.setControls({ metric: "size", includeIgnored: true });
+  refreshing.resize(refreshing.viewport.clientWidth);
+  assert.equal(
+    refreshing.inspect().cells,
+    refreshedCells,
+    "unchanged presentation keeps the layout",
+  );
   assert.equal(refreshing.viewport.children[0], canvas, "the completed rollup reuses the canvas");
   assert.ok(refreshing.inspect().cells.some((cell) => cell.path === "src/new.py"));
   assert.equal(focusedPath(refreshing.inspect()), selected, "refresh keeps the chosen cell");
@@ -1050,6 +1065,67 @@ async function main() {
     drawn: drawn(narrow),
   });
   narrow.handle.dispose();
+
+  // A resize or measure change can overtake a worker reply, even after terminate().
+  // Deliver replies deliberately out of order over the real worker entry point.
+  const workers = [];
+  global.Worker = class {
+    constructor(url) {
+      this.url = new URL(url);
+      this.url.searchParams.set("testWorker", String(workers.length));
+      workers.push(this);
+    }
+    postMessage(request) {
+      this.request = structuredClone(request);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+    async reply() {
+      if (!this.receive) {
+        await import(this.url);
+        this.receive = global.onmessage;
+      }
+      global.postMessage = (data) => this.onmessage({ data: structuredClone(data) });
+      this.receive({ data: this.request });
+    }
+  };
+  const background = mount();
+  background.handle.follow(breakdownAnswer("done", TREE));
+  assert.equal(background.watch.options.encoding, "compact");
+  background.watch.apply({ index_status: "done", node: TREE });
+  let refreshed = false;
+  const refresh = background.handle.refresh().then(() => {
+    refreshed = true;
+  });
+  await Promise.resolve();
+  const first = workers[0];
+  background.setControls({ metric: "files", includeIgnored: true });
+  const second = workers[1];
+  assert.ok(first.terminated);
+  await first.reply();
+  assert.equal(background.inspect().cells.length, 0, "a superseded layout cannot draw");
+  assert.equal(refreshed, false, "refresh waits for the replacement layout");
+  await second.reply();
+  await refresh;
+  assert.equal(refreshed, true);
+  delete global.Worker;
+  const synchronous = mount();
+  synchronous.setControls({ metric: "files", includeIgnored: true });
+  synchronous.handle.follow(breakdownAnswer("done", TREE));
+  synchronous.watch.apply({ index_status: "done", node: TREE });
+  assert.deepEqual(background.inspect().cells, synchronous.inspect().cells, "same visible cells");
+  background.resize(650);
+  assert.equal(second.request.tree, undefined, "a resize reuses the worker's tree");
+  await second.reply();
+  background.resize(550);
+  background.handle.dispose();
+  await second.reply();
+  assert.equal(background.inspect(), null, "a disposed worker cannot recreate the map");
+  assert.ok(second.terminated);
+  synchronous.handle.dispose();
+  delete global.onmessage;
+  delete global.postMessage;
 
   console.log(JSON.stringify({ steps, warnings }, null, 2));
 }
