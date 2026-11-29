@@ -114,6 +114,21 @@ def run(side, case, trial, browser):
             raise ValueError("instrumented run did not capture spans")
 
 
+def browser_trial(case, trial):
+    label = f"browser-{trial}-candidate-{case}"
+    for attempt in range(1, 3):
+        try:
+            run("candidate", case, trial, True)
+            return True
+        except subprocess.CalledProcessError:
+            if "trusted input count differs from the controlled CDP pulse count" not in (out / (label + ".log")).read_text():
+                raise
+            for artifact in out.glob(label + ".*"):
+                artifact.rename(out / f"rejected-{attempt}-{artifact.name}")
+            print(f"{label}: retained rejected controlled-input capture {attempt}", flush=True)
+    return False
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "backend":
         for trial in range(1, 4):
@@ -125,7 +140,8 @@ if __name__ == "__main__":
             for side, case in cases:
                 run(side,case,trial,False)
     else:
-        run("candidate","default",0,True)
+        browser_trial("default",0)
+        incomplete = []
         cases = [
             ("default", "nomap", "pendingflat", "staticpending"),
             ("nomap", "staticpending", "default", "pendingflat"),
@@ -134,4 +150,7 @@ if __name__ == "__main__":
         ]
         for trial, order in enumerate(cases, 1):
             for case in order:
-                run("candidate", case, trial, True)
+                if not browser_trial(case, trial):
+                    incomplete.append((case, trial))
+        if incomplete:
+            raise RuntimeError(f"missing complete diagnostic captures: {incomplete}")
