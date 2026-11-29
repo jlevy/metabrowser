@@ -1780,16 +1780,21 @@
   global.metabrowser = {
     plugins: Object.freeze({ load: loadPluginExports }),
     async loadStructuredTree() {
-      await Promise.all([
+      const [, , expansion] = await Promise.all([
         ensureAsset("structured-tree"),
         _loadStylesheet("/static/structured-tree.css"),
+        import("./structured-expansion.js"),
       ]);
       const preview = global.__structuredPreview;
       const tree = global.__structuredTree;
       if (!preview || !tree) {
         throw new Error("Structured Tree unavailable");
       }
-      return { ...preview, ...tree };
+      return {
+        ...preview,
+        ...tree,
+        renderInlineTree: expansion.createTreeRenderer(tree.renderInlineTree),
+      };
     },
     registerView: registerView,
     getRegisteredView: getRegisteredView,
