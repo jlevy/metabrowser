@@ -5,7 +5,11 @@ title: Use the shared Values presentation for Markdown diff metadata
 kind: bug
 status: in_progress
 priority: 2
-version: 3
+version: 4
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/968
+    at: 2026-11-29T23:02:34.606Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -15,7 +19,7 @@ parent_id: is-01m7wys8y3epj61gncgjakhsd0
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:50:42.058Z
-updated_at: 2026-11-29T22:51:40.471Z
+updated_at: 2026-11-29T23:02:34.607Z
 started_at: 2026-11-29T22:51:14.135Z
 ---
 Render Markdown diff front matter with the shared Field/Value grid and disclosure treatment. Preserve Current and Full filtering, accessible addition and deletion marks, and the all-fields-removed notice. Exercise the real renderer in the browserless transcript and Chrome.
