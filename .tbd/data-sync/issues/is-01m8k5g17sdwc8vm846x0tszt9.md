@@ -5,7 +5,7 @@ title: Refine Values disclosure, previews, and notice actions
 kind: task
 status: in_progress
 priority: 2
-version: 12
+version: 14
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -29,6 +29,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46244167966
     at: 2026-11-29T08:46:50.011Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/9739825f171bfa98c0b5426da88048eaa533b815
+    at: 2026-11-29T09:20:59.212Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46246923391
+    at: 2026-11-29T09:20:59.221Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -36,11 +42,11 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T08:07:12.361Z
-updated_at: 2026-11-29T08:46:50.427Z
+updated_at: 2026-11-29T09:20:59.631Z
 started_at: 2026-11-29T08:08:22.893Z
 ---
 Make a branch preview and chevron one flat toggle. Draw bounded format-aware previews independently of inline expansion, use muted field labels and counts, and share the notice action layout with View Source.
 
 ## Notes
 
-Exact reviewed head 4e25a9127 passed hosted PR CI 46242605604 and all seven guided-review references. Local make verify passed lint and 11,278 parallel tests, with the sole failure the native external-APFS file watcher already tracked in mb-vk94. The isolated same-head watcher test reproduced the native failure and passed with polling. PR CI passed the watcher and every tier without modification. The existing isolated hosted verifier is running complete make verify on the exact head in 46244167966. No workflow change is part of the PR. The installed native app has been relaunched using the updated preview runtime.
+PR #960 merged as 9739825f1 after the exact 4e25a9127 candidate passed full hosted make verify in 46244167966. Verified the merged tree matches the reviewed and tested tree. The full gate passed 11,216 unit tests, 78 serial tests, 93 Chrome tests, 167 golden files and 1,235 golden commands, audits, distribution inspection, and installed-wheel smoke. Local external APFS watcher behavior remains under mb-vk94. Post-merge main CI is 46246923391. Native app preview is active and serves the updated renderer.
