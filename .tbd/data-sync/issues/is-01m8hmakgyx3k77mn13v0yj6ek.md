@@ -5,7 +5,7 @@ title: Prepare CLI v0.14.0 ahead of the first native app release
 kind: task
 status: in_progress
 priority: 1
-version: 16
+version: 17
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/937
@@ -40,6 +40,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46210553626
     at: 2026-11-29T01:28:32.453Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/954
+    at: 2026-11-29T01:58:13.338Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46211817784
+    at: 2026-11-29T01:58:13.339Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -54,7 +60,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:47:54.269Z
-updated_at: 2026-11-29T01:28:32.454Z
+updated_at: 2026-11-29T01:58:13.339Z
 started_at: 2026-11-28T17:58:59.663Z
 ---
 Readiness survey at main f40a784913cd52e4244558f6ae109e4d4f11192d. Prepare the CLI changelog and exact release candidate, run the published v0.13.0 performance comparison, and verify the candidate against the complete release gate. Prioritize bounded legacy structured parsing (mb-7th1) and a Markdown worker memory ceiling (mb-zrng) before proposing a tag. Review the recurring CI timing headroom under mb-j5j2 and the owner-host watcher issue under mb-4bu6. Coordinate the native app runtime minimum and published flag with mb-1d8p. Publication follows review of the exact candidate commit and notes.
