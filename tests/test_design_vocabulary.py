@@ -2149,7 +2149,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
-    "structured-node-table.js": ('"btn structured-branch-toggle disclosure-toggle"',),
+    "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
     "markdown/inert-toc.js": ('"kpress-toc-toggle disclosure-toggle"',),
     "markdown/frontmatter-view.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
@@ -2226,7 +2226,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
     "structured-node-table.js": (
-        ("MetabrowserIcons?.toggle ??", '"btn structured-branch-toggle disclosure-toggle"'),
+        ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
     ),
     "markdown/frontmatter-view.js": (
         (
