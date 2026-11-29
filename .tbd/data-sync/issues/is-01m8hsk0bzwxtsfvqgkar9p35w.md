@@ -3,9 +3,9 @@ type: is
 id: is-01m8hsk0bzwxtsfvqgkar9p35w
 title: Read a Git source without switching the served source
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -27,8 +27,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:52.446Z
-updated_at: 2026-11-28T23:29:44.026Z
+updated_at: 2026-11-29T05:04:12.689Z
 started_at: 2026-11-28T19:19:54.454Z
+closed_at: 2026-11-29T05:04:12.689Z
+close_reason: "Verified on #940 at 0bf6150b. Independent follow-up I, posted tbd dispositions, exact Linux CI and macOS CI passed."
+resolution: null
+duplicate_of: null
 ---
 Resolve typed sources against the repository authority and scope the returned subject to each read. Preserve checkout and mirror resource lifetime and existing content trust.
 
