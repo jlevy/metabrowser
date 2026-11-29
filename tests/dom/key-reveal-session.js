@@ -1862,6 +1862,7 @@ const PARTS = {
       Command: { metaKey: true },
       "Shift-Command": { metaKey: true, shiftKey: true },
       Control: { ctrlKey: true },
+      "Control-Command": { ctrlKey: true, metaKey: true },
       Option: { altKey: true },
     };
     const walked = ["moved toward the stack's top", "moved toward its base"];

@@ -53,6 +53,16 @@ Opening a folder in Desktop, Documents, Downloads, iCloud Drive, or on another v
 asks once for access, in Metabrowser’s name, because the app starts the server that
 reads it.
 
+## Window Shortcuts
+
+- **Command-M** minimizes the front window to the Dock (Window > Minimize).
+- **Fn-Control-F** fills the desktop in the current Space (Window > Fill).
+- **Control-Command-F** enters or exits full screen (View > Enter Full Screen or Exit
+  Full Screen).
+
+See
+[Apple’s window tiling shortcuts](https://support.apple.com/en-us/guide/mac-help/mchl9674d0b0/mac).
+
 ## Opening From a Terminal or an Agent
 
 ```shell
