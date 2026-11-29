@@ -201,6 +201,9 @@ try {
   const pollTags = new Map();
   const unchangedPolls = new Set();
   chrome.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    // CDP reuses a request ID across redirect hops.
+    pollTags.delete(requestId);
+    unchangedPolls.delete(requestId);
     const url = new URL(request.url);
     addresses.set(requestId, url.pathname);
     if (
