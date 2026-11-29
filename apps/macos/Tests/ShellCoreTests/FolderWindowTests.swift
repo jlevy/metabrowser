@@ -91,6 +91,43 @@ import WebKit
         #expect(!NSWindow.allowsAutomaticWindowTabbing)
     }
 
+    @Test func titleBarControlsShareTheVisibleTitleBarCenterAtBothWidths() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-layout"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        let mark = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
+        ).view
+        let field = try #require(navigation.subviews.compactMap { $0 as? NSBox }.first)
+
+        for width in [window.minSize.width, 1_000] {
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            navigation.refit()
+            navigation.layoutSubtreeIfNeeded()
+
+            let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
+            let tolerance = 1 / window.backingScaleFactor
+            for view in [navigation.chooser, navigation.back, navigation.forward, field, navigation.copy, mark] {
+                #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
+            }
+            let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
+                - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
+            #expect(arrowSpacing == 5)
+            // Keep 65 points for the compact address, plus 31 for the icon and insets.
+            #expect(field.frame.width >= 96)
+        }
+        await harness.closeAll()
+    }
+
     /// Two folders open as two windows, and Merge All Windows and Show Tab Bar leave each
     /// alone, even with AppKit's automatic tabbing on: each window disallows tabbing itself.
     @Test func twoFoldersAreTwoWindowsThatMergeAllWindowsLeavesAlone() async throws {

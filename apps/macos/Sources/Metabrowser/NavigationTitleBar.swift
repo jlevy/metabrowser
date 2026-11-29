@@ -20,7 +20,7 @@ final class NavigationTitleBar: NSView {
     var validatedURL: (() -> URL?)?
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 28))
+        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
         chooser.sizesToTitle = false
         field.boxType = .custom
         field.cornerRadius = 6
@@ -85,6 +85,10 @@ final class NavigationTitleBar: NSView {
 
     override func layout() {
         super.layout()
+        let controlHeight: CGFloat = 22
+        let chooserHeight: CGFloat = 28
+        // AppKit gives both title-bar accessories the full title-bar height.
+        let controlY = bounds.midY - controlHeight / 2
         let arrowWidth: CGFloat = 27
         let controlGap: CGFloat = 5
         let fieldMinimumWidth: CGFloat = 48
@@ -95,20 +99,23 @@ final class NavigationTitleBar: NSView {
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
-        position(chooser, at: 0, y: 0, width: chooserWidth, height: 28)
+        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: chooserWidth, height: chooserHeight)
         let backX = chooserWidth + controlGap
         let forwardX = backX + arrowWidth + controlGap
-        position(back, at: backX, y: 3, width: arrowWidth, height: 22)
-        position(forward, at: forwardX, y: 3, width: arrowWidth, height: 22)
+        position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
+        position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
         let fieldX = forwardX + arrowWidth + controlGap
         let fieldWidth = max(0, bounds.width - fieldX)
-        position(field, at: fieldX, y: 3, width: fieldWidth, height: 22)
-        position(copy, at: fieldX + 1, y: 3, width: 23, height: 22)
+        position(field, at: fieldX, y: controlY, width: fieldWidth, height: controlHeight)
+        position(copy, at: fieldX + 1, y: controlY, width: 23, height: controlHeight)
         let addressInset: CGFloat = 28
-        position(address, at: fieldX + addressInset, y: 3, width: max(0, fieldWidth - addressInset - 3), height: 22)
-        let hintWidth: CGFloat = 14
-        position(backHint, at: backX + arrowWidth - hintWidth, y: 0, width: hintWidth, height: 14)
-        position(forwardHint, at: forwardX + arrowWidth - hintWidth, y: 0, width: hintWidth, height: 14)
+        position(
+            address, at: fieldX + addressInset, y: controlY,
+            width: max(0, fieldWidth - addressInset - 3), height: controlHeight)
+        let hintSize: CGFloat = 14
+        let hintY = controlY - 3
+        position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         updateAddressTitle()
     }
 
