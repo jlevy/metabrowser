@@ -89,6 +89,28 @@ import WebKit
         await harness.closeAll()
     }
 
+    /// Fullscreen moves the title view into an AppKit companion window without a title
+    /// bar. Laying out a long folder name there must still leave room for the mark.
+    @Test func theFolderTitleFitsBesideTheMarkInAnUntitledHost() async throws {
+        await runAppKitEventLoop()
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 60),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let chrome = try #require(host.contentView)
+        let mark = TitleBarMarkController().view
+        mark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - mark.frame.width, y: 0))
+        chrome.addSubview(mark)
+
+        let title = TitleBarTitleView(trailingView: mark)
+        let folder = URL(filePath: "/" + String(repeating: "long-folder-name-", count: 10))
+        title.show(WindowTitle(FolderIdentity.localFolder(folder)), representing: folder)
+        chrome.addSubview(title)
+
+        #expect(title.frame.width > 0 && title.frame.maxX < mark.frame.minX)
+    }
+
     /// No window is in a tab group with another, and each refuses to join one.
     private func expectAlone(_ windows: [NSWindow], sourceLocation: SourceLocation = #_sourceLocation) {
         for window in windows {
