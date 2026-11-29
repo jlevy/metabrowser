@@ -3,9 +3,9 @@ type: is
 id: is-01m8hsk0z0medz8myn1ftjdyyx
 title: Serve and link source-qualified code views
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -29,8 +29,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:53.055Z
-updated_at: 2026-11-29T05:21:39.993Z
+updated_at: 2026-11-29T05:44:03.823Z
 started_at: 2026-11-28T22:19:48.682Z
+closed_at: 2026-11-29T05:44:03.822Z
+close_reason: "The navigation stack #942 passed exact-head Linux and macOS workflows across #930, #940 and #941. Browser and native history, branch freshness, pinned revisions, clipboard, and title-bar layout were verified end to end. Independent reviews, guides, and disposition replies are published."
+resolution: null
+duplicate_of: null
 ---
 Keep the source in page, data, raw media, and generated links. Point Browse code and source selection at ordinary links. Use the existing shared page lifecycle for freshness.
 

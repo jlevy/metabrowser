@@ -3,9 +3,9 @@ type: is
 id: is-01m8hj8hnhgn8342g68ddfp1ra
 title: Restore explicit Git source choices through history and copied addresses
 kind: feature
-status: in_progress
+status: closed
 priority: 2
-version: 12
+version: 14
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -15,11 +15,16 @@ child_order_hints:
   - is-01m8hsk0bzwxtsfvqgkar9p35w
   - is-01m8hsk0z0medz8myn1ftjdyyx
   - is-01m8hsk1j3j63phape41hbvq5f
+  - is-01m8jwqfdfk22yejcgn1hhyyb2
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:11:49.680Z
-updated_at: 2026-11-28T23:24:42.520Z
+updated_at: 2026-11-29T05:44:03.846Z
 started_at: 2026-11-28T22:19:48.634Z
+closed_at: 2026-11-29T05:44:03.846Z
+close_reason: "The navigation stack #942 passed exact-head Linux and macOS workflows across #930, #940 and #941. Browser and native history, branch freshness, pinned revisions, clipboard, and title-bar layout were verified end to end. Independent reviews, guides, and disposition replies are published."
+resolution: null
+duplicate_of: null
 ---
 Implement phase 2 after the draft spec is reviewed. Specify source-qualified routes and validate restoration in browsers and the native host without changing other windows.
 

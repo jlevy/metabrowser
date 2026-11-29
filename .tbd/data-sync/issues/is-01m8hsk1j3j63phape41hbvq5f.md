@@ -3,9 +3,9 @@ type: is
 id: is-01m8hsk1j3j63phape41hbvq5f
 title: Verify explicit sources in Chromium and native WebKit
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
 delegate: codex@spud10.local
 labels: []
@@ -17,8 +17,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:53.666Z
-updated_at: 2026-11-29T05:04:12.973Z
+updated_at: 2026-11-29T05:44:03.836Z
 started_at: 2026-11-28T22:19:48.702Z
+closed_at: 2026-11-29T05:44:03.836Z
+close_reason: "The navigation stack #942 passed exact-head Linux and macOS workflows across #930, #940 and #941. Browser and native history, branch freshness, pinned revisions, clipboard, and title-bar layout were verified end to end. Independent reviews, guides, and disposition replies are published."
+resolution: null
+duplicate_of: null
 ---
 Advance main while away, restore the named URL, repeat with a fixed revision and a second window, and verify copied URLs and ordinary history traversal.
 
