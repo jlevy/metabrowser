@@ -6,10 +6,8 @@ card and above both the card and the TOC rail. The markdown plugin moves that
 preamble — plus its own diagnostics disclosure — into the top of the prose
 column, and styles.css strips the disclosure chrome there.
 
-The two sides are coupled by the ``metabrowser-doc-meta`` class name, so these
-assert the JS relocation target and the CSS scope agree. The DOM shim under
-``tests/dom/`` cannot cover this: it stubs ``querySelector`` to null and has no
-node tree to move elements within.
+These checks keep the relocation and CSS scope on the same preamble.
+The frontmatter and diagnostics sessions cover the disclosures' initial states.
 """
 
 from __future__ import annotations
@@ -48,14 +46,3 @@ def test_markdown_disclosures_use_the_shared_trailing_chevron() -> None:
     assert "var(--section-disclosure-chevron-color)" in css
     assert "var(--section-disclosure-chevron-size)" in css
     assert "margin-inline-start: calc(-0.85em - 0.4rem)" not in css
-
-
-def test_markdown_metadata_disclosures_start_closed() -> None:
-    src = MARKDOWN_PLUGIN_JS.read_text(encoding="utf-8")
-
-    diagnostics = src.split("return `<details", maxsplit=1)[1].split("`;", maxsplit=1)[0]
-    assert (
-        '<summary class="section-disclosure-trigger disclosure-toggle">Diagnostics</summary>'
-        in diagnostics
-    )
-    assert " open" not in diagnostics

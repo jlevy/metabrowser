@@ -82,6 +82,13 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/filter-controls-behavior.js", _SESSION),
         ),
     ),
+    "static/structured-excerpt.js": (
+        Listener(
+            "the excerpt tabs' arrows, Home, and End",
+            "if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }",
+            checks=("tests/dom/markdown-frontmatter-views-session.js",),
+        ),
+    ),
     "static/menus.js": (
         Listener(
             "Escape closing the menu opened last, every menu's",

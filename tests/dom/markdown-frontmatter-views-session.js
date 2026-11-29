@@ -509,13 +509,20 @@ async function main() {
     assert.equal(visiblePanel(host).id, initialTab.getAttribute("aria-controls"));
     initialTab.focus();
     let handled = false;
-    initialTab.listeners.get("keydown")({
+    const arrow = {
       key: "ArrowLeft",
       preventDefault: () => {
         handled = true;
       },
       stopPropagation() {},
-    });
+    };
+    const onTabKey = initialTab.listeners.get("keydown");
+    for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+      onTabKey({ ...arrow, [modifier]: true });
+      assert.equal(handled, false, `the browser keeps ${modifier} chords`);
+      assert.equal(doc.activeElement, initialTab, "a chord does not move focus");
+    }
+    onTabKey(arrow);
     assert.equal(handled, true);
     assert.equal(doc.activeElement, findTab(host, "Source"), "focus wraps without a new request");
     assert.equal(initialTab.getAttribute("aria-selected"), "true");
