@@ -1,9 +1,24 @@
 # Installation
 
-Metabrowser is the Python package `metabrowser`, and `metab` is its command.
-uv installs and runs it.
-The native macOS app and the agent skill are optional; each runs a `metab` you install
-here.
+To open a folder in a web browser, install the Python package `metabrowser` with uv and
+run its command, `metab`. The [native macOS preview](#the-macos-app) uses the same
+command to serve its windows.
+The [agent skill](#the-agent-skill) lets a coding agent open the same files and reviews
+for you.
+
+## Release Status
+
+The CLI is published on [PyPI](https://pypi.org/project/metabrowser/). Run
+`metab --version` to see which release you have.
+These guides follow `main`. For changes since the latest release, see the
+[changelog](../CHANGELOG.md) and its [unreleased entries](../changelog.d/).
+
+The macOS app is a developer preview built from source on your Mac.
+A public disk image and Homebrew cask are pending.
+Published downloads appear on
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+For this preview, the app needs `metab` 0.13.0 or later.
+[The macOS App](#the-macos-app) explains how to select a compatible runtime.
 
 ## Requirements
 
@@ -37,16 +52,17 @@ Homebrew does neither: after `brew install uv` and `uv tool install`, run
 
 ## Install metab
 
-Run the latest release once, without installing anything:
+To open a folder once, let uv run the latest release in a tool environment:
 
 ```shell
 uvx metabrowser@latest ./path/to/directory
 ```
 
-For a reproducible local, CI, or agent run, name the release you reviewed:
+For a reproducible local, CI, or agent run, replace `<version>` with the release you
+reviewed:
 
 ```shell
-uvx metabrowser@<version> ./path/to/directory
+uvx 'metabrowser@<version>' ./path/to/directory
 ```
 
 Install `metab` as a tool for everyday use:
@@ -61,7 +77,7 @@ is what makes `uvx metabrowser@latest` work.
 To upgrade, name the reviewed release:
 
 ```shell
-uv tool install --upgrade metabrowser==<version>
+uv tool install --upgrade 'metabrowser==<version>'
 ```
 
 Metabrowser installs KPress, its Markdown renderer, at the exact version that
@@ -76,22 +92,6 @@ To run the code on `main` before it is released, use a source checkout:
 make install
 uv --config-file uv.toml run --frozen metab ./path/to/directory
 ```
-
-## Release Status
-
-- **`metab`:** these guides describe the code on `main`, and the newest release on
-  [PyPI](https://pypi.org/project/metabrowser/) can trail it.
-  The Unreleased section of the [changelog](../CHANGELOG.md), with the entries waiting
-  in [`changelog.d/`](../changelog.d/README.md), lists what `main` has that the release
-  lacks; in a source checkout,
-  `uv --config-file uv.toml run --frozen python -m devtools.changelog show` prints them
-  as one section. `metab --version` names the version you have.
-- **The macOS app:** an alpha preview that you build from source.
-  Its release pipeline can build a disk image and a Homebrew cask, but neither is
-  published, so there is no signed, notarized download.
-- **The `metab` the app runs:** the app needs `metab` 0.13.0 or later.
-  [The macOS App](#the-macos-app) shows how to select a published CLI or the checkout’s
-  own `metab`.
 
 ## Git and GitHub Setup
 
@@ -171,39 +171,46 @@ Without the extension, pull requests still open and show no stack labels.
 
 ## The macOS App
 
-The app is a native shell over `metab`: it finds your `metab`, starts one server per
-folder you open, and shows each folder in its own window.
-It installs nothing itself.
-[The macOS app guide](macos-app.md) describes using it.
+### Build the preview
 
-To build it you need the Mac and the Xcode that [Requirements](#requirements) names, and
-a source checkout of this repository, set up as [Development](development.md#set-up)
-describes. From the repository root:
+Use an Apple silicon Mac with the Xcode version in [Requirements](#requirements).
+Install the repository’s [pinned uv and Node versions](development.md#set-up).
+In a terminal, clone the source and build the app:
 
 ```shell
+git clone https://github.com/jlevy/metabrowser.git
+cd metabrowser
 make install
 make macos-app
 ```
 
-`make macos-app` prints where it put the app; open it from there, or build and open a
-folder in one step with `make macos-run FOLDER=path/to/folder`. If the published CLI
-meets the app’s minimum ([Release Status](#release-status)), install it with
-`uv tool install metabrowser`. The app finds `metab` in uv’s tool directory without
-needing it on `PATH`, so `uv tool update-shell` is only for your terminal.
-If your preview needs a newer runtime, open **Settings → Runtime → Choose metab…** and
-select the checkout’s `.venv/bin/metab`. Without a usable `metab`, the app shows its
-runtime requirement and links to the
-[README for setup help](https://github.com/jlevy/metabrowser#installation).
+Open the app at the path the build prints.
+To build it and open a folder in one step, run `make macos-run FOLDER=path/to/folder`.
+To send a page to the app from a terminal or a coding agent, install the built app in
+Applications and open it once.
+See
+[Opening From a Terminal or an Agent](macos-app.md#opening-from-a-terminal-or-an-agent).
 
-The app has no updater: rebuild it from a newer checkout.
-Upgrading `metab` is separate, and the app offers to restart its servers when it notices
-([Choosing a metab](macos-app.md#choosing-a-metab)). Help > Check Setup… runs
-`metab --doctor` as the app’s servers run it and shows the report
-([Checking the Setup](macos-app.md#checking-the-setup)).
+### Choose the runtime and open a folder
 
-A disk image you build yourself (`make macos-dmg`) is signed only for the Mac that built
-it. Drag the app from an image to Applications and open it from there.
-[apps/macos/README.md](../apps/macos/README.md) has the build, test, and release
+If the published CLI meets the app’s minimum, `uv tool install metabrowser` installs it
+where the app can find it.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime >
+Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
+to open a folder. The app starts its server and displays its files in a window.
+
+If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
+the app uses. If you installed or updated `metab` while the app was running, click
+**Refresh** in the Runtime tab.
+Restart any folder servers the app offers to restart.
+See [Choosing a metab](macos-app.md#choosing-a-metab) for discovery and trust checks and
+[Checking the Setup](macos-app.md#checking-the-setup) for the report.
+
+To update the preview, rebuild it from an updated checkout.
+The CLI updates separately.
+A disk image you build with `make macos-dmg` is signed for the Mac that built it.
+Drag the app from the image to Applications and open it there.
+The [macOS build guide](../apps/macos/README.md) has the build, test, and signing
 details.
 
 ## The Agent Skill

@@ -1,10 +1,11 @@
 # Working With Agents
 
-A coding agent and you can look at the same things through Metabrowser.
-The agent hands you a folder, a file, a commit, or a pull request, in the macOS app or
-in a browser; it reads the same data from the command line, without a browser; and you
-read its session logs as timelines.
-The `metabrowser` agent skill teaches an agent its part.
+Ask a coding agent to
+[show you a file or pull request](#ask-an-agent-to-show-you-a-page) in the macOS app or
+your browser. The agent can also
+[inspect the same data from the command line](#reading-the-data-without-a-browser).
+To see what an agent did during a run, open its [session log](#reading-agent-logs) in
+Metabrowser.
 
 ## Install the Skill
 
@@ -18,42 +19,33 @@ so it needs no Metabrowser installed.
 `@latest` to releases past the cool-off.
 The skill itself is [skills/metabrowser/SKILL.md](../skills/metabrowser/SKILL.md).
 
-With it installed, an agent can browse and inventory folders, open a file or a live log,
-read commits and diffs, read a GitHub pull request, and check plugins.
-It uses `metab --help` as the reference for options, so it follows the build you have.
-The skill is tested against the `metab` of the same commit, not against a release, so
-the skill on `main` can name a flag or route that the newest release lacks; it says how
-to run a source checkout’s `metab` until the next release.
-[Release Status](installation.md#release-status) says which `metab` the macOS app needs,
-a separate front end that the skill hands pages with `--present`.
+The skill uses `metab --help` for the commands your build supports.
+For a matching skill and CLI, use the skill from the CLI’s release tag.
+The skill on `main` can use features from a newer source checkout.
+See [Release Status](installation.md#release-status) for the published CLI and the
+native app preview.
 
 ## Ask an Agent to Show You a Page
 
-Ask in your own words: “open the plan in Metabrowser,” “show me what the last commit
-changed,” or “open pull request 123.” The agent presents a folder, a file, or a GitHub
-URL: on a Mac with the [macOS app](macos-app.md) installed it opens in the app, and
-otherwise in your browser, on a server `metab` starts for it.
-Your `open_in` setting chooses the app only or the browser only
-([the command-line guide](command-line.md#choosing-the-app-or-a-browser) has it).
-For an address presenting cannot name, the agent serves the page and gives you its
-address.
+For example, ask “show me what the last commit changed” or “open pull request 123 in my
+browser.” For a folder, file, or GitHub URL, the agent uses `metab --present`. With the
+default settings, it hands the target to the installed Mac app when available and
+otherwise starts a server for your browser.
+The [opening preference](command-line.md#choosing-the-app-or-a-browser) controls that
+choice. To request one destination, name the app or the browser.
 
 ### In the App
 
 ```shell
-metab --present . --path docs/plan.md --format json
-metab --present https://github.com/owner/repo/pull/123 --format json
+metab --present . --path docs/plan.md --open-in app --format json
+metab --present https://github.com/owner/repo/pull/123 --open-in app --format json
 ```
 
-`--present` hands the target to the app, which opens it in a window, and prints a report
-([the command-line guide](command-line.md#presenting-a-target---present) has its fields
-and codes). The agent tells you what it handed over, and that the app was asked rather
-than that a window shows it, since the app does not reply yet.
-When no app takes the target, as on another machine or without the app installed,
-`--present` starts a server for it that opens the page in your browser, and the report
-gives its address and process ID; the agent stops it with `kill` when you are done.
-With `--open-in app` or your `open_in: app`, nothing opens then, and the agent serves
-the page instead, as below.
+The report tells the agent whether macOS accepted the handoff.
+The app gives no confirmation that a window displayed the page.
+If the app is missing or cannot accept the target, the report explains why.
+See [presenting a target](command-line.md#presenting-a-target---present) for the report
+and exit codes.
 
 ### In a Browser
 
@@ -64,8 +56,11 @@ looks for the app:
 metab --present . --path docs/plan.md --open-in browser --format json
 ```
 
-For any other address, or where presenting would start a browser you cannot see, the
-agent starts a server without opening a browser and gives you the address:
+The browser handoff reports the server’s process ID and its address once ready.
+The agent can reuse that address for other pages under the same root and stop the server
+when you are done. On the same machine, an agent can use `--no-open` if it cannot reach
+the browser or `--present` cannot address the page.
+It gives you the local address:
 
 ```shell
 metab . --no-open
@@ -80,8 +75,12 @@ Serving /path/to/repo at http://127.0.0.1:<port>/view/docs/plan.md
 ```
 
 The port is the first free one from 8411, so the agent reads it from that line.
-`--no-open` leaves the choice of browser and window to you: the agent may run headless,
-in a sandbox, or on another machine.
+`--no-open` leaves the choice of browser to you.
+The loopback address is reachable on that computer.
+For files on a remote machine, run
+`metab --remote example-host --path /srv/shared-files` on your computer to open the view
+through an SSH tunnel.
+See [Remote Directories](command-line.md#remote-directories).
 
 One server serves every page under its folder, so the agent can hand you several
 addresses on the same port.

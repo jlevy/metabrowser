@@ -4,6 +4,13 @@ Metabrowser’s interface is an information-dense developer tool.
 Its design system prioritizes readable file contents, stable spatial relationships,
 keyboard-sized controls, and consistent status cues over decorative chrome.
 
+Use the [token layers](#token-layers) for colors and spacing and the
+[control families](#control-families) for actions.
+The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
+object.
+[Reader Messages](design-system-messages.md) covers errors, notices, and recovery
+instructions.
+
 ## Principles
 
 1. **The selected item is primary.** Navigation and controls stay compact so a file’s
@@ -8116,7 +8123,10 @@ In the grid, keyed records expose a linked label, and the record’s source is a
 file link. A collection’s Tables button and a record’s return button use
 [Parent Navigation](#parent-navigation).
 [Shared structured data views](project/specs/active/plan-2026-11-26-structured-data-views.md)
-defines Table, Tree and Source for nested YAML and JSON across the main app.
+defines Values, Tree, and Source for nested YAML and JSON across the main app.
+In Values, copy controls appear beside scalar fields or values on hover, and complete
+containers offer whole-subtree copy.
+These rows have a steady background while their controls appear.
 
 | Class | Rule |
 | --- | --- |

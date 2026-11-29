@@ -585,13 +585,14 @@ async function main() {
           ),
       },
       {
-        // Its Changes tab: the diff toolbar's chip groups.
+        // Its Changes tab: the diff toolbar's chip groups. The toolbar is mounted
+        // before the first-screen hold releases it, so DOM presence is not paint readiness.
         name: "the Changes tab",
         scope: ".github-pull",
         go: () =>
           press(
             '.github-pull .tab-bar a[href$="/files"]',
-            `document.querySelector(".github-pull .chip-group .chip") !== null`,
+            `document.querySelector(".github-pull .diff-toolbar button.chip")?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) === true`,
           ),
       },
       {

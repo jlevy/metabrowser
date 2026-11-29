@@ -356,6 +356,18 @@ function worstAspect(areas, side) {
       max = a;
     }
   }
+  return rowAspect(sum, min, max, side);
+}
+
+/**
+ * Worst aspect ratio of a row of areas laid along `side`.
+ * @param {number} sum
+ * @param {number} min
+ * @param {number} max
+ * @param {number} side
+ * @returns {number}
+ */
+function rowAspect(sum, min, max, side) {
   if (sum === 0 || side === 0) {
     return Infinity;
   }
@@ -386,13 +398,15 @@ function squarify(items, rect) {
   let free = { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
   /** @type {WeightedItem[]} */
   let row = [];
+  let rowArea = 0;
+  let minArea = Infinity;
+  let maxArea = 0;
 
   /** Lay the current row along the shorter side of the free rect. */
   function flushRow() {
     if (row.length === 0) {
       return;
     }
-    const rowArea = row.reduce((s, it) => s + it.value * scale, 0);
     const horizontal = free.w >= free.h; // row occupies a vertical strip on the left
     const side = horizontal ? free.h : free.w;
     const thickness = side > 0 ? rowArea / side : 0;
@@ -413,18 +427,26 @@ function squarify(items, rect) {
       free = { x: free.x, y: free.y + thickness, w: free.w, h: free.h - thickness };
     }
     row = [];
+    rowArea = 0;
+    minArea = Infinity;
+    maxArea = 0;
   }
 
   for (const it of usable) {
     const side = Math.min(free.w, free.h);
-    const rowAreas = row.map((r) => r.value * scale);
-    const withAreas = rowAreas.concat([it.value * scale]);
-    if (row.length === 0 || worstAspect(withAreas, side) <= worstAspect(rowAreas, side)) {
-      row.push(it);
-    } else {
+    const area = it.value * scale;
+    // The row's aspect depends only on its total and its smallest and largest cell.
+    if (
+      row.length > 0 &&
+      rowAspect(rowArea + area, Math.min(minArea, area), Math.max(maxArea, area), side) >
+        rowAspect(rowArea, minArea, maxArea, side)
+    ) {
       flushRow();
-      row.push(it);
     }
+    row.push(it);
+    rowArea += area;
+    minArea = Math.min(minArea, area);
+    maxArea = Math.max(maxArea, area);
   }
   flushRow();
   return placed;

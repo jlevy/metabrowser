@@ -89,10 +89,17 @@ class LoadingCache[K: Hashable, V]:
         del self._loading[key]
         if task.cancelled() or task.exception() is not None:
             return
-        value = task.result()
+        self.keep(key, task.result())
+
+    def keep(self, key: K, value: V) -> None:
+        """Retain an already available value under the same bound as a completed load.
+
+        A load already running may replace it when that load finishes.
+        """
         weight = 0 if self._weigh is None else self._weigh(value)
         if self._max_weight is not None and weight > self._max_weight:
             return
+        self.discard(key)
         self._ready[key] = value
         self._weights[key] = weight
         self._weight += weight

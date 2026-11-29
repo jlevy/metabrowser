@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cache
 from typing import TypedDict
 
 from metabrowser.color_oklch import DARK_THEME, LIGHT_THEME
@@ -336,17 +337,27 @@ def serialize_distribution_colors() -> list[dict[str, str]]:
     know can index into the list rather than inventing a color.
     """
 
-    colors: list[dict[str, str]] = []
+    return [
+        {"key": key, "light": light, "dark": dark} for key, light, dark in _distribution_palette()
+    ]
+
+
+@cache
+def _distribution_palette() -> tuple[tuple[str, str, str], ...]:
+    # The fixed registry and themes account for most of the 8–10 ms of shell settings
+    # work on the project-10 cold start (run 46202199649). Keep immutable triples and
+    # give callers fresh mappings.
+    colors: list[tuple[str, str, str]] = []
     for family in _REGISTRY.families:
         position = _REGISTRY.tone_position(family.id)
         colors.append(
-            {
-                "key": family.distribution_key,
-                "light": LIGHT_THEME.at(family.hue, position).css(),
-                "dark": DARK_THEME.at(family.hue, position).css(),
-            }
+            (
+                family.distribution_key,
+                LIGHT_THEME.at(family.hue, position).css(),
+                DARK_THEME.at(family.hue, position).css(),
+            )
         )
-    return colors
+    return tuple(colors)
 
 
 __all__ = [

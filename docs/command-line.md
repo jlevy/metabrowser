@@ -52,6 +52,10 @@ A path is served exactly as named: a folder as itself, and a file’s folder wit
 selected. Opening a path inside a Git repository at the repository’s root is planned in
 [Open Modes](project/architecture/arch-open-modes.md#resolving-a-target-to-a-root).
 
+To use Metabrowser’s [own event log](#metabrowsers-own-event-log) as the root, give
+`--event-log` in place of a path.
+Once a server has written a log, `metab --event-log --walk` lists its segments.
+
 ### Exit Status
 
 | Status | Meaning |
@@ -80,7 +84,6 @@ selected. Opening a path inside a Git repository at the repository’s root is p
 | `--plugins`, `--plugin NAME`, `--doctor` | List, show, or validate plugins |
 | `--present` | Open a folder, a file, or a GitHub URL in the [macOS app](macos-app.md) or a browser |
 | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | List or change the [recent targets](#recent-targets) |
-| `--event-log` | Name Metabrowser’s own [event log](realtime-debugging.md#browsing-the-log) as `ROOT`, for serving or any mode that takes a folder |
 
 The modes read, with three exceptions: a Git source is cloned into the cache by
 whichever mode opens it first; `--api` writes when the route it names does, as a refresh

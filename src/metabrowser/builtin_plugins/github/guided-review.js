@@ -434,12 +434,12 @@ const UNKNOWN_REFERENCE_MESSAGES = Object.freeze({
 // What an out-of-date guide says above its steps: one warning and its one remedy, or, when
 // none of the files its steps cite changed, a quiet line. Which commits, heads, merge bases,
 // and paths changed is the route's answer, for an agent, never the page's.
+const OUTDATED_PULL_REQUEST =
+  "This guided review was written for an earlier version of this pull request.";
 const OUTDATED = Object.freeze({
-  marked:
-    "This guide was written for an earlier version of this pull request, so steps marked changed may not match it.",
-  unknown:
-    "This guide was written for an earlier version of this pull request, so some steps may not match it.",
-  remedy: "Its author can update the guide.",
+  marked: OUTDATED_PULL_REQUEST,
+  unknown: OUTDATED_PULL_REQUEST,
+  remedy: "The author can update it to reflect the current changes.",
   unchanged:
     "This guide was written for an earlier version of this pull request, but the files it cites have not changed.",
 });

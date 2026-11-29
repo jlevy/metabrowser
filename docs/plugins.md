@@ -98,23 +98,20 @@ specifies the encoding and scope.
 
 ## Minimal Plugin
 
-Create this structure:
+This plugin gives a Markdown file with a `hello` frontmatter field a **Hello** view.
+In an empty working directory, create a folder for plugins and another for the files you
+want to browse. The shell example uses `jq` to read the SDK version from the installed
+Markdown plugin.
 
-```text
-examples/
-└── hello/
-    ├── index.js
-    └── manifest.toml
-```
-
-`manifest.toml`:
-
-```toml
+```shell
+mkdir -p plugins/hello notes
+sdk_version=$(metab --plugin markdown --json | jq -er '.plugin.sdk_version')
+cat > plugins/hello/manifest.toml <<EOF
 [plugin]
 name = "hello"
 display_name = "Hello"
 version = "0.1.0"
-sdk_version = "X.Y" # this Metabrowser's PLUGIN_SDK_VERSION
+sdk_version = "$sdk_version"
 
 [[kind]]
 id = "hello-document"
@@ -126,14 +123,10 @@ kind = "hello-document"
 id = "card"
 label = "Hello"
 default = true
+EOF
 ```
 
-Set `sdk_version` to the host’s `PLUGIN_SDK_VERSION`, from
-`src/metabrowser/plugin_loader/manifest.py`: `metab --plugin markdown` prints it as the
-built-in plugin’s `sdk_version`, and `metab --doctor` names it when a plugin declares
-another.
-
-`index.js`:
+Save this renderer as `plugins/hello/index.js`.
 
 ```javascript
 (function () {
@@ -150,11 +143,20 @@ another.
 })();
 ```
 
-Run it explicitly:
+Create a matching file and check which view the host selected.
 
 ```shell
-metab ./examples --plugins-dir ./examples
+cat > notes/greeting.md <<'EOF'
+---
+hello: Ada
+---
+EOF
+metab notes --plugins-dir plugins --show greeting.md
 ```
+
+The report names the kind `hello-document` and the default view `card`. Open the same
+file with `metab notes/greeting.md --plugins-dir plugins` to see “Hello, Ada!”
+in the **Hello** tab.
 
 Plugin discovery happens at startup, so restart the server after changing a manifest or
 entry point.
@@ -337,8 +339,8 @@ directory’s JavaScript-only plugin cannot declare one.
   Only a file served as text is asked: an image, a binary, a JSONL log, or a container’s
   entry reads no leading bytes for it, so a view of such a kind that declares `offer` is
   never served, and the server logs a warning the first time it leaves one out.
-  The structured kind offers its Table view this way, only on a file that starts as a
-  list of records (`structured/offer.py`).
+  Its Values view covers YAML and JSON. The structured kind’s record-grid offer uses
+  this predicate to recognize lists of records (`structured/offer.py`).
 
 `key` is an optional one-letter key for the view’s tab.
 A kind with more than one view should give each view one: `v` for a rendered view, `s`

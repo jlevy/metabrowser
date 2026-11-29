@@ -1938,7 +1938,7 @@
    * than a view is willing to load. That is still a partial-content notice; a
    * reader who cannot see the whole file needs telling either way.
    *
-   * @param {{loaded: string, total: string}} progress
+   * @param {{loaded: string, total: string} | {readout: string}} progress
    * @param {"top" | "bottom"} position
    * @param {{useSiteClass?: string, action?: string | null, hidden?: boolean,
    *          label?: string, showControl?: boolean}} [options]
@@ -1948,6 +1948,8 @@
     const useSiteClass = options?.useSiteClass ? ` ${options.useSiteClass}` : "";
     const hidden = options?.hidden ? " hidden" : "";
     const label = options?.label ?? "Partial file.";
+    const readout =
+      "readout" in progress ? progress.readout : `Showing ${progress.loaded} of ${progress.total}.`;
     const control =
       options?.showControl === false ? "" : loadMoreButtonHtml(position, options?.action);
     return (
@@ -1956,11 +1958,7 @@
       // The progress figures live in their own element so a view that updates
       // in place can rewrite them without taking the label with them.
       `<span><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
-      '<span class="partial-notice-readout">Showing ' +
-      escapeHtml(progress.loaded) +
-      " of " +
-      escapeHtml(progress.total) +
-      ".</span></span>" +
+      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></span>` +
       // The notice carries its own button. It used to say "Select Load more to
       // continue" and point at a control in the pane header, which puts the
       // explanation and the remedy in different places.
@@ -2071,11 +2069,13 @@
         return;
       }
       const doc = code.ownerDocument;
-      const fragment = doc.createDocumentFragment();
+      const rows = code.children;
       for (const [index, runs] of lines.entries()) {
-        if (index > 0) {
-          fragment.append("\n");
+        const row = rows[index];
+        if (!row || !runs.some((run) => run.classes.length)) {
+          continue;
         }
+        const fragment = doc.createDocumentFragment();
         for (const run of runs) {
           if (run.classes.length === 0) {
             fragment.append(run.text);
@@ -2086,8 +2086,8 @@
             fragment.append(token);
           }
         }
+        row.replaceChildren(fragment);
       }
-      code.replaceChildren(fragment);
       code.classList.add("hljs");
     } catch (error) {
       if (!signal?.aborted) {
@@ -2144,25 +2144,39 @@
               : "plaintext",
           }))
         : [{ text: content, languageClass }];
-    const codes = parts
-      .map(
-        (part) => `<code class="${part.languageClass}">${escapeHtml(normalize(part.text))}</code>`,
-      )
-      .join("");
-    // Copy takes the first code element in the wrap, so several parts copy one payload.
-    const payload =
-      parts.length > 1
-        ? `<code data-mb-copy-payload class="no-highlight" hidden>${escapeHtml(text)}</code>`
-        : "";
     const lineStart =
       options.lineStart !== undefined &&
       Number.isSafeInteger(options.lineStart) &&
       options.lineStart > 0
         ? options.lineStart
         : undefined;
+    let nextLine = lineStart ?? 1;
+    const codes = parts
+      .map((part) => {
+        const plain = normalize(part.text);
+        const body =
+          lineStart === undefined
+            ? escapeHtml(plain)
+            : plain
+                .split("\n")
+                .map((line, index, lines) =>
+                  !line && index === lines.length - 1
+                    ? ""
+                    : `<span class="source-excerpt-line" data-line="${nextLine++}">${escapeHtml(line)}</span>`,
+                )
+                .join("\n");
+        return `<code class="${part.languageClass}">${body}</code>`;
+      })
+      .join("");
+    // Copy takes the first code element in the wrap, so several parts copy one payload.
+    const payload =
+      parts.length > 1
+        ? `<code data-mb-copy-payload class="no-highlight" hidden>${escapeHtml(text)}</code>`
+        : "";
     const code =
-      `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text, lineStart)}` +
-      `${codes}</pre>`;
+      lineStart === undefined
+        ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
+        : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
     if (lineStart !== undefined) {
@@ -3441,9 +3455,9 @@
   }
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
-  const mountStructuredNodeTable = async (...args) => {
+  const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
-    return mountNodeTable(...args);
+    return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
   };
 
   /** @type {Window["metabrowser"]["createStructuredPageReader"]} */

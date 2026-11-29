@@ -307,24 +307,33 @@ def _read_origin(root: Path) -> _Origin | None:
     name. No Git process and no write.
     """
 
-    from metabrowser.cache.lender import checkout_origin, unfetched_origin_address
-    from metabrowser.cache.served_mirror import display_origin
-    from metabrowser.cache.urls import GitSource
-    from metabrowser.home import StorageDirectoryError, application_cache
+    from metabrowser.repository_context import read_checkout_origin_url
 
-    named = checkout_origin(root)
+    spelled = read_checkout_origin_url(root)
+    if spelled is None:
+        return None
+
+    from metabrowser.cache.lender import checkout_remote_source, unfetched_origin_address
+
+    named = checkout_remote_source(*spelled)
+    if named is not None and named.transport == "file":
+        return None
+
+    from metabrowser.cache.served_mirror import display_origin
+
     if named is None:
-        # No origin, or one the grammar refuses: ``http://`` and ``git://`` name another
+        # An origin the grammar refuses: ``http://`` and ``git://`` name another
         # machine too, by a transport Metabrowser does not fetch over.
-        elsewhere = unfetched_origin_address(root)
+        elsewhere = unfetched_origin_address(spelled[0])
         if elsewhere is None:
             return None
         return _Origin(address=display_origin(elsewhere), absent="transport_unsupported")
-    if named.transport == "file":
-        return None
     address = display_origin(named.normalized)
     if named.transport != _STORE_TRANSPORT:
         return _Origin(address=address, absent="transport_unsupported")
+    from metabrowser.cache.urls import GitSource
+    from metabrowser.home import StorageDirectoryError, application_cache
+
     try:
         home = application_cache()
     except StorageDirectoryError:

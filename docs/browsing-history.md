@@ -1,13 +1,18 @@
 # Browsing History
 
-The Commits tab shows a repository’s history as a commit graph.
-Each commit opens at its own address with its summary and its diff, and the same change
-sets are available from a terminal with `--diff`.
+Open a checkout’s root folder or a repository URL and choose **Commits** (`H`). Select a
+commit to see its message and the files it changed.
+The browser and the [macOS app](macos-app.md#opening-github-links) show the same graph
+and diffs.
+
+To read a file as it was on another branch or tag, use the revision chooser for a
+[local checkout](#branches-and-tags-of-a-local-checkout) or a
+[repository URL](#branches-and-tags-of-a-repository-url).
+To compare two revisions without opening a window, use
+[`metab --diff`](#diffs-from-a-terminal).
+[Git setup](installation.md#git-and-github-setup) lists the requirements.
 
 ![The Commits tab with a commit’s summary and diff](../images/screenshot-commits.jpg)
-
-Reading history needs Git; [installation](installation.md#git-and-github-setup) says
-which tools each feature needs.
 
 ## The Commits Tab
 

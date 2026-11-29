@@ -245,7 +245,7 @@ def test_file_age_palette_is_a_documented_shared_primitive() -> None:
     assert ".file-age-marker" not in css
     assert "file-age-marker" not in filter_controls
     assert ".chip-menu-item.age-min {" not in css
-    assert ":is(.age-live, .age-sec, .age-min)" in css
+    assert ":is(.age-live, .age-sec, .age-min, .age-hr)" in css
     assert "font-weight: var(--file-age-weight-recent);" in css
     assert "var(--file-age-fill-live)" in _css_block(css, ".badge-live {")
     assert ".badge-live::before" not in css

@@ -1,20 +1,20 @@
 # Native macOS App Architecture
 
-**Status:** Built: an alpha AppKit and `WKWebView` shell in `apps/macos/`, built from
-source. `.github/workflows/macos-app.yml` builds and tests it on each push and pull
-request that its path filter matches, a change to the app among them; its release
-pipeline has run only with an ad hoc signature.
-Planned: host mode, the agent front door, a signed and notarized release, and updates,
-in the [native macOS app plan](../specs/active/plan-2026-11-10-native-macos-app.md).
-The WebKit measurement gate failed on 2026-11-11 (`mb-gvtw`), and its rerun is open
-(`mb-76nv`).
+**Status:** The AppKit and `WKWebView` shell runs from a source build.
+The CLI can hand a target to the app with `metab --present`. A reply identifying the
+window that opened it, host mode, and updates are [planned](#planned).
+App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
+The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
+ID signing and notarization.
+The full [WebKit performance gate](#measured-in-webkit) failed its first run and awaits
+a rerun (`mb-76nv`).
 
 The app finds a command-line install of `metab`, starts one server per folder or GitHub
 repository the user opens, and shows each in a native window of its own.
-Everything a window shows comes from that server, apart from its web pane, the popover
-View on GitHub opens ([Web Panes and View on GitHub](#web-panes-and-view-on-github)):
-the page talks to the server over HTTP and server-sent events and never calls into the
-app, so any shell can replace another.
+The web view loads the browser shell from that server and receives changes over
+server-sent events. For native actions such as opening a PDF in Preview, the app handles
+a marked link through its [Open File bridge](#open-links-and-the-host-descriptor).
+A separate [View on GitHub web pane](#web-panes-and-view-on-github) loads GitHub’s page.
 The app adds what a browser tab cannot: a Dock icon, folders opened with Open With or
 dropped on it, native menus and windows, a session that comes back at the next launch,
 and server lifetimes it controls.

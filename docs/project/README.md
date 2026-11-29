@@ -1,19 +1,21 @@
 # Project Design and Plans
 
-This folder holds Metabrowser’s architecture documents and its project records: plans,
-research, reviews, and QA runs.
-Architecture documents describe the system as built, with each one’s status line saying
-what is built and what is planned.
-Plans scope work: they live in `specs/active/` while they owe work and move to
-`specs/done/` when it is delivered, with any follow-ups tracked as beads.
-Research, reviews, and QA runs are dated records of evidence; they keep their history.
-The [roadmap](../../TODO.md) is the short status index across all plans.
+For a first look at Metabrowser, start with [Concepts](../concepts.md) or the
+[guide to browsing files](../browsing-files.md).
+For a change to the implementation, use the [architecture overview](../architecture.md)
+to find the layer that owns it.
+
+| Question | Where to look |
+| --- | --- |
+| How does a subsystem work, and which code implements it? | [Architecture](#architecture) and the [file formats](#formats) |
+| What is being built? | The [roadmap](../../TODO.md) for priorities and [active plans](#active-plans) for the decisions and work remaining |
+| Why was a design chosen? | [Completed plans](#done-plans) and the [research](#research) behind them |
+| What did reviewers or testers observe? | [Reviews](#reviews) and [QA runs](#qa-runs), dated to the code they examined |
 
 ## Architecture
 
-Start with [the architecture overview](../architecture.md): the product’s aims, the
-layers with their module paths, and a reading order.
-It links each document below and the contributor standards in `docs/`.
+The [architecture overview](../architecture.md) follows a request from a target to a
+page. Each subsystem document below identifies the implementation and its status.
 
 - [CLI](architecture/arch-cli.md): modes, the serve lifecycle, in-process `--api`
   dispatch, remote tunnels, and process exit
@@ -77,12 +79,13 @@ It links each document below and the contributor standards in `docs/`.
   its title where known, and that it opens here, with prefetch on rest, and one
   documented rule for tooltips on links
 - [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
-  a draft for opening a folder of SoftSchema records as linked tables, one per contract,
-  from a cached collection index that a SoftSchema collection API builds and a
-  background worker keeps current, so one bad record costs a row, never the table
-- [Shared Table, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
-  the main app’s schema-free renderer and navigation for YAML, JSON, Markdown
-  frontmatter, diffs, and collection values
+  the built-in plugin now opens a filesystem collection as linked tables, one per
+  contract. Background indexing serves the folder preview.
+  Disk-backed paging for large collections and tables over cached Git revisions remain
+  planned
+- [Shared Values, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
+  the structured views for JSON, YAML, and Markdown frontmatter, with the plan for
+  sharing navigation across excerpts, diffs, and collection values
 - [Pull request merge readiness](specs/active/plan-2026-11-26-pull-request-merge-readiness.md):
   a readiness verdict for every open pull request in GitHub’s colors, on its page and in
   the Pulls tab, with operational status (checks, conflicts, reviews, the merge queue)
@@ -114,8 +117,8 @@ It links each document below and the contributor standards in `docs/`.
   labels, focus, and hover, then sending the Treemap far more of the tree in a compact
   encoding
 - [Tabular data browsing and live SQLite](specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md):
-  a draft for one generic table plugin over CSV, record lists, and SQLite, with
-  nondestructive, live reads of databases other applications are writing
+  the shared grid and its adapters for delimited files, record lists, and SQLite,
+  including the design for reading a database while another application writes to it
 - [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): one
   JSON line for every request, background job, and `git` or `gh` process, with latency,
   outcome, and what started it; the causes of GitHub failures in the page; browser
@@ -156,8 +159,8 @@ It links each document below and the contributor standards in `docs/`.
   owner approved Phases 1 and 2 on 2026-11-16, and they are implemented by
   jlevy/metabrowser#499 and jlevy/metabrowser#504
 - [Opening anything from the CLI and the app](specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md):
-  `metab TARGET --present`, the `open_in` preference, GitHub URLs and Open URL… in the
-  app, GitHub sign-in checks, and named UI commands; Phase 1 partly built
+  app and browser delivery through `metab TARGET --present`, the `open_in` preference,
+  and the plan for GitHub sign-in checks and named UI commands
 - [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
   Developer ID signing, notarization, the DMG, provenance, a tag-driven release job, and
   the checks of a downloaded copy, with the owner-only steps

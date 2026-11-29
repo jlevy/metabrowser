@@ -2175,7 +2175,7 @@ type MetabrowserSdk = {
     },
   ): void;
   partialNoticeHtml(
-    progress: { loaded: string; total: string },
+    progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
     options?: {
       useSiteClass?: string;
