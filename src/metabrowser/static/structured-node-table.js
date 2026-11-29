@@ -1,6 +1,13 @@
 // Render an ordered page of typed nodes. The caller owns the resource identity and
 // supplies the page reader so an embedded view can use the same rendering path.
+
 import { createCopyButton } from "./copy-button.js";
+import {
+  DEFAULT_MAX_DEPTH,
+  MAX_PROJECTION_DEPTH,
+  normalize,
+  plan,
+} from "./structured-expansion.js";
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
 
 /** @typedef {string | number} Segment */
@@ -15,8 +22,8 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
 /** @typedef {(position: Position, signal: AbortSignal, depth: number, limit?: number) => Promise<Page>} ReadPage */
 /** @typedef {(label: string, position: Position) => HTMLButtonElement} CreateRowCopy */
 
-// The depth-three Universe preview fit within the row budget across the sampled records.
-const PREVIEW_DEPTH = 3;
+// The first read and the automatic policy share the bounded projection depth.
+const PREVIEW_DEPTH = DEFAULT_MAX_DEPTH;
 // Begin with a short list; each continuation adds as many siblings as are visible.
 // The server separately bounds each request and the initial inline descendants.
 const VALUES_PAGE_SIZE = 16;
@@ -71,11 +78,23 @@ function total(node) {
  *   copyRow?: (position: Position, signal: AbortSignal) => Promise<string>,
  *   loadMore?: ReadPage,
  *   partialNotice?: MetabrowserPublicSdk["partialNoticeHtml"],
+ *   initialExpansion?: MetabrowserStructuredInitialExpansion,
  * }} [options]
  */
 export function mountNodeTable(host, readPage, options = {}) {
   const doc = host.ownerDocument;
   const { copyRow } = options;
+  const policy = options.initialExpansion ? normalize(options.initialExpansion) : undefined;
+  const initialDepth = policy
+    ? Math.max(1, Math.min(MAX_PROJECTION_DEPTH, policy.maxDepth))
+    : PREVIEW_DEPTH;
+  // Read enough siblings to recognize an exactly fitting last page; reserve a More
+  // row only after the response says there are additional siblings.
+  const initialLimit = policy ? Math.min(VALUES_PAGE_SIZE, policy.maxRows - 1) : VALUES_PAGE_SIZE;
+  /** @type {ReadonlySet<string> | undefined} */
+  let automaticExpansion;
+  /** @type {Set<string>} */
+  const renderedBranches = new Set();
   /** @type {WeakMap<HTMLTableRowElement, object>} */
   const entryOwners = new WeakMap();
   /** @param {HTMLElement} target @param {string} message @param {Position} address */
@@ -276,7 +295,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       let cursor = next;
       /** @type {number | null} */
       let followingCursor = next;
-      let remaining = Math.max(VALUES_PAGE_SIZE, count);
+      let remaining = count || VALUES_PAGE_SIZE;
       let bound = pageLimit;
       /** @type {Child[]} */
       const staged = [];
@@ -412,7 +431,13 @@ export function mountNodeTable(host, readPage, options = {}) {
       // The projection shares a budget across siblings and can supply just a
       // prefix here. It is useful as a label, but cannot stand in for a page.
       const visible = initial.length >= firstPageSize ? initial.slice(0, firstPageSize) : [];
-      let expanded = visible.length > 0;
+      const branchPath = JSON.stringify(address.path);
+      // Ancestor redraw discarded this branch's loaded rows and cursor. Restore it
+      // collapsed rather than claiming its vanished page is still expanded.
+      let expanded =
+        !renderedBranches.has(branchPath) &&
+        (automaticExpansion ? automaticExpansion.has(branchPath) : visible.length > 0);
+      renderedBranches.add(branchPath);
       let revealPending = false;
       let descendants = new AbortController();
       /** @type {(() => void) | undefined} */
@@ -599,6 +624,7 @@ export function mountNodeTable(host, readPage, options = {}) {
     const request = new AbortController();
     pending = request;
     const address = position;
+    renderedBranches.clear();
     const controls = doc.createElement("div");
     const content = doc.createElement("div");
     content.setAttribute("aria-busy", "true");
@@ -649,12 +675,7 @@ export function mountNodeTable(host, readPage, options = {}) {
           let failure;
           let status;
           try {
-            const expanded = await loadMore(
-              address,
-              request.signal,
-              PREVIEW_DEPTH,
-              VALUES_PAGE_SIZE,
-            );
+            const expanded = await loadMore(address, request.signal, initialDepth, initialLimit);
             if (!request.signal.aborted && expanded.status === "ready" && expanded.node) {
               await show(expanded);
               return;
@@ -688,8 +709,7 @@ export function mountNodeTable(host, readPage, options = {}) {
     }
 
     try {
-      const page =
-        loaded ?? (await readPage(address, request.signal, PREVIEW_DEPTH, VALUES_PAGE_SIZE));
+      let page = loaded ?? (await readPage(address, request.signal, initialDepth, initialLimit));
       if (request.signal.aborted) {
         return;
       }
@@ -737,6 +757,45 @@ export function mountNodeTable(host, readPage, options = {}) {
         controls.append(picker);
       }
       const node = page.node;
+      if (policy) {
+        const children = page.children ?? [];
+        const room = policy.maxRows - 1;
+        if (children.length + Number(page.next_offset != null) > room) {
+          const visible = children.slice(0, room - 1);
+          page = { ...page, children: visible, next_offset: address.offset + visible.length };
+        }
+      }
+      if (policy) {
+        // The root is already a bounded page. Its header and continuation count too.
+        // Nested pages must be complete; partial previews remain useful as summaries.
+        /** @param {Child[]} children @param {import("./structured-node-table.js").Segment[]} path */
+        const entries = (children, path) =>
+          children.map(({ segment, node }) => ({
+            value: { node, path: [...path, segment] },
+            path: JSON.stringify([...path, segment]),
+          }));
+        automaticExpansion = plan(
+          { node, path: address.path },
+          policy,
+          ({ node, path }, _id, bound) => {
+            const count = Math.min(node.child_count, VALUES_PAGE_SIZE);
+            if (
+              !isContainer(node) ||
+              node.partial ||
+              !count ||
+              count > bound ||
+              (node.children?.length ?? 0) < count
+            ) {
+              return null;
+            }
+            return {
+              children: entries(node.children?.slice(0, count) ?? [], path),
+              more: count < node.child_count,
+            };
+          },
+          { children: entries(page.children ?? [], address.path), more: page.next_offset != null },
+        ).expanded;
+      }
       const container = isContainer(node);
       const table = doc.createElement("table");
       table.className = "data-grid structured-node-grid";
@@ -786,7 +845,7 @@ export function mountNodeTable(host, readPage, options = {}) {
           count: page.children?.length ?? 0,
           next: page.next_offset,
           pageLimit: page.page_limit,
-          depth: PREVIEW_DEPTH,
+          depth: initialDepth,
           context: "values",
           focus: table,
           visible: () => true,

@@ -48,6 +48,7 @@ export function attachFencedViews(host, path, revision, fences, mb, lifetime) {
         path,
         label: `${language} code at line ${opening_line}`,
         ext: `.${format}`,
+        initialExpansion: "embedded",
         pages: () => mb.createStructuredPageReader(path, { fenceLine: opening_line, revision }),
       },
       lifetime,

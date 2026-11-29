@@ -9,8 +9,8 @@
 //     opts: {path, level, key, isArrayIndex, limit, shown}; see materializeRows
 //   renderRowHtml(row, indentChars) -> string
 //   renderInlineTree(container, parsed, opts) -> {dispose}
-//     opts: {maxLines, maxExpandThreshold, indentChars, virtualize}
-//   expansion: the file view's first-draw expansion options
+//     opts: {initialExpansion, maxLines, maxExpandThreshold, indentChars, virtualize}
+//   expansion: explicit line/branch limits used by rendered diffs
 //
 // A row's path is positional: the root is "$" and each child appends "/" and its
 // index among its parent's entries, so "$/3/0" is the first entry of the root's fourth.
@@ -36,8 +36,8 @@
   // Below this row count we skip virtualization — the DOM cost is
   // trivial and the windowed-list scroll-listener overhead is wasted.
   var VIRTUALIZE_ROW_THRESHOLD = 200;
-  // The file view's first-draw expansion, which a pull request's rendered diff reads
-  // too (diff-structured.js), so a value opens alike in both. The JsonViewer reference
+  // Explicit line/branch limits for rendered diffs (diff-structured.js). The file
+  // view opts into the shared row/depth policy instead. The JsonViewer reference
   // picked 8 lines for a sidebar embed; the structured browser is a full pane. With
   // virtualization the DOM cost of an open row bottoms out at zero (only visible rows
   // are mounted), so maxLines is a UX choice: how many lines of context the reader
@@ -169,6 +169,33 @@
     return rows;
   }
 
+  // Inspect at most the virtualization threshold's potential rows. A collapsed first
+  // draw can later open a wide branch, so its initial row count cannot choose its DOM
+  // strategy. Stop before reading descendants of any already-wide container.
+  function _canGrowPastThreshold(parsed) {
+    var pending = [parsed];
+    var count = 0;
+    while (pending.length) {
+      var value = pending.pop();
+      count += 1;
+      if (count + pending.length >= VIRTUALIZE_ROW_THRESHOLD) {
+        return true;
+      }
+      if (!_isContainer(value)) {
+        continue;
+      }
+      var keys = Array.isArray(value) ? null : Object.keys(value);
+      var children = keys ? keys.length : value.length;
+      if (count + pending.length + children >= VIRTUALIZE_ROW_THRESHOLD) {
+        return true;
+      }
+      for (var index = 0; index < children; index += 1) {
+        pending.push(value[keys ? keys[index] : index]);
+      }
+    }
+    return false;
+  }
+
   // ── Row rendering ───────────────────────────────────────────────
 
   function _renderPreviewParts(parts) {
@@ -292,13 +319,19 @@
       bodyHtml = `<span class="tok-summary">${row.isArray ? "[]" : "{}"}</span>`;
     }
 
+    var tag = row.kind === "open" ? "button" : "div";
+    var interaction =
+      row.kind === "open" ? ` type="button" aria-expanded="${String(row.expanded)}"` : "";
     return (
-      '<div class="' +
+      "<" +
+      tag +
+      ' class="' +
       rowClass +
       '" data-path="' +
       escHtml(row.path) +
       '"' +
       stylePart +
+      interaction +
       ">" +
       chevronHtml +
       '<span class="srow-content">' +
@@ -306,7 +339,9 @@
       keyHtml +
       bodyHtml +
       "</span>" +
-      "</div>"
+      "</" +
+      tag +
+      ">"
     );
   }
 
@@ -325,7 +360,29 @@
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_ROW_HEIGHT_PX;
   }
 
+  function _focusedPath(viewport) {
+    var active = global.document.activeElement;
+    if (!active || !viewport.contains(active)) {
+      return null;
+    }
+    return active.getAttribute("data-path");
+  }
+
+  function _restoreFocus(viewport, path) {
+    if (path === null) {
+      return;
+    }
+    var rows = viewport.querySelectorAll(".srow-container");
+    for (var row of rows) {
+      if (row.getAttribute("data-path") === path) {
+        row.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
   function _renderVirtualWindow(state, toggledPath) {
+    var focused = _focusedPath(state.viewport);
     var rowH = state.rowHeight;
     var scrollTop = state.viewport.scrollTop;
     var clientH = state.viewport.clientHeight || rowH * 20;
@@ -349,9 +406,11 @@
     }
     state.spacer.innerHTML = html;
     startDisclosureMotion(state.spacer, toggledPath);
+    _restoreFocus(state.viewport, focused);
   }
 
   function _renderFlat(state, toggledPath) {
+    var focused = _focusedPath(state.viewport);
     var html = "";
     for (var i = 0; i < state.rows.length; i++) {
       var row = state.rows[i];
@@ -359,6 +418,7 @@
     }
     state.viewport.innerHTML = html;
     startDisclosureMotion(state.viewport, toggledPath);
+    _restoreFocus(state.viewport, focused);
   }
 
   // Resolve the starting style once, then retire the marker. Re-showing a
@@ -397,25 +457,27 @@
 
   // ── Public renderer ─────────────────────────────────────────────
 
-  function renderInlineTree(container, parsed, opts) {
+  function renderInlineTree(container, parsed, opts, plannedExpansion) {
     opts = opts || {};
     var virtualize = opts.virtualize !== false; // default true
     var maxLines = opts.maxLines || 60;
     var maxExpandThreshold = opts.maxExpandThreshold || 80;
     var indentChars = opts.indentChars || 2;
 
-    var expandedPaths = pv.calculateOptimalExpansion(parsed, {
-      maxLines: maxLines,
-      maxExpandThreshold: maxExpandThreshold,
-      indentChars: indentChars,
-    });
+    var expandedPaths =
+      plannedExpansion ||
+      pv.calculateOptimalExpansion(parsed, {
+        maxLines: maxLines,
+        maxExpandThreshold: maxExpandThreshold,
+        indentChars: indentChars,
+      });
 
     var rows = materializeRows(parsed, expandedPaths);
 
     container.classList.add("structured-tree");
     container.innerHTML = "";
 
-    var useVirtualization = virtualize && rows.length >= VIRTUALIZE_ROW_THRESHOLD;
+    var useVirtualization = virtualize && _canGrowPastThreshold(parsed);
 
     if (!useVirtualization) {
       var flatViewport = global.document.createElement("div");

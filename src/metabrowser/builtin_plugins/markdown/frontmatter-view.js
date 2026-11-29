@@ -41,6 +41,7 @@ export function attachFrontmatter(host, path, raw, mb, lifetime) {
       path,
       label: "Frontmatter view",
       ext: ".yaml",
+      initialExpansion: "embedded",
       pages: () => mb.createStructuredPageReader(path, { frontmatter: true, revision }),
       readTree(position) {
         let value = raw.frontmatter;
