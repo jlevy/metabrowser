@@ -187,6 +187,15 @@ in a shell runs a golden as `make test` does.
 files. It then creates an isolated uv environment from the wheel and imports the package
 and CLI. This catches missing package data and source-checkout assumptions.
 
+### Native macOS App
+
+On a Mac, `make macos-test` exercises the Swift shell, WebKit integration, and app
+scripts. The [native CI workflow](../.github/workflows/macos-app.yml) also builds the
+bundle and disk image and rehearses the release with an ad hoc signature.
+See [Testing](../apps/macos/README.md#testing) for the local commands.
+The [macOS app hand checks](project/qa/qa-macos-app-hand-checks.md) cover behavior that
+requires a person at a Mac, such as opening from Finder or restoring windows.
+
 ## Running Tests
 
 [Everyday Commands](development.md#everyday-commands) lists the commands.

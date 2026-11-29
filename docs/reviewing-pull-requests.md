@@ -2,9 +2,12 @@
 
 Metabrowser reads GitHub pull requests from a repository URL, a pull-request URL, or a
 checkout you already have.
-The Pulls tab lists the repository’s pull requests, and each pull request’s page shows
-its description, conversation, reviews, checks, and changes.
-What it fetches is cached, so a pull request you have read stays readable offline.
+Choose **Pulls** to find a review, or open a pull-request URL to go straight to its
+page. Use [Conversation, Changes, and Checks](#tabs) to read the discussion, inspect the
+diff, and see what GitHub reports.
+When the author supplies a [guided review](#guided-review), the page opens on it.
+A pull request you have already read is available
+[from the cache](#offline-and-cached-reading).
 
 ![A pull request’s page on its Conversation tab, with its changed files in the Pulls list](../images/screenshot-pull-request.jpg)
 
@@ -28,8 +31,13 @@ metab ~/src/repo                              # a checkout, a linked worktree, o
   read. On a fork, the list belongs to `origin`, usually the fork, and the tab names the
   repository.
 
-`metab` prints the address it serves and opens your browser there; Ctrl-C in that
-terminal stops it. A first clone reports its progress on stderr:
+`metab` prints the address it serves and opens your browser there.
+Ctrl-C in that terminal stops it.
+In the macOS preview, choose **File > Open URL…** and paste the same pull-request URL.
+To hand the page to someone from a terminal or coding agent, see
+[From a Terminal or an Agent](#from-a-terminal-or-an-agent).
+
+A first clone reports its progress on stderr:
 
 ```text
 cloning https://github.com/pallets/click into ~/.cache/metabrowser
@@ -150,21 +158,21 @@ them.
 
 ## The Pull Request Page
 
-The header gives the title and number; the state and dates, with any stack button at the
-end of their line, and for an open pull request, right after its state, whether it can
-merge, in GitHub’s words, such as **Merge conflicts**, **Checks pending**, or **Ready to
-merge** (**No other blockers** for a draft); the author’s sentence, such as “octo wants
-to merge 2 commits”; the head and base branches on a line of their own, head → base; and
-the labels, each in the color GitHub gives it, with its description, if any, shown on
-hover.
-The verdict is green when nothing stands in the way, yellow while the pull request
-waits on a check, a reviewer, the merge queue, or GitHub itself, and red when its author
-must change something.
-In a narrow pane it is its icon alone, in the same color.
-Hovering it lists what stands in the way, and clicking it opens **Checks**. If a draft
-says **No other blockers**, use **Ready for review** on GitHub to take it out of draft
-mode. **Mergeability pending** means GitHub has returned a status for the current commit
-and base but has yet to report whether they can merge.
+The header shows the title, number, author, labels, head and base branches, and the pull
+request’s state and dates.
+The branches read head → base.
+A stack button beside the dates opens the stack’s members, and hovering over a label
+shows its description.
+An open pull request also has a merge status next to its state, such as **Merge
+conflicts**, **Checks pending**, or **Ready to merge**. A draft with passing
+requirements shows **No other blockers**. It still needs to be marked ready for review
+on GitHub before it can merge.
+The verdict is green when nothing stands in the way, yellow while the pull request waits
+on a check, a reviewer, the merge queue, or GitHub itself, and red when its author must
+change something. In a narrow pane it is its icon alone, in the same color.
+Hover over the verdict to see what stands in the way, or click it to open **Checks**.
+**Mergeability pending** means GitHub has returned a status for the current commit and
+base but has yet to report whether they can merge.
 **Checks pending** means GitHub reports that checks are expected or still running.
 **Status unavailable** means Metabrowser has no observation for the current commit and
 base. If an attempt failed, the chip explains how to retry.
@@ -797,10 +805,13 @@ the cases of borrowing from a checkout.
 
 ## From a Terminal or an Agent
 
-Everything the page shows is available without a browser:
+To open the review for someone in their default browser, present its URL. Use
+`--open-in app` for the installed macOS app.
+To inspect the same record without opening a window, use `--show` or `--api`.
 
 ```shell
 URL=https://github.com/owner/repo/pull/123
+metab --present "$URL" --open-in browser                 # ask the default browser to open the review
 metab "$URL" --no-serve                                  # clone or reuse, and refresh the record
 metab "$URL" --show /pull/123                            # kind, views, and counts
 metab "$URL" --api '/api/plugin/github/pull?number=123'  # the whole record, with comparison_route
