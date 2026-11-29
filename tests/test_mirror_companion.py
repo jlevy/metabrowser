@@ -60,6 +60,9 @@ class _Mirror:
     ) -> GitRevisionSubject:
         raise AssertionError("not reached")
 
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        raise AssertionError("not reached")
+
     async def refresh(self) -> RefreshResult:
         self.events.append("mirror")
         if self.busy_at is not None:

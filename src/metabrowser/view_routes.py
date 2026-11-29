@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, cast
 from urllib.parse import parse_qs, quote, quote_from_bytes, unquote_to_bytes
 
+from metabrowser.git.ref_names import is_valid_ref_name
+from metabrowser.git.wire import is_full_revision
 from metabrowser.inventory_engine.contract import native_inventory_path
 from metabrowser.paths_safe import _safe_path
 
 VIEW_ROUTE_PREFIX = "/view/"
+TREE_ROUTE_PREFIX = "/tree/"
 COMMIT_ROUTE_PREFIX = "/commit/"
 PULL_ROUTE_PREFIX = "/pull/"
 # The list of a repository's pull requests, with `?state=` for a filter, as on GitHub.
@@ -38,6 +41,23 @@ _MALFORMED_ESCAPE = re.compile(rb"%(?![0-9A-Fa-f]{2})")
 # itself would accept. Deliberately narrow — the shell only needs to
 # recognize the route; the API resolves the revision for real.
 _ROUTE_REVISION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._/@^~-]{0,255}$")
+
+TreeSourceKind = Literal["worktree", "branch", "remote", "tag", "rev", "pull"]
+_TREE_SOURCE_KINDS = (b"worktree", b"branch", b"remote", b"tag", b"rev", b"pull")
+
+
+class TreeSource(NamedTuple):
+    """The source named by a tree URL, before the serving authority resolves it."""
+
+    kind: TreeSourceKind
+    selector: str = ""
+
+
+class TreeRoute(NamedTuple):
+    """A source and a code path, preserving the exact bytes of each filename."""
+
+    source: TreeSource
+    path: tuple[bytes, ...] = ()
 
 
 def format_view_href(logical_path: str) -> str:
@@ -108,10 +128,8 @@ def decode_view_logical_path(raw_path: bytes, *, native: bool = False) -> str | 
         for raw_segment in raw_segments:
             # A literal backslash is never the canonical spelling (the formatter
             # writes `%5C`), and a browser would have read it as a separator.
-            if _MALFORMED_ESCAPE.search(raw_segment) or b"\\" in raw_segment:
-                return None
-            decoded = unquote_to_bytes(raw_segment)
-            if b"/" in decoded or b"\0" in decoded:
+            decoded = _decode_route_segment(raw_segment)
+            if decoded is None:
                 return None
             decoded_segments.append(_native_route_segment(decoded))
         _validate_logical_segments(decoded_segments, native=native)
@@ -150,6 +168,87 @@ def _native_route_segment(encoded: bytes) -> str:
     if os.name == "nt":
         return encoded.decode("utf-8", errors="surrogatepass")
     return os.fsdecode(encoded)
+
+
+def _decode_route_segment(raw: bytes, *, allow_slash: bool = False) -> bytes | None:
+    """Decode a segment once, keeping escaped slashes exclusive to ref names."""
+
+    if _MALFORMED_ESCAPE.search(raw) or b"\\" in raw:
+        return None
+    decoded = unquote_to_bytes(raw)
+    if b"\0" in decoded or (not allow_slash and b"/" in decoded):
+        return None
+    return decoded
+
+
+def is_valid_tree_source(source: TreeSource) -> bool:
+    """Check a structured source before it reaches a resolver or a URL."""
+
+    if source.kind == "worktree":
+        return not source.selector
+    if source.kind in ("branch", "tag"):
+        return is_valid_ref_name(source.selector)
+    if source.kind == "remote":
+        return "/" in source.selector and is_valid_ref_name(source.selector)
+    if source.kind == "rev":
+        return is_full_revision(source.selector)
+    return source.kind == "pull" and parse_pull_number(source.selector) is not None
+
+
+def _valid_tree_path(path: tuple[bytes, ...]) -> bool:
+    return all(
+        segment not in (b"", b".", b"..") and b"/" not in segment and b"\0" not in segment
+        for segment in path
+    )
+
+
+def decode_tree_route(raw_path: bytes) -> TreeRoute | None:
+    """Decode a source-qualified tree URL without resolving its source or file."""
+
+    prefix = TREE_ROUTE_PREFIX.encode()
+    if not raw_path.startswith(prefix):
+        return None
+    raw_kind, *tail = raw_path[len(prefix) :].split(b"/")
+    if raw_kind not in _TREE_SOURCE_KINDS:
+        return None
+    kind = cast(TreeSourceKind, raw_kind.decode("ascii"))
+    selector = ""
+    if kind != "worktree":
+        if not tail:
+            return None
+        raw_selector = _decode_route_segment(
+            tail.pop(0), allow_slash=kind in ("branch", "remote", "tag")
+        )
+        if raw_selector is None:
+            return None
+        try:
+            selector = raw_selector.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    source = TreeSource(kind, selector)
+    decoded_path: list[bytes] = []
+    if tail and tail[-1] == b"":
+        tail.pop()
+    for part in tail:
+        segment = _decode_route_segment(part)
+        if segment is None:
+            return None
+        decoded_path.append(segment)
+    path = tuple(decoded_path)
+    if not is_valid_tree_source(source) or not _valid_tree_path(path):
+        return None
+    return TreeRoute(source, path)
+
+
+def format_tree_href(route: TreeRoute) -> str:
+    """Format one canonical address without converting a named source to an object ID."""
+
+    if not is_valid_tree_source(route.source) or not _valid_tree_path(route.path):
+        raise ValueError("tree route requires a valid source and a normalized path")
+    head = TREE_ROUTE_PREFIX + route.source.kind
+    if route.source.selector:
+        head += "/" + quote(route.source.selector, safe="")
+    return head + "/" + "/".join(quote_from_bytes(part, safe="") for part in route.path)
 
 
 def decode_safe_commit_route(raw_path: bytes) -> tuple[str, str] | None:

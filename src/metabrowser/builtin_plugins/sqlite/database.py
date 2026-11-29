@@ -17,6 +17,7 @@ so every name SQLite allows has exactly one segment and every segment one name.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 from collections import OrderedDict
@@ -101,7 +102,8 @@ class Database:
 def subject_key() -> str:
     """The subject a reader process serves: one served folder or pin at a time."""
     session = get_source_session()
-    return f"{session.subject.kind}:{session.generation}"
+    identity = hashlib.sha256(session.subject.identity.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{session.subject.kind}:{session.generation}:{identity}"
 
 
 def served_database(real: Path, subject: str) -> Database:

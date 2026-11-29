@@ -317,6 +317,11 @@ from metabrowser.tree_groups import (
     parse_group,
     parse_group_by,
 )
+from metabrowser.tree_sources import (
+    WORKTREE_RAW_PREFIX,
+    TreeSourceReads,
+    requested_worktree,
+)
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_commit_route,
@@ -1119,14 +1124,16 @@ class _RawTrustHeaderMiddleware:
 
     @staticmethod
     def _is_raw_scope(scope: dict[str, Any]) -> bool:
-        """True for ``/raw`` and ``/raw/...``, false for ``/rawfoo``.
+        """True for either raw namespace, false for other paths.
 
         ``_route_path`` strips any ``root_path`` first, so the check
         still names the route when the app is mounted under a prefix.
         """
 
         path = _route_path(scope)
-        return path == "/raw" or path.startswith("/raw/")
+        return path in ("/raw", WORKTREE_RAW_PREFIX.rstrip("/")) or path.startswith(
+            ("/raw/", WORKTREE_RAW_PREFIX)
+        )
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http" or not self._is_raw_scope(scope):
@@ -1134,11 +1141,16 @@ class _RawTrustHeaderMiddleware:
             return
 
         started = False
-        # The profile of the subject served as the request arrives: a pin is never
-        # trusted. The handler resolves the subject again and marks the scope when it
-        # answers a pin (`_RAW_PINNED_SCOPE`), so a pin attached in between still gets a
-        # pin's headers; a pin replaced in between keeps the stricter ones it began with.
-        process_active = capabilities_for(pinned_revision=_pin_is_served()).active_content
+        # Classify the source before code requests can reach the router. The handler
+        # also marks responses that read a revision, so an unqualified read that sees
+        # a concurrent pin switch keeps the stricter of the two profiles.
+        worktree = (
+            True
+            if _route_path(scope).startswith(WORKTREE_RAW_PREFIX)
+            else requested_worktree(scope)
+        )
+        pinned = _pin_is_served() if worktree is None else not worktree
+        process_active = capabilities_for(pinned_revision=pinned).active_content
 
         # ``MutableMapping``, not ``dict``: this wrapper is handed to
         # ``Response.__call__`` below, whose ``Send`` alias is written
@@ -6075,6 +6087,7 @@ routes = [
     Route("/_debug/inventory", _debug_inventory),
     Route("/raw", raw_file),
     Route("/raw/{path:path}", raw_file),
+    Route("/raw-worktree/{path:path}", raw_file),
     Route("/kpress-static/{path:path}", kpress_static_asset),
     Mount(
         "/static",
@@ -6113,6 +6126,7 @@ middleware = [
     # inner layer never got to shape — still leaves ``/raw`` sandboxed.
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
+    Middleware(TreeSourceReads, route_path=_route_path),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),

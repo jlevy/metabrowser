@@ -27,11 +27,13 @@ import pytest
 from starlette.testclient import TestClient
 
 from metabrowser import checkout_store, server
+from metabrowser.cache.lender import checkout_origin
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.checkout_revisions import CHECKOUT_REFS_POLL_S
 from metabrowser.checkout_store import (
     ABSENCE_DETAIL,
     CheckoutStoreError,
+    acquire_checkout_store,
     serve_checkout_store,
     store_turn,
 )
@@ -176,6 +178,16 @@ def test_a_served_checkout_lists_its_origins_refs_from_metabrowsers_own_store(
     assert not any(row["checked_out"] for row in listing["refs"])
     tags = _by_name(_refs(served, "tag"))
     assert tags == {"v2": folder.replica["M4"], "local-only": folder.behind}
+    for address, commit in (
+        ("/tree/tag/v2/", folder.replica["M4"]),
+        ("/tree/tag/local-only/", folder.behind),
+        ("/tree/remote/origin%2Ftrunk/", folder.ahead),
+        ("/tree/rev/" + folder.ahead + "/", folder.ahead),
+    ):
+        status = served.get("/api/source/status", params={"_mb_source": address})
+        assert status.status_code == 200, status.text
+        assert status.json()["pin"] == commit
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
     # The checkout's own branches are read from the checkout, as before.
     branches = _refs(served, "branch")
     assert _by_name(branches) == {"trunk": folder.behind}
@@ -183,6 +195,45 @@ def test_a_served_checkout_lists_its_origins_refs_from_metabrowsers_own_store(
     assert branches["origin"]["state"] == "ready"
     assert fingerprint(folder.checkout) == before
     assert _working_tree(folder.checkout) == tree
+
+
+def test_cold_qualified_reads_adopt_the_cached_origin_without_fetching(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    cached = asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    pinned_git(folder.checkout, "update-ref", "refs/pull/902/head", folder.behind)
+    pinned_git(folder.checkout, "update-ref", "refs/pull/903/head", folder.behind)
+    pinned_git(cached.git_dir, "update-ref", "refs/pull/903/head", folder.ahead)
+
+    def no_fetch(_source: object) -> str:
+        pytest.fail("a cold qualified read must use only the existing cache")
+
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", no_fetch)
+    for address, commit in (
+        ("/tree/remote/origin%2Ftrunk/", folder.ahead),
+        ("/tree/tag/v2/", folder.replica["M4"]),
+        (f"/tree/rev/{folder.ahead}/", folder.ahead),
+        ("/tree/pull/902/", folder.behind),
+        ("/tree/pull/903/", folder.ahead),
+    ):
+        server._set_root_dir(folder.checkout)
+        # A one-shot request reads the cached store without any startup worker.
+        with TestClient(server.app) as client:
+            store = checkout_store.checkout_store(server.app)
+            assert store is not None and store.session is None
+            for local in ("/tree/branch/trunk/", f"/tree/rev/{folder.behind}/"):
+                response = client.get("/api/source/status", params={"_mb_source": local})
+                assert response.json()["pin"] == folder.behind
+                assert store.session is None
+
+            response = client.get("/api/source/status", params={"_mb_source": address})
+            assert response.status_code == 200, response.text
+            assert response.json()["pin"] == commit
+            assert store.session is not None
+            assert client.get("/api/source/status").json()["subject"] == "attached_filesystem"
 
 
 def test_an_origin_branch_says_where_the_readers_own_ref_is_when_it_differs(
@@ -588,7 +639,7 @@ def test_a_try_a_page_starts_as_the_timer_falls_due_is_the_only_one(
         coordinator = RefreshCoordinator()
         store = CheckoutStore(folder.checkout, coordinator, serving=True)
         try:
-            await store.open()
+            store.start()
             deadline = time.monotonic() + 30
             while (due := store.retry_at()) is None:
                 assert time.monotonic() < deadline, attempts

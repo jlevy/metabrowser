@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -513,7 +514,7 @@ class SourceLease:
 
 @dataclass(slots=True)
 class SourceSession:
-    """The one active subject for this server/browser process."""
+    """The source and lease for a server selection or an individual read."""
 
     subject: RepositorySubject
     generation: int
@@ -544,18 +545,14 @@ class SubjectOpenError(Exception):
 
 
 class SubjectNotOpenError(RuntimeError):
-    """A subject is configured to be served, and none is open to answer this request.
-
-    Only a request made outside the application lifespan meets it: before startup,
-    after shutdown, or from a client that never ran the lifespan. Falling back to
-    the filesystem root there would serve the working directory in place of the pin.
-    """
+    """The source that should answer a read is outside its lifetime."""
 
     def __init__(self) -> None:
         super().__init__("the served subject is not open")
 
 
 _session: SourceSession | None = None
+_read_session: ContextVar[SourceSession | None] = ContextVar("source_read_session", default=None)
 _generation = 0
 _subject_opener: SubjectOpener | None = None
 _open_failure: SubjectOpenError | None = None
@@ -639,12 +636,36 @@ async def close_owned_subject() -> None:
     await subject.aclose()
 
 
+@contextmanager
+def source_for_read(subject: RepositorySubject) -> Generator[None, None, None]:
+    """Select an open subject for reads in this task without changing the server's pin."""
+
+    session = SourceSession(subject, _generation, SourceLease(generation=_generation))
+    token = _read_session.set(session)
+    try:
+        yield
+    finally:
+        _read_session.reset(token)
+        session.close()
+
+
 def get_source_session() -> SourceSession:
-    """Return the active session, wrapping `ROOT_DIR` if nothing is attached yet.
+    """Return the read's source or the server selection, wrapping `ROOT_DIR` if needed.
 
     While an opener is configured, only the lifespan attaches the subject, so a
     request with none attached raises :class:`SubjectNotOpenError` instead.
     """
+
+    selected = _read_session.get()
+    if selected is not None:
+        if not selected.lease.held:
+            raise SubjectNotOpenError
+        return selected
+    return get_served_source_session()
+
+
+def get_served_source_session() -> SourceSession:
+    """Return the server's selection independently of a qualified read."""
 
     global _session
     if _session is None:
@@ -652,6 +673,13 @@ def get_source_session() -> SourceSession:
             raise SubjectNotOpenError
         return attach_subject(AttachedFilesystemSubject(paths_safe.ROOT_DIR))
     return _session
+
+
+def is_read_subject(subject: object) -> bool:
+    """Whether *subject* is the explicitly qualified subject of this read."""
+
+    selected = _read_session.get()
+    return selected is not None and selected.lease.held and subject is selected.subject
 
 
 def as_git_revision_subject(subject: RepositorySubject) -> GitRevisionSubject | None:

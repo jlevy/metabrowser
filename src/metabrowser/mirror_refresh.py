@@ -78,6 +78,7 @@ from metabrowser.repository_context import RepositoryContext
 from metabrowser.source import (
     SourceSession,
     as_git_revision_subject,
+    get_served_source_session,
     get_source_session,
     replace_owned_subject,
 )
@@ -434,6 +435,10 @@ class ServedMirror(Protocol):
         A commit named by *oid* that is the tip of one of *keep_refs* is opened under
         the first such ref rather than under none.
         """
+        ...
+
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        """Open a full commit ID with the supplied ref label, if given."""
         ...
 
     async def refresh(self) -> RefreshResult:
@@ -2419,7 +2424,7 @@ class MirrorSession(StoreSession):
 
 
 def _served_revision() -> GitRevisionSubject | None:
-    return as_git_revision_subject(get_source_session().subject)
+    return as_git_revision_subject(get_served_source_session().subject)
 
 
 # ── Configuration and lifespan ──────────────────────────────────
