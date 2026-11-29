@@ -3,9 +3,9 @@ type: is
 id: is-01m8k5g17sdwc8vm846x0tszt9
 title: Refine Values disclosure, previews, and notice actions
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -42,8 +42,12 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T08:07:12.361Z
-updated_at: 2026-11-29T09:20:59.631Z
+updated_at: 2026-11-29T09:29:34.283Z
 started_at: 2026-11-29T08:08:22.893Z
+closed_at: 2026-11-29T09:29:34.282Z
+close_reason: "Merged as PR #960. Astra senior, performance, and exact-head follow-up reviews cleared. Full hosted make verify 46244167966 and post-merge main CI 46246923391 passed. Confirmed the native preview serves the exact merged renderer."
+resolution: null
+duplicate_of: null
 ---
 Make a branch preview and chevron one flat toggle. Draw bounded format-aware previews independently of inline expansion, use muted field labels and counts, and share the notice action layout with View Source.
 
