@@ -5,7 +5,7 @@ title: "softschema plugin: folder table source, collection index cache, overview
 kind: feature
 status: in_progress
 priority: 2
-version: 27
+version: 28
 spec_path: docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md
 refs:
   - kind: branch
@@ -40,7 +40,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T00:43:02.432Z
-updated_at: 2026-11-28T17:35:30.679Z
+updated_at: 2026-11-29T23:43:57.567Z
 started_at: 2026-11-26T17:54:36.329Z
 ---
 Phase 3: fixture collection with every bad-record kind; core folder table source (offer, directory TableHandle, table query key, indexing page reason); builtin_plugins/softschema over the upstream API with a SQLite index in the plugin cache and a single-flight builder; references from learned ID prefixes; collection route; overview and SoftSchema record view; goldens, parity rows, map, changelog.
@@ -50,3 +50,5 @@ Phase 3: fixture collection with every bad-record kind; core folder table source
 The bounded in-memory preview is verified through the real Universe table routes. First-phase coverage, detail, and released-dependency rollout have separate beads. The later schema catalog, disk projection, row-level refresh, and 100K-to-millions continuous scrolling are planned under separate child beads.
 
 PR #915 is the reviewed collection layer in formal Metabrowser stack #916. Its built wheel served 4,971 Universe records across 18 tables with the checksummed SoftSchema #79 CI wheel. One-file refresh used one content read and updated the table row and open record. Published SoftSchema 0.10.0 and a fresh locked verification run remain the rollout gate under mb-r7zc.
+
+Nov 29 CLI smoke on a local Universe checkout (published SoftSchema 0.10.0): cold index reached a complete 577-record People table after 52 s with the standard parser and 23 s with the locked YAML accelerator. Progress reached 5,472 paths after discovery and stayed there during parse and binding. The normal table route returned the first 100 of 577 rows. Warm reopen was ready on the next two-second poll. The parse-progress API remains tracked by mb-9qud and the separate cached Git acceptance by mb-c0j0.
