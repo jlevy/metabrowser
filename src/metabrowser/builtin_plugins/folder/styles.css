@@ -257,6 +257,11 @@
    29 of them labelled, since the rollup's node budget (ROLLUP_MAX_NODES,
    settings.py) binds before the height does. */
 .tm-viewport-compact {
+  /* Give the compact canvases one viewport layer. In the project-10 Chrome trace
+     (run 46208160997), the median wait after an unrelated input painted fell
+     from 16 ms to 1 ms, at the cost of that extra layer. */
+  contain: paint;
+  transform: translateZ(0);
   height: 220px;
   min-height: 0;
 }
