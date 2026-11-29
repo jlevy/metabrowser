@@ -112,16 +112,18 @@ An ellipsis marks omitted text.
 The preview, muted count, and trailing chevron form one flat disclosure.
 Clicking the preview expands or collapses the branch in place, and the same control
 retains keyboard focus.
-Field labels are muted and use regular weight.
-Values use the theme’s text color, and the copy control remains separate.
+Field labels, cell values, and preview tokens share the Tree’s syntax palette.
+Array indexes and counts remain muted, and the copy control is separate.
 
-The root and each branch page through immediate siblings.
 Nested fields and sequence indexes keep the table’s cell inset and add one
 `--tree-indent` step per level.
-An indented ellipsis and **More…** follow the visible entries when another page exists.
-Paging replaces the current page in place and retains its previous offset.
-Failed reads leave the current rows available.
-Document changes cancel pending reads and reset page history.
+An indented ellipsis and **More…** follow the visible entries when more remain.
+In the root or a branch, **More…** adds as many immediate siblings as are already
+visible, or all remaining siblings if fewer.
+The renderer fills that batch with bounded reads and appends it in source order,
+preserving existing rows and open descendants.
+Failed reads leave the current rows available for retry.
+Document changes cancel pending reads and reset the visible rows.
 Oversized-file **Load more** remains a separate file-level action.
 
 Three levels show the useful nested fields in the Universe People sample without

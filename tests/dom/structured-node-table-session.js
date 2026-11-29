@@ -461,7 +461,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   );
   const roles = ["host", "editor", "author", "reviewer", "reader", "guest"];
   const record = object(
-    Array.from({ length: 35 }, (_, index) => [
+    Array.from({ length: 270 }, (_, index) => [
       index ? `field-${index + 1}` : "id",
       index === 1
         ? { kind: "object", child_count: 1 }
@@ -489,6 +489,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     ...Array.from({ length: 12 }, (_, i) => [`setting-${i + 1}`, scalar(i)]),
     ["keep", scalar("sibling")],
     ["last", scalar("final root entry")],
+    ...Array.from({ length: 253 }, (_, i) => [`root-${i + 18}`, scalar(i)]),
   ]);
   const readers = array(roles.map((role) => scalar(role)));
   const recordPath = ["0", 0, "record"];
@@ -498,6 +499,8 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   let pause = false;
   let finish;
   let failNextRecordPage = true;
+  let failChunk = true;
+  let repeatedOffset = true;
   let rejectPage;
   const reader = createStructuredPageReader(async (_plugin, _route, query, { signal }) => {
     const { offset, depth, limit } = query;
@@ -505,7 +508,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     requests.push({ path, offset, depth, limit });
     assert.equal(query.mtime_hash, requests.length === 1 ? undefined : "fixture-version");
     assert.equal(depth, path.length ? 1 : 3);
-    assert.equal(limit, 16);
+    assert.ok(limit > 0 && limit <= 100);
     assert.equal(query.presentation, "values");
     let collection = root;
     if (path.length) {
@@ -515,11 +518,19 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
       } else if (path.at(-1) === "field-2") {
         assert.deepEqual(path, [...recordPath, "field-2"]);
         collection = object([["source", scalar("nested value")]]);
+      } else if (path[0] === "options") {
+        collection = array(settings);
       } else {
         assert.deepEqual(path, recordPath);
         collection = record;
         if (offset === 16 && failNextRecordPage) {
           failNextRecordPage = false;
+          return new Promise((_resolve, reject) => {
+            rejectPage = reject;
+          });
+        }
+        if (offset === 228 && failChunk) {
+          failChunk = false;
           return new Promise((_resolve, reject) => {
             rejectPage = reject;
           });
@@ -535,13 +546,19 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
       });
     }
     const { kind, child_count, children } = collection;
+    let nextOffset = offset + limit < child_count ? offset + limit : null;
+    if (path[0] === "options" && offset === 16 && repeatedOffset) {
+      repeatedOffset = false;
+      nextOffset = offset;
+    }
     return {
       status: "ready",
       format: "yaml",
+      page_limit: 100,
       mtime_hash: "fixture-version",
       node: { kind, child_count },
       children: children.slice(offset, offset + limit),
-      next_offset: offset + limit < child_count ? offset + limit : null,
+      next_offset: nextOffset,
     };
   }, "settings.yaml");
   const mounted = mountNodeTable(host, reader.table, {
@@ -645,13 +662,18 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   const retainedRows = between(recordRow, afterRecord);
   function assertRetainedPage() {
     const currentRows = between(recordRow, afterRecord);
-    assert.equal(currentRows.length, retainedRows.length);
-    assert.ok(currentRows.every((row, index) => row === retainedRows[index]));
+    assert.ok(retainedRows.every((row, index) => row === currentRows[index]));
     assert.equal(nestedToggle.getAttribute("aria-expanded"), "true");
     assert.equal(byKey("source"), nestedValue);
   }
-  await activate(nextButton("More… in record", byKey(first.at(-1))));
+  const firstMore = nextButton("More… in record", byKey(first.at(-1)));
+  await activate(firstMore);
   assertRetainedPage();
+  assert.equal(document.activeElement, firstMore);
+  assert.equal(firstMore.getAttribute("aria-disabled"), "true");
+  const pendingRequests = requests.length;
+  await activate(firstMore);
+  assert.equal(requests.length, pendingRequests, "a pending continuation cannot be duplicated");
   nestedToggle.focus();
   rejectPage(new Error("Temporary read failure"));
   await new Promise(setImmediate);
@@ -662,25 +684,42 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     .find((message) => message.includes("could not be loaded"));
   assert.ok(retryMessage);
   await activate(nextButton("More… in record", byKey(first.at(-1))));
-  assert.equal(document.activeElement, opener);
-  assert.equal(byKey("source"), undefined);
+  assert.equal(document.activeElement, firstMore);
+  assertRetainedPage();
   assert.ok(!visibleText(host).includes(retryMessage));
-  const second = keys(between(recordRow, afterRecord));
-  assert.equal(second.length, 16);
-  await activate(nextButton("More… in record", byKey(second.at(-1))));
-  const last = keys(between(recordRow, afterRecord));
+  const recordKeys = () => keys(between(recordRow, afterRecord)).filter((key) => key !== "source");
+  const recordCounts = [16, recordKeys().length];
+  for (const expected of [64, 128]) {
+    await activate(nextButton("More… in record", byKey(recordKeys().at(-1))));
+    assert.equal(recordKeys().length, expected);
+    recordCounts.push(expected);
+    assertRetainedPage();
+  }
+  const beforeChunks = [...between(recordRow, afterRecord)];
+  await activate(nextButton("More… in record", byKey("field-128")));
   assert.deepEqual(
-    [...first, ...second, ...last],
+    between(recordRow, afterRecord),
+    beforeChunks,
+    "the first 100 rows of a logical 128-row addition stay staged",
+  );
+  nestedToggle.focus();
+  rejectPage(new Error("Second chunk failed"));
+  await new Promise(setImmediate);
+  assert.deepEqual(between(recordRow, afterRecord), beforeChunks);
+  assert.equal(document.activeElement, nestedToggle);
+  await activate(nextButton("More… in record", byKey("field-128")));
+  assert.equal(recordKeys().length, 256);
+  recordCounts.push(256);
+  assertRetainedPage();
+  await activate(nextButton("More… in record", byKey("field-256")));
+  recordCounts.push(recordKeys().length);
+  assert.deepEqual(
+    recordKeys(),
     record.children.map(({ segment }) => segment),
   );
   assert.equal(pageButton("More… in record"), undefined);
-  await activate(pageButton("Previous page in record"));
-  assert.deepEqual(
-    keys(between(recordRow, afterRecord)),
-    second,
-    "back from page three restores page two",
-  );
-  assert.equal(document.activeElement, opener);
+  assert.equal(document.activeElement, opener, "exhaustion returns focus to its branch opener");
+  assertRetainedPage();
   assert.equal(firstGrid, grid());
   assert.equal(byKey("keep"), sibling);
   assert.deepEqual(
@@ -689,33 +728,98 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     "paging preserves the other open branch's rows",
   );
 
-  const rootKeys = keys(valueRows().filter((row) => !row.firstChild.style.paddingInlineStart));
-  await activate(nextButton("More… values", sibling));
-  assert.deepEqual(keys(valueRows()), ["last"]);
+  const rootRows = () => valueRows().filter((row) => !row.firstChild.style.paddingInlineStart);
+  const firstRootRows = [...rootRows()];
+  const rootCounts = [firstRootRows.length];
+  for (const expected of [32, 64, 128, 256, 270]) {
+    await activate(nextButton("More… values", rootRows().at(-1)));
+    assert.equal(rootRows().length, expected);
+    rootCounts.push(expected);
+    assert.ok(firstRootRows.every((row, index) => row === rootRows()[index]));
+    assertRetainedPage();
+  }
   assert.deepEqual(
-    [...rootKeys, ...keys(valueRows())],
+    keys(rootRows()),
     root.children.map(({ segment }) => segment),
   );
-  assert.equal(document.activeElement, grid());
-  await activate(pageButton("Previous page values"));
-  assert.equal(document.activeElement, grid());
-  assert.deepEqual(
-    keys(valueRows().filter((row) => !row.firstChild.style.paddingInlineStart)),
-    rootKeys,
-  );
+  assert.equal(firstGrid, grid());
+  assert.equal(document.activeElement, firstGrid);
+  assert.equal(pageButton("More… values"), undefined);
+  assert.ok(!visibleText(host).includes("Previous page"));
+  assert.deepEqual(between(readersRow, afterReaders), roleRows);
+
+  const optionsRows = () => between(afterReaders, byKey("setting-1"));
+  const originalOptions = [...optionsRows()];
+  const optionMore = nextButton("More… in options", originalOptions.at(-1));
+  const beforeRepeated = requests.length;
+  await activate(optionMore);
+  assert.equal(requests.length, beforeRepeated + 1, "a repeated cursor stops after one read");
+  assert.deepEqual(optionsRows(), originalOptions, "a malformed page never appends rows");
+  await activate(optionMore);
+  assert.equal(optionsRows().length, 32);
+  assert.ok(originalOptions.every((row, index) => row === optionsRows()[index]));
   pause = true;
-  await activate(nextButton("More… values", byKey("keep")));
+  const beforeDispose = [...optionsRows()];
+  await activate(nextButton("More… in options", optionsRows().at(-1)));
   mounted.dispose();
   finish();
   await new Promise(setImmediate);
   assert.ok(!host.textContent.includes("obsolete"));
+  assert.deepEqual(optionsRows(), beforeDispose);
+
+  // A document selection owns a new lifetime; a late continuation cannot append to it.
+  const switchingHost = document.createElement("div");
+  let resolveOld;
+  let oldSignal;
+  const switching = mountNodeTable(switchingHost, async ({ document: index, offset }, signal) => {
+    if (offset) {
+      oldSignal = signal;
+      return new Promise((resolve) => {
+        resolveOld = resolve;
+      });
+    }
+    return {
+      status: "ready",
+      document_count: 2,
+      page_limit: 100,
+      node: { kind: "object", child_count: index ? 1 : 17 },
+      children: index
+        ? [{ segment: "new document", node: scalar("current") }]
+        : root.children.slice(0, 16),
+      next_offset: index ? null : 16,
+    };
+  });
+  await switching.ready;
+  const oldMore = descendants(
+    switchingHost,
+    (item) => item.getAttribute?.("aria-label") === "More… values",
+  )[0];
+  await activate(oldMore);
+  const picker = descendants(switchingHost, (item) => item.localName === "select")[0];
+  picker.value = "1";
+  picker.listeners.get("change")();
+  await new Promise(setImmediate);
+  assert.equal(oldSignal.aborted, true);
+  resolveOld({
+    status: "ready",
+    node: object([]),
+    children: [{ segment: "obsolete", node: scalar("late") }],
+    next_offset: null,
+  });
+  await new Promise(setImmediate);
+  assert.ok(visibleText(switchingHost).includes("new document"));
+  assert.ok(!visibleText(switchingHost).includes("obsolete"));
+  switching.dispose();
   return {
     readers: roleValues.join(", "),
-    failedPage: `${retryMessage} Expanded rows and focus retained until retry.`,
+    failedPage: `${retryMessage} Expanded rows and focus retained through retry and append.`,
     continuations: [...continuations],
-    recordPages: [first, second, last].map(
-      (page) => `${page.length} keys: ${page[0]} through ${page.at(-1)}`,
-    ),
+    recordCounts,
+    rootCounts,
+    chunkFailure:
+      "A failed second chunk appends nothing; retry repeats both offsets and preserves nested rows.",
+    repeatedOffset: "Rejected after one read; retry uses the same cursor.",
+    cancellation: "Disposal and document changes abort and ignore late continuations.",
     requests: requests.map(
       ({ path, offset, depth, limit }) =>
         `${JSON.stringify(path)} offset=${offset} depth=${depth} limit=${limit}`,
@@ -748,7 +852,7 @@ async function main() {
     }
     return node.childNodes?.length ? node.childNodes.map(visibleText).join("") : node.textContent;
   }
-  for (const [node, expected, total] of [
+  for (const [node, expected, total, tokens, keys = []] of [
     [array([scalar("host"), scalar("editor")]), '["host", "editor"]', "2 items"],
     [
       object([
@@ -757,17 +861,36 @@ async function main() {
       ]),
       '{"a": 1, "b": [true, null]}',
       "2 keys",
+      [
+        [1, 4, "key"],
+        [6, 7, "number"],
+        [9, 12, "key"],
+      ],
+      ['"a"', '"b"'],
     ],
     [object([['quote"', scalar("line\nnext")]]), '{"quote\\"": "line\\nnext"}', "1 key"],
     [array([scalar("9007199254740993", "number")]), "[9007199254740993]", "1 item"],
     [array([scalar(1)], 12), "[1, 2, 3, …]", "12 items"],
-    [object([], 2), "{host: true, port: 42}", "2 keys"],
+    [
+      object([], 2),
+      "{plant: 🌿, shade: yes}",
+      "2 keys",
+      [
+        [1, 6, "key"],
+        [8, 9, "string"],
+        [11, 16, "key"],
+        [18, 21, "string"],
+      ],
+      ["plant", "shade"],
+    ],
   ]) {
     const previewHost = document.createElement("div");
     const preview = mountNodeTable(previewHost, async () => ({
       status: "ready",
       node: object([], 1),
-      children: [{ segment: "value", node: { ...node, preview: expected } }],
+      children: [
+        { segment: "value", node: { ...node, preview: expected, preview_tokens: tokens } },
+      ],
     }));
     await preview.ready;
     const toggle = branchButton(previewHost);
@@ -775,6 +898,10 @@ async function main() {
     const previewText = branchPart(row, "structured-branch-preview");
     const count = branchPart(row, "structured-branch-count");
     assert.equal(visibleText(previewText), expected);
+    assert.deepEqual(
+      descendants(previewText, (item) => item.classList?.contains("tok-key")).map(visibleText),
+      keys,
+    );
     assert.equal(visibleText(count), `(${total})`);
     assert.ok(toggle.contains(previewText) && toggle.contains(count));
     assert.ok(toggle.getAttribute("aria-label").includes(total));

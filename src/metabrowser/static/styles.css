@@ -6600,6 +6600,29 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);
 }
+/* Shared syntax colors for the structured Tree and Values views. */
+.tok-key {
+  color: var(--color-syntax-key);
+}
+.tok-string {
+  color: var(--color-syntax-string);
+}
+.tok-number {
+  color: var(--color-syntax-number);
+}
+.tok-bool {
+  color: var(--color-syntax-bool);
+}
+.tok-null {
+  color: var(--color-syntax-null);
+  font-style: italic;
+}
+.tok-punct {
+  color: var(--color-syntax-punct);
+}
+.tok-summary {
+  color: var(--color-syntax-summary);
+}
 .structured-node-grid {
   /* Previews shrink with the pane and keep metadata and the chevron visible. */
   table-layout: fixed;

@@ -515,9 +515,9 @@ async function main() {
       const icon = button.querySelector(".toggle-chevron").getBoundingClientRect();
       const box = button.getBoundingClientRect();
       const label = document.createRange();
-      label.selectNodeContents(first.querySelector(".structured-branch-preview"));
+      const preview = first.querySelector(".structured-branch-preview");
+      label.selectNodeContents(preview);
       const style = getComputedStyle(button);
-      const field = getComputedStyle(first.cells[0]);
       return {
         usesTableTextSize: style.fontSize === getComputedStyle(button.closest("td")).fontSize,
         iconAfterLabel: label.getBoundingClientRect().right <= icon.left,
@@ -525,9 +525,6 @@ async function main() {
         rowHeightMatches: Math.abs(first.getBoundingClientRect().height - rows[2].getBoundingClientRect().height) <= 1,
         flatPointer: style.cursor === "pointer" && style.borderInlineStartWidth === "0px" &&
           style.backgroundColor === "rgba(0, 0, 0, 0)",
-        valueInk: getComputedStyle(first.querySelector(".structured-branch-preview")).color ===
-          getComputedStyle(first.cells[1]).color,
-        fieldMuted: field.color !== style.color && field.fontWeight === style.fontWeight,
       };
     })()`);
     await chrome.send("Emulation.setDeviceMetricsOverride", {
@@ -603,7 +600,7 @@ async function main() {
     assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), firstRootPage);
     for (const [name, count] of [
       ["small", 9],
-      ["large", 19],
+      ["large", 142],
     ]) {
       assert.deepEqual(await chrome.evaluate(children(name)), []);
       const branch = `window.__values.named("${name}").querySelector(".structured-branch-toggle")`;
@@ -643,23 +640,31 @@ async function main() {
     assert.ok(continuation.separate);
     assert.ok(Math.abs(continuation.leftOffset) <= 1, JSON.stringify(continuation));
     assert.ok(continuation.extraRowHeight <= 1, JSON.stringify(continuation));
-    await clickValues("More… in large", "More…");
-    await chrome.waitFor(`${children("large")}[0] === 16`);
-    assert.deepEqual(await chrome.evaluate(children("large")), indices(16, 3));
-    assert.deepEqual(await chrome.evaluate(children("small")), indices(0, 9));
-    await clickValues("Previous page in large", "Previous page");
-    await chrome.waitFor(`${children("large")}[0] === 0`);
-    assert.deepEqual(await chrome.evaluate(children("large")), indices(0, 16));
-    await clickValues("More… values", "More…");
-    await chrome.waitFor('window.__values.rootKeys()[0] === "sibling-12"');
-    assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), [
-      "sibling-12",
-      "sibling-13",
-      "sibling-14",
-    ]);
-    await clickValues("Previous page values", "Previous page");
-    await chrome.waitFor('window.__values.rootKeys()[0] === "tiny"');
-    assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), firstRootPage);
+    await chrome.evaluate(
+      'window.__firstLargeChild = window.__values.named("large").nextElementSibling',
+    );
+    for (const count of [32, 64, 128, 142]) {
+      await clickValues("More… in large", "More…");
+      await chrome.waitFor(`${children("large")}.length === ${count}`);
+      assert.deepEqual(await chrome.evaluate(children("large")), indices(0, count));
+      assert.deepEqual(await chrome.evaluate(children("small")), indices(0, 9));
+    }
+    assert.equal(await chrome.evaluate(valuesControl("More… in large")), null);
+    for (const count of [32, 64, 72]) {
+      await clickValues("More… values", "More…");
+      await chrome.waitFor(`window.__values.rootKeys().length === ${count}`);
+      assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), [
+        ...firstRootPage,
+        ...indices(12, count - 16).map((i) => `sibling-${i}`),
+      ]);
+    }
+    assert.equal(await chrome.evaluate(valuesControl("More… values")), null);
+    assert.equal(
+      await chrome.evaluate(
+        'window.__values.named("large").nextElementSibling === window.__firstLargeChild',
+      ),
+      true,
+    );
     await chrome.send("Page.navigate", { url: `${base}/view/frontmatter.md` });
     const frontmatter = "details.kpress-frontmatter";
     await chrome.waitFor(`Boolean(document.querySelector("${frontmatter} > summary"))`);
@@ -675,6 +680,9 @@ async function main() {
       pickers: document.querySelectorAll("${frontmatter} select").length,
       slotOpen: (${rowNamed("slot")}).querySelector(".disclosure-toggle").getAttribute("aria-expanded"),
       slotPreview: (${rowNamed("slot")}).querySelector(".structured-branch-preview").textContent,
+      slotPreviewKeys: [...(${rowNamed("slot")}).querySelectorAll(".structured-branch-preview .tok-key")]
+        .filter((key) => getComputedStyle(key).color !== getComputedStyle(key.parentElement).color)
+        .map((key) => key.textContent),
     })`);
     await chrome.evaluate(captureCopy);
     await chrome.evaluate(
@@ -765,6 +773,39 @@ async function main() {
     })()`);
     await chrome.waitFor(`!${jsonFence}.nextElementSibling.hidden`);
     measured.fencedViews.jsonFallbackReturns = true;
+    const syntaxKinds = ["key", "string", "number", "bool", "null"];
+    const palette = (scope, classPrefix = "") =>
+      chrome.evaluate(`(() => {
+        const scope = document.querySelector(${JSON.stringify(scope)});
+        return ${JSON.stringify(syntaxKinds)}.map((kind) => {
+          const token = scope.querySelector(${JSON.stringify(classPrefix)} + ".tok-" + kind);
+          return token && getComputedStyle(token).color;
+        });
+      })()`);
+    measured.sameSyntaxPalette = {};
+    for (const address of ["types.json", "types.yaml"]) {
+      await tableTab(address);
+      await chrome.waitFor(
+        'Boolean(document.querySelector(".structured-branch-preview .tok-null"))',
+      );
+      const preview = await palette("#preview-pane .structured-branch-preview");
+      const expanded = await palette(
+        "#preview-pane .structured-node-grid",
+        ".structured-node-text",
+      );
+      await chrome.evaluate(
+        "document.querySelector('#preview-pane .tab-btn[data-tab=\"tree\"]').click()",
+      );
+      await chrome.waitFor(
+        'Boolean(document.querySelector("#preview-pane .structured-tree .tok-null"))',
+      );
+      const tree = await palette("#preview-pane .structured-tree");
+      assert.equal(new Set(tree).size, syntaxKinds.length);
+      assert.ok(tree.every(Boolean));
+      assert.deepEqual(preview, tree);
+      assert.deepEqual(expanded, tree);
+      measured.sameSyntaxPalette[address] = true;
+    }
     await tableTab("invalid.yaml");
     const sourceAction = 'document.querySelector("#preview-pane .notice-row > button")';
     await chrome.waitFor(`${sourceAction}?.textContent === "View Source"`);

@@ -106,40 +106,6 @@
   visibility: hidden;
 }
 
-/* Tokens — referenced from preview.js / tree.js render output */
-.tok-key {
-  color: var(--color-syntax-key);
-}
-
-.tok-string {
-  color: var(--color-syntax-string);
-}
-
-.tok-number {
-  color: var(--color-syntax-number);
-}
-
-.tok-bool {
-  color: var(--color-syntax-bool);
-}
-
-.tok-null {
-  color: var(--color-syntax-null);
-  font-style: italic;
-}
-
-.tok-punct {
-  color: var(--color-syntax-punct);
-}
-
-/* Inline collapsed-content stand-ins ({…}, […], {}, []). Still
-   content (they stand in for JSON structure), so stay in the
-   monospace family + use the syntax-summary gray. No italic — the
-   monospace + the dimmed color already read as "collapsed". */
-.tok-summary {
-  color: var(--color-syntax-summary);
-}
-
 /* Chrome metadata in inline previews: the "(N more)" overflow markers
    shown inside collapsed-content stand-ins. Sans-serif body font +
    the design-system --muted gray, matching every other "gray metadata"

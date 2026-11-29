@@ -79,6 +79,7 @@ status: 200
   "size": 42,
   "status": "ready",
   "format": "json",
+  "page_limit": 100,
   "document_count": 1,
   "record_table": false,
   "node": {
@@ -88,7 +89,34 @@ status: 200
       "start_byte": 15,
       "end_byte": 29
     },
-    "preview": "{\"name\": \"Ada\"}"
+    "preview": "{\"name\": \"Ada\"}",
+    "preview_tokens": [
+      [
+        0,
+        1,
+        "punct"
+      ],
+      [
+        1,
+        7,
+        "key"
+      ],
+      [
+        7,
+        9,
+        "punct"
+      ],
+      [
+        9,
+        14,
+        "string"
+      ],
+      [
+        14,
+        15,
+        "punct"
+      ]
+    ]
   },
   "children": [
     {
@@ -288,6 +316,7 @@ status: 200
   "size": 66,
   "status": "ready",
   "format": "yaml",
+  "page_limit": 100,
   "document_count": 1,
   "record_table": false,
   "node": {
@@ -297,7 +326,104 @@ status: 200
       "start_byte": 0,
       "end_byte": 66
     },
-    "preview": "{person: {name: Ada, roles: [host, \"null\"]}, flag: \"true\", other: {}}"
+    "preview": "{person: {name: Ada, roles: [host, \"null\"]}, flag: \"true\", other: {}}",
+    "preview_tokens": [
+      [
+        0,
+        1,
+        "punct"
+      ],
+      [
+        1,
+        7,
+        "key"
+      ],
+      [
+        7,
+        10,
+        "punct"
+      ],
+      [
+        10,
+        14,
+        "key"
+      ],
+      [
+        14,
+        16,
+        "punct"
+      ],
+      [
+        16,
+        19,
+        "string"
+      ],
+      [
+        19,
+        21,
+        "punct"
+      ],
+      [
+        21,
+        26,
+        "key"
+      ],
+      [
+        26,
+        29,
+        "punct"
+      ],
+      [
+        29,
+        33,
+        "string"
+      ],
+      [
+        33,
+        35,
+        "punct"
+      ],
+      [
+        35,
+        41,
+        "string"
+      ],
+      [
+        41,
+        45,
+        "punct"
+      ],
+      [
+        45,
+        49,
+        "key"
+      ],
+      [
+        49,
+        51,
+        "punct"
+      ],
+      [
+        51,
+        57,
+        "string"
+      ],
+      [
+        57,
+        59,
+        "punct"
+      ],
+      [
+        59,
+        64,
+        "key"
+      ],
+      [
+        64,
+        69,
+        "punct"
+      ]
+    ]
   },
   "children": [
     {
@@ -309,7 +435,64 @@ status: 200
           "start_byte": 8,
           "end_byte": 42
         },
-        "preview": "{name: Ada, roles: [host, \"null\"]}"
+        "preview": "{name: Ada, roles: [host, \"null\"]}",
+        "preview_tokens": [
+          [
+            0,
+            1,
+            "punct"
+          ],
+          [
+            1,
+            5,
+            "key"
+          ],
+          [
+            5,
+            7,
+            "punct"
+          ],
+          [
+            7,
+            10,
+            "string"
+          ],
+          [
+            10,
+            12,
+            "punct"
+          ],
+          [
+            12,
+            17,
+            "key"
+          ],
+          [
+            17,
+            20,
+            "punct"
+          ],
+          [
+            20,
+            24,
+            "string"
+          ],
+          [
+            24,
+            26,
+            "punct"
+          ],
+          [
+            26,
+            32,
+            "string"
+          ],
+          [
+            32,
+            34,
+            "punct"
+          ]
+        ]
       }
     },
     {

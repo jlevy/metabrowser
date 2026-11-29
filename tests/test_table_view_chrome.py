@@ -109,15 +109,23 @@ def _write_folder(root: Path) -> None:
     (root / "records.json").write_text(json.dumps(records), encoding="utf-8")
     (root / "mapping.json").write_text('{"name": "metabrowser"}', encoding="utf-8")
     (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
+    (root / "types.json").write_text(
+        '{"group": {"name": "Ada", "count": 42, "enabled": true, "empty": null}}',
+        encoding="utf-8",
+    )
+    (root / "types.yaml").write_text(
+        "group: {name: Ada, count: 42, enabled: true, empty: null}\n", encoding="utf-8"
+    )
     (root / "invalid.yaml").write_text("name: [unfinished\n", encoding="utf-8")
     # Siblings share the inline projection budget, so "small" and "large" both
-    # start with a partial preview. The root and the large branch cross a page.
+    # start collapsed. The root and large branch grow in several steps.
     previews = {
         "tiny": [1, 2],
         "long": ["wide" * 15],
         "small": list(range(9)),
-        "large": list(range(19)),
+        "large": list(range(142)),
         **{f"sibling-{index}": list(range(16)) for index in range(15)},
+        **{f"sibling-{index}": index for index in range(15, 68)},
     }
     (root / "previews.json").write_text(json.dumps(previews), encoding="utf-8")
     (root / "frontmatter.md").write_bytes(
@@ -285,8 +293,6 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "iconCentered": True,
         "rowHeightMatches": True,
         "flatPointer": True,
-        "valueInk": True,
-        "fieldMuted": True,
     }
     assert measured["previewFit"] == {
         "tinyWhole": True,
@@ -304,6 +310,7 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "pickers": 0,
         "slotOpen": "false",
         "slotPreview": "{roles: [host, editor]}",
+        "slotPreviewKeys": ["roles"],
     }
     assert measured["branchCopy"] == "{slot: {roles: [host,\r\n editor]}}"
     assert measured["inlineExpansion"] is True
@@ -321,6 +328,7 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "jsonFallbackReturns": True,
     }
     assert measured["fencedValues"] == ["[host, editor]", '["host", "editor"]']
+    assert measured["sameSyntaxPalette"] == {"types.json": True, "types.yaml": True}
     assert measured["structuredNotice"] == {
         "actionBesideMessage": True,
         "activeView": "source",
