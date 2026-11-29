@@ -198,17 +198,43 @@ try {
   });
   const addresses = new Map();
   const browsersOwn = (address) => BROWSERS_OWN.has(new URL(address).pathname);
-  chrome.on("Network.requestWillBeSent", ({ requestId, request }) =>
-    addresses.set(requestId, new URL(request.url).pathname),
-  );
+  const pollTags = new Map();
+  const unchangedPolls = new Set();
+  chrome.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    const url = new URL(request.url);
+    addresses.set(requestId, url.pathname);
+    if (
+      request.method === "GET" &&
+      url.pathname === "/api/plugin/github/pulls" &&
+      url.searchParams.has("state") &&
+      url.searchParams.has("limit") &&
+      !url.searchParams.has("q")
+    ) {
+      const tag = new Headers(request.headers).get("If-None-Match");
+      if (tag) {
+        pollTags.set(requestId, tag);
+      }
+    }
+  });
   /** Whether the page has asked for a script *pattern* matches. */
   const asked = (pattern) => [...addresses.values()].some((address) => pattern.test(address));
-  chrome.on("Network.responseReceived", ({ response }) => {
+  chrome.on("Network.responseReceived", ({ requestId, response }) => {
+    if (
+      response.status === 304 &&
+      pollTags.get(requestId) === new Headers(response.headers).get("ETag")
+    ) {
+      unchangedPolls.add(requestId);
+    }
     if (response.status >= 400 && !browsersOwn(response.url)) {
       problems.push(`${response.status} ${response.url}`);
     }
   });
-  chrome.on("Network.loadingFailed", ({ requestId, errorText }) => {
+  chrome.on("Network.loadingFailed", ({ requestId, errorText, canceled }) => {
+    // Chrome can report a canceled transfer after the Pulls panel's conditional GET
+    // has fulfilled with 304. The card's own exact-number GET still has to finish.
+    if (canceled === true && errorText === "net::ERR_ABORTED" && unchangedPolls.has(requestId)) {
+      return;
+    }
     const address = addresses.get(requestId) ?? requestId;
     problems.push(`failed ${address}: ${errorText}`);
   });
