@@ -3,9 +3,9 @@ type: is
 id: is-01m8me3ad1fyb4k49qtb7tmhke
 title: Align vertical spacing on pull, commit, and stack overviews
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 9
+version: 10
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/965
@@ -23,8 +23,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T19:56:47.390Z
-updated_at: 2026-11-29T22:24:47.190Z
+updated_at: 2026-11-29T22:59:13.128Z
 started_at: 2026-11-29T19:58:19.932Z
+closed_at: 2026-11-29T22:59:13.127Z
+close_reason: "Merged #965 at e2ff314ad227919a9681990d15be9a7ef85e9e68 after exact hosted CI attempt two passed and Astra reviewed the final layout, font sizes and narrow pane geometry."
+resolution: null
+duplicate_of: null
 ---
 Audit vertical spacing among status, opened/merged ages, author/merge summary, refs and labels, and change statistics on pull overview and the analogous commit and stack overview rows. Give these related layouts shared spacing and alignment tokens. Deliver a separate PR with real layout tests and an independent Astra technical/design review, then follow the repository merge workflow.
 
