@@ -2143,8 +2143,8 @@ async function capture(options) {
     });
     const raster = [];
     const traceDone = new Promise(resolve=>session.on("Tracing.tracingComplete",resolve));
-    session.on("Tracing.dataCollected",({value})=>{for(const e of value) if(["Paint","RasterTask","CompositeLayers","DrawFrame"].includes(e.name) && raster.length<100000) raster.push({name:e.name,ts:e.ts,dur:e.dur,tid:e.tid,layer:e.args?.tileData?.layerId,node:e.args?.data?.nodeId});});
-    await session.send("Tracing.start",{categories:"devtools.timeline,disabled-by-default-devtools.timeline",transferMode:"ReportEvents"});
+    session.on("Tracing.dataCollected",({value})=>{for(const e of value) if((["Paint","RasterTask","CompositeLayers","DrawFrame","EventLatency","Display::DrawAndSwap","CompositorFrameReporter","SubmitCompositorFrame","SwapBuffers","Display::Draw","BeginMainFrame","ReceiveCompositorFrame","FramePresented"].includes(e.name)||(/ToPresentation|ToCompositorFrame|ToSwapEnd|ToSwapStart|PresentationFeedback/.test(e.name))) && raster.length<300000) raster.push({name:e.name,ts:e.ts,dur:e.dur,tid:e.tid,pid:e.pid,ph:e.ph,ev:e.args?.data?.event_type,layer:e.args?.tileData?.layerId,node:e.args?.data?.nodeId});});
+    await session.send("Tracing.start",{categories:"devtools.timeline,disabled-by-default-devtools.timeline,benchmark,latencyInfo,cc,viz",transferMode:"ReportEvents"});
     const layerPaints = [];
     const layers = new Map();
     session.on("LayerTree.layerPainted", ({layerId,clip}) => {
@@ -2198,12 +2198,17 @@ async function capture(options) {
             return initialFetch(input,init);
           };
         }
+        const treatment = ${JSON.stringify(process.env.ATTR_CASE)};
+        const target = ".tm-viewport-compact";
+        const css = treatment === "isolate" ? target+"{contain:paint!important;transform:translateZ(0)!important}" : treatment === "hidebase" ? target+" .tm-paint{visibility:hidden!important}" : treatment === "hidefg" ? [".tm-labels",".tm-icons",".tm-marks",".tm-focus",".tm-hover-anchor"].map(s=>target+" "+s+"{visibility:hidden!important}").join("") : "";
+        if (css) addEventListener("DOMContentLoaded",()=>{const style=document.createElement("style");style.textContent=css;document.head.append(style);},{once:true});
         const getContext = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function(...args) {
           if (!window.__attrFirstMap && this.classList.contains("tm-paint") && this.closest(".tm-viewport-compact")) {
             const sample = window.__attrFirstMap = {contextAt:performance.now(),nextFrame:null};
             requestAnimationFrame(() => requestAnimationFrame(() => {sample.nextFrame=performance.now();}));
           }
+          if (treatment==="software" && args[0]==="2d" && this.classList.contains("tm-paint") && this.closest(".tm-viewport-compact")) args[1]={...args[1],willReadFrequently:true};
           return getContext.apply(this,args);
         };
         window.__attrFrames = [];
@@ -2410,6 +2415,7 @@ async function capture(options) {
       frames: await evaluate(session, "window.__attrFrames"),
       resources: await evaluate(session, "performance.getEntriesByType('resource').filter(r => r.name.includes('/api/rollup')).map(r => ({url: r.name, start:r.startTime, end:r.responseEnd, bytes:r.encodedBodySize}))"),
       responses: responseDiagnostics,
+      presentation: await evaluate(session,`(()=>{const v=document.querySelector(".tm-viewport-compact"),p=v?.querySelector(".tm-paint");return v&&p ? {rect:v.getBoundingClientRect().toJSON(),innerHeight,contain:getComputedStyle(v).contain,transform:getComputedStyle(v).transform,base:getComputedStyle(p).visibility,labels:getComputedStyle(v.querySelector(".tm-labels")).visibility,icons:getComputedStyle(v.querySelector(".tm-icons")).visibility,attributes:p.getContext("2d").getContextAttributes()} : null})()`),
       firstMap: await evaluate(session,"window.__attrFirstMap"),
       budgetRequests: await evaluate(session,"window.__attrBudgetRequests"),
       layout: await evaluate(session,"(() => {const v=document.querySelector('.tm-viewport-compact');return v ? {w:v.clientWidth,h:v.clientHeight,dpr:devicePixelRatio} : null})()"),
@@ -2420,6 +2426,7 @@ async function capture(options) {
       throw new Error("compact module substitution count: " + compactReplacements);
     }
 
+    if (!payload.attribution.firstMap || !payload.attribution.presentation) throw Error("Compact geometry missing at normal export");
     payload.page_exceptions = pageExceptions;
     // Close the responsiveness profile before forcing collection. Otherwise
     // measurement-only GC extends the profile after the input pulse stops,

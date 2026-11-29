@@ -126,10 +126,9 @@ if __name__ == "__main__":
                 run(side,case,trial,False)
     else:
         cases = [
-            ("default", "nodes2400", "nomap", "nodes1200"),
-            ("nodes2400", "nodes1200", "default", "nomap"),
-            ("nodes1200", "nomap", "nodes2400", "default"),
-            ("nomap", "default", "nodes1200", "nodes2400"),
+            ("default", "hidebase", "isolate", "hidefg", "software"),
+            ("software", "hidefg", "default", "isolate", "hidebase"),
+            ("isolate", "software", "hidebase", "default", "hidefg"),
         ]
         for trial, order in enumerate(cases, 1):
             for case in order:
