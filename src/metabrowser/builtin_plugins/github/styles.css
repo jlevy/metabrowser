@@ -1033,16 +1033,11 @@
   height: 0;
   overflow: hidden;
   transition:
-    height var(--transition-fast),
-    content-visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    content-visibility var(--transition-disclosure) allow-discrete;
 }
 .github-pull-hunk-earlier[open]::details-content {
   height: auto;
-}
-@media (prefers-reduced-motion: reduce) {
-  .github-pull-hunk-earlier::details-content {
-    transition-duration: 1ms;
-  }
 }
 /* What the hunk's own rule drew before there was a box: the end of the earlier lines. */
 .github-pull-hunk-earlier > .github-pull-hunk {
@@ -2536,17 +2531,12 @@
   height: auto;
   overflow: clip;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 .github-pull-stack-members-body-collapsed {
   height: 0;
   visibility: hidden;
-}
-@media (prefers-reduced-motion: reduce) {
-  .github-pull-stack-members-body {
-    transition-duration: 1ms;
-  }
 }
 .github-pull-stack-members-body > .github-pull-stack-members {
   margin-block-start: 4px;

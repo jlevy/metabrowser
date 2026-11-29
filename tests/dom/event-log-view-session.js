@@ -218,6 +218,12 @@ function rowFor(container, key) {
   return found;
 }
 
+/** The detail inside the row's disclosure track. */
+function detailOf(row) {
+  const track = row.childNodes.find((child) => child.classes?.has("event-log-detail-disclosure"));
+  return track?.childNodes[0].childNodes.find((child) => child.classes?.has("event-log-detail"));
+}
+
 /** A click on a row's header, by a person whose keyboard is on it. */
 const click = (element) => {
   element.childNodes[0].focus();
@@ -352,12 +358,13 @@ async function main() {
     // The detail a row opens to.
     click(rowFor(container, "7007:1"));
     const leaf = rowFor(container, "7007:1");
+    const detail = detailOf(leaf);
     story["a row with nothing below opens to its detail"] = {
       requests: taken(),
       expanded: leaf.childNodes[0].getAttribute("aria-expanded"),
-      detail: leaf.childNodes[1]?.className,
-      facts: leaf.childNodes[1]?.childNodes[0].textContent,
-      attributes: leaf.childNodes[1]?.childNodes[1]?.textContent.replace(/\s+/g, " "),
+      detail: detail?.className,
+      facts: detail?.childNodes[0].textContent,
+      attributes: detail?.childNodes[1]?.textContent.replace(/\s+/g, " "),
     };
     click(leaf);
 
@@ -544,7 +551,7 @@ async function main() {
     story["a slow row opens to where it ran"] = {
       requests: taken(),
       path: rowFor(container, "7007:46").childNodes[1].textContent,
-      facts: rowFor(container, "7007:46").childNodes[2].childNodes[0].textContent,
+      facts: detailOf(rowFor(container, "7007:46"))?.childNodes[0].textContent,
     };
     bound.get(container.childNodes[1]).onChange("event-log-kind", "subprocess", "many");
     await settle();

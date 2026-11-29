@@ -1540,7 +1540,11 @@ type StructuredExports = {
     expandedPaths: ReadonlySet<string>,
     options?: StructuredMaterializeOptions,
   ) => StructuredTreeRow[];
-  renderRowHtml: (row: StructuredTreeRow, indentChars: number) => string;
+  renderRowHtml: (
+    row: StructuredTreeRow,
+    indentChars: number,
+    animateDisclosure?: boolean,
+  ) => string;
   renderInlineTree(
     container: HTMLElement,
     data: unknown,

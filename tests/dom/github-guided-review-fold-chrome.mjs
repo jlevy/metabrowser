@@ -73,6 +73,7 @@ const CARD = (card) => `(() => {
   const round = (value) => Math.round(value * 10) / 10;
   const from = bar.getBoundingClientRect();
   const rect = glyph.getBoundingClientRect();
+  const turn = new DOMMatrixReadOnly(getComputedStyle(glyph).transform);
   const style = (node, names) => Object.fromEntries(names.map((name) => [name, getComputedStyle(node)[name]]));
   return {
     open: toggle.getAttribute("aria-expanded"),
@@ -81,6 +82,7 @@ const CARD = (card) => `(() => {
       trigger: toggle.tagName,
       chevron: { x: round(rect.left - from.left), y: round(rect.top - from.top), w: round(rect.width), h: round(rect.height) },
       turn: getComputedStyle(glyph).transform,
+      turnDegrees: round(Math.atan2(turn.b, turn.a) * 180 / Math.PI),
       height: round(from.height),
       // Not its fill, which is the hover's while the pointer that pressed it rests on it.
       paint: style(bar, ["cursor", "paddingLeft", "borderBottomWidth"]),
@@ -132,7 +134,9 @@ try {
   await evaluate(`${changes}.querySelector(".diff-file-bar").scrollIntoView({block: "center"})`);
   await evaluate("document.fonts.ready.then(() => true)");
   const changesOpen = await rest(changes);
+  same("Changes' open chevron points down", changesOpen.bar.turnDegrees, 90);
   const changesFolded = await press(changes);
+  same("Changes' folded chevron points right", changesFolded.bar.turnDegrees, 0);
   same("Changes' file folds at a press on its bar", changesFolded.open, "false");
 
   // The guide: its first step that draws a diff.
@@ -156,9 +160,11 @@ try {
   await evaluate("document.fonts.ready.then(() => true)");
 
   const guideOpen = await rest(GUIDE_CARD);
+  same("the guide's open chevron points down", guideOpen.bar.turnDegrees, 90);
   same("the card starts open, as Changes' file does", guideOpen.open, changesOpen.open);
   same("open, its bar and chevron are Changes'", guideOpen.bar, changesOpen.bar);
   const guideFolded = await press(GUIDE_CARD);
+  same("the guide's folded chevron points right", guideFolded.bar.turnDegrees, 0);
   same(
     "a press on the bar folds the card to no height",
     [guideFolded.open, guideFolded.bodyHeight],

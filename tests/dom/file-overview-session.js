@@ -88,6 +88,21 @@ class FakeElement {
       this.children.push(child);
     }
   }
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) {
+      throw new Error("reference child is missing");
+    }
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   replaceChildren(...children) {
     this.children = [];
     this.html = "";
@@ -147,7 +162,7 @@ class FakeElement {
   /** What a sighted reader sees: nothing hidden and nothing for screen readers only. */
   get textContent() {
     const visible = this.children.filter(
-      (child) => !child.hidden && !child.classList.contains("sr-only"),
+      (child) => !child.hidden && !child.inert && !child.classList.contains("sr-only"),
     );
     return [
       this.ownText,
@@ -536,7 +551,10 @@ const rollupError = (status) =>
           if (element.dataset.segmentKey !== undefined) {
             return `${rowOf(element)} ${element.dataset.segmentKey}`;
           }
-          const detailsRow = element.parentNode?.parentNode?.parentNode?.parentNode;
+          let detailsRow = element.parentNode;
+          while (detailsRow && detailsRow.dataset.typeKey === undefined) {
+            detailsRow = detailsRow.parentNode;
+          }
           return detailsRow?.dataset.typeKey !== undefined
             ? `Details ${detailsRow.dataset.typeKey}`
             : `not a mark: ${element.className}`;
