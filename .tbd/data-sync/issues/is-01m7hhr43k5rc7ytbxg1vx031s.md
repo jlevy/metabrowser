@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m7hhr43k5rc7ytbxg1vx031s
-title: "Release 0.13: app PR B (isReleased, floor 0.13.0, docs), WebKit gate rerun, signed+notarized DMG, macos-v0.1.0"
+title: Prepare the first signed macOS 0.1.0 app release on CLI 0.14.0
 kind: task
 status: in_progress
 priority: 1
-version: 11
+version: 12
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
@@ -19,7 +19,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-11-29T04:04:13.454Z
+updated_at: 2026-11-29T04:40:23.157Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -38,3 +38,5 @@ started_at: 2026-11-29T04:04:10.809Z
 Owner requested clear release titles on 2026-11-22 PT. Use metabrowser-desktop for the native release title, with the existing macos-v0.1.0 tag. The separate CLI release is titled metab-cli v0.13.0, with existing v0.13.0 tag and metabrowser PyPI package. This approval was for the CLI release first.
 
 PR #958 sets the first native app’s floor to the published metab 0.14.0 and enables released setup. On 5038f146f906f270720bf8c3e852fe06a29f50d1, the exact PyPI runtime passed make macos-test including LiveMetabTests (850 Swift tests), release-logic script checks and 40 WebKit driver tests. The native signed distribution still follows the separate build, signing, notarization, owner approval and download checks in the app release runbook; this PR begins none of those operations.
+
+The current desktop baseline is CLI 0.14.0. The earlier version-floor and isReleased portion of this bead was completed by mb-gxxe and merged in #958. Exact post-merge macOS and general CI and full repository verification passed. A local arm64 developer bundle with that floor built and verified with an ad hoc signature. The remaining work here is the live WebKit release gate and the first signed, notarized desktop distribution, including its artifact verification.
