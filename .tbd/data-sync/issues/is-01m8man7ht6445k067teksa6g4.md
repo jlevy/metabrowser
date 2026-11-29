@@ -3,9 +3,9 @@ type: is
 id: is-01m8man7ht6445k067teksa6g4
 title: Fix the native app window maximize control
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/962
@@ -19,8 +19,12 @@ dependencies:
 hold: null
 hold_until: null
 created_at: 2026-11-29T18:56:39.988Z
-updated_at: 2026-11-29T22:30:20.089Z
+updated_at: 2026-11-29T23:19:53.530Z
 started_at: 2026-11-29T18:58:51.969Z
+closed_at: 2026-11-29T23:19:53.528Z
+close_reason: "Merged #962 at 7eb14ccea29b8e667ee74ad2eb137ec492044883 after exact hosted make verify, both hosted CI runs, 852 local Swift tests, Astra Review B and verified standard green control fullscreen entry and exact frame restoration on macOS 26.5.2. Exact fix deployed locally as development build 6568."
+resolution: null
+duplicate_of: null
 ---
 The user reports that the native Metabrowser window’s maximize button has no effect. Investigate the green window control, native zoom and fullscreen behavior, and effective macOS window settings. Fix the confirmed cause in a standalone PR and verify the native interaction.
 
