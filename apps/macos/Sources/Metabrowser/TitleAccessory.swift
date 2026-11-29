@@ -16,9 +16,10 @@ import ShellCore
 /// so a folder's window has none to drag; Command-click or right-click on the title
 /// opens the folder's path menu.
 final class TitleAccessoryController: NSTitlebarAccessoryViewController {
-    private let titleView = TitleBarTitleView()
+    private let titleView: TitleBarTitleView
 
-    init() {
+    init(trailingView: NSView) {
+        titleView = TitleBarTitleView(trailingView: trailingView)
         super.init(nibName: nil, bundle: nil)
         layoutAttribute = .leading
     }
@@ -76,6 +77,9 @@ final class TitleBarTitleView: NSView {
 
     private let label = NSTextField(labelWithString: "")
     private let chevron = NSImageView()
+    /// The mark beside the title. AppKit moves both views into a companion window in
+    /// fullscreen, where querying the window's title-bar accessories raises an exception.
+    private let trailingView: NSView
     /// Measures the title as `label` would draw it.
     private let scratch = NSTextField(labelWithString: "")
     private var title: WindowTitle?
@@ -118,7 +122,8 @@ final class TitleBarTitleView: NSView {
     /// Drags the window from a mouse-down event, as the title bar does.
     var dragWindow: (NSEvent) -> Void = { $0.window?.performDrag(with: $0) }
 
-    init() {
+    init(trailingView: NSView) {
+        self.trailingView = trailingView
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 28))
         for field in [label, scratch] {
             field.lineBreakMode = .byTruncatingTail
@@ -252,10 +257,7 @@ final class TitleBarTitleView: NSView {
     private func updateWidth() {
         guard let window, let title else { return }
         let ideal = Self.textInset + ceil(measure(title.text).width) + chevronRoom
-        let trailing = window.titlebarAccessoryViewControllers
-            .filter { $0.layoutAttribute == .trailing }
-            .reduce(0) { $0 + $1.view.frame.width }
-        let available = window.frame.width - leadingDistance(in: window) - trailing - Self.trailingMargin
+        let available = window.frame.width - leadingDistance(in: window) - trailingView.frame.width - Self.trailingMargin
         let width = ceil(max(Self.textInset + chevronRoom, min(ideal, available)))
         if abs(frame.width - width) > 0.5 { setFrameSize(NSSize(width: width, height: frame.height)) }
     }
