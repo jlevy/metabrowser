@@ -975,11 +975,15 @@ and dispose its handle when replacing the view.
 Pass `initialExpansion: {maxRows, maxDepth}` to apply the same shallow expansion policy
 to Tree, `mountStructuredNodeTable` and `mountStructuredExcerpt`. The planner opens
 complete available pages by depth, with smaller sibling pages first and source order
-breaking ties. The root is depth zero.
+breaking ties. The root is depth zero; Values always shows its root page.
 `maxRows` counts logical rows, including the Values column header and continuation
 controls or the Tree root; wrapped text and surrounding view controls do not add logical
 rows. `maxDepth` defaults to `DEFAULT_MAX_DEPTH`; `normalize` validates both parameters
 in [structured-expansion.js](../src/metabrowser/static/structured-expansion.js).
+The public presets `initialExpansion: "standalone"` and `initialExpansion: "embedded"`
+select the same defaults.
+Values requests the selected depth within the projection route’s bounds and opens only
+descendants present in that response.
 
 The file views use `STANDALONE` in that module.
 Markdown frontmatter and structured fences use its shorter `EMBEDDED` policy because
@@ -990,6 +994,13 @@ Tree has the parsed value available, so it can open a complete branch that Value
 not received yet. A wide Tree root may stay closed where Values can show a bounded page.
 Both stay within their row budget, and explicit expansion and pagination can continue
 beyond it.
+Closing an ancestor can discard its descendant pages; those descendants return
+collapsed when the ancestor reopens, with pending replies ignored.
+
+Tree disclosures are native buttons.
+Large parsed values keep a virtual viewport even when their initial expansion is small,
+so opening a wide branch does not mount every row.
+Focus stays on the disclosure after expansion and collapse.
 
 Without `initialExpansion`, reusable callers keep their existing renderer limits.
 The Tree’s `maxLines` and `maxExpandThreshold` options, and its `expansion` preset,

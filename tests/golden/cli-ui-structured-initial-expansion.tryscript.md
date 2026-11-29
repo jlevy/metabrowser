@@ -66,6 +66,42 @@ $ node tests/dom/structured-initial-expansion-session.js
       "opened": []
     }
   ],
+  "customDepths": [
+    {
+      "requested": 0,
+      "wire": 1,
+      "values": 2,
+      "tree": 1
+    },
+    {
+      "requested": 1,
+      "wire": 1,
+      "values": 2,
+      "tree": 2
+    },
+    {
+      "requested": 2,
+      "wire": 2,
+      "values": 3,
+      "tree": 3
+    },
+    {
+      "requested": 4,
+      "wire": 4,
+      "values": 5,
+      "tree": 5
+    },
+    {
+      "requested": 9,
+      "wire": 4,
+      "values": 5,
+      "tree": 5
+    }
+  ],
+  "manualTree": {
+    "logicalRows": 2001,
+    "mountedRows": 0
+  },
   "manual": "A collapsed descendant stays closed after reopening its parent.",
   "reads": "One bounded projection per mount; no automatic continuation."
 }

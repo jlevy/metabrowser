@@ -1,6 +1,5 @@
 // Enhance the renderer's frontmatter slot. An inert article has only the sanitized
 // prose and TOC, so the host creates that slot itself from the file envelope.
-import "../../static/structured-expansion.js";
 import { attachStructuredDisclosure } from "./structured-disclosure.js";
 
 /**
@@ -42,7 +41,7 @@ export function attachFrontmatter(host, path, raw, mb, lifetime) {
       path,
       label: "Frontmatter view",
       ext: ".yaml",
-      initialExpansion: globalThis.MetabrowserStructuredExpansion.embedded,
+      initialExpansion: "embedded",
       pages: () => mb.createStructuredPageReader(path, { frontmatter: true, revision }),
       readTree(position) {
         let value = raw.frontmatter;

@@ -39,6 +39,14 @@
   background: var(--bg);
 }
 
+/* A copy wrapper has no definite percentage height. In served Chrome at 1280×900,
+   its 2,001-row spacer made clientHeight 36,018px and mounted every row. Bound the
+   virtual scroller to the reader's viewport; flat log and diff embeds keep their
+   own sizing. tests/dom/structured-initial-expansion-chrome.mjs holds this. */
+.structured-tree .tree-viewport:not(.tree-viewport-flat) {
+  max-height: 100dvh;
+}
+
 .structured-tree .tree-viewport-flat {
   position: relative;
   overflow-y: auto;
@@ -76,6 +84,16 @@
 }
 
 .srow-container {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  padding-block: 0;
+  text-align: start;
+  width: 100%;
   cursor: pointer;
 }
 

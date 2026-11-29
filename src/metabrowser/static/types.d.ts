@@ -1520,7 +1520,10 @@ type StructuredMaterializeOptions = {
 };
 
 /** Optional first-draw budget. Counts logical rows, including representation chrome. */
-type StructuredInitialExpansion = Readonly<{ maxRows: number; maxDepth?: number }>;
+type StructuredInitialExpansion =
+  | "standalone"
+  | "embedded"
+  | Readonly<{ maxRows: number; maxDepth?: number }>;
 type StructuredTreeOptions = {
   initialExpansion?: StructuredInitialExpansion;
   maxLines?: number;
@@ -2219,11 +2222,7 @@ type StructuredTreeGlobal = {
   expansion: StructuredExpansion;
   materializeRows: StructuredExports["materializeRows"];
   renderRowHtml: StructuredExports["renderRowHtml"];
-  renderInlineTree: (
-    container: HTMLElement,
-    data: unknown,
-    options?: StructuredTreeOptions,
-  ) => DisposableHandle | undefined;
+  renderInlineTree: MetabrowserStructuredRawTreeRenderer;
 };
 
 type MetabrowserTreeExpansionNode = {
@@ -5369,6 +5368,12 @@ declare global {
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
   type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
+  type MetabrowserStructuredRawTreeRenderer = (
+    container: HTMLElement,
+    data: unknown,
+    options?: StructuredTreeOptions,
+    expandedPaths?: Set<string>,
+  ) => DisposableHandle | undefined;
   type MetabrowserPublicViewDescriptor = MetabrowserViewDescriptor;
   type MetabrowserPublicViewRenderHandle = MetabrowserViewRenderHandle;
   type MetabrowserPublicViewSpec = MetabrowserViewSpec;
@@ -5392,29 +5397,7 @@ declare global {
     _metabrowserMount?: (() => void) | null;
   }
 
-  var MetabrowserStructuredExpansion: {
-    standalone: Readonly<{ maxRows: number; maxDepth: number }>;
-    embedded: Readonly<{ maxRows: number; maxDepth: number }>;
-    normalize(policy: StructuredInitialExpansion): { maxRows: number; maxDepth: number };
-    plan<T>(
-      root: T,
-      policy: StructuredInitialExpansion,
-      page: (
-        value: T,
-        path: string,
-        bound: number,
-      ) => { children: { value: T; path: string }[]; more?: boolean } | null,
-      rootPage?: { children: { value: T; path: string }[]; more?: boolean },
-    ): { expanded: Set<string>; rows: number };
-    rawPage(
-      value: unknown,
-      path: string,
-      bound: number,
-    ): { children: { value: unknown; path: string }[] } | null;
-  };
-
   interface Window {
-    MetabrowserStructuredExpansion: typeof MetabrowserStructuredExpansion;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
 

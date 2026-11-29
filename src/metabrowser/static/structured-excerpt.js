@@ -1,4 +1,3 @@
-import "./structured-expansion.js";
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
 /** @typedef {import("./structured-node-table.js").Position} Position */
 /** @typedef {ReturnType<typeof import("./structured-page-reader.js").createStructuredPageReader>} Pages */

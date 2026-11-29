@@ -47,6 +47,18 @@ def test_recording_matches_the_bounded_projection() -> None:
         }
         if recording[name]["pages"]["14"] == recording[name]["pages"]["16"]:
             del recording[name]["pages"]["14"]
+    custom = {"outer": {"inner": {"last": {"leaf": 1}}}}
+    recording["mixed"]["custom"] = {
+        "raw": custom,
+        "pages": {
+            str(depth): semantic(
+                project_structured(
+                    json.dumps(custom).encode(), "json", depth=depth, limit=16, presentation="json"
+                )
+            )
+            for depth in (1, 2, 4)
+        },
+    }
     check_recording(
         "structured-initial-expansion.json",
         recording,

@@ -169,6 +169,33 @@
     return rows;
   }
 
+  // Inspect at most the virtualization threshold's potential rows. A collapsed first
+  // draw can later open a wide branch, so its initial row count cannot choose its DOM
+  // strategy. Stop before reading descendants of any already-wide container.
+  function _canGrowPastThreshold(parsed) {
+    var pending = [parsed];
+    var count = 0;
+    while (pending.length) {
+      var value = pending.pop();
+      count += 1;
+      if (count + pending.length >= VIRTUALIZE_ROW_THRESHOLD) {
+        return true;
+      }
+      if (!_isContainer(value)) {
+        continue;
+      }
+      var keys = Array.isArray(value) ? null : Object.keys(value);
+      var children = keys ? keys.length : value.length;
+      if (count + pending.length + children >= VIRTUALIZE_ROW_THRESHOLD) {
+        return true;
+      }
+      for (var index = 0; index < children; index += 1) {
+        pending.push(value[keys ? keys[index] : index]);
+      }
+    }
+    return false;
+  }
+
   // ── Row rendering ───────────────────────────────────────────────
 
   function _renderPreviewParts(parts) {
@@ -289,13 +316,19 @@
       bodyHtml = `<span class="tok-summary">${row.isArray ? "[]" : "{}"}</span>`;
     }
 
+    var tag = row.kind === "open" ? "button" : "div";
+    var interaction =
+      row.kind === "open" ? ' type="button" aria-expanded="' + String(row.expanded) + '"' : "";
     return (
-      '<div class="' +
+      "<" +
+      tag +
+      ' class="' +
       rowClass +
       '" data-path="' +
       escHtml(row.path) +
       '"' +
       stylePart +
+      interaction +
       ">" +
       chevronHtml +
       '<span class="srow-content">' +
@@ -303,7 +336,9 @@
       keyHtml +
       bodyHtml +
       "</span>" +
-      "</div>"
+      "</" +
+      tag +
+      ">"
     );
   }
 
@@ -322,7 +357,29 @@
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_ROW_HEIGHT_PX;
   }
 
+  function _focusedPath(viewport) {
+    var active = global.document.activeElement;
+    if (!active || !viewport.contains(active)) {
+      return null;
+    }
+    return active.getAttribute("data-path");
+  }
+
+  function _restoreFocus(viewport, path) {
+    if (path === null) {
+      return;
+    }
+    var rows = viewport.querySelectorAll(".srow-container");
+    for (var row of rows) {
+      if (row.getAttribute("data-path") === path) {
+        row.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
   function _renderVirtualWindow(state) {
+    var focused = _focusedPath(state.viewport);
     var rowH = state.rowHeight;
     var scrollTop = state.viewport.scrollTop;
     var clientH = state.viewport.clientHeight || rowH * 20;
@@ -345,14 +402,17 @@
         "</div>";
     }
     state.spacer.innerHTML = html;
+    _restoreFocus(state.viewport, focused);
   }
 
   function _renderFlat(state) {
+    var focused = _focusedPath(state.viewport);
     var html = "";
     for (var i = 0; i < state.rows.length; i++) {
       html += renderRowHtml(state.rows[i], state.indentChars);
     }
     state.viewport.innerHTML = html;
+    _restoreFocus(state.viewport, focused);
   }
 
   function _handleClick(ev, state, rebuildFn) {
@@ -380,28 +440,27 @@
 
   // ── Public renderer ─────────────────────────────────────────────
 
-  function renderInlineTree(container, parsed, opts) {
+  function renderInlineTree(container, parsed, opts, plannedExpansion) {
     opts = opts || {};
     var virtualize = opts.virtualize !== false; // default true
     var maxLines = opts.maxLines || 60;
     var maxExpandThreshold = opts.maxExpandThreshold || 80;
     var indentChars = opts.indentChars || 2;
 
-    var planner = global.MetabrowserStructuredExpansion;
-    var expandedPaths = opts.initialExpansion
-      ? planner.plan(parsed, opts.initialExpansion, planner.rawPage).expanded
-      : pv.calculateOptimalExpansion(parsed, {
-          maxLines: maxLines,
-          maxExpandThreshold: maxExpandThreshold,
-          indentChars: indentChars,
-        });
+    var expandedPaths =
+      plannedExpansion ||
+      pv.calculateOptimalExpansion(parsed, {
+        maxLines: maxLines,
+        maxExpandThreshold: maxExpandThreshold,
+        indentChars: indentChars,
+      });
 
     var rows = materializeRows(parsed, expandedPaths);
 
     container.classList.add("structured-tree");
     container.innerHTML = "";
 
-    var useVirtualization = virtualize && rows.length >= VIRTUALIZE_ROW_THRESHOLD;
+    var useVirtualization = virtualize && _canGrowPastThreshold(parsed);
 
     if (!useVirtualization) {
       var flatViewport = global.document.createElement("div");

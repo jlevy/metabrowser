@@ -453,9 +453,8 @@ const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;
 const unescapeHtml = (value) =>
   value.replace(/&(?:amp|lt|gt|quot|#39);/g, (each) => ENTITIES[each]);
 
-// One row of renderRowHtml: a div with its class, path and indent, holding spans only.
-const ROW =
-  /<div class="([^"]*)" data-path="([^"]*)" style="([^"]*)">((?:(?!<\/?div)[\s\S])*)<\/div>/g;
+// One row of renderRowHtml: a div or native disclosure button, holding spans only.
+const ROW = /<(div|button)\s+([^>]+)>((?:(?!<\/?(?:div|button))[\s\S])*)<\/\1>/g;
 
 /** A tree's markup as the elements a page parses it into: rows, and nothing else. */
 function parseRows(html) {
@@ -464,11 +463,12 @@ function parseRows(html) {
   for (const match of html.matchAll(ROW)) {
     assert(match.index === consumed, `a tree's markup holds only rows: ${html.slice(consumed)}`);
     consumed = match.index + match[0].length;
-    const row = element("div");
-    row.className = match[1];
-    row.setAttribute("data-path", unescapeHtml(match[2]));
-    row.setAttribute("style", match[3]);
-    row.inner = match[4];
+    const row = element(match[1]);
+    for (const [, name, value] of match[2].matchAll(/([\w-]+)="([^"]*)"/g)) {
+      if (name === "class") row.className = unescapeHtml(value);
+      else row.setAttribute(name, unescapeHtml(value));
+    }
+    row.inner = match[3];
     built.push(row);
   }
   assert(consumed === html.length, `a tree's markup holds only rows: ${html.slice(consumed)}`);

@@ -316,6 +316,128 @@
         ],
         "next_offset": null
       }
+    },
+    "custom": {
+      "raw": {
+        "outer": {
+          "inner": {
+            "last": {
+              "leaf": 1
+            }
+          }
+        }
+      },
+      "pages": {
+        "1": {
+          "status": "ready",
+          "format": "json",
+          "page_limit": 100,
+          "document_count": 1,
+          "record_table": false,
+          "node": {
+            "kind": "object",
+            "child_count": 1,
+            "preview": "{\"outer\": {\"inner\": {\"last\": {\"leaf\": 1}}}}"
+          },
+          "children": [
+            {
+              "segment": "outer",
+              "node": {
+                "kind": "object",
+                "child_count": 1,
+                "preview": "{\"inner\": {\"last\": {\"leaf\": 1}}}"
+              }
+            }
+          ],
+          "next_offset": null
+        },
+        "2": {
+          "status": "ready",
+          "format": "json",
+          "page_limit": 100,
+          "document_count": 1,
+          "record_table": false,
+          "node": {
+            "kind": "object",
+            "child_count": 1,
+            "preview": "{\"outer\": {\"inner\": {\"last\": {\"leaf\": 1}}}}"
+          },
+          "children": [
+            {
+              "segment": "outer",
+              "node": {
+                "kind": "object",
+                "child_count": 1,
+                "preview": "{\"inner\": {\"last\": {\"leaf\": 1}}}",
+                "children": [
+                  {
+                    "segment": "inner",
+                    "node": {
+                      "kind": "object",
+                      "child_count": 1,
+                      "preview": "{\"last\": {\"leaf\": 1}}"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "next_offset": null
+        },
+        "4": {
+          "status": "ready",
+          "format": "json",
+          "page_limit": 100,
+          "document_count": 1,
+          "record_table": false,
+          "node": {
+            "kind": "object",
+            "child_count": 1,
+            "preview": "{\"outer\": {\"inner\": {\"last\": {\"leaf\": 1}}}}"
+          },
+          "children": [
+            {
+              "segment": "outer",
+              "node": {
+                "kind": "object",
+                "child_count": 1,
+                "preview": "{\"inner\": {\"last\": {\"leaf\": 1}}}",
+                "children": [
+                  {
+                    "segment": "inner",
+                    "node": {
+                      "kind": "object",
+                      "child_count": 1,
+                      "preview": "{\"last\": {\"leaf\": 1}}",
+                      "children": [
+                        {
+                          "segment": "last",
+                          "node": {
+                            "kind": "object",
+                            "child_count": 1,
+                            "preview": "{\"leaf\": 1}",
+                            "children": [
+                              {
+                                "segment": "leaf",
+                                "node": {
+                                  "kind": "number",
+                                  "child_count": 0,
+                                  "value": "1"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "next_offset": null
+        }
+      }
     }
   },
   "large-root": {

@@ -81,7 +81,10 @@ vm.createContext(sandbox);
 function load(filepath, label) {
   try {
     const src = fs.readFileSync(filepath, "utf-8");
-    vm.runInContext(src, sandbox, { filename: label });
+    vm.runInContext(src, sandbox, {
+      filename: label,
+      importModuleDynamically: (specifier) => dynamicImport(specifier, filepath),
+    });
   } catch (err) {
     errors.push({ file: label, error: String(err?.message ? err.message : err) });
   }
@@ -159,6 +162,13 @@ function moduleFor(filepath) {
     },
   });
   _moduleCache.set(resolved, module);
+  return module;
+}
+
+async function dynamicImport(specifier, parent) {
+  const module = moduleFor(path.resolve(path.dirname(parent), specifier));
+  if (module.status === "unlinked") await module.link(linkImport);
+  await module.evaluate();
   return module;
 }
 
