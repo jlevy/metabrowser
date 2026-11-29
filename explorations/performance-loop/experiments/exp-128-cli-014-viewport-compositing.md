@@ -75,9 +75,11 @@ experiment:
 compositing layer. All candidate captures passed the absolute budgets.
 Interaction p95 exceeded the paired tolerance in two of five pairs, down from four in
 the [previous candidate](exp-127-cli-014-refresh-settlement.md).
-The two experiments used fresh corpora and different run conditions.
-The separate same-wheel attribution also measured less time between paint and
-presentation with viewport isolation.
+The candidate still recorded 32 ms in four pairs.
+Two of the corresponding control runs also recorded 32 ms, accounting for the smaller
+count of paired misses.
+The separate same-wheel attribution measured less time between paint and presentation
+with viewport isolation.
 [Compositor attribution](https://github.com/jlevy/metabrowser/actions/runs/46208160997)
 
 ## Paired Measurements
