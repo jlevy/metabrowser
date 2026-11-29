@@ -11,8 +11,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Holds the page's view, filling the window. The page is not the window's content view
     /// controller, since setting one resizes the window to fit its view.
     private let pageHost = NSView()
-    private let titleAccessory = TitleAccessoryController()
-    private let markAccessory = TitleBarMarkController()
+    private let titleAccessory: TitleAccessoryController
     /// Every open folder window's controller, which nothing else holds: a page refers to
     /// its window weakly, and AppKit holds the window, not its controller. Each stays here
     /// from its creation until its window closes.
@@ -33,11 +32,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         window.contentView = pageHost
         window.minSize = Self.minimumSize
         window.titleVisibility = .hidden  // TitleAccessoryController draws the title
+        let markAccessory = TitleBarMarkController()
+        titleAccessory = TitleAccessoryController(trailingView: markAccessory.view)
         window.addTitlebarAccessoryViewController(titleAccessory)
         window.addTitlebarAccessoryViewController(markAccessory)
         // A window of its own, always: Merge All Windows, the tab bar, and System Settings'
         // "Prefer tabs when opening documents" leave it alone (`refuseTabs`).
         window.tabbingMode = .disallowed
+        // AppKit otherwise leaves toggleFullScreen unavailable, including the green
+        // window button and View > Enter Full Screen. Zoom stays AppKit's own action.
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         Self.place(window)
         super.init(window: window)
