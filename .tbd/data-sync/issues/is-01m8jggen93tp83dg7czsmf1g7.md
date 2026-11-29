@@ -3,9 +3,9 @@ type: is
 id: is-01m8jggen93tp83dg7czsmf1g7
 title: Run hosted complete make verify for the exact CLI 0.14 release preparation source
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 5
+version: 7
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46214082031
@@ -17,8 +17,12 @@ parent_id: is-01m8hmakgyx3k77mn13v0yj6ek
 hold: null
 hold_until: null
 created_at: 2026-11-29T02:00:26.020Z
-updated_at: 2026-11-29T02:43:06.457Z
+updated_at: 2026-11-29T03:24:26.135Z
 started_at: 2026-11-29T02:00:53.145Z
+closed_at: 2026-11-29T03:24:26.134Z
+close_reason: Exact source 47fbd95262722ac969ddede053fb6264adba3973 completed full hosted make verify successfully on run 46214082031 attempt 2, job 141202926694 (33m20s), including all test tiers, 167 golden files, both audits, built sdist/wheel inspection and isolated installed-wheel smoke. Attempt-1 keyboard fixture failure and the authorized single rerun are preserved in notes.
+resolution: null
+duplicate_of: null
 ---
 Run the known hosted complete make verify job against exact corrected CLI release preparation source 47fbd95262722ac969ddede053fb6264adba3973. Preserve the independent verification-only branch and explicit source checkout; no main or root-checkout changes, existing diagnostic-branch mutation, PR, merge, tag, release, or publication. Report the exact run, attempt, and complete result including distribution and installed-wheel smoke validation.
 
@@ -31,3 +35,5 @@ Attempt 1, verify job 141194058517, failed only tests/test_github_pulls_stacks_c
 The coordinator explicitly requested one failed-job rerun at the same exact source while a separate owner investigates the keyboard-disclosure root cause. Attempt 2 is now in progress, with verify job 141202926694. No source or workflow file was changed for this rerun. The complete gate, including distribution and installed-wheel smoke checks, remains pending.
 
 The earlier ac917ef source was superseded before launch. Superseded source 4ee15b1 had run 46213901630 fail on an experiment-record hygiene issue, then the coordinator corrected prose and removed the private URL. Only CANDIDATE_SHA changed in the isolated workflow when retargeting to 47fbd9526. Both pushes preserved the existing diagnostic branch head. Normal pre-commit ran; YAML parse/job-identity assertions and git diff checks passed. The prior scoped test-only exception excluded only the named redundant local pre-push quality command. No main change, root-checkout mutation, PR, merge, tag, release, or publication was performed.
+
+Completed: exact source 47fbd95262722ac969ddede053fb6264adba3973 passed the complete hosted make verify on run 46214082031 attempt 2, verify job 141202926694, in 33m20s. The own job log confirms the full checkout SHA. Unit tier: 11209 passed, 72 allowed skips, 1 expected failure. Serial: 78 passed, 1 allowed skip. Chrome: 93 passed. All 167 golden files and 1234 commands passed. npm audit reported zero vulnerabilities; Python audit reported no known vulnerabilities or adverse statuses in 70 packages. Sdist and wheel 0.14.0.dev1250+47fbd95 passed distribution inspection and isolated installed-wheel CLI/API smoke. Attempt 1 failure and the explicitly authorized single rerun remain recorded above. The repaired fixture is separately qualified by mb-36tw; this closes the original exact-source verification task only.
