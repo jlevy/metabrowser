@@ -5,7 +5,7 @@ title: Stabilize the test suite under machine load
 kind: epic
 status: in_progress
 priority: 2
-version: 71
+version: 72
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/495
@@ -117,8 +117,9 @@ child_order_hints:
   - is-01m88f9mkarrx71ysemj0epxsh
   - is-01m8e9efws1ype2z1r05jn6ekz
   - is-01m8mfe0g05hdbe77n1n3jygv0
+  - is-01m8mgqmm3y5vh1fyej13hg3tj
 created_at: 2026-09-14T16:13:19.443Z
-updated_at: 2026-11-29T20:20:06.272Z
+updated_at: 2026-11-29T20:42:50.369Z
 extensions:
   linear:
     id: 0ec06507-cca1-4389-a123-11079aee3f0d
