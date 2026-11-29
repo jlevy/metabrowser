@@ -69,7 +69,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 )
 from metabrowser.builtin_plugins.github.pull_record import MAX_LABELS, PullRefreshStamp, cut_escaped
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
-from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.locks import run_lock_section, source_alias_lock
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
@@ -369,6 +369,13 @@ def _next_scan(
     return ("all", True) if not state.done["all"] else (None, False)
 
 
+def _confirm_missing_checkpoint(repository: ListedRepository) -> CatalogState | None:
+    # A status writer can briefly make a best-effort read look cold. Wait for
+    # its alias lock before spending a GitHub request to start the catalog.
+    with source_alias_lock(repository.home, repository.slug):
+        return read_catalog(repository.home, repository.slug)
+
+
 _LIST: Final = "the pull-request list"
 
 
@@ -475,6 +482,8 @@ async def refresh_pull_list(
         delta_asked = False
         while True:
             previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
+            if previous is None:
+                previous = await run_lock_section(partial(_confirm_missing_checkpoint, repository))
             state = (
                 previous
                 if previous is not None
