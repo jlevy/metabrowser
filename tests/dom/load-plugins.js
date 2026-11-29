@@ -167,7 +167,9 @@ function moduleFor(filepath) {
 
 async function dynamicImport(specifier, parent) {
   const module = moduleFor(path.resolve(path.dirname(parent), specifier));
-  if (module.status === "unlinked") await module.link(linkImport);
+  if (module.status === "unlinked") {
+    await module.link(linkImport);
+  }
   await module.evaluate();
   return module;
 }

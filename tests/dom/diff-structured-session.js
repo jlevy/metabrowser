@@ -86,8 +86,11 @@ function parseRows(html) {
     consumed = match.index + match[0].length;
     const row = element(match[1]);
     for (const [, name, value] of match[2].matchAll(/([\w-]+)="([^"]*)"/g)) {
-      if (name === "class") row.className = unescapeHtml(value);
-      else row.setAttribute(name, unescapeHtml(value));
+      if (name === "class") {
+        row.className = unescapeHtml(value);
+      } else {
+        row.setAttribute(name, unescapeHtml(value));
+      }
     }
     row.inner = match[3];
     built.push(row);

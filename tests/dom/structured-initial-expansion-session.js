@@ -235,7 +235,7 @@ async function main() {
   const pendingHandle = mountNodeTable(
     pendingHost,
     async ({ path, offset }) => {
-      if (!path.length)
+      if (!path.length) {
         return {
           status: "ready",
           node: { kind: "object", child_count: 1 },
@@ -250,11 +250,13 @@ async function main() {
             },
           ],
         };
+      }
       reads += 1;
-      if (offset)
+      if (offset) {
         return new Promise((resolve) => {
           finishPage = resolve;
         });
+      }
       return {
         status: "ready",
         node: child,
