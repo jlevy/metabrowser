@@ -3,9 +3,9 @@ type: is
 id: is-01m8hmakgyx3k77mn13v0yj6ek
 title: Prepare CLI v0.14.0 ahead of the first native app release
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 30
+version: 33
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/937
@@ -73,6 +73,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46217783777
     at: 2026-11-29T03:22:16.796Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.14.0/
+    at: 2026-11-29T04:01:00.984Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -90,8 +93,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:47:54.269Z
-updated_at: 2026-11-29T03:22:16.796Z
+updated_at: 2026-11-29T04:01:01.487Z
 started_at: 2026-11-28T17:58:59.663Z
+closed_at: 2026-11-29T04:01:01.485Z
+close_reason: Published exact reviewed CLI v0.14.0 to GitHub and PyPI, verified artifacts and clean install, updated global uv CLI, restarted the installed preview, and confirmed the requested browser demos.
+resolution: null
+duplicate_of: null
 ---
 Readiness survey at main f40a784913cd52e4244558f6ae109e4d4f11192d. Prepare the CLI changelog and exact release candidate, run the published v0.13.0 performance comparison, and verify the candidate against the complete release gate. Prioritize bounded legacy structured parsing (mb-7th1) and a Markdown worker memory ceiling (mb-zrng) before proposing a tag. Review the recurring CI timing headroom under mb-j5j2 and the owner-host watcher issue under mb-4bu6. Coordinate the native app runtime minimum and published flag with mb-1d8p. Publication follows review of the exact candidate commit and notes.
 
@@ -110,3 +117,7 @@ POST_MERGE_CI=46217783777
 VERIFY_RUN=46217416731
 
 Published the GitHub release v0.14.0 at the exact commit above. Trusted PyPI publication run 46219989298 is in progress. Public artifact smoke, global uv update, native app restart, and browser demonstration are pending.
+
+Trusted publishing and the tagged release gate completed successfully in run 46219989298. Independent verification matched tag and notes, verified both PyPI artifact downloads and hashes, and used a fresh uv environment to verify both entry points, Doctor, and the CLI API. SHA-256 wheel b1906784ae60fd6de276af6d03c40399a2dc86f27c093225df9135471f1a18fb. SHA-256 sdist 157f6d658d263e4e5164f693ec994c090653b0db542f08b4344cfa2af7537c7e.
+
+Installed global metab 0.14.0 using uv with the YAML accelerator. Doctor confirmed runtime compatibility and c-first YAML parsing. Restarted the installed macOS preview and opened the three requested views through the released CLI. Released browser servers returned a complete Universe People table with 577 records, 20 Trading experiments tables with 361 rows, and the original cached Universe default branch pin. The cache-backed collection view remains tracked under mb-c0j0; native published-runtime qualification continues in mb-gxxe.
