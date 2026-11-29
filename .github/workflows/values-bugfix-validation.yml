@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE_SHA: 21dd28492525a1cee57023bc2044dc36d1941ae6
+  CANDIDATE_SHA: 51dcd8ad21bbab2707e4d61528af25224928728d
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
