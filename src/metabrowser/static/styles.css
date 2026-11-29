@@ -6600,9 +6600,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);
 }
-/* Shared syntax colors for the structured Tree and Values views. */
+/* Shared syntax colors and weights for the structured Tree and Values views. */
 .tok-key {
   color: var(--color-syntax-key);
+  font-weight: var(--weight-normal);
+}
+.tok-string,
+.tok-number,
+.tok-bool,
+.tok-null {
+  font-weight: var(--weight-bold);
 }
 .tok-string {
   color: var(--color-syntax-string);
@@ -6634,7 +6641,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .structured-node-grid tbody th[scope="row"] {
   color: var(--muted);
-  font-weight: normal;
+  font-weight: var(--weight-normal);
 }
 .structured-node-grid tbody tr:hover {
   background: transparent;

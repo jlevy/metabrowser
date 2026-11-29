@@ -328,7 +328,7 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "jsonFallbackReturns": True,
     }
     assert measured["fencedValues"] == ["[host, editor]", '["host", "editor"]']
-    assert measured["sameSyntaxPalette"] == {"types.json": True, "types.yaml": True}
+    assert measured["sameSyntaxStyle"] == {"types.json": True, "types.yaml": True}
     assert measured["structuredNotice"] == {
         "actionBesideMessage": True,
         "activeView": "source",

@@ -215,9 +215,21 @@ export function mountNodeTable(host, readPage, options = {}) {
       if (failure) {
         notice.removeAttribute("role");
         showFailure(notice, failure, address);
-      } else {
+      } else if (loading) {
         notice.setAttribute("role", "status");
-        notice.textContent = loading ? "Loading more rows…" : "";
+        const delayed = doc.createElement("div");
+        delayed.className = "mb-delayed-loading";
+        const spinner = doc.createElement("div");
+        spinner.className = "spinner spinner-sm";
+        spinner.setAttribute("aria-hidden", "true");
+        const label = doc.createElement("span");
+        label.className = "sr-only";
+        label.textContent = "Loading more rows…";
+        delayed.append(spinner);
+        notice.replaceChildren(delayed, label);
+      } else {
+        notice.removeAttribute("role");
+        notice.replaceChildren();
       }
     }
 

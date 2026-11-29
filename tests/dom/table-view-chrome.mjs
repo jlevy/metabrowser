@@ -779,10 +779,12 @@ async function main() {
         const scope = document.querySelector(${JSON.stringify(scope)});
         return ${JSON.stringify(syntaxKinds)}.map((kind) => {
           const token = scope.querySelector(${JSON.stringify(classPrefix)} + ".tok-" + kind);
-          return token && getComputedStyle(token).color;
+          if (!token) return null;
+          const style = getComputedStyle(token);
+          return { color: style.color, weight: style.fontWeight };
         });
       })()`);
-    measured.sameSyntaxPalette = {};
+    measured.sameSyntaxStyle = {};
     for (const address of ["types.json", "types.yaml"]) {
       await tableTab(address);
       await chrome.waitFor(
@@ -800,11 +802,20 @@ async function main() {
         'Boolean(document.querySelector("#preview-pane .structured-tree .tok-null"))',
       );
       const tree = await palette("#preview-pane .structured-tree");
-      assert.equal(new Set(tree).size, syntaxKinds.length);
       assert.ok(tree.every(Boolean));
+      assert.equal(new Set(tree.map((part) => part.color)).size, syntaxKinds.length);
+      const weights = await chrome.evaluate(`(() => {
+        const style = getComputedStyle(document.documentElement);
+        return ${JSON.stringify(syntaxKinds)}.map((kind) =>
+          style.getPropertyValue(kind === "key" ? "--weight-normal" : "--weight-bold").trim());
+      })()`);
+      assert.deepEqual(
+        tree.map((part) => part.weight),
+        weights,
+      );
       assert.deepEqual(preview, tree);
       assert.deepEqual(expanded, tree);
-      measured.sameSyntaxPalette[address] = true;
+      measured.sameSyntaxStyle[address] = true;
     }
     await tableTab("invalid.yaml");
     const sourceAction = 'document.querySelector("#preview-pane .notice-row > button")';

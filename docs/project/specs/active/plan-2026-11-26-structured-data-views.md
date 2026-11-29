@@ -113,7 +113,8 @@ The preview, muted count, and trailing chevron form one flat disclosure.
 Clicking the preview expands or collapses the branch in place, and the same control
 retains keyboard focus.
 Field labels, cell values, and preview tokens share the Tree’s syntax palette.
-Array indexes and counts remain muted, and the copy control is separate.
+Keys use `--weight-normal` and scalar values use `--weight-bold`. Array indexes and
+counts remain muted, and the copy control is separate.
 
 Nested fields and sequence indexes keep the table’s cell inset and add one
 `--tree-indent` step per level.
