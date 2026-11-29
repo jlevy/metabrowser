@@ -111,14 +111,16 @@ def _write_folder(root: Path) -> None:
     nested: dict[str, Any] = {"bottom": "value"}
     for depth in range(8, 0, -1):
         nested = {f"depth-{depth}": nested}
-    (root / "copy-fields.json").write_text(
-        json.dumps(
+    (root / "copy-fields.md").write_text(
+        "---\n"
+        + json.dumps(
             {
                 "unbrokenkey" * 15: "A phrase long enough to wrap. " * 15,
                 "short": "value",
                 "nest": nested,
             }
-        ),
+        )
+        + "\n---\n# Copy fields\n",
         encoding="utf-8",
     )
     (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
@@ -302,7 +304,9 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     assert measured["copyFields"] == {
         "longWrapped": True,
         "shortFitsOneLine": True,
+        "shortStaysCompact": True,
         "contained": True,
+        "reservedWidthMatchesIcon": True,
         "upperRight": True,
         "keyboardVisible": True,
         "heightStable": True,

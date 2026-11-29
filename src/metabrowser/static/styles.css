@@ -6720,12 +6720,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-node-grid tbody tr:hover {
   background: transparent;
 }
-.structured-node-cell {
+.structured-node-grid .structured-node-cell {
   position: relative;
   display: flex;
   align-items: center;
+  /* Keep the icon's reserved padding within the field in rendered Markdown,
+     where KPress sets box-sizing by inheritance. */
   box-sizing: border-box;
-  inline-size: max-content;
+  inline-size: fit-content;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
@@ -6735,11 +6737,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-node-cell:has(> .icon-btn) {
   padding-inline-end: calc(var(--icon-btn-size) + var(--section-disclosure-chevron-gap));
 }
-.structured-node-cell > .icon-btn {
+.structured-node-grid .structured-node-cell > .icon-btn {
   /* Stay beside the first line of a wrapped field without sizing the row. */
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
+  box-sizing: border-box;
 }
 .structured-node-cell:is(:hover, :focus-within) > .icon-btn-reveal,
 .structured-node-cell > .icon-btn-reveal.copied {

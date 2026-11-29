@@ -533,9 +533,10 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await tableTab("copy-fields.json");
+    // The Markdown host adds KPress's box-sizing cascade around the shared grid.
+    await chrome.send("Page.navigate", { url: `${base}/view/copy-fields.md` });
     await chrome.waitFor(
-      `document.querySelectorAll('#preview-pane .structured-node-grid tbody button[aria-label^="Copy "]').length >= 4`,
+      `document.querySelectorAll('#preview-pane details.kpress-frontmatter[open] tbody button[aria-label^="Copy "]').length >= 4`,
     );
     measured.copyFields = await chrome.evaluate(`(() => {
       const grid = document.querySelector("#preview-pane .structured-node-grid");
@@ -552,8 +553,10 @@ async function main() {
         const box = field.getBoundingClientRect();
         return {
           wraps: lines.at(-1).top > lines[0].top,
+          compact: box.right < clip.right - icon.width,
           contained: icon.left >= clip.left - 1 && icon.right <= clip.right + 1
             && icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1,
+          sized: Math.abs(icon.width - parseFloat(getComputedStyle(field).getPropertyValue("--icon-btn-size"))) <= 1,
           upperRight: Math.abs(icon.top - box.top) <= 1 && Math.abs(icon.right - box.right) <= 1
             && lines.every((line) => line.right <= icon.left + 1),
         };
@@ -566,7 +569,9 @@ async function main() {
       return {
         longWrapped: geometry[0].every((cell) => cell.wraps),
         shortFitsOneLine: geometry[1].every((cell) => !cell.wraps),
+        shortStaysCompact: geometry[1].every((cell) => cell.compact),
         contained: geometry.flat().every((cell) => cell.contained),
+        reservedWidthMatchesIcon: geometry.flat().every((cell) => cell.sized),
         upperRight: geometry.flat().every((cell) => cell.upperRight),
         keyboardVisible: visible,
         heightStable: rows.every((row, index) => row.getBoundingClientRect().height === rowHeights[index]),
@@ -585,11 +590,19 @@ async function main() {
       );
     }
     await chrome.waitFor(namedField("bottom"));
-    measured.deepCopyFits = await chrome.evaluate(`(() => {
+    measured.deepCopyFits = await chrome.evaluate(`(async () => {
       const cell = (${namedField("bottom")});
-      const icon = cell.querySelector("button").getBoundingClientRect();
-      const bounds = cell.getBoundingClientRect();
-      return icon.left >= bounds.left && icon.right <= bounds.right + 1;
+      const row = cell.closest("tr");
+      await Promise.allSettled(row.getAnimations({subtree: true}).map((motion) => motion.finished));
+      const height = row.getBoundingClientRect().height;
+      const button = cell.querySelector("button");
+      button.focus();
+      const icon = button.getBoundingClientRect();
+      const clip = cell.querySelector(".structured-row-clip").getBoundingClientRect();
+      return icon.left >= clip.left - 1 && icon.right <= clip.right + 1
+        && icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1
+        && document.activeElement === button && getComputedStyle(button).pointerEvents === "auto"
+        && row.getBoundingClientRect().height === height;
     })()`);
     await tableTab("previews.json");
     await chrome.waitFor(
