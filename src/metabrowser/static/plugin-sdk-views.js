@@ -1150,6 +1150,19 @@
     if (!data.ref || refMenuIsSwitching) {
       return;
     }
+    if (global.MetabrowserSourceRoutes) {
+      const href = global.MetabrowserSourceRoutes.refHref(
+        data.ref,
+        Boolean(global.METABROWSER_SOURCE_CHECKOUT),
+        "",
+      );
+      if (href === null) {
+        status.textContent = "This branch or tag cannot be opened from here.";
+      } else {
+        global.location.assign(href);
+      }
+      return;
+    }
     refMenuIsSwitching = true;
     status.textContent = "Opening…";
     /** @type {(leaving: boolean) => void} */

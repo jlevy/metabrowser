@@ -590,6 +590,7 @@ flags = [
     "--bin",       # uv tool dir --bin
     "--hostname",  # gh auth login, status, and refresh, shown when GitHub refuses
     "--scopes",    # gh auth refresh --scopes, shown when GitHub refuses
+    "--template",  # git init --template= creates a checkout for the live history test
 ]
 env = [
     "METABROWSER_METAB",            # which metab the app runs, for a development run

@@ -271,6 +271,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_checkout_revisions.py \
 	tests/test_checkout_tree_source.py \
 	tests/test_checkout_store.py \
+	tests/test_counterpart.py \
 	tests/test_source_ref_selector_origin_session.py \
 	tests/test_cli_source_checkout_golden.py \
 	tests/test_cli_checkout_store_golden.py \

@@ -8,6 +8,8 @@ export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # Repository-relative path of the bundle's shared Lucide license notice.
 app_glyph_license="src/metabrowser/static/source-kind-glyphs.license.txt"
+app_font_directory="apps/macos/Resources/Fonts"
+app_font_files=(SourceSans3-Regular.otf SourceSans3-Semibold.otf SourceSans3-OFL.txt)
 
 die() {
   echo "error: $*" >&2

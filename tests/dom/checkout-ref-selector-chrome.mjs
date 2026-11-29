@@ -618,6 +618,8 @@ const result = {};
 try {
   await chrome.send("Page.enable");
   await chrome.send("Network.enable");
+  // Exercise an existing global-pin client. The source-qualified client has its own trace.
+  await chrome.send("Network.setBlockedURLs", { urls: ["*/static/source-qualified.js*"] });
   // So a request's initiator carries its script's stack, and names its caller.
   await chrome.send("Runtime.enable");
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: LAYOUT_PROBE });

@@ -782,8 +782,10 @@
       }
     }
 
-    async function poll() {
-      if (disposed || polling || !deps.isVisible()) {
+    const qualifiedRef = Boolean(deps.qualifiedHref && shown?.ref);
+
+    async function poll(presented = false) {
+      if (disposed || polling || (!deps.isVisible() && !(presented && qualifiedRef))) {
         return;
       }
       polling = true;
@@ -796,6 +798,18 @@
           accept(response.body);
           etag = response.etag;
           error = null;
+        } else if (
+          qualifiedRef &&
+          response.status === 404 &&
+          /** @type {{code?: unknown} | null} */ (response.body)?.code === "selection_not_found"
+        ) {
+          // The named ref disappeared. Reopen this address for its missing-source page.
+          if (!following) {
+            following = true;
+            deps.reload();
+          }
+          notifyChange();
+          return;
         } else if (response.status === 304) {
           error = null;
         } else {
@@ -807,6 +821,13 @@
         polling = false;
       }
       if (disposed) {
+        return;
+      }
+      if (!deps.isVisible()) {
+        // A presented WKWebView can still be occluded. Follow local ref changes once;
+        // probing the origin and scheduling the next check wait for a visible page.
+        render();
+        notifyChange();
         return;
       }
       if (status?.stale && !status.refreshing && !refreshAskedWhileVisible) {
@@ -916,6 +937,18 @@
      * @returns {Promise<boolean | null>}
      */
     async function goWith(ref) {
+      if (deps.qualifiedHref) {
+        const href = deps.qualifiedHref(ref);
+        if (href === null) {
+          return false;
+        }
+        if (ref === shown?.ref) {
+          deps.reload();
+        } else {
+          deps.navigate(href);
+        }
+        return true;
+      }
       const view = deps.address();
       const response = await deps.request("POST", PIN_ROUTE, {
         body: view === null ? { ref } : { ref, view },
@@ -1146,7 +1179,7 @@
     }
 
     return Object.freeze({
-      start: () => poll(),
+      start: () => poll(true),
       poll,
       requestRefresh,
       refreshNow,
@@ -1323,6 +1356,16 @@
           if (response.status !== 304) {
             try {
               body = await response.json();
+              if (
+                method === "POST" &&
+                route === REFRESH_ROUTE &&
+                window.METABROWSER_TREE_SOURCE !== undefined &&
+                body?.status
+              ) {
+                // The refresh is for the repository. Read its effect for this document's URL.
+                const scoped = await fetch(STATUS_ROUTE, { cache: "no-store" });
+                body.status = scoped.ok ? await scoped.json() : null;
+              }
             } catch {
               body = null;
             }
@@ -1346,6 +1389,15 @@
         },
         reload: () => window.location.reload(),
         navigate: (href) => window.location.assign(href),
+        qualifiedHref:
+          window.METABROWSER_TREE_SOURCE !== undefined
+            ? (ref) =>
+                window.MetabrowserSourceRoutes?.refHref(
+                  ref,
+                  Boolean(window.METABROWSER_SOURCE_CHECKOUT),
+                  window.MetabrowserSourceRoutes.encodedPath(window.location.pathname),
+                ) ?? null
+            : undefined,
         address: () =>
           window.location.pathname.startsWith("/view/") ? window.location.pathname : null,
       },
@@ -1358,9 +1410,17 @@
     document.addEventListener("visibilitychange", controller.onVisibilityChange, {
       signal: listening.signal,
     });
-    // A data request refused as pin_changed: ask the status route now, not at the next
-    // slow poll, so the reload offer appears while the refusal is on screen.
     const polled = controller;
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) {
+          void polled.start();
+        }
+      },
+      { signal: listening.signal },
+    );
+    // Ask for an updated offer immediately when a data request reports pin_changed.
     window.addEventListener("metabrowser:pin-changed", () => void polled.poll(), {
       signal: listening.signal,
     });

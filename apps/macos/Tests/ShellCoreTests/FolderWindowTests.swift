@@ -91,6 +91,112 @@ import WebKit
         #expect(!NSWindow.allowsAutomaticWindowTabbing)
     }
 
+    @Test func titleBarControlsShareTheVisibleTitleBarCenterAtBothWidths() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-layout"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        let mark = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
+        ).view
+        let field = try #require(navigation.subviews.compactMap { $0 as? NSBox }.first)
+        let address = try #require(navigation.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(!address.isEditable && !address.isSelectable)
+        #expect(address.font?.pointSize == 13)
+        #expect(navigation.openInBrowser.target === controller.page)
+        #expect(navigation.openInBrowser.action == #selector(FolderPage.openInDefaultBrowser(_:)))
+        let path = "/tree/branch/main/notes/title-bar.txt"
+        let url = try #require(URL(string: "http://127.0.0.1:8457" + path))
+        navigation.update(FolderNavigationState(url: url, back: true, forward: true))
+        #expect(navigation.copy.isEnabled && navigation.openInBrowser.isEnabled)
+
+        for width in [window.minSize.width, 1_000] {
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            navigation.refit()
+            navigation.layoutSubtreeIfNeeded()
+
+            let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
+            let tolerance = 1 / window.backingScaleFactor
+            for view in [navigation.chooser, navigation.back, navigation.forward, field, navigation.copy,
+                         navigation.openInBrowser, address, mark] {
+                #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
+            }
+            let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
+                - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
+            #expect(arrowSpacing == 5)
+            let iconSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
+                - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
+            #expect(iconSpacing == 4)
+            #expect(address.frame.width >= 65)
+            let compact = width == window.minSize.width
+            #expect(address.stringValue == (compact ? path : url.absoluteString))
+            #expect(address.accessibilityHelp() == (compact ? url.absoluteString : nil))
+        }
+        navigation.update(FolderNavigationState(url: nil, back: false, forward: false))
+        #expect(!navigation.copy.isEnabled && !navigation.openInBrowser.isEnabled)
+        await harness.closeAll()
+    }
+
+    @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let server = try LocalHTTPServer(body: Data("<h1>Fonts</h1>".utf8), contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-font"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let bar = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+
+        let page = controller.page
+        page.attach(ServerEndpoint(origin: origin, entryURL: origin), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url != nil })
+        #expect(!bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "system"
+            })
+            true
+            """)
+        try #require(await eventually(within: .seconds(5)) { bar.usesSystemFont })
+        #expect(bar.chooser.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href + "stale", font: "clean"
+            })
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "unrecognized"
+            })
+            true
+            """)
+        #expect(bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "clean"
+            })
+            true
+            """)
+        #expect(await eventually(within: .seconds(5)) { !bar.usesSystemFont })
+        #expect(!bar.chooser.usesSystemFont)
+        await harness.closeAll()
+    }
+
     /// Two folders open as two windows, and Merge All Windows and Show Tab Bar leave each
     /// alone, even with AppKit's automatic tabbing on: each window disallows tabbing itself.
     @Test func twoFoldersAreTwoWindowsThatMergeAllWindowsLeavesAlone() async throws {

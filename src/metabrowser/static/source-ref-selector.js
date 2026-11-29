@@ -1167,9 +1167,57 @@
       }
     }
 
+    /** @param {string | null} ref */
+    async function openQualified(ref) {
+      const href = deps.qualifiedHref;
+      if (!href) {
+        return;
+      }
+      const commits = deps.tab?.() === COMMITS_TAB;
+      const view = deps.currentView();
+      const root = href(ref, null);
+      const next = commits ? root : href(ref, view);
+      if (next === null || root === null) {
+        state.error = "This source cannot be opened from here.";
+        render();
+        return;
+      }
+      if (next === view) {
+        close();
+        return;
+      }
+      if (next === root || commits) {
+        deps.navigate(next, commits ? COMMITS_LANDING : undefined);
+        return;
+      }
+      state.switching = true;
+      state.error = null;
+      render();
+      try {
+        const response = await deps.request(
+          "HEAD",
+          `/api/file?${new URLSearchParams({ tree_view: next })}`,
+        );
+        if (!disposed) {
+          deps.navigate(response.status === 404 ? root : next);
+        }
+      } catch {
+        state.error = "Could not check the file in this source.";
+      } finally {
+        state.switching = false;
+        if (!disposed) {
+          render();
+        }
+      }
+    }
+
     /** @param {Record<string, string | boolean>} body What the pin route is asked for. */
     async function switchTo(body) {
       if (disposed || state.switching) {
+        return;
+      }
+      if (deps.qualifiedHref) {
+        await openQualified(typeof body.ref === "string" ? body.ref : null);
         return;
       }
       state.switching = true;
@@ -2328,6 +2376,9 @@
             cache: "no-store",
             body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
           });
+          if (method === "HEAD") {
+            return { status: response.status, etag: null, body: null };
+          }
           let parsed = null;
           try {
             parsed = await response.json();
@@ -2360,6 +2411,14 @@
           window.location.reload();
         },
         currentView: () => window.location.pathname,
+        qualifiedHref: window.MetabrowserSourceRoutes
+          ? (ref, view) =>
+              window.MetabrowserSourceRoutes?.refHref(
+                ref,
+                checkout,
+                window.MetabrowserSourceRoutes.encodedPath(view),
+              ) ?? null
+          : undefined,
         // The main tab in front, as the tab bar marks it (static/main-tabs.js).
         tab: () =>
           document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,

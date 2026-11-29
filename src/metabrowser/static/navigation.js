@@ -138,10 +138,17 @@
     const normalized = normalizeTarget(target);
     // Inventory escapes represent native bytes, while URL encoding also escapes
     // ordinary UTF-8 and URL delimiters. Do not encode the identity a second time.
-    let result = ROUTE_PREFIX + encodeIdentityPath(normalized.path);
+    const tree = window.METABROWSER_TREE_SOURCE;
+    const parsed =
+      tree !== undefined && window.METABROWSER_SOURCE_KIND === "git_revision"
+        ? window.MetabrowserSourceRoutes?.encodeGitTarget(normalized.path, normalized.query ?? "")
+        : null;
+    let result =
+      (tree?.href ?? ROUTE_PREFIX) + (parsed?.path ?? encodeIdentityPath(normalized.path));
     try {
-      if (normalized.query) {
-        result += `?${normalized.query}`;
+      const query = parsed?.query ?? normalized.query;
+      if (query) {
+        result += `?${query}`;
       }
       if (normalized.fragment) {
         result += `#${encodeURIComponent(normalized.fragment)}`;
@@ -208,10 +215,12 @@
    * @returns {Readonly<NavigationTarget> | null}
    */
   function parse(pathname, search = "", hash = "") {
-    if (typeof pathname !== "string" || !pathname.startsWith(ROUTE_PREFIX)) {
+    const tree = window.METABROWSER_TREE_SOURCE;
+    const prefix = tree?.href ?? ROUTE_PREFIX;
+    if (typeof pathname !== "string" || !pathname.startsWith(prefix)) {
       return null;
     }
-    const encodedPath = pathname.slice(ROUTE_PREFIX.length);
+    const encodedPath = pathname.slice(prefix.length);
     // A literal backslash is never the canonical spelling (`href` writes `%5C`), and
     // a browser reads one in an http(s) path as a separator.
     if (encodedPath.includes("\\")) {
@@ -223,18 +232,16 @@
     }
 
     try {
-      const decodedSegments = rawSegments.map(pathFromUrl);
-      if (
-        decodedSegments.some(
-          (segment) => segment.includes("/") || segment.includes("\\") || segment.includes("\0"),
-        )
-      ) {
+      const query = stripPrefix(search, "?");
+      const git = tree !== undefined && window.METABROWSER_SOURCE_KIND === "git_revision";
+      const path = git ? window.MetabrowserSourceRoutes?.decodeGitTarget(encodedPath, query) : null;
+      const decodedSegments = git ? [] : rawSegments.map(pathFromUrl);
+      if (git ? !path : decodedSegments.some((segment) => segment.includes("/"))) {
         return null;
       }
-      const logicalPath = decodedSegments.join("/");
       /** @type {NavigationTarget} */
-      const target = { path: logicalPath };
-      const encodedQuery = stripPrefix(search, "?");
+      const target = { path: path?.path ?? decodedSegments.join("/") };
+      const encodedQuery = path?.query ?? query;
       const encodedFragment = stripPrefix(hash, "#");
       if (encodedQuery) {
         target.query = encodedQuery;
@@ -1468,6 +1475,11 @@
       return attachedController.current();
     },
     href,
+    /** @param {MetabrowserTreeSourceKind} kind @param {string} selector @param {string | Uint8Array} [path] @param {string} [fragment] */
+    treeHref: (kind, selector, path, fragment) =>
+      window.MetabrowserSourceRoutes?.codeHref(kind, selector, path, fragment) ?? null,
+    /** @param {string} address */
+    rawHref: (address) => window.MetabrowserSourceRoutes?.rawHref(address) ?? address,
     /**
      * @param {NavigationTarget} target
      * @param {{viewId?: string}=} options

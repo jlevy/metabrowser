@@ -915,14 +915,16 @@ def test_a_pins_shell_adds_the_startup_scripts_the_budget_check_reports(
     served: tuple[TestClient, _Origin],
 ) -> None:
     # devtools/check_startup_scripts.py cannot acquire a repository on every lint, so
-    # it reports a pin's shell as a folder's plus server.PIN_STARTUP_SCRIPTS. This is
-    # the real pin's shell held to that list. Rendering the folder's replaces the
-    # served pin, so the pin's is read first.
+    # it reports a pin's additional startup scripts using the lists in server.py.
+    # Rendering the folder's replaces the served pin, so read the pin's first.
     client, _origin = served
     pin = check_startup_scripts.startup_script_paths(client.get("/view/").text)
     folder = check_startup_scripts.startup_script_paths(check_startup_scripts.render_folder_shell())
-    added = [f"/static/{name}" for name in server.PIN_STARTUP_SCRIPTS]
-    assert added == ["/static/git-path.js"]
+    added = [
+        f"/static/{name}"
+        for name in (*server.PIN_STARTUP_SCRIPTS, *server.SOURCE_ROUTE_STARTUP_SCRIPTS)
+    ]
+    assert added == ["/static/git-path.js", "/static/source-qualified.js"]
     assert sorted(pin) == sorted(folder + added)
     assert not set(added) & set(folder)
 

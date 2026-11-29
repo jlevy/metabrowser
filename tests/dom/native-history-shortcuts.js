@@ -15,7 +15,21 @@ const nextUrl = "http://127.0.0.1:8457/view/README.md#readme";
 function load({ advertised, installed }) {
   const document = new FakeDocument();
   const messages = [];
-  const window = { document, location: { href: firstUrl } };
+  const fontObservers = new Set();
+  class MutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(element, options) {
+      assert.equal(element, document.documentElement);
+      assert.equal(options.attributeFilter[0], "data-app-font");
+      fontObservers.add(this.callback);
+    }
+    disconnect() {
+      fontObservers.delete(this.callback);
+    }
+  }
+  const window = { document, location: { href: firstUrl }, MutationObserver };
   window.window = window;
   if (advertised) {
     window.metabrowserHost = { actions: ["navigation-history"] };
@@ -60,6 +74,7 @@ function load({ advertised, installed }) {
   return {
     build,
     document,
+    fontObservers,
     key,
     keymap,
     messages,
@@ -138,6 +153,22 @@ assert.deepEqual(takeMessages(), [
   { kind: "reveal", visible: false, url: nextUrl },
   { kind: "state", url: nextUrl },
 ]);
+
+const fontPage = load({ advertised: true, installed: true });
+const fontBridge = fontPage.window.MetabrowserNativeNavigation;
+fontPage.messages.length = 0;
+fontPage.document.documentElement.setAttribute("data-app-font", "system");
+fontBridge.setState({ back: false, forward: false });
+fontPage.document.documentElement.setAttribute("data-app-font", "clean");
+for (const report of fontPage.fontObservers) {
+  report();
+}
+assert.deepEqual(fontPage.messages, [
+  { kind: "interface-font", url: firstUrl, font: "system" },
+  { kind: "interface-font", url: firstUrl, font: "clean" },
+]);
+fontPage.keymap.dispose();
+assert.equal(fontPage.fontObservers.size, 0);
 
 console.log("OK native history keyboard bridge");
 for (const message of traffic) {

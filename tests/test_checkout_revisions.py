@@ -457,6 +457,45 @@ def test_qualified_file_reads_follow_the_named_source_without_switching_the_chec
     }
 
 
+def test_qualified_file_head_checks_paths_without_reading_previews(
+    served: TestClient, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git import content_routes
+
+    folder = checkout / "nested"
+    folder.mkdir()
+    note = folder / "note.txt"
+    note.write_text("This body is not part of the probe.\n", encoding="utf-8")
+    git(checkout, "add", "nested")
+    git(checkout, "commit", "-q", "-m", "nested", "--", "nested")
+    _pin(served, oid=FEATURE)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a qualified HEAD must not build the file preview or folder index")
+
+    monkeypatch.setattr(server, "_api_file_impl", forbidden)
+    monkeypatch.setattr(content_routes, "git_revision_file", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "read_blob", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "blob_index", forbidden)
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    for source in ("/tree/worktree/", "/tree/branch/topic/"):
+        for path, status in (("nested/note.txt", 200), ("nested/", 200), ("nested/missing", 404)):
+            response = served.head(
+                "/api/file", params={"tree_view": source + path}, headers=browser
+            )
+            assert (response.status_code, response.content) == (status, b""), (source, path)
+            assert response.headers["Cache-Control"] == "no-store"
+            assert "Content-Length" not in response.headers
+
+    opaque = served.head(
+        "/api/file",
+        params={"tree_view": "/tree/worktree/nested/note.txt"},
+        headers={"Origin": "null"},
+    )
+    assert opaque.status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+
+
 def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
     served: TestClient, checkout: Path
 ) -> None:
@@ -599,6 +638,41 @@ def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate
     live = served.get("/api/file", params={"path": "README.md"}).json()
     assert live["content"] == EDITED_README
     assert _pin(served, working_tree=True)["changed"] is False
+
+
+def test_tree_shell_canonicalizes_its_source_and_uses_the_selected_trust_profile(
+    served: TestClient, checkout: Path
+) -> None:
+    git(checkout, "branch", "team/topic", FEATURE)
+    entered = served.get("/tree/branch/team%2ftopic?plain=1", follow_redirects=False)
+    assert entered.status_code == 307
+    assert entered.headers["location"] == "/tree/branch/team%2Ftopic/?plain=1"
+    named = served.get("/tree/branch/team%2Ftopic/FEATURE.md")
+    assert named.status_code == 200
+    assert "script-src 'nonce-" in named.headers["content-security-policy"]
+    assert "window.METABROWSER_TREE_SOURCE=" in named.text
+    assert f'{{"href": "/tree/branch/team%2Ftopic/", "oid": "{FEATURE}"}}' in named.text
+    assert '<a href="/tree/branch/team%2Ftopic/" class="header-path" id="header-home"' in named.text
+    scripts = re.findall(r'<script src="([^"?]+)', named.text)
+    assert scripts.index("/static/source-qualified.js") < scripts.index("/static/navigation.js")
+    live = served.get("/tree/worktree/README.md")
+    assert live.status_code == 200
+    assert '{"href": "/tree/worktree/", "oid": null}' in live.text
+    missing = served.get("/tree/branch/absent/README.md")
+    assert (missing.status_code, missing.headers["cache-control"]) == (404, "no-cache")
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+
+def test_tree_shell_accepts_browser_and_cli_directory_addresses(
+    served: TestClient, checkout: Path
+) -> None:
+    folder = checkout / "team docs"
+    folder.mkdir()
+    (folder / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    for suffix in ("", "/"):
+        response = served.get(f"/tree/worktree/team%20docs{suffix}", follow_redirects=False)
+        assert response.status_code == 200
+        assert '<a href="/tree/worktree/" class="header-path" id="header-home"' in response.text
 
 
 _SELECTOR_ROW = re.compile(r'<div class="source-ref-selector" id="source-ref-selector".*?</div>')

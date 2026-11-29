@@ -1874,7 +1874,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -2086,7 +2086,9 @@ export function describePull(envelope, page) {
   // The PR's head ref belongs to a mirror. A checkout can link to a PR
   // head that it is already serving.
   const canOpenHead = page.checkoutPin !== true || envelope.pin === head;
-  if (canOpenHead && envelope.pin !== null && head !== "") {
+  if (page.sourceRoutes === true && head !== "") {
+    model.browse = { kind: "link", at: head };
+  } else if (canOpenHead && envelope.pin !== null && head !== "") {
     model.browse = { kind: "link", at: envelope.pin };
     if (envelope.pin !== head) {
       // A branch, a tag, or another pull request. Nothing is wrong, so nothing is said:
@@ -2132,8 +2134,8 @@ export function describePull(envelope, page) {
       // shows that head. A diff of another commit has no branch it is on. A checkout can
       // open only the head it serves, and then under no ref of its own.
       branch:
-        canOpenHead && head !== "" && comparison.right === head
-          ? { ref: page.checkoutPin === true ? null : headRef }
+        (canOpenHead || page.sourceRoutes === true) && head !== "" && comparison.right === head
+          ? { ref: page.checkoutPin === true && page.sourceRoutes !== true ? null : headRef }
           : null,
     };
   }
@@ -2518,6 +2520,7 @@ export function renderedTextsHeld() {
  *   } | null,
  *   checkoutHead?: string | null,
  *   checkoutPin?: boolean,
+ *   sourceRoutes?: boolean,
  * }} options
  */
 export function createPullController(deps, options) {
@@ -2923,6 +2926,7 @@ export function createPullController(deps, options) {
       waitForReader: reader !== null && !readerAsked && envelope?.reason !== "not_github",
       checkoutHead: options.checkoutHead ?? null,
       checkoutPin: options.checkoutPin === true,
+      sourceRoutes: options.sourceRoutes === true,
       listed: deps.listed?.(envelope?.source ?? null, options.number) ?? null,
     };
   }
@@ -6665,6 +6669,10 @@ export function mountPullPage(container, ctx, mb) {
     if (browse === null) {
       return {};
     }
+    if (window.METABROWSER_SOURCE_ROUTES === true) {
+      const detail = `Open ${what} on this pull request’s head`;
+      return { "data-tip-text": detail, "aria-label": `${label}: ${detail}` };
+    }
     const at = mb.shortCommit(browse.at);
     const detail =
       browse.kind === "link"
@@ -6683,6 +6691,20 @@ export function mountPullPage(container, ctx, mb) {
    * @param {BrowseCode | null} browse
    */
   function fileLink(path, line, browse) {
+    if (browse !== null && path && window.METABROWSER_SOURCE_ROUTES === true) {
+      const href = mb.navigation.treeHref?.(
+        "pull",
+        String(number),
+        path,
+        line === null ? undefined : `L${line}`,
+      );
+      if (href) {
+        const label = line === null ? path : `${path}:${line}`;
+        return h("a", { href, class: "github-pull-file", ...opensAt(label, path, browse) }, [
+          label,
+        ]);
+      }
+    }
     const wire = mb.sourceKind() === "git_revision" && path !== "" ? gitPathWire(path) : null;
     if (wire === null || (checkoutPin && browse === null)) {
       return h("span", { class: "github-pull-file" }, [path]);
@@ -6716,7 +6738,8 @@ export function mountPullPage(container, ctx, mb) {
    * @param {BrowseCode} browse
    */
   function browseControl(browse) {
-    const root = mb.navigation.href({ path: "" });
+    const root =
+      mb.navigation.treeHref?.("pull", String(number)) ?? mb.navigation.href({ path: "" });
     const tip = opensAt("Browse code", "the code", browse);
     if (browse.kind === "link") {
       return h("a", { href: root, ...tip }, ["Browse code"]);
@@ -7335,10 +7358,12 @@ export function mountPullPage(container, ctx, mb) {
       );
       retellAges(mb, opened.row);
       if (opened.browse !== null) {
+        const href = mb.navigation.treeHref?.("pull", String(number));
         numbered.set("browse", {
           element: opened.browse,
-          run:
-            model.browse?.kind === "link"
+          run: href
+            ? () => window.location.assign(href)
+            : model.browse?.kind === "link"
               ? () => mb.navigation.open({ path: "" })
               : () => controller.browseCode(root),
         });
@@ -10393,6 +10418,7 @@ export function mountPullPage(container, ctx, mb) {
       reader: ctx.reader ?? null,
       checkoutHead: mb.sourceKind() === "filesystem" ? (mb.repository?.revision ?? null) : null,
       checkoutPin,
+      sourceRoutes: window.METABROWSER_SOURCE_ROUTES === true,
     },
   );
   document.addEventListener(

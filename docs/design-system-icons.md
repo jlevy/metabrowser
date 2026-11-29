@@ -351,7 +351,8 @@ The title carries the meaning; the symbol only marks the tab.
 | `chevron.backward` | SF Symbol | Go back in the current project. Hold to open Back History | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
 | `chevron.forward` | SF Symbol | Go forward in the current project. Hold to open Forward History | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
 | `link` | SF Symbol | Copy the current internal address | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
-| `ellipsis` | SF Symbol | Show the full internal address when the field is narrow | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
+| `checkmark` | SF Symbol | Confirm the internal address was copied | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
+| `arrow.up.right` | SF Symbol | Open the current internal address in the default browser | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
 | `arrow.triangle.branch` | SF Symbol | An open pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `pencil.circle` | SF Symbol | A draft pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `xmark.circle` | SF Symbol | A closed pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |

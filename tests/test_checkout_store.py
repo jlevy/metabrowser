@@ -155,6 +155,50 @@ def served(folder: _Folder) -> Iterator[TestClient]:
         yield client
 
 
+def test_a_copied_origin_commit_url_reads_the_cached_commit_on_a_cold_checkout(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.cache.lender import checkout_origin
+    from metabrowser.checkout_store import acquire_checkout_store
+
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+
+    def no_fetch(_source: object) -> str:
+        pytest.fail("opening a cached commit address must not fetch")
+
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", no_fetch)
+    server._set_root_dir(folder.checkout)
+    # A one-shot application has no startup worker to open the existing store.
+    with TestClient(server.app) as client:
+        store = checkout_store.checkout_store(server.app)
+        assert store is not None and store.session is None
+        local = client.get(f"/commit/{folder.behind}")
+        assert local.status_code == 200
+        assert "window.METABROWSER_TREE_SOURCE=" not in local.text
+        assert store.session is None
+
+        address = f"/commit/{folder.ahead}/m6"
+        page = client.get(address)
+        assert page.status_code == 200 and page.url.path == address
+        assert "window.METABROWSER_TREE_SOURCE=" in page.text
+        source_href = f"/tree/rev/{folder.ahead}/"
+        assert source_href in page.text
+        commit = client.get(
+            f"/api/git/commit/{folder.ahead}",
+            params={"_mb_source": source_href, "_mb_revision": folder.ahead},
+        )
+        assert commit.status_code == 200
+        assert commit.json()["commit"]["id"] == folder.ahead
+        assert client.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+        missing = client.get(f"/commit/{'f' * len(folder.ahead)}")
+        assert missing.status_code == 200
+        assert "window.METABROWSER_TREE_SOURCE=" not in missing.text
+
+
 # ── The list ─────────────────────────────────────────────────────────
 
 

@@ -7,19 +7,33 @@ final class NavigationTitleBar: NSView {
     let back = NavigationArrow(.back)
     let forward = NavigationArrow(.forward)
     let copy = NSButton()
-    private let address = NSButton()
+    let openInBrowser = NSButton()
+    private let address = NSTextField(labelWithString: "")
     private let field = NSBox()
+    private let linkIcon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+    private let copiedIcon = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
     private let backHint = NavigationKeycap("[")
     private let forwardHint = NavigationKeycap("]")
-    private var details: NSPopover?
     private var currentURL: URL?
     private var hintsVisible = false
     private var copyFeedback: Task<Void, Never>?
-    private var showingCopyFeedback = false
-    var validatedURL: (() -> URL?)?
+    var usesSystemFont = false {
+        didSet {
+            guard usesSystemFont != oldValue else { return }
+            chooser.usesSystemFont = usesSystemFont
+            address.font = addressFont
+            needsLayout = true
+            updateAddressText()
+        }
+    }
+
+    private var addressFont: NSFont {
+        let size: CGFloat = 13
+        return usesSystemFont ? .systemFont(ofSize: size) : NativeInterfaceFont.font(ofSize: size)
+    }
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 28))
+        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
         chooser.sizesToTitle = false
         field.boxType = .custom
         field.cornerRadius = 6
@@ -28,24 +42,27 @@ final class NavigationTitleBar: NSView {
         field.fillColor = .quaternarySystemFill
         field.setAccessibilityElement(false)
 
-        copy.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+        copy.image = linkIcon
         copy.imagePosition = .imageOnly
         copy.toolTip = "Internal Metabrowser server URL · Click to copy"
         copy.setAccessibilityLabel("Copy internal Metabrowser server URL")
-        address.target = self
-        address.action = #selector(showDetails)
-        address.toolTip = "Show full internal Metabrowser server URL"
-        address.setAccessibilityLabel("Show full internal Metabrowser server URL")
-        address.alignment = .natural
-        address.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        address.cell?.lineBreakMode = .byTruncatingMiddle
-        (address.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
-        for button in [copy, address] {
+        openInBrowser.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
+        openInBrowser.imagePosition = .imageOnly
+        openInBrowser.toolTip = "Open in default browser"
+        openInBrowser.setAccessibilityLabel("Open in default browser")
+        for button in [copy, openInBrowser] {
             button.setButtonType(.momentaryChange)
             button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
         }
-        address.isBordered = false
-        for view in [chooser, back, forward, field, copy, address, backHint, forwardHint] {
+
+        address.setAccessibilityLabel("Internal Metabrowser server URL")
+        address.textColor = .secondaryLabelColor
+        address.font = addressFont
+        address.lineBreakMode = .byTruncatingMiddle
+        address.usesSingleLineMode = true
+        address.maximumNumberOfLines = 1
+        for view in [chooser, back, forward, field, copy, openInBrowser, address, backHint, forwardHint] {
             addSubview(view)
         }
         update(FolderNavigationState(url: nil, back: false, forward: false))
@@ -83,22 +100,44 @@ final class NavigationTitleBar: NSView {
 
     override func layout() {
         super.layout()
-        let chooserWidth = max(0, min(174, 126 + (bounds.width - 310) * 0.21, bounds.width - 110))
+        let controlHeight: CGFloat = 22
+        let chooserHeight: CGFloat = 28
+        // AppKit gives both title-bar accessories the full title-bar height.
+        let controlY = bounds.midY - controlHeight / 2
+        let arrowWidth: CGFloat = 27
+        let controlGap: CGFloat = 5
+        let iconWidth: CGFloat = 23
+        let iconGap: CGFloat = 4
+        let addressInset = 1 + 2 * (iconWidth + iconGap)
+        let addressTrailingInset: CGFloat = 3
+        let fieldMinimumWidth = addressInset + 65 + addressTrailingInset
+        let chooserWidth = max(0, min(
+            174, 126 + (bounds.width - 310) * 0.21,
+            bounds.width - 2 * arrowWidth - 3 * controlGap - fieldMinimumWidth))
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
-        position(chooser, at: 0, y: 0, width: chooserWidth, height: 28)
-        position(back, at: chooserWidth + 3, y: 3, width: 27, height: 22)
-        position(forward, at: chooserWidth + 30, y: 3, width: 27, height: 22)
-        let fieldX = chooserWidth + 62
+        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: chooserWidth, height: chooserHeight)
+        let backX = chooserWidth + controlGap
+        let forwardX = backX + arrowWidth + controlGap
+        position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
+        position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
+        let fieldX = forwardX + arrowWidth + controlGap
         let fieldWidth = max(0, bounds.width - fieldX)
-        position(field, at: fieldX, y: 3, width: fieldWidth, height: 22)
-        position(copy, at: fieldX + 1, y: 3, width: 23, height: 22)
-        position(address, at: fieldX + 24, y: 3, width: max(0, fieldWidth - 27), height: 22)
-        position(backHint, at: chooserWidth + 16, y: 0, width: 14, height: 14)
-        position(forwardHint, at: chooserWidth + 43, y: 0, width: 14, height: 14)
-        updateAddressTitle()
+        position(field, at: fieldX, y: controlY, width: fieldWidth, height: controlHeight)
+        position(copy, at: fieldX + 1, y: controlY, width: iconWidth, height: controlHeight)
+        position(openInBrowser, at: fieldX + 1 + iconWidth + iconGap, y: controlY,
+                 width: iconWidth, height: controlHeight)
+        let textHeight = min(controlHeight, ceil(address.cell?.cellSize.height ?? controlHeight))
+        position(
+            address, at: fieldX + addressInset, y: bounds.midY - textHeight / 2,
+            width: max(0, fieldWidth - addressInset - addressTrailingInset), height: textHeight)
+        let hintSize: CGFloat = 14
+        let hintY = controlY - 3
+        position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        updateAddressText()
     }
 
     func update(_ state: FolderNavigationState, interactive: Bool = true) {
@@ -109,17 +148,15 @@ final class NavigationTitleBar: NSView {
         back.isEnabled = interactive && state.back
         forward.isEnabled = interactive && state.forward
         copy.isEnabled = interactive && currentURL != nil
-        address.isEnabled = interactive && currentURL != nil
-        updateAddressTitle()
+        openInBrowser.isEnabled = copy.isEnabled
+        updateAddressText()
         showHints(hintsVisible)
     }
 
     func resetTransientUI(clearHints: Bool = true) {
-        details?.close()
-        details = nil
         copyFeedback?.cancel()
-        showingCopyFeedback = false
-        updateAddressTitle()
+        copyFeedback = nil
+        copy.image = linkIcon
         if clearHints { showHints(false) }
     }
 
@@ -131,37 +168,32 @@ final class NavigationTitleBar: NSView {
 
     func showCopied() {
         copyFeedback?.cancel()
-        showingCopyFeedback = true
-        updateAddressTitle()
+        copy.image = copiedIcon
         NSAccessibility.post(
-            element: copy, notification: .announcementRequested,
-            userInfo: [.announcement: "URL copied"])
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: "URL copied", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         copyFeedback = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled, let self else { return }
-            showingCopyFeedback = false
-            updateAddressTitle()
+            copy.image = linkIcon
+            copyFeedback = nil
         }
     }
 
-    private func updateAddressTitle() {
-        address.image = nil
-        address.imagePosition = .noImage
-        if showingCopyFeedback {
-            address.title = "URL copied"
-        } else if let url = currentURL {
-            if address.bounds.width < 65 {
-                address.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
-                address.imagePosition = .imageOnly
-                address.title = ""
-            } else {
-                let full = url.absoluteString
-                let size = (full as NSString).size(withAttributes: [.font: address.font ?? NSFont.systemFont(ofSize: 11)])
-                address.title = size.width <= address.bounds.width ? full : compactPath(of: url)
-            }
-        } else {
-            address.title = ""
+    private func updateAddressText() {
+        guard let url = currentURL else {
+            address.stringValue = ""
+            address.toolTip = nil
+            address.setAccessibilityHelp(nil)
+            return
         }
+        let full = url.absoluteString
+        let width = (full as NSString).size(withAttributes: [.font: addressFont]).width
+        let available = address.cell?.titleRect(forBounds: address.bounds).width ?? address.bounds.width
+        let fits = width <= available
+        address.stringValue = fits ? full : compactPath(of: url)
+        address.toolTip = fits ? nil : full
+        address.setAccessibilityHelp(fits ? nil : full)
     }
 
     private func compactPath(of url: URL) -> String {
@@ -171,42 +203,6 @@ final class NavigationTitleBar: NSView {
         let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
         return path + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
             + (parts.percentEncodedFragment.map { "#" + $0 } ?? "")
-    }
-
-    @objc private func showDetails() {
-        guard let url = validatedURL?(), url.absoluteString == currentURL?.absoluteString else { return }
-        resetTransientUI()
-        let full = NSTextField(string: url.absoluteString)
-        full.isEditable = false
-        full.isSelectable = true
-        full.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        full.setAccessibilityLabel("Internal Metabrowser server URL")
-
-        let width = min(680, max(290, (window?.frame.width ?? 480) - 36))
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 76))
-        full.frame = NSRect(x: 12, y: 43, width: width - 24, height: 22)
-        content.addSubview(full)
-        let open = NSButton(title: "Open in Default Browser", target: self, action: #selector(openAddress))
-        open.sizeToFit()
-        open.frame.origin = NSPoint(x: width - 12 - open.frame.width, y: 9)
-        content.addSubview(open)
-        let controller = NSViewController()
-        controller.view = content
-        let popover = NSPopover()
-        popover.contentViewController = controller
-        popover.contentSize = content.frame.size
-        popover.behavior = .transient
-        details = popover
-        popover.show(relativeTo: address.bounds, of: address, preferredEdge: .minY)
-        full.window?.makeFirstResponder(full)
-    }
-
-    @objc private func openAddress() {
-        guard details?.isShown == true, let url = validatedURL?(),
-              url.absoluteString == currentURL?.absoluteString
-        else { return }
-        NSWorkspace.shared.open(url)
-        details?.performClose(nil)
     }
 
     var ownsFocus: Bool {

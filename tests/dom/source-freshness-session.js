@@ -696,6 +696,39 @@ async function run() {
   const checkoutBranch = await runCheckoutBranch();
   const refreshNow = await runRefreshNow();
 
+  {
+    const page = createPage();
+    const initial = {
+      ...recorded.refreshed,
+      pin: recorded.stale.pin,
+      latest: recorded.stale.pin,
+      stale: false,
+      probe_every_s: null,
+    };
+    page.setStatus(initial);
+    const controller = freshness.createController(
+      { ...page.deps, qualifiedHref: () => "/tree/branch/topic/README.md" },
+      { shown: { pin: initial.pin, ref: initial.ref } },
+    );
+    await page.start(controller);
+    page.observe("a qualified branch settles");
+    page.setStatus({
+      ...initial,
+      pin: recorded.refreshed.pin,
+      latest: recorded.refreshed.pin,
+    });
+    await controller.poll();
+    await settle();
+    const changed = page.observe("a qualified branch follows a new tip through the ordinary poll");
+    assert(changed.reloads === 1, "the qualified head did not reload its own URL");
+    assert(
+      changed.requests.every((request) => request.startsWith("GET /api/source/status")),
+      "a qualified follow tried to switch the session",
+    );
+    steps.push(changed);
+    controller.dispose();
+  }
+
   // One page through a whole refresh, which moves its branch: the server follows the
   // branch, and the page goes with it, with nothing to accept.
   {

@@ -159,6 +159,7 @@ the last column names.
 | Route | Selects | Path is | Contract |
 | --- | --- | --- | --- |
 | `/view/<path>` | Content in the served folder or pinned revision; `/view/` is the root | A served-root-relative path, or a `GitPath` wire on a pin | [Server and Content](arch-server-and-content.md) |
+| `/tree/<source>/<path>` | Code from an explicit Git source | A typed source selector, followed by a path in that source | [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
 | `/view/<container>/<inner>` | One entry inside a container file | A container’s address, then a path within it | [Plugin System](arch-plugin-system.md) |
 | `/raw-worktree/<path>` | A standalone resource in the checkout’s working tree, including relative URLs inside HTML | A working-tree path | [Server and Content](arch-server-and-content.md) |
 | `/commit/<rev>` | A commit’s change set against its first parent | A full commit ID; the page refuses anything else as `revision_not_full` | [Git](arch-git.md) |
@@ -173,11 +174,19 @@ the last column names.
 A revision is not a path in the served tree, so it gets its own route rather than a
 sigil inside `/view/`, where it would collide with a real file or need an escape every
 path handler would have to know.
-After the route, the shape is always `<container address>/<inner path>`, the container
-contract written as a URL: `/view/changes.patch/src/app.py`, `/commit/<rev>/src/app.py`,
-and `/pull/7/files/src/app.py` are one grammar over three address spaces.
-A branch is not an address space: opening a repository resolves it to a full commit and
-pins a `GitRevisionSubject`, and `/view/<path>` then addresses content by `GitPath`.
+The View, Commit, and Pulls routes put the inner path after the container address, as in
+`/view/changes.patch/src/app.py`, `/commit/<rev>/src/app.py`, and
+`/pull/7/files/src/app.py`. An explicit code address uses `/tree/worktree/`,
+`/tree/branch/<name>/`, `/tree/tag/<name>/`, `/tree/rev/<full-oid>/`, or
+`/tree/pull/<number>/` before the file path.
+Branch and tag names are one percent-encoded segment, including any slash in the name.
+The remote form is `/tree/remote/<remote%2Fbranch>/`. A virtual entry in a Git-backed
+container uses `_mb_entry` with the container file in the pathname.
+A branch or pull address follows its named ref.
+A revision address serves its exact commit, and a working-tree address reads the live
+checkout. The same address works on direct open, reload, and browser or native WebKit
+history. The server resolves the address for the request, so another window continues to
+read its own source.
 
 Route invariants:
 

@@ -88,12 +88,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Puts `page`'s view in the window, filling it, and names the window for its folder.
     private func host(_ page: FolderPage) {
         page.host = self
+        navigationBar.openInBrowser.target = page
         let view = page.view
         view.frame = pageHost.bounds
         view.autoresizingMask = [.width, .height]
         pageHost.addSubview(view)
         if let session = page.session { showTitle(session.title, windowTitle: session.windowTitle) }
-        pageNavigationChanged()
+        page.refreshNavigationPresentation()
     }
 
     /// Shows `newPage` in place of the page the window shows now, which is left with no
@@ -205,7 +206,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 extension BrowserWindowController {
     private func wireNavigation() {
         let bar = navigationBar
-        bar.validatedURL = { [weak self] in self?.page.navigationState.url }
+        bar.openInBrowser.action = #selector(FolderPage.openInDefaultBrowser(_:))
         for arrow in [bar.back, bar.forward] {
             arrow.target = self
             arrow.action = #selector(advance(_:))
@@ -234,6 +235,7 @@ extension BrowserWindowController {
         if !interactive { clearNavigationHints() }
         lastNavigationState = state
         lastHistoryItem = item
+        navigationBar.usesSystemFont = page.usesSystemFont
         navigationBar.update(state, interactive: interactive)
     }
 

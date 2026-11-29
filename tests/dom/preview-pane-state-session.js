@@ -385,6 +385,7 @@ const SHELL_FUNCTIONS = [
   "beginViewCompositionLoad",
   "selectFile",
   "openedFileOutcome",
+  "scopedEventSource",
   "_createInventoryEventSource",
   "showNavigationLanding",
   "settleUnclaimedPreview",

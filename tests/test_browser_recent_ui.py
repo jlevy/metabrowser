@@ -543,7 +543,7 @@ def test_deep_catalog_changes_repair_recent_without_widening_tree_sse() -> None:
     assert "markRecentTotalAsRetainedLowerBound(" in catalog
     assert "recentCatalogEffect.retainedLowerBound" in catalog
     assert "scheduleRecentAuthoritativeRefetch()" in catalog
-    assert 'new EventSource("/api/events?scope=root-depth-2")' in source
+    assert 'scopedEventSource("/api/events?scope=root-depth-2")' in source
     model = _function_source(_read_tree_filter_model(), "applyRecentCatalogChange")
     assert "change.non_file_paths" in model
     assert "removeRecentEntriesByPrefix(entries, removalPrefixes)" in model

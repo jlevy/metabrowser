@@ -114,7 +114,8 @@ function renderPdf(container, ctx) {
 
   const doc = container.ownerDocument;
   // One address for the viewer and every action, so they cannot name different files.
-  const rawUrl = `/raw?path=${encodeURIComponent(ctx.path)}`;
+  const raw = `/raw?path=${encodeURIComponent(ctx.path)}`;
+  const rawUrl = mb.navigation?.rawHref?.(raw) ?? raw;
   const shown = displayPath(ctx.path);
   const name = shown.slice(shown.lastIndexOf("/") + 1) || shown;
 

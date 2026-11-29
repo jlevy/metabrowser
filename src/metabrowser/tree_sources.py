@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlencode
 
 from starlette.datastructures import QueryParams
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from metabrowser.checkout_revisions import checkout_revisions
 from metabrowser.content_errors import ContentReadError
@@ -79,21 +80,39 @@ def _read_source(params: QueryParams) -> tuple[TreeSource, str | None] | None:
     return route.source, revisions[0] if revisions else None
 
 
+def _filesystem_identity(view: TreeRoute) -> str:
+    try:
+        return canonical_inventory_path(os.fsdecode(b"/".join(view.path)))
+    except (UnicodeError, ValueError) as exc:
+        raise InvalidSelectionError("invalid file path") from exc
+
+
 def _file_query(params: QueryParams, view: TreeRoute, subject: RepositorySubject) -> bytes:
     if subject.filesystem_root is None:
         from metabrowser.git.tree_source import GitPath
 
         path = GitPath.from_segments(*view.path).to_wire()
     else:
-        try:
-            path = canonical_inventory_path(os.fsdecode(b"/".join(view.path)))
-        except (UnicodeError, ValueError) as exc:
-            raise InvalidSelectionError("invalid file path") from exc
+        path = _filesystem_identity(view)
     ordinary = [
         (key, value) for key, value in params.multi_items() if key not in {_FILE_VIEW_PARAM, "path"}
     ]
     ordinary.append(("path", path))
     return urlencode(ordinary).encode("ascii")
+
+
+async def _file_view_exists(view: TreeRoute, subject: RepositorySubject) -> bool:
+    pin = as_git_revision_subject(subject)
+    if pin is not None:
+        from metabrowser.git.tree_source import GitPath, follow_git_symlinks
+
+        tree = pin.tree_source
+        entry = await tree.resolve_path(GitPath.from_segments(*view.path))
+        if entry is not None and entry.is_symlink:
+            entry = await follow_git_symlinks(tree, entry)
+        return entry is not None and (not entry.is_blob or entry.size is not None)
+    handle = await asyncio.to_thread(subject.content.resolve, _filesystem_identity(view))
+    return handle is not None and (handle.is_file or handle.is_dir)
 
 
 def _reuse_root_index(app: Starlette, subject: RepositorySubject) -> None:
@@ -241,9 +260,19 @@ class TreeSourceReads:
                 raise InvalidSelectionError("an explicit source is only accepted on reads")
             async with open_tree_source(scope["app"], source, revision=revision) as subject:
                 scope[_BOUND_SOURCE] = source
-                if file_view is not None:
-                    scope["query_string"] = _file_query(params, file_view, subject)
                 with source_for_read(subject):
+                    if file_view is not None:
+                        if method == "HEAD":
+                            exists = await _file_view_exists(file_view, subject)
+                            response = Response(
+                                status_code=200 if exists else 404,
+                                headers={"Cache-Control": "no-store"},
+                            )
+                            # The preview body size is unknown until it is built.
+                            del response.headers["Content-Length"]
+                            await response(scope, receive, send_response)
+                            return
+                        scope["query_string"] = _file_query(params, file_view, subject)
                     await self.app(scope, receive, send_response)
         except (SelectionError, ContentReadError) as exc:
             if started:

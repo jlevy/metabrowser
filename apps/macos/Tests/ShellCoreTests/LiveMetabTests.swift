@@ -1,5 +1,8 @@
+import AppKit
 import Foundation
 import Testing
+import WebKit
+@testable import Metabrowser
 @testable import ShellCore
 
 /// The real server, end to end, when METABROWSER_SHELL_TEST_METAB names a `metab` that
@@ -485,5 +488,143 @@ private func canBindLoopback(port: Int) -> Bool {
         pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
+    }
+}
+
+/// A second folder page on the same server keeps its fixed revision while the first
+/// page traverses WebKit's own history to a branch that has moved.
+@Suite(.serialized, .enabled(if: liveMetab != nil, "set METABROWSER_SHELL_TEST_METAB to a metab executable"))
+struct SourceHistoryWebKitTests {
+    @Test func historyResolvesABranchWithoutMovingAnotherPage() async throws {
+        ignoreSIGPIPELikeTheApp()
+        let metab = try #require(liveMetab)
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = directory.appending(path: "checkout", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let tools = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile)
+        let git = try #require(tools.git)
+        var environment = liveEnvironment(configuration: directory, toolDirectories: tools.directories)
+        environment["XDG_CACHE_HOME"] = directory.appending(path: "cache").path(percentEncoded: false)
+        var fixtureEnvironment = environment
+        fixtureEnvironment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        fixtureEnvironment["GIT_CONFIG_NOSYSTEM"] = "1"
+        fixtureEnvironment["GIT_AUTHOR_NAME"] = "Fixture"
+        fixtureEnvironment["GIT_AUTHOR_EMAIL"] = "fixture@example.invalid"
+        fixtureEnvironment["GIT_COMMITTER_NAME"] = "Fixture"
+        fixtureEnvironment["GIT_COMMITTER_EMAIL"] = "fixture@example.invalid"
+
+        @discardableResult
+        func runGit(_ arguments: String...) async throws -> String {
+            let result = await CommandRunner.run(
+                LaunchSpec(
+                    executable: git, arguments: arguments, environment: fixtureEnvironment,
+                    workingDirectory: root.path),
+                timeout: .seconds(15))
+            try #require(result.succeeded, "\(result.output)")
+            return result.output.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let liveFile = root.appending(path: "file.txt")
+        try await runGit("init", "-q", "--template=", "-b", "main")
+        try "before-advance\n".write(to: liveFile, atomically: true, encoding: .utf8)
+        try await runGit("add", "file.txt")
+        try await runGit("commit", "-qm", "first")
+        let before = try await runGit("rev-parse", "HEAD")
+        try "after-advance\n".write(to: liveFile, atomically: true, encoding: .utf8)
+        try await runGit("commit", "-qam", "second")
+        let after = try await runGit("rev-parse", "HEAD")
+        try await runGit("update-ref", "refs/heads/topic", before)
+        try "live-checkout\n".write(to: liveFile, atomically: true, encoding: .utf8)
+
+        let launch = CLIServeLaunch()
+        let server = ServerSupervisor(
+            spec: LaunchSpec(
+                executable: metab,
+                arguments: launch.arguments(serving: root),
+                environment: environment, workingDirectory: root.path),
+            launch: launch)
+        await server.start()
+        try await stoppingAfterward(server) {
+            guard case .ready(let endpoint) = server.state else {
+                Issue.record("expected ready, got \(server.state)")
+                return
+            }
+            let named = try #require(PageAddress(reference: "/tree/branch/topic/file.txt")?.url(on: endpoint.origin))
+            let fixed = try #require(PageAddress(reference: "/tree/rev/\(before)/file.txt")?.url(on: endpoint.origin))
+            let working = try #require(PageAddress(reference: "/tree/worktree/file.txt")?.url(on: endpoint.origin))
+
+            await runAppKitEventLoop()
+            let harness = try FolderWindowTests.Harness()
+            defer { try? FileManager.default.removeItem(at: harness.directory) }
+            let session = harness.session(root)
+            let configuration = WebConfiguration.make()
+            configuration.websiteDataStore = .nonPersistent()
+            let moving = FolderPage(session: session, configuration: configuration)
+            let pinned = FolderPage(session: session, configuration: configuration)
+            let first = window(for: moving, x: 20)
+            let second = window(for: pinned, x: 500)
+            defer {
+                first.close()
+                second.close()
+                moving.close()
+                pinned.close()
+            }
+
+            moving.adoptServer(endpoint)
+            moving.load(named)
+            try await rendered(moving, at: named, containing: "before-advance")
+            pinned.adoptServer(endpoint)
+            pinned.load(fixed)
+            try await rendered(pinned, at: fixed, containing: "before-advance")
+
+            moving.load(working)
+            try await rendered(moving, at: working, containing: "live-checkout")
+            try await runGit("update-ref", "refs/heads/topic", after, before)
+
+            try #require(moving.webView.goBack() != nil)
+            try await rendered(moving, at: named, containing: "after-advance")
+            pinned.webView.reload()
+            try await rendered(pinned, at: fixed, containing: "before-advance")
+            try #require(moving.webView.goForward() != nil)
+            try await rendered(moving, at: working, containing: "live-checkout")
+            try await runGit("update-ref", "-d", "refs/heads/topic", after)
+            try #require(moving.webView.goBack() != nil)
+            try await rendered(moving, at: named, containing: "no branch or tag with that name")
+            try #require(moving.webView.goForward() != nil)
+            try await rendered(moving, at: working, containing: "live-checkout")
+        }
+    }
+
+    private func window(for page: FolderPage, x: CGFloat) -> NSWindow {
+        let frame = NSRect(x: x, y: 150, width: 480, height: 500)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = page
+        // AppKit adopts the controller's initial zero-sized view when it is installed.
+        window.setContentSize(frame.size)
+        window.orderFront(nil)
+        return window
+    }
+
+    private func rendered(_ page: FolderPage, at url: URL, containing marker: String) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        var matched = false
+        var preview = ""
+        while ContinuousClock.now < deadline {
+            if page.webView.url == url, !page.webView.isLoading,
+               let text = (try? await page.webView.evaluateJavaScript(
+                    "document.querySelector('#preview-pane')?.innerText ?? document.body.innerText")) as? String {
+                preview = text
+                if text.contains(marker), page.webView.url == url {
+                    matched = true
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let shown = page.webView.url?.absoluteString ?? "(none)"
+        let size = page.webView.bounds.size
+        try #require(matched, "expected \(marker) at \(url), got \(shown), viewport \(size), preview \(preview.prefix(300))")
     }
 }

@@ -146,6 +146,7 @@ CHROME_TESTS = (
     "tests.test_page_header_chrome",
     "tests.test_pdf_preview_chrome",
     "tests.test_prose_faces_chrome",
+    "tests.test_qualified_source_history_chrome",
     "tests.test_raw_profile_cache_chrome",
     "tests.test_reading_column_chrome",
     "tests.test_ref_selector_long_list_chrome",
