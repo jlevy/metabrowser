@@ -5,12 +5,18 @@ title: Share Tree syntax colors with YAML and JSON Values
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/961
     at: 2026-11-29T17:29:46.320Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46290635636
+    at: 2026-11-29T17:39:54.401Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46290641432
+    at: 2026-11-29T17:39:54.403Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -18,7 +24,7 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T17:19:33.562Z
-updated_at: 2026-11-29T17:29:48.277Z
+updated_at: 2026-11-29T17:39:54.403Z
 started_at: 2026-11-29T17:21:42.940Z
 ---
 Color preview tokens and expanded scalar rows using the same syntax colors as Tree. Preserve YAML and JSON spelling and semantic token boundaries when preview text is truncated.
