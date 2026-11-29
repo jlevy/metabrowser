@@ -28,10 +28,9 @@ final class NavigationTitleBar: NSView {
         }
     }
 
-    private var addressFont: NSFont { interfaceFont(ofSize: 11) }
-
-    private func interfaceFont(ofSize size: CGFloat) -> NSFont {
-        usesSystemFont ? .systemFont(ofSize: size) : NativeInterfaceFont.font(ofSize: size)
+    private var addressFont: NSFont {
+        let size: CGFloat = 13
+        return usesSystemFont ? .systemFont(ofSize: size) : NativeInterfaceFont.font(ofSize: size)
     }
 
     init() {
@@ -209,7 +208,7 @@ final class NavigationTitleBar: NSView {
         let full = NSTextField(string: url.absoluteString)
         full.isEditable = false
         full.isSelectable = true
-        full.font = interfaceFont(ofSize: 12)
+        full.font = addressFont
         full.setAccessibilityLabel("Internal Metabrowser server URL")
 
         let width = min(680, max(290, (window?.frame.width ?? 480) - 36))
