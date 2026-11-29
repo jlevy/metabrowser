@@ -1,5 +1,5 @@
 /** @typedef {import("./structured-node-table.js").Position} Position */
-/** @typedef {import("./structured-node-table.js").Page & {format?: "json" | "yaml", source_text?: string, source_start_line?: number, tree_value?: unknown}} StructuredPage */
+/** @typedef {import("./structured-node-table.js").Page & {source_text?: string, source_start_line?: number, tree_value?: unknown}} StructuredPage */
 
 /** @param {unknown} reason @param {string} view */
 export function structuredFailure(reason, view) {
@@ -40,24 +40,28 @@ export function showStructuredNotice(
   host,
   message,
   openSource,
-  label = "Open Source",
+  label = "View Source",
   severity = "warning",
 ) {
   const doc = host.ownerDocument;
+  const row = doc.createElement("div");
+  row.className = "notice-row";
   const notice = doc.createElement("div");
   notice.className = "notice";
   notice.dataset.severity = severity;
   notice.setAttribute("role", "status");
   notice.textContent = message;
+  row.append(notice);
   if (openSource) {
     const action = doc.createElement("button");
     action.type = "button";
     action.className = "btn";
     action.textContent = label;
     action.addEventListener("click", openSource);
-    notice.append(" ", action);
+    row.append(action);
   }
-  host.replaceChildren(notice);
+  host.replaceChildren(row);
+  return row;
 }
 
 /**
@@ -74,7 +78,7 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
   /**
    * @param {Position} position
    * @param {AbortSignal} signal
-   * @param {{depth?: number, limit?: number, source?: 1, tree?: 1, copy?: "row"}} query
+   * @param {{depth?: number, limit?: number, presentation?: "values", source?: 1, tree?: 1, copy?: "row"}} query
    * @param {boolean} [more]
    */
   async function read(position, signal, query, more = expanded) {
@@ -103,10 +107,11 @@ export function createStructuredPageReader(fetchPluginData, path, options = {}) 
 
   return {
     /** @type {import("./structured-node-table.js").ReadPage} */
-    table: (position, signal, depth, limit) => read(position, signal, { depth, limit }),
+    table: (position, signal, depth, limit) =>
+      read(position, signal, { depth, limit, presentation: "values" }),
     /** @type {import("./structured-node-table.js").ReadPage} */
     async loadMore(position, signal, depth, limit) {
-      const page = await read(position, signal, { depth, limit }, true);
+      const page = await read(position, signal, { depth, limit, presentation: "values" }, true);
       if (!signal.aborted && page.status === "ready" && page.node) {
         expanded = true;
       }

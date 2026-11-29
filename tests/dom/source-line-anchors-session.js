@@ -306,7 +306,7 @@ class FakeSourceHost extends FakeElement {
     }
     if (markup.includes("metabrowser-source-truncation-warning")) {
       this.appendChild(
-        new FakeElement("div", "notice partial-notice metabrowser-source-truncation-warning"),
+        new FakeElement("div", "notice-row partial-notice metabrowser-source-truncation-warning"),
       );
     }
     const wrap = this.appendChild(new FakeElement("div", "content-copy-wrap"));
@@ -331,7 +331,7 @@ class FakeSourceHost extends FakeElement {
     }
     if (markup.includes("metabrowser-source-more-footer")) {
       this.appendChild(
-        new FakeElement("div", "notice partial-notice metabrowser-source-more-footer"),
+        new FakeElement("div", "notice-row partial-notice metabrowser-source-more-footer"),
       );
     }
   }

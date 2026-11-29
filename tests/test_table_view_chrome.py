@@ -109,6 +109,7 @@ def _write_folder(root: Path) -> None:
     (root / "records.json").write_text(json.dumps(records), encoding="utf-8")
     (root / "mapping.json").write_text('{"name": "metabrowser"}', encoding="utf-8")
     (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
+    (root / "invalid.yaml").write_text("name: [unfinished\n", encoding="utf-8")
     # Siblings share the inline projection budget, so "small" and "large" both
     # start with a partial preview. The root and the large branch cross a page.
     previews = {
@@ -283,6 +284,9 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "iconAfterLabel": True,
         "iconCentered": True,
         "rowHeightMatches": True,
+        "flatPointer": True,
+        "valueInk": True,
+        "fieldMuted": True,
     }
     assert measured["previewFit"] == {
         "tinyWhole": True,
@@ -292,13 +296,14 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "longCountShown": True,
         "countFits": True,
         "controlFitsAfterCount": True,
-        "outsideControl": True,
+        "oneControl": True,
         "countMuted": True,
     }
     assert measured["initialFrontmatter"] == {
         "keys": ["title", "person", "section", "slot"],
         "pickers": 0,
         "slotOpen": "false",
+        "slotPreview": "{roles: [host, editor]}",
     }
     assert measured["branchCopy"] == "{slot: {roles: [host,\r\n editor]}}"
     assert measured["inlineExpansion"] is True
@@ -310,6 +315,11 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
         "source": '\r\n{"roles": ["host", "editor"]}\r\n',
         "yamlTableStaysOpen": True,
         "jsonFallbackReturns": True,
+    }
+    assert measured["fencedValues"] == ["[host, editor]", '["host", "editor"]']
+    assert measured["structuredNotice"] == {
+        "actionBesideMessage": True,
+        "activeView": "source",
     }
 
 

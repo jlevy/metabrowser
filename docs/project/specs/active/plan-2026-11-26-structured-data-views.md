@@ -103,11 +103,17 @@ A shorter preview can label a collapsed branch.
 Opening that branch reads its first page directly, so a small mapping’s keys appear
 together.
 
-A compact JSON preview appears as text with a muted count of keys or items.
-The preview’s ellipsis marks omitted text.
-A separate **More…** disclosure expands the branch in place, keeps focus on the opener,
-and fits the existing row height.
-When the branch is open, its chevron collapses it.
+The Values projection provides a compact preview in the file or excerpt’s format.
+It includes keys and values even when the inline row budget leaves a branch collapsed.
+YAML displays ordinary strings plainly and quotes strings that need it.
+JSON preserves its quoting conventions.
+An ellipsis marks omitted text.
+
+The preview, muted count, and trailing chevron form one flat disclosure.
+Clicking the preview expands or collapses the branch in place, and the same control
+retains keyboard focus.
+Field labels are muted and use regular weight.
+Values use the theme’s text color, and the copy control remains separate.
 
 The root and each branch page through immediate siblings.
 An indented ellipsis and **More…** follow the visible entries when another page exists.
@@ -216,7 +222,7 @@ The shared partial-file notice offers **Load more** when the server reports a la
 window. That request can complete a moderately sized file or produce a larger preview of
 a much bigger one. Expansion, pagination, and row copying keep the chosen window and
 check the original file revision.
-The terminal notice keeps **Open Source** available when the preview reaches its limit.
+The terminal notice keeps **View Source** available when the preview reaches its limit.
 The input limits and measurements are recorded next to `projection_byte_limit` in
 [`structured_nodes.py`](../../../../src/metabrowser/structured_nodes.py).
 Full Values paging will need a bounded parser or position index that can address later
