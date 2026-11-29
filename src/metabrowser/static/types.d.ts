@@ -1519,7 +1519,20 @@ type StructuredMaterializeOptions = {
   shown?: ReadonlyMap<string, number>;
 };
 
-/** The file view's first-draw expansion (static/structured-tree.js `EXPANSION`). */
+/** Optional first-draw budget. Counts logical rows, including representation chrome. */
+type StructuredInitialExpansion =
+  | "standalone"
+  | "embedded"
+  | Readonly<{ maxRows: number; maxDepth?: number }>;
+type StructuredTreeOptions = {
+  initialExpansion?: StructuredInitialExpansion;
+  maxLines?: number;
+  maxExpandThreshold?: number;
+  indentChars?: number;
+  virtualize?: boolean;
+};
+
+/** Explicit Tree line/branch limits (static/structured-tree.js `EXPANSION`). */
 type StructuredExpansion = Readonly<{
   maxLines: number;
   maxExpandThreshold: number;
@@ -1548,7 +1561,7 @@ type StructuredExports = {
   renderInlineTree(
     container: HTMLElement,
     data: unknown,
-    options?: Record<string, unknown>,
+    options?: StructuredTreeOptions,
   ): DisposableHandle | undefined;
   renderSource: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderTree: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
@@ -2213,11 +2226,7 @@ type StructuredTreeGlobal = {
   expansion: StructuredExpansion;
   materializeRows: StructuredExports["materializeRows"];
   renderRowHtml: StructuredExports["renderRowHtml"];
-  renderInlineTree: (
-    container: HTMLElement,
-    data: unknown,
-    options?: Record<string, unknown>,
-  ) => DisposableHandle | undefined;
+  renderInlineTree: MetabrowserStructuredRawTreeRenderer;
 };
 
 type MetabrowserTreeExpansionNode = {
@@ -5362,6 +5371,13 @@ declare global {
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
+  type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
+  type MetabrowserStructuredRawTreeRenderer = (
+    container: HTMLElement,
+    data: unknown,
+    options?: StructuredTreeOptions,
+    expandedPaths?: Set<string>,
+  ) => DisposableHandle | undefined;
   type MetabrowserPublicViewDescriptor = MetabrowserViewDescriptor;
   type MetabrowserPublicViewRenderHandle = MetabrowserViewRenderHandle;
   type MetabrowserPublicViewSpec = MetabrowserViewSpec;
@@ -5388,6 +5404,7 @@ declare global {
   interface Window {
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
+
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
     METABROWSER_ASSET_BUNDLES?: Record<

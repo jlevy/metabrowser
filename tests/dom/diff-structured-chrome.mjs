@@ -397,6 +397,38 @@ try {
       JSON.stringify(branchMotion),
     );
 
+    await chrome.evaluate(`(async () => {
+      await window.page.mount([{ change: "added", value: { branch: { leaf: 1 }, sibling: 2 } }]);
+      document.querySelector('button.srow-container[data-path="$/0"]').focus();
+    })()`);
+    for (const { key, code, virtualKey, text, expanded } of [
+      { key: "Enter", code: "Enter", virtualKey: 13, text: "\r", expanded: "false" },
+      { key: " ", code: "Space", virtualKey: 32, text: " ", expanded: "true" },
+    ]) {
+      await chrome.send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key,
+        code,
+        windowsVirtualKeyCode: virtualKey,
+        text,
+      });
+      await chrome.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key,
+        code,
+        windowsVirtualKeyCode: virtualKey,
+      });
+      const active = await chrome.evaluate(`({
+        path: document.activeElement.dataset.path,
+        expanded: document.activeElement.getAttribute("aria-expanded"),
+      })`);
+      check(
+        `keyboard ${code} toggles the focused branch`,
+        active.path === "$/0" && active.expanded === expanded,
+        JSON.stringify(active),
+      );
+    }
+
     // A top-level row starts the tree column. Measure the chevron and content together.
     const geometry = await chrome.evaluate(`(async () => {
       await window.page.mount([{ key: "mode", change: "added", value: "fast" }]);
