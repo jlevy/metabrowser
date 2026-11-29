@@ -10,10 +10,11 @@ before: >-
   printf '%s\n' '{"speaker":{"name":"Ada","roles":["host",null]}}' > corpus/block.json &&
   printf '%s\n' 'speaker:' '  name: Ada' '  roles: [host, null]' > corpus/block.yaml &&
   printf '%s\n' 'speaker: {name: Ada, roles: [host, null]}' > corpus/flow.yaml &&
+  printf '%s\n' 'person: {name: Ada, roles: [host, "null"]}' 'flag: "true"' 'other: {}' > corpus/values.yaml &&
   printf '%s\r\n' '---' '# Original comment' 'speaker: {name: Ada}' '---' '# Body' > corpus/flow.md &&
   printf '%s\n' '---' '{"speaker":{"name":"Ada"}}' '---' '# Body' > corpus/json.md &&
   printf '%s\r\n' '# Notes' '' '~~~json' '{"who": [' '  "Zoé", null' ']}' '~~~' 'After.' > corpus/fences.md &&
-  touch -t 202311142213.20 corpus/block.json corpus/block.yaml corpus/flow.yaml corpus/flow.md corpus/json.md corpus/fences.md
+  touch -t 202311142213.20 corpus/block.json corpus/block.yaml corpus/flow.yaml corpus/values.yaml corpus/flow.md corpus/json.md corpus/fences.md
 ---
 # Golden test: structured JSON and YAML nodes
 
@@ -64,11 +65,11 @@ status: 200
 ? 0
 ```
 
-## Test: a JSON frontmatter value opens its original spelling and line
+## Test: JSON frontmatter Values and Source use the same grammar
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D'
-api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values'
+api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values
 status: 200
 {
   "type": "structured_nodes",
@@ -77,6 +78,7 @@ status: 200
   "mtime_hash": "json_md_42_1700000000000000000_p9okp7hr3or2wn3zggzj75xgndf5fn5",
   "size": 42,
   "status": "ready",
+  "format": "json",
   "document_count": 1,
   "record_table": false,
   "node": {
@@ -85,7 +87,8 @@ status: 200
     "source_range": {
       "start_byte": 15,
       "end_byte": 29
-    }
+    },
+    "preview": "{\"name\": \"Ada\"}"
   },
   "children": [
     {
@@ -107,8 +110,7 @@ status: 200
     "end_byte": 31
   },
   "source_text": "{\"name\":\"Ada\"}",
-  "source_start_line": 2,
-  "format": "json"
+  "source_start_line": 2
 }
 ? 0
 ```
@@ -268,6 +270,63 @@ status: 200
     }
   ],
   "next_offset": null
+}
+? 0
+```
+
+## Test: Values previews include collapsed descendants and preserve YAML string types
+
+```console
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2'
+api: /api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2
+status: 200
+{
+  "type": "structured_nodes",
+  "path": "values.yaml",
+  "ext": ".yaml",
+  "mtime_hash": "values_yaml_66_170000000000000000_aefbexi6weqff6zwbbhmf13w5wxk88q",
+  "size": 66,
+  "status": "ready",
+  "format": "yaml",
+  "document_count": 1,
+  "record_table": false,
+  "node": {
+    "kind": "object",
+    "child_count": 3,
+    "source_range": {
+      "start_byte": 0,
+      "end_byte": 66
+    },
+    "preview": "{person: {name: Ada, roles: [host, \"null\"]}, flag: \"true\", other: {}}"
+  },
+  "children": [
+    {
+      "segment": "person",
+      "node": {
+        "kind": "object",
+        "child_count": 2,
+        "source_range": {
+          "start_byte": 8,
+          "end_byte": 42
+        },
+        "preview": "{name: Ada, roles: [host, \"null\"]}"
+      }
+    },
+    {
+      "segment": "flag",
+      "node": {
+        "kind": "string",
+        "child_count": 0,
+        "source_range": {
+          "start_byte": 49,
+          "end_byte": 55
+        },
+        "value": "true",
+        "quoted": true
+      }
+    }
+  ],
+  "next_offset": 2
 }
 ? 0
 ```

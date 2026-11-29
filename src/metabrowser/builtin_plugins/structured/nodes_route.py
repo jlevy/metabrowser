@@ -8,7 +8,7 @@ import math
 import re
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from starlette.datastructures import QueryParams
 from starlette.responses import JSONResponse
@@ -25,6 +25,9 @@ from metabrowser.plugin_api import (
     resolve_content,
 )
 
+if TYPE_CHECKING:
+    from metabrowser.structured_nodes import Format
+
 _MARKDOWN_METADATA_FENCE = re.compile(rb"^---[^\S\r\n]*(?:\r\n|\n|\r)")
 
 
@@ -37,6 +40,7 @@ class _Selection:
     depth: int
     copy_row: bool
     tree: bool
+    values: bool
 
 
 def _parse_selection(query: QueryParams) -> _Selection:
@@ -51,6 +55,7 @@ def _parse_selection(query: QueryParams) -> _Selection:
         depth=int(query.get("depth", "1")),
         copy_row=query.get("copy") == "row",
         tree=query.get("tree") == "1",
+        values=query.get("presentation") == "values",
     )
 
 
@@ -58,6 +63,8 @@ def _frontmatter_projection(
     data: bytes, selection: _Selection, *, truncated: bool, show_source: bool
 ) -> dict[str, Any]:
     from frontmatter_format import FmFormatError, fmf_split_frontmatter
+
+    from metabrowser.structured_nodes import projection_byte_limit
 
     opening = _MARKDOWN_METADATA_FENCE.match(data)
     if opening is None:
@@ -72,18 +79,25 @@ def _frontmatter_projection(
     if metadata is None:
         return {"status": "missing"}
     excerpt = metadata.encode("utf-8", "surrogateescape")
-    response = _excerpt_projection(
-        excerpt, "yaml", opening.end(), 2, selection, show_source=show_source
-    )
-    if show_source and response.get("status") == "ready" and excerpt.lstrip().startswith(b"{"):
-        # A JSON object can also be YAML frontmatter. Choose its Source grammar
-        # from the whole metadata block, even when Source shows a single field.
+    grammar: Format = "yaml"
+    if (
+        (show_source or selection.values)
+        and len(excerpt) <= projection_byte_limit("yaml")
+        and excerpt.lstrip().startswith(b"{")
+    ):
+        # Source and Values select the same display grammar from the entire block.
+        # Continue using the YAML parser for its original frontmatter and copy ranges.
         try:
             json.loads(excerpt)
         except (ValueError, RecursionError):
             pass
         else:
-            response["format"] = "json"
+            grammar = "json"
+    response = _excerpt_projection(
+        excerpt, "yaml", opening.end(), 2, selection, show_source=show_source, grammar=grammar
+    )
+    if show_source and grammar == "json" and response.get("status") == "ready":
+        response["format"] = grammar
     return response
 
 
@@ -109,12 +123,13 @@ def _fence_projection(
 
 def _excerpt_projection(
     excerpt: bytes,
-    format: Literal["json", "yaml"],
+    format: Format,
     start: int,
     first_line: int,
     selection: _Selection,
     *,
     show_source: bool,
+    grammar: Format | None = None,
 ) -> dict[str, Any]:
     from metabrowser.structured_nodes import project_structured
 
@@ -128,6 +143,7 @@ def _excerpt_projection(
         depth=selection.depth,
         copy_row=selection.copy_row,
         tree=selection.tree,
+        presentation=(grammar or format) if selection.values else None,
     )
     response["record_table"] = False
     response["excerpt"] = {"start_byte": start, "end_byte": start + len(excerpt)}
@@ -254,7 +270,7 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
         )
 
     frontmatter = ref.logical_ext == ".md"
-    format: Literal["json", "yaml"] = "json" if ref.logical_ext == ".json" else "yaml"
+    format: Format = "json" if ref.logical_ext == ".json" else "yaml"
     max_bytes = (
         FRONTMATTER_MAX_BYTES
         if frontmatter
@@ -322,6 +338,7 @@ async def read_projection(ref: ContentRef, query: QueryParams) -> JSONResponse:
         tree=selection.tree,
         truncated_yaml=window.has_more,
         expanded_yaml=expanded,
+        presentation=format if selection.values else None,
     )
     if projection.get("preview"):
         projection["window_bytes"] = len(window.data)

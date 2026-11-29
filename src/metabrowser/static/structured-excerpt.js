@@ -78,7 +78,7 @@ export function mountStructuredExcerpt(host, mb, options) {
             alternate,
             structuredFailure(page, "Source"),
             originalSource,
-            "Open file in Source",
+            "View file in Source",
           );
           return;
         }
@@ -108,7 +108,7 @@ export function mountStructuredExcerpt(host, mb, options) {
           alternate,
           structuredFailure(error, mode),
           mode === "Source" ? originalSource : () => void select("Source"),
-          mode === "Source" ? "Open file in Source" : "Open Source",
+          mode === "Source" ? "View file in Source" : "View Source",
         );
       }
     }
@@ -148,7 +148,7 @@ export function mountStructuredExcerpt(host, mb, options) {
           table,
           structuredFailure(error, "Values"),
           originalSource,
-          "Open file in Source",
+          "View file in Source",
         );
       }
     });

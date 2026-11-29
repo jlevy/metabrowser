@@ -13,7 +13,7 @@ $ node tests/dom/markdown-frontmatter-views-session.js
 [
   {
     "article": "trusted",
-    "disclosure": "More… expand roles (2 items)",
+    "disclosure": "Expand roles: [host, editor] (2 items)",
     "opened": [
       [],
       [
@@ -36,7 +36,7 @@ $ node tests/dom/markdown-frontmatter-views-session.js
   },
   {
     "article": "sanitized",
-    "disclosure": "More… expand roles (2 items)",
+    "disclosure": "Expand roles: [host, editor] (2 items)",
     "opened": [
       [],
       [

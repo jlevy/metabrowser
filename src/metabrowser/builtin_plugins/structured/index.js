@@ -54,6 +54,8 @@ function renderTree(container, ctx) {
         return;
       }
       console.warn("structured data load failed", err);
+      const row = container.ownerDocument.createElement("div");
+      row.className = "notice-row";
       const notice = container.ownerDocument.createElement("div");
       notice.className = "notice";
       notice.dataset.severity = "error";
@@ -62,13 +64,13 @@ function renderTree(container, ctx) {
       const action = container.ownerDocument.createElement("button");
       action.type = "button";
       action.className = "btn";
-      action.textContent = "Open Source";
+      action.textContent = "View Source";
       action.addEventListener(
         "click",
         () => void mb.navigation.open({ path: ctx.path }, { viewId: "source" }),
       );
-      notice.append(" ", action);
-      container.replaceChildren(notice);
+      row.append(notice, action);
+      container.replaceChildren(row);
       return;
     }
     if (!container.isConnected) {

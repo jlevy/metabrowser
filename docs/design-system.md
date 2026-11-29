@@ -2137,10 +2137,12 @@ A use site carries `.notice` in the markup alongside its own class, and owns onl
 **layout and position**: how it arranges its contents and where it sits.
 It never restates the fill, border, or type, the same rule the
 [control families](#control-families) follow, for the same reason.
-Layout is deliberately not shared: a one-line notice with a button and a stacked render
-error with a detail block have nothing useful in common there.
+Structured and partial-content notices place the bordered message first in a
+`.notice-row` and their buttons directly to its right.
+The row wraps when space is tight.
+Keep the status or alert role on the message so it announces the explanation once.
 
-`tests/test_notice_style.py` enforces all of it.
+`tests/test_notice_style.py` enforces the notice’s visual identity.
 It fails the build if the primitive is redefined outside core, if its fill stops being
 the surface, if a severity does anything but set a border color, if a use site declares
 its own background, border, color, or font, or if any stylesheet uses a status tint as a
@@ -2182,7 +2184,7 @@ Three supporting rules follow from the same reasoning:
 - **A notice that content is missing carries its own control.** Telling a reader that
   more exists and pointing them elsewhere to ask for it puts the explanation and the
   remedy in different places.
-  The partial-content banner holds a Load more button rather than naming one.
+  The partial-content notice places **Load more** beside its message.
 - **Retire the control when nothing remains.** A control that cannot do anything reads
   as a broken control, and any trailing rule or spacing it owns goes with it.
 - **A bound on loading is not a refusal to show anything.** When a view caps how much it

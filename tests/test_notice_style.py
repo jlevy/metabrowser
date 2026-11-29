@@ -191,11 +191,11 @@ def test_every_notice_the_sdk_emits_carries_the_primitive() -> None:
     """One builder, so markup cannot drift even if a caller is careless."""
     src = "\n".join(path.read_text() for path in SDK_JS)
     assert "function partialNoticeHtml" in src
-    assert 'class="notice partial-notice' in src
+    assert 'class="notice-row partial-notice' in src
     assert 'data-severity="warning"' in src
     for fn in ("renderTextTruncationWarning", "renderTextLoadMoreFooter"):
         assert fn in src
-    assert src.count('<div class="notice') == 1, "the notice box is built in exactly one place"
+    assert src.count('<div class="notice"') == 1, "the notice box is built in exactly one place"
 
 
 def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:

@@ -7,6 +7,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(process.argv[2]);
 const failures = [];
@@ -173,19 +174,7 @@ function makeSdk() {
           .replace(/"/g, "&quot;")
           .replace(/'/g, "&#39;"),
       formatSize: (bytes) => `${bytes} B`,
-      // Mirrors the shell's builder closely enough to assert placement and
-      // wiring; the real markup contract is covered in
-      // tests/test_notice_style.py.
-      partialNoticeHtml: (progress, position, options) =>
-        `<div class="notice partial-notice ${options?.useSiteClass ?? ""}" ` +
-        `data-severity="warning" data-position="${position}"` +
-        `${options?.hidden ? " hidden" : ""}>` +
-        `<strong class="partial-notice-label">${options?.label ?? "Partial file."}</strong> ` +
-        `<span class="partial-notice-readout">Showing ${progress.loaded} of ${progress.total}.</span>` +
-        (options?.showControl === false
-          ? ""
-          : `<button class="btn metabrowser-load-more" type="button" data-position="${position}">Load more</button>`) +
-        "</div>",
+      partialNoticeHtml: createSdkSandbox().metabrowser.partialNoticeHtml,
       fetchPluginData(plugin, route, params, options) {
         return new Promise((resolve, reject) => {
           requests.push({ plugin, route, params, options, resolve, reject });

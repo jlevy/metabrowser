@@ -16,11 +16,11 @@ $ node tests/dom/structured-node-table-session.js
     "{\"a\": 1, \"b\": [true, null]} (2 keys)",
     "{\"quote\\\"\": \"line\\nnext\"} (1 key)",
     "[9007199254740993] (1 item)",
-    "[1, …] (12 items)",
-    "{…} (2 keys)"
+    "[1, 2, 3, …] (12 items)",
+    "{host: true, port: 42} (2 keys)"
   ],
   "pagination": {
-    "readers": "\"host\", \"editor\", \"author\", \"reviewer\", \"reader\", \"guest\"",
+    "readers": "host, editor, author, reviewer, reader, guest",
     "failedPage": "The Values view could not be loaded. Expanded rows and focus retained until retry.",
     "continuations": [
       "… More… (More… in record)",

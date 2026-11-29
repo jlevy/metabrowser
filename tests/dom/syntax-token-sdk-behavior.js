@@ -340,11 +340,11 @@ async function main() {
     };
     return {
       html,
-      notice: at('<div class="notice partial-notice metabrowser-source-truncation-warning"'),
+      notice: at('<div class="notice-row partial-notice metabrowser-source-truncation-warning"'),
       wrap: at('<div class="content-copy-wrap">'),
       code: at('<pre class="code-block'),
       codeEnd: at("</pre></div>"),
-      footer: at('<div class="notice partial-notice metabrowser-source-more-footer"'),
+      footer: at('<div class="notice-row partial-notice metabrowser-source-more-footer"'),
     };
   };
   for (const content of ["# Heading\nbody\n", "---\ntitle: Example\n---\n# Heading\n"]) {
@@ -362,7 +362,7 @@ async function main() {
       footer.includes('data-position="bottom"') &&
         footer.includes('class="btn metabrowser-load-more"') &&
         footer.endsWith("Load more</button></div>") &&
-        footer.indexOf("</div>") === footer.length - "</div>".length,
+        footer.includes("</span></div><button"),
       "the Load more footer should be the last thing in a partly loaded Markdown Source",
     );
     check(

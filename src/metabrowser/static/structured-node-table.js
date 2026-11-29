@@ -4,9 +4,10 @@ import { createCopyButton } from "./copy-button.js";
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
 
 /** @typedef {string | number} Segment */
-/** @typedef {{kind: string, child_count: number, partial?: boolean, value?: unknown, children?: Child[]}} ProjectionNode */
+/** @typedef {"json" | "yaml"} Format */
+/** @typedef {{kind: string, child_count: number, partial?: boolean, value?: unknown, children?: Child[], preview?: string, quoted?: boolean}} ProjectionNode */
 /** @typedef {{segment: Segment, node: ProjectionNode}} Child */
-/** @typedef {{status: string, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
+/** @typedef {{status: string, format?: Format, diagnostic?: string, mtime_hash?: string, document_count?: number, record_table?: boolean, preview?: boolean, can_load_more?: boolean, node?: ProjectionNode, children?: Child[], next_offset?: number | null, copy_text?: string}} Page */
 /** @typedef {{document: number, path: Segment[], offset: number}} Position */
 /** @typedef {(position: Position, signal: AbortSignal, depth: number, limit?: number) => Promise<Page>} ReadPage */
 /** @typedef {(label: string, position: Position) => HTMLButtonElement} CreateRowCopy */
@@ -17,24 +18,21 @@ const PREVIEW_DEPTH = 3;
 // combined descendants included with the initial preview.
 const VALUES_PAGE_SIZE = 16;
 const MORE_LABEL = "More…";
-// Match the Tree preview's character budget. Work stops within that budget and uses
-// only the projected children already present, preserving numeric spelling and order.
-const PREVIEW_CHARS = 80;
 
 /** @param {ProjectionNode} node */
 function isContainer(node) {
   return node.kind === "object" || node.kind === "array";
 }
 
-/** @param {ProjectionNode} node */
-function describe(node) {
+/** @param {ProjectionNode} node @param {Format | undefined} format */
+function describe(node, format) {
   if (isContainer(node)) {
-    if (node.partial) {
-      return node.kind === "object" ? "{…}" : "[…]";
-    }
-    return node.kind === "object" ? "{}" : "[]";
+    const mark = node.child_count || node.partial ? "…" : "";
+    return node.preview ?? (node.kind === "object" ? `{${mark}}` : `[${mark}]`);
   }
-  return node.kind === "string" ? JSON.stringify(node.value) : String(node.value);
+  return node.kind === "string" && (format !== "yaml" || node.quoted)
+    ? JSON.stringify(node.value)
+    : String(node.value);
 }
 
 /** @param {ProjectionNode} node */
@@ -42,79 +40,6 @@ function total(node) {
   const unit = node.kind === "object" ? "key" : "item";
   const prefix = node.partial ? "at least " : "";
   return `${prefix}${node.child_count} ${unit}${node.child_count === 1 ? "" : "s"}`;
-}
-
-/** @param {string} value @param {number} budget */
-function quotedPreview(value, budget) {
-  const unmatchedHighSurrogate = /[\uD800-\uDBFF]$/u;
-  let prefix = value.slice(0, budget).replace(unmatchedHighSurrogate, "");
-  const complete = JSON.stringify(prefix);
-  if (prefix.length === value.length && complete.length <= budget) {
-    return { text: complete, complete: true };
-  }
-  if (budget < 3) {
-    return { text: "…", complete: false };
-  }
-  while (JSON.stringify(`${prefix}…`).length > budget) {
-    prefix = prefix.slice(0, -1).replace(unmatchedHighSurrogate, "");
-  }
-  return { text: JSON.stringify(`${prefix}…`), complete: false };
-}
-
-/** @param {ProjectionNode} node @param {number} budget
- * @returns {{text: string, complete: boolean}}
- */
-function valuePreview(node, budget) {
-  if (!isContainer(node)) {
-    if (node.kind === "string") {
-      return quotedPreview(String(node.value), budget);
-    }
-    const text = String(node.value);
-    return text.length <= budget
-      ? { text, complete: true }
-      : { text: `${text.slice(0, Math.max(0, budget - 1))}…`, complete: false };
-  }
-  if (budget < 2 || ((node.child_count || node.partial) && budget < 3)) {
-    return { text: "…", complete: false };
-  }
-  const [open, close] = node.kind === "object" ? ["{", "}"] : ["[", "]"];
-  const children = node.children ?? [];
-  /** @type {string[]} */
-  const parts = [];
-  let remaining = budget - 2;
-  let complete = true;
-  for (const child of children) {
-    const separator = parts.length ? 2 : 0;
-    let key = "";
-    if (node.kind === "object") {
-      const preview = quotedPreview(String(child.segment), Math.max(0, remaining - separator - 3));
-      if (!preview.complete) {
-        break;
-      }
-      key = `${preview.text}: `;
-    }
-    const omission = node.partial || parts.length + 1 < node.child_count ? 3 : 0;
-    const available = remaining - separator - key.length - omission;
-    if (available < 1) {
-      break;
-    }
-    const preview = valuePreview(child.node, available);
-    parts.push(`${key}${preview.text}`);
-    remaining -= separator + key.length + preview.text.length;
-    if (!preview.complete) {
-      complete = false;
-      break;
-    }
-  }
-  if (node.partial || parts.length < node.child_count) {
-    // Leave room for the omission mark rather than making a partial page look whole.
-    while (parts.length && remaining < 3) {
-      remaining += (parts.pop()?.length ?? 0) + (parts.length ? 2 : 0);
-    }
-    parts.push("…");
-    complete = false;
-  }
-  return { text: `${open}${parts.join(", ")}${close}`, complete };
 }
 
 /**
@@ -135,7 +60,7 @@ export function mountNodeTable(host, readPage, options = {}) {
   /** @param {HTMLElement} target @param {string} message @param {Position} address */
   function showFailure(target, message, address) {
     const open = options.openSource;
-    showStructuredNotice(target, message, open ? () => open(address) : undefined);
+    return showStructuredNotice(target, message, open ? () => open(address) : undefined);
   }
   /** @type {Position} */
   let position = { document: 0, path: [], offset: 0 };
@@ -240,8 +165,9 @@ export function mountNodeTable(host, readPage, options = {}) {
    * @param {Position} parent
    * @param {Node | null} before
    * @param {AbortSignal} signal
+   * @param {Format | undefined} format
    */
-  function drawChildren(body, children, parent, before, signal) {
+  function drawChildren(body, children, parent, before, signal, format) {
     for (const { segment, node } of children) {
       const address = { document: parent.document, path: [...parent.path, segment], offset: 0 };
       const row = doc.createElement("tr");
@@ -262,7 +188,7 @@ export function mountNodeTable(host, readPage, options = {}) {
       row.append(key, value);
       body.insertBefore(row, before);
       if (!isContainer(node) || !node.child_count) {
-        const text = inlineValue(literal(describe(node)));
+        const text = inlineValue(literal(describe(node, format)));
         addValueCopy(text, node, address, signal);
         value.append(text);
         continue;
@@ -294,26 +220,22 @@ export function mountNodeTable(host, readPage, options = {}) {
           void load(0);
         }
       });
-      opener.className = "btn structured-branch-toggle disclosure-toggle";
-      const moreLabel = doc.createElement("span");
-      moreLabel.textContent = MORE_LABEL;
+      opener.className = "structured-branch-toggle disclosure-toggle";
       const chevron = doc.createElement("span");
       chevron.className = "structured-branch-chevron";
       chevron.setAttribute("aria-hidden", "true");
       chevron.innerHTML = doc.defaultView?.MetabrowserIcons?.toggle ?? "";
-      const summary = valuePreview(node, PREVIEW_CHARS);
+      const summary = describe(node, format);
       const count = total(node);
       const preview = doc.createElement("span");
       preview.className = "structured-branch-preview";
-      preview.textContent = summary.text;
-      preview.setAttribute("data-tip-text", `${summary.text} (${count})`);
+      preview.textContent = summary;
+      opener.setAttribute("data-tip-text", `${summary} (${count})`);
       const countLabel = doc.createElement("span");
       countLabel.className = "structured-branch-count";
       countLabel.textContent = `(${count})`;
-      opener.replaceChildren(moreLabel, chevron);
-      const text = inlineValue(preview);
-      text.classList.add("structured-branch-summary");
-      text.append(countLabel, opener);
+      opener.replaceChildren(preview, countLabel, chevron);
+      const text = inlineValue(opener);
       addValueCopy(text, node, address, signal);
       value.append(text);
       redraw();
@@ -322,11 +244,8 @@ export function mountNodeTable(host, readPage, options = {}) {
         opener.setAttribute("aria-expanded", String(expanded));
         opener.setAttribute(
           "aria-label",
-          expanded
-            ? `Collapse ${subject} (${count})`
-            : `${MORE_LABEL} expand ${subject} (${count})`,
+          `${expanded ? "Collapse" : "Expand"} ${subject}: ${summary} (${count})`,
         );
-        moreLabel.hidden = expanded;
         opener.classList.toggle("expanded", expanded);
         while (row.nextSibling && row.nextSibling !== end) {
           if (row.nextSibling.contains(doc.activeElement)) {
@@ -335,7 +254,7 @@ export function mountNodeTable(host, readPage, options = {}) {
           row.nextSibling.remove();
         }
         if (expanded) {
-          drawChildren(body, visible, address, end, signal);
+          drawChildren(body, visible, address, end, signal, format);
         }
         drawControls();
       }
@@ -350,9 +269,9 @@ export function mountNodeTable(host, readPage, options = {}) {
         const { row: pagingRow, cell } = controlCell(body, address.path.length, end);
         controlsRow = pagingRow;
         if (failure) {
-          showFailure(cell, failure, address);
+          const alert = showFailure(cell, failure, address);
           if (!visible.length) {
-            cell.append(button("Retry", () => void load(offset, "open")));
+            alert.append(button("Retry", () => void load(offset, "open")));
           }
         } else if (loading) {
           cell.setAttribute("role", "status");
@@ -515,7 +434,7 @@ export function mountNodeTable(host, readPage, options = {}) {
         });
       }
       if (placement === "top" && open) {
-        notice.firstElementChild?.append(button("Open Source", () => open(address)));
+        notice.firstElementChild?.append(button("View Source", () => open(address)));
       }
       content.append(notice);
     }
@@ -590,13 +509,15 @@ export function mountNodeTable(host, readPage, options = {}) {
       head.append(header);
       const body = doc.createElement("tbody");
       if (hasChildren) {
-        drawChildren(body, page.children ?? [], address, null, request.signal);
+        drawChildren(body, page.children ?? [], address, null, request.signal, page.format);
       } else {
         const row = doc.createElement("tr");
         const value = doc.createElement("td");
         const text = inlineValue(
           literal(
-            container ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}` : describe(node),
+            container
+              ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}`
+              : describe(node, page.format),
           ),
         );
         addValueCopy(text, node, address, request.signal);

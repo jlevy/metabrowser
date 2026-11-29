@@ -516,11 +516,18 @@ async function main() {
       const box = button.getBoundingClientRect();
       const label = document.createRange();
       label.selectNodeContents(first.querySelector(".structured-branch-preview"));
+      const style = getComputedStyle(button);
+      const field = getComputedStyle(first.cells[0]);
       return {
-        usesTableTextSize: getComputedStyle(button).fontSize === getComputedStyle(button.closest("td")).fontSize,
+        usesTableTextSize: style.fontSize === getComputedStyle(button.closest("td")).fontSize,
         iconAfterLabel: label.getBoundingClientRect().right <= icon.left,
         iconCentered: Math.abs((icon.top + icon.bottom - box.top - box.bottom) / 2) <= 1,
         rowHeightMatches: Math.abs(first.getBoundingClientRect().height - rows[2].getBoundingClientRect().height) <= 1,
+        flatPointer: style.cursor === "pointer" && style.borderInlineStartWidth === "0px" &&
+          style.backgroundColor === "rgba(0, 0, 0, 0)",
+        valueInk: getComputedStyle(first.querySelector(".structured-branch-preview")).color ===
+          getComputedStyle(first.cells[1]).color,
+        fieldMuted: field.color !== style.color && field.fontWeight === style.fontWeight,
       };
     })()`);
     await chrome.send("Emulation.setDeviceMetricsOverride", {
@@ -533,7 +540,7 @@ async function main() {
     await chrome.waitFor(
       `Boolean(document.querySelector('#preview-pane [aria-label="More… values"]'))`,
     );
-    // A branch's preview and muted count remain legible beside its disclosure at narrow widths.
+    // Preview, count, and chevron stay in one target even when the preview clips.
     measured.previewFit = await chrome.evaluate(`(() => {
       const rows = () => [...document.querySelectorAll("#preview-pane .structured-node-grid tbody tr")];
       const key = (row) => row.querySelector("th .structured-node-text")?.textContent;
@@ -556,6 +563,7 @@ async function main() {
       const preview = long.querySelector(".structured-branch-preview");
       const count = long.querySelector(".structured-branch-count");
       const button = long.querySelector(".structured-branch-toggle");
+      const chevron = button.querySelector(".toggle-chevron").getBoundingClientRect();
       const countBox = count.getBoundingClientRect();
       const control = button.getBoundingClientRect();
       const cell = button.closest("td").getBoundingClientRect();
@@ -571,8 +579,8 @@ async function main() {
         longClipped: preview.scrollWidth > preview.clientWidth,
         longCountShown: countBox.width > 0 && count.innerText === "(1 item)",
         countFits: countBox.left >= preview.getBoundingClientRect().right && countBox.right <= cell.right,
-        controlFitsAfterCount: control.left >= countBox.right && control.right <= cell.right,
-        outsideControl: !preview.closest("button") && !count.closest("button"),
+        controlFitsAfterCount: chevron.left >= countBox.right && control.right <= cell.right,
+        oneControl: preview.closest("button") === button && count.closest("button") === button,
         countMuted,
       };
     })()`);
@@ -593,23 +601,25 @@ async function main() {
       ...indices(0, 12).map((i) => `sibling-${i}`),
     ];
     assert.deepEqual(await chrome.evaluate("window.__values.rootKeys()"), firstRootPage);
-    assert.deepEqual(
-      await chrome.evaluate(`(() => {
-      const row = window.__values.named("small");
-      return [...row.querySelectorAll(".structured-branch-preview, .structured-branch-count")].map((part) => {
-        part.click();
-        return row.querySelector(".structured-branch-toggle").getAttribute("aria-expanded");
-      });
-    })()`),
-      ["false", "false"],
-      "only the separate disclosure expands a partial branch",
-    );
     for (const [name, count] of [
       ["small", 9],
       ["large", 19],
     ]) {
       assert.deepEqual(await chrome.evaluate(children(name)), []);
-      await clickValues(`More… expand ${name} (${count} items)`, "More…");
+      const branch = `window.__values.named("${name}").querySelector(".structured-branch-toggle")`;
+      if (name === "small") {
+        await chrome.evaluate(`${branch}.querySelector(".structured-branch-preview").click()`);
+      } else {
+        await chrome.evaluate(`${branch}.focus()`);
+        const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+        await chrome.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          ...enter,
+          text: "\r",
+          unmodifiedText: "\r",
+        });
+        await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+      }
       const length = Math.min(count, 16);
       await chrome.waitFor(`${children(name)}.length === ${length}`);
       assert.deepEqual(await chrome.evaluate(children(name)), indices(0, length));
@@ -664,6 +674,7 @@ async function main() {
       keys: [...${frontGrid}.tBodies[0].rows].map((row) => row.cells[0].textContent),
       pickers: document.querySelectorAll("${frontmatter} select").length,
       slotOpen: (${rowNamed("slot")}).querySelector(".disclosure-toggle").getAttribute("aria-expanded"),
+      slotPreview: (${rowNamed("slot")}).querySelector(".structured-branch-preview").textContent,
     })`);
     await chrome.evaluate(captureCopy);
     await chrome.evaluate(
@@ -682,7 +693,7 @@ async function main() {
       await chrome.evaluate(`(${row}).querySelector(".disclosure-toggle").click()`);
     }
     await chrome.waitFor(
-      `[...document.querySelectorAll("${frontmatter} .data-grid tbody td")].some((cell) => cell.textContent === '"host"')`,
+      `[...document.querySelectorAll("${frontmatter} .data-grid tbody td")].some((cell) => cell.textContent === "host")`,
     );
     measured.inlineExpansion = await chrome.evaluate(
       `window.__frontGrid === ${frontGrid} && window.__titleRow === ${rowNamed("title")}`,
@@ -713,6 +724,9 @@ async function main() {
     await chrome.waitFor(
       `Boolean(${yamlFence}.querySelector(".structured-node-grid") && ${jsonFence}.querySelector(".structured-node-grid"))`,
     );
+    measured.fencedValues = await chrome.evaluate(
+      `[${yamlFence}, ${jsonFence}].map((fence) => fence.querySelector(".structured-branch-preview").textContent)`,
+    );
     await chrome.evaluate(`${yamlFence}.querySelector('[data-chip-value="Source"]').click()`);
     const hasSourceColor = (fence, language) => `(() => {
       const token = ${fence}.querySelector(".language-${language}.hljs .hljs-attr");
@@ -738,6 +752,21 @@ async function main() {
     })()`);
     await chrome.waitFor(`!${jsonFence}.nextElementSibling.hidden`);
     measured.fencedViews.jsonFallbackReturns = true;
+    await tableTab("invalid.yaml");
+    const sourceAction = 'document.querySelector("#preview-pane .notice-row > button")';
+    await chrome.waitFor(`${sourceAction}?.textContent === "View Source"`);
+    measured.structuredNotice = await chrome.evaluate(`(() => {
+      const button = ${sourceAction};
+      const notice = button.previousElementSibling;
+      const textBox = notice.getBoundingClientRect();
+      const actionBox = button.getBoundingClientRect();
+      return { actionBesideMessage: notice.getAttribute("role") === "status" && textBox.right < actionBox.left &&
+        actionBox.top < textBox.bottom && actionBox.bottom > textBox.top };
+    })()`);
+    await chrome.evaluate(`${sourceAction}.click()`);
+    const activeView = 'document.querySelector("#preview-pane .tab-btn.active")?.dataset.tab';
+    await chrome.waitFor(`${activeView} === "source"`);
+    measured.structuredNotice.activeView = await chrome.evaluate(activeView);
     phase("records");
     const hasCell = (text) =>
       `__t().qa(".table-cell").some((cell) => cell.textContent === ${JSON.stringify(text)})`;

@@ -50,20 +50,22 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
       })
       .catch((error) => {
         if (!closed) {
-          content.className = "notice";
-          content.dataset.severity = "warning";
-          content.setAttribute("role", "status");
+          content.className = "notice-row";
+          const notice = content.ownerDocument.createElement("div");
+          notice.className = "notice";
+          notice.dataset.severity = "warning";
+          notice.setAttribute("role", "status");
           console.error("Could not open structured views", error);
-          content.textContent = "The structured views could not be loaded.";
+          notice.textContent = "The structured views could not be loaded.";
           const action = content.ownerDocument.createElement("button");
           action.type = "button";
           action.className = "btn";
-          action.textContent = "Open file in Source";
+          action.textContent = "View file in Source";
           action.addEventListener(
             "click",
             () => void mb.navigation.open({ path: options.path }, { viewId: "source" }),
           );
-          content.append(" ", action);
+          content.replaceChildren(notice, action);
         }
       });
   }

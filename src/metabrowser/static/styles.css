@@ -6114,14 +6114,15 @@ a.tab-btn {
   margin: 0 0 12px;
 }
 
-/* The partial-content notice, which pairs a statement with the control that
-   continues it — hence the row. */
-.partial-notice {
+/* Keep the action beside the message and let either wrap in a narrow pane. */
+.notice-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: var(--nav-toolbar-gap);
+}
+.notice-row[hidden] {
+  display: none;
 }
 
 /* It brackets the content, so its margin is the one thing that differs
@@ -6599,13 +6600,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
   margin-block-end: var(--content-padding-y);
 }
 .structured-node-grid {
-  /* Preview buttons must shrink with the pane, not set its intrinsic width. */
+  /* Previews shrink with the pane and keep metadata and the chevron visible. */
   table-layout: fixed;
   width: 100%;
   overflow-wrap: anywhere;
 }
 .structured-node-grid:has(th[scope="row"]) thead th:first-child {
   width: 33%;
+}
+.structured-node-grid tbody th[scope="row"] {
+  color: var(--muted);
+  font-weight: normal;
 }
 .structured-node-grid tbody tr:hover {
   background: transparent;
@@ -6642,7 +6647,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
     pointer-events: auto;
   }
 }
-.structured-branch-summary,
+.structured-branch-toggle,
 .structured-page-controls,
 .structured-page-continuation {
   display: flex;
@@ -6652,17 +6657,27 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-page-controls {
   flex-wrap: wrap;
 }
-.structured-node-grid .structured-branch-toggle,
 .structured-node-grid .structured-page-controls .btn {
-  display: flex;
-  align-items: center;
-  gap: var(--section-disclosure-chevron-gap);
   flex-shrink: 0;
   block-size: 1lh;
   padding-block: 0;
   font-size: var(--body-font-size);
   line-height: inherit;
   white-space: nowrap;
+}
+.structured-branch-toggle {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.structured-branch-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .structured-branch-preview {
   min-inline-size: 0;

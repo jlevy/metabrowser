@@ -114,10 +114,14 @@ async function testFences(doc, mount, mountNodeTable, pageReader) {
         return { status: "ready", tree_value: { key: null } };
       }
       assert.deepEqual(
-        [JSON.parse(params.node), params.offset, params.depth, params.limit],
-        [[], 0, 3, 16],
+        [JSON.parse(params.node), params.offset, params.depth, params.limit, params.presentation],
+        [[], 0, 3, 16, "values"],
       );
-      return { status: "ready", node: { kind: "string", child_count: 0, value: "sample" } };
+      return {
+        status: "ready",
+        format: line === 4 ? "yaml" : "json",
+        node: { kind: "string", child_count: 0, value: "sample" },
+      };
     },
     async loadStructuredTree() {
       return {
@@ -192,6 +196,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
       pageReader(
         async (_plugin, _hook, query) => {
           assert.equal(query.path, identity);
+          assert.equal(query.presentation, query.source ? undefined : "values");
           calls.push(query.source ? "Source" : "Values");
           if (response instanceof Error) {
             throw response;
@@ -212,6 +217,9 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
   function action(label) {
     const button = host.find((el) => el.localName === "button" && el.textContent === label);
     assert.ok(button, label);
+    const notice = button.parentElement.firstElementChild;
+    assert.ok(notice.classList.contains("notice"), "the action sits beside its bordered message");
+    assert.ok(!notice.contains(button), "the live status contains only the message");
     button.listeners.get("click")();
   }
   for (const [failure, message] of [
@@ -225,7 +233,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     const mounted = await views.get("table").render(host, { path });
     await mounted.ready;
     assert.ok(host.textContent.includes(message), host.textContent);
-    action("Open Source");
+    action("View Source");
     assert.deepEqual(destinations.pop(), [{ path }, { viewId: "source" }]);
     mounted.dispose();
   }
@@ -252,7 +260,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     .find((element) => element.getAttribute?.("aria-expanded") === "false")
     .listeners.get("click")();
   await turn();
-  action("Open Source");
+  action("View Source");
   assert.deepEqual(selected, { document: 0, path: ["people"], offset: 0 });
   branch.dispose();
   const options = {
@@ -269,21 +277,21 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     await turn();
     assert.deepEqual(calls, ["Values"]);
     response = available ? { status: "invalid", source_text: "key: [\r\n" } : { status: "missing" };
-    action("Open Source");
+    action("View Source");
     await turn();
     assert.deepEqual(calls, ["Values", "Source"]);
     if (available) {
       assert.equal(host.lastChild.textContent, "key: [\r\n");
       assert.equal(destinations.length, 0);
     } else {
-      action("Open file in Source");
+      action("View file in Source");
       assert.deepEqual(destinations.pop(), [{ path: embeddedPath }, { viewId: "source" }]);
     }
     mounted.dispose();
   }
   const failed = mount(host, mb, { ...options, pages: () => Promise.reject(new Error()) });
   await turn();
-  action("Open file in Source");
+  action("View file in Source");
   assert.deepEqual(destinations.pop(), [{ path: embeddedPath }, { viewId: "source" }]);
   failed.dispose();
   const { attachStructuredDisclosure } = await import(
@@ -312,7 +320,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
   } finally {
     logged.mock.restore();
   }
-  action("Open file in Source");
+  action("View file in Source");
   assert.deepEqual(destinations.pop(), [{ path: embeddedPath }, { viewId: "source" }]);
   lifetime.abort();
   return { standalone: path, excerpt: "Source", unavailableExcerpt: embeddedPath };
@@ -417,13 +425,14 @@ async function main() {
             return { status: "ready", source_text: exact, source_start_line: 7 };
           }
           assert.deepEqual(
-            [params.offset, params.depth, params.limit],
-            [0, address.length ? 1 : 3, 16],
+            [params.offset, params.depth, params.limit, params.presentation],
+            [0, address.length ? 1 : 3, 16, "values"],
           );
-          const array = { kind: "array", child_count: 2 };
+          const array = { kind: "array", child_count: 2, preview: "[host, editor]" };
           return !address.length
             ? {
                 status: "ready",
+                format: "yaml",
                 node: { kind: "object", child_count: 2 },
                 children: [
                   { segment: "roles", node: array },
@@ -435,6 +444,7 @@ async function main() {
               }
             : {
                 status: "ready",
+                format: "yaml",
                 node: array,
                 children: ["host", "editor"].map((value, segment) => ({
                   segment,
@@ -493,13 +503,17 @@ async function main() {
     const disclosure = rolesRow.find((node) => node.getAttribute?.("aria-expanded") === "false");
     const preview = rolesRow.querySelector(".structured-branch-preview");
     const count = rolesRow.querySelector(".structured-branch-count");
-    assert.equal(preview.textContent, "[…]");
+    assert.equal(preview.textContent, "[host, editor]");
     assert.equal(count.textContent, "(2 items)");
-    assert.ok(!disclosure.contains(preview) && !disclosure.contains(count));
+    assert.equal(disclosure.localName, "button");
+    assert.ok(disclosure.contains(preview) && disclosure.contains(count));
+    assert.ok(!disclosure.textContent.includes("More"));
     const openRoles = disclosure.getAttribute("aria-label");
-    assert.equal(openRoles, "More… expand roles (2 items)");
+    assert.match(openRoles, /^Expand roles: /);
+    assert.ok(openRoles.includes(preview.textContent) && openRoles.includes(count.textContent));
     await click(openRoles);
     assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+    assert.match(disclosure.getAttribute("aria-label"), /^Collapse roles: /);
     assert.deepEqual(fetches, [[], ["roles"]]);
     assert.ok(host.textContent.includes("editor"));
     const titleRow = host.find(

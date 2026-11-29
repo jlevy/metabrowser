@@ -1930,8 +1930,8 @@
    * Every surface that says "this is only part of the file" is this box, in
    * core and in plugins alike — see docs/design-system.md, "Continuing partial
    * content". A use-site class rides along for querying and positioning, but
-   * `partial-notice` is what carries the fill, border, and type, so the two
-   * ends of a file and the two views cannot drift apart.
+   * the message and its buttons move together when the view hides or replaces
+   * the row. Only the message is inside the bordered notice.
    *
    * `showControl: false` states the condition without offering to continue —
    * for content that is partial and will stay partial, such as a file larger
@@ -1953,15 +1953,11 @@
     const control =
       options?.showControl === false ? "" : loadMoreButtonHtml(position, options?.action);
     return (
-      `<div class="notice partial-notice${useSiteClass}" data-severity="warning"` +
-      ` data-position="${position}" role="status"${hidden}>` +
+      `<div class="notice-row partial-notice${useSiteClass}" data-position="${position}"${hidden}>` +
       // The progress figures live in their own element so a view that updates
       // in place can rewrite them without taking the label with them.
-      `<span><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
-      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></span>` +
-      // The notice carries its own button. It used to say "Select Load more to
-      // continue" and point at a control in the pane header, which puts the
-      // explanation and the remedy in different places.
+      `<div class="notice" data-severity="warning" role="status"><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
+      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></div>` +
       control +
       "</div>"
     );

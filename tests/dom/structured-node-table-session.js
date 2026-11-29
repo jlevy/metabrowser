@@ -229,21 +229,24 @@ async function testContinuation(mountNodeTable) {
         return;
       }
       const { readout, placement, label, showControl } = JSON.parse(markup.slice(7));
+      const row = new Element("div");
+      row.className = "notice-row partial-notice";
+      row.dataset.placement = placement;
       const notice = new Element("div");
-      notice.className = "partial-notice";
-      notice.dataset.placement = placement;
+      notice.className = "notice";
       notice.append(label);
       const text = new Element("span");
       text.className = "partial-notice-readout";
       text.textContent = readout;
       notice.append(text);
+      row.append(notice);
       if (showControl) {
         const button = new Button("button");
         button.className = "metabrowser-load-more";
         button.textContent = "Load more";
-        notice.append(button);
+        row.append(button);
       }
-      this.replaceChildren(notice);
+      this.replaceChildren(row);
     }
   }
   class Button extends Element {}
@@ -292,7 +295,12 @@ async function testContinuation(mountNodeTable) {
     };
   }, "example.yaml");
   const host = new Element("div");
-  const mounted = mountNodeTable(host, reader.table, { loadMore: reader.loadMore, partialNotice });
+  const opened = [];
+  const mounted = mountNodeTable(host, reader.table, {
+    loadMore: reader.loadMore,
+    partialNotice,
+    openSource: (position) => opened.push(position),
+  });
   try {
     await mounted.ready;
     const grid = host.querySelector("table");
@@ -300,6 +308,12 @@ async function testContinuation(mountNodeTable) {
     const content = host.lastChild;
     const [top, bottom] = host.querySelectorAll("button.metabrowser-load-more");
     assert.ok(top && bottom, "both ends of a preview offer continuation");
+    const source = top.parentNode.lastChild;
+    assert.equal(source.textContent, "View Source");
+    assert.ok(top.parentNode.firstChild.classList.contains("notice"));
+    assert.equal(source.parentNode, top.parentNode);
+    source.listeners.get("click")();
+    assert.deepEqual(opened, [{ document: 0, path: [], offset: 0 }]);
     const firstAttempt = top.listeners.get("click")();
     await bottom.listeners.get("click")();
     assert.equal(requests.length, 2, "paired controls share one pending read");
@@ -350,6 +364,10 @@ async function testContinuation(mountNodeTable) {
       assert.equal(request.query.node, '["second"]');
       assert.equal(request.signal, signal);
     }
+    assert.deepEqual(
+      requests.map(({ query }) => query.presentation),
+      ["values", "values", "values", "values", undefined, undefined, undefined],
+    );
 
     const abortRequests = [];
     let finish;
@@ -455,7 +473,18 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   const settings = Array.from({ length: 80 }, (_, i) => scalar(`option-${i + 1}`));
   const root = object([
     ["0", array([object([["record", { kind: "object", child_count: record.child_count }]])])],
-    ["access", object([["readers", array([scalar(roles[0])], roles.length)]])],
+    [
+      "access",
+      object([
+        [
+          "readers",
+          {
+            ...array([scalar(roles[0])], roles.length),
+            preview: "[host, editor, author, reviewer, reader, guest]",
+          },
+        ],
+      ]),
+    ],
     ["options", array(settings)],
     ...Array.from({ length: 12 }, (_, i) => [`setting-${i + 1}`, scalar(i)]),
     ["keep", scalar("sibling")],
@@ -477,6 +506,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     assert.equal(query.mtime_hash, requests.length === 1 ? undefined : "fixture-version");
     assert.equal(depth, path.length ? 1 : 3);
     assert.equal(limit, 16);
+    assert.equal(query.presentation, "values");
     let collection = root;
     if (path.length) {
       if (path[0] === "access") {
@@ -507,6 +537,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     const { kind, child_count, children } = collection;
     return {
       status: "ready",
+      format: "yaml",
       mtime_hash: "fixture-version",
       node: { kind, child_count },
       children: children.slice(offset, offset + limit),
@@ -564,9 +595,12 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   const afterReaders = byKey("options");
   const readersToggle = branchButton(readersRow);
   assert.equal(readersToggle.getAttribute("aria-expanded"), "false");
-  assert.equal(visibleText(readersToggle), "More…");
-  assert.equal(readersToggle.getAttribute("aria-label"), "More… expand readers (6 items)");
-  assert.equal(visibleText(branchPart(readersRow, "structured-branch-preview")), '["host", …]');
+  const readersPreview = "[host, editor, author, reviewer, reader, guest]";
+  assert.equal(
+    readersToggle.getAttribute("aria-label"),
+    `Expand readers: ${readersPreview} (6 items)`,
+  );
+  assert.equal(visibleText(branchPart(readersRow, "structured-branch-preview")), readersPreview);
   assert.equal(visibleText(branchPart(readersRow, "structured-branch-count")), "(6 items)");
   assert.deepEqual(between(readersRow, afterReaders), []);
   assert.equal(branchButton(afterReaders).getAttribute("aria-expanded"), "true");
@@ -579,7 +613,6 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   assert.equal(requests.length, 1, "automatic expansion stays within the initial projection");
   await activate(readersToggle);
   assert.equal(readersToggle.getAttribute("aria-expanded"), "true");
-  assert.equal(visibleText(readersToggle), "");
   assert.ok(readersToggle.getAttribute("aria-label").includes("Collapse readers"));
   assert.equal(document.activeElement, readersToggle);
   const roleRows = between(readersRow, afterReaders);
@@ -588,10 +621,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
     keys(roleRows),
     roles.map((_, i) => String(i)),
   );
-  assert.deepEqual(
-    roleValues,
-    roles.map((role) => JSON.stringify(role)),
-  );
+  assert.deepEqual(roleValues, roles);
   assert.equal(pageButton("More… in readers"), undefined);
   assert.equal(requests.length, 2, "one shallow read opens all six children");
 
@@ -611,7 +641,7 @@ async function testPagination(mountNodeTable, host, { scalar, array, object, vis
   const nestedToggle = branchButton(byKey("field-2"));
   await activate(nestedToggle);
   const nestedValue = byKey("source");
-  assert.equal(visibleText(nestedValue.lastChild), '"nested value"');
+  assert.equal(visibleText(nestedValue.lastChild), "nested value");
   const retainedRows = between(recordRow, afterRecord);
   function assertRetainedPage() {
     const currentRows = between(recordRow, afterRecord);
@@ -730,14 +760,14 @@ async function main() {
     ],
     [object([['quote"', scalar("line\nnext")]]), '{"quote\\"": "line\\nnext"}', "1 key"],
     [array([scalar("9007199254740993", "number")]), "[9007199254740993]", "1 item"],
-    [array([scalar(1)], 12), "[1, …]", "12 items"],
-    [object([], 2), "{…}", "2 keys"],
+    [array([scalar(1)], 12), "[1, 2, 3, …]", "12 items"],
+    [object([], 2), "{host: true, port: 42}", "2 keys"],
   ]) {
     const previewHost = document.createElement("div");
     const preview = mountNodeTable(previewHost, async () => ({
       status: "ready",
       node: object([], 1),
-      children: [{ segment: "value", node }],
+      children: [{ segment: "value", node: { ...node, preview: expected } }],
     }));
     await preview.ready;
     const toggle = branchButton(previewHost);
@@ -746,27 +776,29 @@ async function main() {
     const count = branchPart(row, "structured-branch-count");
     assert.equal(visibleText(previewText), expected);
     assert.equal(visibleText(count), `(${total})`);
-    assert.ok(!toggle.contains(previewText) && !toggle.contains(count));
+    assert.ok(toggle.contains(previewText) && toggle.contains(count));
     assert.ok(toggle.getAttribute("aria-label").includes(total));
-    assert.ok(previewText.dataset.tipText.includes(total));
+    assert.ok(toggle.dataset.tipText.includes(total));
     assert.equal(toggle.lastChild.getAttribute("aria-hidden"), "true");
     summaries.push(`${visibleText(previewText)} ${visibleText(count)}`);
     preview.dispose();
   }
-  const boundedHost = document.createElement("div");
-  const bounded = mountNodeTable(boundedHost, async () => ({
-    status: "ready",
-    node: object([], 1),
-    children: [{ segment: "value", node: array([scalar("x".repeat(10_000))], 100) }],
-  }));
-  await bounded.ready;
-  const boundedRow = branchButton(boundedHost).closest("tr");
-  const boundedText = branchPart(boundedRow, "structured-branch-preview").textContent;
-  assert.ok(boundedText.startsWith('["'));
-  assert.ok(boundedText.includes("…"));
-  assert.equal(visibleText(branchPart(boundedRow, "structured-branch-count")), "(100 items)");
-  assert.ok(boundedText.length < 120);
-  bounded.dispose();
+  for (const [format, quoted, expected] of [
+    ["yaml", false, "hello world"],
+    ["yaml", true, '"true"'],
+    ["json", false, '"hello world"'],
+  ]) {
+    const host = document.createElement("div");
+    const mount = mountNodeTable(host, async () => ({
+      status: "ready",
+      format,
+      node: { ...scalar(quoted ? "true" : "hello world"), quoted },
+    }));
+    await mount.ready;
+    const cells = descendants(host, (item) => item.localName === "td");
+    assert.deepEqual(cells.map(visibleText), [expected]);
+    mount.dispose();
+  }
 
   const previewHost = document.createElement("div");
   const partialMap = {
@@ -789,7 +821,8 @@ async function main() {
   );
   await preview.ready;
   const notice = previewHost.lastChild.firstChild.firstChild;
-  assert.ok(notice.textContent.includes("first complete YAML values"));
+  assert.ok(notice.firstChild.textContent.includes("first complete YAML values"));
+  assert.equal(notice.lastChild.textContent, "View Source");
   notice.lastChild.listeners.get("click")();
   assert.deepEqual(positionsOpened, [{ document: 0, path: [], offset: 0 }]);
   const previewRows = previewHost.lastChild.lastChild.lastChild.childNodes;
