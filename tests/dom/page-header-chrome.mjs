@@ -114,12 +114,14 @@ function serve() {
 
 // The pane widths the headers are read at: a wide pane, the default, and a narrow one.
 const WIDTHS = [980, 560, 360];
+// Shared token geometry can round to fractional pixels between nested boxes.
+const NEAR = 0.5;
 
 // In the page: draw one page's header at a width, its Diff summary drawn in its place, and read
 // its title and every line under it: each line's computed type, and each run of text in it
 // with the type it computes to, by what the run is. Then put an avatar in the author's box,
 // in the glyph's place, and read where the name starts and every line's height again.
-const MEASURE = `async (which, width) => {
+const MEASURE = `async (which, width, wrapped = false) => {
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const round = (value) => Math.round(value * 100) / 100;
   const diff = (window.__diff ??= await import("/diff/diff-view.js"));
@@ -154,6 +156,9 @@ const MEASURE = `async (which, width) => {
       body: "Its counts are the Diff summary's header.",
       files: [],
     };
+    if (wrapped) {
+      detail.commit.refs = Array.from({ length: 6 }, (_, i) => ({ name: "feature/review-metadata-spacing-" + i, kind: "local" }));
+    }
     const stage = document.createElement("div");
     stage.className = "git-commit-stage";
     stage.innerHTML = '<div class="git-commit-view">' + window.MetabrowserGitPanel._internals.renderCommitSummary(detail) + "</div>";
@@ -272,6 +277,7 @@ const MEASURE = `async (which, width) => {
       cls: line.className,
       top: round(box.top - title.getBoundingClientRect().top),
       height: round(box.height),
+      contentCenter: line.firstElementChild ? round((line.firstElementChild.getBoundingClientRect().top + line.firstElementChild.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
       ...type(text),
       runs: runs(text),
     };
@@ -299,6 +305,7 @@ const MEASURE = `async (which, width) => {
   };
   const out = {
     lineSpace,
+    bounds: { left: contentLeft, right: headerBox.right - parseFloat(getComputedStyle(header).paddingRight) },
     title: { cls: title.className, height: round(title.getBoundingClientRect().height), ...type(title) },
     gap: getComputedStyle(header).rowGap,
     // The space under the title, a page title's gap to its metadata (mb-wcbc).
@@ -307,6 +314,10 @@ const MEASURE = `async (which, width) => {
     lines: read(),
     author: author(),
     diffSizePaint,
+    refs: [...header.querySelectorAll(".git-commit-refs .git-ref")].map((ref) => {
+      const box = ref.getBoundingClientRect();
+      return { top: round(box.top), bottom: round(box.bottom), left: round(box.left), right: round(box.right) };
+    }),
   };
   // An avatar arriving in the box, in the glyph's place: a data image, so nothing is asked of
   // the network. Nothing moves: the name starts where it did, and every line keeps its place.
@@ -363,6 +374,7 @@ async function main() {
         measured[width] = {
           commit: await browser.evaluate(`(${MEASURE})("commit", ${width})`),
           pull: await browser.evaluate(`(${MEASURE})("pull", ${width})`),
+          wrapped: await browser.evaluate(`(${MEASURE})("commit", ${width}, true)`),
         };
       }
       lap("both headers drawn at every width");
@@ -488,15 +500,54 @@ async function main() {
             [...commit.lines, ...pull.lines].map((line) => [line.cls, line.lineHeight]),
           ),
         );
+        for (const [name, page] of [
+          ["commit", commit],
+          ["pull", pull],
+        ]) {
+          const height = pull.lines[0].height;
+          check(
+            `${where}: every compact ${name} metadata row has the same envelope`,
+            page.lines.every((line) => Math.abs(line.height - height) <= NEAR),
+            JSON.stringify(page.lines.map(({ cls, height }) => ({ cls, height }))),
+          );
+          check(
+            `${where}: every compact ${name} row centers its contents`,
+            page.lines.every(
+              (line) => line.contentCenter === null || Math.abs(line.contentCenter) <= NEAR,
+            ),
+            JSON.stringify(page.lines.map(({ cls, contentCenter }) => ({ cls, contentCenter }))),
+          );
+          check(
+            `${where}: every ${name} metadata gap is the shared gap`,
+            page.lines
+              .slice(1)
+              .every(
+                (line, i) =>
+                  Math.abs(
+                    line.top - page.lines[i].top - page.lines[i].height - page.lineSpace.regular,
+                  ) <= NEAR,
+              ),
+            JSON.stringify(page.lines.map(({ top, height }) => ({ top, height }))),
+          );
+          check(
+            `${where}: the ${name} summary keeps the content inset below it`,
+            page.lineSpace.afterSummary === page.lineSpace.contentPadding,
+            JSON.stringify(page.lineSpace),
+          );
+        }
+        const wrapped = measured[width].wrapped;
+        const rows = [...new Set(wrapped.refs.map((ref) => ref.top))].sort((a, b) => a - b);
+        const stride = pull.lines[0].height + pull.lineSpace.regular;
         check(
-          `${where}: Commit keeps the reference gaps while Pull adds equal room around the size`,
-          commit.lineSpace.aboveSize === commit.lineSpace.regular &&
-            commit.lineSpace.belowSize === commit.lineSpace.regular &&
-            pull.lineSpace.sizeHeight === commit.lineSpace.sizeHeight &&
-            pull.lineSpace.aboveSize === pull.lineSpace.regular * 1.5 &&
-            pull.lineSpace.belowSize === pull.lineSpace.aboveSize &&
-            pull.lineSpace.afterSummary === pull.lineSpace.contentPadding - pull.lineSpace.regular,
-          JSON.stringify({ commit: commit.lineSpace, pull: pull.lineSpace }),
+          `${where}: wrapped commit references keep the compact row rhythm`,
+          wrapped.refs.length === 6 &&
+            rows.length > 1 &&
+            wrapped.refs.every(
+              (ref) =>
+                ref.left >= wrapped.bounds.left - NEAR && ref.right <= wrapped.bounds.right + NEAR,
+            ) &&
+            rows.slice(1).every((top, i) => Math.abs(top - rows[i] - stride) <= NEAR),
+          JSON.stringify({ rows, stride }),
         );
         // The pull request puts its state and ages first. A commit puts its author and
         // revision before its age. The size line and Diff summary end both headers.

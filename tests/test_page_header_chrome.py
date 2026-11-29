@@ -15,6 +15,12 @@ both authors' boxes to 18 px holding the person glyph, both names to one start a
 type, and an avatar arriving in either box to moving nothing (docs/design-system.md, "Page
 Headers" and "Actor Identity").
 
+The same production renderers exercise one shared vertical rhythm (mb-wdoq): all
+compact metadata rows, labels and the summary included, have equal envelopes and gaps;
+the title keeps its larger gap, and wrapped commit refs keep the compact row stride.
+The stack's corresponding rows are measured against Pull in
+``tests/test_github_stack_page_chrome.py``.
+
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 """
 
