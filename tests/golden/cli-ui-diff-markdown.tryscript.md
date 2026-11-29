@@ -328,6 +328,8 @@ $ node tests/dom/diff-markdown-session.js
           "shows": "rendered",
           "rows": [
             "[Frontmatter, open]",
+            "  added: audience = internal",
+            "  removed: legacy = archived",
             "  removed: owner = docs",
             "  added: owner = platform",
             "  context: title = Guide",
@@ -436,6 +438,8 @@ $ node tests/dom/diff-markdown-session.js
           "shows": "rendered",
           "rows": [
             "[Frontmatter, open]",
+            "  added: audience = internal",
+            "  removed: legacy = archived",
             "  removed: owner = docs",
             "  added: owner = platform",
             "  context: title = Guide",
@@ -472,6 +476,8 @@ $ node tests/dom/diff-markdown-session.js
           "shows": "rendered",
           "rows": [
             "[Frontmatter, open]",
+            "  added: audience = internal",
+            "  removed: legacy = archived",
             "  removed: owner = docs",
             "  added: owner = platform",
             "  context: title = Guide",
@@ -1071,6 +1077,8 @@ $ node tests/dom/diff-markdown-session.js long
           "shows": "rendered",
           "rows": [
             "[Frontmatter, open]",
+            "  added: audience = internal",
+            "  removed: legacy = archived",
             "  removed: owner = docs",
             "  added: owner = platform",
             "  context: title = Guide",
@@ -1227,6 +1235,8 @@ $ node tests/dom/diff-markdown-session.js long
           "shows": "rendered",
           "rows": [
             "[Frontmatter, open]",
+            "  added: audience = internal",
+            "  removed: legacy = archived",
             "  removed: owner = docs",
             "  added: owner = platform",
             "  context: title = Guide",

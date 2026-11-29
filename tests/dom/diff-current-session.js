@@ -821,13 +821,15 @@ function renderedBody(article) {
     } else if (node.classList.contains("diff-markdown-spacer")) {
       shown.push(`[blocks ${node.dataset.span} not drawn yet]`);
     } else if (node.classList.contains("diff-markdown-frontmatter")) {
-      const list = node.querySelector("dl");
-      const parts = list.children.filter((part) => !part.hidden);
-      for (let index = 0; index < parts.length; index += 2) {
-        const [term, value] = parts.slice(index, index + 2);
-        const change = term.className.replace("diff-frontmatter-", "") || "context";
-        const key = term.childNodes.filter((part) => part.className !== "sr-only")[0];
-        shown.push(`front matter ${change}: ${key.textContent} = ${value.textContent}`);
+      const body = node.querySelector("tbody");
+      for (const row of body.children) {
+        if (row.hidden) {
+          continue;
+        }
+        const [field, value] = row.children;
+        const change = row.className.replace("diff-frontmatter-", "") || "context";
+        const key = field.querySelector(".tok-key").textContent;
+        shown.push(`front matter ${change}: ${key} = ${value.textContent}`);
       }
     } else {
       const kind = node.className.replace("diff-markdown-block diff-markdown-", "").split(" ")[0];

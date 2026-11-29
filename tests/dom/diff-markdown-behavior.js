@@ -181,6 +181,12 @@ class Element {
   }
 
   querySelectorAll(selector) {
+    if (selector === "tr") {
+      return this.children.flatMap((child) => [
+        ...(child.tagName === "TR" ? [child] : []),
+        ...child.querySelectorAll(selector),
+      ]);
+    }
     return selector === "button[data-chip-value]" ? this.children : [];
   }
 }
@@ -1080,22 +1086,24 @@ async function main() {
   await new Promise(setImmediate);
   const [drawn5] = changed5.rendered.children;
   const [front, kept, removed5, added5] = blockRows(drawn5);
-  const list = front.children[0].children[1];
-  const [, , oldTerm, oldValue, newTerm, newValue] = list.children;
-  const [removedKey, removalNotice] = list.children.slice(-2);
-  assert.equal(removedKey.textContent, "draft");
+  const fields = front.querySelectorAll("tr").slice(1);
+  const [, oldField, newField, removedField, removalNotice] = fields;
+  assert.equal(removalNotice.children[0].children[0].children[0].textContent, "draft");
   assert.equal(removalNotice.hidden, true);
+  const fieldText = (row) =>
+    row.children[0].children[0].children.map((part) => part.textContent).join("");
+  assert.equal(fieldText(oldField), "Removed: status");
+  assert.equal(fieldText(newField), "Added: status");
   assert.ok(removed5.className.includes("diff-markdown-removed"));
   assert.equal(removed5.parent.className, "diff-markdown-run diff-markdown-run-removed");
   assert.equal(added5.parent.className, "diff-markdown-run diff-markdown-run-added");
   assert.equal(removed5.parent.parent, added5.parent.parent, "an edit's two runs are one change");
-  assert.ok(oldTerm.className.includes("diff-frontmatter-removed"));
   // The removed run is hidden with its row, so it draws no band in Current.
   const hiddenParts = () =>
-    [kept, removed5.parent, removed5, added5, oldTerm, oldValue, newTerm, newValue].map(
+    [kept, removed5.parent, removed5, added5, oldField, newField, removedField].map(
       (part) => part.hidden,
     );
-  assert.deepEqual(hiddenParts(), [false, false, false, false, false, false, false, false]);
+  assert.deepEqual(hiddenParts(), [false, false, false, false, false, false, false]);
   assert.equal(changed5.rendered.hidden, false, "Diff draws the changed file's Rendered");
   loads5[1].resolve({ ...changedProjection, frontmatter: undefined });
   await new Promise(setImmediate);
@@ -1122,11 +1130,11 @@ async function main() {
   assert.equal(emptied5.source.hidden, true);
   view5.show("current");
   assert.equal(removalNotice.hidden, false, "Excerpt marks a removed frontmatter key");
-  assert.equal(removalNotice.textContent, "Removed. See Diff.");
+  assert.equal(removalNotice.children[1].children[0].children[0].textContent, "Removed. See Diff.");
   assert.deepEqual(
     hiddenParts(),
-    [false, true, true, false, true, true, false, false],
-    "Current hides the removed run and block and the removed key's term and value, and only them",
+    [false, true, true, false, true, false, true],
+    "Current hides the removed run, its block, and each removed field",
   );
   assert.equal(changed5.rendered.hidden, false, "it is still the file's Rendered");
   assert.equal(deleted5.rendered.hidden, true, "a deleted file has no current version");
@@ -1136,7 +1144,7 @@ async function main() {
   assert.equal(loads5.length, 3, "nothing is asked again");
   view5.show("diff");
   assert.equal(removalNotice.hidden, true, "Diff draws the actual removed key and value");
-  assert.deepEqual(hiddenParts(), [false, false, false, false, false, false, false, false]);
+  assert.deepEqual(hiddenParts(), [false, false, false, false, false, false, false]);
   assert.equal(deleted5.rendered.hidden, false, "Diff shows the deleted file's Rendered again");
   assert.equal(deleted5.source.hidden, true);
   assert.equal(emptied5.rendered.hidden, false, "and the emptied file's");
