@@ -6,7 +6,7 @@ import ShellCore
 /// AppKit draws a system title in one style, so the window hides it
 /// (`titleVisibility = .hidden`) and shows this leading title-bar accessory instead,
 /// which AppKit places beside the window buttons, where macOS 26 puts the system title.
-/// The inset and font below reproduce that title as measured on macOS 26.5. The app
+/// The inset follows the native title as measured on macOS 26.5. The app
 /// icon's mark stands at the other end of the title bar (`TitleBarMarkController`).
 ///
 /// The title is a pop-up control: a click opens the folder chooser under it
@@ -49,8 +49,8 @@ final class TitleAccessoryController: NSTitlebarAccessoryViewController {
 /// moves the window and a drag never opens the chooser; what each event means is
 /// `TitleBarPressInteraction`'s, tested in `ShellCore`, as the mark's is.
 ///
-/// It is drawn as macOS draws a title-bar control, not as the page draws one: the system
-/// title font, an SF Symbol chevron, and the system's fill for a control under the
+/// It is drawn as macOS draws a title-bar control, not as the page draws one: the interface
+/// font, an SF Symbol chevron, and the system's fill for a control under the
 /// pointer or while the chooser is open, behind the title and its fixed down chevron.
 final class TitleBarTitleView: NSView {
     /// Where AppKit draws a plain window's title without a proxy icon, from the
@@ -70,12 +70,22 @@ final class TitleBarTitleView: NSView {
     private static let hoverHeight: CGFloat = 22
     private static let hoverCornerRadius: CGFloat = 6
 
-    private static let font = NSFont.titleBarFont(ofSize: 0)
+    private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
+    private static let cleanTitleFont = NativeInterfaceFont.font(
+        ofSize: systemTitleFont.pointSize, weight: .semibold)
+
+    var usesSystemFont = false {
+        didSet {
+            guard usesSystemFont != oldValue else { return }
+            updateWidth()
+            needsLayout = true
+        }
+    }
     /// `chevron.down` at the size a pop-up button draws its indicator beside the system
     /// title font.
     private static let chevronImage: NSImage? = NSImage(
         systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: font.pointSize * 0.7, weight: .semibold))
+        .withSymbolConfiguration(.init(pointSize: systemTitleFont.pointSize * 0.7, weight: .semibold))
 
     private let label = NSTextField(labelWithString: "")
     private let chevron = NSImageView()
@@ -320,7 +330,7 @@ final class TitleBarTitleView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         return NSAttributedString(string: text, attributes: [
-            .font: Self.font,
+            .font: usesSystemFont ? Self.systemTitleFont : Self.cleanTitleFont,
             .foregroundColor: active ? NSColor.labelColor : NSColor.tertiaryLabelColor,
             .paragraphStyle: paragraph,
         ])

@@ -30,6 +30,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private var policy = NavigationPolicy()
     private var navigationObservations: [NSKeyValueObservation] = []
     private var hasCommittedDocument = false
+    private(set) var usesSystemFont = false
     private var navigationLabels: [ObjectIdentifier: NavigationHistoryRequests.Label] = [:]
     private var lastNavigationState: FolderNavigationState?
     private let container: WebContainerView
@@ -1048,6 +1049,10 @@ extension FolderPage {
         return historyItems(direction).first { $0 === target }
     }
 
+    func refreshNavigationPresentation() {
+        navigationChanged(in: webView, publish: true)
+    }
+
     private func navigationChanged(in view: WKWebView, publish: Bool = false) {
         guard view === webView else { return }
         let state = navigationState
@@ -1086,6 +1091,10 @@ extension FolderPage {
         case .reveal(let visible, let address):
             guard address == url, historyAvailable, webContentHasFocus else { return }
             host?.showPageNavigationHints(visible)
+        case .interfaceFont(let usesSystemFont, let address):
+            guard address == url, self.usesSystemFont != usesSystemFont else { return }
+            self.usesSystemFont = usesSystemFont
+            host?.pageNavigationChanged()
         case .label(let label):
             guard label.url == url, let current = webView.backForwardList.currentItem else { return }
             navigationLabels[ObjectIdentifier(current)] = label

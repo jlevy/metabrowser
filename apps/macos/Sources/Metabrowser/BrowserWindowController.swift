@@ -93,7 +93,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         view.autoresizingMask = [.width, .height]
         pageHost.addSubview(view)
         if let session = page.session { showTitle(session.title, windowTitle: session.windowTitle) }
-        pageNavigationChanged()
+        page.refreshNavigationPresentation()
     }
 
     /// Shows `newPage` in place of the page the window shows now, which is left with no
@@ -234,6 +234,7 @@ extension BrowserWindowController {
         if !interactive { clearNavigationHints() }
         lastNavigationState = state
         lastHistoryItem = item
+        navigationBar.usesSystemFont = page.usesSystemFont
         navigationBar.update(state, interactive: interactive)
     }
 

@@ -18,6 +18,21 @@ final class NavigationTitleBar: NSView {
     private var hintsVisible = false
     private var copyFeedback: Task<Void, Never>?
     var validatedURL: (() -> URL?)?
+    var usesSystemFont = false {
+        didSet {
+            guard usesSystemFont != oldValue else { return }
+            chooser.usesSystemFont = usesSystemFont
+            address.font = addressFont
+            details?.close()
+            updateAddressTitle()
+        }
+    }
+
+    private var addressFont: NSFont { interfaceFont(ofSize: 11) }
+
+    private func interfaceFont(ofSize size: CGFloat) -> NSFont {
+        usesSystemFont ? .systemFont(ofSize: size) : NativeInterfaceFont.font(ofSize: size)
+    }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
@@ -38,7 +53,7 @@ final class NavigationTitleBar: NSView {
         address.toolTip = "Show full internal Metabrowser server URL"
         address.setAccessibilityLabel("Show full internal Metabrowser server URL")
         address.alignment = .natural
-        address.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        address.font = addressFont
         address.cell?.lineBreakMode = .byTruncatingMiddle
         (address.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
         for button in [copy, address] {
@@ -171,7 +186,7 @@ final class NavigationTitleBar: NSView {
                 address.title = ""
             } else {
                 let full = url.absoluteString
-                let size = (full as NSString).size(withAttributes: [.font: address.font ?? NSFont.systemFont(ofSize: 11)])
+                let size = (full as NSString).size(withAttributes: [.font: addressFont])
                 address.title = size.width <= address.bounds.width ? full : compactPath(of: url)
             }
         } else {
@@ -194,7 +209,7 @@ final class NavigationTitleBar: NSView {
         let full = NSTextField(string: url.absoluteString)
         full.isEditable = false
         full.isSelectable = true
-        full.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        full.font = interfaceFont(ofSize: 12)
         full.setAccessibilityLabel("Internal Metabrowser server URL")
 
         let width = min(680, max(290, (window?.frame.width ?? 480) - 36))

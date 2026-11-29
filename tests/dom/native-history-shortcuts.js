@@ -139,6 +139,18 @@ assert.deepEqual(takeMessages(), [
   { kind: "state", url: nextUrl },
 ]);
 
+const fontPage = load({ advertised: true, installed: true });
+const fontBridge = fontPage.window.MetabrowserNativeNavigation;
+fontPage.messages.length = 0;
+fontPage.document.documentElement.setAttribute("data-app-font", "system");
+fontBridge.setState({ back: false, forward: false });
+fontPage.document.documentElement.setAttribute("data-app-font", "clean");
+fontBridge.reportInterfaceFont();
+assert.deepEqual(fontPage.messages, [
+  { kind: "interface-font", url: firstUrl, font: "system" },
+  { kind: "interface-font", url: firstUrl, font: "clean" },
+]);
+
 console.log("OK native history keyboard bridge");
 for (const message of traffic) {
   console.log(JSON.stringify(message));

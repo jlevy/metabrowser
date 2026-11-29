@@ -88,7 +88,7 @@
     const host = /** @type {Window & {
      *   metabrowserHost?: {actions?: readonly string[]},
      *   webkit?: {messageHandlers?: {metabrowserNavigation?: {postMessage(message: unknown): void}}},
-     *   MetabrowserNativeNavigation?: {setState(state: {back: boolean, forward: boolean}): void},
+     *   MetabrowserNativeNavigation?: {setState(state: {back: boolean, forward: boolean}): void, reportInterfaceFont(): void},
      * }} */ (window);
     const handler = host.webkit?.messageHandlers?.metabrowserNavigation;
     if (!handler || !host.metabrowserHost?.actions?.includes("navigation-history")) {
@@ -101,11 +101,13 @@
       setState(state) {
         available.back = state?.back === true;
         available.forward = state?.forward === true;
+        reportInterfaceFont();
       },
+      reportInterfaceFont,
     });
     host.MetabrowserNativeNavigation = bridge;
 
-    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean}} message */
+    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "clean" | "system"}} message */
     const post = (message) => {
       if (host.MetabrowserNativeNavigation !== bridge) {
         return false;
@@ -118,6 +120,13 @@
         return false;
       }
     };
+
+    function reportInterfaceFont() {
+      const font = document.documentElement.getAttribute("data-app-font");
+      if (font === "clean" || font === "system") {
+        post({ kind: "interface-font", font });
+      }
+    }
 
     /** @param {"back" | "forward"} direction @param {string} key @param {number} order */
     function register(direction, key, order) {

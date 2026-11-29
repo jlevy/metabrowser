@@ -128,6 +128,58 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let server = try LocalHTTPServer(body: Data("<h1>Fonts</h1>".utf8), contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-font"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let bar = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+
+        let page = controller.page
+        page.attach(ServerEndpoint(origin: origin, entryURL: origin), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url != nil })
+        #expect(!bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "system"
+            })
+            true
+            """)
+        try #require(await eventually(within: .seconds(5)) { bar.usesSystemFont })
+        #expect(bar.chooser.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href + "stale", font: "clean"
+            })
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "unrecognized"
+            })
+            true
+            """)
+        #expect(bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "clean"
+            })
+            true
+            """)
+        #expect(await eventually(within: .seconds(5)) { !bar.usesSystemFont })
+        #expect(!bar.chooser.usesSystemFont)
+        await harness.closeAll()
+    }
+
     /// Two folders open as two windows, and Merge All Windows and Show Tab Bar leave each
     /// alone, even with AppKit's automatic tabbing on: each window disallows tabbing itself.
     @Test func twoFoldersAreTwoWindowsThatMergeAllWindowsLeavesAlone() async throws {

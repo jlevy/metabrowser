@@ -102,6 +102,13 @@ independent of Metabrowser’s license.
   > PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
   > ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+- **Source Sans 3** 3.052R
+  ([SIL Open Font License 1.1](apps/macos/Resources/Fonts/SourceSans3-OFL.txt),
+  [Adobe](https://github.com/adobe-fonts/source-sans)). The macOS app bundles Adobe’s
+  Regular and Semibold OpenType faces.
+  The [font provenance](apps/macos/Resources/Fonts/README.md) records their source and
+  checksums.
+
 ## Runtime Dependencies
 
 Python dependencies are declared in `pyproject.toml`. They are installed under their own
