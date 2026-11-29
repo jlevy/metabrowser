@@ -10,34 +10,85 @@
  * @param {HTMLElement} [fallback]
  */
 export function attachStructuredDisclosure(details, mb, options, lifetime, fallback) {
-  const summary = details.querySelector(":scope > summary");
+  const summary = /** @type {HTMLElement | null} */ (details.querySelector(":scope > summary"));
   if (!summary || lifetime.aborted) {
     return;
   }
   const trigger = summary;
-  /** @type {(() => void) | undefined} */
+  details.classList.add("disclosure-native", "disclosure-managed");
+  /** @type {((animate: boolean) => void) | undefined} */
   let release;
-  function toggle() {
-    if (fallback) {
-      fallback.hidden = details.open;
-    }
+  /** @type {(() => void) | undefined} */
+  let finishClose;
+  /** @param {Event} [event] */
+  function toggle(event) {
     if (!details.open) {
-      release?.();
+      release?.(true);
       release = undefined;
+      if (fallback && !finishClose) {
+        fallback.hidden = false;
+      }
       return;
+    }
+    if (fallback) {
+      fallback.hidden = true;
     }
     if (release) {
       return;
     }
+    finishClose?.();
+    const body = details.ownerDocument.createElement("div");
+    body.className = event ? "disclosure-slide disclosure-slide-enter" : "disclosure-slide";
+    const clip = details.ownerDocument.createElement("div");
+    clip.className = "disclosure-slide-content";
     const content = details.ownerDocument.createElement("div");
-    details.replaceChildren(trigger, content);
+    content.className = "managed-disclosure-content";
+    clip.append(content);
+    body.append(clip);
+    details.replaceChildren(trigger, body);
+    if (event) {
+      body.getAnimations?.();
+      body.classList.remove("disclosure-slide-enter");
+    }
     let closed = false;
     /** @type {{dispose(): void} | undefined} */
     let handle;
-    release = () => {
+    release = (animate) => {
       closed = true;
-      handle?.dispose();
-      details.replaceChildren(trigger);
+      if (body.contains(details.ownerDocument.activeElement)) {
+        trigger.focus({ preventScroll: true });
+      }
+      body.inert = true;
+      const dispose = () => {
+        handle?.dispose();
+        body.remove();
+      };
+      const flights = animate
+        ? body
+            .getAnimations?.()
+            .filter(
+              (flight) =>
+                "transitionProperty" in flight &&
+                flight.transitionProperty === "grid-template-rows",
+            )
+        : undefined;
+      if (!flights?.length) {
+        dispose();
+        return;
+      }
+      // Keep the exiting body only as paint. Reopening or replacing the
+      // document releases it synchronously, even if the transition is canceled.
+      const finish = () => {
+        if (finishClose === finish) {
+          finishClose = undefined;
+          dispose();
+          if (fallback && !details.open) {
+            fallback.hidden = false;
+          }
+        }
+      };
+      finishClose = finish;
+      void Promise.allSettled(flights.map((flight) => flight.finished)).then(finish);
     };
     void mb
       .mountStructuredExcerpt(content, options)
@@ -50,7 +101,8 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
       })
       .catch((error) => {
         if (!closed) {
-          content.className = "notice-row";
+          const failure = content.ownerDocument.createElement("div");
+          failure.className = "notice-row";
           const notice = content.ownerDocument.createElement("div");
           notice.className = "notice";
           notice.dataset.severity = "warning";
@@ -65,7 +117,8 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
             "click",
             () => void mb.navigation.open({ path: options.path }, { viewId: "source" }),
           );
-          content.replaceChildren(notice, action);
+          failure.append(notice, action);
+          content.replaceChildren(failure);
         }
       });
   }
@@ -74,7 +127,8 @@ export function attachStructuredDisclosure(details, mb, options, lifetime, fallb
     "abort",
     () => {
       details.removeEventListener("toggle", toggle);
-      release?.();
+      release?.(false);
+      finishClose?.();
       if (fallback) {
         fallback.hidden = false;
       }

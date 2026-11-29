@@ -20,6 +20,10 @@ const PREVIEW_DEPTH = 3;
 // Begin with a short list; each continuation adds as many siblings as are visible.
 // The server separately bounds each request and the initial inline descendants.
 const VALUES_PAGE_SIZE = 16;
+// Chrome on this Mac: close + intermediate layout took 3.0/5.7/11.1/22.5 ms
+// for 16/32/64/128 wrapped rows (structured-values-motion-chrome.mjs). Keep
+// body motion within the last size below a frame; larger groups keep the chevron.
+const MAX_VALUES_MOTION_ROWS = 64;
 const MORE_LABEL = "More…";
 /** @type {Record<TokenKind | NodeKind, string>} */
 const TOKEN_CLASS = {
@@ -72,6 +76,8 @@ function total(node) {
 export function mountNodeTable(host, readPage, options = {}) {
   const doc = host.ownerDocument;
   const { copyRow } = options;
+  /** @type {WeakMap<HTMLTableRowElement, object>} */
+  const entryOwners = new WeakMap();
   /** @param {HTMLElement} target @param {string} message @param {Position} address */
   function showFailure(target, message, address) {
     const open = options.openSource;
@@ -134,11 +140,34 @@ export function mountNodeTable(host, readPage, options = {}) {
     return preview;
   }
 
+  /** @param {HTMLTableRowElement} row */
+  function rowTransitions(row) {
+    return (
+      row
+        .getAnimations?.({ subtree: true })
+        .filter((animation) =>
+          ["grid-template-rows", "border-bottom-width"].includes(
+            /** @type {CSSTransition} */ (animation).transitionProperty,
+          ),
+        ) ?? []
+    );
+  }
+
   /** @param {HTMLTableCellElement} cell @param {number} depth */
-  function indent(cell, depth) {
+  function cellContent(cell, depth) {
+    const slide = doc.createElement("div");
+    slide.className = "structured-row-slide";
+    const clip = doc.createElement("div");
+    clip.className = "structured-row-clip";
+    const content = doc.createElement("div");
+    content.className = "structured-row-content";
     if (depth) {
-      cell.style.paddingInlineStart = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
+      content.style.paddingInlineStart = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
     }
+    clip.append(content);
+    slide.append(clip);
+    cell.append(slide);
+    return content;
   }
 
   /** @param {HTMLTableSectionElement} body @param {number} depth @param {Node | null} before */
@@ -146,14 +175,14 @@ export function mountNodeTable(host, readPage, options = {}) {
     const row = doc.createElement("tr");
     const cell = doc.createElement("td");
     cell.colSpan = 2;
-    indent(cell, depth);
+    const content = cellContent(cell, depth);
     row.append(cell);
     body.insertBefore(row, before);
-    return { row, cell };
+    return { row, cell, content };
   }
 
   /**
-   * @param {HTMLTableCellElement} cell
+   * @param {HTMLElement} cell
    * @param {() => void} next
    * @param {string} context
    */
@@ -194,10 +223,10 @@ export function mountNodeTable(host, readPage, options = {}) {
     let pageLimit = options.pageLimit ?? VALUES_PAGE_SIZE;
     let loading = false;
     let failure = "";
-    const { row, cell } = controlCell(body, address.path.length, before);
+    const { row, cell, content } = controlCell(body, address.path.length, before);
     const notice = doc.createElement("div");
-    cell.append(notice);
-    const more = addPaging(cell, () => void load(), options.context);
+    content.append(notice);
+    const more = addPaging(content, () => void load(), options.context);
 
     function render() {
       if (!options.visible() || next === null) {
@@ -207,6 +236,9 @@ export function mountNodeTable(host, readPage, options = {}) {
         row.remove();
         return;
       }
+      row.inert = false;
+      row.removeAttribute("aria-hidden");
+      row.classList.remove("structured-row-closing");
       if (row.parentNode !== body || row.nextSibling !== before) {
         body.insertBefore(row, before);
       }
@@ -360,15 +392,15 @@ export function mountNodeTable(host, readPage, options = {}) {
           signal,
         ),
       );
-      key.append(field);
-      indent(key, parent.path.length);
+      cellContent(key, parent.path.length).append(field);
       const value = doc.createElement("td");
+      const valueContent = cellContent(value, 0);
       row.append(key, value);
       body.insertBefore(row, before);
       if (!isContainer(node) || !node.child_count) {
         const text = inlineValue(literal(describe(node, format), node.kind));
         addValueCopy(text, node, address, signal);
-        value.append(text);
+        valueContent.append(text);
         continue;
       }
 
@@ -381,13 +413,22 @@ export function mountNodeTable(host, readPage, options = {}) {
       // prefix here. It is useful as a label, but cannot stand in for a page.
       const visible = initial.length >= firstPageSize ? initial.slice(0, firstPageSize) : [];
       let expanded = visible.length > 0;
+      let revealPending = false;
+      let descendants = new AbortController();
+      /** @type {(() => void) | undefined} */
+      let finishExit;
       const subject = typeof segment === "number" ? `item ${segment}` : segment || '""';
       const opener = button("", () => {
+        if (signal.aborted) {
+          return;
+        }
         options.onSelect?.(address);
         expanded = !expanded;
-        redraw();
+        redraw(true);
         if (expanded && pager.empty && !pager.failed && !pager.pending) {
-          void pager.load();
+          void pager.load().finally(() => {
+            revealPending = false;
+          });
         }
       });
       opener.className = "structured-branch-toggle disclosure-toggle";
@@ -398,14 +439,13 @@ export function mountNodeTable(host, readPage, options = {}) {
       const summary = describe(node, format);
       const count = total(node);
       const preview = branchPreview(summary, node.preview_tokens);
-      opener.setAttribute("data-tip-text", `${summary} (${count})`);
       const countLabel = doc.createElement("span");
       countLabel.className = "structured-branch-count";
       countLabel.textContent = `(${count})`;
       opener.replaceChildren(preview, countLabel, chevron);
       const text = inlineValue(opener);
       addValueCopy(text, node, address, signal);
-      value.append(text);
+      valueContent.append(text);
       const pager = continuation(body, address, end, signal, {
         count: visible.length,
         next: visible.length < node.child_count ? visible.length : null,
@@ -419,29 +459,134 @@ export function mountNodeTable(host, readPage, options = {}) {
           visible.push(...children);
           pageLimit = limit;
           if (expanded) {
-            drawChildren(body, children, address, pager.row, signal, format, limit);
+            drawChildren(
+              body,
+              children,
+              address,
+              pager.row,
+              AbortSignal.any([signal, descendants.signal]),
+              format,
+              limit,
+            );
+            if (revealPending) {
+              revealRows();
+            }
+            revealPending = false;
           }
         },
       });
-      redraw();
+      redraw(false);
 
-      function redraw() {
+      function revealRows() {
+        /** @type {HTMLTableRowElement[]} */
+        const rows = [];
+        for (let at = row.nextSibling; at && at !== end; at = at.nextSibling) {
+          if (at.nodeName === "TR") {
+            rows.push(/** @type {HTMLTableRowElement} */ (at));
+            if (rows.length > MAX_VALUES_MOTION_ROWS) {
+              return;
+            }
+          }
+        }
+        const gesture = {};
+        const lifetime = AbortSignal.any([signal, descendants.signal]);
+        for (const revealed of rows) {
+          entryOwners.set(revealed, gesture);
+          revealed.classList.add("structured-row-enter");
+        }
+        // Entry belongs to this gesture. A retained tab must not replay it when
+        // display changes, and a canceled gesture must not clear a newer one.
+        const clearEntry = () => {
+          lifetime.removeEventListener("abort", clearEntry);
+          for (const revealed of rows) {
+            if (entryOwners.get(revealed) === gesture) {
+              revealed.classList.remove("structured-row-enter");
+              entryOwners.delete(revealed);
+            }
+          }
+        };
+        lifetime.addEventListener("abort", clearEntry, { once: true });
+        const animations = rows[0] && !lifetime.aborted ? rowTransitions(rows[0]) : [];
+        if (animations.length) {
+          void Promise.allSettled(animations.map((animation) => animation.finished)).then(
+            clearEntry,
+          );
+        } else {
+          clearEntry();
+        }
+      }
+
+      /** @param {boolean} animate */
+      function redraw(animate) {
         opener.setAttribute("aria-expanded", String(expanded));
         opener.setAttribute(
           "aria-label",
-          `${expanded ? "Collapse" : "Expand"} ${subject}: ${summary} (${count})`,
+          expanded ? `Collapse ${subject}: (${count})` : `Expand ${subject}: ${summary} (${count})`,
         );
+        preview.hidden = expanded;
         opener.classList.toggle("expanded", expanded);
-        while (row.nextSibling && row.nextSibling !== end) {
-          if (row.nextSibling.contains(doc.activeElement)) {
+        finishExit?.();
+        descendants.abort();
+        /** @type {ChildNode[]} */
+        const outgoing = [];
+        for (let at = row.nextSibling; at && at !== end; at = at.nextSibling) {
+          if (at.contains(doc.activeElement)) {
             opener.focus({ preventScroll: true });
           }
-          row.nextSibling.remove();
+          outgoing.push(at);
         }
+        const removeOutgoing = () => {
+          for (const at of outgoing) {
+            at.remove();
+          }
+          finishExit = undefined;
+        };
+        const rows = outgoing.filter((at) => at.nodeName === "TR");
+        if (!expanded) {
+          revealPending = false;
+        }
+        if (!expanded && animate && rows.length && rows.length <= MAX_VALUES_MOTION_ROWS) {
+          // Logical closure and descendant ownership end before the cosmetic exit.
+          for (const at of rows) {
+            const closing = /** @type {HTMLTableRowElement} */ (at);
+            closing.inert = true;
+            closing.setAttribute("aria-hidden", "true");
+            closing.classList.add("structured-row-closing");
+          }
+          // Every row shares the same transition. Observe its oldest row once, so
+          // completion needs neither a timer nor a geometry read for each cell.
+          const animations = rowTransitions(/** @type {HTMLTableRowElement} */ (rows[0]));
+          if (animations.length) {
+            finishExit = removeOutgoing;
+            void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+              if (finishExit === removeOutgoing) {
+                removeOutgoing();
+              }
+            });
+          } else {
+            removeOutgoing();
+          }
+          revealPending = false;
+          return;
+        }
+        removeOutgoing();
         if (expanded) {
-          drawChildren(body, visible, address, end, signal, format, pageLimit);
+          descendants = new AbortController();
+          revealPending = animate && pager.empty;
+          drawChildren(
+            body,
+            visible,
+            address,
+            end,
+            AbortSignal.any([signal, descendants.signal]),
+            format,
+            pageLimit,
+          );
         }
         pager.render();
+        if (expanded && animate) {
+          revealRows();
+        }
       }
     }
   }
@@ -632,7 +777,7 @@ export function mountNodeTable(host, readPage, options = {}) {
           ),
         );
         addValueCopy(text, node, address, request.signal);
-        value.append(text);
+        cellContent(value, 0).append(text);
         row.append(value);
         body.append(row);
       }

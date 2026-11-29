@@ -59,6 +59,21 @@ class Element {
     }
   }
 
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) {
+      throw new Error("reference child is missing");
+    }
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   prepend(...children) {
     for (const child of [...children].reverse()) {
       child.parentNode?.removeChild(child);
@@ -82,6 +97,19 @@ class Element {
 
   remove() {
     this.parentNode?.removeChild(this);
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  focus() {
+    document.activeElement = this;
   }
 
   setAttribute(name, value) {
@@ -285,7 +313,8 @@ function familyRow() {
     "the table sits in Details behind a toggle",
     details.className === "file-type-summary-details" &&
       details.children[0] === handle.detailsToggle &&
-      details.children[1] === handle.table &&
+      details.children[1] === handle.detailsBody &&
+      handle.detailsBody.children[0].children[0] === handle.table &&
       handle.body.children[2] === handle.status,
   );
   check(
@@ -296,8 +325,8 @@ function familyRow() {
       handle.detailsToggle.className.split(" ").includes("section-disclosure-trigger") &&
       handle.detailsToggle.textContent === "Details" &&
       handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.detailsToggle.attributes["aria-controls"] === handle.table.id &&
-      handle.table.hidden === true,
+      handle.detailsToggle.attributes["aria-controls"] === handle.detailsBody.id &&
+      handle.detailsBody.inert === true,
   );
   check(
     "a closed Details still holds current rows, so opening it builds nothing",
@@ -309,11 +338,7 @@ function familyRow() {
     "a model without a legend leaves the list empty and hidden",
     handle.legendView.list.children.length === 0 && handle.legendView.list.hidden === true,
   );
-  check(
-    "a hidden legend and a closed table are not displayed",
-    styles.includes(".file-type-summary-legend[hidden]") &&
-      styles.includes(".file-type-summary-details > [hidden]"),
-  );
+  check("a hidden legend is not displayed", styles.includes(".file-type-summary-legend[hidden]"));
   check(
     "semantic metric header follows the selected measure",
     handle.metricHeader.textContent === "Files",
@@ -407,6 +432,28 @@ function familyRow() {
       handle.metricHeader.textContent === "Bytes" &&
       handle.rows.get(".py").metricFill.className === filesColorClass,
   );
+
+  const [a, b, c] = [
+    updated.rows[1],
+    row(".js", ".js", "code", 20, 60, "20%", "60%"),
+    row(".rs", ".rs", "code", 5, 30, "5%", "30%"),
+  ];
+  view.updateDistributionView(handle, { ...updated, rows: [updated.rows[0], a, b, c] });
+  const beforeCycle = handle.rows.get(a.key).tr;
+  view.updateDistributionView(handle, {
+    ...updated,
+    metric: "size",
+    rows: [updated.rows[0], b, c, a],
+  });
+  check(
+    "a cyclic rerank keeps the displayed order and existing rows",
+    handle.groups
+      .get("code")
+      .body.children.slice(1)
+      .map((child) => child.dataset.typeKey)
+      .join(",") === ".js,.rs,.py" && handle.rows.get(a.key).tr === beforeCycle,
+  );
+  view.updateDistributionView(handle, { ...updated, metric: "size", showIgnored: false });
 
   const legendModel = {
     ...updated,
@@ -646,13 +693,14 @@ function familyRow() {
   check(
     "opening Details shows the table it controls, with the rows it already held",
     handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
+      handle.detailsBody.inert === false &&
       handle.rows.get(".py").tr === pyRowBeforeDetails,
   );
   view.updateDistributionView(handle, { ...legendModel, metric: "files" });
   check(
     "an open Details survives an update",
-    handle.detailsToggle.attributes["aria-expanded"] === "true" && handle.table.hidden === false,
+    handle.detailsToggle.attributes["aria-expanded"] === "true" &&
+      handle.detailsBody.inert === false,
   );
   const detailsToggleBeforeRescan = handle.detailsToggle;
   view.updateDistributionView(handle, { state: "pending", rows: [] });
@@ -665,14 +713,14 @@ function familyRow() {
     "Details reopens as it was once the rescan answers",
     handle.detailsToggle !== detailsToggleBeforeRescan &&
       handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
+      handle.detailsBody.inert === false &&
       handle.legendView.list.children.length === 2,
   );
   handle.detailsToggle.listeners.click();
   check(
     "closing Details hides the table and keeps the compact summary",
     handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.table.hidden === true &&
+      handle.detailsBody.inert === true &&
       handle.legendView.list.hidden === false &&
       handle.legendView.list.children.length === 2,
   );
@@ -992,6 +1040,79 @@ function familyRow() {
       disposed.detailsToggle === null &&
       disposed.lastRows.length === 0,
   );
+
+  // The animation boundary is controllable here: obsolete completion must never clear
+  // a reopened range, and reset/disposal must release it without waiting for paint.
+  const flight = () => {
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    return { transitionProperty: "grid-template-rows", finished, finish, cancel: () => finish() };
+  };
+  let activeFlight = flight();
+  Element.prototype.getAnimations = function () {
+    return this.tagName === "TR" ? [activeFlight] : [];
+  };
+  const motionHost = new Element("div");
+  const motionModel = { state: "populated", rows: [familyRow()] };
+  const moving = view.mountDistributionView(
+    motionHost,
+    motionModel,
+    palette,
+    metricClasses,
+    fileTypeIcon,
+    createDistributionHover(),
+    () => "",
+  );
+  moving.detailsToggle.listeners.click();
+  const movingToggle = moving.rows.get("family:javascript").disclosure;
+  movingToggle.focus();
+  movingToggle.listeners.click();
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  const movingChild = moving.rows.get("family:javascript/.js");
+  movingChild.tr.focus();
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  check(
+    "closing family changes exposure and recovers focus before releasing paint",
+    movingToggle.attributes["aria-expanded"] === "false" &&
+      movingChild.tr.inert &&
+      movingChild.tr.attributes["aria-hidden"] === "true" &&
+      document.activeElement === movingToggle,
+  );
+  const obsolete = activeFlight;
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  obsolete.finish();
+  await new Promise(setImmediate);
+  check(
+    "obsolete closing paint cannot remove reopened family rows",
+    moving.rows.get("family:javascript/.js") === movingChild &&
+      !movingChild.tr.inert &&
+      movingToggle.attributes["aria-expanded"] === "true",
+  );
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  view.updateDistributionView(moving, { state: "pending", rows: [] });
+  await new Promise(setImmediate);
+  check(
+    "rescan cancels retained family paint",
+    moving.familyMotion === null && moving.table === null,
+  );
+  view.updateDistributionView(moving, motionModel);
+  activeFlight = flight();
+  moving.rows.get("family:javascript").disclosure.listeners.click();
+  view.disposeDistributionView(moving);
+  await new Promise(setImmediate);
+  check(
+    "disposal cancels retained family paint",
+    moving.familyMotion === null && motionHost.children.length === 0,
+  );
+  delete Element.prototype.getAnimations;
 
   if (failures.length) {
     console.error(`file type summary FAILURES:\n- ${failures.join("\n- ")}`);

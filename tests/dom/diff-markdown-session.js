@@ -739,7 +739,7 @@ function shortened(all) {
 // changed, its change.
 function frontmatter(row) {
   const [details] = row.childNodes.filter((node) => node.className !== "sr-only");
-  assert(details.tagName === "DETAILS" && details.className === "kpress-frontmatter");
+  assert(details.tagName === "DETAILS" && details.classList.contains("kpress-frontmatter"));
   const whole = ["added", "removed"].find((change) =>
     row.classList.contains(`diff-markdown-${change}`),
   );

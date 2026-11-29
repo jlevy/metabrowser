@@ -481,7 +481,7 @@ $ node tests/dom/diff-hunk-gap-session.js
       "asks": [
         "HEAD tail.py lines start=11 count=25"
       ],
-      "focused": "diff-file-toggle expanded"
+      "focused": true
     },
     {
       "step": "A file's last line with no newline says so, as the patch's own does",

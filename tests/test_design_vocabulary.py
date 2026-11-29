@@ -341,7 +341,7 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
-        "diff-file-toggle expanded",
+        "diff-file-toggle disclosure-toggle expanded",
         box("diff-file-chevron"),
         text("diff-file-kind diff-file-kind-modified"),
         text("diff-file-path"),
@@ -466,16 +466,18 @@ def test_disclosure_motion_is_one_recipe_everywhere() -> None:
     )
     for css, selector in (
         (styles, ".tree-children"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body"),
         (diff_css, ".metabrowser-diff-host .diff-file-body"),
         (diff_css, ".metabrowser-diff-host .diff-fold-group"),
         (overview_css, ".folder-overview-panel-body"),
         (github_css, ".github-pull-stack-members-body"),
     ):
         rule = _rule(css, selector)
-        assert "height var(--transition-fast)" in rule, f"{selector} lost the travel"
+        assert "height var(--transition-disclosure)" in rule, f"{selector} lost the travel"
         assert "interpolate-size: allow-keywords" in rule, f"{selector} lost keyword sizing"
     for css, selector in (
         (styles, ".tree-children-collapsed"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-file-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-fold-collapsed"),
         (overview_css, ".folder-overview-panel-body-collapsed"),
@@ -1995,7 +1997,7 @@ def test_section_headings_and_fold_expanders_are_primitives() -> None:
     for selector, declarations in _rules_of(github):
         details.setdefault(selector, declarations)
     travel = details[".github-pull-hunk-earlier::details-content"]
-    assert "height var(--transition-fast)" in travel["transition"]
+    assert "height var(--transition-disclosure)" in travel["transition"]
     assert travel["interpolate-size"] == "allow-keywords"
     assert travel["height"] == "0"
     assert details[".github-pull-hunk-earlier[open]::details-content"]["height"] == "auto"
@@ -2133,7 +2135,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"icon-btn nav-collapse-toggle disclosure-toggle"',
     ),
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
-    "charts.js": ("'<div class=\"tally-node disclosure-toggle'",),
+    "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
     "source-ref-selector.js": ('"icon-btn source-ref-selector-toggle disclosure-toggle"',),
     # The View on GitHub button's chevron, which opens its menu.
@@ -2164,6 +2166,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
+        '"diff-file-toggle disclosure-toggle expanded"',
         '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',
     ),
     "diff/diff-summary.js": (
@@ -2204,7 +2207,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ("ICONS.toggle +", "'<div class=\"tree-item tree-folder disclosure-toggle collapsed'"),
         ("${ICONS.toggle}", '"icon-btn nav-collapse-toggle disclosure-toggle"'),
     ),
-    "charts.js": (("ICONS.toggle +", "'<div class=\"tally-node disclosure-toggle'"),),
+    "charts.js": (("ICONS.toggle +", 'class="tally-node disclosure-toggle"'),),
     "filter-controls.js": (("${menuChevron}", 'class="chip chip-menu-trigger disclosure-toggle"'),),
     "source-ref-selector.js": (
         (
@@ -2240,7 +2243,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ("<summary", 'class="section-disclosure-trigger disclosure-toggle">Diagnostics'),
     ),
     "diff/diff-view.js": (
-        ('shellIcon("toggle")', '"diff-file-bar disclosure-toggle"'),
+        ('shellIcon("toggle")', '"diff-file-toggle disclosure-toggle expanded"'),
         (
             'shellIcon("toggle")',
             '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',

@@ -2044,19 +2044,42 @@ warning, `The unchanged lines of this file cannot be shown.`
 
 ### Disclosure Motion
 
-Every toggle travels the same way: the body animates `height` between `auto` and `0` on
-`var(--transition-fast)` (the same duration its chevron rotates with; a fold’s glyph
-swaps at once), with `overflow: hidden` during travel and `visibility: hidden` at rest
-so collapsed content leaves the tab order and the accessibility tree.
-`interpolate-size: allow-keywords` is scoped to each animated body; engines without it
-swap instantly. Collapse is always class-driven (`.tree-children-collapsed`,
-`.diff-file-body-collapsed`, `.diff-fold-collapsed`,
-`.folder-overview-panel-body-collapsed`, `.github-pull-stack-members-body-collapsed`),
-never inline `display`, so the stylesheet owns the motion, and reduced-motion drops
-every travel to 1ms while keeping the state change.
-A native `details` keeps its state in `open` and takes the same recipe on
-`::details-content`, as a pull request hunk’s earlier lines do.
-`tests/test_design_vocabulary.py` pins the recipe on every site.
+The body and its own chevron use `--transition-disclosure` from `static/styles.css`. It
+follows `--transition-fast` and shortens when the reader prefers reduced motion.
+Fold glyphs swap with the control’s state.
+A nested disclosure owns its own glyph.
+
+- For retained content, use `.disclosure-slide` with one `.disclosure-slide-content`
+  child. Its grid track grows to the content’s height.
+  Keep spacing inside the clipped child so it can shrink to zero.
+  The closing region becomes `inert` immediately and gives focus back to its trigger
+  when necessary.
+- Managed native `details` with one content child use `.disclosure-native`. The browser
+  owns the open state, keyboard activation, and summary.
+  A retained body can travel on `::details-content` where that pseudo-element is
+  available. A lazy excerpt animates its managed child, so the renderer can observe
+  completion and release the mounted view.
+- Existing tree groups, diff folds, and other height-based bodies scope
+  `interpolate-size: allow-keywords` to the body and travel between `auto` and `0`. An
+  engine without intrinsic height interpolation swaps those bodies in place.
+- Structured Values keeps real table rows and clips the contents of their cells during
+  travel. Larger branches update in place at once and their chevron keeps the same
+  motion. The limit and measurement are beside the Values renderer.
+  Flat and windowed trees place their rows immediately and animate the toggled chevron.
+- File-type families inside Overview Details also clip the cells of a native table.
+  Their measured limit is `FAMILY_MOTION_MAX_ROWS` in the folder distribution renderer.
+
+Structured keys use the regular text color and weight in Tree and Values.
+A Values branch has an abbreviated preview while collapsed.
+Its expanded row shows the count and chevron.
+The row text is available directly without a duplicate tooltip.
+
+The control updates `aria-expanded` when it changes state.
+A closing row or body can stay mounted as inert paint until its transition finishes.
+Cleanup runs immediately if the transition does not start, and reversal or disposal
+clears obsolete paint.
+Use `tests/test_design_vocabulary.py` for the shared timing checks and the Chrome
+sessions for the position of content during travel.
 
 Only a toggle the reader asked for travels.
 When navigation reveals a path, as a link, Back, or Quick Search does, the tree opens
