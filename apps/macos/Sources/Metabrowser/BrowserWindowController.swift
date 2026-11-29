@@ -38,6 +38,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         // A window of its own, always: Merge All Windows, the tab bar, and System Settings'
         // "Prefer tabs when opening documents" leave it alone (`refuseTabs`).
         window.tabbingMode = .disallowed
+        // AppKit otherwise leaves toggleFullScreen unavailable, including the green
+        // window button and View > Enter Full Screen. Zoom stays AppKit's own action.
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         Self.place(window)
         super.init(window: window)

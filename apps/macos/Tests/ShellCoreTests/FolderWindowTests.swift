@@ -69,6 +69,26 @@ import WebKit
         }
     }
 
+    /// Fullscreen is a native window action, independent of Window > Zoom. AppKit
+    /// disabled it when the folder window did not opt into fullscreen, while zoom worked.
+    @Test func aFolderWindowOffersFullScreenAndZoomsBackToItsPreviousFrame() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("zoom"))
+        harness.windows.place(session.makeWindow())
+        let window = try #require(session.windows.first?.window)
+        let fullScreen = MainMenu.item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)))
+        #expect(window.validateMenuItem(fullScreen), "AppKit must allow the native fullscreen action")
+
+        let initial = window.frame
+        window.performZoom(nil)
+        #expect(await eventually { window.isZoomed && window.frame != initial })
+        #expect(!window.styleMask.contains(.fullScreen), "Window > Zoom stays in the current Space")
+        window.performZoom(nil)
+        #expect(await eventually { window.frame == initial })
+        await harness.closeAll()
+    }
+
     /// No window is in a tab group with another, and each refuses to join one.
     private func expectAlone(_ windows: [NSWindow], sourceLocation: SourceLocation = #_sourceLocation) {
         for window in windows {
