@@ -9,13 +9,14 @@ final class NavigationTitleBar: NSView {
     let copy = NSButton()
     private let address = NSButton()
     private let field = NSBox()
+    private let linkIcon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+    private let copiedIcon = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
     private let backHint = NavigationKeycap("[")
     private let forwardHint = NavigationKeycap("]")
     private var details: NSPopover?
     private var currentURL: URL?
     private var hintsVisible = false
     private var copyFeedback: Task<Void, Never>?
-    private var showingCopyFeedback = false
     var validatedURL: (() -> URL?)?
 
     init() {
@@ -28,7 +29,7 @@ final class NavigationTitleBar: NSView {
         field.fillColor = .quaternarySystemFill
         field.setAccessibilityElement(false)
 
-        copy.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+        copy.image = linkIcon
         copy.imagePosition = .imageOnly
         copy.toolTip = "Internal Metabrowser server URL · Click to copy"
         copy.setAccessibilityLabel("Copy internal Metabrowser server URL")
@@ -44,6 +45,7 @@ final class NavigationTitleBar: NSView {
             button.setButtonType(.momentaryChange)
             button.bezelStyle = .accessoryBarAction
         }
+        copy.isBordered = false
         address.isBordered = false
         for view in [chooser, back, forward, field, copy, address, backHint, forwardHint] {
             addSubview(view)
@@ -83,21 +85,30 @@ final class NavigationTitleBar: NSView {
 
     override func layout() {
         super.layout()
-        let chooserWidth = max(0, min(174, 126 + (bounds.width - 310) * 0.21, bounds.width - 110))
+        let arrowWidth: CGFloat = 27
+        let controlGap: CGFloat = 5
+        let fieldMinimumWidth: CGFloat = 48
+        let chooserWidth = max(0, min(
+            174, 126 + (bounds.width - 310) * 0.21,
+            bounds.width - 2 * arrowWidth - 3 * controlGap - fieldMinimumWidth))
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
         position(chooser, at: 0, y: 0, width: chooserWidth, height: 28)
-        position(back, at: chooserWidth + 3, y: 3, width: 27, height: 22)
-        position(forward, at: chooserWidth + 30, y: 3, width: 27, height: 22)
-        let fieldX = chooserWidth + 62
+        let backX = chooserWidth + controlGap
+        let forwardX = backX + arrowWidth + controlGap
+        position(back, at: backX, y: 3, width: arrowWidth, height: 22)
+        position(forward, at: forwardX, y: 3, width: arrowWidth, height: 22)
+        let fieldX = forwardX + arrowWidth + controlGap
         let fieldWidth = max(0, bounds.width - fieldX)
         position(field, at: fieldX, y: 3, width: fieldWidth, height: 22)
         position(copy, at: fieldX + 1, y: 3, width: 23, height: 22)
-        position(address, at: fieldX + 24, y: 3, width: max(0, fieldWidth - 27), height: 22)
-        position(backHint, at: chooserWidth + 16, y: 0, width: 14, height: 14)
-        position(forwardHint, at: chooserWidth + 43, y: 0, width: 14, height: 14)
+        let addressInset: CGFloat = 28
+        position(address, at: fieldX + addressInset, y: 3, width: max(0, fieldWidth - addressInset - 3), height: 22)
+        let hintWidth: CGFloat = 14
+        position(backHint, at: backX + arrowWidth - hintWidth, y: 0, width: hintWidth, height: 14)
+        position(forwardHint, at: forwardX + arrowWidth - hintWidth, y: 0, width: hintWidth, height: 14)
         updateAddressTitle()
     }
 
@@ -118,8 +129,8 @@ final class NavigationTitleBar: NSView {
         details?.close()
         details = nil
         copyFeedback?.cancel()
-        showingCopyFeedback = false
-        updateAddressTitle()
+        copyFeedback = nil
+        copy.image = linkIcon
         if clearHints { showHints(false) }
     }
 
@@ -131,25 +142,22 @@ final class NavigationTitleBar: NSView {
 
     func showCopied() {
         copyFeedback?.cancel()
-        showingCopyFeedback = true
-        updateAddressTitle()
+        copy.image = copiedIcon
         NSAccessibility.post(
-            element: copy, notification: .announcementRequested,
-            userInfo: [.announcement: "URL copied"])
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: "URL copied", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         copyFeedback = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled, let self else { return }
-            showingCopyFeedback = false
-            updateAddressTitle()
+            copy.image = linkIcon
+            copyFeedback = nil
         }
     }
 
     private func updateAddressTitle() {
         address.image = nil
         address.imagePosition = .noImage
-        if showingCopyFeedback {
-            address.title = "URL copied"
-        } else if let url = currentURL {
+        if let url = currentURL {
             if address.bounds.width < 65 {
                 address.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
                 address.imagePosition = .imageOnly
