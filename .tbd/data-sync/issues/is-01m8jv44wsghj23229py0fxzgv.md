@@ -5,7 +5,7 @@ title: Show complete small branches and clear paging controls in Values
 kind: bug
 status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -20,6 +20,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46229092009
     at: 2026-11-29T05:33:53.468Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/dcb85dc6f60183674c52594c7e01faaebbf70694
+    at: 2026-11-29T06:04:59.396Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46231673362
+    at: 2026-11-29T06:04:59.397Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -30,7 +36,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T05:05:57.126Z
-updated_at: 2026-11-29T05:33:53.468Z
+updated_at: 2026-11-29T06:04:59.397Z
 started_at: 2026-11-29T05:14:09.354Z
 ---
 The shared inline projection budget can leave one visible item in a small branch and show More for its last few children. Show small branches together, limit explicitly expanded branch pages to sixteen items, and keep preview text, ellipsis, muted count, and the More… action separate. Align continuation controls at their item indentation across files and excerpts.
