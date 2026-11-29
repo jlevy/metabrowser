@@ -5,7 +5,7 @@ title: "Chrome flake: tests/test_github_pulls_stacks_chrome.py stalls at 'phase 
 kind: bug
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
@@ -20,6 +20,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46214406056
     at: 2026-11-29T02:41:01.359Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/955
+    at: 2026-11-29T02:44:36.712Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -27,7 +30,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:33.147Z
-updated_at: 2026-11-29T02:41:01.359Z
+updated_at: 2026-11-29T02:44:36.713Z
 started_at: 2026-11-27T10:03:23.659Z
 closed_at: null
 close_reason: null
