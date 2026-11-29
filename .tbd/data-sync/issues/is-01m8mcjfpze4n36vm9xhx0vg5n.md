@@ -3,9 +3,9 @@ type: is
 id: is-01m8mcjfpze4n36vm9xhx0vg5n
 title: Fit initial Values and Tree expansion within context row budgets
 kind: feature
-status: in_progress
+status: closed
 priority: 2
-version: 10
+version: 11
 delegate: codex@spud10.local
 labels:
   - design-system
@@ -22,8 +22,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T19:30:07.186Z
-updated_at: 2026-11-29T22:28:03.775Z
+updated_at: 2026-11-29T23:09:01.852Z
 started_at: 2026-11-29T19:32:49.093Z
+closed_at: 2026-11-29T23:09:01.851Z
+close_reason: "Merged base expansion planner #964 at 33209208a2b52c44d8df51de333c8d8c7482eddd after Astra Review C and exact full make verify, primary CI and native CI. The dependent frontmatter follow-up covers 16 data rows and More, tabs, Diagnostics and copy placement."
+resolution: null
+duplicate_of: null
 ---
 Make the shared structured renderers accept reusable initial logical-row and depth policies. Use 32 rows standalone and 16 for Markdown frontmatter and structured fences, with default depth three. Allocate shallow complete projected pages deterministically, count representation overhead, preserve manual cumulative paging and virtualized wide Trees, and avoid automatic extra reads.
 
