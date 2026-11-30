@@ -1,0 +1,44 @@
+name: CLI release Chrome frame marker capability
+
+on:
+  push:
+    branches: [codex/cli-0150-phase-diagnostics]
+    paths:
+      - .github/workflows/cli-frame-capability.yml
+      - .github/release-diagnostics/frame-capability/**
+
+permissions:
+  contents: read
+
+jobs:
+  chrome-capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+      - name: Capture synthetic Chrome presentation and fallback traces
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/cli-frame-capability"
+          mkdir -p "$evidence"
+          uname -srmo > "$evidence/host.txt"
+          google-chrome --version | tee -a "$evidence/host.txt"
+          grep -Fx 'Google Chrome 158.0.8127.36 ' "$evidence/host.txt" || grep -Fx 'Google Chrome 158.0.8127.36' "$evidence/host.txt"
+          node --test .github/release-diagnostics/frame-capability/test-capability.cjs
+          xvfb-run -a -s "-screen 0 1920x1200x24" node .github/release-diagnostics/frame-capability/capability.cjs \
+            --repo "$GITHUB_WORKSPACE" --out "$evidence/capture" \
+            --chrome "$(command -v google-chrome)" --expected-browser Chrome/158.0.8127.36
+      - name: Upload bounded trace evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-0150-frame-marker-capability
+          path: ${{ runner.temp }}/cli-frame-capability
+          if-no-files-found: warn
+          retention-days: 7
