@@ -42,7 +42,11 @@ from metabrowser.inventory_engine.overlay import InventoryDecoration
 type TreePageQuery = DirectoryQuery | FilteredTreeQuery
 type TreePageProjection = DirectoryProjection | FilteredTreeProjection
 
-# Bound retries so a continuously moving provider cannot monopolize a request.
+# Bound retries so a continuously moving provider cannot monopolize a request. Only a
+# version that moved between the first page and a later one, pinned to it, is retried:
+# an unpinned first read that raises `VersionUnavailableError` has spent the provider's
+# own bounded retries already (the contract's `VersionUnavailableError`), so trying it
+# again would multiply that budget, and the request answers at once instead.
 _MAX_ASSEMBLY_ATTEMPTS = 3
 
 
@@ -159,6 +163,8 @@ async def assemble_tree_pages(
                     seen_cursors.add(next_page)
                     after = next_page
         except VersionUnavailableError as error:
+            if pinned is None:
+                raise
             last_version_error = error
             continue
     if last_version_error is None:
@@ -198,6 +204,7 @@ async def assemble_grouped_tree(
         raise ValueError("grouped tree assembly bounds must be positive")
     last_version_error: VersionUnavailableError | None = None
     for _attempt in range(_MAX_ASSEMBLY_ATTEMPTS):
+        pinned: EngineVersion | None = None
         try:
             async with coordinator.read_session() as session:
                 first_read = await session.read(ReadRequest(queries=(*companion_queries, query)))
@@ -284,6 +291,8 @@ async def assemble_grouped_tree(
                     groups=tuple(complete),
                 )
         except VersionUnavailableError as error:
+            if pinned is None:
+                raise
             last_version_error = error
             continue
     if last_version_error is None:
@@ -370,6 +379,8 @@ async def assemble_catalog_pages(
                         raise InventoryConsistencyError("catalog page cursor did not advance")
                     seen_cursors.add(after)
         except VersionUnavailableError as error:
+            if pinned is None:
+                raise
             last_version_error = error
             continue
     if last_version_error is None:

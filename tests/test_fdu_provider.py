@@ -27,6 +27,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -47,8 +48,11 @@ from metabrowser.file_type_registry import (
     load_file_type_registry_from_text,
 )
 from metabrowser.inventory_engine.contract import (
+    CatalogQuery,
+    DiagnosticsQuery,
     DirectoryProjection,
     DirectoryQuery,
+    EntryQuery,
     EntryType,
     FilteredTreeProjection,
     FilteredTreeQuery,
@@ -63,6 +67,7 @@ from metabrowser.inventory_engine.contract import (
     ProviderDiagnostics,
     ProviderFailureError,
     QueryLimitProjection,
+    ReadQuery,
     ReadRequest,
     ReadResult,
     RollupProjection,
@@ -440,12 +445,13 @@ def test_a_composed_read_past_its_bound_answers_the_limit_without_an_image(
     asyncio.run(run())
 
 
-def test_composed_reads_that_keep_retrying_leave_native_reads_free(
+def test_reads_that_keep_retrying_hold_no_worker_and_leave_plain_reads_free(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A composed read can spend the whole retry budget while fdu's version moves, so it
-    runs on a pool of its own; and `close()` ends one still retrying instead of waiting
-    out its budget."""
+    """A composed or catalog read can spend the whole retry budget while fdu's version
+    moves. It waits between attempts on the event loop, holding no worker, and each takes
+    a pool of its own kind, so a plain read is answered at once however many retry; and
+    `close()` ends one still retrying instead of waiting out its budget."""
 
     root = _tree(tmp_path, 10)
 
@@ -456,22 +462,197 @@ def test_composed_reads_that_keep_retrying_leave_native_reads_free(
         handle = await _open(InventoryProvider.FDU, root)
         assert isinstance(handle, FduInventoryHandle)
         monkeypatch.setattr(handle, "_compose", always_moved)
-        composed = [
-            asyncio.create_task(handle.read(ReadRequest(queries=(RollupQuery(query_id=f"r{n}"),))))
-            for n in range(fdu_inventory.READ_WORKERS + fdu_inventory.COMPOSE_WORKERS)
+        monkeypatch.setattr(handle, "_catalog_read", always_moved)
+        busy = fdu_inventory.READ_WORKERS + fdu_inventory.CHAIN_WORKERS
+        retrying = [
+            asyncio.create_task(handle.read(ReadRequest(queries=(query,))))
+            for n in range(busy + fdu_inventory.COMPOSE_WORKERS)
+            for query in (RollupQuery(query_id=f"r{n}"), CatalogQuery(query_id=f"c{n}", max_rows=5))
         ]
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
+        assert handle.compositions()["read_retries"] > len(retrying)
         started = time.monotonic()
         listing = await handle.read(ReadRequest(queries=(DirectoryQuery(query_id="d"),)))
-        assert time.monotonic() - started < 1.0
+        assert time.monotonic() - started < 0.5
         assert isinstance(listing.projections[0], DirectoryProjection)
         started = time.monotonic()
         await handle.close()
         assert time.monotonic() - started < fdu_inventory.RETRY_BUDGET_S / 2
-        outcomes = await asyncio.gather(*composed, return_exceptions=True)
+        outcomes = await asyncio.gather(*retrying, return_exceptions=True)
         assert all(isinstance(outcome, InventoryClosedError) for outcome in outcomes)
 
     asyncio.run(run())
+
+
+def test_the_retry_deadline_counts_the_wait_for_a_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One deadline per read, from when it was asked: a read queued behind others has
+    spent its wait, so many reads retrying on a moving version all answer
+    `VersionUnavailableError` soon after the budget, rather than one budget after
+    another as each finally gets a worker."""
+
+    root = _tree(tmp_path, 10)
+    budget, attempt_s = 1.0, 0.1
+    monkeypatch.setattr(fdu_inventory, "RETRY_BUDGET_S", budget)
+
+    def slow_and_moved(*_args: object, **_kwargs: object) -> object:
+        time.sleep(attempt_s)
+        raise fdu_inventory._VersionMovedError()
+
+    async def timed(handle: InventoryHandle, query_id: str) -> tuple[float, BaseException | None]:
+        started = time.monotonic()
+        try:
+            await handle.read(ReadRequest(queries=(RollupQuery(query_id=query_id),)))
+        except VersionUnavailableError as error:
+            return time.monotonic() - started, error
+        return time.monotonic() - started, None
+
+    async def run() -> list[tuple[float, BaseException | None]]:
+        handle = await _open(InventoryProvider.FDU, root)
+        assert isinstance(handle, FduInventoryHandle)
+        monkeypatch.setattr(handle, "_compose", slow_and_moved)
+        try:
+            reads = 4 * fdu_inventory.COMPOSE_WORKERS
+            return await asyncio.gather(*(timed(handle, f"r{n}") for n in range(reads)))
+        finally:
+            await handle.close()
+
+    outcomes = asyncio.run(run())
+    assert all(isinstance(error, VersionUnavailableError) for _elapsed, error in outcomes)
+    # Past the budget, each read ends with the attempt it was in or waiting for: with one
+    # budget each from its worker instead, the last would end near four budgets in.
+    assert max(elapsed for elapsed, _error in outcomes) < budget + 6 * attempt_s
+
+
+def test_close_ends_an_image_build_at_its_next_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`close()` waits for no whole image: a build checks at every page whether the
+    handle is closing, so close takes at most one page, and the read is closed."""
+
+    root = _tree(tmp_path, 3 * NATIVE_MAX_PAGE_ROWS)
+    page_s = 0.4
+    translate = fdu_inventory._translate
+
+    def slow_continuations(function: Callable[..., object], /, *args: object, **kwargs: object):
+        if any(isinstance(argument, fdu.Continue) for argument in args):
+            time.sleep(page_s)
+        return translate(function, *args, **kwargs)
+
+    async def run() -> tuple[float, BaseException | None]:
+        handle = await _open(InventoryProvider.FDU, root)
+        monkeypatch.setattr(fdu_inventory, "_translate", slow_continuations)
+        building = asyncio.create_task(
+            handle.read(ReadRequest(queries=(RollupQuery(query_id="r"),)))
+        )
+        await asyncio.sleep(page_s / 4)
+        started = time.monotonic()
+        await handle.close()
+        closed_in = time.monotonic() - started
+        outcome = (await asyncio.gather(building, return_exceptions=True))[0]
+        return closed_in, outcome if isinstance(outcome, BaseException) else None
+
+    closed_in, outcome = asyncio.run(run())
+    assert isinstance(outcome, InventoryClosedError)
+    assert closed_in < 2 * page_s
+
+
+@pytest.mark.parametrize(
+    "queries",
+    [
+        (),
+        (DiagnosticsQuery(query_id="d"),),
+        (EntryQuery(query_id="e", path="d0/f0.txt"), DiagnosticsQuery(query_id="d")),
+        (DirectoryQuery(query_id="t", max_depth=1), DiagnosticsQuery(query_id="d")),
+        (CatalogQuery(query_id="c", max_rows=100),),
+    ],
+    ids=[
+        "checkpoint",
+        "diagnostics",
+        "entry-and-diagnostics",
+        "listing-and-diagnostics",
+        "catalog",
+    ],
+)
+def test_one_native_call_answers_a_read_that_fits_in_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queries: tuple[ReadQuery, ...]
+) -> None:
+    """While fdu discovers or the files change, its version moves between any two native
+    calls, and a follow-up pinned to the first fails the read; so a read whose answers
+    fit one call makes exactly one: the state's issues and the root's rollup ride in it,
+    and a catalog whose page ends it counts its own rows."""
+
+    root = _tree(tmp_path, 30)
+    calls: list[str] = []
+    translate = fdu_inventory._translate
+
+    def counted(function: Callable[..., object], /, *args: object, **kwargs: object):
+        calls.append(getattr(function, "__name__", repr(function)))
+        return translate(function, *args, **kwargs)
+
+    async def run() -> ReadResult:
+        handle = await _open(InventoryProvider.FDU, root)
+        try:
+            monkeypatch.setattr(fdu_inventory, "_translate", counted)
+            return await handle.read(ReadRequest(queries=queries))
+        finally:
+            monkeypatch.setattr(fdu_inventory, "_translate", translate)
+            await handle.close()
+
+    result = asyncio.run(run())
+    assert calls == ["read"]
+    assert len(result.projections) == len(queries)
+
+
+def _smallest_answering_max_work(
+    provider: InventoryProvider, root: Path, query: CatalogQuery
+) -> int:
+    async def answers(handle: InventoryHandle, max_work: int) -> bool:
+        result = await handle.read(ReadRequest(queries=(replace(query, max_work=max_work),)))
+        (projection,) = result.projections
+        if isinstance(projection, QueryLimitProjection):
+            return False
+        assert result.work.rows_visited <= max_work
+        return True
+
+    async def run() -> int:
+        handle = await _open(provider, root)
+        try:
+            low, high = 1, 100_000
+            while low < high:
+                middle = (low + high) // 2
+                if await answers(handle, middle):
+                    high = middle
+                else:
+                    low = middle + 1
+            return low
+        finally:
+            await handle.close()
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        CatalogQuery(query_id="c", max_rows=10, terminal_extensions=(".zzz",)),
+        CatalogQuery(query_id="c", max_rows=10),
+    ],
+    ids=["page-ends-the-catalog", "page-needs-a-count"],
+)
+def test_a_catalog_is_charged_as_one_pass(tmp_path: Path, query: CatalogQuery) -> None:
+    """A catalog's page and its count visit the same entries from the start, so it is
+    charged, and bounded, as one pass: the smallest `max_work` that answers it is at most
+    one more than the entries, as for the Python provider, never their sum."""
+
+    root = _tree(tmp_path, 300)
+    (root / "one.zzz").write_text("z", encoding="utf-8")
+    entries = sum(1 for _path in root.rglob("*")) + 1
+    native = _smallest_answering_max_work(InventoryProvider.FDU, root, query)
+    python = _smallest_answering_max_work(InventoryProvider.PYTHON, root, query)
+    assert native <= entries
+    assert python <= entries
 
 
 # ── `empty`, which fdu's rollup cannot say ───────────────────────────────────────────────

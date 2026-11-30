@@ -157,21 +157,29 @@ JOURNAL_BYTES_PER_QUEUE_SLOT: Final = 4_096
 # join an in-flight poll, which fdu cannot cancel (F25), so this bounds both.
 CHANGE_POLL_S: Final = 0.25
 # An unpinned read whose follow-up native reads found fdu's version moved starts over,
-# waiting from the first to the largest delay, doubling; past the budget it raises
-# `VersionUnavailableError`, which the host answers as the retryable
-# `inventory_version_moved`. Measured with one file appended to on a 20,000-file
-# synthetic corpus (2026-11-30): at 2 versions a second every composed read completed,
-# the slowest in 2.1 s, building one image in about 0.5 s; at 15 a second none did, since
-# an image takes longer than a version lives, and no budget would help (mb-5f6h patches
-# the image from the journal instead). The budget is past the slow case that succeeds.
+# waiting from the first to the largest delay, doubling, until one wall-clock deadline,
+# `RETRY_BUDGET_S` after the read was asked for, its wait for a worker included; past it
+# the read raises `VersionUnavailableError`, which the host answers as the retryable
+# `inventory_version_moved` without trying again itself. Measured with one file appended
+# to on a 20,000-file synthetic corpus (2026-11-30): at 2 versions a second every
+# composed read completed, the slowest in 2.1 s, building one image in about 0.5 s; at 15
+# a second none did, since an image takes longer than a version lives, and no budget
+# would help (mb-5f6h patches the image from the journal instead). The budget is past
+# the slow case that succeeds. The envelope this leaves is in the engine document.
 RETRY_FIRST_S: Final = 0.005
 RETRY_MAX_S: Final = 0.2
 RETRY_BUDGET_S: Final = 5.0
 # Reads run on pools that `close()` joins, so none touches the native handle after it
-# closes. Native reads take the read pool. A read with a composed kind takes its own,
-# smaller pool, because it can spend the retry budget while fdu's version moves, and
-# composed reads serialize on one image anyway, so the native workers stay free of them.
+# closes, and a read waiting to retry waits on the event loop, holding no worker. Reads
+# take a pool by what one attempt can cost: one native call or a few takes the read
+# pool; a catalog, or a directory page larger than fdu's, chains native pages and takes
+# the chain pool; a composed kind builds an image and takes the compose pool, where
+# composed reads serialize on that one image anyway. A plain read so never waits behind
+# a chained or composed one: with four full-catalog reads retrying under churn, an entry
+# read waited up to 5.2 s on the shared pool (50,000 files, 5 appends a second,
+# 2026-11-30).
 READ_WORKERS: Final = 4
+CHAIN_WORKERS: Final = 2
 COMPOSE_WORKERS: Final = 2
 # The probe that decides `empty` for a directory holding no file: `Tree` pages of its
 # whole subtree, as large as fdu allows, so that one page nearly always ends the probe
@@ -181,7 +189,10 @@ EMPTY_PROBE_ROWS: Final = NATIVE_MAX_PAGE_ROWS
 EMPTY_PROBE_PAGES: Final = 4
 # Attempts to read a moving state and its issues at one version before a reset.
 ISSUE_READ_ATTEMPTS: Final = 8
-_CHAINED: Final = -2
+# Where a query's first page is in a read's first native call: not there, because it
+# needs no native projection (`_UNASKED`), or because it reads its own (`_OWN_READ`).
+_UNASKED: Final = -1
+_OWN_READ: Final = -2
 
 _ENTRY_TYPES = {
     fdu.EntryKind.FILE: EntryType.FILE,
@@ -212,6 +223,16 @@ _EMPTY_IMAGE: Final = ProjectorImage(sequence=0, entries=(), files=0, directorie
 
 class _VersionMovedError(Exception):
     """A follow-up native read at the first read's version found it gone."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Attempt:
+    """One attempt at a read on a worker: its result, or the move that ended it, and the
+    processor time it took."""
+
+    result: ReadResult | None
+    moved: _VersionMovedError | None
+    cpu_ns: int
 
 
 # ── Registry: the classification profile fdu reads ─────────────────────────────────────
@@ -456,6 +477,9 @@ class FduInventoryHandle:
         )
         self._read_executor = ThreadPoolExecutor(
             max_workers=READ_WORKERS, thread_name_prefix="metabrowser-fdu-read"
+        )
+        self._chain_executor = ThreadPoolExecutor(
+            max_workers=CHAIN_WORKERS, thread_name_prefix="metabrowser-fdu-chain"
         )
         self._compose_executor = ThreadPoolExecutor(
             max_workers=COMPOSE_WORKERS, thread_name_prefix="metabrowser-fdu-compose"
@@ -932,52 +956,77 @@ class FduInventoryHandle:
     # Reads ---------------------------------------------------------------------------
 
     async def read(self, request: ReadRequest) -> ReadResult:
+        """*request* at one fdu version.
+
+        An unpinned read whose version moved under it is tried again until one deadline,
+        `RETRY_BUDGET_S` after this call, so the time it waited for a worker counts; the
+        waits between attempts are the event loop's, so a read waiting to retry holds no
+        worker, and each attempt takes the pool its cost calls for (`_executor_for`).
+        """
+
         self._ensure_open()
-        composed = any(isinstance(query, COMPOSED_QUERY_TYPES) for query in request.queries)
-        executor = self._compose_executor if composed else self._read_executor
+        wall_started = time.monotonic_ns()
+        deadline = time.monotonic() + RETRY_BUDGET_S
+        executor = self._executor_for(request)
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(executor, self._read_sync, request)
+        delay = RETRY_FIRST_S
+        cpu_ns = 0
+        while True:
+            attempt = await loop.run_in_executor(executor, self._attempt, request)
+            cpu_ns += attempt.cpu_ns
+            if attempt.result is not None:
+                result = attempt.result
+                break
+            if request.at_version is not None:
+                raise VersionUnavailableError(
+                    "the fdu version moved during a coherent read"
+                ) from attempt.moved
+            if time.monotonic() + delay >= deadline:
+                # The host answers this as the retryable `inventory_version_moved`.
+                raise VersionUnavailableError(
+                    "fdu did not hold one version long enough to answer this read"
+                ) from attempt.moved
+            self._count("read_retries")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RETRY_MAX_S)
+            # A read waiting to retry when the handle starts closing ends here rather than
+            # holding `close()` for its budget.
+            self._ensure_open()
+        metrics = replace(
+            result.metrics, cpu_time_ns=cpu_ns, wall_time_ns=time.monotonic_ns() - wall_started
+        )
+        with self._work_lock:
+            self._read_requests += 1
+            self._cumulative_work = _sum_work(self._cumulative_work, result.work)
+            self._cumulative_metrics = _sum_metrics(self._cumulative_metrics, metrics)
+        return replace(result, metrics=metrics)
+
+    def _executor_for(self, request: ReadRequest) -> ThreadPoolExecutor:
+        if any(isinstance(query, COMPOSED_QUERY_TYPES) for query in request.queries):
+            return self._compose_executor
+        if any(
+            isinstance(query, CatalogQuery)
+            or (isinstance(query, DirectoryQuery) and query.max_rows > NATIVE_MAX_PAGE_ROWS)
+            for query in request.queries
+        ):
+            return self._chain_executor
+        return self._read_executor
 
     def _ensure_open(self) -> None:
         with self._lifecycle_lock:
             if self._closed or self._closing:
                 raise InventoryClosedError("the fdu inventory handle is closed")
 
-    def _read_sync(self, request: ReadRequest) -> ReadResult:
-        wall_started = time.monotonic_ns()
-        cpu_started = time.thread_time_ns()
-        delay = RETRY_FIRST_S
-        deadline = time.monotonic() + RETRY_BUDGET_S
-        while True:
-            # Checked before every attempt, so a read still queued or retrying when the
-            # handle starts closing ends rather than holding `close()` for its budget.
-            self._ensure_open()
-            try:
-                result = self._read_once(request)
-            except _VersionMovedError as moved:
-                if request.at_version is not None:
-                    raise VersionUnavailableError(
-                        "the fdu version moved during a coherent read"
-                    ) from moved
-                if time.monotonic() >= deadline:
-                    # The host answers this as the retryable `inventory_version_moved`.
-                    raise VersionUnavailableError(
-                        "fdu did not hold one version long enough to answer this read"
-                    ) from moved
-                self._count("read_retries")
-                time.sleep(delay)
-                delay = min(delay * 2, RETRY_MAX_S)
-                continue
-            metrics = replace(
-                result.metrics,
-                cpu_time_ns=time.thread_time_ns() - cpu_started,
-                wall_time_ns=time.monotonic_ns() - wall_started,
-            )
-            with self._work_lock:
-                self._read_requests += 1
-                self._cumulative_work = _sum_work(self._cumulative_work, result.work)
-                self._cumulative_metrics = _sum_metrics(self._cumulative_metrics, metrics)
-            return replace(result, metrics=metrics)
+    def _attempt(self, request: ReadRequest) -> _Attempt:
+        started = time.thread_time_ns()
+        # Checked on the worker too, so a read still queued when the handle starts closing
+        # ends without touching the native handle.
+        self._ensure_open()
+        try:
+            result = self._read_once(request)
+        except _VersionMovedError as moved:
+            return _Attempt(result=None, moved=moved, cpu_ns=time.thread_time_ns() - started)
+        return _Attempt(result=result, moved=None, cpu_ns=time.thread_time_ns() - started)
 
     def _read_held(self, request: ReadRequest) -> ReadResult:
         """A read before the gated native open: the empty index at sequence 0."""
@@ -1019,21 +1068,15 @@ class FduInventoryHandle:
             work=WorkCounters(),
         )
 
-    def _checkpoint(self, expected: fdu.EngineVersion | None) -> ReadResult:
-        index = self._require_index()
-        response = _translate(index.state)
+    def _checkpoint(
+        self, index: fdu.OpenedIndex, expected: fdu.EngineVersion | None
+    ) -> ReadResult:
+        # `Diagnostics()` costs no work and carries the state's issues, so one native call
+        # answers the checkpoint at whatever version it reads.
+        response = _translate(index.read, fdu.Diagnostics(), expected=expected)
         self._remember(response.version)
-        if expected is not None and response.version.sequence != expected.sequence:
-            raise VersionUnavailableError("the requested fdu version is no longer current")
-        diagnostics: fdu.ReadDiagnostics | None = None
-        if response.state.issues.retained or response.state.issues.omitted:
-            try:
-                follow = _translate(index.read, fdu.Diagnostics(), expected=response.version)
-            except VersionUnavailableError as error:
-                raise _VersionMovedError() from error
-            first = follow.results[0]
-            if isinstance(first, fdu.DiagnosticsResult):
-                diagnostics = first.value
+        first = response.results[0]
+        diagnostics = first.value if isinstance(first, fdu.DiagnosticsResult) else None
         version = self._to_version(response.version)
         return ReadResult(
             version=version,
@@ -1055,118 +1098,96 @@ class FduInventoryHandle:
             return continued
         expected = self._native_expected(request.at_version)
         if not request.queries:
-            return self._checkpoint(expected)
+            return self._checkpoint(index, expected)
 
-        projections: list[fdu.Projection] = []
+        composed = [query for query in request.queries if isinstance(query, COMPOSED_QUERY_TYPES)]
+        wants_root = bool(composed) or any(
+            isinstance(query, DiagnosticsQuery) for query in request.queries
+        )
+        catalogs = sum(isinstance(query, CatalogQuery) for query in request.queries)
+        listings = any(isinstance(query, (EntryQuery, DirectoryQuery)) for query in request.queries)
+        # One native call answers a read wherever it can: fdu's version moves between any
+        # two calls while it discovers or the files change, and a follow-up pinned to the
+        # first call's version then fails the read. So the first call carries
+        # `Diagnostics()`, which costs no work and holds the state's issues; the root's
+        # `Lookup` when a composed kind or the diagnostics need it; and every query's first
+        # page. A catalog's page shares that call only as its one work-bearing projection,
+        # so that the catalog's own work is known (`_catalog_read` charges it as one pass).
+        catalog_first = catalogs == 1 and not listings and not wants_root
+        projections: list[fdu.Projection] = [fdu.Diagnostics()]
+        if wants_root:
+            projections.append(fdu.Lookup(""))
         plan: list[tuple[ReadQuery, int]] = []
-        composed: list[ComposedQuery] = []
         for query in request.queries:
             if isinstance(query, EntryQuery):
                 native = native_inventory_path(query.path)
                 if native is None:
-                    plan.append((query, -1))
+                    plan.append((query, _UNASKED))
                     continue
                 plan.append((query, len(projections)))
                 projections.append(fdu.Lookup(native))
             elif isinstance(query, DirectoryQuery):
                 if query.after is not None:
                     self._ledger_take(query.after, self._directory_identity(query))
-                if query.max_rows > NATIVE_MAX_PAGE_ROWS:
-                    plan.append((query, _CHAINED))
-                    continue
-                if query.after is None and native_inventory_path(query.path) is None:
-                    plan.append((query, -1))
+                elif native_inventory_path(query.path) is None:
+                    plan.append((query, _UNASKED))
                     continue
                 plan.append((query, len(projections)))
                 projections.append(self._directory_first(query))
             elif isinstance(query, CatalogQuery):
                 if query.after is not None:
                     self._ledger_take(query.after, self._catalog_identity(query))
-                plan.append((query, _CHAINED))
-            elif isinstance(query, DiagnosticsQuery):
-                plan.append((query, -1))
+                if catalog_first:
+                    plan.append((query, len(projections)))
+                    projections.append(self._catalog_first(query))
+                else:
+                    plan.append((query, _OWN_READ))
             else:
-                plan.append((query, -1))
-                composed.append(query)
-        needs_helpers = bool(composed) or any(
-            isinstance(query, DiagnosticsQuery) for query in request.queries
-        )
+                plan.append((query, _UNASKED))
 
-        helper: fdu.ReadResponse | None = None
-        if projections:
-            first = self._read_chunked(index, projections, expected)
-            charged = _work(first.work)
-        elif needs_helpers:
-            first = helper = _translate(
-                index.read, fdu.Lookup(""), fdu.Diagnostics(), expected=expected
-            )
-            charged = WorkCounters()
-        else:
-            first = _translate(index.state)
-            if expected is not None and first.version.sequence != expected.sequence:
-                raise VersionUnavailableError("the requested fdu version is no longer current")
-            charged = _work(first.work)
+        first = self._read_chunked(index, projections, expected)
         self._remember(first.version)
         version = first.version
-        if needs_helpers and helper is None:
-            try:
-                helper = _translate(index.read, fdu.Lookup(""), fdu.Diagnostics(), expected=version)
-            except VersionUnavailableError as error:
-                raise _VersionMovedError() from error
+        found = first.results[0]
+        diagnostics = found.value if isinstance(found, fdu.DiagnosticsResult) else None
+        root_entry: fdu.Entry | None = None
+        if wants_root:
+            looked_up = first.results[1]
+            if isinstance(looked_up, fdu.LookupResult):
+                root_entry = looked_up.value.value
         complete = first.state.coverage.kind is fdu.CoverageKind.COMPLETE
         final = complete or first.state.phase in _SETTLED
-        diagnostics: fdu.ReadDiagnostics | None = None
-        root_entry: fdu.Entry | None = None
-        if helper is not None:
-            for result in helper.results:
-                if isinstance(result, fdu.DiagnosticsResult):
-                    diagnostics = result.value
-                elif isinstance(result, fdu.LookupResult):
-                    root_entry = result.value.value
-        if diagnostics is None and (first.state.issues.retained or first.state.issues.omitted):
-            try:
-                follow = _translate(index.read, fdu.Diagnostics(), expected=version)
-            except VersionUnavailableError as error:
-                raise _VersionMovedError() from error
-            follow_result = follow.results[0]
-            if isinstance(follow_result, fdu.DiagnosticsResult):
-                diagnostics = follow_result.value
         if root_entry is not None and root_entry.rollup is not None:
             # fdu's root rollup counts the directories below the root; the contract's
             # `directories_indexed` counts the root too.
             self._directories_indexed = root_entry.rollup.all.dirs + 1
         state = self._state(first.state, diagnostics)
-        work = charged
+        work = _work(first.work)
         results: dict[str, ProjectionResult] = {}
         # File-less directories the projections carry, whose `empty` one bundled probe
         # pass decides once every native projection is converted.
         probe: set[str] = set()
 
-        for query, main_index in plan:
+        for query, position in plan:
+            answered = first.results[position] if position >= 0 else None
             if isinstance(query, EntryQuery):
                 results[query.query_id] = self._entry_projection(
-                    query,
-                    first.results[main_index] if main_index >= 0 else None,
-                    complete=complete,
-                    final=final,
-                    probe=probe,
+                    query, answered, complete=complete, final=final, probe=probe
                 )
             elif isinstance(query, DirectoryQuery):
-                if main_index == _CHAINED:
-                    page_result, extra = self._paged(
-                        index, "tree", self._directory_first(query), query, version=version
-                    )
-                else:
-                    page_result, extra = (
-                        (first.results[main_index] if main_index >= 0 else None),
-                        WorkCounters(),
-                    )
+                if answered is not None and query.max_rows > NATIVE_MAX_PAGE_ROWS:
+                    answered, extra = self._continued_tree(index, answered, query, version=version)
+                    work = _sum_work(work, extra)
                 results[query.query_id] = self._directory_projection(
-                    query, page_result, final=final, probe=probe
+                    query, answered, final=final, probe=probe
                 )
-                work = _sum_work(work, extra)
             elif isinstance(query, CatalogQuery):
-                projection, extra = self._catalog_read(index, query, version=version)
+                projection, extra = self._catalog_read(
+                    index,
+                    query,
+                    version=version,
+                    first_page=None if answered is None else (answered, _work(first.work)),
+                )
                 results[query.query_id] = projection
                 work = _sum_work(work, extra)
         if probe:
@@ -1361,51 +1382,71 @@ class FduInventoryHandle:
             updated[query_id] = projection
         return updated
 
+    def _continued_tree(
+        self,
+        index: fdu.OpenedIndex,
+        answered: fdu.ProjectionResult,
+        query: DirectoryQuery,
+        *,
+        version: fdu.EngineVersion,
+    ) -> tuple[fdu.ProjectionResult, WorkCounters]:
+        """A directory page larger than fdu's bound: *answered*, its first native page,
+        continued at *version*. The first page shares its native call, so what it spent
+        is taken as the rows it returned and its own directory, as fdu counts them; a
+        tree's budget is soft (D6) either way."""
+
+        if not isinstance(answered, fdu.TreeResult) or answered.value.value is None:
+            return answered, WorkCounters()
+        page = answered.value.value
+        if page.next is None or len(page.rows) >= query.max_rows:
+            return answered, WorkCounters()
+        return self._paged(
+            index,
+            "tree",
+            answered,
+            query,
+            version=version,
+            spent=WorkCounters(rows_visited=len(page.rows) + 1),
+        )
+
     def _paged(
         self,
         index: fdu.OpenedIndex,
         kind: str,
-        first_projection: fdu.Projection,
+        answered: fdu.ProjectionResult,
         query: DirectoryQuery | CatalogQuery,
         *,
         version: fdu.EngineVersion,
-        spent_before: WorkCounters | None = None,
-    ) -> tuple[fdu.ProjectionResult | None, WorkCounters]:
-        """A page larger than fdu's bound, as a chain of native pages at one version.
+        spent: WorkCounters,
+    ) -> tuple[fdu.ProjectionResult, WorkCounters]:
+        """*answered*, a first native page whose read spent *spent*, chained at *version*
+        to a page as large as the query asks, with the work of the reads that chained it.
 
-        The query's `max_work` is one budget across the chain. A catalog chain that
-        runs out answers the typed limit; a tree chain stops with rows and a
-        continuation, because fdu's tree budget is soft (D6).
+        The query's `max_work` is one budget across the chain. A catalog chain that runs
+        out answers the typed limit; a tree chain stops with rows and a continuation,
+        because fdu's tree budget is soft (D6).
         """
 
         rows: list[fdu.Entry] = []
-        spent = spent_before or WorkCounters()
+        chained = WorkCounters()
         calls = 0
-        projection = first_projection
+        result = answered
         first_tree: fdu.TreePage | None = None
         continuation: fdu.Continuation | None = None
         while True:
-            calls += 1
-            try:
-                response = _translate(index.read, projection, expected=version)
-            except VersionUnavailableError as error:
-                raise _VersionMovedError() from error
-            page_work = _work(response.work)
-            result = response.results[0]
+            used = spent.rows_visited + chained.rows_visited
             if isinstance(result, fdu.LimitResult):
-                reached = min(query.max_work, spent.rows_visited + result.rows_visited)
                 return fdu.LimitResult(
                     "limit",
                     projection=result.projection,
                     max_work=query.max_work,
-                    rows_visited=reached,
-                ), _sum_work(spent, page_work)
-            spent = _sum_work(spent, page_work)
+                    rows_visited=min(query.max_work, used),
+                ), chained
             if isinstance(result, fdu.RefusedResult):
-                return result, spent
+                return result, chained
             if isinstance(result, fdu.TreeResult):
                 if result.value.value is None:
-                    return result, spent
+                    return result, chained
                 page = result.value.value
                 first_tree = first_tree or page
                 rows.extend(page.rows)
@@ -1415,7 +1456,7 @@ class FduInventoryHandle:
                 continuation = result.value.next
             else:
                 raise InventoryContractError(f"fdu answered a {kind} page with {result.kind}")
-            remaining = query.max_work - spent.rows_visited
+            remaining = query.max_work - used
             if continuation is None or len(rows) >= query.max_rows:
                 break
             if remaining <= 0:
@@ -1425,8 +1466,9 @@ class FduInventoryHandle:
                         projection=fdu.LimitedProjection.FLAT,
                         max_work=query.max_work,
                         rows_visited=query.max_work,
-                    ), spent
+                    ), chained
                 break
+            calls += 1
             projection = fdu.Continue(
                 continuation=continuation,
                 page=fdu.Page(
@@ -1434,6 +1476,12 @@ class FduInventoryHandle:
                     max_work=min(remaining, NATIVE_MAX_PAGE_WORK),
                 ),
             )
+            try:
+                response = _translate(index.read, projection, expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            chained = _sum_work(chained, _work(response.work))
+            result = response.results[0]
         self._count("page_chains")
         self._count("page_chain_reads", calls)
         if first_tree is not None:
@@ -1448,8 +1496,8 @@ class FduInventoryHandle:
                         complete=first_tree.complete,
                     ),
                 ),
-            ), spent
-        return fdu.FlatResult("flat", fdu.FlatPage(rows=tuple(rows), next=continuation)), spent
+            ), chained
+        return fdu.FlatResult("flat", fdu.FlatPage(rows=tuple(rows), next=continuation)), chained
 
     def _directory_projection(
         self,
@@ -1492,81 +1540,96 @@ class FduInventoryHandle:
         return DirectoryProjection(query_id=query.query_id, entries=entries, next_page=next_page)
 
     def _catalog_read(
-        self, index: fdu.OpenedIndex, query: CatalogQuery, *, version: fdu.EngineVersion
+        self,
+        index: fdu.OpenedIndex,
+        query: CatalogQuery,
+        *,
+        version: fdu.EngineVersion,
+        first_page: tuple[fdu.ProjectionResult, WorkCounters] | None,
     ) -> tuple[ProjectionResult, WorkCounters]:
-        """One catalog page and, on a first page, its capped count, under one budget."""
+        """One catalog page at *version*, with its capped count on a first page, and the
+        work of the native reads it made beyond *first_page*, its first native page and
+        that call's work, when the read's first call carried it.
 
-        projections: list[fdu.Projection] = [self._catalog_first(query)]
-        if query.after is None:
-            projections.append(
-                fdu.Aggregate(
-                    selection=self._catalog_selection(query),
-                    count_cap=query.count_cap,
-                    max_work=min(query.max_work, NATIVE_MAX_PAGE_WORK),
-                )
+        A first page that ends the catalog counts its own rows, as the Python provider
+        does; one that does not reads fdu's `Aggregate` for the count. Both visit the same
+        entries from the start, so the catalog is charged as one pass, the larger of the
+        two, and each is bounded by `max_work` alone: the typed limit falls where one pass
+        runs out, as it does for the Python provider, not at the sum of the two.
+        """
+
+        own = WorkCounters()
+        if first_page is None:
+            try:
+                response = _translate(index.read, self._catalog_first(query), expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            own = _work(response.work)
+            first_page = (response.results[0], own)
+        answered, flat = first_page
+        if isinstance(answered, fdu.LimitResult):
+            return self._catalog_limit(query, answered.rows_visited), own
+        if isinstance(answered, fdu.RefusedResult):
+            raise VersionUnavailableError(f"fdu refused the catalog page: {answered.reason.value}")
+        if not isinstance(answered, fdu.FlatResult):
+            raise InventoryContractError("fdu answered a catalog with another projection")
+        page = answered
+        if page.value.next is not None and len(page.value.rows) < query.max_rows:
+            chained_result, chained = self._paged(
+                index, "flat", page, query, version=version, spent=flat
             )
-        try:
-            response = _translate(index.read, *projections, expected=version)
-        except VersionUnavailableError as error:
-            raise _VersionMovedError() from error
-        spent = _work(response.work)
-        page_result = response.results[0]
-        aggregate = response.results[1] if len(response.results) > 1 else None
-        limits = [r for r in (page_result, aggregate) if isinstance(r, fdu.LimitResult)]
-        if limits or spent.rows_visited > query.max_work:
-            reached = min(query.max_work, max([r.rows_visited for r in limits] or [query.max_work]))
-            limit = QueryLimitProjection(
-                query_id=query.query_id,
-                query_kind=QueryKind.CATALOG,
-                max_work=query.max_work,
-                rows_visited=reached,
-            )
-            return limit, WorkCounters(rows_visited=reached)
-        if (
-            isinstance(page_result, fdu.FlatResult)
-            and page_result.value.next is not None
-            and len(page_result.value.rows) < query.max_rows
-        ):
-            remaining = query.max_work - spent.rows_visited
-            chained, spent = self._paged(
-                index,
-                "flat",
-                fdu.Continue(
-                    continuation=page_result.value.next,
-                    page=fdu.Page(
-                        limit=min(
-                            query.max_rows - len(page_result.value.rows), NATIVE_MAX_PAGE_ROWS
-                        ),
-                        max_work=min(max(1, remaining), NATIVE_MAX_PAGE_WORK),
+            own = _sum_work(own, chained)
+            flat = _sum_work(flat, chained)
+            if isinstance(chained_result, fdu.LimitResult):
+                return self._catalog_limit(query, chained_result.rows_visited), own
+            if not isinstance(chained_result, fdu.FlatResult):
+                raise InventoryContractError("fdu answered a catalog page with another projection")
+            page = chained_result
+        aggregate: fdu.AggregateResult | None = None
+        if query.after is None and page.value.next is not None:
+            try:
+                response = _translate(
+                    index.read,
+                    fdu.Aggregate(
+                        selection=self._catalog_selection(query),
+                        count_cap=query.count_cap,
+                        max_work=min(query.max_work, NATIVE_MAX_PAGE_WORK),
                     ),
+                    expected=version,
+                )
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            counted = _work(response.work)
+            result = response.results[0]
+            if isinstance(result, fdu.LimitResult):
+                return self._catalog_limit(query, result.rows_visited), _sum_work(own, counted)
+            if not isinstance(result, fdu.AggregateResult):
+                raise InventoryContractError("fdu answered a catalog count with another projection")
+            aggregate = result
+            # One pass: the count's work beyond the pages' replaces neither, the larger
+            # stands for both.
+            own = _sum_work(
+                own,
+                replace(
+                    counted,
+                    rows_visited=max(0, counted.rows_visited - flat.rows_visited),
                 ),
-                query,
-                version=version,
-                spent_before=spent,
             )
-            if isinstance(chained, fdu.LimitResult) or remaining <= 0:
-                limit = QueryLimitProjection(
-                    query_id=query.query_id,
-                    query_kind=QueryKind.CATALOG,
-                    max_work=query.max_work,
-                    rows_visited=query.max_work,
-                )
-                return limit, WorkCounters(rows_visited=query.max_work)
-            if isinstance(chained, fdu.FlatResult):
-                page_result = fdu.FlatResult(
-                    "flat",
-                    fdu.FlatPage(
-                        rows=page_result.value.rows + chained.value.rows,
-                        next=chained.value.next,
-                    ),
-                )
-        return self._catalog_projection(query, page_result, aggregate), spent
+        return self._catalog_projection(query, page, aggregate), own
+
+    def _catalog_limit(self, query: CatalogQuery, rows_visited: int) -> QueryLimitProjection:
+        return QueryLimitProjection(
+            query_id=query.query_id,
+            query_kind=QueryKind.CATALOG,
+            max_work=query.max_work,
+            rows_visited=min(rows_visited, query.max_work),
+        )
 
     def _catalog_projection(
         self,
         query: CatalogQuery,
-        result: fdu.ProjectionResult | None,
-        aggregate: fdu.ProjectionResult | None,
+        page: fdu.FlatResult,
+        aggregate: fdu.AggregateResult | None,
     ) -> ProjectionResult:
         emitted_before = 0
         carried: CountResult | None = None
@@ -1574,24 +1637,9 @@ class FduInventoryHandle:
             ledger = self._ledger_take(query.after, self._catalog_identity(query))
             emitted_before = ledger.emitted
             carried = ledger.count
-        for candidate in (result, aggregate):
-            if isinstance(candidate, fdu.LimitResult):
-                return QueryLimitProjection(
-                    query_id=query.query_id,
-                    query_kind=QueryKind.CATALOG,
-                    max_work=query.max_work,
-                    rows_visited=min(candidate.rows_visited, query.max_work),
-                )
-        if isinstance(result, fdu.RefusedResult):
-            raise VersionUnavailableError(f"fdu refused the catalog page: {result.reason.value}")
-        if not isinstance(result, fdu.FlatResult):
-            raise InventoryContractError("fdu answered a catalog with another projection")
-        if aggregate is not None and not isinstance(aggregate, fdu.AggregateResult):
-            raise InventoryContractError("fdu answered a catalog count with another projection")
-        if query.after is not None:
             self._ledger_consume(query.after)
         records: list[CatalogRecord] = []
-        for row in result.value.rows:
+        for row in page.value.rows:
             classification = row.classification
             records.append(
                 CatalogRecord(
@@ -1606,7 +1654,7 @@ class FduInventoryHandle:
                     mtime_ns=row.attrs.mtime_ns,
                 )
             )
-        continuation = result.value.next
+        continuation = page.value.next
         emitted = emitted_before + len(records)
         if aggregate is not None:
             native_count = aggregate.value
@@ -1616,7 +1664,13 @@ class FduInventoryHandle:
             )
         elif carried is not None:
             first_count = carried
-        else:  # pragma: no cover - a ledger entry always carries the first count
+        elif continuation is None:
+            # A first page that ends the catalog holds every match, so it counts them; past
+            # the cap it reports what it returned, the Python provider's lower bound.
+            first_count = CountResult(
+                CountKind.EXACT if emitted <= query.count_cap else CountKind.AT_LEAST, emitted
+            )
+        else:  # pragma: no cover - a page with a continuation reads a count or carries one
             raise VersionUnavailableError("the catalog continuation lost its count")
         if first_count.kind is CountKind.EXACT:
             total = first_count
@@ -1643,12 +1697,12 @@ class FduInventoryHandle:
         final: bool,
         root_entry: fdu.Entry | None,
     ) -> ProjectorImage:
-        """Every retained entry at exactly *version*, or `_VersionMovedError`.
+        """The image of *version*: the one held, when it is that version's, or a new one.
 
-        `ceil(entries / 4096)` native reads, each pinned to *version*: a read that finds
-        the version gone ends the image, so no image mixes versions. The image held
-        before, of another version, is released first, so at most one is in memory.
-        Called with `_projector_lock` held.
+        The image held before, of another version, is released first, so at most one is in
+        memory. Called with `_projector_lock` held. Rebuilding is what makes churn this
+        provider's limit; patching the held image forward from fdu's change journal
+        (mb-5f6h) replaces `_build_image` here, and nothing else reads an image's rows.
         """
 
         cached = self._image
@@ -1658,11 +1712,31 @@ class FduInventoryHandle:
                 return cached
             self._image = None
             self._projector.release()
+        image = self._build_image(index, version, final=final, root_entry=root_entry)
+        self._image = image
+        return image
+
+    def _build_image(
+        self,
+        index: fdu.OpenedIndex,
+        version: fdu.EngineVersion,
+        *,
+        final: bool,
+        root_entry: fdu.Entry | None,
+    ) -> ProjectorImage:
+        """Every retained entry at exactly *version*, or `_VersionMovedError`.
+
+        `ceil(entries / 4096)` native reads, each pinned to *version*: a read that finds
+        the version gone ends the image, so no image mixes versions. A handle that starts
+        closing ends the build at its next page, so `close()` never waits out an image.
+        """
+
         page = fdu.Page(limit=NATIVE_MAX_PAGE_ROWS, max_work=NATIVE_MAX_PAGE_WORK)
         projection: fdu.Projection = fdu.Flat(shape=fdu.RowShape.FULL, page=page)
         rows: list[fdu.Entry] = [] if root_entry is None else [root_entry]
         pages = 0
         while True:
+            self._ensure_open()
             pages += 1
             try:
                 response = _translate(index.read, projection, expected=version)
@@ -1680,7 +1754,6 @@ class FduInventoryHandle:
                 break
             projection = fdu.Continue(continuation=result.value.next, page=page)
         image = self._image_of(rows, version=version, final=final)
-        self._image = image
         self._count("images")
         self._count("image_pages", pages)
         self._count("image_rows", len(image.entries))
@@ -1696,7 +1769,11 @@ class FduInventoryHandle:
         complete is unknown, and any other file-less directory is empty.
         """
 
-        entries = [self._contract_entry(row, final=final) for row in rows]
+        entries: list[InventoryEntry] = []
+        for position, row in enumerate(rows):
+            if position % NATIVE_MAX_PAGE_ROWS == 0:
+                self._ensure_open()
+            entries.append(self._contract_entry(row, final=final))
         if not final:
             return ProjectorImage(
                 sequence=version.sequence,
@@ -2050,7 +2127,7 @@ class FduInventoryHandle:
         # New reads are refused once closing is set, and a queued or retrying one ends at
         # its next attempt; join the ones already running so none touches the native
         # handle after it closes.
-        for executor in (self._read_executor, self._compose_executor):
+        for executor in (self._read_executor, self._chain_executor, self._compose_executor):
             await asyncio.to_thread(executor.shutdown, True, cancel_futures=False)
         index = self._index
         try:

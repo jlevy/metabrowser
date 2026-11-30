@@ -1858,7 +1858,13 @@ class ProviderFailureError(InventoryContractError):
 
 
 class VersionUnavailableError(InventoryContractError):
-    """The requested coherent version is no longer retained."""
+    """The requested coherent version is no longer retained.
+
+    A pinned read raises it as soon as its version is gone. An unpinned read raises it
+    only once the provider's own bounded retries could not hold one version long enough
+    to answer, so a caller answers it rather than trying the same request again: the
+    host's page assemblies retry only a version that moved under a pinned page.
+    """
 
 
 class ChangeStreamBusyError(InventoryContractError):

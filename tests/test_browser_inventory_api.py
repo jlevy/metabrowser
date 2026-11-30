@@ -28,6 +28,7 @@ from metabrowser import paths_safe
 from metabrowser import server as proc_browser
 from metabrowser.file_type_registry import load_file_type_registry
 from metabrowser.inventory_engine.contract import (
+    CatalogQuery,
     DiagnosticsProjection,
     DiagnosticsQuery,
     DirectoryQuery,
@@ -37,10 +38,16 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeQuery,
     GroupedTreeQuery,
     ReadRequest,
+    TreeGroupFilter,
     VersionUnavailableError,
 )
 from metabrowser.inventory_engine.coordinator import CoordinatedRead, InventoryReadSession
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
+from metabrowser.inventory_engine.tree_page_assembly import (
+    assemble_catalog_pages,
+    assemble_grouped_tree,
+    assemble_tree_pages,
+)
 from metabrowser.settings import INVENTORY_MAX_FILES, INVENTORY_TREE_PAGE_ROWS
 from tests.inventory_harness import inventory_harness
 
@@ -401,6 +408,54 @@ def test_api_tree_group_by_reads_overlapping_wide_groupings_without_missing_a_pa
     for response in responses:
         assert response.status_code == 200
         assert json.loads(bytes(response.body)) == alone
+
+
+@pytest.mark.parametrize("assembly", ["tree", "grouped", "catalog"])
+def test_an_unpinned_read_the_provider_could_not_hold_is_not_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, assembly: str
+) -> None:
+    """An unpinned read raises `VersionUnavailableError` only once the provider's own
+    bounded retries are spent, so an assembly answers it at once instead of multiplying
+    that budget by its attempts; only a version that moved under a pinned page is
+    retried (the grouped-tree eviction test above)."""
+
+    _build_fixture(tmp_path)
+    unpinned: list[ReadRequest] = []
+
+    async def moving_read(
+        self: InventoryReadSession, request: ReadRequest, **kwargs: bool
+    ) -> CoordinatedRead:
+        del self, kwargs
+        assert request.at_version is None
+        unpinned.append(request)
+        raise VersionUnavailableError("the provider could not hold one version")
+
+    async def run() -> None:
+        paths_safe._set_root_dir(tmp_path)
+        async with inventory_harness(tmp_path) as harness:
+            coordinator = harness.runtime.coordinator
+            monkeypatch.setattr(InventoryReadSession, "read", moving_read)
+            with pytest.raises(VersionUnavailableError, match="could not hold one version"):
+                if assembly == "tree":
+                    await assemble_tree_pages(
+                        coordinator, page_query=DirectoryQuery(query_id="d", max_depth=2)
+                    )
+                elif assembly == "grouped":
+                    await assemble_grouped_tree(
+                        coordinator,
+                        query=GroupedTreeQuery(
+                            query_id="g",
+                            groups=(TreeGroupFilter(key="md", type_group="doc"),),
+                            max_depth=2,
+                        ),
+                    )
+                else:
+                    await assemble_catalog_pages(
+                        coordinator, query=CatalogQuery(query_id="c", max_rows=10)
+                    )
+
+    asyncio.run(run())
+    assert len(unpinned) == 1
 
 
 def test_api_tree_uses_provider_presence_instead_of_parallel_filesystem_truth(

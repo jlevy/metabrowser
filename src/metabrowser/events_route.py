@@ -1173,17 +1173,6 @@ async def _read_index_meta(
     watcher that is ``off`` for that reason, since nothing observes the root meanwhile.
     """
 
-    meta, etag, _outage = await _read_index_meta_or_outage(runtime, suffix_limit=suffix_limit)
-    return meta, etag
-
-
-async def _read_index_meta_or_outage(
-    runtime: InventoryRuntime,
-    *,
-    suffix_limit: int,
-) -> tuple[IndexMeta, str, RootOutage | None]:
-    """`_read_index_meta`, and the outage it answered from when no handle serves the root."""
-
     try:
         coordinated = await runtime.coordinator.read(
             ReadRequest(
@@ -1197,8 +1186,7 @@ async def _read_index_meta_or_outage(
             )
         )
     except InventoryUnservedError as unserved:
-        meta, etag = _unserved_meta(runtime, unserved.outage, suffix_limit=suffix_limit)
-        return meta, etag, unserved.outage
+        return _unserved_meta(runtime, unserved.outage, suffix_limit=suffix_limit)
     navigation = coordinated.result.completed_projection("meta-navigation")
     diagnostic = coordinated.result.completed_projection("meta-diagnostics")
     if not isinstance(navigation, NavigationProjection) or not isinstance(
@@ -1252,7 +1240,6 @@ async def _read_index_meta_or_outage(
             issues=_issue_payloads(state),
         ),
         _index_meta_etag(engine, suffix_limit),
-        None,
     )
 
 
@@ -1726,7 +1713,94 @@ async def api_index_meta(request: Request) -> Response:
 # ── /api/capabilities ────────────────────────────────────────
 
 
-def _event_stream_status(meta: IndexMeta, *, outage: RootOutage | None) -> tuple[str, str]:
+@dataclass(frozen=True, slots=True)
+class IndexObserver:
+    """What ``/api/capabilities`` says of the index and its observer.
+
+    Everything here is in a diagnostics read, which every provider answers from its
+    counters, so the capabilities never wait on a projection a provider composes from the
+    whole index, as ``/api/index/meta``'s suffixes and times are.
+    """
+
+    status: str
+    indexed_files: int
+    max_files: int
+    truncated: bool
+    complete: bool
+    provider: str
+    provider_requested: str
+    provider_source: ProviderSelectionSource
+    contract: str
+    watch_mode: WatchMode
+    watch_state: WatchState
+    watch_reason: str
+    issues: list[dict[str, object]]
+
+
+async def _read_index_observer(
+    runtime: InventoryRuntime,
+) -> tuple[IndexObserver, RootOutage | None]:
+    """The index and its observer from one diagnostics read, or from the coordinator's
+    outage when no handle serves the root (D14), as `_read_index_meta` answers it."""
+
+    try:
+        coordinated = await runtime.coordinator.read(
+            ReadRequest(queries=(DiagnosticsQuery(query_id="capabilities"),))
+        )
+    except InventoryUnservedError as unserved:
+        outage = unserved.outage
+        meta, _etag = _unserved_meta(runtime, outage, suffix_limit=0)
+        return (
+            IndexObserver(
+                status=meta.status,
+                indexed_files=meta.indexed_files,
+                max_files=meta.max_files,
+                truncated=meta.truncated,
+                complete=meta.complete,
+                provider=meta.provider,
+                provider_requested=meta.provider_requested,
+                provider_source=meta.provider_source,
+                contract=meta.contract,
+                watch_mode=meta.watch_mode,
+                watch_state=meta.watch_state,
+                watch_reason=meta.watch_reason,
+                issues=meta.issues,
+            ),
+            outage,
+        )
+    diagnostic = coordinated.result.completed_projection("capabilities")
+    if not isinstance(diagnostic, DiagnosticsProjection):
+        raise TypeError("the capabilities read returned the wrong projection")
+    diagnostics = diagnostic.payload
+    state = coordinated.result.state
+    truncated = not state.coverage.complete and any(
+        issue.code.value == "resource_budget" for issue in state.issues
+    )
+    return (
+        IndexObserver(
+            status=_status_from_phase(
+                state.phase, complete=discovery_ended(state), truncated=truncated
+            ),
+            indexed_files=diagnostics.files_indexed,
+            max_files=runtime.config.budget.max_files,
+            truncated=truncated,
+            complete=discovery_ended(state) or truncated,
+            provider=diagnostics.provider,
+            provider_requested=runtime.selection.requested,
+            provider_source=runtime.selection.source,
+            contract=diagnostics.contract,
+            watch_mode=diagnostics.watch_mode,
+            watch_state=diagnostics.watch_state,
+            watch_reason=diagnostics.watch_reason,
+            issues=_issue_payloads(state),
+        ),
+        None,
+    )
+
+
+def _event_stream_status(
+    meta: IndexMeta | IndexObserver, *, outage: RootOutage | None
+) -> tuple[str, str]:
     """What ``events.stream`` reports, and why.
 
     It is ``off`` only for a root the coordinator left failed after its provider failed
@@ -1762,7 +1836,7 @@ async def api_capabilities(request: Request) -> JSONResponse:
 
     require_filesystem_hooks()
     runtime = _runtime_for(request)
-    meta, _etag, outage = await _read_index_meta_or_outage(runtime, suffix_limit=0)
+    meta, outage = await _read_index_observer(runtime)
 
     # The contract's typed observer state (`WatchState`, `WatchMode`), never the
     # provider's own words, which `reason` only displays.
