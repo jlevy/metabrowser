@@ -45,6 +45,7 @@ from tests.github_pull_fixture import (
     tree_files,
 )
 from tests.golden_harness import check_recording, origin_identity, read_recording, run_session
+from tests.mode_denials import require_mode_denials
 from tests.required_tools import needs_git
 from tests.test_cli_github_pull_files_golden import _after, _api, _first, _Session, _with
 
@@ -193,6 +194,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
 def test_recording_is_what_the_routes_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
+    require_mode_denials()
     recorded = _record(tmp_path, monkeypatch, pull_origin)
     assert (recorded["absent"]["state"], recorded["absent"]["reason"]) == ("absent", "not_cached")
     # Full-size pages: each published as it arrived, the count honest at each.
@@ -521,10 +523,7 @@ def test_a_tree_opens_once_and_never_grows_without_input() -> None:
         "offerKeepsNotices": {
             "stopped": {
                 "line": "200 files so far, 2 of 3 pages",
-                "notice": (
-                    "GitHub's rate limit lifts at 2026-09-23T16:46:00Z. "
-                    "No automatic attempt runs before then."
-                ),
+                "notice": ("GitHub rate limit reached. Next attempt after 2026-09-23T16:46:00Z."),
                 "offer": "Show 5 more files",
             },
             "failedPoll": {

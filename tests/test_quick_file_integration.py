@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any, cast
 
 from metabrowser import server as proc_browser
+from tests.shell_request import shell_request
 
 
 def _read_app_js() -> str:
@@ -31,16 +31,7 @@ def _function_source(js: str, name: str) -> str:
 
 
 def _render_index_html() -> str:
-    class _FakeQuery:
-        def get(self, key: str, default: str = "") -> str:
-            return default
-
-    class _FakeReq:
-        def __init__(self) -> None:
-            self.query_params = _FakeQuery()
-            self.headers: dict[str, str] = {}
-
-    response = asyncio.run(proc_browser.index(cast(Any, _FakeReq())))
+    response = asyncio.run(proc_browser.index(shell_request()))
     return (
         response.body.decode()
         if isinstance(response.body, (bytes, bytearray))
@@ -79,7 +70,7 @@ def test_preview_is_a_programmatic_focus_destination() -> None:
 
 def test_file_preview_claims_and_checks_shell_ownership() -> None:
     js = _read_app_js()
-    select_start = js.index("async function selectFile(path, preferredViewId)")
+    select_start = js.index("async function selectFile(")
     select_block = js[select_start : select_start + 5200]
     assert 'claimPreview("file", {' in select_block
     assert "isPreviewClaimCurrent(previewClaim)" in select_block
@@ -303,6 +294,9 @@ def test_navigation_returns_explicit_palette_outcomes_and_revalidates_hits() -> 
     ]
     # The palette's view wins; otherwise an anchored address asks for the Source view.
     assert "await selectFile(path, context.viewId || preferredView || " in apply_navigation
+    # The file already shown takes the view a caller names too: the event log's Show in
+    # timeline goes from its Errors view to its Timeline without leaving the file.
+    assert "showPreviewTab(path, context.viewId || shownView)" in apply_navigation
 
     init_block = _function_source(js, "initQuickFileFinder")
     assert "fileNeedsRevalidate.add(path)" in init_block
@@ -322,11 +316,7 @@ def test_selected_file_cancels_or_joins_matching_hover_prefetch() -> None:
     assert "abortHoverPrefetch()" in helper
     assert "await hoverPrefetchPromise" in helper
 
-    select_file = js[
-        js.index("async function selectFile(path, preferredViewId)") : js.index(
-            "// ── File rendering"
-        )
-    ]
+    select_file = js[js.index("async function selectFile(") : js.index("// ── File rendering")]
     assert select_file.index("beginPreviewNavigation(previewClaim)") < select_file.index(
         "await settleHoverPrefetchForSelection(path)"
     )
@@ -341,16 +331,17 @@ def test_plugin_navigation_can_prefer_a_destination_view() -> None:
     sdk = (proc_browser.STATIC_DIR / "plugin-sdk.js").read_text()
     composition = (proc_browser.STATIC_DIR / "view-composition.js").read_text()
     types = (proc_browser.STATIC_DIR / "types.d.ts").read_text()
-    treemap = (
-        proc_browser.STATIC_DIR.parent / "builtin_plugins" / "folder" / "treemap.js"
-    ).read_text()
+    folder = proc_browser.STATIC_DIR.parent / "builtin_plugins" / "folder"
+    treemap = (folder / "treemap.js").read_text()
+    treemap_map = (folder / "treemap-map.js").read_text()
+    compact = (folder / "treemap-compact.js").read_text()
 
     assert "navigation: global.MetabrowserNavigationRoute.navigation" in sdk
     assert "function openPath(" not in sdk
     assert "type MetabrowserNavigationOpenOptions" in types
     assert "navigation: MetabrowserNavigationApi;" in types
 
-    assert "async function selectFile(path, preferredViewId)" in js
+    assert "async function selectFile(path, preferredViewId, refreshMounted = false)" in js
     assert "function renderFile(data, preferredViewId, claim, options = {})" in js
     assert "async function navigateToPath(path, preferredViewId, routeOptions)" in js
     assert "MetabrowserNavigationRoute.attachController(navigationController)" in js
@@ -358,12 +349,15 @@ def test_plugin_navigation_can_prefer_a_destination_view() -> None:
 
     render_start = js.index("function renderFile(data, preferredViewId, claim, options = {})")
     render = js[render_start : render_start + 5000]
-    assert "preferredViewId: preferredViewId" in render
+    # The caller's view, unless one was asked for by name while the file loaded.
+    assert 'preferredViewId: takeAwaitedPreviewView(data.path || "") ?? preferredViewId' in render
     assert "options.views.find((view) => view.id === options.preferredViewId)" in composition
     assert "options.views.find((view) => view.default)" in composition
 
-    assert 'const TREEMAP_VIEW_ID = "treemap";' in treemap
+    assert 'export const TREEMAP_VIEW_ID = "treemap";' in treemap_map
     assert "mb.navigation.open({ path: cell.path }, { viewId: TREEMAP_VIEW_ID })" in treemap
+    # A compact map's cell opens the Treemap view at its folder.
+    assert "{ viewId: TREEMAP_VIEW_ID }" in compact
 
 
 def test_local_quick_file_modules_define_no_search_endpoint() -> None:

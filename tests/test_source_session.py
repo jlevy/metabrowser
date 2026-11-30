@@ -42,7 +42,7 @@ class _EmptyContent:
         raise UnsupportedSourceCapabilityError("content")
 
     async def open_container(
-        self, identity: str, *, suffixes: tuple[str, ...]
+        self, identity: str, *, suffixes: tuple[str, ...] | None
     ) -> tuple[ContentRef, str] | None:
         raise UnsupportedSourceCapabilityError("content")
 
@@ -222,6 +222,15 @@ def test_coordinator_open_subject_accepts_a_git_pin_without_a_walk(
             assert "filesystem inventory is open" in str(exc)
 
     asyncio.run(_run())
+
+
+def test_history_preparation_skips_a_source_without_git_or_filesystem(tmp_path: Path) -> None:
+    from metabrowser.git.routes import prepare_initial_history
+
+    _set_root_dir(tmp_path)
+    attach_subject(_MemorySubject())
+
+    asyncio.run(prepare_initial_history())
 
 
 def test_recent_and_activity_routes_report_unsupported_capabilities(
