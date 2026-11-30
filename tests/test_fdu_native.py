@@ -2,9 +2,10 @@
 Python engine reads: what holds each to the Python provider's answer, and what proves the
 answer was fdu's.
 
-Recent is answered from fdu's ``ReportProjection`` (``_native_recent`` in
-``providers/fdu_inventory.py``) wherever a report selection states its filter exactly,
-and composed only where none does or fdu's work ceiling refuses it. So each case here
+Recent and the filtered tree are answered from fdu's ``ReportProjection``
+(``_native_recent`` and ``_native_filtered`` in ``providers/fdu_inventory.py``) wherever a
+report selection states the query exactly, a filtered tree only where its filter drops
+every symlink, and composed otherwise or where fdu's work ceiling refuses. So each case here
 compares fdu with the Python provider while the adapter's image projector cannot answer,
 and reads the adapter's own counts; the conformance registry's Recent cases are run again
 the same way, so each of their verdicts on fdu is about fdu.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import itertools
 import os
 import subprocess
 from collections.abc import Callable, Iterator, Sequence
@@ -32,6 +34,9 @@ require_fdu()
 from fdu import opened as fdu
 
 from metabrowser.inventory_engine.contract import (
+    EntryType,
+    FilteredTreeProjection,
+    FilteredTreeQuery,
     InventoryConfig,
     InventoryFilter,
     InventoryHandle,
@@ -121,6 +126,15 @@ def _corpus(root: Path) -> Path:
     (root / "links").mkdir()
     (root / "links" / "to-file.py").symlink_to("../data/a.py")
     (root / "links" / "to-dir").symlink_to("../src")
+    (root / "build" / "link.o").symlink_to("out.o")
+    # Two days old, inside the week and the age band, so a filter that keeps a link by
+    # its own mtime has links to keep.
+    for link in ("links/to-file.py", "links/to-dir", "build/link.o"):
+        os.utime(
+            root / link,
+            ns=(_AS_OF - 2 * _DAY * _SECOND, _AS_OF - 2 * _DAY * _SECOND),
+            follow_symlinks=False,
+        )
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     return root
 
@@ -571,3 +585,244 @@ def test_refresh_reaches_a_recent_read_through_fdus_journal(tmp_path: Path) -> N
             await native.close()
 
     assert [record.path for record in asyncio.run(run()).entries] == ["data/notes"]
+
+
+# ── Filtered trees ───────────────────────────────────────────────────────────────────────
+
+
+def _tree(query_id: str, **fields: Any) -> FilteredTreeQuery:
+    return FilteredTreeQuery(query_id=query_id, **fields)
+
+
+# Filtered trees whose filter drops every symlink, which fdu's tree report answers: every
+# filter field that drops links, alone and together, under the root and under folders
+# whose names need escaping or are glob syntax, a folder that is not there and one that
+# is a file, a depth of one and of many, an ignored folder pruned, and the work bound on
+# both sides of the root's entry count.
+_FILTERED_NATIVE_CASES: Final = (
+    _tree("extension", max_depth=3, filter=InventoryFilter(extensions=(".py",))),
+    _tree(
+        "compound",
+        max_depth=6,
+        filter=InventoryFilter(extensions=(".tar.gz", ".min.js", ".zip", ".gz")),
+    ),
+    _tree("filenames", max_depth=6, filter=InventoryFilter(filenames=("makefile", "notes"))),
+    _tree("hour", max_depth=6, filter=_window(recency_seconds=_HOUR)),
+    _tree("week", max_depth=6, filter=_window(recency_seconds=7 * _DAY, include_ignored=False)),
+    _tree(
+        "band-and-extension",
+        max_depth=6,
+        filter=_window(
+            band_within_seconds=7 * _DAY, older_than_seconds=_DAY, extensions=(".txt", ".py")
+        ),
+    ),
+    _tree("size", max_depth=6, filter=InventoryFilter(minimum_size=400)),
+    _tree(
+        "hide-ignored",
+        max_depth=6,
+        filter=InventoryFilter(
+            extensions=(".log", ".txt"), filenames=("out.o",), include_ignored=False
+        ),
+    ),
+    _tree(
+        "ignored-shown",
+        max_depth=6,
+        filter=InventoryFilter(extensions=(".log",), filenames=("out.o", "deep.o")),
+    ),
+    _tree("depth-one", max_depth=1, filter=InventoryFilter(extensions=(".py", ".txt"))),
+    _tree("under-src", path="src", max_depth=2, filter=InventoryFilter(extensions=(".py",))),
+    _tree(
+        "under-escape",
+        path="d%25r",
+        max_depth=3,
+        filter=InventoryFilter(extensions=(".py", ".txt")),
+    ),
+    _tree("under-unicode", path="café", max_depth=2, filter=InventoryFilter(extensions=(".py",))),
+    _tree("under-glob-syntax", path="data", max_depth=1, filter=InventoryFilter(minimum_size=1)),
+    _tree(
+        "under-ignored",
+        path="build",
+        max_depth=3,
+        filter=InventoryFilter(extensions=(".log",), filenames=("deep.o",)),
+    ),
+    _tree(
+        "under-nothing", path="no/such", max_depth=2, filter=InventoryFilter(extensions=(".py",))
+    ),
+    _tree(
+        "under-a-file", path="keep.log", max_depth=2, filter=InventoryFilter(extensions=(".log",))
+    ),
+    _tree("work-limit", max_depth=2, max_work=20, filter=InventoryFilter(extensions=(".py",))),
+    _tree("work-enough", max_depth=2, max_work=1_000, filter=InventoryFilter(extensions=(".py",))),
+)
+
+
+def test_a_filtered_tree_that_drops_symlinks_is_fdus_own_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every field of every row, `ext` and the folders' totals and newest mtimes
+    included, and the matching totals, `matching_leaves` among them, are the Python
+    provider's, at window edges a nanosecond apart, with no image built."""
+
+    root = _corpus(tmp_path / "root")
+
+    async def run() -> tuple[list[ProjectionResult], list[ProjectionResult], dict[str, int]]:
+        python = await _open(InventoryProvider.PYTHON, root)
+        native = await _open(InventoryProvider.FDU, root)
+        try:
+            assert isinstance(native, FduInventoryHandle)
+            _projector_cannot_answer(native, monkeypatch)
+            expected = await _answers(python, _FILTERED_NATIVE_CASES)
+            answered = await _answers(native, _FILTERED_NATIVE_CASES)
+            return expected, answered, native.compositions()
+        finally:
+            await python.close()
+            await native.close()
+
+    expected, answered, counts = asyncio.run(run())
+    assert answered == expected
+    assert _composition(counts) == {}
+    limited = sum(isinstance(projection, QueryLimitProjection) for projection in expected)
+    assert counts["native_filtered_tree"] == len(_FILTERED_NATIVE_CASES) - limited
+    trees = [
+        projection for projection in expected if isinstance(projection, FilteredTreeProjection)
+    ]
+    rows = [row for tree in trees for row in tree.entries]
+    # The cases reach what the comparison must cover.
+    assert limited == 1
+    assert {row.ext for row in rows if row.type is EntryType.FILE} >= {".py", ".tar.gz", ".min.js"}
+    assert any(row.gitignored for row in rows)
+    assert any(not tree.entries for tree in trees)
+    hour = next(
+        tree
+        for tree, query in zip(expected, _FILTERED_NATIVE_CASES, strict=True)
+        if query.query_id == "hour"
+    )
+    assert isinstance(hour, FilteredTreeProjection)
+    edges = {row.name for row in hour.entries if row.path.startswith("edges/")}
+    assert edges == {"hour-in.txt", "hour-edge.txt"}
+
+
+def test_a_native_filtered_tree_pages_as_the_python_provider_does(tmp_path: Path) -> None:
+    """A tree larger than its page answers its first rows and a continuation, and the
+    pages after it, at the first page's version, assemble the same rows and totals."""
+
+    root = _corpus(tmp_path / "root")
+    query = _tree("t", max_depth=6, max_rows=7, filter=InventoryFilter(extensions=(".py", ".txt")))
+
+    async def pages(
+        provider: InventoryProvider,
+    ) -> tuple[list[FilteredTreeProjection], dict[str, int]]:
+        handle = await _open(provider, root)
+        try:
+            first = await handle.read(ReadRequest(queries=(query,)))
+            assembled: list[FilteredTreeProjection] = []
+            page = first.projections[0]
+            while True:
+                assert isinstance(page, FilteredTreeProjection)
+                assembled.append(page)
+                if page.next_page is None:
+                    break
+                page = (
+                    await handle.read(
+                        ReadRequest(
+                            queries=(replace(query, after=page.next_page),),
+                            at_version=first.version,
+                        )
+                    )
+                ).projections[0]
+            counts = handle.compositions() if isinstance(handle, FduInventoryHandle) else {}
+            return assembled, counts
+        finally:
+            await handle.close()
+
+    expected, _counts = asyncio.run(pages(InventoryProvider.PYTHON))
+    answered, counts = asyncio.run(pages(InventoryProvider.FDU))
+    assert len(expected) > 2
+
+    def unpaged(assembled: list[FilteredTreeProjection]) -> tuple[object, ...]:
+        return (
+            tuple(row for page in assembled for row in page.entries),
+            {
+                (page.matching_leaves, page.matching_files, page.matching_bytes)
+                for page in assembled
+            },
+        )
+
+    assert unpaged(answered) == unpaged(expected)
+    assert [len(page.entries) for page in answered] == [len(page.entries) for page in expected]
+    assert (counts["native_filtered_tree"], _composition(counts)) == (1, {})
+
+
+def _filter_space() -> Iterator[InventoryFilter]:
+    """Every combination of the filter's fields, each set or not: the extension and
+    filename rules, the recency window, the age band, the size floor, ignored files
+    hidden, and a type group."""
+
+    for extensions, filenames, recency, band, size, hide, group in itertools.product(
+        ((), (".py", ".txt")),
+        ((), ("notes",)),
+        (None, 7 * _DAY),
+        (False, True),
+        (None, 100),
+        (False, True),
+        (None, "code"),
+    ):
+        yield InventoryFilter(
+            extensions=extensions,
+            filenames=filenames,
+            recency_seconds=recency,
+            band_within_seconds=7 * _DAY if band else None,
+            older_than_seconds=_DAY if band else None,
+            minimum_size=size,
+            include_ignored=not hide,
+            type_group=group,
+            as_of_ns=_AS_OF if recency is not None or band else None,
+        )
+
+
+def test_no_filter_that_keeps_a_symlink_reaches_fdus_tree(tmp_path: Path) -> None:
+    """Over the filter space: fdu's tree view lists no symlink, so a filter that keeps
+    one must never be answered from it. The dispatch reads `rejects_symlinks`, the rule
+    the Python provider's filter reads, so the two cannot disagree; this holds the
+    outcome, every filter's tree equal to the Python provider's, natively exactly where
+    the filter drops every link and has no type group, and composed wherever the Python
+    provider kept a link."""
+
+    root = _corpus(tmp_path / "root")
+    filters = list(_filter_space())
+    queries = [
+        _tree(f"f{position}", max_depth=6, filter=selection)
+        for position, selection in enumerate(filters)
+    ]
+
+    async def run() -> tuple[list[ProjectionResult], list[ProjectionResult], list[bool]]:
+        python = await _open(InventoryProvider.PYTHON, root)
+        native = await _open(InventoryProvider.FDU, root)
+        try:
+            assert isinstance(native, FduInventoryHandle)
+            expected = await _answers(python, queries)
+            answered: list[ProjectionResult] = []
+            went_native: list[bool] = []
+            for query in queries:
+                before = native.compositions().get("native_filtered_tree", 0)
+                answered.append((await native.read(ReadRequest(queries=(query,)))).projections[0])
+                went_native.append(native.compositions().get("native_filtered_tree", 0) > before)
+            return expected, answered, went_native
+        finally:
+            await python.close()
+            await native.close()
+
+    expected, answered, went_native = asyncio.run(run())
+    assert answered == expected
+    for selection, projection, native in zip(filters, expected, went_native, strict=True):
+        assert native == (selection.rejects_symlinks and selection.type_group is None), selection
+        assert isinstance(projection, FilteredTreeProjection)
+        if any(row.type is EntryType.SYMLINK for row in projection.entries):
+            assert not native, selection
+    # The space reaches both outcomes, and filters that keep a link.
+    assert any(went_native) and not all(went_native)
+    assert any(
+        any(row.type is EntryType.SYMLINK for row in projection.entries)
+        for projection in expected
+        if isinstance(projection, FilteredTreeProjection)
+    )

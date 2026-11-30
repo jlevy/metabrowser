@@ -590,11 +590,14 @@ paired campaign):
   report selection states its filter exactly or fdu’s work ceiling refuses it, with the
   conformance registry’s Recent cases and the digest differential run against fdu’s own
   answer (layer 4l, `mb-y9z6`).
+- [x] Make the filtered trees whose filter drops every symlink native on fdu 0.6.0, the
+  dispatch reading the Python provider’s own symlink rule, with the filter space and the
+  digest differential run against fdu’s own answer (layer 4n, `mb-tyss`).
 - [ ] Make each other composed kind native as soon as fdu can answer it exactly, pinned
-  by the same conformance cases and digests, and remove it from composition: the
-  filtered trees whose filter rejects symlinks on fdu 0.6.0; D7’s contract change, which
-  needs nothing from fdu; then grouped trees (U1 to U3), navigation (U4), and the rollup
-  (U4, U6, U10, and the node budget D22 leaves open).
+  by the same conformance cases and digests, and remove it from composition: D7’s
+  contract change, which needs nothing from fdu; filtered trees that keep symlinks (U3);
+  then grouped trees (U1 to U3), navigation (U4), and the rollup (U4, U6, U10, and the
+  node budget D22 leaves open).
   Delete the image, the projector’s use, and the composition counters when the last kind
   leaves, with a test that the adapter imports nothing from the Python provider.
 - [ ] As fdu releases the first-answers group (F10, F12, F14, F15) and then the rest of

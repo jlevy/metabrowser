@@ -625,7 +625,14 @@ class _TreeSelection:
         semantic: Callable[[FsEntry], InventoryEntry],
     ) -> list[InventoryEntry]:
         """The kept *rows*, in their order: each folder with its totals over the kept
-        files, and each kept leaf. *rows* lists folders to the listed depth."""
+        files, and each kept leaf. *rows* lists folders to the listed depth.
+
+        A kept folder describes the selection alone: its totals and its age
+        (`mtime_ns` and `newest_mtime_ns`, the newest kept file's, 0 and `None` when it
+        keeps only links) are over the kept files, and it has no unignored split. The
+        unfiltered values beside filtered totals told no consumer anything and let a row
+        say four files and six unignored.
+        """
 
         selected: list[InventoryEntry] = []
         totals_by_path = self.listed_totals()
@@ -638,8 +645,11 @@ class _TreeSelection:
                 selected.append(
                     replace(
                         semantic(entry),
+                        mtime_ns=totals.newest_mtime_ns or 0,
                         total_files=totals.file_count,
                         total_size=totals.size,
+                        unignored_files=None,
+                        unignored_size=None,
                         newest_mtime_ns=totals.newest_mtime_ns,
                         empty=False,
                     )
@@ -2558,25 +2568,58 @@ class _PythonInventoryStore:
     ) -> tuple[tuple[InventoryEntry, ...], str | None]:
         """A filtered tree's first page, retaining the rest for *query*'s continuation."""
 
-        page = tuple(selected[: query.max_rows])
+        projection = self.first_filtered_page(
+            query,
+            selected,
+            matching_leaves=kept.matching_leaves,
+            matching_files=kept.matching_files,
+            matching_bytes=kept.matching_bytes,
+            version=image.version,
+            state=image.state,
+        )
+        return projection.entries, projection.next_page
+
+    def first_filtered_page(
+        self,
+        query: FilteredTreeQuery,
+        rows: Sequence[InventoryEntry],
+        *,
+        matching_leaves: int,
+        matching_files: int,
+        matching_bytes: int,
+        version: EngineVersion,
+        state: IndexState,
+    ) -> FilteredTreeProjection:
+        """The first page of *rows*, the whole filtered tree *query* answers at *version*,
+        retaining the rest for its continuations (`_read_cached_page_sync`), bounded as
+        every retained continuation is."""
+
+        page = tuple(rows[: query.max_rows])
         next_offset = len(page)
-        next_page = uuid.uuid4().hex if next_offset < len(selected) else None
+        next_page = uuid.uuid4().hex if next_offset < len(rows) else None
         if next_page is not None:
             with self._page_lock:
                 self._retain_page_memo_locked(
                     _FilteredTreePageMemo(
-                        version=image.version,
-                        state=image.state,
+                        version=version,
+                        state=state,
                         query=query,
-                        rows=tuple(selected),
-                        matching_leaves=kept.matching_leaves,
-                        matching_files=kept.matching_files,
-                        matching_bytes=kept.matching_bytes,
+                        rows=tuple(rows),
+                        matching_leaves=matching_leaves,
+                        matching_files=matching_files,
+                        matching_bytes=matching_bytes,
                         token=next_page,
                         offset=next_offset,
                     )
                 )
-        return page, next_page
+        return FilteredTreeProjection(
+            query_id=query.query_id,
+            entries=page,
+            matching_leaves=matching_leaves,
+            matching_files=matching_files,
+            matching_bytes=matching_bytes,
+            next_page=next_page,
+        )
 
     def _grouped_tree_projection(
         self,
@@ -2750,13 +2793,7 @@ class _PythonInventoryStore:
             minimum_size=selection.minimum_size,
             # The filters drop symlinks, which are no file of any type, size, or age; a
             # group keeps them (`_filter_matches`).
-            rejects_symlinks=bool(
-                selection.extensions
-                or selection.filenames
-                or selection.type_families
-                or selection.recency_seconds
-                or selection.minimum_size
-            ),
+            rejects_symlinks=selection.rejects_symlinks,
         )
 
     @staticmethod
@@ -4783,6 +4820,31 @@ class ImageProjector:
         if self._image is None:
             raise RuntimeError("the image projector has no image loaded")
         return self._store.project(query)
+
+    def first_filtered_page(
+        self,
+        query: FilteredTreeQuery,
+        rows: Sequence[InventoryEntry],
+        *,
+        matching_leaves: int,
+        matching_files: int,
+        matching_bytes: int,
+        version: EngineVersion,
+        state: IndexState,
+    ) -> FilteredTreeProjection:
+        """The first page of a filtered tree the supplying provider answered whole
+        itself, at its *version*, the rest retained for :meth:`continued` exactly as this
+        provider retains its own filtered trees' pages. No image need be loaded."""
+
+        return self._store.first_filtered_page(
+            query,
+            rows,
+            matching_leaves=matching_leaves,
+            matching_files=matching_files,
+            matching_bytes=matching_bytes,
+            version=version,
+            state=state,
+        )
 
     def continued(self, request: ReadRequest) -> ReadResult | None:
         """The next page of a filtered tree a projection retained, at the version it was

@@ -156,6 +156,7 @@ DIGEST_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[DigestDifference, ...
             frozenset(
                 {
                     "/api/tree?depth=3",
+                    "/api/tree?depth=3&types=.md,.c,.log,makefile",
                     "/api/tree?depth=3&group_by=type",
                     "/api/rollup?path=&depth=3",
                     "/api/recent?window=all",

@@ -7,11 +7,11 @@
   serves with Python instead.
   A `config.yml` that chooses fdu chooses it for every `metab` that reads that
   configuration directory, the macOS app’s servers included.
-  While it is experimental, fdu composes filtered and grouped trees, rollups, and
-  navigation tallies from one copy of its index, which answers a retryable
-  `inventory_version_moved` while a file changes faster than that copy is made: on a
-  folder of 50,000 files about half of such reads answered with one change a second and
-  none with five, and on 300,000 none with one.
+  While it is experimental, fdu composes grouped trees, rollups, navigation tallies, and
+  trees filtered so as to keep symlinks from one copy of its index, which answers a
+  retryable `inventory_version_moved` while a file changes faster than that copy is
+  made: on a folder of 50,000 files about half of such reads answered with one change a
+  second and none with five, and on 300,000 none with one.
   It has no polling observer.
   See [the experimental fdu engine](docs/installation.md#the-experimental-fdu-engine)
   and [its engine document](docs/project/architecture/arch-inventory-engine-fdu.md).

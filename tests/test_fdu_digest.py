@@ -26,7 +26,14 @@ require_fdu()
 # The routes whose every query the fdu adapter answers itself rather than composing from
 # an image (decision D12's bridge): their digests compare fdu's own answer with the
 # Python provider's. The set only grows, as each kind leaves `COMPOSED_KINDS`.
-_ANSWERED_BY_FDU = frozenset({"/api/tree?depth=3", "/api/recent?window=all", "/api/catalog"})
+_ANSWERED_BY_FDU = frozenset(
+    {
+        "/api/tree?depth=3",
+        "/api/tree?depth=3&types=.md,.c,.log,makefile",
+        "/api/recent?window=all",
+        "/api/catalog",
+    }
+)
 
 # How long one provider may take to finish a corpus's scan: the slowest test here, two
 # fresh processes on the copy of this repository, took 4.4 s in all (2026-11-30), and this

@@ -45,13 +45,16 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parent.parent
 
 # The inventory-backed answers a browser builds a folder view from: root tallies, rows to
-# a depth the tree shows, a grouped tree, the Overview rollup, Recent, the Quick File
-# catalog, and the index metadata. Age groups are left out: a grouped tree by age is the
-# grouped tree by type's machinery cut at a clock, which the root tallies' recency bands
-# already hold to one instant.
+# a depth the tree shows, a tree under a type filter (which drops symlinks) and under the
+# ignored files hidden alone (which keeps them), a grouped tree, the Overview rollup,
+# Recent, the Quick File catalog, and the index metadata. Age groups are left out: a
+# grouped tree by age is the grouped tree by type's machinery cut at a clock, which the
+# root tallies' recency bands already hold to one instant.
 ROUTES: tuple[str, ...] = (
     "/api/tree?depth=0",
     "/api/tree?depth=3",
+    "/api/tree?depth=3&types=.md,.c,.log,makefile",
+    "/api/tree?depth=3&include_ignored=0",
     "/api/tree?depth=3&group_by=type",
     "/api/rollup?path=&depth=3",
     "/api/recent?window=all",

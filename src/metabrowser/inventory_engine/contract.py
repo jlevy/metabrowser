@@ -1135,6 +1135,26 @@ class InventoryFilter:
 
         return _seconds_before(self.as_of_ns, self.older_than_seconds)
 
+    @property
+    def rejects_symlinks(self) -> bool:
+        """Whether the filter drops every symlink.
+
+        Its extension, filename, type family, recency, and size fields each keep files
+        only, since a link is no file of any type, size, or age; with none of them set, a
+        filter keeps links (an ignored link only where ignored entries are included), and
+        a type group or an age band places a link as it places a file. Every provider
+        reads this one rule, and the fdu adapter answers a filtered tree natively only
+        where it holds, since fdu's tree view lists no symlink.
+        """
+
+        return bool(
+            self.extensions
+            or self.filenames
+            or self.type_families
+            or self.recency_seconds
+            or self.minimum_size
+        )
+
 
 def _seconds_before(as_of_ns: int | None, seconds: float | None) -> int | None:
     if as_of_ns is None or seconds is None:
@@ -1498,6 +1518,13 @@ class DirectoryProjection:
 
 @dataclass(frozen=True, slots=True)
 class FilteredTreeProjection:
+    """The rows a filtered tree keeps below its path to its depth, and its totals.
+
+    A kept folder row describes the selection alone: its totals, `mtime_ns`, and
+    `newest_mtime_ns` are over the files it keeps at any depth (0 and `None` when it keeps
+    only links), and its `unignored_files` and `unignored_size` are `None`.
+    """
+
     query_id: str
     entries: tuple[InventoryEntry, ...]
     matching_leaves: int

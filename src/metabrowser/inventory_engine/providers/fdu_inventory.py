@@ -204,12 +204,12 @@ READ_WORKERS: Final = 4
 CHAIN_WORKERS: Final = 2
 COMPOSE_WORKERS: Final = 2
 # The kinds this adapter composes from one image at one version, the bridge decision D12
-# allows until each kind's native mapping lands: the list only shrinks. Recent left it
-# for fdu's `ReportProjection`, and is composed only when no report selection states its
-# filter exactly (`_report_selection`) or fdu's report work ceiling refuses it
-# (`_native_recent`).
+# allows until each kind's native mapping lands: the list only shrinks. Recent and the
+# filtered tree left it for fdu's `ReportProjection`; each is composed only when no report
+# selection states its query exactly (`_report_selection`; for a filtered tree, also a
+# filter that keeps symlinks, which fdu's tree view does not list) or fdu's report work
+# ceiling refuses it.
 COMPOSED_KINDS: Final[tuple[type[ComposedQuery], ...]] = (
-    FilteredTreeQuery,
     GroupedTreeQuery,
     RollupQuery,
     NavigationQuery,
@@ -597,6 +597,9 @@ def _report_selection(
     kinds: tuple[fdu.EntryKind, ...],
     limit: int | fdu.Bound,
     prefix: str = "",
+    under: str = "",
+    depth: int | fdu.Bound | None = None,
+    tree: bool = False,
 ) -> _ReportSelection | None:
     """*selection* over entries of *kinds* as one fdu report selection that keeps exactly
     what the Python provider keeps, or `None` when fdu 0.6.0 cannot state it, so the kind
@@ -608,6 +611,8 @@ def _report_selection(
     subtree as the Python provider's effective flag does; the recency window and the age
     band's near edge are an inclusive `since`, and its far edge an exclusive `before`, to
     the nanosecond (`_instant`); `minimum_size` is `min_size` in apparent bytes.
+    Entries outside the folder *under* are left out by anchoring every pattern there,
+    and a *tree* takes every row its *depth* reaches, ordered by name, with no share bound.
     """
 
     if selection.type_group is not None or selection.type_families:
@@ -630,6 +635,9 @@ def _report_selection(
         include = tuple(_prefix_patterns(prefix, matches))
         if not include:
             return _ReportSelection(None)
+    elif under:
+        folder = "/" + "".join(f"{_glob_literal(part)}/" for part in _portable(under).split("/"))
+        include = tuple(f"{folder}**/{match.pattern()}" for match in matches) or (f"{folder}**",)
     else:
         include = tuple(match.pattern() for match in matches)
     return _ReportSelection(
@@ -639,7 +647,11 @@ def _report_selection(
             since=None if since is None else _instant(since),
             before=None if before is None else _instant(before),
             kinds=kinds,
+            depth=depth,
             limit=limit,
+            breadth=fdu.Bound.ALL if tree else None,
+            min_share="0%" if tree else None,
+            sort=fdu_package.SortKey.NAME if tree else None,
             size=fdu_package.SizeMetric.APPARENT,
             time=fdu_package.TimeBasis.MODIFIED,
             ignored=None if selection.include_ignored else fdu_package.IgnoredEntries.EXCLUDE,
@@ -1458,32 +1470,37 @@ class FduInventoryHandle:
         if self._index is None and self._open_error is None:
             return self._read_held(request)
         index = self._require_index()
-        # A retained continuation of a composed tree is its image's rows at its version,
-        # so it answers although fdu's tip has moved: the pin is honoured, not relaxed.
+        # A retained continuation of a filtered tree, native or composed, is its answer's
+        # rows at its version, so it answers although fdu's tip has moved: the pin is
+        # honoured, not relaxed. It reads nothing, so it counts as neither.
         continued = self._projector.continued(request)
         if continued is not None:
-            self._count("composed_continuations")
+            self._count("retained_pages")
             return continued
         expected = self._native_expected(request.at_version)
         if not request.queries:
             return self._checkpoint(index, expected)
 
-        # Each native Recent's report projections, empty when it keeps nothing; a Recent
-        # no report selection states exactly is composed.
+        # Each native Recent's and filtered tree's report projections, empty when it
+        # keeps nothing; one no report selection states exactly is composed.
         reports: dict[str, list[fdu.Projection]] = {}
         composed: list[ComposedQuery] = []
         for query in request.queries:
             if isinstance(query, COMPOSED_KINDS):
                 composed.append(query)
-            elif isinstance(query, RecentQuery):
-                projections_for = self._recent_reports(query)
-                if projections_for is None:
+            elif isinstance(query, (RecentQuery, FilteredTreeQuery)):
+                planned = (
+                    self._recent_reports(query)
+                    if isinstance(query, RecentQuery)
+                    else self._filtered_reports(query)
+                )
+                if planned is None:
                     composed.append(query)
                 else:
-                    reports[query.query_id] = projections_for
+                    reports[query.query_id] = planned
         # The root's `Lookup` rides along wherever a composed read may need the image's
-        # root at this version: a native Recent that fdu's work ceiling refuses is
-        # composed after this call (`_native_recent`).
+        # root at this version: a native read that fdu's work ceiling refuses is composed
+        # after this call (`_native_recent`, `_native_filtered`).
         wants_root = (
             bool(composed)
             or bool(reports)
@@ -1527,7 +1544,9 @@ class FduInventoryHandle:
                     projections.append(self._catalog_first(query))
                 else:
                     plan.append((query, _OWN_READ))
-            elif isinstance(query, RecentQuery) and reports.get(query.query_id):
+            elif isinstance(query, (RecentQuery, FilteredTreeQuery)) and reports.get(
+                query.query_id
+            ):
                 plan.append((query, len(projections)))
                 projections.extend(reports[query.query_id])
             else:
@@ -1589,6 +1608,18 @@ class FduInventoryHandle:
                     query,
                     answered_reports,
                     version=version,
+                    total_entries=diagnostics.entries if diagnostics is not None else 0,
+                )
+                if native is None:
+                    composed.append(query)
+                else:
+                    results[query.query_id] = native
+            elif isinstance(query, FilteredTreeQuery) and query.query_id in reports:
+                native = self._native_filtered(
+                    query,
+                    first.results[position] if position >= 0 else None,
+                    version=version,
+                    state=state,
                     total_entries=diagnostics.entries if diagnostics is not None else 0,
                 )
                 if native is None:
@@ -1822,6 +1853,160 @@ class FduInventoryHandle:
                 if self._canonical(change.path) in paths:
                     return False
         return True
+
+    # Native filtered tree ---------------------------------------------------------
+
+    def _filtered_reports(self, query: FilteredTreeQuery) -> list[fdu.Projection] | None:
+        """The one tree report that answers *query*, or `None` when it is composed.
+
+        fdu's tree view lists no symlink, so only a filter that drops every one can be
+        answered from it (`InventoryFilter.rejects_symlinks`, the rule the Python
+        provider's filter reads too); a filter that keeps links is composed until fdu
+        lists them (U3), as is one no report selection states exactly, and a
+        continuation, which the page it continues retained. The report reaches every row
+        to the query's depth below its folder, every pattern anchored in that folder.
+        """
+
+        if query.after is not None or not query.filter.rejects_symlinks:
+            return None
+        mapped = _report_selection(
+            query.filter,
+            self._registry,
+            kinds=(fdu.EntryKind.FILE,),
+            limit=fdu.Bound.ALL,
+            under=query.path,
+            depth=(query.path.count("/") + 1 if query.path else 0) + query.max_depth,
+            tree=True,
+        )
+        if mapped is None or mapped.selection is None:
+            return None
+        return [
+            fdu.ReportProjection(
+                fdu_package.Query(views=(fdu_package.View.TREE,), selection=mapped.selection),
+                max_work=NATIVE_MAX_PAGE_WORK,
+            )
+        ]
+
+    def _native_filtered(
+        self,
+        query: FilteredTreeQuery,
+        answered: fdu.ProjectionResult | None,
+        *,
+        version: fdu.EngineVersion,
+        state: IndexState,
+        total_entries: int,
+    ) -> ProjectionResult | None:
+        """*query* from its tree report, *answered* at *version*, or `None` when fdu's
+        work ceiling refused it although the contract answers, so it is composed.
+
+        The contract's limit falls where the Python provider's does. The rows are the
+        report's nodes below the query's folder in level order, folders first and then
+        by canonical name: a folder with the totals and newest mtime of the files it
+        keeps at any depth, which fdu computes over the selection, and a file with its
+        own facts and `derive_ext` of its name. The folder's node holds the matching
+        totals; with every symlink dropped, the leaves kept are its files. The answer is
+        paged as the Python provider pages its own, the rest retained for continuations
+        at this version (`ImageProjector.first_filtered_page`).
+        """
+
+        if total_entries > query.max_work:
+            return QueryLimitProjection(
+                query_id=query.query_id,
+                query_kind=QueryKind.FILTERED_TREE,
+                max_work=query.max_work,
+                rows_visited=query.max_work,
+            )
+        if isinstance(answered, fdu.LimitResult):
+            self._count("filtered_tree_ceiling_fallbacks")
+            return None
+        if not isinstance(answered, fdu.ReportResult):
+            raise InventoryContractError("fdu answered a filtered tree with another projection")
+        section = next(
+            (item for item in answered.value.sections if isinstance(item, fdu_package.TreeSection)),
+            None,
+        )
+        if section is None:
+            raise InventoryContractError("fdu's tree report carried no tree")
+        node = section.tree
+        reached = ""
+        for part in query.path.split("/") if query.path else ():
+            reached = f"{reached}/{part}" if reached else part
+            node = (
+                next((child for child in node.children if self._node_path(child) == reached), None)
+                if node is not None
+                else None
+            )
+        rows: list[InventoryEntry] = []
+        files = size = 0
+        if node is not None and node.kind is fdu.EntryKind.DIR:
+            files, size = node.files, node.bytes
+            frontier = [node]
+            while frontier:
+                following: list[fdu_package.TreeNode] = []
+                for parent in frontier:
+                    children = sorted(
+                        ((child, self._node_path(child)) for child in parent.children),
+                        key=lambda pair: (
+                            pair[0].kind is not fdu.EntryKind.DIR,
+                            pair[1].rpartition("/")[2].encode("utf-8"),
+                        ),
+                    )
+                    for child, path in children:
+                        if child.kind is fdu.EntryKind.DIR and child.files:
+                            rows.append(self._filtered_folder(child, path))
+                            following.append(child)
+                        elif child.kind is fdu.EntryKind.FILE:
+                            rows.append(self._filtered_file(child, path))
+                frontier = following
+        self._count("native_filtered_tree")
+        return self._projector.first_filtered_page(
+            query,
+            rows,
+            matching_leaves=files,
+            matching_files=files,
+            matching_bytes=size,
+            version=self._to_version(version),
+            state=state,
+        )
+
+    def _node_path(self, node: fdu_package.TreeNode) -> str:
+        path = self._canonical(node.path)
+        if path is None:  # pragma: no cover - a report's rows are inside its root
+            raise InventoryContractError("fdu returned a tree node outside the root")
+        return path
+
+    @staticmethod
+    def _filtered_folder(node: fdu_package.TreeNode, path: str) -> InventoryEntry:
+        parent, _slash, name = path.rpartition("/")
+        newest = node.newest_file_time_ns
+        return InventoryEntry(
+            path=path,
+            parent=parent,
+            name=name,
+            type=EntryType.DIRECTORY,
+            ext="",
+            size=0,
+            mtime_ns=newest or 0,
+            gitignored=bool(node.entry_ignored),
+            total_files=node.files,
+            total_size=node.bytes,
+            newest_mtime_ns=newest,
+            empty=False,
+        )
+
+    @staticmethod
+    def _filtered_file(node: fdu_package.TreeNode, path: str) -> InventoryEntry:
+        parent, _slash, name = path.rpartition("/")
+        return InventoryEntry(
+            path=path,
+            parent=parent,
+            name=name,
+            type=EntryType.FILE,
+            ext=derive_ext(name),
+            size=node.bytes,
+            mtime_ns=node.time_ns or 0,
+            gitignored=bool(node.entry_ignored),
+        )
 
     def _directory_first(self, query: DirectoryQuery) -> fdu.Projection:
         page = fdu.Page(

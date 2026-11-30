@@ -3,8 +3,9 @@
 **Status:** Built and experimental: `InventoryProvider.FDU`, in
 `inventory_engine/providers/fdu_inventory.py`, which the `fdu` extra installs and only
 an explicit choice selects (`mb-urh5`). It runs fdu’s opened index natively for the
-checkpoint, entries, directory pages, the catalog, and Recent, and composes four kinds
-from one image at one version, as the temporary bridge D12 allows.
+checkpoint, entries, directory pages, the catalog, Recent, and the filtered trees whose
+filter drops every symlink, and composes the rest from one image at one version, as the
+temporary bridge D12 allows.
 Composition’s premise, that fdu has no projection for those kinds, was false: fdu’s
 `ReportProjection` answers several of them natively
 ([Target Architecture](#target-architecture)), and each leaves composition as its native
@@ -41,7 +42,8 @@ need it, and every query’s first page
 | `CatalogQuery` | `Flat` of compact rows, chained; a first page that does not end the catalog reads `Aggregate` for the capped count |
 | `DiagnosticsQuery` | State and the root’s `Lookup` rollup, whose directory count gains the root |
 | `RecentQuery` | `ReportProjection`’s `recent` view in the read’s first call: [Native Recent](#native-recent) |
-| `FilteredTreeQuery`, `GroupedTreeQuery`, `RollupQuery`, `NavigationQuery` | Composed: see below |
+| `FilteredTreeQuery` | `ReportProjection`’s `tree` view in the read’s first call where the filter drops every symlink: [Native Filtered Tree](#native-filtered-tree); composed otherwise |
+| `GroupedTreeQuery`, `RollupQuery`, `NavigationQuery` | Composed: see below |
 
 A catalog’s page and its count visit the same entries from the start, so the catalog is
 charged and bounded as one pass, the larger of the two, as the Python provider charges
@@ -120,11 +122,45 @@ backslash or undecodable bytes (F2, D10), so such names tied at the page boundar
 fall either side of it.
 The rows returned are put in canonical order either way.
 
+## Native Filtered Tree
+
+A filtered tree whose filter drops every symlink rides in the read’s first native call
+as one fdu report of the `tree` view: the files the filter keeps, every pattern anchored
+in the query’s folder, to the query’s depth below it, every row, ordered by name.
+fdu’s tree view lists no symlink, while a filter that keeps links lists them and counts
+them among its leaves, so the dispatch reads `InventoryFilter.rejects_symlinks`, the one
+rule the Python provider’s filter also reads (its extension, filename, type family,
+recency, and size fields keep files only): a filter that keeps links can never reach the
+native path, `include_ignored=False` alone among them, which is the commonest filter and
+waits on U3. `test_no_filter_that_keeps_a_symlink_reaches_fdus_tree` holds every
+combination of the filter’s fields to the Python provider’s tree, natively exactly where
+the rule holds and there is no type group, and composed wherever the Python provider
+kept a link. The filter’s other fields map as Recent’s do
+([Native Recent](#native-recent)), and a type group, a filter no selection states
+exactly, and a continuation are composed.
+
+`_native_filtered` holds the details: the rows are the report’s nodes below the folder
+in level order, folders first and then by canonical name; a folder with the totals and
+newest mtime of the files it keeps at any depth, which fdu computes over the selection;
+a file with its own facts and `derive_ext` of its name, which the browser reads as its
+type. The folder’s own node holds the matching totals, and with every link dropped, the
+leaves it keeps (`matching_leaves`) are its files.
+A kept folder row describes the selection alone in both providers: its age is its newest
+kept file’s, and it has no unignored split, where the Python provider’s used to carry
+the unfiltered values beside filtered totals, which no consumer read.
+The answer is paged as the Python provider pages its own: the rest of a tree larger than
+its page is retained, with the same bound, for continuations at its version
+(`ImageProjector.first_filtered_page`), until D7 removes paging from both.
+`max_work` and fdu’s work ceiling are honoured as Recent honours them
+(`filtered_tree_ceiling_fallbacks`).
+
 ## Composed Kinds
 
-The adapter composes a filtered or grouped tree, a rollup, and navigation tallies
-(`COMPOSED_KINDS`), and a Recent whose filter no report selection states exactly or that
-fdu’s work ceiling refuses: the kinds whose native mappings have not landed.
+The adapter composes a grouped tree, a rollup, and navigation tallies
+(`COMPOSED_KINDS`), a filtered tree whose filter keeps symlinks or that no report
+selection states exactly, and a Recent no selection states exactly: the kinds whose
+native mappings have not landed.
+Either native kind is composed too where fdu’s work ceiling refuses it.
 A read of one materializes every retained entry of its version as one image, `Flat`
 pages of full rows, and asks `ImageProjector` (`providers/python_inventory.py`) for the
 projection, which is the Python provider’s own answer for those entries;
@@ -154,10 +190,11 @@ entries.
 - **Counted.** `FduInventoryHandle.compositions()` counts images built and reused, their
   pages and rows, each composed kind, retries, chained pages, chunked reads, and `empty`
   probes, and the handle logs them at debug level when it closes.
-  It counts each native answer of a kind that left composition too (`native_recent`),
-  with its follow-up reads and journal checks, and each read fdu’s work ceiling sent
-  back to composition (`recent_ceiling_fallbacks`), so a composed kind’s count falls as
-  its native mapping lands.
+  It counts each native answer of a kind that left composition too (`native_recent`,
+  `native_filtered_tree`), with Recent’s follow-up reads and journal checks, each read
+  fdu’s work ceiling sent back to composition (`recent_ceiling_fallbacks`,
+  `filtered_tree_ceiling_fallbacks`), and each continuation served from a retained page
+  (`retained_pages`), so a composed kind’s count falls as its native mapping lands.
   The digest differential records the counts each route moved and fails when a route fdu
   answers itself composes anything (`tests/test_fdu_digest.py`).
 
@@ -205,7 +242,7 @@ work bounded by the rows it returns.
 | Entry | `Lookup` | Everything but a file-less folder’s `empty`, a second read until U8 |
 | Directory | `Tree`, `Continue` | Everything; continued pages fail on a moved version until U9 |
 | Catalog | `Flat`, `Aggregate` | Everything; chains fail on a moved version until U9 |
-| Filtered tree | One `tree` report, the filter as its selection | Filters that reject symlinks, without a type group |
+| Filtered tree | One `tree` report, the filter as its selection; native since layer 4n for filters that drop every symlink ([Native Filtered Tree](#native-filtered-tree)) | Filters that reject symlinks, without a type group |
 | Grouped tree | One `tree` report per group in one read | Nothing in production: age groups keep symlinks (U3), type groups need U2 |
 | Recent | A `recent` report with `ignored=exclude`, and one with `ignored=only` for ignored files; native since layer 4l ([Native Recent](#native-recent)) | Every field; ignored rows’ ancestor flags take a follow-up read, and equal mtimes at the page boundary order a name holding a backslash or undecodable bytes by fdu’s spelling |
 | Navigation | `summary`, `types`, and windowed `summary` reports, `recent` reversed | Six of eight fields; the extension lists need U4 |
@@ -281,6 +318,15 @@ and a third a `Lookup` every 5 ms, on the corpora of [Native Costs](#native-cost
 
 A commit waits out the walk in progress; a `Lookup` waits only when it arrives behind a
 waiting commit, which is how a writer-preferring lock behaves.
+A native filtered tree holds it for its one report, the same measure with a tree of
+`.py` files to depth 2 looping:
+
+| Entries | Filtered tree read, median | Commit, median and p95 | `Lookup`, median and p95 |
+| ---: | ---: | ---: | ---: |
+| 50,003, no reader | n/a | 0.16 and 0.22 ms | 0.11 and 0.15 ms |
+| 50,003 | 46 ms | 25 and 51 ms | 0.13 and 30 ms |
+| 300,002, no reader | n/a | 0.16 and 0.22 ms | 0.11 and 0.15 ms |
+| 300,002 | 257 ms | 236 and 313 ms | 0.13 and 256 ms |
 
 ### Churn and Native Reads
 
@@ -305,6 +351,20 @@ each time, since an appended file changes no folder’s ignored flag.
 The composed read never finished an image (33 retries), and the writer, unblocked
 between its pages, ran faster.
 The price is the lock hold above: the writer slowed about twentyfold.
+
+The same run for filtered trees, at load 7 to 11, where the writer alone moved the
+sequence 351,138 times in 8 s:
+
+| Reader | Answered | Refused | Median | Writer calls a second |
+| --- | ---: | ---: | ---: | ---: |
+| None | n/a | n/a | n/a | 14,631 |
+| Native filtered tree, `.py` to depth 2 | 126 | 0 | 54 ms | 1,471 |
+| Native filtered tree, 7 days to depth 2 | 111 | 0 | 69 ms | 961 |
+| Composed filtered tree, `.py` to depth 2, layer 4g’s path | 0 | 2, each after `RETRY_BUDGET_S` | n/a | 10,316 |
+| Composed filtered tree, ignored files hidden alone, which keeps symlinks | 0 | 2, each after `RETRY_BUDGET_S` | n/a | 10,641 |
+
+The last row is the filter that stays composed until fdu lists symlinks (U3): it still
+fails while the files change.
 
 ### Native Costs
 
@@ -337,6 +397,28 @@ entries), with no memo to reuse at an unchanged version as the composed image is
 Against the composed path it is what a read costs after any change, ten to twenty times
 cheaper, and it is the only one of the two that answers while the files change.
 U5 serves `recent` from fdu’s maintained recency order instead of a walk.
+
+Filtered trees, the same way, every native answer equal to the Python provider’s:
+
+| Query, 50,003 entries | Python | Python, changed | Native | Native, changed | Composed, first | Composed, repeated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `.py` and `.md` to depth 2 | 222 | 139 | 162 | 141 | 2,502 | 305 |
+| 7 days to depth 2 | 72 | 103 | 136 | 135 | 2,124 | 94 |
+| At least 1,000 bytes to depth 1 | 52 | 63 | 76 | 92 | 1,902 | 48 |
+| `.py`, ignored files hidden, to depth 3 | 188 | 156 | 167 | 129 | 2,005 | 160 |
+
+| Query, 300,002 entries | Python | Python, changed | Native | Native, changed | Composed, first | Composed, repeated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `.py` and `.md` to depth 2 | 927 | 677 | 449 | 465 | 10,202 | 573 |
+| 7 days to depth 2 | 259 | 238 | 395 | 385 | 13,477 | 317 |
+| At least 1,000 bytes to depth 1 | 205 | 204 | 339 | 364 | 10,167 | 210 |
+| `.py`, ignored files hidden, to depth 3 | 661 | 584 | 343 | 366 | 10,058 | 527 |
+
+A native filtered tree costs about what the Python provider’s does: less under an
+extension filter, which the Python provider tests per file in Python, and up to one and
+a half times more under a recency or size filter, which it tests cheaply; one report,
+charged twice the root’s entries (102,215 rows at 50,003). That matches the adversarial
+review’s finding that parity per read holds for one filtered tree.
 
 ## Entries and `empty`
 
