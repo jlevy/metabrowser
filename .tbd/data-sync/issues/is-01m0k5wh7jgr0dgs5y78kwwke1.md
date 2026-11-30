@@ -3,9 +3,9 @@ type: is
 id: is-01m0k5wh7jgr0dgs5y78kwwke1
 title: "End-to-end load time: assets, time to first row, server and CLI"
 kind: epic
-status: open
+status: in_progress
 priority: 0
-version: 89
+version: 90
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 labels:
   - linear
@@ -95,7 +95,7 @@ child_order_hints:
   - is-01m2hs64m7nfagfxyf7b0hxrhr
   - is-01m8q07z8rm3md5t8avwznqgjr
 created_at: 2026-08-21T22:08:27.377Z
-updated_at: 2026-11-30T19:52:23.062Z
+updated_at: 2026-11-30T20:20:56.413Z
 duplicate_of: null
 extensions:
   linear:
