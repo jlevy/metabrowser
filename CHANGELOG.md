@@ -6,6 +6,63 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.14.1
+
+- Use regular text for YAML and JSON keys in Source, Markdown code excerpts, and
+  syntax-highlighted diffs, matching Values and Tree.
+
+- Markdown Frontmatter and structured code fences use keyboard-accessible Values, Tree,
+  and Source tabs.
+
+- Markdown Frontmatter opens in Values and keeps the first draw short.
+  Choose More to reveal additional fields.
+  Values, Tree, and Source share the same vertical spacing.
+
+- Values copy controls stay at the top of each field when long keys and values wrap.
+
+- Markdown Diagnostics uses the same Field and Value table styling as Frontmatter.
+
+- Rendered Markdown and other links that use the shared GitHub destination icons now
+  place the icon before the link label.
+
+- Use the shared Frontmatter disclosure and Field/Value table in rendered Markdown
+  diffs, keeping additions and removals visible in Diff.
+
+- Fix native macOS folder windows refusing fullscreen from the green window button and
+  View > Enter Full Screen.
+
+- Fit initial Values and Tree expansion to a page-sized row budget, with shorter
+  previews in Markdown frontmatter and structured fences.
+  Reusable renderers accept an `initialExpansion` row budget and depth limit.
+
+- Give Pull, Commit, and Stack overview metadata one consistent vertical rhythm,
+  including labels, change tallies, and wrapped commit references.
+
+- Show the abbreviated value only while a YAML or JSON Values branch is collapsed.
+  Use the regular text color for keys in Values and Tree, and remove duplicate Values
+  row tooltips.
+
+- Share expand and collapse motion across structured values, Markdown disclosures, file
+  details, logs, and diffs.
+  Respect reduced motion and keep large branches responsive.
+
+- Use regular-weight keys and bold scalar values in structured Tree and Values views.
+
+- Give nested rows in the YAML and JSON Values view consistent indentation and align
+  continuation controls with the rows they extend.
+
+- Click a YAML or JSON Values preview to expand it in place.
+  Small branches show all their rows.
+  Larger branches start with a page of rows below the parent, and the indented **More…**
+  control doubles the number shown while keeping existing rows in place.
+  Collapsed previews use the source format and share Tree’s syntax colors, with key and
+  item counts in muted text.
+
+- Place source and loading actions beside their notices.
+
+- The macOS app now requires `metab` 0.14.0 or later.
+  Its PDF preview can open files in their default Mac app with this runtime.
+
 ## 0.14.0
 
 - Keep the compact Folder Overview treemap responsive while the folder is indexing and
