@@ -341,7 +341,7 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | Inherits the containing text’s size | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
 | Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -366,11 +366,11 @@ blocks from `--kpress-host-font-size-base` on `:root`. Its graded families prese
 size differences among these contexts.
 The Contents label uses `--label-font-size` to match app labels.
 
-Inline code inherits the computed size of the text around it and uses the shared
-monospace face. A heading keeps its scale even when an identifier is nested in a link,
-and code in a table cell follows the cell’s text.
-The same rule applies to rendered Markdown in comparisons, commit bodies, and plugin
-prose.
+Inline code uses the shared monospace face and matches the surrounding text’s x-height,
+the height of a lowercase x. Code follows the size of its heading, paragraph, or table
+cell, including when it sits inside a link.
+The same rule applies to rendered Markdown in pull request descriptions, comparisons,
+commit bodies, and plugin prose.
 
 Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
 same token and line-height as the rendered rows, so deferred mounting reserves the
