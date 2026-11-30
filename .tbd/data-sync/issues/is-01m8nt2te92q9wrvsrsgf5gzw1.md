@@ -5,7 +5,7 @@ title: Release Metabrowser CLI 0.15.0
 kind: epic
 status: in_progress
 priority: 1
-version: 6
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:45:28.390Z
-updated_at: 2026-11-30T08:47:24.203Z
+updated_at: 2026-11-30T11:29:22.773Z
 started_at: 2026-11-30T08:46:45.795Z
 extensions:
   linear:
@@ -33,3 +33,7 @@ extensions:
     linked_at: 2026-11-30T08:47:24.200Z
 ---
 Stabilize the in-scope CLI and browser fixes, verify and review the exact installed-wheel candidate, publish 0.15.0 through the documented GitHub and PyPI flow, and verify the released CLI and public Skill.
+
+## Notes
+
+Stable product fixes are merged and the local native app was restarted on their verified installed wheel. PR #972 carries the 0.15.0 notes, exact performance comparisons, diagnostic evidence, and the rehearsed isolated Skill install check. The independent reviews of the final prep head passed. Publication still depends on the standard timing and exact release approval gates.
