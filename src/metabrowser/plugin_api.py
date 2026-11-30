@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from metabrowser import jsonl_view
+from metabrowser.content_reader import (
+    ContentRef,
+    ContentStat,
+    ContentWindow,
+    read_content_window,
+    stat_content,
+)
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -40,20 +47,15 @@ from metabrowser.projections import extract_agent_charts_cached
 from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
     ContentReadError,
-    ContentRef,
-    ContentStat,
     ContentUnavailableError,
-    ContentWindow,
     SourceCapabilities,
     UnsupportedSourceCapabilityError,
     open_content,
-    read_content_window,
     require_filesystem_hooks,
     require_source_capability,
     resolve_content,
     resolve_content_container,
     source_capabilities,
-    stat_content,
 )
 from metabrowser.table_source import (
     MAX_SAFE_INTEGER,
