@@ -5,7 +5,7 @@ title: Report the validation phase during a cold SoftSchema collection index
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md
 delegate: codex@spud10
 labels: []
@@ -14,9 +14,13 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-29T02:17:18.949Z
-updated_at: 2026-11-30T21:32:59.007Z
+updated_at: 2026-11-30T21:33:43.399Z
 started_at: 2026-11-30T21:32:58.989Z
 ---
 The current path counter has accurate discovery semantics but stays at its final value while SoftSchema reads, binds, and validates records. In an empty external cache on macOS, the default branch of the Universe repository reported 5,472 paths by the two-second poll and remained in indexing until the 50-second poll. It validated 4,971 records across the shared kb root and returned 577 People rows. The previously populated index served the filtered table at the first three-second poll. This was a development CLI check of the unchanged 0.14.0 candidate runtime on the owner host, with other local work running.
 
 Distinguish discovery from record processing and report real progress through the existing shared scan status. Measure each phase on the same collection and include cold and warm runs with and without the supported YAML accelerator. Keep the bounded discovery, schema-root semantics, cancellation, shared status styling, and incremental cache reuse. Use an optional scanner callback only if the current API cannot expose the phase honestly. Cover the state through the CLI/API and give the browser the same phase.
+
+## Notes
+
+Astra reproduced the pinned Git case on cached Universe main a8236792 with SoftSchema 0.11.0. The People route completed with 577 rows after validating 4,971 records and 18 schemas across kb. Its 20.3s wait response was pending, and paths_checked stayed zero even on completion. Pinned tasks omit progress and persist no result across process restarts. Add honest discovery/read progress to the existing route and keep parsing/binding instrumentation coordinated with mb-9qud. Preserve shared indexing per collection root.
