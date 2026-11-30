@@ -6,7 +6,8 @@ A skipped test is judged against the tier it belongs to (``docs/e2e-testing.md``
 - a ``live_github`` test may skip, once the live tier is selected, only for what
   github.com holds today;
 - in strict mode, which ``make test`` turns on in CI, any other skip must be the
-  admitted-Git tier's. A reason outside the tiers means a test the suite is believed
+  admitted-Git tier's, or the fdu lane's where fdu is not installed
+  (``tests/fdu_lane.py``). A reason outside the tiers means a test the suite is believed
   to run did not;
 - where ``METABROWSER_STRICT_SKIPS=all``, which ``make golden-update`` sets, no test may
   skip, whatever its tier or reason: a recorder or driver that skipped regenerated
@@ -38,6 +39,7 @@ from pathlib import Path
 import pytest
 
 from tests.admitted_git import take_floor_request
+from tests.fdu_lane import FDU_SKIP
 from tests.file_ages_git import FILE_AGES_GIT_SKIP
 from tests.required_tools import take_chrome_request
 from tests.suite_tiers import CHROME_FIXTURE, CHROME_MARKER, SERIAL_MARKER
@@ -55,6 +57,9 @@ ADMITTED_GIT_SKIP = "needs a Git the acquisition floor admits"
 # The same tier's skip for file ages, where the installed Git is below the one that reads them
 # (tests/file_ages_git.py).
 FILE_AGES_SKIPS = (ADMITTED_GIT_SKIP, FILE_AGES_GIT_SKIP)
+# Every skip strict mode lets stand: the two above, and the fdu lane's where its extra is
+# not installed, which `make test-fdu` turns into a failure (tests/fdu_lane.py).
+TIER_SKIPS = (*FILE_AGES_SKIPS, FDU_SKIP)
 
 
 def refused_skip(markers: Collection[str], reason: str, environ: Mapping[str, str]) -> str | None:
@@ -77,9 +82,7 @@ def refused_skip(markers: Collection[str], reason: str, environ: Mapping[str, st
                 f"only for what github.com holds today: {reason}"
             )
         return None
-    if environ.get(STRICT_SKIPS_ENV) == "1" and not any(
-        known in reason for known in FILE_AGES_SKIPS
-    ):
+    if environ.get(STRICT_SKIPS_ENV) == "1" and not any(known in reason for known in TIER_SKIPS):
         return (
             f"{STRICT_SKIPS_ENV}=1, and this skip belongs to no tier that "
             f"docs/e2e-testing.md names: {reason}"

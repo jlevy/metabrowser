@@ -15,6 +15,8 @@ from devtools import run_goldens
 from devtools.check_goldens import makefile_list, recipe
 from devtools.run_goldens import FAIL, NO_VERDICT, PASS, PREFIX
 from devtools.shard_weights import GOLDENS, load
+from metabrowser.inventory_engine import selection
+from metabrowser.inventory_engine.selection import InventoryProvider, ProviderAvailability
 from tests.required_tools import require_node
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -341,3 +343,42 @@ def test_make_test_goldens_runs_every_golden_through_the_runner_with_the_makefil
     assert {name: verdict for name, (verdict, _) in _lines(output).items()} == {
         Path(golden).name: PASS for golden in goldens
     }
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_an_optional_providers_pin_golden_runs_only_where_it_is_installed(
+    tmp_path: Path,
+    tryscript: list[str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    installed: bool,
+) -> None:
+    """The transcript that pins an optional provider's name cannot pass without that
+    provider, so it is left out, and said to be, wherever it is not installed; a part
+    deals the same files either way."""
+
+    optional = ProviderAvailability(installed=installed, optional=True, extra="example")
+    monkeypatch.setattr(
+        selection,
+        "provider_availability",
+        lambda provider: (
+            ProviderAvailability(installed=True, optional=False)
+            if provider is InventoryProvider.PYTHON
+            else optional
+        ),
+    )
+    pin = run_goldens.provider_pin_golden(InventoryProvider.FDU.value).removesuffix(".tryscript.md")
+    pattern = _goldens(tmp_path / "goldens", **{"a": "pass", pin: "pass"})
+
+    assert run_goldens.main(["--jobs", "2", pattern, "--", *tryscript]) == 0
+
+    output = capsys.readouterr().out
+    ran = set(_lines(output))
+    left = re.findall(rf"^{PREFIX} left out: (\S+): (.+)$", output, re.MULTILINE)
+    if installed:
+        assert ran == {"a.tryscript.md", f"{pin}.tryscript.md"} and left == []
+    else:
+        assert ran == {"a.tryscript.md"}
+        assert [(Path(path).name, reason) for path, reason in left] == [
+            (f"{pin}.tryscript.md", "the optional fdu provider is not installed here")
+        ]

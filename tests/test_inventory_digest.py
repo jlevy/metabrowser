@@ -30,8 +30,22 @@ def _corpus(root: Path) -> Path:
 
 
 def test_the_fields_that_name_a_provider_are_all_that_a_digest_ignores() -> None:
-    meta = {"status": "done", "indexed_files": 3, "provider": "python", "watch_mode": "native"}
-    renamed = {**meta, "provider": "other", "watch_mode": "poll"}
+    meta = {
+        "status": "done",
+        "indexed_files": 3,
+        "provider": "python",
+        "provider_requested": "python",
+        "provider_source": "default",
+        "watch_mode": "native",
+    }
+    # Two providers compared are each asked for by name, so what was requested differs too.
+    renamed = {
+        **meta,
+        "provider": "other",
+        "provider_requested": "other",
+        "provider_source": "environment",
+        "watch_mode": "poll",
+    }
     assert inventory_digest.canonical_digest(
         "/api/index/meta", meta
     ) == inventory_digest.canonical_digest("/api/index/meta", renamed)

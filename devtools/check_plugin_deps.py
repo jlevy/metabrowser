@@ -16,7 +16,8 @@ import, and this check holds the lists to the code.
 And for the package as a whole:
 
 - each third-party module core (everything outside ``builtin_plugins/``) imports
-  belongs to a runtime dependency;
+  belongs to a runtime dependency, or to a distribution an extra installs
+  (``[project.optional-dependencies]``), which the base install may lack;
 - each runtime dependency is imported by core or declared by some plugin, so a
   dependency nothing uses cannot sit in the runtime list unnoticed.
 
@@ -39,7 +40,7 @@ import importlib.metadata
 import re
 import sys
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -108,6 +109,20 @@ def runtime_dependencies(pyproject: Path) -> set[str]:
     return names
 
 
+def optional_dependencies(pyproject: Path) -> set[str]:
+    """Every distribution an extra in ``[project.optional-dependencies]`` names, normalized."""
+
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    names: set[str] = set()
+    for requirements in project.get("optional-dependencies", {}).values():
+        for requirement in requirements:
+            match = _REQUIREMENT_NAME.match(requirement)
+            if match is None:
+                raise ValueError(f"cannot read a distribution name from {requirement!r}")
+            names.add(normalize_distribution(match.group(1)))
+    return names
+
+
 @dataclass
 class Report:
     problems: list[str] = field(default_factory=list)
@@ -139,11 +154,14 @@ def check(
     plugins: Mapping[str, tuple[list[Path], list[str]]],
     runtime: set[str],
     providers: Mapping[str, list[str]],
+    optional: Set[str] = frozenset(),
 ) -> Report:
     """Check the plugins' declarations against their imports and the runtime list.
 
     ``plugins`` maps each plugin's name to its Python files and its declared
-    ``python_requires``.
+    ``python_requires``. ``optional`` names the distributions the package's extras
+    install, which core may import where its code needs only that extra: the import is
+    that distribution's whether or not this environment installed it.
     """
 
     report = Report()
@@ -151,11 +169,13 @@ def check(
 
     core: set[str] = set()
     for module in sorted(third_party_imports(core_files)):
+        if module not in providers and normalize_distribution(module) in optional:
+            continue
         distribution = _distribution(module, providers, runtime, problems, "core")
         if distribution is None:
             continue
         core.add(distribution)
-        if distribution not in runtime:
+        if distribution not in runtime and distribution not in optional:
             problems.append(
                 f"core imports {module} ({distribution}), which is not a runtime dependency"
             )
@@ -217,6 +237,7 @@ def main() -> int:
         plugins=plugins,
         runtime=runtime_dependencies(ROOT / "pyproject.toml"),
         providers=importlib.metadata.packages_distributions(),
+        optional=optional_dependencies(ROOT / "pyproject.toml"),
     )
     if report.problems:
         for problem in report.problems:

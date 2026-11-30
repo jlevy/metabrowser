@@ -167,3 +167,26 @@ def test_python_requires_defaults_to_none() -> None:
 def test_python_requires_names_each_distribution_once(names: list[str], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         PluginInfo(name="p", sdk_version=PLUGIN_SDK_VERSION, python_requires=names)
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_core_may_import_what_an_extra_installs_whether_or_not_it_is_installed(
+    tmp_path: Path, installed: bool
+) -> None:
+    """A module only an optional provider imports, such as fdu, belongs to its extra; a
+    module no extra and no runtime dependency names is still a problem."""
+
+    def problems(core: str, optional: set[str]) -> list[str]:
+        return check(
+            core_files=[_write(tmp_path / "core.py", f"import starlette\n{core}")],
+            plugins={},
+            runtime={"starlette"},
+            providers={**PROVIDERS, **({"fdu": ["fdu"]} if installed else {})},
+            optional=optional,
+        ).problems
+
+    assert problems("import fdu\n", {"fdu"}) == []
+    assert problems("import fdu\n", set()) != []
+    assert problems("import nowhere\n", {"fdu"}) == [
+        "core imports nowhere, which no installed distribution provides"
+    ]

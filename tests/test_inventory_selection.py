@@ -9,8 +9,12 @@ selection ends with its command.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shlex
+import subprocess
+import sys
+import sysconfig
 from pathlib import Path
 from typing import Final
 
@@ -36,6 +40,8 @@ from metabrowser.inventory_engine import selection
 from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.selection import (
     DEFAULT_INVENTORY_PROVIDER,
+    FDU_FREE_THREADED_CAUSE,
+    FDU_PACKAGE,
     INVENTORY_PROVIDER_ENV,
     InventoryProvider,
     InventoryProviderUnavailableError,
@@ -45,6 +51,7 @@ from metabrowser.inventory_engine.selection import (
     UnreadableInventoryConfigError,
     apply_provider_selection,
     configured_inventory_provider,
+    provider_choices,
     provider_selection,
     resolve_provider_selection,
     set_provider_selection,
@@ -109,8 +116,8 @@ def test_the_first_place_that_names_a_provider_chooses_it(
 @pytest.mark.parametrize(
     ("flag", "variable", "complaint"),
     [
-        ("fdu", "python", "--inventory-provider 'fdu' is not an inventory provider"),
-        (None, "fdu", f"{INVENTORY_PROVIDER_ENV} 'fdu' is not an inventory provider"),
+        ("mystery", "python", "--inventory-provider 'mystery' is not an inventory provider"),
+        (None, "mystery", f"{INVENTORY_PROVIDER_ENV} 'mystery' is not an inventory provider"),
         (None, " ", f"{INVENTORY_PROVIDER_ENV} ' ' is not an inventory provider"),
     ],
 )
@@ -123,7 +130,8 @@ def test_a_name_no_provider_has_is_refused_and_never_replaced(
     with pytest.raises(UnknownInventoryProviderError) as raised:
         resolve_provider_selection(flag, environ={INVENTORY_PROVIDER_ENV: variable}, directory=home)
     assert str(raised.value).startswith(complaint)
-    assert str(raised.value).endswith(tuple(f"python{tail}" for tail in ("", ", or unset it")))
+    choices = provider_choices()
+    assert str(raised.value).endswith((choices, f"{choices}, or unset it"))
 
 
 @posix_only
@@ -368,6 +376,83 @@ def test_the_command_line_refuses_a_missing_provider_in_one_error_line(
     assert exited.value.code == 1
     message = str(InventoryProviderUnavailableError(DEFAULT_INVENTORY_PROVIDER, _MISSING))
     assert capsys.readouterr().err.splitlines() == [f"Error: {message}"]
+
+
+# ── The experimental fdu provider, which an extra adds ───────────────
+
+
+def _without_fdu(monkeypatch: pytest.MonkeyPatch, *, free_threaded: bool = False) -> None:
+    """This environment as one without the `fdu` extra, on a free-threaded build or not."""
+
+    find_spec = importlib.util.find_spec
+    variables = {**sysconfig.get_config_vars(), "Py_GIL_DISABLED": int(free_threaded)}
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *rest: None if name == FDU_PACKAGE else find_spec(name, *rest),
+    )
+    monkeypatch.setattr(sysconfig, "get_config_var", variables.get)
+
+
+@posix_only
+@pytest.mark.parametrize("free_threaded", [False, True])
+@pytest.mark.parametrize(
+    ("flag", "variable", "configured"),
+    [("fdu", None, None), (None, "fdu", None), (None, None, "fdu")],
+)
+def test_fdu_without_its_extra_is_refused_wherever_it_is_chosen_and_never_replaced(
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str | None,
+    variable: str | None,
+    configured: str | None,
+    free_threaded: bool,
+) -> None:
+    """An explicit fdu never falls back to Python: it stops with the step that installs
+    the extra, and on a free-threaded interpreter, which fdu has no build for, says so."""
+
+    _without_fdu(monkeypatch, free_threaded=free_threaded)
+    home = _configured(configured)
+    environ = {} if variable is None else {INVENTORY_PROVIDER_ENV: variable}
+    with pytest.raises(InventoryProviderUnavailableError) as raised:
+        resolve_provider_selection(flag, environ=environ, directory=home)
+    assert raised.value.provider is InventoryProvider.FDU
+    message = str(raised.value)
+    assert "inventory provider is not installed with this metab" in message
+    assert "; choose python, or install it. Add the fdu extra" in message
+    assert message.endswith("`uv tool install --python 3.14+gil 'metabrowser[fdu]'`")
+    assert (FDU_FREE_THREADED_CAUSE in message) is free_threaded
+    with pytest.raises(InventoryProviderUnavailableError):
+        create_inventory_backend(InventoryProvider.FDU)
+    # Nothing that does not choose fdu needs it.
+    assert resolve_provider_selection(None, environ={}, directory=_configured(None)).provider is (
+        InventoryProvider.PYTHON
+    )
+
+
+def test_asking_whether_fdu_is_installed_and_serving_python_import_none_of_it() -> None:
+    """The factory imports the fdu provider in its own branch, and availability asks
+    without importing, so a process serving Python never loads fdu (`Deferred Imports`
+    in docs/development.md)."""
+
+    probe = (
+        "import sys\n"
+        "from metabrowser.inventory_engine.factory import create_inventory_backend\n"
+        "from metabrowser.inventory_engine.selection import InventoryProvider, "
+        "provider_availability\n"
+        "provider_availability(InventoryProvider.FDU)\n"
+        "create_inventory_backend(InventoryProvider.PYTHON)\n"
+        "print(sorted(name for name in sys.modules if name.split('.')[0] == 'fdu'"
+        " or name.endswith('fdu_inventory')))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert completed.stdout.strip() == "[]"
 
 
 # ── The process's selection ──────────────────────────────────────────

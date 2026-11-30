@@ -1,5 +1,10 @@
 required-version = ">=0.11.26"
 exclude-newer = "14 days"
+# fdu, the experimental inventory provider's package (pyproject.toml's `fdu` extra), is
+# installed from its published wheels only: on an interpreter none of them fits, such as
+# a free-threaded build, an install with the extra fails at once rather than compiling
+# its Rust engine from the source archive.
+no-build-package = ["fdu"]
 
 [exclude-newer-package]
 flowmark-rs = "2026-07-16T00:00:00Z"

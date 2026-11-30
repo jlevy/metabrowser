@@ -12,7 +12,9 @@ none, so the command line and the cache record can read it; only the sealed fact
 package extra adds would be. :func:`provider_availability` says whether this environment
 can construct a provider without importing it, and names the extra that adds it, from
 which :attr:`ProviderAvailability.remedy` writes the one step every refusal and the
-doctor give. Every provider this build knows today is part of every install.
+doctor give. The Python provider is part of every install; the experimental fdu provider
+is the ``fdu`` extra's, at the one release :data:`FDU_VERSION` names, and only a choice
+names it.
 
 **The default.** :data:`DEFAULT_INVENTORY_PROVIDER` is what a process serves when nothing
 chooses, and the one place the default is spelled: making another provider the default
@@ -66,7 +68,10 @@ inventory routes report its request and source beside the name the provider give
 
 from __future__ import annotations
 
+import importlib.metadata
+import importlib.util
 import os
+import sysconfig
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -82,9 +87,12 @@ class InventoryProvider(StrEnum):
     """Every inventory provider this build knows by name, whether or not it is installed."""
 
     PYTHON = "python"
+    FDU = "fdu"
+    """Experimental: fdu's native index, which the `fdu` extra installs, and never the
+    default (`docs/project/architecture/arch-inventory-engine-fdu.md`)."""
 
 
-type InventoryProviderName = Literal["python"]
+type InventoryProviderName = Literal["python", "fdu"]
 """The names of :class:`InventoryProvider`, as a type a record field declares."""
 
 # Checked at import rather than asserted, as `metabrowser.dotenv` checks its allowlist:
@@ -101,6 +109,15 @@ INVENTORY_PROVIDER_ENV: Final = "METABROWSER_INVENTORY_PROVIDER"
 # The key in config.yml's `config` mapping.
 INVENTORY_PROVIDER_SETTING: Final = "inventory_provider"
 INVENTORY_PROVIDER_FLAG: Final = "--inventory-provider"
+# The experimental fdu provider's package, which pyproject.toml's `fdu` extra adds at the
+# one fdu release the adapter runs, and the interpreter a uv tool install of it needs:
+# fdu's wheels need the GIL, and a free-threaded build has none.
+FDU_PACKAGE: Final = "fdu"
+FDU_EXTRA: Final = "fdu"
+FDU_PYTHON: Final = "3.14+gil"
+FDU_FREE_THREADED_CAUSE: Final = (
+    "which runs on a free-threaded Python, and fdu publishes no build for one"
+)
 
 type ProviderSelectionSource = Literal["flag", "environment", "config", "default"]
 """Where the choice in effect was read, in the vocabulary of ``open_in``'s sources."""
@@ -114,13 +131,18 @@ class ProviderAvailability:
     one an install adds. *extra* is the package extra that adds an optional provider, as
     ``metabrowser[<extra>]`` spells it, and *python* the interpreter request a uv tool
     install of it needs, such as ``3.14+gil`` for a provider whose builds need the GIL,
-    or ``None`` when any interpreter Metabrowser supports will do.
+    or ``None`` when any interpreter Metabrowser supports will do. *cause*, when given,
+    is why this environment lacks a provider, as a clause to follow "not installed with
+    this metab", and *release* the package and release an optional provider's package is
+    installed at, as ``fdu 0.6.0``, for the doctor to report.
     """
 
     installed: bool
     optional: bool
     extra: str | None = None
     python: str | None = None
+    cause: str | None = None
+    release: str | None = None
 
     @property
     def remedy(self) -> Remedy | None:
@@ -151,11 +173,31 @@ def provider_availability(provider: InventoryProvider) -> ProviderAvailability:
 
     This is where a provider that an install adds says whether it is present, from a
     check that loads nothing, such as ``importlib.util.find_spec`` of its package, so
-    asking costs no provider's import. The Python provider is part of every install.
+    asking costs no provider's import. The Python provider is part of every install. The
+    fdu provider is present where its package is; on a free-threaded interpreter it
+    cannot be, since fdu's wheels need the GIL, and *cause* says so.
     """
 
     if provider is InventoryProvider.PYTHON:
         return ProviderAvailability(installed=True, optional=False)
+    if provider is InventoryProvider.FDU:
+        if importlib.util.find_spec(FDU_PACKAGE) is None:
+            free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+            return ProviderAvailability(
+                installed=False,
+                optional=True,
+                extra=FDU_EXTRA,
+                python=FDU_PYTHON,
+                cause=FDU_FREE_THREADED_CAUSE if free_threaded else None,
+            )
+        try:
+            version = importlib.metadata.version(FDU_PACKAGE)
+        except importlib.metadata.PackageNotFoundError:
+            version = None
+        release = None if version is None else f"{FDU_PACKAGE} {version}"
+        return ProviderAvailability(
+            installed=True, optional=True, extra=FDU_EXTRA, python=FDU_PYTHON, release=release
+        )
     assert_never(provider)
 
 
@@ -222,8 +264,10 @@ class InventoryProviderUnavailableError(InventoryProviderError):
     def __init__(self, provider: InventoryProvider, availability: ProviderAvailability) -> None:
         others = [name.value for name in InventoryProvider if name is not provider]
         instead = f"choose {_listed(others)}, or install it" if others else "install it"
+        cause = f", {availability.cause}" if availability.cause else ""
         summary = (
-            f"the {provider.value} inventory provider is not installed with this metab; {instead}"
+            f"the {provider.value} inventory provider is not installed with this metab"
+            f"{cause}; {instead}"
         )
         remedy = availability.remedy
         super().__init__(
@@ -237,7 +281,11 @@ class InventoryProviderUnavailableError(InventoryProviderError):
 
 
 def _listed(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f", or {names[-1]}"
+    """*names* as a sentence lists them: `a`, `a or b`, or `a, b, or c`."""
+
+    if len(names) <= 2:
+        return " or ".join(names)
+    return ", ".join(names[:-1]) + f", or {names[-1]}"
 
 
 def provider_choices() -> str:
@@ -454,6 +502,10 @@ def provider_selection() -> ProviderSelection:
 
 __all__ = [
     "DEFAULT_INVENTORY_PROVIDER",
+    "FDU_EXTRA",
+    "FDU_FREE_THREADED_CAUSE",
+    "FDU_PACKAGE",
+    "FDU_PYTHON",
     "INVENTORY_PROVIDER_ENV",
     "INVENTORY_PROVIDER_FLAG",
     "INVENTORY_PROVIDER_SETTING",

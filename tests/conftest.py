@@ -19,6 +19,7 @@ import metabrowser.builtin_plugins.agents.adapters  # noqa: F401  # pyright: ign
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
 from tests import (
     chrome_starts,
+    provider_differences,
     provider_lane,
     suite_gates,
     suite_tiers,
@@ -145,6 +146,9 @@ def pytest_configure(config: pytest.Config) -> None:
     # Reports a pytest-xdist worker can send; see tests/suite_workers.py.
     config.pluginmanager.register(suite_workers)
     config.pluginmanager.register(suite_workers.StackDumps(), "suite-stack-dumps")
+    # The selected provider's expected differences, as strict expected failures; see
+    # tests/provider_differences.py.
+    config.pluginmanager.register(provider_differences, "provider-differences")
 
 
 @pytest.fixture(autouse=True)

@@ -33,6 +33,11 @@ Each file's output is printed whole when the file finishes, then one line that
 A file passes only when tryscript exited 0 and printed that file's ``PASS`` verdict. One
 that printed no verdict, as when tryscript stopped before it ran a block, fails the run,
 and so does a set of patterns that matches no file: no golden can be silently absent.
+
+One golden is left out, loudly: the transcript that pins an optional inventory
+provider's name, ``cli-api-provider-<name>.tryscript.md``, where that provider is not
+installed, since it cannot pass without it (:func:`left_out`). The summary names each
+one and why, and the lane that installs the provider, ``make test-fdu`` for fdu, runs it.
 """
 
 from __future__ import annotations
@@ -105,6 +110,30 @@ def _checked_paths(patterns: Sequence[str]) -> list[str] | None:
     except ValueError as exc:
         print(f"{PREFIX} {exc}", file=sys.stderr)
         return None
+
+
+def provider_pin_golden(name: str) -> str:
+    """The file name of the transcript that selects inventory provider *name* and pins
+    it, which ``tests/test_inventory_provider_contract.py`` requires of each provider."""
+
+    return f"cli-api-provider-{name}.tryscript.md"
+
+
+def left_out(paths: Sequence[str]) -> dict[str, str]:
+    """The pin goldens of optional providers this environment has not installed, among
+    *paths*, each with why it is left out."""
+
+    from metabrowser.inventory_engine.selection import InventoryProvider, provider_availability
+
+    reasons: dict[str, str] = {}
+    for provider in InventoryProvider:
+        availability = provider_availability(provider)
+        if availability.installed or not availability.optional:
+            continue
+        for path in paths:
+            if Path(path).name == provider_pin_golden(provider.value):
+                reasons[path] = f"the optional {provider.value} provider is not installed here"
+    return reasons
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -212,6 +241,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return 1
     if args.shard is not None:
         paths = dealt(paths, *args.shard)
+    # After dealing, so a part holds the same files whichever providers are installed.
+    skipped = left_out(paths)
+    paths = [path for path in paths if path not in skipped]
     started = time.monotonic()
     results: list[Result] = []
     for result in run_all(command, paths, args.jobs):
@@ -227,6 +259,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         f"{args.jobs} at a time ({files_s:.1f} s of files): "
         f"{len(results) - len(failed)} passed, {len(failed)} failed"
     )
+    for path, reason in sorted(skipped.items()):
+        print(f"{PREFIX} left out: {path}: {reason}")
     for path in failed:
         print(f"{PREFIX} failed: {path}")
     return 1 if failed else 0

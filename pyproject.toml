@@ -63,6 +63,12 @@ dependencies = [
 
 [project.optional-dependencies]
 yaml-accelerator = ["ruamel.yaml.clib==0.2.15; platform_python_implementation == 'CPython'"]
+# The experimental fdu inventory provider (`--inventory-provider fdu`): fdu's opened
+# index, pinned to the release the adapter was run against, which
+# `providers/fdu_inventory.py` refuses any other of (FDU_VERSION, decision D19). Its wheels
+# are cp312-abi3, which a free-threaded interpreter cannot load, and uv.toml refuses to
+# build fdu from source instead (`no-build-package`).
+fdu = ["fdu==0.6.0; platform_python_implementation == 'CPython'"]
 
 
 # ---- Dev dependencies ----
@@ -216,12 +222,18 @@ ignore = [
 # https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright
 # https://docs.basedpyright.com/latest/configuration/config-files/#sample-pyprojecttoml-file
 include = ["src", "tests", "devtools"]
-# These disposable integrations are checked separately against the exact reviewed
-# fdu wheel (each has its own pyrightconfig.json). The normal MetaBrowser
-# environment deliberately has no fdu dependency, so analyzing them here would
-# turn an absent optional artifact into unknown-type noise rather than verify
-# either package.
-exclude = ["explorations/fdu-inventory-adapter", "explorations/fdu-provider-spike"]
+# What imports fdu is checked where fdu is installed. The disposable integrations under
+# explorations/ each have their own pyrightconfig.json and an exact reviewed wheel; the
+# experimental provider and its tests import the `fdu` extra, which the default
+# environment leaves out, so `make test-fdu` checks them with it installed. Analyzing
+# either here would turn an absent optional package into unknown-type noise rather than
+# verify it.
+exclude = [
+    "explorations/fdu-inventory-adapter",
+    "explorations/fdu-provider-spike",
+    "src/metabrowser/inventory_engine/providers/fdu_inventory.py",
+    "tests/test_fdu_provider.py",
+]
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
 reportUnusedCallResult = false
@@ -258,6 +270,9 @@ testpaths = [
     "src",
     "tests",
 ]
+# Every module under src is collected, and the experimental fdu provider imports fdu,
+# which only the `fdu` extra installs; it holds no test, and the fdu lane imports it.
+addopts = ["--ignore=src/metabrowser/inventory_engine/providers/fdu_inventory.py"]
 pythonpath = ["."]
 norecursedirs = []
 filterwarnings = []

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import cast
@@ -297,11 +296,10 @@ def test_factory_is_sealed_to_the_real_python_provider() -> None:
     assert isinstance(backend, PythonInventoryBackend)
     assert isinstance(backend, InventoryBackend)
     assert isinstance(create_inventory_backend(" PYTHON "), PythonInventoryBackend)
-    with pytest.raises(UnknownInventoryProviderError, match="'fdu' is not an inventory provider"):
-        create_inventory_backend("fdu")
-
-    source = inspect.getsource(__import__("metabrowser.inventory_engine.factory", fromlist=["*"]))
-    assert "FduInventory" not in source
+    with pytest.raises(
+        UnknownInventoryProviderError, match="'mystery' is not an inventory provider"
+    ):
+        create_inventory_backend("mystery")
 
 
 def test_tree_page_assembly_enforces_page_and_row_bounds(tmp_path: Path) -> None:

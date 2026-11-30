@@ -37,6 +37,12 @@ def create_inventory_backend(
     selected = require_installed(resolve_inventory_provider(provider))
     if selected is InventoryProvider.PYTHON:
         return PythonInventoryBackend(seams=seams)
+    if selected is InventoryProvider.FDU:
+        # Imported here, after the availability check: the module imports fdu, which only
+        # the `fdu` extra installs, and a process serving Python never loads it.
+        from metabrowser.inventory_engine.providers.fdu_inventory import FduInventoryBackend
+
+        return FduInventoryBackend(seams=seams)
     assert_never(selected)
 
 

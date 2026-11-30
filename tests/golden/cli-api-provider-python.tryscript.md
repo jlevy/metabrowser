@@ -295,13 +295,13 @@ the flag is a usage error, with status 2. Nothing falls back to another provider
 
 ```console
 $ METABROWSER_INVENTORY_PROVIDER=nope metab root --api /api/index/meta 2>&1
-Error: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python, or unset it
+Error: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python or fdu, or unset it
 ? 1
 ```
 
 ```console
 $ METABROWSER_INVENTORY_PROVIDER= METABROWSER_CONFIG_DIR=$PWD/badconf metab root --api /api/index/meta 2>&1
-Error: inventory_provider 'nope' in [CWD]/badconf/config.yml is not an inventory provider this build knows (python); fix inventory_provider there, or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER, which are read first
+Error: inventory_provider 'nope' in [CWD]/badconf/config.yml is not an inventory provider this build knows (python or fdu); fix inventory_provider there, or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER, which are read first
 ? 1
 ```
 
@@ -321,7 +321,7 @@ Usage: metab [OPTIONS] [ROOT_ARG]
 Try 'metab --help' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ Invalid value for --inventory-provider: 'nope' is not an inventory provider  │
-│ this build knows; choose python                                              │
+│ this build knows; choose python or fdu                                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ? 2
 ```

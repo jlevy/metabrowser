@@ -32,9 +32,9 @@ registered, any other status, and a golden that never runs the route.
 | `/api/event-log` | covered | `--api` | `cli-api-event-log.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
 | `/api/event-log/failures` | covered | `--api` | `cli-api-event-log-failures.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
 | `/api/event-log/client` | covered | `--api --data` | `cli-api-event-log-client.tryscript.md` |
-| `/api/capabilities` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt`, `cli-api-provider-python.tryscript.md` |
-| `/api/index/progress` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt` |
-| `/api/index/meta` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt`, `cli-api-provider-python.tryscript.md` |
+| `/api/capabilities` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt`, `cli-api-provider-python.tryscript.md`, `cli-api-provider-fdu.tryscript.md` |
+| `/api/index/progress` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt`, `cli-api-provider-fdu.tryscript.md` |
+| `/api/index/meta` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt`, `cli-api-provider-python.tryscript.md`, `cli-api-provider-fdu.tryscript.md` |
 | `/api/cache/layout` | covered | `--api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/sources` | covered | `--api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/source` | covered | `--api` | `cli-api-cache.tryscript.md` |
@@ -140,6 +140,7 @@ interaction session and fails when a named function did not execute.
 | `navigation.recent-filter-membership` | data | `/api/recent` | `owned-route` | `metab navroot --api '/api/recent?window=all&types=.md&min_size=7&include_ignored=0'` | `cli-api-nav.tryscript.md` |
 | `navigation.group-by-membership` | data | `/api/tree` | `owned-route` | `metab groupsroot --api '/api/tree?group_by=type&depth=1'` | `cli-api-tree-groups.tryscript.md` |
 | `inventory.provider-selection` | data | `/api/capabilities` | `owned-route` | `metab root --api /api/capabilities --inventory-provider python` | `cli-api-provider-python.tryscript.md` |
+| `inventory.provider-fdu` | data | `/api/index/meta` | `owned-route` | `metab root --api /api/index/meta` | `cli-api-provider-fdu.tryscript.md` |
 | `table.delimited-schema` | data | `/api/plugin/table/schema` | `owned-route` | `metab tableroot --api '/api/plugin/table/schema?path=cities.tsv'` | `cli-api-table.tryscript.md` |
 | `table.rows-page-cells` | data | `/api/plugin/table/rows` | `owned-route` | `metab tableroot --api '/api/plugin/table/rows?path=people.csv&cols=name&cols=score&cols=note&cols=extra&limit=4'` | `cli-api-table.tryscript.md` |
 | `table.record-by-position` | data | `/api/plugin/table/record` | `owned-route` | `metab tableroot --api '/api/plugin/table/record?path=people.csv&key=@4&generation=stale'` | `cli-api-table.tryscript.md` |

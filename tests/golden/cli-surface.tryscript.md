@@ -97,9 +97,10 @@ $ metab --help
 │                                               serving and to --api, --show,  │
 │                                               --walk, and --check-api.       │
 │ --inventory-provider        NAME              The inventory engine that      │
-│                                               walks and watches ROOT:        │
-│                                               python. Without it, the        │
-│                                               variable                       │
+│                                               walks and watches ROOT: python │
+│                                               or fdu; fdu is experimental,   │
+│                                               and the `fdu` extra installs   │
+│                                               it. Without it, the variable   │
 │                                               METABROWSER_INVENTORY_PROVIDER │
 │                                               chooses, then                  │
 │                                               inventory_provider in          │

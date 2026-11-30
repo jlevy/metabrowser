@@ -664,7 +664,8 @@ def _metab(
         INVENTORY_PROVIDER_FLAG,
         metavar="NAME",
         callback=_validate_inventory_provider,
-        help=f"The inventory engine that walks and watches ROOT: {provider_choices()}. "
+        help=f"The inventory engine that walks and watches ROOT: {provider_choices()}; fdu "
+        "is experimental, and the `fdu` extra installs it. "
         f"Without it, the variable {INVENTORY_PROVIDER_ENV} chooses, then "
         f"{INVENTORY_PROVIDER_SETTING} in config.yml, then the default, "
         f"{DEFAULT_INVENTORY_PROVIDER.value}. Applies when serving, walking, and to --api, "

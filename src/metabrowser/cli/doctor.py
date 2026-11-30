@@ -413,7 +413,9 @@ def git_check() -> Check:
 def _availability(availability: ProviderAvailability) -> str:
     if not availability.installed:
         return "not installed"
-    return "installed" if availability.optional else "part of every install"
+    if not availability.optional:
+        return "part of every install"
+    return f"installed ({availability.release})" if availability.release else "installed"
 
 
 def inventory_check(*, config_unreadable: bool) -> Check:

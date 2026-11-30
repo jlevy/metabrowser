@@ -50,11 +50,21 @@ ROUTES: tuple[str, ...] = (
     "/api/index/meta",
 )
 # Top-level fields, by route path, that identify the provider rather than describe the
-# files: its name, its watcher's selection on this host, and the catalog's revision,
-# which counts the provider's own mutations.
+# files: its name, the name the process was asked for and where that was chosen, which
+# differ by provider whenever two are compared, its watcher's selection on this host, and
+# the catalog's revision, which counts the provider's own mutations.
 PROVIDER_FIELDS: dict[str, frozenset[str]] = {
     "/api/catalog": frozenset({"revision"}),
-    "/api/index/meta": frozenset({"provider", "watch_mode", "watch_state", "watch_reason"}),
+    "/api/index/meta": frozenset(
+        {
+            "provider",
+            "provider_requested",
+            "provider_source",
+            "watch_mode",
+            "watch_state",
+            "watch_reason",
+        }
+    ),
 }
 # Long enough for the largest corpus a comparison runs on to finish its scan.
 INDEX_TIMEOUT_S = 1_800.0

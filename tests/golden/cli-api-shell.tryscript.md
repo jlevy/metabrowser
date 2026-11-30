@@ -11,6 +11,9 @@ patterns:
   CLOCK: '\d{2}:\d{2}:\d{2}'
   COUNT: '\d+'
   PROVIDER: '[a-z][a-z0-9_-]*'
+  # Done, or a provider still reconciling its first observation, as fdu's does once
+  # discovery has ended (F15).
+  WALKER_TASK: '(?:done|active)'
 before: >-
   mkdir -p shellroot &&
   mkdir -p gitroot/.git/refs/heads gitroot/docs &&
@@ -1276,14 +1279,14 @@ time of day. Everything else in the line and the envelope is pinned exactly.
 
 ```console
 $ metab shellroot --api /api/diagnostics/pending-tallies --data shellroot/diag.json
-[CLOCK] metabrowser.events_route | pending folder tallies diagnostic id=pending-tally-unknown client={"pending":[],"reason":"golden"} server={"diagnostic_id":"pending-tally-unknown","events":{"bus_started":true,"connections":0,"latest_event_id":0},"inventory":{"contract":"inventory-provider-v1","provider":"[PROVIDER]","requested_paths":[],"status":"done","version":[COUNT],"walker_task":"done"}}
+[CLOCK] metabrowser.events_route | pending folder tallies diagnostic id=pending-tally-unknown client={"pending":[],"reason":"golden"} server={"diagnostic_id":"pending-tally-unknown","events":{"bus_started":true,"connections":0,"latest_event_id":0},"inventory":{"contract":"inventory-provider-v1","provider":"[PROVIDER]","requested_paths":[],"status":"done","version":[COUNT],"walker_task":"[WALKER_TASK]"}}
 api: /api/diagnostics/pending-tallies
 status: 200
 {
   "diagnostic_id": "pending-tally-unknown",
   "inventory": {
     "status": "done",
-    "walker_task": "done",
+    "walker_task": "[WALKER_TASK]",
     "provider": "[PROVIDER]",
     "contract": "inventory-provider-v1",
     "version": [COUNT],

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.admitted_git import required_admitted_git
+from tests.fdu_lane import FDU_SKIP
 from tests.loop_gate import held_until
 from tests.required_tools import ALLOW_MISSING_TOOLS_ENV, require_git, require_jq, require_node
 from tests.suite_gates import (
@@ -281,6 +282,7 @@ def test_a_selected_live_tier_may_skip_only_for_todays_data() -> None:
 def test_strict_mode_refuses_a_skip_outside_every_tier() -> None:
     assert refused_skip((), "owner-only cache is POSIX-only", NOTHING_SET) is None
     assert refused_skip((), f"{ADMITTED_GIT_SKIP}; found 'git 2.39'", STRICT) is None
+    assert refused_skip((), FDU_SKIP, STRICT) is None
     refusal = refused_skip((), "node is not on PATH, and it was allowed", STRICT)
     assert refusal is not None and "belongs to no tier" in refusal
 

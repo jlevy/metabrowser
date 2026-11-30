@@ -26,6 +26,7 @@ patterns:
   INSTALL_LOCATION: '(?:from the source checkout|in the Python environment) [^\s"]+'
   SANDBOX: '[^\s"]+/tryscript-[A-Za-z0-9]+'
   FREE: '(?:[0-9]+\.[0-9] GB|[0-9]+ MB|under 1 MB)'
+  FDU: '(?:not installed|installed \(fdu [0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+]*\))'
 before: >-
   mkdir -m 700 config cache badconfig &&
   mkdir -m 755 shared &&
@@ -109,6 +110,7 @@ event_log: ok: no event log is written yet; the first server creates its directo
 inventory: ok: a server walks a folder with the python provider, the default
   provider: python (default)
   python: part of every install
+  fdu: [FDU]
 ? 0
 ```
 
@@ -311,6 +313,10 @@ $ metab --doctor --json
         {
           "name": "python",
           "value": "part of every install"
+        },
+        {
+          "name": "fdu",
+          "value": "[FDU]"
         }
       ],
       "remedy": null
@@ -372,6 +378,7 @@ event_log: ok: no event log is written yet; the first server creates its directo
 inventory: ok: a server walks a folder with the python provider, the default
   provider: python (default)
   python: part of every install
+  fdu: [FDU]
 ? 1
 ```
 
@@ -500,6 +507,7 @@ inventory: warning: config.yml could not be read, so a server walks a folder wit
   provider: python (default)
   not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Until then, metab serves the default inventory provider, python.
   python: part of every install
+  fdu: [FDU]
 ? 1
 ```
 
@@ -541,8 +549,8 @@ exit status 1.
 ```console
 $ METABROWSER_INVENTORY_PROVIDER=nope METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep '• inventory' doctor.txt; grep -A1 '^inventory:' doctor.txt
 exit: 1
-  • inventory: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python, or unset it
-inventory: problem: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python, or unset it
+  • inventory: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python or fdu, or unset it
+inventory: problem: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python or fdu, or unset it
   python: part of every install
 ? 0
 ```
@@ -738,6 +746,10 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
         {
           "name": "python",
           "value": "part of every install"
+        },
+        {
+          "name": "fdu",
+          "value": "[FDU]"
         }
       ],
       "remedy": null

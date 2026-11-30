@@ -132,6 +132,12 @@
       "expect": "valid"
     },
     {
+      "name": "config-inventory-provider-may-name-the-experimental-fdu-provider",
+      "record": "config",
+      "changes": [{ "path": ["inventory_provider"], "value": "fdu" }],
+      "expect": "valid"
+    },
+    {
       "name": "config-inventory-provider-may-be-null",
       "record": "config",
       "changes": [{ "path": ["inventory_provider"], "value": null }],

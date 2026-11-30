@@ -132,6 +132,10 @@ def test_identity_and_sequences_translate_through_reads_and_receipts(tmp_path: P
     asyncio.run(run())
 
 
+@pytest.mark.python_provider(
+    "the split and replay arithmetic, which takes a batch for one version as the Python "
+    "provider delivers it"
+)
 def test_split_delivers_state_before_data_and_resumes_past_the_half_seen(
     tmp_path: Path,
 ) -> None:
@@ -306,6 +310,10 @@ def test_discovery_all_dirty_widens_only_the_batches_committed_while_discovering
         assert not any(batch.all_dirty for batch in delivered)
 
 
+@pytest.mark.python_provider(
+    "the split and replay arithmetic, which takes a batch for one version as the Python "
+    "provider delivers it"
+)
 def test_replay_capacity_turns_an_older_resume_into_a_reset(tmp_path: Path) -> None:
     async def run() -> ChangeBatch:
         backend = _wrapped(Perturbation(replay_capacity=1))

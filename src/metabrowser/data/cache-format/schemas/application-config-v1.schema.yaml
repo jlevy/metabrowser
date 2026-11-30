@@ -16,7 +16,9 @@ $defs:
     title: ConfigUpgrade
     type: object
   InventoryProviderName:
-    const: python
+    enum:
+    - python
+    - fdu
     type: string
   LayoutFormat:
     pattern: ^f[0-9]{2,}$
@@ -74,4 +76,4 @@ title: ApplicationConfig
 type: object
 x-softschema:
   contract: metabrowser.config:ApplicationConfig/v1
-  schema_sha256: dfa3ba0ac63d395b4cdc7b833587998deb708168c136f4641d8febb6db6f3e6c
+  schema_sha256: 278e625027d3989f887312c9de1609a872becfc1de63ff0ace185c66f95bef5d

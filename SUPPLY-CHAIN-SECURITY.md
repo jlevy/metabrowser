@@ -63,6 +63,7 @@ introduces.
 | `tryscript==0.3.1` | `0.3.0` | Security patch only; upgrades zod from 3.25.76 to 4.6.6 for GHSA-mrhx-c7xc-m3w5 |
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
+| `fdu==0.6.0` | new | The optional `fdu` extra’s package, the experimental inventory engine. MIT, from [jlevy/fdu](https://github.com/jlevy/fdu), with no Python runtime dependencies. Published 2026-11-12, past the 14-day window, so it takes no cool-off exception. The lock delta is `fdu` alone, its sdist and five `cp312-abi3` wheels, whose six SHA-256 match PyPI and `uv.lock`. See [fdu Review](#fdu-review-november-30-2026) |
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the
@@ -594,6 +595,51 @@ an untrusted source an OS sandbox (threat model T7 in
 - **Reach.** The wheel, and so the macOS app that bundles its requirements, install it
   and its native library (7.6 MB installed on macOS arm64, from a 3.7 MB wheel).
   A disabled `pdf` plugin never starts the child.
+
+### fdu Review (November 30, 2026)
+
+`fdu` is the package of the `fdu` extra alone: the experimental inventory engine, which
+serves only when a command or `config.yml` names it
+([fdu Inventory Engine](docs/project/architecture/arch-inventory-engine-fdu.md)). It is
+first-party, published from [jlevy/fdu](https://github.com/jlevy/fdu), and is recorded
+with its review in the table above.
+
+| Package | Release | Published | Source | License | Wheel SHA-256 | sdist SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fdu` | 0.6.0 | 2026-11-12 | [jlevy/fdu](https://github.com/jlevy/fdu) | MIT | macOS arm64 `7182d8aa…019cc20d`, macOS x86_64 `744cd269…6ff49def`, Linux aarch64 `748506ab…824ea6fb`, Linux x86_64 `46c63bf3…21d2ef6f`, Windows x86_64 `bf79c646…f9935928` | `468c9f2a…d90732d0` |
+
+- **Cool-off.** 0.6.0 was published eighteen days before this review, so it passes the
+  14-day `exclude-newer` window without an exception, and `uv.toml` needs no
+  `exclude-newer-package` entry for it.
+  PyPI lists no known vulnerability for it.
+- **Artifacts.** `uv.lock` holds the sdist and five wheels, and their six digests match
+  the ones PyPI lists for the release.
+  The wheels are `cp312-abi3`, a native extension (`fdu/_native.abi3.so`, 5.3 MB on
+  Linux x86_64) and its pure-Python surface, with no `.pth` file; their one console
+  script, `fdu`, is a command line nothing here runs, and `uv tool install` puts only
+  Metabrowser’s own commands on `PATH`. A free-threaded interpreter cannot load an
+  `abi3` wheel, and no PEP 508 marker excludes one (uv refuses `sys_abi_features`), so
+  `uv.toml` sets `no-build-package = ["fdu"]`: installing the extra there fails at once
+  rather than compiling the Rust engine from the sdist.
+  CI’s free-threaded jobs sync no extra.
+- **What our audits do not see.** The extension statically links the Rust crates the
+  wheel’s CycloneDX SBOM lists (`fdu-0.6.0.dist-info/sboms/fdu-py.cyclonedx.json`), 49
+  at 0.6.0 under MIT, Apache-2.0, ISC, CC0, Unicode, and Unlicense terms.
+  Neither `uv audit` nor `npm audit` reads them; fdu’s own repository holds them to its
+  `deny.toml` and supply-chain policy, and a release that changes them is reviewed with
+  the pin.
+- **Import.** Only the factory’s fdu branch imports it (`inventory_engine/factory.py`);
+  asking whether it is installed reads `importlib.util.find_spec` and its metadata, and
+  imports nothing
+  (`test_asking_whether_fdu_is_installed_and_serving_python_import_none_of_it` in
+  `tests/test_inventory_selection.py`).
+- **Lock delta.** The one package, and `fdu==0.6.0` on CPython under the new `fdu` extra
+  among the package’s optional dependencies; it requires nothing else.
+- **Pin.** The adapter runs one release (`FDU_VERSION` in `providers/fdu_inventory.py`),
+  which `tests/test_fdu_provider.py` holds equal to the extra’s pin, and refuses any
+  other at open; changing the pin is a change to the adapter, reviewed here again.
+- **Reach.** A plain install, and the macOS app, install nothing new.
+  The CI job `inventory-fdu` and `make test-fdu` install the extra.
 
 ### Automated Checks
 

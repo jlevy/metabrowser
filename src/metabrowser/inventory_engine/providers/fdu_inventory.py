@@ -1,0 +1,2104 @@
+"""The experimental fdu inventory provider: fdu's opened index behind the contract.
+
+Off by default, and served only when a choice names it (``--inventory-provider fdu``,
+``METABROWSER_INVENTORY_PROVIDER=fdu``, or ``inventory_provider: fdu`` in
+``config.yml``); the ``fdu`` extra installs it. It uses only fdu's public opened-root
+surface (``fdu.opened``), at the one release ``FDU_VERSION`` names (decision D19).
+``docs/project/architecture/arch-inventory-engine-fdu.md`` is its engine document.
+
+What answers what, every read at one fdu version:
+
+- **Native**: the checkpoint (``state()``), ``EntryQuery`` (``Lookup``),
+  ``DirectoryQuery`` (``Tree`` and ``Continue``), ``CatalogQuery`` (``Flat`` and
+  ``Aggregate`` chained), state, changes, refresh, prioritize, and close.
+- **Composed** (decision D12 as amended): ``FilteredTreeQuery``, ``GroupedTreeQuery``,
+  ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, which fdu has no projection
+  for. A read of one materializes every entry of its exact native version as one image
+  (``Flat`` pages of full rows, each read with ``expected=`` that version, so no image
+  mixes versions) and asks the Python provider's projections of it
+  (:class:`~metabrowser.inventory_engine.providers.python_inventory.ImageProjector`). A
+  query whose ``max_work`` is below the entry count answers the typed limit before
+  anything is read, which bounds the image; one image is kept, while its version is
+  fdu's current one; and :meth:`FduInventoryHandle.compositions` counts each. The list
+  of composed kinds may only shrink.
+- **Derived**: ``DiagnosticsQuery`` (state and the root's rollup), and a file-less
+  directory's ``empty`` fact, from bounded ``Tree`` probes bundled into reads of
+  ``NATIVE_MAX_PROJECTIONS``, since fdu's rollup counts files and not symlinks.
+
+What this provider does not do yet, each with its bead, is the expected-difference
+list in ``tests/provider_differences.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import importlib.metadata
+import json
+import logging
+import os
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import AsyncGenerator, Callable, Collection, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+from typing import Final, cast
+
+import fdu as fdu_package
+from fdu import opened as fdu
+
+from metabrowser.file_type_registry import FileTypeRegistry, load_file_type_registry_from_text
+from metabrowser.inventory_engine.contract import (
+    MAX_CHANGE_PATHS,
+    MAX_INVENTORY_ISSUES,
+    BoundaryMetrics,
+    CatalogProjection,
+    CatalogQuery,
+    CatalogRecord,
+    ChangeBatch,
+    ChangeCursor,
+    ChangeStreamBusyError,
+    CountKind,
+    CountResult,
+    Coverage,
+    CoverageReason,
+    DiagnosticsProjection,
+    DiagnosticsQuery,
+    DirectoryProjection,
+    DirectoryQuery,
+    EngineVersion,
+    EntryPresence,
+    EntryProjection,
+    EntryQuery,
+    EntryType,
+    Freshness,
+    IndexProgress,
+    IndexState,
+    InventoryClosedError,
+    InventoryConfig,
+    InventoryContractError,
+    InventoryEntry,
+    InventoryIssue,
+    IssueCode,
+    LifecyclePhase,
+    PriorityRequest,
+    ProjectionResult,
+    ProviderDiagnostics,
+    ProviderFailureError,
+    QueryKind,
+    QueryLimitProjection,
+    ReadQuery,
+    ReadRequest,
+    ReadResult,
+    RefreshReceipt,
+    RefreshRequest,
+    SourceKind,
+    VersionUnavailableError,
+    WatchMode,
+    WatchState,
+    WorkCounters,
+    bounded_issue_detail,
+    canonical_inventory_path,
+    inventory_scope_fingerprint,
+    native_inventory_path,
+)
+from metabrowser.inventory_engine.providers.python_inventory import (
+    COMPOSED_QUERY_TYPES,
+    ComposedQuery,
+    ImageProjector,
+    ProjectorImage,
+    projection_rows,
+)
+from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
+from metabrowser.watch_backends import select_watch_mode
+
+LOG = logging.getLogger(__name__)
+
+PROVIDER_ID: Final = "fdu"
+_CONTRACT_ID: Final = "inventory-provider-v1"
+# The one fdu release this adapter was run against (decision D19). pyproject.toml's `fdu`
+# extra pins the same release, `tests/test_fdu_provider.py` holds the two equal, and
+# `FduInventoryBackend.open` refuses any other installed release.
+FDU_VERSION: Final = "0.6.0"
+
+# fdu 0.6.0's bounds. fdu exports none of them to Python (F24), so each is restated from
+# fdu's source at the pinned release, `crates/fdu-core/src/engine_contract.rs`,
+# `opened.rs`, and `opened/continuation.rs`, and `tests/test_fdu_provider.py` probes each
+# against the installed wheel: the bound is accepted and one past it refused, so a
+# release that moves one fails that test rather than a read.
+NATIVE_MAX_PAGE_ROWS: Final = 4_096  # MAX_PAGE_ROWS
+NATIVE_MAX_PAGE_WORK: Final = 1_000_000  # MAX_PAGE_WORK
+NATIVE_MAX_PROJECTIONS: Final = 16  # MAX_READ_PROJECTIONS
+NATIVE_MAX_PRIORITY_PATHS: Final = 64  # MAX_PRIORITY_PATHS
+NATIVE_MAX_REFRESH_PATHS: Final = 1_024  # MAX_REFRESH_PATHS
+NATIVE_MIN_JOURNAL_BYTES: Final = 64 * 1024  # MIN_JOURNAL_CAPACITY_BYTES
+# The continuation records one opened root keeps (MAX_CONTINUATIONS), least recently
+# issued evicted first. The adapter's ledger, which checks a resubmitted continuation
+# against the query it was issued for as fdu's `Continue` cannot, holds as many: an entry
+# past it would name a record fdu no longer has.
+NATIVE_MAX_CONTINUATIONS: Final = 128
+# fdu budgets its change journal in bytes, and the contract sizes replay in the
+# provider's own units (decision D8): a queue slot is this many bytes of retained
+# commits. fdu charges a commit 256 bytes, and 128 more for each change, transition, and
+# dirty path it holds, plus that path's bytes (`Commit::retained_cost`). In a copy of
+# this repository's checkout (3,071 files), one file appended to cost 838 to 1,352
+# bytes (10th to 90th percentile, median 1,084, at most 1,923) and one created 1,107 to
+# 1,651 (median 1,371, at most 2,247), over 100 commits each from `changes()`
+# (2026-11-30). A 4 KiB slot holds three such commits, so the default queue of 1,024
+# slots, 4 MiB, keeps about three times the history of the Python provider's 1,024
+# batches of one refresh each.
+JOURNAL_BYTES_PER_QUEUE_SLOT: Final = 4_096
+# How long one poll of fdu's journal blocks. `close()` and an iterator's cancellation
+# join an in-flight poll, which fdu cannot cancel (F25), so this bounds both.
+CHANGE_POLL_S: Final = 0.25
+# An unpinned read whose follow-up native reads found fdu's version moved starts over,
+# waiting from the first to the largest delay, doubling; past the budget it raises
+# `VersionUnavailableError`, which the host answers as the retryable
+# `inventory_version_moved`. Measured with one file appended to on a 20,000-file
+# synthetic corpus (2026-11-30): at 2 versions a second every composed read completed,
+# the slowest in 2.1 s, building one image in about 0.5 s; at 15 a second none did, since
+# an image takes longer than a version lives, and no budget would help (mb-5f6h patches
+# the image from the journal instead). The budget is past the slow case that succeeds.
+RETRY_FIRST_S: Final = 0.005
+RETRY_MAX_S: Final = 0.2
+RETRY_BUDGET_S: Final = 5.0
+# Reads run on pools that `close()` joins, so none touches the native handle after it
+# closes. Native reads take the read pool. A read with a composed kind takes its own,
+# smaller pool, because it can spend the retry budget while fdu's version moves, and
+# composed reads serialize on one image anyway, so the native workers stay free of them.
+READ_WORKERS: Final = 4
+COMPOSE_WORKERS: Final = 2
+# The probe that decides `empty` for a directory holding no file: `Tree` pages of its
+# whole subtree, as large as fdu allows, so that one page nearly always ends the probe
+# and a probe a leaf stops early rarely leaves a continuation record behind to evict
+# one a reader holds; past this many pages `empty` is unknown (`None`), never guessed.
+EMPTY_PROBE_ROWS: Final = NATIVE_MAX_PAGE_ROWS
+EMPTY_PROBE_PAGES: Final = 4
+# Attempts to read a moving state and its issues at one version before a reset.
+ISSUE_READ_ATTEMPTS: Final = 8
+_CHAINED: Final = -2
+
+_ENTRY_TYPES = {
+    fdu.EntryKind.FILE: EntryType.FILE,
+    fdu.EntryKind.DIR: EntryType.DIRECTORY,
+    fdu.EntryKind.SYMLINK: EntryType.SYMLINK,
+}
+_PHASES = {phase.value: LifecyclePhase(phase.value) for phase in fdu.LifecyclePhase}
+_COVERAGE_REASONS = {reason.value: CoverageReason(reason.value) for reason in fdu.CoverageReason}
+_ALL_DATA_QUERIES = frozenset(QueryKind)
+_DATA_DOMAINS = frozenset(
+    {
+        fdu.ImpactDomain.TOPOLOGY,
+        fdu.ImpactDomain.METADATA,
+        fdu.ImpactDomain.CLASSIFICATION,
+        fdu.ImpactDomain.AGGREGATES,
+        fdu.ImpactDomain.CONTENT,
+    }
+)
+# Discovery has ended in these phases, so a directory's aggregates are final for what
+# the index retains even where coverage is partial (a budget stop, an unreadable
+# directory); during discovery they are pending, which the host reads from `None`.
+_SETTLED = frozenset(
+    {fdu.LifecyclePhase.READY, fdu.LifecyclePhase.WATCHING, fdu.LifecyclePhase.STOPPED}
+)
+# What a read answers before a gated root has opened its native index.
+_EMPTY_IMAGE: Final = ProjectorImage(sequence=0, entries=(), files=0, directories=0)
+
+
+class _VersionMovedError(Exception):
+    """A follow-up native read at the first read's version found it gone."""
+
+
+# ── Registry: the classification profile fdu reads ─────────────────────────────────────
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _toml_strings(values: Sequence[str]) -> str:
+    return "[" + ", ".join(_toml_string(value) for value in values) + "]"
+
+
+# Every field of the parsed registry the profile below either writes or deliberately
+# leaves out as presentation. `tests/test_fdu_provider.py` holds these sets equal to the
+# registry dataclasses' fields, so a field added to the registry fails that test until
+# someone decides which kind it is.
+PROFILE_FIELDS: Final = {
+    "group": {"written": {"id", "label", "order"}, "presentation": {"icon"}},
+    "family": {
+        "written": {"id", "label", "group_id", "order"},
+        "presentation": {
+            "extensions",  # derived from the kinds, not declared
+            "hue",
+            "linguist",
+            "linguist_color",
+            "deviation",
+            "lightness_rank",
+            "chroma_ratio",
+            "icon",
+        },
+    },
+    "kind": {
+        "written": {
+            "id",
+            "family_id",
+            "group_id",
+            "content_family",
+            "extensions",
+            "filenames",
+            "shebangs",
+            "priority",
+        },
+        "presentation": set(),
+    },
+}
+# The schema fdu 0.6.0 reads (3 and 4); the profile declares the newer.
+PROFILE_SCHEMA_VERSION: Final = 4
+# fdu 0.6.0 requires a family `hue` in [0, 360) and does not retain it: it is outside
+# fdu's registry fingerprint, so this constant changes no identity or classification.
+PROFILE_PLACEHOLDER_HUE: Final = 0
+
+
+def classification_profile(registry: FileTypeRegistry) -> str:
+    """The File Rollup classification profile of *registry*, as fdu 0.6.0 reads it.
+
+    Written from the registry Metabrowser already parsed and validated, never by editing
+    its text: every field fdu classifies by (D9) and nothing else, so a presentation
+    field a later schema adds cannot reach fdu's strict parser, and one registry is one
+    classification identity whatever its presentation says.
+    """
+
+    lines = [
+        f"schema_version = {PROFILE_SCHEMA_VERSION}",
+        f"registry_revision = {registry.revision}",
+        f"max_extension_components = {registry.max_extension_components}",
+    ]
+    for group in registry.groups:
+        lines += [
+            "",
+            "[[group]]",
+            f"id = {_toml_string(group.id)}",
+            f"label = {_toml_string(group.label)}",
+            f"order = {group.order}",
+        ]
+    for family in registry.families:
+        lines += [
+            "",
+            "[[family]]",
+            f"id = {_toml_string(family.id)}",
+            f"label = {_toml_string(family.label)}",
+            f"group = {_toml_string(family.group_id)}",
+            f"order = {family.order}",
+            f"hue = {PROFILE_PLACEHOLDER_HUE}",
+        ]
+    for kind in registry.kinds:
+        lines += ["", "[[kind]]", f"id = {_toml_string(kind.id)}"]
+        if kind.family_id is not None:
+            lines.append(f"family = {_toml_string(kind.family_id)}")
+        else:
+            lines.append(f"group = {_toml_string(kind.group_id)}")
+        lines += [
+            f"content_family = {_toml_string(kind.content_family.value)}",
+            f"extensions = {_toml_strings(kind.extensions)}",
+            f"filenames = {_toml_strings(kind.filenames)}",
+            f"shebangs = {_toml_strings(kind.shebangs)}",
+            f"priority = {kind.priority}",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+# ── Error translation ──────────────────────────────────────────────────────────────────
+
+
+def _translate[T](function: Callable[..., T], /, *args: object, **kwargs: object) -> T:
+    """Call fdu and translate its failures into the contract's.
+
+    A native panic is a ``BaseException`` (``pyo3_runtime.PanicException``) and a
+    poisoned or failed root is the bare ``OpenedIndexError``; both mean this handle can
+    no longer serve, which is ``ProviderFailureError`` (D14). Cancellation and
+    interpreter exit pass through.
+    """
+
+    try:
+        return function(*args, **kwargs)
+    except fdu.OpenedIndexClosedError as error:
+        raise InventoryClosedError("the fdu index is closed") from error
+    except (
+        fdu.VersionUnavailableError,
+        fdu.ContinuationUnavailableError,
+        fdu.ChangeCursorUnavailableError,
+    ) as error:
+        raise VersionUnavailableError("fdu no longer holds the version this read needs") from error
+    except fdu.OpenedIndexStoppedError as error:
+        raise InventoryContractError("fdu stopped this root at its file budget") from error
+    except fdu.OpenedIndexLimitError as error:
+        raise InventoryContractError("the request is past one of fdu's bounds") from error
+    except fdu.OpenedIndexError as error:
+        raise ProviderFailureError("fdu can no longer serve this root") from error
+    except fdu_package.FduError as error:
+        raise InventoryContractError("fdu refused the request") from error
+    except (KeyboardInterrupt, SystemExit, GeneratorExit, asyncio.CancelledError):
+        raise
+    except BaseException as error:
+        if isinstance(error, Exception):
+            raise
+        raise ProviderFailureError("fdu panicked") from error
+
+
+def _work(native: fdu.Work) -> WorkCounters:
+    return WorkCounters(
+        **{name: getattr(native, name) for name in WorkCounters.__dataclass_fields__}
+    )
+
+
+def _sum_work(left: WorkCounters, right: WorkCounters) -> WorkCounters:
+    return WorkCounters(
+        **{
+            name: getattr(left, name) + getattr(right, name)
+            for name in WorkCounters.__dataclass_fields__
+        }
+    )
+
+
+def _sum_metrics(left: BoundaryMetrics, right: BoundaryMetrics) -> BoundaryMetrics:
+    cpu = (
+        None
+        if left.cpu_time_ns is None or right.cpu_time_ns is None
+        else left.cpu_time_ns + right.cpu_time_ns
+    )
+    return BoundaryMetrics(
+        bytes_copied=left.bytes_copied + right.bytes_copied,
+        lock_wait_ns=left.lock_wait_ns + right.lock_wait_ns,
+        cpu_time_ns=cpu,
+        wall_time_ns=left.wall_time_ns + right.wall_time_ns,
+    )
+
+
+def _combine_semantics(version: fdu.EngineVersion) -> str:
+    """fdu's three native semantic identities, hashed in the contract's pair form."""
+
+    components = (
+        ("schema", "fdu-semantics-v1"),
+        ("ignore_rules", str(version.semantics.ignore_rules_fingerprint)),
+        ("reducers", str(version.semantics.reducers_fingerprint)),
+        ("type_rules", str(version.semantics.type_rules_fingerprint)),
+    )
+    payload = json.dumps(sorted(components), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _canonical_portable(portable: str) -> str:
+    """fdu's portable path as Metabrowser's canonical path.
+
+    Both escape ``%`` and undecodable bytes alike; only Metabrowser escapes a POSIX
+    backslash (D10). The identity translates exactly. Native row order does not (F2): a
+    directory or catalog page holding such a name is ordered by fdu's spelling.
+    """
+
+    return portable if "\\" not in portable else portable.replace("\\", "%5C")
+
+
+def _ancestors(path: str) -> Iterable[str]:
+    """*path*'s strict ancestors, nearest first, the root ``""`` last."""
+
+    while path:
+        path = path.rpartition("/")[0]
+        yield path
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerEntry:
+    identity: tuple[object, ...]
+    emitted: int
+    count: CountResult | None = None
+
+
+class FduInventoryHandle:
+    """One opened fdu root behind Metabrowser's ``InventoryHandle`` protocol."""
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        config: InventoryConfig,
+        seams: ProviderSeams,
+    ) -> None:
+        self._root = root
+        self._config = config
+        self._seams = seams
+        self._index: fdu.OpenedIndex | None = None
+        self._scope_fingerprint = inventory_scope_fingerprint(config)
+        self._registry = load_file_type_registry_from_text(config.registry_document)
+        # Until fdu has parsed the profile there is no native identity to hash; a gated
+        # handle answers at sequence 0 with the profile's own digest, and the native
+        # identity is checked against nothing earlier because no read preceded it.
+        self._semantic_fingerprint: str | None = None
+        self._session = f"fdu-{uuid.uuid4().hex}"
+        self._native_session: int | None = None
+        self._native_identity: fdu.EngineVersion | None = None
+        self._version_lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
+        self._opened = asyncio.Event()
+        self._open_task: asyncio.Task[None] | None = None
+        self._open_error: BaseException | None = None
+        self._changes_active = False
+        self._closing = False
+        self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
+        self._poll_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="metabrowser-fdu-poll"
+        )
+        self._read_executor = ThreadPoolExecutor(
+            max_workers=READ_WORKERS, thread_name_prefix="metabrowser-fdu-read"
+        )
+        self._compose_executor = ThreadPoolExecutor(
+            max_workers=COMPOSE_WORKERS, thread_name_prefix="metabrowser-fdu-compose"
+        )
+        self._work_lock = threading.Lock()
+        self._read_requests = 0
+        self._cumulative_work = WorkCounters()
+        self._cumulative_metrics = BoundaryMetrics(cpu_time_ns=0)
+        self._ledger: OrderedDict[str, _LedgerEntry] = OrderedDict()
+        self._ledger_lock = threading.Lock()
+        self._projector = ImageProjector(
+            config=config, version_for=self._version, max_retained_rows=seams.max_retained_rows
+        )
+        # Held across building an image, loading it, and projecting from it, so one image
+        # is loaded at a time and the projector has one caller.
+        self._projector_lock = threading.Lock()
+        self._image: ProjectorImage | None = None
+        self._directories_indexed = 0
+        # Why native observation is not running although the config asked for it, or
+        # `None`. Set once at open and never cleared: the handle is degraded for life (D5).
+        self._observer_gap: str | None = None
+        self._observing = False
+        self._counts_lock = threading.Lock()
+        self._counts: dict[str, int] = {}
+
+    def compositions(self) -> dict[str, int]:
+        """How many times this handle composed or worked around each thing, by name:
+        images built and reused, their pages and rows, each composed kind, retries,
+        chained pages, chunked reads, and `empty` probes. Logged at debug level when the
+        handle closes."""
+
+        with self._counts_lock:
+            return dict(self._counts)
+
+    def _count(self, name: str, amount: int = 1) -> None:
+        with self._counts_lock:
+            self._counts[name] = self._counts.get(name, 0) + amount
+
+    # Opening --------------------------------------------------------------------------
+
+    def _options(self, *, observe: bool) -> fdu.OpenedOptions:
+        config = self._config
+        return fdu.OpenedOptions(
+            follow_symlinks=config.follow_symlinks,
+            one_filesystem=config.one_filesystem,
+            prune_hidden=not config.include_hidden,
+            hidden_allow=config.hidden_allowlist,
+            exclude_special=True,
+            max_files=config.budget.max_files,
+            observe=observe,
+            journal_capacity_bytes=max(
+                NATIVE_MIN_JOURNAL_BYTES, config.change_queue_size * JOURNAL_BYTES_PER_QUEUE_SLOT
+            ),
+            type_rules=classification_profile(self._registry),
+        )
+
+    def _open_native_sync(self) -> None:
+        """Open fdu, observed when the config and the filesystem allow it.
+
+        An observed open that fails with a filesystem error is reopened unobserved, and
+        the handle then reports D5's degraded state for life: `ready`, `stale`, and an
+        `observation_gap` issue naming the cause. The provider never changes; only
+        observation is off.
+        """
+
+        mode = self._config.watch_mode
+        observe = mode in {"auto", "native"}
+        if mode == "poll":
+            # fdu has no polling observer (F20). Not a silent downgrade: the gap is an
+            # issue on every state this handle reports.
+            self._observer_gap = "fdu has no polling observer; this root is not observed"
+            observe = False
+        elif mode == "auto":
+            selected, reason = select_watch_mode(self._root)
+            if selected != "native":
+                # D21: native events are not trusted on a remote or unknown filesystem,
+                # and `WATCHFILES_FORCE_POLLING` asks for polling, which fdu lacks.
+                self._observer_gap = (
+                    f"native observation is not trusted here ({reason}) and fdu has no "
+                    "polling observer; this root is not observed"
+                )
+                observe = False
+        index: fdu.OpenedIndex
+        try:
+            index = _translate(fdu.OpenedIndex.open, self._root, self._options(observe=observe))
+        except InventoryContractError as error:
+            cause = error.__cause__
+            if not (observe and isinstance(cause, fdu_package.FilesystemError)):
+                raise
+            # An observed open that fails where an unobserved one succeeds failed for
+            # observation, not for the root: an unreadable directory under it (even a
+            # pruned one), or a watch limit. fdu gives these no errno to tell them by
+            # (`FilesystemError.errno` is `None` for a watcher error), so the test is the
+            # second open itself; if that fails too, its error is the root's and is raised.
+            index = _translate(fdu.OpenedIndex.open, self._root, self._options(observe=False))
+            self._observer_gap = (
+                f"fdu could not observe this root ({cause.strerror or cause}); it is not observed"
+            )
+            self._count("observer_fallback")
+            LOG.warning("fdu inventory: %s", self._observer_gap)
+            observe = False
+        try:
+            initial = _translate(index.state)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                index.close()
+            raise
+        self._observing = observe
+        self._native_session = initial.version.session
+        self._semantic_fingerprint = _combine_semantics(initial.version)
+        with self._version_lock:
+            self._native_identity = initial.version
+        self._index = index
+
+    async def open_native(self, gate: DiscoveryGate | None) -> None:
+        if gate is None:
+            await asyncio.to_thread(self._open_native_sync)
+            self._opened.set()
+            return
+        # A root gate: nothing below the root is listed until release, so the native
+        # index is not opened until then. The handle answers reads from an empty image
+        # at sequence 0 meanwhile, which is fdu's own state before its first commit.
+        self._semantic_fingerprint = self._gated_semantic_fingerprint()
+
+        async def opened_after_release() -> None:
+            try:
+                await gate.hold("")
+                gated = self._semantic_fingerprint
+                await asyncio.to_thread(self._open_native_sync)
+                # The gated identity stands for the session (one handle, one identity).
+                self._semantic_fingerprint = gated
+            except asyncio.CancelledError:
+                raise
+            except BaseException as error:
+                self._open_error = error
+            finally:
+                self._opened.set()
+
+        self._open_task = asyncio.create_task(opened_after_release(), name="metabrowser-fdu-open")
+
+    def _gated_semantic_fingerprint(self) -> str:
+        return hashlib.sha256(
+            ("fdu-gated:" + classification_profile(self._registry)).encode("utf-8")
+        ).hexdigest()
+
+    def _require_index(self) -> fdu.OpenedIndex:
+        if self._open_error is not None:
+            raise ProviderFailureError("fdu could not open this root") from self._open_error
+        index = self._index
+        if index is None:  # pragma: no cover - callers check `_index` first
+            raise InventoryContractError("the fdu index is not open yet")
+        return index
+
+    # Identity and state translation ---------------------------------------------------
+
+    def _remember(self, version: fdu.EngineVersion) -> None:
+        if version.session != self._native_session:
+            raise ProviderFailureError("fdu changed session identity without reopening")
+        if self._open_task is None and _combine_semantics(version) != self._semantic_fingerprint:
+            raise ProviderFailureError("fdu changed semantic identity within one session")
+        with self._version_lock:
+            self._native_identity = version
+
+    def _version(self, sequence: int) -> EngineVersion:
+        return EngineVersion(
+            session=self._session,
+            sequence=sequence,
+            scope_fingerprint=self._scope_fingerprint,
+            semantic_fingerprint=cast("str", self._semantic_fingerprint),
+        )
+
+    def _to_version(self, version: fdu.EngineVersion) -> EngineVersion:
+        return self._version(version.sequence)
+
+    def _native_expected(self, version: EngineVersion | None) -> fdu.EngineVersion | None:
+        if version is None:
+            return None
+        if (
+            version.session != self._session
+            or version.scope_fingerprint != self._scope_fingerprint
+            or version.semantic_fingerprint != self._semantic_fingerprint
+        ):
+            raise VersionUnavailableError("the requested version belongs to another session")
+        with self._version_lock:
+            identity = self._native_identity
+        if identity is None:
+            raise VersionUnavailableError("the requested version is no longer current")
+        return replace(identity, sequence=version.sequence)
+
+    def _canonical(self, value: Path | None) -> str | None:
+        if value is None:
+            return None
+        if value.is_absolute():
+            try:
+                value = value.relative_to(self._root)
+            except ValueError:
+                return None
+        text = os.fsdecode(value)
+        if text in {"", "."}:
+            return ""
+        return canonical_inventory_path(text.replace(os.sep, "/"))
+
+    def _issues(self, diagnostics: fdu.ReadDiagnostics | None) -> tuple[InventoryIssue, ...]:
+        if diagnostics is None:
+            return ()
+        return tuple(
+            InventoryIssue(
+                code=IssueCode(issue.kind.value),
+                detail=bounded_issue_detail(issue.message or "fdu reported no detail"),
+                path=self._canonical(issue.path),
+                transient=issue.kind in {fdu.IssueKind.DISAPPEARED, fdu.IssueKind.OBSERVATION_GAP},
+            )
+            for issue in diagnostics.issues[:MAX_INVENTORY_ISSUES]
+        )
+
+    def _gap_issue(self, detail: str) -> InventoryIssue:
+        return InventoryIssue(
+            code=IssueCode.OBSERVATION_GAP, detail=bounded_issue_detail(detail), transient=True
+        )
+
+    def _state(self, state: fdu.OpenedState, diagnostics: fdu.ReadDiagnostics | None) -> IndexState:
+        issues = self._issues(diagnostics)
+        if state.issues.omitted and issues:
+            last = issues[-1]
+            issues = (
+                *issues[:-1],
+                replace(
+                    last,
+                    detail=bounded_issue_detail(
+                        f"{last.detail} (+{state.issues.omitted} further issues omitted by fdu)"
+                    ),
+                ),
+            )
+        phase = _PHASES[state.phase.value]
+        freshness = Freshness(state.freshness.value)
+        complete = state.coverage.kind is fdu.CoverageKind.COMPLETE
+        if self._observing and state.phase is fdu.LifecyclePhase.READY:
+            # With observation on, fdu passes through `ready` between discovery and its
+            # pre-watch reconcile. An observer failure is `failed`, never `ready`, so this
+            # `ready` is the contract's `reconciling`, not "no live observer".
+            phase = LifecyclePhase.RECONCILING
+            freshness = Freshness.RECONCILING
+        elif self._observing and state.phase is fdu.LifecyclePhase.FAILED and complete:
+            # A discovery failure sets coverage partial(failed); an observer failure
+            # leaves coverage alone. The latter is D5's readable-but-stale `ready`.
+            phase = LifecyclePhase.READY
+            freshness = Freshness.STALE
+            if not any(issue.code is IssueCode.OBSERVATION_GAP for issue in issues):
+                issues = (
+                    *issues[: MAX_INVENTORY_ISSUES - 1],
+                    self._gap_issue("fdu reported that filesystem observation failed"),
+                )
+        if self._observer_gap is not None and state.phase in _SETTLED - {
+            fdu.LifecyclePhase.STOPPED
+        }:
+            # Opened unobserved although the config asked for observation (D5, D21).
+            freshness = Freshness.STALE
+            issues = (*issues[: MAX_INVENTORY_ISSUES - 1], self._gap_issue(self._observer_gap))
+        return IndexState(
+            phase=phase,
+            coverage=Coverage(
+                complete=complete,
+                reason=(
+                    _COVERAGE_REASONS[state.coverage.reason.value]
+                    if state.coverage.reason is not None
+                    else None
+                ),
+            ),
+            freshness=freshness,
+            source=SourceKind(state.source.value),
+            progress=IndexProgress(
+                entries_observed=state.progress.files_retained,
+                directories_observed=state.progress.directories_complete,
+            ),
+            issues=issues,
+        )
+
+    def _held_state(self) -> IndexState:
+        return IndexState(
+            phase=LifecyclePhase.DISCOVERING,
+            coverage=Coverage(complete=False, reason=CoverageReason.BUILDING),
+            freshness=Freshness.PARTIAL,
+            source=SourceKind.SCANNED,
+        )
+
+    def _watch_facts(self, state: fdu.OpenedState | None) -> tuple[WatchMode, WatchState, str]:
+        """`watch_mode` and `watch_state` in the contract's words, and `watch_reason` in
+        the adapter's own, from the native state of the same read.
+
+        fdu's observer is live exactly while fdu reports `watching`, so the state agrees
+        with the phase the same read reports. A root served unobserved although the
+        configuration asked for observation (D5, D21, F20) has no observer, which failed.
+        """
+
+        if self._config.watch_mode == "off":
+            return WatchMode.NONE, WatchState.OFF, "disabled"
+        if state is not None and state.phase is fdu.LifecyclePhase.STOPPED:
+            if state.coverage.reason is fdu.CoverageReason.BUDGET:
+                return WatchMode.NONE, WatchState.OFF, "resource_budget"
+            return WatchMode.NONE, WatchState.OFF, "stopped"
+        if self._observer_gap is not None:
+            return WatchMode.NONE, WatchState.FAILED, "observer_unavailable"
+        if state is None:
+            return WatchMode.NONE, WatchState.STARTING, "discovery"
+        if state.phase is fdu.LifecyclePhase.FAILED:
+            if state.coverage.kind is fdu.CoverageKind.COMPLETE:
+                return WatchMode.NATIVE, WatchState.FAILED, "observer_failed"
+            return WatchMode.NONE, WatchState.FAILED, "provider_failure"
+        if state.phase is fdu.LifecyclePhase.WATCHING:
+            return WatchMode.NATIVE, WatchState.RUNNING, "fdu-notify"
+        return WatchMode.NATIVE, WatchState.STARTING, "discovery"
+
+    # Entry conversion ---------------------------------------------------------------
+
+    def _contract_entry(
+        self,
+        entry: fdu.Entry,
+        *,
+        final: bool,
+        empty: bool | None = None,
+        probe: set[str] | None = None,
+    ) -> InventoryEntry:
+        """*entry* as the contract's entry.
+
+        A directory's aggregates are its rollup once discovery has ended (*final*), and
+        pending (`None`) before. fdu's rollup counts files, so a directory holding one
+        is not empty, and a file-less one whose listing fdu could not complete has an
+        unknown `empty`. Any other file-less directory's `empty` is *empty*; with *probe*
+        given, its path is added there too, for `_probe_empty` to decide.
+        """
+
+        path = _canonical_portable(entry.portable_path)
+        parent, separator, name = path.rpartition("/")
+        if not separator:
+            parent = ""
+            name = path if path else self._root.name
+        entry_type = _ENTRY_TYPES.get(entry.kind)
+        if entry_type is None:
+            raise InventoryContractError("fdu returned a special entry the contract excludes")
+        if entry_type is EntryType.FILE:
+            classification = entry.classification
+            extension = (
+                classification.logical_extension
+                if classification is not None and classification.logical_extension is not None
+                else ""
+            )
+            return InventoryEntry(
+                path=path,
+                parent=parent,
+                name=name,
+                type=entry_type,
+                ext=extension,
+                size=entry.attrs.size,
+                mtime_ns=entry.attrs.mtime_ns,
+                gitignored=entry.ignored,
+            )
+        if entry_type is EntryType.SYMLINK:
+            return InventoryEntry(
+                path=path,
+                parent=parent,
+                name=name,
+                type=entry_type,
+                ext="",
+                size=entry.attrs.size,
+                mtime_ns=entry.attrs.mtime_ns,
+                gitignored=entry.ignored,
+            )
+        rollup = entry.rollup
+        if not final or rollup is None:
+            return InventoryEntry(
+                path=path,
+                parent=parent,
+                name=name,
+                type=entry_type,
+                ext="",
+                size=0,
+                mtime_ns=0,
+                gitignored=entry.ignored,
+            )
+        if rollup.all.files:
+            empty = False
+        elif entry.children_complete is False:
+            empty = None
+        elif probe is not None:
+            probe.add(path)
+        newest = rollup.all.newest_mtime_ns or 0
+        return InventoryEntry(
+            path=path,
+            parent=parent,
+            name=name,
+            type=entry_type,
+            ext="",
+            size=0,
+            mtime_ns=newest,
+            gitignored=entry.ignored,
+            total_files=rollup.all.files,
+            total_size=rollup.all.bytes,
+            unignored_files=rollup.unignored.files,
+            unignored_size=rollup.unignored.bytes,
+            newest_mtime_ns=newest,
+            empty=empty,
+        )
+
+    # Continuation tokens --------------------------------------------------------------
+
+    def _token(self, kind: str, continuation: fdu.Continuation) -> str:
+        return f"fdu.{kind}.{continuation.session:x}.{continuation.ordinal:x}"
+
+    def _decode(self, kind: str, token: str) -> fdu.Continuation:
+        parts = token.split(".")
+        if len(parts) != 4 or parts[0] != "fdu" or parts[1] != kind:
+            raise VersionUnavailableError(f"the {kind} continuation is not an fdu page token")
+        try:
+            session = int(parts[2], 16)
+            ordinal = int(parts[3], 16)
+        except ValueError as error:
+            raise VersionUnavailableError(f"the {kind} continuation is malformed") from error
+        return fdu.Continuation(session=session, ordinal=ordinal)
+
+    def _ledger_put(
+        self,
+        token: str,
+        identity: tuple[object, ...],
+        emitted: int,
+        count: CountResult | None = None,
+    ) -> None:
+        with self._ledger_lock:
+            self._ledger[token] = _LedgerEntry(identity=identity, emitted=emitted, count=count)
+            while len(self._ledger) > NATIVE_MAX_CONTINUATIONS:
+                self._ledger.popitem(last=False)
+
+    def _ledger_take(self, token: str, identity: tuple[object, ...]) -> _LedgerEntry:
+        with self._ledger_lock:
+            entry = self._ledger.get(token)
+            if entry is None or entry.identity != identity:
+                raise VersionUnavailableError(
+                    "the continuation is unavailable or belongs to a different query"
+                )
+        return entry
+
+    def _ledger_consume(self, token: str) -> None:
+        with self._ledger_lock:
+            self._ledger.pop(token, None)
+
+    @staticmethod
+    def _directory_identity(query: DirectoryQuery) -> tuple[object, ...]:
+        return ("directory", query.path, query.max_depth, query.include_ignored)
+
+    @staticmethod
+    def _catalog_identity(query: CatalogQuery) -> tuple[object, ...]:
+        return (
+            "catalog",
+            query.include_ignored,
+            query.terminal_extensions,
+            query.ancestor_names,
+            query.size_less_than,
+            query.count_cap,
+        )
+
+    @staticmethod
+    def _catalog_selection(query: CatalogQuery) -> fdu.EntrySelection:
+        return fdu.EntrySelection(
+            query=fdu.Selection(kinds=(fdu.EntryKind.FILE,)),
+            max_size=None if query.size_less_than is None else query.size_less_than - 1,
+            exclude_ignored=not query.include_ignored,
+            terminal_extensions=query.terminal_extensions,
+            ancestor_names=query.ancestor_names,
+        )
+
+    # Reads ---------------------------------------------------------------------------
+
+    async def read(self, request: ReadRequest) -> ReadResult:
+        self._ensure_open()
+        composed = any(isinstance(query, COMPOSED_QUERY_TYPES) for query in request.queries)
+        executor = self._compose_executor if composed else self._read_executor
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(executor, self._read_sync, request)
+
+    def _ensure_open(self) -> None:
+        with self._lifecycle_lock:
+            if self._closed or self._closing:
+                raise InventoryClosedError("the fdu inventory handle is closed")
+
+    def _read_sync(self, request: ReadRequest) -> ReadResult:
+        wall_started = time.monotonic_ns()
+        cpu_started = time.thread_time_ns()
+        delay = RETRY_FIRST_S
+        deadline = time.monotonic() + RETRY_BUDGET_S
+        while True:
+            # Checked before every attempt, so a read still queued or retrying when the
+            # handle starts closing ends rather than holding `close()` for its budget.
+            self._ensure_open()
+            try:
+                result = self._read_once(request)
+            except _VersionMovedError as moved:
+                if request.at_version is not None:
+                    raise VersionUnavailableError(
+                        "the fdu version moved during a coherent read"
+                    ) from moved
+                if time.monotonic() >= deadline:
+                    # The host answers this as the retryable `inventory_version_moved`.
+                    raise VersionUnavailableError(
+                        "fdu did not hold one version long enough to answer this read"
+                    ) from moved
+                self._count("read_retries")
+                time.sleep(delay)
+                delay = min(delay * 2, RETRY_MAX_S)
+                continue
+            metrics = replace(
+                result.metrics,
+                cpu_time_ns=time.thread_time_ns() - cpu_started,
+                wall_time_ns=time.monotonic_ns() - wall_started,
+            )
+            with self._work_lock:
+                self._read_requests += 1
+                self._cumulative_work = _sum_work(self._cumulative_work, result.work)
+                self._cumulative_metrics = _sum_metrics(self._cumulative_metrics, metrics)
+            return replace(result, metrics=metrics)
+
+    def _read_held(self, request: ReadRequest) -> ReadResult:
+        """A read before the gated native open: the empty index at sequence 0."""
+
+        version = self._version(0)
+        if request.at_version is not None and request.at_version != version:
+            raise VersionUnavailableError("the requested version is not this handle's")
+        state = self._held_state()
+        diagnostics = self._diagnostics(None)
+        results: dict[str, ProjectionResult] = {}
+        with self._projector_lock:
+            for query in request.queries:
+                if isinstance(query, DiagnosticsQuery):
+                    results[query.query_id] = DiagnosticsProjection(
+                        query_id=query.query_id, payload=diagnostics
+                    )
+                elif isinstance(query, EntryQuery):
+                    results[query.query_id] = EntryProjection(
+                        query_id=query.query_id, presence=EntryPresence.UNKNOWN, entry=None
+                    )
+                elif isinstance(query, DirectoryQuery):
+                    results[query.query_id] = DirectoryProjection(
+                        query_id=query.query_id, entries=()
+                    )
+                elif isinstance(query, CatalogQuery):
+                    results[query.query_id] = CatalogProjection(
+                        query_id=query.query_id,
+                        records=(),
+                        total_matches=CountResult(CountKind.EXACT, 0),
+                    )
+                else:
+                    self._projector.load(_EMPTY_IMAGE, state=state, diagnostics=diagnostics)
+                    results[query.query_id], _work_unused = self._projector.project(query)
+        return ReadResult(
+            version=version,
+            cursor=version.cursor,
+            state=state,
+            projections=tuple(results[query.query_id] for query in request.queries),
+            work=WorkCounters(),
+        )
+
+    def _checkpoint(self, expected: fdu.EngineVersion | None) -> ReadResult:
+        index = self._require_index()
+        response = _translate(index.state)
+        self._remember(response.version)
+        if expected is not None and response.version.sequence != expected.sequence:
+            raise VersionUnavailableError("the requested fdu version is no longer current")
+        diagnostics: fdu.ReadDiagnostics | None = None
+        if response.state.issues.retained or response.state.issues.omitted:
+            try:
+                follow = _translate(index.read, fdu.Diagnostics(), expected=response.version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            first = follow.results[0]
+            if isinstance(first, fdu.DiagnosticsResult):
+                diagnostics = first.value
+        version = self._to_version(response.version)
+        return ReadResult(
+            version=version,
+            cursor=version.cursor,
+            state=self._state(response.state, diagnostics),
+            projections=(),
+            work=_work(response.work),
+        )
+
+    def _read_once(self, request: ReadRequest) -> ReadResult:
+        if self._index is None and self._open_error is None:
+            return self._read_held(request)
+        index = self._require_index()
+        # A retained continuation of a composed tree is its image's rows at its version,
+        # so it answers although fdu's tip has moved: the pin is honoured, not relaxed.
+        continued = self._projector.continued(request)
+        if continued is not None:
+            self._count("composed_continuations")
+            return continued
+        expected = self._native_expected(request.at_version)
+        if not request.queries:
+            return self._checkpoint(expected)
+
+        projections: list[fdu.Projection] = []
+        plan: list[tuple[ReadQuery, int]] = []
+        composed: list[ComposedQuery] = []
+        for query in request.queries:
+            if isinstance(query, EntryQuery):
+                native = native_inventory_path(query.path)
+                if native is None:
+                    plan.append((query, -1))
+                    continue
+                plan.append((query, len(projections)))
+                projections.append(fdu.Lookup(native))
+            elif isinstance(query, DirectoryQuery):
+                if query.after is not None:
+                    self._ledger_take(query.after, self._directory_identity(query))
+                if query.max_rows > NATIVE_MAX_PAGE_ROWS:
+                    plan.append((query, _CHAINED))
+                    continue
+                if query.after is None and native_inventory_path(query.path) is None:
+                    plan.append((query, -1))
+                    continue
+                plan.append((query, len(projections)))
+                projections.append(self._directory_first(query))
+            elif isinstance(query, CatalogQuery):
+                if query.after is not None:
+                    self._ledger_take(query.after, self._catalog_identity(query))
+                plan.append((query, _CHAINED))
+            elif isinstance(query, DiagnosticsQuery):
+                plan.append((query, -1))
+            else:
+                plan.append((query, -1))
+                composed.append(query)
+        needs_helpers = bool(composed) or any(
+            isinstance(query, DiagnosticsQuery) for query in request.queries
+        )
+
+        helper: fdu.ReadResponse | None = None
+        if projections:
+            first = self._read_chunked(index, projections, expected)
+            charged = _work(first.work)
+        elif needs_helpers:
+            first = helper = _translate(
+                index.read, fdu.Lookup(""), fdu.Diagnostics(), expected=expected
+            )
+            charged = WorkCounters()
+        else:
+            first = _translate(index.state)
+            if expected is not None and first.version.sequence != expected.sequence:
+                raise VersionUnavailableError("the requested fdu version is no longer current")
+            charged = _work(first.work)
+        self._remember(first.version)
+        version = first.version
+        if needs_helpers and helper is None:
+            try:
+                helper = _translate(index.read, fdu.Lookup(""), fdu.Diagnostics(), expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+        complete = first.state.coverage.kind is fdu.CoverageKind.COMPLETE
+        final = complete or first.state.phase in _SETTLED
+        diagnostics: fdu.ReadDiagnostics | None = None
+        root_entry: fdu.Entry | None = None
+        if helper is not None:
+            for result in helper.results:
+                if isinstance(result, fdu.DiagnosticsResult):
+                    diagnostics = result.value
+                elif isinstance(result, fdu.LookupResult):
+                    root_entry = result.value.value
+        if diagnostics is None and (first.state.issues.retained or first.state.issues.omitted):
+            try:
+                follow = _translate(index.read, fdu.Diagnostics(), expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            follow_result = follow.results[0]
+            if isinstance(follow_result, fdu.DiagnosticsResult):
+                diagnostics = follow_result.value
+        if root_entry is not None and root_entry.rollup is not None:
+            # fdu's root rollup counts the directories below the root; the contract's
+            # `directories_indexed` counts the root too.
+            self._directories_indexed = root_entry.rollup.all.dirs + 1
+        state = self._state(first.state, diagnostics)
+        work = charged
+        results: dict[str, ProjectionResult] = {}
+        # File-less directories the projections carry, whose `empty` one bundled probe
+        # pass decides once every native projection is converted.
+        probe: set[str] = set()
+
+        for query, main_index in plan:
+            if isinstance(query, EntryQuery):
+                results[query.query_id] = self._entry_projection(
+                    query,
+                    first.results[main_index] if main_index >= 0 else None,
+                    complete=complete,
+                    final=final,
+                    probe=probe,
+                )
+            elif isinstance(query, DirectoryQuery):
+                if main_index == _CHAINED:
+                    page_result, extra = self._paged(
+                        index, "tree", self._directory_first(query), query, version=version
+                    )
+                else:
+                    page_result, extra = (
+                        (first.results[main_index] if main_index >= 0 else None),
+                        WorkCounters(),
+                    )
+                results[query.query_id] = self._directory_projection(
+                    query, page_result, final=final, probe=probe
+                )
+                work = _sum_work(work, extra)
+            elif isinstance(query, CatalogQuery):
+                projection, extra = self._catalog_read(index, query, version=version)
+                results[query.query_id] = projection
+                work = _sum_work(work, extra)
+        if probe:
+            results = self._with_probed_empty(results, self._probe_empty(index, probe, version))
+
+        provider_diagnostics = self._diagnostics(first.state)
+        if composed:
+            composed_results, composed_work = self._compose(
+                index,
+                composed,
+                version=version,
+                total_entries=diagnostics.entries if diagnostics is not None else 0,
+                final=final,
+                root_entry=root_entry,
+                state=state,
+                diagnostics=provider_diagnostics,
+            )
+            results.update(composed_results)
+            work = _sum_work(work, composed_work)
+
+        for query in request.queries:
+            if isinstance(query, DiagnosticsQuery):
+                results[query.query_id] = DiagnosticsProjection(
+                    query_id=query.query_id, payload=provider_diagnostics
+                )
+
+        translated = self._to_version(version)
+        ordered = tuple(results[query.query_id] for query in request.queries)
+        # fdu counts a `Tree` page's own directory among the rows it returned; the
+        # contract's `rows_returned` is the rows the projections carry.
+        work = replace(work, rows_returned=sum(projection_rows(item) for item in ordered))
+        return ReadResult(
+            version=translated,
+            cursor=translated.cursor,
+            state=state,
+            projections=ordered,
+            work=work,
+        )
+
+    def _directory_first(self, query: DirectoryQuery) -> fdu.Projection:
+        page = fdu.Page(
+            limit=min(query.max_rows, NATIVE_MAX_PAGE_ROWS),
+            max_work=min(query.max_work, NATIVE_MAX_PAGE_WORK),
+        )
+        if query.after is not None:
+            return fdu.Continue(continuation=self._decode("tree", query.after), page=page)
+        native = native_inventory_path(query.path)
+        if native is None:  # pragma: no cover - the planner answers these without fdu
+            raise InventoryContractError("the directory path has no native spelling")
+        return fdu.Tree(
+            path=native, page=page, depth=query.max_depth, include_ignored=query.include_ignored
+        )
+
+    def _catalog_first(self, query: CatalogQuery) -> fdu.Projection:
+        page = fdu.Page(
+            limit=min(query.max_rows, NATIVE_MAX_PAGE_ROWS),
+            max_work=min(query.max_work, NATIVE_MAX_PAGE_WORK),
+        )
+        if query.after is not None:
+            return fdu.Continue(continuation=self._decode("flat", query.after), page=page)
+        return fdu.Flat(
+            selection=self._catalog_selection(query), shape=fdu.RowShape.COMPACT, page=page
+        )
+
+    def _read_chunked(
+        self,
+        index: fdu.OpenedIndex,
+        projections: list[fdu.Projection],
+        expected: fdu.EngineVersion | None,
+    ) -> fdu.ReadResponse:
+        """One coherent read of any number of projections, 16 at a time at one version."""
+
+        first = _translate(index.read, *projections[:NATIVE_MAX_PROJECTIONS], expected=expected)
+        if len(projections) <= NATIVE_MAX_PROJECTIONS:
+            return first
+        results = list(first.results)
+        work = _work(first.work)
+        for offset in range(NATIVE_MAX_PROJECTIONS, len(projections), NATIVE_MAX_PROJECTIONS):
+            try:
+                chunk = _translate(
+                    index.read,
+                    *projections[offset : offset + NATIVE_MAX_PROJECTIONS],
+                    expected=first.version,
+                )
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            results.extend(chunk.results)
+            work = _sum_work(work, _work(chunk.work))
+        self._count("projection_chunks", len(projections) // NATIVE_MAX_PROJECTIONS)
+        native_work = fdu.Work(
+            **{name: getattr(work, name) for name in fdu.Work.__dataclass_fields__}
+        )
+        return replace(first, results=tuple(results), work=native_work)
+
+    def _entry_projection(
+        self,
+        query: EntryQuery,
+        result: fdu.ProjectionResult | None,
+        *,
+        complete: bool,
+        final: bool,
+        probe: set[str],
+    ) -> EntryProjection:
+        if result is None:
+            presence = EntryPresence.ABSENT if complete else EntryPresence.UNKNOWN
+            return EntryProjection(query_id=query.query_id, presence=presence, entry=None)
+        if not isinstance(result, fdu.LookupResult):
+            raise InventoryContractError("fdu answered a lookup with another projection")
+        knowledge = result.value
+        if knowledge.kind is fdu.KnowledgeKind.PRESENT and knowledge.value is not None:
+            entry = self._contract_entry(knowledge.value, final=final, probe=probe)
+            return EntryProjection(
+                query_id=query.query_id, presence=EntryPresence.PRESENT, entry=entry
+            )
+        presence = (
+            EntryPresence.ABSENT
+            if knowledge.kind is fdu.KnowledgeKind.ABSENT
+            else EntryPresence.UNKNOWN
+        )
+        return EntryProjection(query_id=query.query_id, presence=presence, entry=None)
+
+    def _probe_empty(
+        self, index: fdu.OpenedIndex, paths: Collection[str], version: fdu.EngineVersion
+    ) -> dict[str, bool | None]:
+        """Whether each file-less directory in *paths* holds no leaf, at *version*.
+
+        fdu's rollup counts files only, so a directory without one may still hold a
+        symlink. Each directory's whole subtree is read in `Tree` pages, the probes
+        bundled `NATIVE_MAX_PROJECTIONS` to a native read: a leaf answers `False`; a
+        subtree that ends without one answers `True`, or `None` when fdu could not
+        complete the listing of a directory in it, or the probe ran out of pages.
+        """
+
+        page_bound = fdu.Page(limit=EMPTY_PROBE_ROWS, max_work=NATIVE_MAX_PAGE_WORK)
+        pending: dict[str, fdu.Projection] = {}
+        for path in sorted(paths):
+            native = native_inventory_path(path)
+            if native is not None:
+                pending[path] = fdu.Tree(path=native, page=page_bound, depth=fdu.Bound.ALL)
+        answers: dict[str, bool | None] = dict.fromkeys(paths)
+        incomplete: set[str] = set()
+        pages: dict[str, int] = {}
+        while pending:
+            batch = list(pending.items())[:NATIVE_MAX_PROJECTIONS]
+            self._count("empty_probe_reads")
+            try:
+                response = _translate(
+                    index.read, *(projection for _path, projection in batch), expected=version
+                )
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            for (path, _projection), result in zip(batch, response.results, strict=True):
+                del pending[path]
+                if not isinstance(result, fdu.TreeResult) or result.value.value is None:
+                    continue
+                page = result.value.value
+                if any(row.kind is not fdu.EntryKind.DIR for row in page.rows):
+                    answers[path] = False
+                    continue
+                if page.directory.children_complete is False or any(
+                    row.children_complete is False for row in page.rows
+                ):
+                    incomplete.add(path)
+                if page.next is None:
+                    answers[path] = None if path in incomplete else True
+                    continue
+                pages[path] = pages.get(path, 1) + 1
+                if pages[path] > EMPTY_PROBE_PAGES:
+                    self._count("empty_probe_bounds")
+                    continue
+                pending[path] = fdu.Continue(continuation=page.next, page=page_bound)
+        self._count("empty_probes", len(answers))
+        return answers
+
+    @staticmethod
+    def _with_probed_empty(
+        results: dict[str, ProjectionResult], answers: dict[str, bool | None]
+    ) -> dict[str, ProjectionResult]:
+        def settled(entry: InventoryEntry) -> InventoryEntry:
+            if entry.type is not EntryType.DIRECTORY or entry.path not in answers:
+                return entry
+            return replace(entry, empty=answers[entry.path])
+
+        updated: dict[str, ProjectionResult] = {}
+        for query_id, projection in results.items():
+            if isinstance(projection, EntryProjection) and projection.entry is not None:
+                projection = replace(projection, entry=settled(projection.entry))
+            elif isinstance(projection, DirectoryProjection):
+                projection = replace(
+                    projection, entries=tuple(settled(entry) for entry in projection.entries)
+                )
+            updated[query_id] = projection
+        return updated
+
+    def _paged(
+        self,
+        index: fdu.OpenedIndex,
+        kind: str,
+        first_projection: fdu.Projection,
+        query: DirectoryQuery | CatalogQuery,
+        *,
+        version: fdu.EngineVersion,
+        spent_before: WorkCounters | None = None,
+    ) -> tuple[fdu.ProjectionResult | None, WorkCounters]:
+        """A page larger than fdu's bound, as a chain of native pages at one version.
+
+        The query's `max_work` is one budget across the chain. A catalog chain that
+        runs out answers the typed limit; a tree chain stops with rows and a
+        continuation, because fdu's tree budget is soft (D6).
+        """
+
+        rows: list[fdu.Entry] = []
+        spent = spent_before or WorkCounters()
+        calls = 0
+        projection = first_projection
+        first_tree: fdu.TreePage | None = None
+        continuation: fdu.Continuation | None = None
+        while True:
+            calls += 1
+            try:
+                response = _translate(index.read, projection, expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            page_work = _work(response.work)
+            result = response.results[0]
+            if isinstance(result, fdu.LimitResult):
+                reached = min(query.max_work, spent.rows_visited + result.rows_visited)
+                return fdu.LimitResult(
+                    "limit",
+                    projection=result.projection,
+                    max_work=query.max_work,
+                    rows_visited=reached,
+                ), _sum_work(spent, page_work)
+            spent = _sum_work(spent, page_work)
+            if isinstance(result, fdu.RefusedResult):
+                return result, spent
+            if isinstance(result, fdu.TreeResult):
+                if result.value.value is None:
+                    return result, spent
+                page = result.value.value
+                first_tree = first_tree or page
+                rows.extend(page.rows)
+                continuation = page.next
+            elif isinstance(result, fdu.FlatResult):
+                rows.extend(result.value.rows)
+                continuation = result.value.next
+            else:
+                raise InventoryContractError(f"fdu answered a {kind} page with {result.kind}")
+            remaining = query.max_work - spent.rows_visited
+            if continuation is None or len(rows) >= query.max_rows:
+                break
+            if remaining <= 0:
+                if kind == "flat":
+                    return fdu.LimitResult(
+                        "limit",
+                        projection=fdu.LimitedProjection.FLAT,
+                        max_work=query.max_work,
+                        rows_visited=query.max_work,
+                    ), spent
+                break
+            projection = fdu.Continue(
+                continuation=continuation,
+                page=fdu.Page(
+                    limit=min(query.max_rows - len(rows), NATIVE_MAX_PAGE_ROWS),
+                    max_work=min(remaining, NATIVE_MAX_PAGE_WORK),
+                ),
+            )
+        self._count("page_chains")
+        self._count("page_chain_reads", calls)
+        if first_tree is not None:
+            return fdu.TreeResult(
+                "tree",
+                fdu.Knowledge(
+                    fdu.KnowledgeKind.PRESENT,
+                    fdu.TreePage(
+                        directory=first_tree.directory,
+                        rows=tuple(rows),
+                        next=continuation,
+                        complete=first_tree.complete,
+                    ),
+                ),
+            ), spent
+        return fdu.FlatResult("flat", fdu.FlatPage(rows=tuple(rows), next=continuation)), spent
+
+    def _directory_projection(
+        self,
+        query: DirectoryQuery,
+        result: fdu.ProjectionResult | None,
+        *,
+        final: bool,
+        probe: set[str],
+    ) -> ProjectionResult:
+        if query.after is not None:
+            self._ledger_consume(query.after)
+        if result is None:
+            return DirectoryProjection(query_id=query.query_id, entries=())
+        if isinstance(result, fdu.LimitResult):
+            if query.after is not None:
+                # fdu restores an underfunded continuation; keep the ledger entry too.
+                self._ledger_put(query.after, self._directory_identity(query), 0)
+            return QueryLimitProjection(
+                query_id=query.query_id,
+                query_kind=QueryKind.DIRECTORY,
+                max_work=query.max_work,
+                rows_visited=min(result.rows_visited, query.max_work),
+            )
+        if isinstance(result, fdu.RefusedResult):
+            if result.reason is fdu.RefusalReason.NOT_A_DIRECTORY:
+                return DirectoryProjection(query_id=query.query_id, entries=())
+            raise VersionUnavailableError(f"fdu refused the directory page: {result.reason.value}")
+        if not isinstance(result, fdu.TreeResult):
+            raise InventoryContractError("fdu answered a tree with another projection")
+        knowledge = result.value
+        if knowledge.value is None:
+            return DirectoryProjection(query_id=query.query_id, entries=())
+        page = knowledge.value
+        continuation = page.next
+        entries = tuple(self._contract_entry(row, final=final, probe=probe) for row in page.rows)
+        next_page: str | None = None
+        if continuation is not None and entries:
+            next_page = self._token("tree", continuation)
+            self._ledger_put(next_page, self._directory_identity(query), 0)
+        return DirectoryProjection(query_id=query.query_id, entries=entries, next_page=next_page)
+
+    def _catalog_read(
+        self, index: fdu.OpenedIndex, query: CatalogQuery, *, version: fdu.EngineVersion
+    ) -> tuple[ProjectionResult, WorkCounters]:
+        """One catalog page and, on a first page, its capped count, under one budget."""
+
+        projections: list[fdu.Projection] = [self._catalog_first(query)]
+        if query.after is None:
+            projections.append(
+                fdu.Aggregate(
+                    selection=self._catalog_selection(query),
+                    count_cap=query.count_cap,
+                    max_work=min(query.max_work, NATIVE_MAX_PAGE_WORK),
+                )
+            )
+        try:
+            response = _translate(index.read, *projections, expected=version)
+        except VersionUnavailableError as error:
+            raise _VersionMovedError() from error
+        spent = _work(response.work)
+        page_result = response.results[0]
+        aggregate = response.results[1] if len(response.results) > 1 else None
+        limits = [r for r in (page_result, aggregate) if isinstance(r, fdu.LimitResult)]
+        if limits or spent.rows_visited > query.max_work:
+            reached = min(query.max_work, max([r.rows_visited for r in limits] or [query.max_work]))
+            limit = QueryLimitProjection(
+                query_id=query.query_id,
+                query_kind=QueryKind.CATALOG,
+                max_work=query.max_work,
+                rows_visited=reached,
+            )
+            return limit, WorkCounters(rows_visited=reached)
+        if (
+            isinstance(page_result, fdu.FlatResult)
+            and page_result.value.next is not None
+            and len(page_result.value.rows) < query.max_rows
+        ):
+            remaining = query.max_work - spent.rows_visited
+            chained, spent = self._paged(
+                index,
+                "flat",
+                fdu.Continue(
+                    continuation=page_result.value.next,
+                    page=fdu.Page(
+                        limit=min(
+                            query.max_rows - len(page_result.value.rows), NATIVE_MAX_PAGE_ROWS
+                        ),
+                        max_work=min(max(1, remaining), NATIVE_MAX_PAGE_WORK),
+                    ),
+                ),
+                query,
+                version=version,
+                spent_before=spent,
+            )
+            if isinstance(chained, fdu.LimitResult) or remaining <= 0:
+                limit = QueryLimitProjection(
+                    query_id=query.query_id,
+                    query_kind=QueryKind.CATALOG,
+                    max_work=query.max_work,
+                    rows_visited=query.max_work,
+                )
+                return limit, WorkCounters(rows_visited=query.max_work)
+            if isinstance(chained, fdu.FlatResult):
+                page_result = fdu.FlatResult(
+                    "flat",
+                    fdu.FlatPage(
+                        rows=page_result.value.rows + chained.value.rows,
+                        next=chained.value.next,
+                    ),
+                )
+        return self._catalog_projection(query, page_result, aggregate), spent
+
+    def _catalog_projection(
+        self,
+        query: CatalogQuery,
+        result: fdu.ProjectionResult | None,
+        aggregate: fdu.ProjectionResult | None,
+    ) -> ProjectionResult:
+        emitted_before = 0
+        carried: CountResult | None = None
+        if query.after is not None:
+            ledger = self._ledger_take(query.after, self._catalog_identity(query))
+            emitted_before = ledger.emitted
+            carried = ledger.count
+        for candidate in (result, aggregate):
+            if isinstance(candidate, fdu.LimitResult):
+                return QueryLimitProjection(
+                    query_id=query.query_id,
+                    query_kind=QueryKind.CATALOG,
+                    max_work=query.max_work,
+                    rows_visited=min(candidate.rows_visited, query.max_work),
+                )
+        if isinstance(result, fdu.RefusedResult):
+            raise VersionUnavailableError(f"fdu refused the catalog page: {result.reason.value}")
+        if not isinstance(result, fdu.FlatResult):
+            raise InventoryContractError("fdu answered a catalog with another projection")
+        if aggregate is not None and not isinstance(aggregate, fdu.AggregateResult):
+            raise InventoryContractError("fdu answered a catalog count with another projection")
+        if query.after is not None:
+            self._ledger_consume(query.after)
+        records: list[CatalogRecord] = []
+        for row in result.value.rows:
+            classification = row.classification
+            records.append(
+                CatalogRecord(
+                    path=_canonical_portable(row.portable_path),
+                    logical_extension=(
+                        classification.logical_extension
+                        if classification is not None
+                        and classification.logical_extension is not None
+                        else ""
+                    ),
+                    size=row.attrs.size,
+                    mtime_ns=row.attrs.mtime_ns,
+                )
+            )
+        continuation = result.value.next
+        emitted = emitted_before + len(records)
+        if aggregate is not None:
+            native_count = aggregate.value
+            first_count = CountResult(
+                CountKind.EXACT if native_count.kind is fdu.CountKind.EXACT else CountKind.AT_LEAST,
+                native_count.value,
+            )
+        elif carried is not None:
+            first_count = carried
+        else:  # pragma: no cover - a ledger entry always carries the first count
+            raise VersionUnavailableError("the catalog continuation lost its count")
+        if first_count.kind is CountKind.EXACT:
+            total = first_count
+        else:
+            total = CountResult(CountKind.AT_LEAST, max(first_count.value, emitted))
+        next_page: str | None = None
+        if continuation is not None and records:
+            next_page = self._token("flat", continuation)
+            self._ledger_put(next_page, self._catalog_identity(query), emitted, first_count)
+        return CatalogProjection(
+            query_id=query.query_id,
+            records=tuple(records),
+            total_matches=total,
+            next_page=next_page,
+        )
+
+    # Composed kinds --------------------------------------------------------------------
+
+    def _materialize(
+        self,
+        index: fdu.OpenedIndex,
+        version: fdu.EngineVersion,
+        *,
+        final: bool,
+        root_entry: fdu.Entry | None,
+    ) -> ProjectorImage:
+        """Every retained entry at exactly *version*, or `_VersionMovedError`.
+
+        `ceil(entries / 4096)` native reads, each pinned to *version*: a read that finds
+        the version gone ends the image, so no image mixes versions. The image held
+        before, of another version, is released first, so at most one is in memory.
+        Called with `_projector_lock` held.
+        """
+
+        cached = self._image
+        if cached is not None:
+            if cached.sequence == version.sequence:
+                self._count("image_reuses")
+                return cached
+            self._image = None
+            self._projector.release()
+        page = fdu.Page(limit=NATIVE_MAX_PAGE_ROWS, max_work=NATIVE_MAX_PAGE_WORK)
+        projection: fdu.Projection = fdu.Flat(shape=fdu.RowShape.FULL, page=page)
+        rows: list[fdu.Entry] = [] if root_entry is None else [root_entry]
+        pages = 0
+        while True:
+            pages += 1
+            try:
+                response = _translate(index.read, projection, expected=version)
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            result = response.results[0]
+            if isinstance(result, fdu.LimitResult):
+                raise InventoryContractError("fdu refused an image page within its own bound")
+            if isinstance(result, fdu.RefusedResult):
+                raise _VersionMovedError()
+            if not isinstance(result, fdu.FlatResult):
+                raise InventoryContractError("fdu answered the image page with another projection")
+            rows.extend(result.value.rows)
+            if result.value.next is None:
+                break
+            projection = fdu.Continue(continuation=result.value.next, page=page)
+        image = self._image_of(rows, version=version, final=final)
+        self._image = image
+        self._count("images")
+        self._count("image_pages", pages)
+        self._count("image_rows", len(image.entries))
+        return image
+
+    def _image_of(
+        self, rows: Sequence[fdu.Entry], *, version: fdu.EngineVersion, final: bool
+    ) -> ProjectorImage:
+        """*rows* as an image, every file-less directory's `empty` decided from it.
+
+        The image holds the whole index, so no probe is needed: a directory with a leaf
+        below it is not empty, one whose listing, or a listing below which, fdu could not
+        complete is unknown, and any other file-less directory is empty.
+        """
+
+        entries = [self._contract_entry(row, final=final) for row in rows]
+        if not final:
+            return ProjectorImage(
+                sequence=version.sequence,
+                entries=entries,
+                files=sum(entry.type is EntryType.FILE for entry in entries),
+                directories=sum(entry.type is EntryType.DIRECTORY for entry in entries),
+            )
+        leaf_above: set[str] = set()
+        unknown_above: set[str] = set()
+        files = directories = 0
+        for row, entry in zip(rows, entries, strict=True):
+            if entry.type is EntryType.FILE:
+                files += 1
+            elif entry.type is EntryType.DIRECTORY:
+                directories += 1
+                if row.children_complete is False:
+                    unknown_above.add(entry.path)
+                    unknown_above.update(_ancestors(entry.path))
+            if entry.type is not EntryType.DIRECTORY:
+                for ancestor in _ancestors(entry.path):
+                    if ancestor in leaf_above:
+                        break
+                    leaf_above.add(ancestor)
+        for position, entry in enumerate(entries):
+            if entry.type is not EntryType.DIRECTORY or entry.total_files:
+                continue
+            if entry.path in leaf_above:
+                empty: bool | None = False
+            elif entry.path in unknown_above:
+                empty = None
+            else:
+                empty = True
+            if entry.empty is not empty:
+                entries[position] = replace(entry, empty=empty)
+        return ProjectorImage(
+            sequence=version.sequence, entries=entries, files=files, directories=directories
+        )
+
+    def _compose(
+        self,
+        index: fdu.OpenedIndex,
+        queries: Sequence[ComposedQuery],
+        *,
+        version: fdu.EngineVersion,
+        total_entries: int,
+        final: bool,
+        root_entry: fdu.Entry | None,
+        state: IndexState,
+        diagnostics: ProviderDiagnostics,
+    ) -> tuple[dict[str, ProjectionResult], WorkCounters]:
+        results: dict[str, ProjectionResult] = {}
+        work = WorkCounters()
+        pending: list[ComposedQuery] = []
+        for query in queries:
+            # A composed read visits every retained entry, so a bound below that count is
+            # the typed limit before any image is read, charged at the bound. This is
+            # also what bounds the image: `max_work` is at most `MAX_ASSEMBLED_ROWS`.
+            if total_entries > query.max_work:
+                results[query.query_id] = QueryLimitProjection(
+                    query_id=query.query_id,
+                    query_kind=query.kind,
+                    max_work=query.max_work,
+                    rows_visited=query.max_work,
+                )
+                work = _sum_work(work, WorkCounters(rows_visited=query.max_work))
+                continue
+            pending.append(query)
+        if not pending:
+            return results, work
+        with self._projector_lock:
+            image = self._materialize(index, version, final=final, root_entry=root_entry)
+            self._projector.load(image, state=state, diagnostics=diagnostics)
+            for query in pending:
+                projection, spent = self._projector.project(query)
+                results[query.query_id] = projection
+                work = _sum_work(work, spent)
+                self._count(f"composed_{query.kind.value}")
+        return results, work
+
+    def _diagnostics(self, state: fdu.OpenedState | None) -> ProviderDiagnostics:
+        watch_mode, watch_state, watch_reason = self._watch_facts(state)
+        with self._work_lock:
+            read_requests = self._read_requests + 1
+            work = self._cumulative_work
+            metrics = self._cumulative_metrics
+        return ProviderDiagnostics(
+            provider=PROVIDER_ID,
+            contract=_CONTRACT_ID,
+            files_indexed=0 if state is None else state.progress.files_retained,
+            directories_indexed=self._directories_indexed,
+            watch_mode=watch_mode,
+            watch_state=watch_state,
+            watch_reason=watch_reason,
+            read_requests=read_requests,
+            cumulative_work=work,
+            cumulative_metrics=metrics,
+        )
+
+    # Changes -------------------------------------------------------------------------
+
+    def changes(self, *, after: ChangeCursor | None) -> AsyncGenerator[ChangeBatch, None]:
+        return self._changes(after=after)
+
+    async def _changes(self, *, after: ChangeCursor | None) -> AsyncGenerator[ChangeBatch, None]:
+        with self._lifecycle_lock:
+            if self._closing or self._closed:
+                raise InventoryClosedError("the fdu inventory handle is closed")
+            if self._changes_active:
+                raise ChangeStreamBusyError("one fdu handle permits one active change iterator")
+            self._changes_active = True
+        try:
+            if after is not None and after.session != self._session:
+                raise VersionUnavailableError("the change cursor belongs to another session")
+            await self._opened.wait()
+            with self._lifecycle_lock:
+                if self._closing or self._closed:
+                    return
+            index = self._require_index()
+            if after is None:
+                initial = await asyncio.to_thread(_translate, index.state)
+                self._remember(initial.version)
+                cursor = initial.version
+            else:
+                with self._version_lock:
+                    identity = cast("fdu.EngineVersion", self._native_identity)
+                cursor = replace(identity, sequence=after.sequence)
+            loop = asyncio.get_running_loop()
+            while True:
+                with self._lifecycle_lock:
+                    if self._closing or self._closed:
+                        return
+                future = loop.run_in_executor(
+                    self._poll_executor,
+                    partial(_translate, index.changes, cursor, timeout=CHANGE_POLL_S),
+                )
+                try:
+                    poll = await asyncio.shield(future)
+                except asyncio.CancelledError:
+                    # Iterator-only cancellation joins the in-flight poll, never the handle.
+                    with contextlib.suppress(InventoryContractError):
+                        await future
+                    raise
+                except InventoryClosedError:
+                    return
+                except VersionUnavailableError:
+                    # A foreign or future cursor: the consumer rereads from a reset.
+                    reset, cursor = await asyncio.to_thread(self._reset_batch, index)
+                    yield reset
+                    continue
+                self._remember(poll.version)
+                before, cursor = cursor, poll.cursor
+                if poll.outcome.kind is fdu.ChangeOutcomeKind.IDLE:
+                    continue
+                batch, cursor = await asyncio.to_thread(self._batch, index, poll, before)
+                if batch is None:
+                    continue
+                yield batch
+        finally:
+            with self._lifecycle_lock:
+                self._changes_active = False
+
+    def _current_with_issues(
+        self, index: fdu.OpenedIndex
+    ) -> tuple[fdu.ReadResponse, fdu.ReadDiagnostics | None]:
+        for _attempt in range(ISSUE_READ_ATTEMPTS):
+            response = _translate(index.state)
+            self._remember(response.version)
+            if not (response.state.issues.retained or response.state.issues.omitted):
+                return response, None
+            try:
+                follow = _translate(index.read, fdu.Diagnostics(), expected=response.version)
+            except VersionUnavailableError:
+                continue
+            result = follow.results[0]
+            if isinstance(result, fdu.DiagnosticsResult):
+                return response, result.value
+        raise VersionUnavailableError("fdu's issues could not be read at one version")
+
+    def _reset_batch(self, index: fdu.OpenedIndex) -> tuple[ChangeBatch, fdu.EngineVersion]:
+        current, diagnostics = self._current_with_issues(index)
+        translated = self._to_version(current.version)
+        return ChangeBatch(
+            cursor=translated.cursor,
+            version=translated,
+            state=self._state(current.state, diagnostics),
+            reset=True,
+        ), current.version
+
+    def _batch(
+        self, index: fdu.OpenedIndex, poll: fdu.ChangePoll, before: fdu.EngineVersion
+    ) -> tuple[ChangeBatch | None, fdu.EngineVersion]:
+        for _attempt in range(ISSUE_READ_ATTEMPTS):
+            if not (poll.state.issues.retained or poll.state.issues.omitted):
+                return self._batch_at(poll, None)
+            try:
+                follow = _translate(index.read, fdu.Diagnostics(), expected=poll.version)
+            except VersionUnavailableError:
+                # The poll's issues went with its version, and a batch without them
+                # would report an issue-free state. The journal still holds the
+                # commits after `before`, so the poll is taken again at the version
+                # that moved on, its batch the union of both. A journal that dropped
+                # them answers fdu's reset, and a cursor fdu no longer knows, ours.
+                try:
+                    poll = _translate(index.changes, before, timeout=0)
+                except VersionUnavailableError:
+                    break
+                self._remember(poll.version)
+                continue
+            first = follow.results[0]
+            return self._batch_at(
+                poll, first.value if isinstance(first, fdu.DiagnosticsResult) else None
+            )
+        return self._reset_batch(index)
+
+    def _batch_at(
+        self, poll: fdu.ChangePoll, diagnostics: fdu.ReadDiagnostics | None
+    ) -> tuple[ChangeBatch | None, fdu.EngineVersion]:
+        version = self._to_version(poll.version)
+        state = self._state(poll.state, diagnostics)
+        work = _work(poll.work)
+        if poll.outcome.kind is fdu.ChangeOutcomeKind.RESET:
+            return ChangeBatch(
+                cursor=version.cursor, version=version, state=state, reset=True, work=work
+            ), poll.cursor
+        impact = poll.outcome.impact
+        if impact is None:
+            raise InventoryContractError("fdu change outcome omitted its impact")
+        paths: list[str] = []
+        seen: set[str] = set()
+        # A state-only commit (a refresh entering reconciliation) still names the paths
+        # it concerns, though nothing about them changed; only commits with a data
+        # domain contribute dirty paths, or the host rereads before the change lands.
+        for commit in poll.outcome.commits:
+            if not _DATA_DOMAINS.intersection(commit.impact.domains):
+                continue
+            for native in commit.impact.dirty_paths:
+                canonical = self._canonical(native)
+                if canonical is not None and canonical not in seen:
+                    seen.add(canonical)
+                    paths.append(canonical)
+        removed_files: set[str] = set()
+        non_file: list[str] = []
+        for commit in poll.outcome.commits:
+            for change in commit.changes:
+                canonical = self._canonical(change.path)
+                if canonical is None:
+                    continue
+                if (
+                    change.kind is fdu.EffectiveChangeKind.REMOVED
+                    and change.entry_kind is fdu.EntryKind.FILE
+                ):
+                    removed_files.add(canonical)
+                elif (
+                    change.kind is fdu.EffectiveChangeKind.INSERTED
+                    and change.entry_kind in {fdu.EntryKind.DIR, fdu.EntryKind.SYMLINK}
+                    and canonical in removed_files
+                    and canonical not in non_file
+                ):
+                    non_file.append(canonical)
+        all_dirty = impact.all_dirty or len(paths) > MAX_CHANGE_PATHS
+        dirty_queries: set[QueryKind] = set()
+        if _DATA_DOMAINS.intersection(impact.domains):
+            dirty_queries.update(_ALL_DATA_QUERIES)
+        if fdu.ImpactDomain.STATE in impact.domains:
+            dirty_queries.add(QueryKind.DIAGNOSTICS)
+        if not dirty_queries and not paths and not all_dirty:
+            dirty_queries.add(QueryKind.DIAGNOSTICS)
+        return ChangeBatch(
+            cursor=version.cursor,
+            version=version,
+            state=state,
+            dirty_paths=() if all_dirty else tuple(paths),
+            non_file_paths=() if all_dirty else tuple(path for path in non_file if path in seen),
+            dirty_queries=frozenset(dirty_queries),
+            all_dirty=all_dirty,
+            work=work,
+        ), poll.cursor
+
+    # Commands ------------------------------------------------------------------------
+
+    async def refresh(self, request: RefreshRequest) -> RefreshReceipt:
+        self._ensure_open()
+        await self._opened.wait()
+        index = self._require_index()
+        natives: list[str] = []
+        unrepresentable: list[str] = []
+        for path in request.paths:
+            native = native_inventory_path(path)
+            if native is None:
+                unrepresentable.append(path)
+            else:
+                natives.append(native)
+        try:
+            receipt = await asyncio.to_thread(_translate, index.refresh, natives)
+        except InventoryContractError as error:
+            if not isinstance(error.__cause__, fdu.OpenedIndexStoppedError):
+                raise
+            state = await asyncio.to_thread(_translate, index.state)
+            self._remember(state.version)
+            return RefreshReceipt(
+                version=self._to_version(state.version),
+                accepted_paths=(),
+                rejected_paths=request.paths,
+            )
+        self._remember(receipt.version)
+        accepted = {self._canonical(path) for path in receipt.accepted}
+        rejected = {self._canonical(item.path) for item in receipt.rejected}
+        rejected.update(unrepresentable)
+        return RefreshReceipt(
+            version=self._to_version(receipt.version),
+            accepted_paths=tuple(path for path in request.paths if path in accepted),
+            rejected_paths=tuple(
+                path for path in request.paths if path in rejected and path not in accepted
+            ),
+        )
+
+    async def prioritize(self, request: PriorityRequest) -> None:
+        self._ensure_open()
+        if self._index is None:
+            return  # A hint, and nothing is discovering yet.
+        index = self._require_index()
+        natives = [
+            native for native in map(native_inventory_path, request.paths) if native is not None
+        ]
+        for offset in range(0, len(natives), NATIVE_MAX_PRIORITY_PATHS):
+            chunk = natives[offset : offset + NATIVE_MAX_PRIORITY_PATHS]
+            try:
+                await asyncio.to_thread(_translate, index.prioritize, chunk)
+            except InventoryContractError as error:
+                if isinstance(error.__cause__, fdu.OpenedIndexStoppedError):
+                    return  # Priority hints are inert after a resource stop.
+                raise
+
+    async def close(self) -> None:
+        task = self._close_task
+        if task is None:
+            with self._lifecycle_lock:
+                self._closing = True
+            task = asyncio.create_task(self._close_owned(), name="metabrowser-fdu-close")
+            self._close_task = task
+        await asyncio.shield(task)
+
+    async def _close_owned(self) -> None:
+        loop = asyncio.get_running_loop()
+        open_task = self._open_task
+        if open_task is not None and not open_task.done():
+            open_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await open_task
+        self._opened.set()
+        # New reads are refused once closing is set, and a queued or retrying one ends at
+        # its next attempt; join the ones already running so none touches the native
+        # handle after it closes.
+        for executor in (self._read_executor, self._compose_executor):
+            await asyncio.to_thread(executor.shutdown, True, cancel_futures=False)
+        index = self._index
+        try:
+            if index is not None:
+                await loop.run_in_executor(self._poll_executor, partial(_translate, index.close))
+        finally:
+            self._poll_executor.shutdown(wait=True, cancel_futures=False)
+            with self._projector_lock:
+                self._image = None
+                self._projector.release()
+            counts = self.compositions()
+            if counts:
+                LOG.debug("fdu inventory compositions: %s", counts)
+            with self._lifecycle_lock:
+                self._closed = True
+                self._closing = False
+
+
+class FduInventoryBackend:
+    """Open fdu handles. Experimental and opt-in: nothing selects it by default.
+
+    A discovery gate (`ProviderSeams.discovery_gate`) is honoured at the root, where the
+    native index is opened only once it is released; fdu has no seam that holds its own
+    discovery below the root (F18), so a gate there is refused at open.
+    """
+
+    def __init__(self, *, seams: ProviderSeams | None = None) -> None:
+        self._seams = seams if seams is not None else ProviderSeams()
+
+    async def open(self, root: Path, config: InventoryConfig) -> FduInventoryHandle:
+        installed = importlib.metadata.version("fdu")
+        if installed != FDU_VERSION:
+            raise InventoryContractError(
+                f"the fdu inventory provider runs fdu {FDU_VERSION}, and fdu {installed} is "
+                "installed; reinstall Metabrowser with its `fdu` extra"
+            )
+        gate = self._seams.discovery_gate
+        if gate is not None and gate.before != "":
+            raise InventoryContractError(
+                "the fdu provider cannot hold native discovery before a directory below "
+                f"the root (gate before {gate.before!r}); fdu has no discovery seam"
+            )
+        canonical_root = await asyncio.to_thread(root.resolve)
+        handle = FduInventoryHandle(root=canonical_root, config=config, seams=self._seams)
+        await handle.open_native(gate)
+        return handle
+
+
+__all__ = [
+    "FDU_VERSION",
+    "PROVIDER_ID",
+    "FduInventoryBackend",
+    "FduInventoryHandle",
+    "classification_profile",
+]
