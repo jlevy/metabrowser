@@ -164,8 +164,13 @@ $ metab --help
 │                                              inventory to finish. Applies to │
 │                                              --api, --show, and --check-api. │
 │                                              [default: 60.0]                 │
+│ --json                                       Emit structured JSON (plugin    │
+│                                              modes, --recent, and            │
+│                                              --settings).                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Modes (default: serve ROOT) ────────────────────────────────────────────────╮
+│ --settings                    List global settings and their defaults; use   │
+│                               --set or --reset to change one.                │
 │ --walk                        Walk ROOT with the inventory walker and dump   │
 │                               the result (no server).                        │
 │ --diff                 SPEC   Show a change set: BASE..TARGET, one revision  │
@@ -204,6 +209,12 @@ $ metab --help
 │                               would, without serving.                        │
 │ --recent-forget               Remove ROOT from the recent targets.           │
 │ --recent-clear                Empty the list of recent targets.              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Settings (--settings) ──────────────────────────────────────────────────────╮
+│ --set          NAME VALUE  Save a global setting (--settings only). Saving   │
+│                            its default removes the override.                 │
+│ --reset        NAME        Remove one global setting override (--settings    │
+│                            only).                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Diff (--diff SPEC) ─────────────────────────────────────────────────────────╮
 │ --diff-patch        PATH  Print one changed file's hunks from the comparison │
@@ -262,8 +273,11 @@ $ metab --help
 │ --max-depth                     INTEGER RANGE [x>=0]  Max walk depth.        │
 │                                                       [default: 20]          │
 │ --max-files                     INTEGER RANGE [x>=1]  Max files before       │
-│                                                       truncation.            │
-│                                                       [default: 500000]      │
+│                                                       truncation for this    │
+│                                                       walk; otherwise use    │
+│                                                       the global             │
+│                                                       inventory_max_files    │
+│                                                       setting.               │
 │ --type                          TOKEN                 Keep only files of     │
 │                                                       this type: an          │
 │                                                       extension (.md,        │
@@ -297,9 +311,6 @@ $ metab --help
 │                                                  [default: us-central1-b]    │
 │ --project            TEXT                        GCP project (only with      │
 │                                                  --gcp).                     │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Plugins (--plugins / --plugin / --doctor) ──────────────────────────────────╮
-│ --json          Emit structured JSON (plugin modes and --recent).            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Present (--present) ────────────────────────────────────────────────────────╮
 │ --dry-run                     Resolve ROOT and print where --present would   │
