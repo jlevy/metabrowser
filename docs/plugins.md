@@ -126,6 +126,10 @@ default = true
 EOF
 ```
 
+For a plugin you distribute, choose the SDK minor you support.
+Within that minor, declare the earliest patch that provides every feature your plugin
+uses. [The SDK Version](#the-sdk-version) explains how the host checks it.
+
 Save this renderer as `plugins/hello/index.js`.
 
 ```javascript
@@ -172,7 +176,7 @@ The `[plugin]` table supports:
 | `name` | yes | Stable lowercase URL and registry identifier. |
 | `display_name` | no | Human-readable diagnostics label. |
 | `version` | no | Plugin version string. |
-| `sdk_version` | no | Strongly recommended. It must equal `PLUGIN_SDK_VERSION`; an omitted value targets the original SDK, not the host’s current one, and is refused. |
+| `sdk_version` | no | Strongly recommended. Requires the host’s minor and a supported patch. An omitted value targets the original SDK. |
 | `extra_scripts` | no | Plain JavaScript filenames loaded before `index.js`. |
 | `extra_styles` | no | Plain CSS filenames loaded before the plugin’s selected-kind renderer mounts. |
 | `requires` | no | Names of the plugins whose exports this plugin loads with `mb.plugins.load`, and `table` for a plugin with a `[[table_source]]`; see [Declared Dependencies](#declared-dependencies). |
@@ -1506,13 +1510,15 @@ whose own policy loads nothing (`builtin_plugins/markdown/diagram-frame.js`;
 
 ### The SDK Version
 
-The SDK is versioned with the release, and the version is enforced.
-`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the contract this host provides.
-A manifest whose resolved `sdk_version` differs, including one that omits the field, is
-refused when it loads, with a message naming the required version, and `metab --doctor`
-reports the same problem first.
-There is no negotiation and no shim for an older surface: update the plugin against the
-release it targets and set `sdk_version` to match.
+`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the SDK version the host
+provides. A manifest declares a version such as `0.8.0`. The two-component form `0.8`
+means patch zero. Use `0.8` for patch zero when the plugin also supports a host that
+requires that exact spelling.
+The host accepts manifests for its own minor and any patch up to the one it provides.
+An omitted version targets the original SDK. The loader checks the version before
+validating the rest of the manifest.
+`metab --doctor` explains when to update Metabrowser or the plugin.
+Additions bump the patch and breaks bump the minor.
 A break is recorded in `CHANGELOG.md`, and until its release in
 [`changelog.d/`](../changelog.d/README.md);
 [Compatibility and Legacy Code](development.md#compatibility-and-legacy-code) explains

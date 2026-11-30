@@ -33,21 +33,45 @@ from metabrowser.keymap import view_key_error
 
 # SDK contract version
 
-# The browser SDK contract this host provides. A plugin declares the
-# contract it was written against and the loader rejects any other value,
-# so an SDK break surfaces as one clear message at load time instead of a
-# mystery failure inside a renderer.
-#
-# Bump this only when the contract actually breaks, and update every
-# built-in manifest in the same commit. The host ships no shims for older
-# values: an external plugin is expected to update and declare it. See
-# docs/development.md "Compatibility and Legacy Code".
+# The plugin SDK contract this host provides. An addition bumps the patch;
+# a break bumps the minor and updates every built-in manifest in the same
+# commit. Published two-component versions mean patch zero.
 PLUGIN_SDK_VERSION = "0.8"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
 # targets the only SDK that existed under that contract. Keep this value pinned
 # when PLUGIN_SDK_VERSION changes so omission fails the ordinary mismatch gate.
 _IMPLICIT_PLUGIN_SDK_VERSION = "0.1"
+_SDK_VERSION_PATTERN = re.compile(r"0\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?")
+
+
+def _parse_sdk_version(version: str) -> tuple[int, int] | None:
+    match = _SDK_VERSION_PATTERN.fullmatch(version)
+    if match is None:
+        return None
+    try:
+        return int(match[1]), int(match[2] or "0")
+    except ValueError:
+        # Manifest-supplied components can exceed Python's integer digit limit.
+        return None
+
+
+def _sdk_version_problem(name: str, version: str) -> str | None:
+    host = _parse_sdk_version(PLUGIN_SDK_VERSION)
+    assert host is not None, "invalid host plugin SDK version"
+    requested = _parse_sdk_version(version)
+    if requested is None:
+        return f"plugin '{name}' has invalid sdk_version {version!r}; use 0.MINOR[.PATCH]"
+    if requested[0] == host[0] and requested[1] <= host[1]:
+        return None
+    message = (
+        f"plugin '{name}' targets browser SDK {version!r}, "
+        f"but this Metabrowser provides {PLUGIN_SDK_VERSION!r}"
+    )
+    if requested > host:
+        return f"{message}; update Metabrowser for the required SDK"
+    return f"{message}; update the plugin for the current SDK and set sdk_version accordingly"
+
 
 # A Python distribution's name as PEP 508 allows one, without a version or extras.
 _DISTRIBUTION_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
@@ -447,10 +471,8 @@ class PluginInfo(BaseModel):
     sdk_version: str = Field(
         default=_IMPLICIT_PLUGIN_SDK_VERSION,
         description=(
-            "Metabrowser plugin SDK contract version this plugin targets. "
-            "An omitted value targets the original SDK 0.1. The resolved value "
-            "must equal the host's PLUGIN_SDK_VERSION; the host provides no "
-            "compatibility path for older SDKs."
+            "Plugin SDK version this plugin needs. The host must provide the same minor "
+            "and at least this patch. An omitted value targets the original SDK 0.1."
         ),
     )
     register_module: str | None = Field(
@@ -553,16 +575,9 @@ class PluginManifest(BaseModel):
         """
         problems: list[str] = []
 
-        # An SDK break is enforced, not absorbed. Refusing the plugin here
-        # names the required version so the author can update, instead of
-        # letting it load and fail later against a surface that moved.
-        if self.plugin.sdk_version != PLUGIN_SDK_VERSION:
-            problems.append(
-                f"plugin '{self.plugin.name}' targets browser SDK "
-                f"{self.plugin.sdk_version!r}, but this Metabrowser provides "
-                f"{PLUGIN_SDK_VERSION!r}; update the plugin for the current SDK "
-                "and set sdk_version accordingly"
-            )
+        sdk_problem = _sdk_version_problem(self.plugin.name, self.plugin.sdk_version)
+        if sdk_problem is not None:
+            problems.append(sdk_problem)
 
         # A plugin that requires itself is the shortest cycle; discovery refuses longer
         # ones, which need every manifest to see.
@@ -755,6 +770,15 @@ def load_manifest(path: Path) -> PluginManifest:
     """
     with path.open("rb") as f:
         data = tomllib.load(f)
+    # A manifest for a newer SDK can contain fields this schema has never seen.
+    plugin = data.get("plugin")
+    if isinstance(plugin, dict):
+        name = plugin.get("name")
+        version = plugin.get("sdk_version", _IMPLICIT_PLUGIN_SDK_VERSION)
+        if isinstance(name, str) and _PLUGIN_NAME.fullmatch(name) and isinstance(version, str):
+            problem = _sdk_version_problem(name, version)
+            if problem is not None:
+                raise ValueError(f"Plugin manifest {path} has 1 problem(s):\n  - {problem}")
     manifest = PluginManifest.model_validate(data)
     problems = manifest.validate_consistency()
     if problems:
