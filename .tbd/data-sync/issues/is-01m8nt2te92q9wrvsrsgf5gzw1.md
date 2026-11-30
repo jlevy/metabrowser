@@ -5,7 +5,7 @@ title: Release Metabrowser CLI 0.15.0
 kind: epic
 status: in_progress
 priority: 1
-version: 9
+version: 12
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -16,6 +16,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46413845573
     at: 2026-11-30T12:05:48.745Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/releases/tag/v0.15.0
+    at: 2026-11-30T18:02:00.351Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.15.0/
+    at: 2026-11-30T18:02:00.955Z
 delegate: codex@spud10
 labels:
   - linear
@@ -28,7 +34,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:45:28.390Z
-updated_at: 2026-11-30T12:05:50.062Z
+updated_at: 2026-11-30T18:02:02.071Z
 started_at: 2026-11-30T08:46:45.795Z
 extensions:
   linear:
@@ -39,4 +45,4 @@ Stabilize the in-scope CLI and browser fixes, verify and review the exact instal
 
 ## Notes
 
-Stable fixes and release-preparation PR #972 landed. Exact release commit 32575b57390ddebaa082075b5107aa966fba7f55 has green main CI and passing locked audits, distribution and installed-wheel checks. Four exact-head Astra reviews and nine live guided review steps passed. Preparation beads closed. Publication bead mb-3jx3 is held for exact release approval and the two standard relative timing dispositions. The local native app runs the verified product candidate.
+Metabrowser CLI 0.15.0 is published on GitHub and PyPI at 32575b57390ddebaa082075b5107aa966fba7f55. The tagged gate, external installs, registry files, local uv tool, and native app runtime passed verification. Publish bead mb-3jx3 is closed. The relative timings were accepted for this release and their cause-investigation beads remain open.
