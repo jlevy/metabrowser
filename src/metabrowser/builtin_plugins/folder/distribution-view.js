@@ -231,19 +231,15 @@ export function updateDistributionView(handle, model) {
 
   ensureDistributionBody(handle);
   handle.metric = model.metric === "size" ? "size" : "files";
-  if (handle.metricHeader) {
-    handle.metricHeader.textContent = handle.metric === "size" ? "Bytes" : "Files";
-  }
+  handle.lastRows = model.rows;
+  handle.lastGroupOrder = model.groups || [];
   if (handle.caption) {
     handle.caption.textContent = model.caption ?? "";
   }
   // The tally row the legend's shares are of, Total while Show ignored is on and Files
   // while it is off: the row whose segment of a family gives an entry's tooltip.
   handle.legendView?.update(model.legend ?? [], model.showIgnored ? "all" : "files");
-  // The rows are kept current while Details is closed. They are bounded — ten
-  // to a group and the families someone opened — so opening Details has
-  // nothing left to build and shows the numbers at once.
-  updateRows(handle, model.rows, model.groups || [], handle.metric);
+  updateRows(handle);
   if (!handle.status) {
     return;
   }
@@ -344,7 +340,7 @@ function toggleFamily(handle, key) {
   /** @type {FamilyMotion} */
   const motion = { key, closing, rows: [], animations: [] };
   handle.familyMotion = motion;
-  updateRows(handle, handle.lastRows, handle.lastGroupOrder, handle.metric, motion);
+  updateRows(handle, motion);
   /** @param {ReadonlyArray<SummaryRow>} rows */
   const collect = (rows) => {
     for (const row of rows) {
@@ -363,7 +359,7 @@ function toggleFamily(handle, key) {
     handle.familyMotion = null;
     clearFamilyMotion(motion);
     if (closing) {
-      updateRows(handle, handle.lastRows, handle.lastGroupOrder, handle.metric);
+      updateRows(handle);
     }
   };
   const focused = document.activeElement;
@@ -430,6 +426,9 @@ export function disposeDistributionView(handle) {
  */
 export function toggleDetails(handle) {
   handle.detailsExpanded = !handle.detailsExpanded;
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   applyDetailsState(handle);
 }
 
@@ -547,17 +546,21 @@ function ensureGroup(handle, descriptor) {
   return group;
 }
 
-/** @param {DistributionHandle} handle @param {ReadonlyArray<SummaryRow>} rows @param {ReadonlyArray<SummaryGroup>} groupOrder @param {string} metric @param {FamilyMotion | null} [motion] */
-function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
-  if (!handle.table) {
+/** @param {DistributionHandle} handle @param {FamilyMotion | null} [motion] */
+function updateRows(handle, motion = null) {
+  // A rollup can refresh many times behind the closed disclosure. Keep its last
+  // painted rows for the closing transition and draw the latest model on open.
+  if (!handle.table || !handle.detailsExpanded) {
     return;
   }
   if (handle.familyMotion !== motion) {
     stopFamilyMotion(handle);
   }
   const focused = /** @type {HTMLElement | null} */ (document.activeElement);
-  handle.lastRows = rows;
-  handle.lastGroupOrder = groupOrder;
+  const { lastRows: rows, lastGroupOrder: groupOrder, metric } = handle;
+  if (handle.metricHeader) {
+    handle.metricHeader.textContent = metric === "size" ? "Bytes" : "Files";
+  }
   const liveKeys = new Set();
   const liveCategories = new Set();
   /** @type {Array<SummaryRow>} */
@@ -717,12 +720,11 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
         "aria-label",
         `${handle.expandedFamilies.has(row.key) ? "Collapse" : "Expand"} ${row.label}`,
       );
-      const normalizedMetric = metric === "size" ? "size" : "files";
-      const isFiles = normalizedMetric === "files";
-      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${normalizedMetric}`;
+      const isFiles = metric === "files";
+      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${metric}`;
       updateMetricValue(
         rowHandle.metricValue,
-        normalizedMetric,
+        metric,
         isFiles ? row.files : row.bytes,
         isFiles ? row.filesText : row.bytesText,
         handle.metricClasses,
