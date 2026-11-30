@@ -106,8 +106,12 @@ $ metab --help
 │                                               inventory_provider in          │
 │                                               config.yml, then the default,  │
 │                                               python. Applies when serving,  │
-│                                               walking, and to --api, --show, │
-│                                               and --check-api.               │
+│                                               to --api, --show, and          │
+│                                               --check-api, and to --walk's   │
+│                                               JSON, YAML, and filtered       │
+│                                               output; its plain text report  │
+│                                               and --stream are the Python    │
+│                                               walker's.                      │
 │ --path                      TEXT              Serve and present: relative    │
 │                                               path from ROOT to select on    │
 │                                               launch. Walk: subtree for a    │

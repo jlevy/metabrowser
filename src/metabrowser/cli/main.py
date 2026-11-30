@@ -668,8 +668,9 @@ def _metab(
         "is experimental, and the `fdu` extra installs it. "
         f"Without it, the variable {INVENTORY_PROVIDER_ENV} chooses, then "
         f"{INVENTORY_PROVIDER_SETTING} in config.yml, then the default, "
-        f"{DEFAULT_INVENTORY_PROVIDER.value}. Applies when serving, walking, and to --api, "
-        "--show, and --check-api.",
+        f"{DEFAULT_INVENTORY_PROVIDER.value}. Applies when serving, to --api, --show, and "
+        "--check-api, and to --walk's JSON, YAML, and filtered output; its plain text "
+        "report and --stream are the Python walker's.",
         rich_help_panel=_PANEL_SHARED,
         show_default=False,
     ),

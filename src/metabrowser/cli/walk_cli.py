@@ -22,6 +22,7 @@ from metabrowser.inventory_engine.contract import (
     QueryWorkLimitError,
     parse_inventory_path,
 )
+from metabrowser.inventory_engine.selection import InventoryProvider, provider_selection
 from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.settings import RECENT_WINDOW_SECONDS
 from metabrowser.tree_filter import TreeFilter, parse_recency, parse_types
@@ -127,6 +128,28 @@ def run_walk(
             raise CLIError(inventory_outcome(error).message()) from error
 
 
+def _note_python_walker(*, stream: bool) -> None:
+    """Say, as one `Warning:` line, that this walk is the Python walker's whatever engine
+    was chosen, when one other than the Python provider was.
+
+    The text report without a filter and the record stream are the Python walker's own
+    output (`walk.walk_report`, `walk.stream_dump_lines`), not a provider's projection,
+    until they are routed through the inventory runtime (mb-iyu7); JSON and YAML, and a
+    filtered report, are the chosen provider's.
+    """
+
+    selection = provider_selection()
+    if selection.provider is InventoryProvider.PYTHON:
+        return
+    output = "--walk --stream prints its records" if stream else "--walk prints its text report"
+    engine = selection.provider.value
+    typer.echo(
+        f"Warning: {output} from the Python walker, not the {engine} engine chosen "
+        f"{selection.origin}; --format json or yaml walks with {engine}.",
+        err=True,
+    )
+
+
 def _run_walk(
     root: Path,
     fmt: str,
@@ -172,6 +195,9 @@ def _run_walk(
             "requires --all-at-once; the streaming surface is unfiltered",
             param_hint="--type/--age/--min-size/--no-ignored",
         )
+
+    if (fmt == "text" and not tree_filter.active) or stream:
+        _note_python_walker(stream=stream)
 
     if fmt == "text":
         if detail not in DETAIL_LEVELS:

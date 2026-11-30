@@ -23,10 +23,15 @@ import pytest
 import yaml
 
 from metabrowser import walker
+from metabrowser.cli import walk_cli
 from metabrowser.inventory_engine.providers.python_inventory import (
     _PythonInventoryStore as PythonInventoryStore,
 )
-from metabrowser.inventory_engine.selection import UnknownInventoryProviderError
+from metabrowser.inventory_engine.selection import (
+    InventoryProvider,
+    ProviderSelection,
+    UnknownInventoryProviderError,
+)
 from metabrowser.walk import (
     build_tree_envelope,
     collect_stream,
@@ -423,3 +428,43 @@ def test_tree_dump_honors_inventory_provider_selection(
         match="METABROWSER_INVENTORY_PROVIDER 'unavailable-provider' is not an inventory",
     ):
         asyncio.run(build_tree_envelope(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("fmt", "stream", "types", "warned"),
+    [
+        ("text", False, (), True),
+        ("json", True, (), True),
+        ("json", False, (), False),
+        ("text", False, ("md",), False),
+    ],
+    ids=["text", "stream", "json", "filtered-text"],
+)
+def test_walk_says_when_its_output_is_the_python_walkers_not_the_chosen_engine(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fmt: str,
+    stream: bool,
+    types: tuple[str, ...],
+    warned: bool,
+) -> None:
+    """The unfiltered text report and the record stream are the Python walker's output
+    whichever engine was chosen (mb-iyu7), so a walk that chose another says so on
+    stderr; JSON, YAML, and a filtered report come from the chosen engine and say
+    nothing."""
+
+    (tmp_path / "notes.md").write_text("notes\n")
+    chosen = ProviderSelection(requested="fdu", source="flag", provider=InventoryProvider.FDU)
+    monkeypatch.setattr(walk_cli, "provider_selection", lambda: chosen)
+    # Only what the warning says is under test; the walk itself runs on the Python provider.
+    monkeypatch.setattr(walk_cli, "dump_tree", lambda *_args, **_kwargs: "{}\n")
+    monkeypatch.setattr(walk_cli, "filtered_walk_report", lambda *_args, **_kwargs: "")
+    walk_cli.run_walk(tmp_path, fmt=fmt, stream=stream, max_depth=5, max_files=100, types=types)
+    warning = [line for line in capsys.readouterr().err.splitlines() if "Python walker" in line]
+    if not warned:
+        assert warning == []
+        return
+    (line,) = warning
+    assert line.startswith("Warning: --walk ")
+    assert "not the fdu engine chosen from --inventory-provider" in line
