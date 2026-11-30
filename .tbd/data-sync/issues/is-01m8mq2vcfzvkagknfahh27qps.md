@@ -3,9 +3,9 @@ type: is
 id: is-01m8mq2vcfzvkagknfahh27qps
 title: Use regular text for YAML and JSON source keys
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 10
+version: 11
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/967
@@ -26,7 +26,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:33:49.196Z
-updated_at: 2026-11-29T23:35:17.173Z
+updated_at: 2026-11-30T01:09:58.284Z
 started_at: 2026-11-29T22:34:35.148Z
+closed_at: 2026-11-30T01:09:58.282Z
+close_reason: "Merged PR #967 as febffde168a52582ddf418e707f86e3200b0465e from exact approved head 4703df5a802abfc9db26a6917757feb499afbb5f. Astra Review D approved, standard CI 46324353008, full verify 46324367526, and current main 46329693699 passed. The collapsed Markdown quoted-key Pygments case is tracked separately in mb-lw8o."
+resolution: null
+duplicate_of: null
 ---
 Match structured Values and Tree key paint in YAML and JSON Source, Markdown excerpts, and syntax-highlighted diffs in both themes. Keep scalar values highlighted and limit the change to structured keys.
