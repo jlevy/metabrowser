@@ -5,7 +5,7 @@ title: Attribute repeated relative interaction timing in CLI 0.15.0
 kind: bug
 status: in_progress
 priority: 2
-version: 7
+version: 15
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46376113377
@@ -22,6 +22,21 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/980
     at: 2026-11-30T08:17:40.201Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46389654602
+    at: 2026-11-30T09:22:28.267Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46389654604
+    at: 2026-11-30T09:22:28.280Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46396737071
+    at: 2026-11-30T10:11:46.265Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46398929566
+    at: 2026-11-30T10:46:43.146Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46402939033
+    at: 2026-11-30T10:46:43.148Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -31,11 +46,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:03:29.505Z
-updated_at: 2026-11-30T08:17:40.202Z
+updated_at: 2026-11-30T11:07:42.627Z
 started_at: 2026-11-30T08:03:30.159Z
 ---
 Exp-133 passed hard budgets, exact row and tally comparison, and the relative first-byte checks. Synthetic sentinel interaction p95 crossed 1.3x twice at 16 to 32 ms. Use the independent exp-134 repeat, a same-wheel control, and an event-phase trace to distinguish product scheduling or rendering work from quantization and browser-phase variability before release.
 
 ## Notes
 
-Independent exp-134 reproduced four 16 to 32 ms interaction p95 crossings, making six crossings across ten original matched pairs. App correctness and hard budgets passed. The measurement clicks a 3px sentinel during indexing; retained raw traces in these two releases lack processing timestamps. The same-wheel control is exp-135 and the traced two-build repeat is exp-136. An isolated Folder Overview candidate defers hidden Details row writes; first-open feel and an exact relative comparison must be confirmed before attributing the issue or proceeding with publication.
+Exact merged product 996b8c10b passed full verification. The standard exp-138 release hold retains 16→32 and 16→24 ms paired interaction crossings. Exp-141 recorded 16 standard profiles and refused all 16 sidecars. Corrected exp-142 reconstructed every retained profiler group and native presentation-feedback endpoint. Both complete release-vs-candidate p95 pairs were 32→16 ms. The byte-identical candidate control also moved 32→16 and 16→24 ms in capture order, with unrounded variation concentrated after handling. There is no product-specific attribution, and the earlier release hold stays visible pending a fix or explicit acceptance under docs/publishing.md.

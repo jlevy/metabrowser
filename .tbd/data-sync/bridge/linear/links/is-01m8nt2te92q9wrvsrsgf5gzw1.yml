@@ -1,0 +1,21 @@
+base:
+  assignee: null
+  description_hash: sha256v7:2d1f9aaaeb1d7cafad18e3e4c1b8e6bb44c6bf09ff2417c098af149fffeb0203
+  labels:
+    - linear
+    - Improvement
+    - release
+  priority: 1
+  slot: in_progress
+  status: in_progress
+  title: Release Metabrowser CLI 0.15.0
+bead_id: is-01m8nt2te92q9wrvsrsgf5gzw1
+external_id: ccd267a9-26fc-48b4-a59a-335b418f4353
+external_key: OS-638
+external_url: https://linear.app/finterm-ai/issue/OS-638/release-metabrowser-cli-0150
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-11-30T08:49:37.391Z
+state: linked
+synced_at: 2026-11-30T08:49:53.394Z
+type: lk
