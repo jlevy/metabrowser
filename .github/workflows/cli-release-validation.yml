@@ -1,15 +1,15 @@
-name: CLI 0.14.1 release validation
+name: CLI 0.15.0 release validation
 
 on:
   push:
-    branches: [codex/cli-0141-release-validation]
+    branches: [codex/cli-0150-release-validation]
 
 permissions:
   contents: read
 
 env:
   CONTROL_SHA: b0c894fe71f927827b0a30ea9f366e3ad04f24d3
-  CANDIDATE_SHA: febffde168a52582ddf418e707f86e3200b0465e
+  CANDIDATE_SHA: 2a1cb338a9a53d22846932d7b0fdc00b3cf813b1
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
@@ -133,13 +133,13 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-132-cli-0141-${CANDIDATE_SHA:0:12}-v0140
-          candidate_label=exp-132-cli-0141-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-133-cli-0150-${CANDIDATE_SHA:0:12}-v0140
+          candidate_label=exp-133-cli-0150-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
           capture_probe="$support/diagnostic-probe.js"
-          python3 - "$PWD/explorations/performance-loop/probe.js" "$capture_probe" <<'PYTHON'
+          uv --config-file uv.toml run --frozen python - "$PWD/explorations/performance-loop/probe.js" "$capture_probe" <<'PYTHON'
           from pathlib import Path
           import sys
 
@@ -213,7 +213,7 @@ jobs:
             test "$("$support/browser-env/bin/metab" --version)" = "metab $expected"
             "${bench[@]}" serve --metab "$support/browser-env/bin/metab" \
               --artifact "$wheel" --build-ref "$ref" \
-              --tree "$support/project-10" --files "$count" --exp exp-132 --label "$label"
+              --tree "$support/project-10" --files "$count" --exp exp-133 --label "$label"
           }
 
           wait_for_http() {
@@ -365,7 +365,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-0141-release-comparison-${{ env.CANDIDATE_SHA }}
+          name: cli-0150-exp-133-${{ env.CANDIDATE_SHA }}
           path: ${{ runner.temp }}/mb-release-comparison/evidence
           if-no-files-found: warn
           retention-days: 7
