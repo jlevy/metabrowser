@@ -65,6 +65,8 @@ const check = (label, ok, detail = "") => {
 // the move, which ends the node ID Chrome gave the node, came between DOM.querySelector
 // and CSS.getPlatformFontsForNode ("Could not find node with given id", in CI). So a probe
 // waits for its text outside any inert subtree, where the shell leaves it.
+// A commit body also holds hidden plain text in the pane while its Markdown arrives.
+// Wait for the visible text holder, which can replace that placeholder.
 const MARK = `async (probes, waitMs, pollMs) => {
   const unstaged = (node) => node.closest("[inert]") === null;
   const holder = (probe) => {
@@ -73,7 +75,7 @@ const MARK = `async (probes, waitMs, pollMs) => {
     return [scope, ...scope.querySelectorAll("*")].find((node) =>
       [...node.childNodes].some(
         (child) => child.nodeType === 3 && child.textContent.includes(probe.text),
-      ),
+      ) && getComputedStyle(node).visibility === "visible",
     ) ?? null;
   };
   // The probe's h2, by its text, when the probe names one.
@@ -103,6 +105,21 @@ const MARK = `async (probes, waitMs, pollMs) => {
     span.remove();
     return family;
   };
+  const codeStyle = (scope, selector, blockToken) => {
+    const code = scope.querySelector(selector);
+    if (!code) return null;
+    const { fontSize, fontFamily } = getComputedStyle(code);
+    const parent = code.parentElement;
+    if (!blockToken) {
+      return { fontSize, fontFamily, expectedSize: getComputedStyle(parent).fontSize };
+    }
+    const sample = document.createElement("span");
+    sample.style.fontSize = "var(" + blockToken + ")";
+    parent.append(sample);
+    const expectedSize = getComputedStyle(sample).fontSize;
+    sample.remove();
+    return { fontSize, fontFamily, expectedSize };
+  };
   return {
     html: [document.documentElement.dataset.proseFont, document.documentElement.dataset.appFont],
     stacks: {
@@ -111,12 +128,19 @@ const MARK = `async (probes, waitMs, pollMs) => {
       "serif system": reference("--app-serif-system"),
       // What the rest of the chrome reads, whatever it resolves to.
       chrome: reference("--font-sans"),
+      mono: reference("--font-mono"),
     },
     probes: probes.map((probe) => {
       const node = holder(probe);
       if (node === null) return { name: probe.name, missing: true };
       node.setAttribute("data-face-probe", probe.name);
-      const found = { name: probe.name, family: getComputedStyle(node).fontFamily };
+      const found = {
+        name: probe.name,
+        family: getComputedStyle(node).fontFamily,
+        code: probe.code?.map(([selector, blockToken]) =>
+          codeStyle(node.closest(probe.selector), selector, blockToken),
+        ),
+      };
       if (probe.heading !== undefined) {
         const h2 = heading(probe);
         if (h2 === null) return { ...found, h2: null };
@@ -140,7 +164,9 @@ const PLACE = `(async () => {
   await mb.ensureKindAssets("diff");
   await mb.ensureAsset("inert-html");
   const inert = window.MetabrowserInertHtml;
-  const { appendBlocks, sanitizeBlock } = await import("/plugin-static/diff/diff-markdown.js");
+  const { blockRow, changeRuns, sanitizeBlock } = await import(
+    "/plugin-static/diff/diff-markdown.js"
+  );
   const place = (name, chain, content) => {
     const outer = document.createElement("div");
     outer.setAttribute("data-face-place", name);
@@ -167,19 +193,21 @@ const PLACE = `(async () => {
     }
   }
   place("chrome-prose", [["div", "github-pull-text chrome-prose"], ["div", "metabrowser-kpress-host"]], article);
-  // A Markdown file in Changes: diff-markdown.js's article and block rows, in its section
-  // of the diff view, in the pull request page.
+  // A Markdown file in Changes: diff-markdown.js's article and block rows, in their change
+  // and run, in its section of the diff view, in the pull request page.
   const rendered = document.createElement("article");
   rendered.className = "kpress kpress-inert diff-markdown";
   const blocks = document.createDocumentFragment();
   const template = document.createElement("template");
-  appendBlocks(
-    blocks,
-    [
-      { kind: "added", html: "<h2>A section among the changes</h2>" },
-      { kind: "added", html: "<p>A Markdown file among a pull request's changes.</p>" },
-    ],
-    (html) => sanitizeBlock(html, inert, template, document, () => false),
+  const build = (html) => sanitizeBlock(html, inert, template, document, () => false);
+  blocks.append(
+    ...changeRuns(
+      [
+        { kind: "added", html: "<h1>Comparison (<code>current</code>)</h1>" },
+        { kind: "added", html: "<h2>A section among the changes <code>check</code></h2>" },
+        { kind: "added", html: "<p>A Markdown file among a pull request's changes. <code>result</code></p>" },
+      ].map((block) => blockRow(block, build)),
+    ),
   );
   rendered.append(blocks);
   place(
@@ -200,12 +228,16 @@ const PLACE = `(async () => {
     node.innerHTML = html;
     return node;
   };
-  place("md-body", [], view("<h2>A plugin's section</h2><p>A plugin's Markdown view.</p>"));
+  place("md-body", [], view(
+    "<h1>Report (<code>summary</code>)</h1>" +
+    "<h2>A plugin's section <code>details</code></h2>" +
+    "<p>A plugin's Markdown view.</p><pre><code>example --help</code></pre>",
+  ));
   // What view-composition.js writes into a view whose render threw.
   place(
     "md-body-message",
     [],
-    view('<div class="preview-empty" role="alert">Could not display this view. Refresh the page to try again.</div>'),
+    view('<div class="preview-empty" role="alert">Could not display this view. Reload the page to try again.</div>'),
   );
   place(
     "md-body-chrome-prose",
@@ -227,6 +259,14 @@ const PAGES = [
         selector: ".metabrowser-markdown-document",
         text: "A paragraph of document prose",
         heading: "A document section",
+        code: [
+          ["h1 > code"],
+          ["h2 a code"],
+          ["p em code"],
+          ["th code"],
+          ["td code"],
+          ["pre > code", "--kpress-font-size-mono"],
+        ],
       },
       {
         name: "chrome prose's KPress Markdown",
@@ -234,6 +274,7 @@ const PAGES = [
         selector: '[data-face-place="chrome-prose"]',
         text: "A message about the content.",
         heading: "A message section",
+        code: [["h1 > code"]],
       },
       {
         name: "a Markdown file in a pull request's Changes",
@@ -241,6 +282,7 @@ const PAGES = [
         selector: '[data-face-place="changes"]',
         text: "A Markdown file among",
         heading: "A section among the changes",
+        code: [["h1 > code"], ["h2 > code"], ["p > code"]],
       },
       {
         name: "a plugin's md-body Markdown",
@@ -248,6 +290,7 @@ const PAGES = [
         selector: '[data-face-place="md-body"]',
         text: "A plugin's Markdown view.",
         heading: "A plugin's section",
+        code: [["h1 > code"], ["h2 > code"], ["pre > code", "--mono-block-font-size"]],
         // The md-body fallback's own h2, which no rule sets italic.
         fallback: true,
       },
@@ -278,6 +321,7 @@ const PAGES = [
         selector: ".folder-overview-panel .metabrowser-markdown-document",
         text: "A paragraph of README prose",
         heading: "A README section",
+        code: [["h1 > code"], ["p > code"]],
       },
     ],
   },
@@ -289,6 +333,7 @@ const PAGES = [
         kind: CHROME,
         selector: ".git-commit-body",
         text: "A commit body paragraph",
+        code: [["p > code"]],
       },
     ],
   },
@@ -374,6 +419,18 @@ async function main() {
             if (found.missing) {
               check(`${label} is shown`, false);
               continue;
+            }
+            for (const [index, [selector]] of (probe.code ?? []).entries()) {
+              const code = found.code[index];
+              check(
+                `${label}: ${selector} uses its text role's size and the mono face`,
+                code != null &&
+                  code.fontSize === code.expectedSize &&
+                  code.fontFamily === read.stacks.mono,
+                code
+                  ? `${code.fontSize}, expected ${code.expectedSize}; ${code.fontFamily}`
+                  : "no code shown",
+              );
             }
             const serif = probe.kind === DOCUMENT && prose === "serif";
             if (probe.heading !== undefined) {

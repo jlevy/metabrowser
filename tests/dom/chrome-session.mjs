@@ -31,8 +31,13 @@ export const START_ATTEMPTS = 2;
 // The end of a start's stderr kept for its failure, each chunk marked with the seconds
 // since the spawn it arrived at: about 20 of Chrome's log lines.
 const STDERR_TAIL_CHARS = 3000;
-// How long Chrome is given to exit once signalled, a session's at its close (SIGTERM) and
-// a failed start's (SIGKILL), before its profile is removed.
+// How long Chrome is given to exit once signalled: a session's at its close (SIGTERM,
+// then, if it is still up, SIGKILL) and a failed start's (SIGKILL), before its profile is
+// removed. Chrome's exit after SIGTERM is not bounded by anything it does: on a Mac at a
+// load average of 110 to 230 it took 5 to 35 s, with the checks done in 4 s, and the
+// session's process cannot exit while Chrome runs, so a close that only waited and gave up
+// held the whole session to its test's bound (tests/test_title_prefix_chrome.py).
+// SIGKILL ends it at once; nothing a test reads is left for a graceful exit to write.
 const EXIT_WAIT_MS = 5000;
 // How often a start looks again at DevToolsActivePort and at the port.
 const POLL_MS = 50;
@@ -65,18 +70,37 @@ const seconds = (ms) => (ms / 1000).toFixed(1);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Wait for *exited*, at most EXIT_WAIT_MS. The bound is cleared once Chrome exits: left
+ * Wait for *exited*, at most *waitMs*. The bound is cleared once Chrome exits: left
  * pending, it held every session's process open 5 s after its last check.
  * @param {Promise<unknown>} exited
+ * @param {number} [waitMs]
  */
-async function exitedWithin(exited) {
+async function exitedWithin(exited, waitMs = EXIT_WAIT_MS) {
   /** @type {NodeJS.Timeout | undefined} */
   let bound;
-  await Promise.race([
-    exited,
-    new Promise((resolve) => (bound = setTimeout(resolve, EXIT_WAIT_MS))),
-  ]);
+  await Promise.race([exited, new Promise((resolve) => (bound = setTimeout(resolve, waitMs)))]);
   clearTimeout(bound);
+}
+
+/**
+ * Stop a Chrome the session is done with, and leave nothing of it holding this process
+ * open. SIGTERM first, so a Chrome that exits promptly closes its profile cleanly, then
+ * SIGKILL after *waitMs* if it is still up, then the end of the stderr pipe: a helper that
+ * outlived the browser holds that pipe's other end, and a pipe node still reads keeps
+ * node from exiting. Whatever helper is left is the caller's process group to stop
+ * (tests/process_group.py).
+ * @param {import("node:child_process").ChildProcess} chrome
+ * @param {Promise<unknown>} exited
+ * @param {number} [waitMs]
+ */
+export async function stopChrome(chrome, exited, waitMs = EXIT_WAIT_MS) {
+  chrome.kill("SIGTERM");
+  await exitedWithin(exited, waitMs);
+  if (chrome.exitCode === null && chrome.signalCode === null) {
+    chrome.kill("SIGKILL");
+    await exitedWithin(exited, waitMs);
+  }
+  chrome.stderr?.destroy();
 }
 
 /**
@@ -131,12 +155,28 @@ async function abandon(chrome, exited, profile, spawned) {
  * from DevToolsActivePort, an answer on it, and a socket open to its page. A start that
  * fails is abandoned and says why, with the end of what Chrome wrote to stderr.
  * @param {string} bin @param {string} profiles @param {number} width @param {number} height
- * @param {number} boundMs
+ * @param {number} boundMs @param {string[]} args @param {number | undefined} minimumFontSize
  */
-async function startChrome(bin, profiles, width, height, boundMs) {
+async function startChrome(bin, profiles, width, height, boundMs, args, minimumFontSize) {
   const began = Date.now();
   const deadline = began + boundMs;
   const profile = fs.mkdtempSync(path.join(profiles, "chrome-"));
+  if (minimumFontSize !== undefined) {
+    // Use the real accessibility preference so layout uses the browser’s clamped
+    // font metrics rather than changing the stylesheet’s type tokens.
+    fs.mkdirSync(path.join(profile, "Default"));
+    fs.writeFileSync(
+      path.join(profile, "Default", "Preferences"),
+      JSON.stringify({
+        webkit: {
+          webprefs: {
+            minimum_font_size: minimumFontSize,
+            minimum_logical_font_size: minimumFontSize,
+          },
+        },
+      }),
+    );
+  }
   const chrome = spawn(
     bin,
     [
@@ -144,9 +184,16 @@ async function startChrome(bin, profiles, width, height, boundMs) {
       "--remote-debugging-port=0",
       "--no-first-run",
       "--no-default-browser-check",
+      // A new profile installs Google Chrome's default apps from two CRX files, which it
+      // copies into the system temporary directory a few seconds after it starts and
+      // leaves there, stopped by SIGTERM or SIGKILL alike: 401 KiB a session. That
+      // directory held 2,958 of them, 576 MiB, on 2026-11-24. A test in
+      // tests/test_chrome_starts.py holds this.
+      "--disable-default-apps",
       "--force-device-scale-factor=1",
       `--window-size=${width},${height}`,
       `--user-data-dir=${profile}`,
+      ...args,
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
@@ -253,10 +300,10 @@ async function startChrome(bin, profiles, width, height, boundMs) {
  * and the last failure, or a start cut off at its bound, throws with every start's reason
  * and the last one's stderr. The suite's warm-up (tests/dom/chrome-warm-up.mjs) makes one
  * long start, and the test of the starts (tests/dom/chrome-start-retry.mjs) short ones;
- * every session takes the defaults.
+ * other sessions use the default retry timing.
  * @param {string} bin
  * @param {{profiles: string, width?: number, height?: number, startBoundMs?: number,
- *   attempts?: number}} options
+ *   attempts?: number, args?: string[], minimumFontSize?: number}} options
  */
 export async function launchChrome(
   bin,
@@ -266,12 +313,22 @@ export async function launchChrome(
     height = 900,
     startBoundMs = START_BOUND_MS,
     attempts = START_ATTEMPTS,
+    args = [],
+    minimumFontSize,
   },
 ) {
   /** @type {string[]} */
   const failures = [];
   for (let attempt = 1; ; attempt += 1) {
-    const start = await startChrome(bin, profiles, width, height, startBoundMs);
+    const start = await startChrome(
+      bin,
+      profiles,
+      width,
+      height,
+      startBoundMs,
+      args,
+      minimumFontSize,
+    );
     if (start.ok) {
       noteStart({ attempt, ok: true, ms: start.ms });
       return session(start);
@@ -357,8 +414,7 @@ function session({ chrome, exited, profile, socket }) {
   };
   const close = async () => {
     socket.close();
-    chrome.kill();
-    await exitedWithin(exited);
+    await stopChrome(chrome, exited);
     fs.rmSync(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
   };
   return { close, evaluate, on, send, waitFor };

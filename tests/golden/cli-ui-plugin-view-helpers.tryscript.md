@@ -30,7 +30,7 @@ run, and asking again fetches only what failed.
 $ node tests/dom/plugin-view-helpers-session.js
 {
   "withoutACompositor": {
-    "helpersBefore": "0 of 16",
+    "helpersBefore": "0 of 17",
     "requestedTogether": [
       "link rel=stylesheet /plugin-static/fixture-kind/styles.css",
       "link rel=modulepreload <the plugin's module>",
@@ -47,7 +47,7 @@ $ node tests/dom/plugin-view-helpers-session.js
         "module evaluation: a Source view with a gutter of 1 lines"
       ]
     },
-    "helpersAfter": "16 of 16",
+    "helpersAfter": "17 of 17",
     "pluginCode": [
       "module evaluation: a Source view with a gutter of 1 lines",
       "render: a Source view with a gutter of 2 lines",
@@ -87,7 +87,7 @@ $ node tests/dom/plugin-view-helpers-session.js
   "whenTemplatesCannotBeFetched": {
     "whileHeld": {
       "loading": "pending",
-      "helpers": "16 of 16",
+      "helpers": "17 of 17",
       "templateRequests": 1,
       "pluginCode": []
     },
@@ -138,6 +138,49 @@ $ node tests/dom/plugin-view-helpers-session.js
       "mounted": [
         "source header"
       ]
+    }
+  },
+  "repositoryLinkReadiness": {
+    "plainFolder": {
+      "state": "no resolver",
+      "requests": []
+    },
+    "slow": {
+      "beforeDeadline": {
+        "states": [
+          "pending",
+          "pending"
+        ],
+        "deadlines": 1
+      },
+      "timedOut": [
+        "no resolver",
+        "no resolver",
+        "no resolver"
+      ],
+      "afterLateSuccess": "ready",
+      "originalStatesAfterSuccess": [
+        "no resolver",
+        "no resolver"
+      ],
+      "requests": [
+        "script /static/git-path.js",
+        "script /static/repository-links.js"
+      ],
+      "remainingTimers": 0
+    },
+    "retry": {
+      "failure": {
+        "state": "no resolver",
+        "deadlines": 0
+      },
+      "recovered": "ready",
+      "requests": [
+        "script /static/git-path.js",
+        "script /static/repository-links.js",
+        "script /static/repository-links.js"
+      ],
+      "remainingTimers": 0
     }
   }
 }

@@ -4,7 +4,7 @@
 // tree paints. Two things are here instead, in one file because nothing uses either
 // without the other: a Source view's line gutter and `#L` anchors
 // (`window.MetabrowserSourceLineAnchors`), and the SDK helpers that build a view's
-// markup -- the Source surface, ref chips and their sibling copy controls, the copy
+// markup -- the Source surface, ref chips and their action menus, the copy
 // wrapper, age labels and the partial-content notice -- with
 // the syntax service, since nothing asks for a token until a view shows code.
 //
@@ -136,6 +136,26 @@
       index = text.indexOf("\n", index + 1);
     }
     return text.endsWith("\n") ? lines : lines + 1;
+  }
+
+  /**
+   * A source view's text with every line ending as LF: CRLF and a lone CR each become
+   * one LF. It is what countLines counts and what a copy takes. A view's first render
+   * and each part Load more appends go through this one function, so the text reads
+   * the same however it was loaded.
+   *
+   * A file is loaded in parts cut at byte offsets, which can fall between a CR and its
+   * LF. `afterCarriageReturn` says the text loaded before this one ended with a CR,
+   * which was shown as a line ending already; an LF that starts this text is the rest
+   * of that ending and adds no line. So the parts of a text, each normalized with the
+   * flag for the part before it, join to the whole text normalized.
+   *
+   * @param {string} text
+   * @param {boolean} [afterCarriageReturn]
+   */
+  function normalizeLineEndings(text, afterCarriageReturn = false) {
+    const rest = afterCarriageReturn && text.startsWith("\n") ? text.slice(1) : text;
+    return rest.includes("\r") ? rest.replace(/\r\n?/g, "\n") : rest;
   }
 
   /**
@@ -285,14 +305,17 @@
    * (builtin_plugins/github/urls.py). Null leaves the choice to the file's views.
    *
    * @param {Target | null | undefined} target
-   * @returns {"source" | null}
+   * @returns {"source" | "table" | null}
    */
   function preferredView(target) {
     if (!target) {
       return null;
     }
     const plain = (target.query || "").split("&").includes("plain=1");
-    return plain || parse(target.fragment) ? "source" : null;
+    if (plain || parse(target.fragment)) {
+      return "source";
+    }
+    return new URLSearchParams(target.query).has("table") ? "table" : null;
   }
 
   /**
@@ -315,9 +338,14 @@
    * read, because the code already has the lines; `mount` sets its value.
    *
    * @param {string} text
+   * @param {number} [lineStart] The excerpt's first line in its host document.
    */
-  function gutterHtml(text) {
+  function gutterHtml(text, lineStart) {
     const lines = countLines(text);
+    if (lineStart !== undefined) {
+      const numbers = Array.from({ length: lines }, (_unused, index) => lineStart + index);
+      return `<span class="source-line-numbers" aria-hidden="true">${numbers.join("\n")}</span>`;
+    }
     return (
       '<span class="source-line-numbers" role="slider" tabindex="0" aria-label="Line numbers" ' +
       `aria-orientation="vertical" aria-valuemin="1" aria-valuemax="${Math.max(1, lines)}" ` +
@@ -755,6 +783,7 @@
     lineAt,
     mount,
     nextFragment,
+    normalizeLineEndings,
     parse,
     preferredView,
     refresh,
@@ -777,12 +806,19 @@
   const lineAnchors = definedLineAnchors;
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
 
-  /** Shared branch/tag markup. `name` is the raw copy value, independent of its label.
-   * @param {string} name
-   * @param {{label?:string,kind?:string,trunk?:boolean,head?:boolean,copy?:"inline"|"sibling"|false}} [options]
+  /**
+   * @typedef {{
+   *   label?: string, kind?: string, trunk?: boolean, head?: boolean,
+   *   menu?: "inline" | "sibling" | false, copy?: "inline" | "sibling" | false,
+   *   ref?: string, repository?: string | null, snapshot?: string, current?: boolean,
+   * }} RefChipOptions
    */
-  function refChipHtml(name, options = {}) {
+
+  /** @param {string} name @param {RefChipOptions} options */
+  function refChipParts(name, options) {
     const kind = options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local";
+    const menu = options.menu ?? options.copy ?? "inline";
+    const label = options.label ?? name;
     const classes = ["git-ref", `git-ref-${kind}`];
     if (options.trunk) {
       classes.push("git-ref-trunk");
@@ -790,65 +826,75 @@
     if (options.head) {
       classes.push("git-ref-head");
     }
-    const copy = options.copy ?? "inline";
-    if (copy) {
-      classes.push("git-ref-copyable");
+    if (menu === "inline") {
+      classes.push("git-ref-action", "disclosure-toggle");
     }
+    return {
+      tag: menu === "inline" ? "button" : "span",
+      className: classes.join(" "),
+      label,
+      action: menu
+        ? JSON.stringify({
+            name,
+            label,
+            kind,
+            ref: options.ref,
+            repository: options.repository,
+            snapshot: options.snapshot,
+            current: options.current,
+          })
+        : null,
+    };
+  }
+
+  const refCaret = () =>
+    `<span class="git-ref-menu-caret" aria-hidden="true">${global.MetabrowserIcons?.toggle ?? ""}</span>`;
+
+  /** @param {string} name @param {RefChipOptions} [options] */
+  function refChipHtml(name, options = {}) {
+    const { tag, className, label, action } = refChipParts(name, options);
+    const button = tag === "button";
     return (
-      `<span class="${classes.join(" ")}" data-tip-text="${escapeHtml(options.label ?? name)}"` +
-      (copy === "sibling" ? ` data-ref-copy="${escapeHtml(name)}"` : "") +
-      ">" +
-      `<span class="git-ref-label">${escapeHtml(options.label ?? name)}</span>` +
-      (copy === "inline" ? refCopyHtml(name) : "") +
-      "</span>"
+      `<${tag} class="${className}" data-tip-text="${escapeHtml(label)}"` +
+      (action ? ` data-ref-menu="${escapeHtml(action)}"` : "") +
+      (button
+        ? ` type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(label)}"${delegateOwnerAttribute()}`
+        : "") +
+      `><span class="git-ref-label">${escapeHtml(label)}</span>` +
+      (button ? refCaret() : "") +
+      `</${tag}>`
     );
   }
 
-  /** @param {string} name */
-  function refCopyHtml(name) {
-    const label = `Copy ref ${name}`;
-    return (
-      `<button type="button" class="icon-btn git-ref-copy" data-mb-copy="text"` +
-      ` data-mb-copy-text="${escapeHtml(name)}"${delegateOwnerAttribute()}` +
-      ` data-mb-copy-label="${escapeHtml(label)}" data-tip-text="${escapeHtml(label)}"` +
-      ` aria-label="${escapeHtml(label)}">${global.MetabrowserIcons?.copy ?? ""}</button>`
-    );
+  /** @param {HTMLButtonElement} button @param {string} label */
+  function configureRefTrigger(button, label) {
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", `Actions for ${label}`);
+    ownDelegate(button);
   }
 
-  /** DOM form of the same owned, escaped chip; no repository text becomes markup.
-   * @param {string} name
-   * @param {Parameters<typeof refChipHtml>[1]} [options]
-   * @returns {HTMLElement}
-   */
+  /** @param {string} name @param {RefChipOptions} [options] @returns {HTMLElement} */
   function refChip(name, options = {}) {
-    const chip = document.createElement("span");
-    const kind = options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local";
-    chip.className = `git-ref git-ref-${kind}${options.trunk ? " git-ref-trunk" : ""}${options.head ? " git-ref-head" : ""}`;
-    chip.dataset.tipText = options.label ?? name;
-    const label = document.createElement("span");
-    label.className = "git-ref-label";
-    label.textContent = options.label ?? name;
-    chip.append(label);
-    const copy = options.copy ?? "inline";
-    if (copy) {
-      chip.classList.add("git-ref-copyable");
+    const { tag, className, label, action } = refChipParts(name, options);
+    const chip = document.createElement(tag);
+    chip.className = className;
+    chip.dataset.tipText = label;
+    const text = document.createElement("span");
+    text.className = "git-ref-label";
+    text.textContent = label;
+    chip.append(text);
+    if (action) {
+      chip.setAttribute("data-ref-menu", action);
     }
-    if (copy === "sibling") {
-      chip.dataset.refCopy = name;
-    }
-    if (copy === "inline") {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "icon-btn git-ref-copy";
-      button.setAttribute("data-mb-copy", "text");
-      button.setAttribute("data-mb-copy-text", name);
-      ownDelegate(button);
-      const tip = `Copy ref ${name}`;
-      button.setAttribute("data-mb-copy-label", tip);
-      button.setAttribute("data-tip-text", tip);
-      button.setAttribute("aria-label", tip);
-      button.innerHTML = global.MetabrowserIcons?.copy ?? "";
-      chip.append(button);
+    if (tag === "button") {
+      configureRefTrigger(/** @type {HTMLButtonElement} */ (chip), label);
+      const caret = document.createElement("span");
+      caret.className = "git-ref-menu-caret";
+      caret.setAttribute("aria-hidden", "true");
+      caret.innerHTML = global.MetabrowserIcons?.toggle || "";
+      chip.append(caret);
     }
     return chip;
   }
@@ -867,18 +913,15 @@
    * from the source to the target in a right-to-left page too, and its order in the
    * document, source first, is the order a screen reader reads.
    *
-   * @param {{name: string, label?: string}} source The branch whose commits merge.
-   * @param {{name: string, label?: string}} target The branch they merge into.
-   * @param {{kind?: string, copy?: "inline"|"sibling"|false}} [options]
+   * @param {{name: string} & RefChipOptions} source The branch whose commits merge.
+   * @param {{name: string} & RefChipOptions} target The branch they merge into.
+   * @param {RefChipOptions} [options]
    * @returns {HTMLElement}
    */
   function mergeRefs(source, target, options = {}) {
-    /** @param {{name: string, label?: string}} side @param {string} role */
+    /** @param {{name: string} & RefChipOptions} side @param {string} role */
     const chip = (side, role) => {
-      const element = refChip(side.name, {
-        ...options,
-        ...(side.label === undefined ? {} : { label: side.label }),
-      });
+      const element = refChip(side.name, { ...options, ...side });
       element.classList.add(role);
       return element;
     };
@@ -897,26 +940,31 @@
     return group;
   }
 
-  /** Put secondary copy controls outside a primary row link/button. Each mounted row
-   * owns its controls and disposer; active global hide listeners are released on hide/dispose.
-   * Geometry is read only on entry. A scroll/resize while focus stays hides controls;
-   * the next pointer/focus entry positions them against the current chip boxes.
+  /** @type {WeakMap<HTMLButtonElement, Element>} */
+  const refMenuSourceChips = new WeakMap();
+
+  /** Overlay full-chip menu buttons as siblings of clickable rows and picker buttons.
+   * Read geometry on entry and remove its listeners when the controls are hidden or recycled.
    * @param {HTMLElement} primary
    * @param {HTMLElement} host
    * @returns {() => void}
    */
-  function mountRefCopies(primary, host) {
-    const chips = [...primary.querySelectorAll("[data-ref-copy]")];
+  function mountRefMenus(primary, host) {
+    const chips = [...primary.querySelectorAll("[data-ref-menu]")];
     if (!chips.length) {
       return () => {};
     }
-    host.classList.add("git-ref-copy-host");
+    host.classList.add("git-ref-menu-host");
     const layer = document.createElement("span");
-    layer.className = "git-ref-copy-layer";
+    layer.className = "git-ref-menu-layer";
     const buttons = chips.map((chip) => {
-      const button = /** @type {HTMLButtonElement} */ (
-        refChip(chip.getAttribute("data-ref-copy") ?? "").querySelector("button")
-      );
+      const button = document.createElement("button");
+      button.className = "git-ref-menu-hit disclosure-toggle";
+      const label = chip.getAttribute("data-tip-text") ?? "";
+      configureRefTrigger(button, label);
+      button.setAttribute("data-ref-menu", chip.getAttribute("data-ref-menu") ?? "");
+      refMenuSourceChips.set(button, chip);
+      button.innerHTML = refCaret();
       layer.append(button);
       return button;
     });
@@ -924,11 +972,18 @@
     let hiding = false;
     function hide() {
       hiding = true;
-      if (layer.contains(document.activeElement)) {
+      const active = document.activeElement;
+      const menu = activeRefMenu;
+      const owned = menu !== null && layer.contains(menu.trigger);
+      const restore = layer.contains(active) || (owned && menu.menu.contains(active));
+      if (owned) {
+        menu.close(false);
+      }
+      if (restore) {
         primary.focus({ preventScroll: true });
       }
       global.removeEventListener("resize", hide);
-      document.removeEventListener("scroll", hide, true);
+      document.removeEventListener("scroll", hideOnScroll, true);
       document.removeEventListener("pointerdown", outsidePointer, true);
       layer.hidden = true;
       for (const button of buttons) {
@@ -936,12 +991,21 @@
       }
       hiding = false;
     }
+    /** @param {Event} event */
+    function hideOnScroll(event) {
+      if (!insideRefMenu(event?.target ?? null)) {
+        hide();
+      }
+    }
     /** A pane splitter may prevent focus movement while changing the clipping box.
-     * Release an active copy before that drag; a pointer on the copy itself still works.
+     * Release the overlay before that drag. The open menu handles its own dismissal.
      * @param {PointerEvent} event
      */
     function outsidePointer(event) {
-      if (!host.contains(/** @type {Node | null} */ (event.target))) {
+      if (
+        !host.contains(/** @type {Node | null} */ (event.target)) &&
+        !insideRefMenu(event.target)
+      ) {
         hide();
       }
     }
@@ -971,42 +1035,52 @@
           }
         }
         const button = buttons[index];
-        button.hidden = rect.width < 20 || rect.right > right || rect.left < left;
-        const kind = chips[index].classList.contains("git-ref-tag")
-          ? "tag"
-          : chips[index].classList.contains("git-ref-remote")
-            ? "remote"
-            : "local";
-        button.style.setProperty(
-          "--git-ref-copy-ink",
-          chips[index].classList.contains("git-ref-trunk")
-            ? "var(--git-ref-bg)"
-            : `var(--git-ref-${kind})`,
-        );
-        button.style.left = `${rect.right - box.left - 16}px`;
-        button.style.top = `${rect.top - box.top + (rect.height - 16) / 2}px`;
+        const visibleLeft = Math.max(rect.left, left);
+        const visibleRight = Math.min(rect.right, right);
+        button.hidden = visibleRight <= visibleLeft;
+        button.style.left = `${visibleLeft - box.left}px`;
+        button.style.top = `${rect.top - box.top}px`;
+        button.style.width = `${Math.max(0, visibleRight - visibleLeft)}px`;
+        button.style.height = `${rect.height}px`;
         button.tabIndex = button.hidden ? -1 : 0;
       }
       global.addEventListener("resize", hide);
-      document.addEventListener("scroll", hide, true);
+      document.addEventListener("scroll", hideOnScroll, true);
       document.addEventListener("pointerdown", outsidePointer, true);
     }
     /** @param {FocusEvent | PointerEvent} event */
     function leave(event) {
       if (
         !host.contains(/** @type {Node | null} */ (event.relatedTarget)) &&
+        !insideRefMenu(event.relatedTarget) &&
+        !(activeRefMenu && layer.contains(activeRefMenu.trigger)) &&
         (event.type === "focusout" || !host.contains(document.activeElement))
       ) {
         hide();
       }
     }
+    /** @param {MouseEvent} event */
+    function openChip(event) {
+      const at = chips.findIndex((chip) =>
+        chip.contains(/** @type {Node | null} */ (event.target)),
+      );
+      if (at < 0) {
+        return;
+      }
+      event.stopPropagation();
+      event.preventDefault();
+      position();
+      buttons[at].click();
+    }
     hide();
+    primary.addEventListener("click", openChip, true);
     host.addEventListener("pointerenter", position);
     host.addEventListener("focusin", position);
     host.addEventListener("pointerleave", leave);
     host.addEventListener("focusout", leave);
     return () => {
       hide();
+      primary.removeEventListener("click", openChip, true);
       host.removeEventListener("pointerenter", position);
       host.removeEventListener("focusin", position);
       host.removeEventListener("pointerleave", leave);
@@ -1014,6 +1088,344 @@
       layer.remove();
     };
   }
+
+  /** @typedef {{name: string, label: string, kind: string, ref?: string,
+   * repository?: string | null, snapshot?: string, current?: boolean}} RefMenuData */
+  /** @type {{ trigger: HTMLButtonElement, menu: HTMLElement, close(focus: boolean): void } | null} */
+  let activeRefMenu = null;
+  let refMenuIsSwitching = false;
+  let refMenuContextId = 0;
+
+  /** @param {EventTarget | null} target */
+  function insideRefMenu(target) {
+    return activeRefMenu !== null && target instanceof Node && activeRefMenu.menu.contains(target);
+  }
+
+  /** @param {RefMenuData} data */
+  function refDestination(data) {
+    const context =
+      global.METABROWSER_CHECKOUT_REF_CONTEXT ??
+      global.METABROWSER_REPOSITORY_CONTEXT ??
+      mb.repository;
+    const tag = data.kind === "tag";
+    const isMirror =
+      !global.METABROWSER_SOURCE_CHECKOUT &&
+      Boolean(
+        global.METABROWSER_SOURCE_PIN &&
+          global.document.querySelector(".header-path[data-mirror-location]"),
+      );
+    // A checkout's origin is the only remote in the shell context. Local tags carry
+    // no remote provenance. A GitHub pull's sides supply their own repository.
+    const origin = context?.host === "github.com" ? `${context.owner}/${context.name}` : null;
+    const originBranch = data.ref?.startsWith("refs/remotes/origin/");
+    const checkedOriginBranch =
+      data.ref === `refs/heads/${context?.branch}` && context?.branch_on_origin;
+    const hosted =
+      data.repository !== undefined
+        ? data.repository
+        : originBranch || checkedOriginBranch || (isMirror && tag)
+          ? origin
+          : null;
+    const name =
+      data.repository === undefined
+        ? (/^refs\/remotes\/[^/]+\/(.+)$/.exec(data.ref ?? "")?.[1] ?? data.name)
+        : data.name;
+    const parts = name.split("/");
+    const url =
+      hosted &&
+      /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(hosted) &&
+      hosted.split("/").every((part) => part !== "." && part !== "..") &&
+      parts.every((part) => part !== "" && part !== "." && part !== ".." && !part.includes("\\"))
+        ? "https://github.com/" +
+          hosted +
+          "/tree/refs/" +
+          (tag ? "tags/" : "heads/") +
+          parts.map(encodeURIComponent).join("/")
+        : null;
+    return { name, url, origin, isMirror };
+  }
+
+  /** @param {RefMenuData} data @param {HTMLElement} status */
+  async function visitRef(data, status) {
+    if (!data.ref || refMenuIsSwitching) {
+      return;
+    }
+    refMenuIsSwitching = true;
+    status.textContent = "Opening…";
+    /** @type {(leaving: boolean) => void} */
+    let decided = () => {};
+    let leaving = false;
+    const held = global.MetabrowserSourcePinGuard?.hold(
+      new Promise((resolve) => {
+        decided = resolve;
+      }),
+    );
+    if (held === false) {
+      decided(false);
+      refMenuIsSwitching = false;
+      status.textContent = "Another switch is already in progress.";
+      return;
+    }
+    try {
+      const selection = data.snapshot ? { oid: data.snapshot, under: data.ref } : { ref: data.ref };
+      const response = await global.fetch("/api/source/pin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(selection),
+      });
+      if (response.status === 200) {
+        global.location.assign("/view/");
+        leaving = true;
+      } else {
+        // The answer's words and code are an agent's (`metab --api`); the menu says what
+        // the reader can do (docs/design-system-messages.md).
+        status.textContent =
+          response.status === 202
+            ? "This branch or tag is still being fetched. Try again shortly."
+            : "Could not open this branch or tag.";
+      }
+    } catch {
+      status.textContent = "Could not open this branch or tag.";
+    } finally {
+      decided(leaving);
+      if (!leaving) {
+        refMenuIsSwitching = false;
+      }
+    }
+  }
+
+  /** @param {HTMLButtonElement} trigger @param {boolean} last */
+  function openRefMenu(trigger, last = false) {
+    if (activeRefMenu?.trigger === trigger) {
+      activeRefMenu.close(true);
+      return;
+    }
+    activeRefMenu?.close(false);
+    const raw = trigger.getAttribute("data-ref-menu");
+    if (!raw) {
+      return;
+    }
+    const data = /** @type {RefMenuData} */ (JSON.parse(raw));
+    const tag = data.kind === "tag";
+    const kind = tag ? "Tag" : data.kind === "remote" ? "Remote branch" : "Local branch";
+    const { name, url, origin, isMirror } = refDestination(data);
+    const viewable = data.snapshot
+      ? isMirror
+      : (isMirror || global.METABROWSER_SOURCE_CHECKOUT) &&
+        (data.repository === undefined ||
+          (origin !== null && data.repository?.toLowerCase() === origin.toLowerCase()));
+    const doc = global.document;
+    const menu = doc.createElement("div");
+    menu.className = "menu git-ref-menu";
+    menu.setAttribute("data-ref-action-menu", "");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", `${kind} ${data.label}`);
+    const context = doc.createElement("div");
+    context.className = "menu-link-url";
+    const contextId = `git-ref-menu-${++refMenuContextId}`;
+    context.setAttribute("id", contextId);
+    context.setAttribute("aria-hidden", "true");
+    context.textContent = `${kind} · ${data.label}`;
+    const status = doc.createElement("div");
+    status.className = "git-ref-menu-status";
+    status.setAttribute("role", "status");
+    const copy = doc.createElement("button");
+    copy.type = "button";
+    renderLinkMenuItem(
+      copy,
+      tag ? "Copy Tag Name" : "Copy Branch Name",
+      global.MetabrowserIcons?.copy ?? "",
+    );
+    copy.addEventListener("click", async () => {
+      try {
+        if (!global.navigator.clipboard) {
+          throw new Error("Clipboard unavailable");
+        }
+        await global.navigator.clipboard.writeText(name);
+        status.textContent = tag ? "Tag name copied" : "Branch name copied";
+      } catch {
+        status.textContent = "Copy failed";
+      }
+    });
+    /** @type {HTMLElement[]} */
+    const items = [copy];
+    if (data.ref && viewable && !data.current) {
+      const view = doc.createElement("button");
+      view.type = "button";
+      renderLinkMenuItem(
+        view,
+        data.snapshot ? "View PR Head in Metabrowser" : tag ? "View This Tag" : "View This Branch",
+        destinationGlyphs.arrowRight,
+      );
+      view.addEventListener("click", () => void visitRef(data, status));
+      items.push(view);
+    }
+    const destination = doc.createElement("div");
+    if (url) {
+      destination.className = "menu-link-url";
+      destination.textContent = url;
+      destination.setAttribute("id", `${contextId}-url`);
+      destination.setAttribute("aria-hidden", "true");
+      const open = externalLinkMenuItem(url, "Open on GitHub", () => close(true));
+      open.setAttribute("aria-describedby", `${contextId}-url`);
+      items.push(open);
+    }
+    for (const item of items) {
+      if (!item.hasAttribute("aria-describedby")) {
+        item.setAttribute("aria-describedby", contextId);
+      }
+    }
+    menu.append(context, ...items, status);
+    if (url) {
+      menu.insertBefore(destination, items.at(-1) ?? status);
+    }
+    // A nested menu stays inside its native disclosure's focus boundary but outside
+    // the scrolling panel, so it can still be positioned and read at the viewport.
+    const disclosure = /** @type {HTMLDetailsElement | null} */ (
+      trigger.closest("details[data-ref-menu-container]")
+    );
+    (disclosure ?? doc.body).append(menu);
+
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const observer = new MutationObserver(() => {
+      if (!trigger.isConnected) {
+        close(false);
+      }
+    });
+    observer.observe(doc.body, { childList: true, subtree: true });
+
+    const sourceChip = refMenuSourceChips.get(trigger);
+    // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike"); a
+    // press on the source chip beneath its overlay is the trigger's.
+    const dismissal = global.metabrowser.menus?.dismissible({
+      name: "git-ref-menu",
+      trigger,
+      inside: (node) => menu.contains(node) || Boolean(sourceChip?.contains(node)),
+      isOpen: () => menu.isConnected,
+      close: () => close(false),
+    });
+    /** @param {boolean} focus */
+    function close(focus) {
+      controller.abort();
+      observer.disconnect();
+      dismissal?.dispose();
+      activeRefMenu = null;
+      menu.remove();
+      trigger.setAttribute("aria-expanded", "false");
+      if (focus && trigger.isConnected) {
+        trigger.focus({ preventScroll: true });
+      }
+    }
+    activeRefMenu = { trigger, menu, close };
+    disclosure?.addEventListener(
+      "toggle",
+      () => {
+        if (!disclosure.open) {
+          close(false);
+        }
+      },
+      { signal },
+    );
+    trigger.setAttribute("aria-expanded", "true");
+    const rect = trigger.getBoundingClientRect();
+    const viewport = doc.documentElement;
+    const margin = 6;
+    menu.style.left =
+      Math.max(margin, Math.min(rect.left, viewport.clientWidth - menu.offsetWidth - margin)) +
+      "px";
+    menu.style.top = `${Math.max(
+      margin,
+      rect.bottom + margin + menu.offsetHeight <= viewport.clientHeight
+        ? rect.bottom + margin
+        : rect.top - menu.offsetHeight - margin,
+    )}px`;
+    dismissal?.opened();
+    items[last ? items.length - 1 : 0].focus({ preventScroll: true });
+    // A press can land on the source chip beneath its overlay. Keep focus from moving to
+    // the underlying row before it forwards the click.
+    doc.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.target instanceof Node && sourceChip?.contains(event.target)) {
+          event.preventDefault();
+        }
+      },
+      { capture: true, signal },
+    );
+    doc.addEventListener(
+      "scroll",
+      (event) => {
+        if (!insideRefMenu(event.target)) {
+          close(true);
+        }
+      },
+      { capture: true, signal },
+    );
+    global.addEventListener("resize", () => close(true), { signal });
+    menu.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") {
+        close(true);
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      const index = items.indexOf(/** @type {HTMLElement} */ (doc.activeElement));
+      const next =
+        event.key === "ArrowDown"
+          ? (index + 1) % items.length
+          : event.key === "ArrowUp"
+            ? (index + items.length - 1) % items.length
+            : event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? items.length - 1
+                : null;
+      // Escape is the shared closing's, which gives focus back to the trigger.
+      if (next === null) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      items[next].focus({ preventScroll: true });
+    });
+  }
+
+  /** @param {Event} event */
+  function refTrigger(event) {
+    const target = /** @type {Element | null} */ (event.target);
+    const button = target?.closest?.("button[data-ref-menu]");
+    return button && global.MetabrowserPluginHost.isOwnedDelegate(button)
+      ? /** @type {HTMLButtonElement} */ (button)
+      : null;
+  }
+  global.document?.addEventListener?.("click", (event) => {
+    const trigger = refTrigger(event);
+    if (trigger) {
+      openRefMenu(trigger);
+    }
+  });
+  global.document?.addEventListener?.("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
+    }
+    const trigger = refTrigger(event);
+    if (!trigger) {
+      return;
+    }
+    event.preventDefault();
+    openRefMenu(trigger, event.key === "ArrowUp");
+  });
+  global.addEventListener?.("pageshow", (event) => {
+    if (event.persisted) {
+      refMenuIsSwitching = false;
+    }
+  });
 
   /**
    * The neutral person in an avatar's box where there is no avatar: Lucide 1.17.0's
@@ -1127,63 +1539,74 @@
     );
   }
 
-  // Age buckets shared with the shell's tree column. The thresholds
-  // mirror app.js formatAge exactly (sec <1m, min <1h, hr <1d, day
-  // <7d, wk <30d, old beyond); keep the two lists in sync so a
-  // treemap fill and a tree row never disagree about freshness.
-  /** @type {Array<[string, number]>} */
-  const AGE_BUCKET_STEPS = [
-    ["sec", 60 * 1000],
-    ["min", 60 * 60 * 1000],
-    ["hr", 24 * 60 * 60 * 1000],
-    ["day", 7 * 24 * 60 * 60 * 1000],
-    ["wk", 30 * 24 * 60 * 60 * 1000],
-  ];
+  // A drawn age, the shell's one builder (`MetabrowserFormatters.ageLabel` in formatters.js):
+  // its label in its freshness class, which alone sets its ink, after the call site's own
+  // class, which places it (docs/design-system.md, "Age"). A plugin draws every age it shows
+  // with these, so none can be drawn without its ink.
 
-  /** @param {unknown} mtimeSeconds */
-  function ageBucket(mtimeSeconds) {
-    if (typeof mtimeSeconds !== "number" || !Number.isFinite(mtimeSeconds) || mtimeSeconds <= 0) {
-      return null;
-    }
-    const absMs = Math.abs(Date.now() - mtimeSeconds * 1000);
-    for (const [bucket, limitMs] of AGE_BUCKET_STEPS) {
-      if (absMs < limitMs) {
-        return bucket;
-      }
-    }
-    return "old";
+  /**
+   * An age as an element, empty where the time is not known.
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeLabelOptions} [options]
+   * @returns {HTMLSpanElement}
+   */
+  function ageLabel(secondsSinceEpoch, options) {
+    return global.MetabrowserFormatters.ageLabel(global.document, secondsSinceEpoch, options);
   }
 
-  // Compact age text mirrors app.js formatAge ("3h", "2d", "<1m", …)
-  // so a plugin label and a tree row read identically.
-  /** @type {Array<[string, number]>} */
-  const AGE_LABEL_STEPS = [
-    ["y", 365 * 24 * 60 * 60 * 1000],
-    ["mo", 30 * 24 * 60 * 60 * 1000],
-    ["w", 7 * 24 * 60 * 60 * 1000],
-    ["d", 24 * 60 * 60 * 1000],
-    ["h", 60 * 60 * 1000],
-    ["m", 60 * 1000],
-  ];
+  /**
+   * An age as markup, or "" where the time is not known.
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeLabelOptions} [options]
+   * @returns {string}
+   */
+  function ageLabelHtml(secondsSinceEpoch, options) {
+    return global.MetabrowserFormatters.ageLabelHtml(secondsSinceEpoch, options);
+  }
 
-  /** @param {unknown} mtimeSeconds */
-  function ageLabelHtml(mtimeSeconds) {
-    // The colored age chip the shell shows in tree rows and headers:
-    // `<span class="age-<bucket>">3h</span>` on the shared freshness
-    // tokens, or "" when there is no meaningful mtime.
-    const bucket = ageBucket(mtimeSeconds);
-    if (bucket === null) {
-      return "";
+  // A freshness class is one of the stylesheet's age-* classes, and a call site's own class
+  // ends in "-age" instead; tests/test_age_single_source.py holds both, so telling an age again
+  // can swap its freshness class and keep every other. Not a startup script's: only a view
+  // that keeps its ages tells them again, and the startup scripts' budget had no room for it.
+  const FRESHNESS_CLASS = /^age-/;
+
+  /**
+   * Tell a drawn age as of now, as a ticking or kept view does: its label, and its freshness
+   * class in place of the one it had, its other classes kept. Returns its label.
+   * @param {Element} element
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeOptions} [options]
+   * @returns {string}
+   */
+  function retellAge(element, secondsSinceEpoch, options) {
+    const { label, className } = global.MetabrowserFormatters.age(
+      Number(secondsSinceEpoch) || 0,
+      options,
+    );
+    if (element.textContent !== label) {
+      element.textContent = label;
     }
-    const absMs = Math.abs(Date.now() - /** @type {number} */ (mtimeSeconds) * 1000);
-    let text = "<1m";
-    for (const [suffix, stepMs] of AGE_LABEL_STEPS) {
-      if (absMs >= stepMs) {
-        text = `${Math.round(absMs / stepMs)}${suffix}`;
-        break;
-      }
+    const had = element.getAttribute("class") ?? "";
+    const kept = had.split(/\s+/).filter((name) => name !== "" && !FRESHNESS_CLASS.test(name));
+    const wanted = [...kept, className].filter(Boolean).join(" ");
+    if (had !== wanted) {
+      element.setAttribute("class", wanted);
     }
-    return `<span class="age-${bucket}">${escapeHtml(text)}</span>`;
+    return label;
+  }
+
+  /**
+   * An age's freshness tier, "sec" … "old", as a treemap's fill reads it, or null where the
+   * time is not known: the drawn age's own tier, so a fill and a label never disagree.
+   * @param {unknown} mtimeSeconds
+   * @returns {MetabrowserAgeBucket | null}
+   */
+  function ageBucket(mtimeSeconds) {
+    if (typeof mtimeSeconds !== "number") {
+      return null;
+    }
+    const { className } = global.MetabrowserFormatters.age(mtimeSeconds);
+    return className === "" ? null : /** @type {MetabrowserAgeBucket} */ (className.slice(4));
   }
 
   const HIGHLIGHT_TOKEN_CLASS_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -1197,9 +1620,84 @@
   });
   /** @type {TextEncoder | null} */
   let syntaxTextEncoder = null;
-  // Whether the prefetched optional assets have all settled. The event says so once;
-  // this module loads with the first view, which can be after it, so the shell's
-  // prefetch chain also leaves METABROWSER_OPTIONAL_ASSETS_SETTLED behind it.
+  /** @param {boolean} flow */
+  function yamlKeyVariants(flow) {
+    const flowPunctuation = flow ? String.raw`,\[\]{}` : "";
+    const separation = String.raw`[ \t${flowPunctuation}]|$`;
+    const nonSeparator = String.raw`[^\s${flowPunctuation}]`;
+    const plainFirst = String.raw`[^\s,\[\]{}#&*!|>'"%@\x60?:-]`;
+    const plainPart = String.raw`[^\s:#${flowPunctuation}]`;
+    const plainStart = `(?:${plainFirst}|[?:-](?=${nonSeparator}))`;
+    const plain = String.raw`${plainStart}(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
+
+    // A flow entry can follow comments or an explicit-key marker, and a
+    // key can carry a tag and an anchor in either order.
+    const flowGap = String.raw`(?:\s|#[^\r\n]*[\r\n])*`;
+    const flowProperty = String.raw`(?:!<[^>\r\n]+>|!(?!<)[^\s${flowPunctuation}]*|&[^\s${flowPunctuation}]+)(?=\s)`;
+    const entry = flow
+      ? String.raw`(?<=[{[,]${flowGap}(?:\?(?=\s)${flowGap})?(?:${flowProperty}${flowGap}){0,2})`
+      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
+
+    // Check the key's first character before looking back at indentation.
+    // A quoted flow key can touch its value. Plain keys still need a
+    // separator so a scalar such as foo:true keeps its meaning.
+    const quotedSeparator = flow ? "" : `(?=${separation})`;
+    return [
+      { begin: String.raw`(?=${plainStart})${entry}${plain}[ \t]*:(?=${separation})` },
+      { begin: String.raw`(?=")${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`(?=')${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
+    ];
+  }
+
+  // Highlight.js 11.9 shares its ASCII key mode between block and flow
+  // collections. Extend the two contexts separately before they compile.
+  function registerYamlKeys() {
+    const highlighter = global.hljs;
+    if (
+      typeof highlighter?.getLanguage !== "function" ||
+      typeof highlighter.registerLanguage !== "function"
+    ) {
+      return;
+    }
+    /** @typedef {{
+     *   className?: string, scope?: string, variants?: Array<{begin: string}>, contains?: YamlMode[]
+     * }} YamlMode */
+    /** @typedef {Record<string, unknown> & {contains: YamlMode[]}} YamlGrammar */
+    const yaml = /** @type {{rawDefinition?: () => YamlGrammar} | undefined} */ (
+      highlighter.getLanguage("yaml")
+    );
+    if (typeof yaml?.rawDefinition !== "function") {
+      return;
+    }
+    // Autodetection may have compiled the previous definition already.
+    const yamlDefinition = yaml.rawDefinition;
+    highlighter.registerLanguage("yaml", () => {
+      const grammar = yamlDefinition();
+      const block = grammar.contains.find(
+        (mode) => mode.className === "attr" || mode.scope === "attr",
+      );
+      if (block) {
+        const flow = { ...block, variants: yamlKeyVariants(true) };
+        // The two flow collections use one entry mode. Swap its key mode
+        // without changing the surrounding quoting and value rules.
+        for (const collection of grammar.contains) {
+          for (const entry of collection.contains ?? []) {
+            const index = entry.contains?.indexOf(block) ?? -1;
+            if (entry.contains && index >= 0) {
+              entry.contains[index] = flow;
+            }
+          }
+        }
+        block.variants = yamlKeyVariants(false);
+      }
+      return grammar;
+    });
+    global.removeEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  }
+  global.addEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  registerYamlKeys();
+
+  // The shell leaves the terminal flag behind for view helpers that arrive later.
   let syntaxAssetsSettled = global.METABROWSER_OPTIONAL_ASSETS_SETTLED === true;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:optional-assets-loaded", () => {
@@ -1507,15 +2005,15 @@
    * Every surface that says "this is only part of the file" is this box, in
    * core and in plugins alike — see docs/design-system.md, "Continuing partial
    * content". A use-site class rides along for querying and positioning, but
-   * `partial-notice` is what carries the fill, border, and type, so the two
-   * ends of a file and the two views cannot drift apart.
+   * the message and its buttons move together when the view hides or replaces
+   * the row. Only the message is inside the bordered notice.
    *
    * `showControl: false` states the condition without offering to continue —
    * for content that is partial and will stay partial, such as a file larger
    * than a view is willing to load. That is still a partial-content notice; a
    * reader who cannot see the whole file needs telling either way.
    *
-   * @param {{loaded: string, total: string}} progress
+   * @param {{loaded: string, total: string} | {readout: string}} progress
    * @param {"top" | "bottom"} position
    * @param {{useSiteClass?: string, action?: string | null, hidden?: boolean,
    *          label?: string, showControl?: boolean}} [options]
@@ -1525,22 +2023,16 @@
     const useSiteClass = options?.useSiteClass ? ` ${options.useSiteClass}` : "";
     const hidden = options?.hidden ? " hidden" : "";
     const label = options?.label ?? "Partial file.";
+    const readout =
+      "readout" in progress ? progress.readout : `Showing ${progress.loaded} of ${progress.total}.`;
     const control =
       options?.showControl === false ? "" : loadMoreButtonHtml(position, options?.action);
     return (
-      `<div class="notice partial-notice${useSiteClass}" data-severity="warning"` +
-      ` data-position="${position}" role="status"${hidden}>` +
+      `<div class="notice-row partial-notice${useSiteClass}" data-position="${position}"${hidden}>` +
       // The progress figures live in their own element so a view that updates
       // in place can rewrite them without taking the label with them.
-      `<span><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
-      '<span class="partial-notice-readout">Showing ' +
-      escapeHtml(progress.loaded) +
-      " of " +
-      escapeHtml(progress.total) +
-      ".</span></span>" +
-      // The notice carries its own button. It used to say "Select Load more to
-      // continue" and point at a control in the pane header, which puts the
-      // explanation and the remedy in different places.
+      `<div class="notice" data-severity="warning" role="status"><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
+      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></div>` +
       control +
       "</div>"
     );
@@ -1574,15 +2066,6 @@
       : "";
   }
 
-  // Copy-icon SVG. Defined here (not pulled from window.MetabrowserIcons)
-  // so plugins don't depend on the icons.js bundle being loaded first.
-  const ICON_COPY =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"' +
-    ' stroke-linecap="round" stroke-linejoin="round">' +
-    '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>' +
-    '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>' +
-    "</svg>";
-
   /** @param {string} innerHtml */
   function wrapWithCopy(innerHtml) {
     // A delegated click listener (installed once at SDK init) handles
@@ -1594,7 +2077,7 @@
       ' type="button" data-mb-copy="wrap"' +
       delegateOwnerAttribute() +
       ' data-tip-text="Copy content" aria-label="Copy content">' +
-      ICON_COPY +
+      (global.MetabrowserIcons?.copy ?? "") +
       "</button>" +
       innerHtml +
       "</div>"
@@ -1643,6 +2126,48 @@
   }
 
   /**
+   * Highlight an embedded Source block after it is mounted. The Markdown
+   * compositor leaves KPress's server-highlighted code alone, so excerpts use
+   * the same token service as diffs here.
+   * @param {Element} code
+   * @param {string} language
+   * @param {AbortSignal | undefined} signal
+   */
+  async function highlightSourceExcerpt(code, language, signal) {
+    try {
+      const lines = await highlightSyntax(code.textContent ?? "", language, { signal });
+      if (!lines || signal?.aborted || !code.isConnected || code.classList.contains("hljs")) {
+        return;
+      }
+      const doc = code.ownerDocument;
+      const rows = code.children;
+      for (const [index, runs] of lines.entries()) {
+        const row = rows[index];
+        if (!row || !runs.some((run) => run.classes.length)) {
+          continue;
+        }
+        const fragment = doc.createDocumentFragment();
+        for (const run of runs) {
+          if (run.classes.length === 0) {
+            fragment.append(run.text);
+          } else {
+            const token = doc.createElement("span");
+            token.className = run.classes.join(" ");
+            token.textContent = run.text;
+            fragment.append(token);
+          }
+        }
+        row.replaceChildren(fragment);
+      }
+      code.classList.add("hljs");
+    } catch (error) {
+      if (!signal?.aborted) {
+        console.warn("Could not highlight Source excerpt", error);
+      }
+    }
+  }
+
+  /**
    * Render the shared bounded Source surface used by generic text-like views.
    *
    * `options.parts` shows the text in consecutive code blocks under one gutter, each
@@ -1654,7 +2179,7 @@
    *
    * @param {HTMLElement} container
    * @param {Record<string, unknown> & {content?: string, ext?: string}} data
-   * @param {{parts?: ReadonlyArray<Readonly<{text: string, language: string}>>}} [options]
+   * @param {{parts?: ReadonlyArray<Readonly<{text: string, language: string}>>, lineStart?: number, signal?: AbortSignal}} [options]
    */
   function renderSourceView(container, data, options = {}) {
     const truncationWarning = renderTextTruncationWarning(data);
@@ -1671,7 +2196,8 @@
     }
     // Line numbers and #L anchors are part of a Source view's first paint.
     // The HTML parser turns CR and CRLF into LF, so the gutter counts the same text.
-    const normalize = (/** @type {string} */ text) => text.replace(/\r\n?/g, "\n");
+    // Load more appends text nodes, which no parser reads, through the same function.
+    const normalize = (/** @type {string} */ text) => lineAnchors.normalizeLineEndings(text);
     const text = normalize(content);
     // Each part starts on a line of its own, so every part but the last ends a line;
     // then the gutter's count of the whole text is the lines the parts show.
@@ -1689,10 +2215,29 @@
               : "plaintext",
           }))
         : [{ text: content, languageClass }];
+    const lineStart =
+      options.lineStart !== undefined &&
+      Number.isSafeInteger(options.lineStart) &&
+      options.lineStart > 0
+        ? options.lineStart
+        : undefined;
+    let nextLine = lineStart ?? 1;
     const codes = parts
-      .map(
-        (part) => `<code class="${part.languageClass}">${escapeHtml(normalize(part.text))}</code>`,
-      )
+      .map((part) => {
+        const plain = normalize(part.text);
+        const body =
+          lineStart === undefined
+            ? escapeHtml(plain)
+            : plain
+                .split("\n")
+                .map((line, index, lines) =>
+                  !line && index === lines.length - 1
+                    ? ""
+                    : `<span class="source-excerpt-line" data-line="${nextLine++}">${escapeHtml(line)}</span>`,
+                )
+                .join("\n");
+        return `<code class="${part.languageClass}">${body}</code>`;
+      })
       .join("");
     // Copy takes the first code element in the wrap, so several parts copy one payload.
     const payload =
@@ -1700,10 +2245,26 @@
         ? `<code data-mb-copy-payload class="no-highlight" hidden>${escapeHtml(text)}</code>`
         : "";
     const code =
-      `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}` +
-      `${codes}</pre>`;
+      lineStart === undefined
+        ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
+        : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
+    if (lineStart !== undefined) {
+      const exact = container.ownerDocument.createElement("code");
+      exact.hidden = true;
+      exact.setAttribute("data-mb-copy-payload", "");
+      exact.textContent = content;
+      container.querySelector(".content-copy-wrap")?.prepend(exact);
+      const excerpt = container.querySelectorAll(".metabrowser-source-lines > code");
+      for (const [index, block] of excerpt.entries()) {
+        const syntax = parts[index]?.languageClass;
+        if (syntax?.startsWith("language-")) {
+          void highlightSourceExcerpt(block, syntax.slice("language-".length), options.signal);
+        }
+      }
+      return;
+    }
     // The shell's navigation takes the `replace` option the gutter passes; its
     // declared option type is the plugin-facing one, which does not name it.
     const navigation = /** @type {Parameters<typeof lineAnchors.mount>[1]["navigation"]} */ (
@@ -1784,7 +2345,8 @@
     github:
       '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>',
     /* Lucide 1.17.0: circle-dot.svg and git-pull-request.svg, neutral entity marks, and
-     * circle-user-round.svg, the person in an actor identity's box (PERSON_GLYPH above).
+     * circle-user-round.svg, the person in an actor identity's box.
+     * arrow-right.svg and arrow-up-right.svg mark menu navigation.
      * https://github.com/lucide-icons/lucide/tree/896aba0d195a4fec38ad7c4a90d00cb3389ebfea/icons
      * ISC License
      * Copyright (c) 2026 Lucide Icons and Contributors
@@ -1802,12 +2364,49 @@
     issue:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></svg>',
     pull: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>',
+    arrowRight: // Lucide `arrow-right`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    arrowUpRight:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
   /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: string, supplied: Element | undefined}>} */
   const linkMarks = new WeakMap();
+  /** The class of the span an image the page does not load becomes (inert_html.py). */
+  const IMAGE_FALLBACK_CLASS = "mb-image-fallback";
+
+  /**
+   * Whether *anchor*'s whole content is images: a badge, or the fallback an image the page
+   * does not load becomes, with no label for a mark to accompany. github.com draws no
+   * mark on one, and here it landed on a line of its own under the badges. The *mark* the
+   * decorator put in it is not content.
+   *
+   * @param {HTMLElement} anchor
+   * @param {HTMLElement | undefined} mark
+   */
+  function holdsImagesOnly(anchor, mark) {
+    let images = 0;
+    for (const child of Array.from(anchor.childNodes)) {
+      if (child === mark) {
+        continue;
+      }
+      if (child.nodeType === 3) {
+        if ((child.nodeValue ?? "").trim() !== "") {
+          return false;
+        }
+      } else if (child.nodeType === 1) {
+        const element = /** @type {Element} */ (child);
+        if (element.tagName !== "IMG" && !element.classList.contains(IMAGE_FALLBACK_CLASS)) {
+          return false;
+        }
+        images += 1;
+      }
+    }
+    return images > 0;
+  }
 
   /** Decorate a final external destination without changing authored content or navigation.
-   * Only the calling view may supply a state icon; document attributes are never read.
+   * The icon leads the label by default. Only the calling view may supply a state icon;
+   * document attributes are never read.
    * @template {HTMLElement} T
    * @param {T} anchor
    * @param {{icon?: Element | "github", position?: "before" | "after"}} [options]
@@ -1818,7 +2417,7 @@
       anchor.tagName === "A" ? githubDestination(anchor.getAttribute("href")) : null;
     const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
     let mark = linkMarks.get(anchor);
-    if (kind === null) {
+    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
       mark?.node.remove();
       linkMarks.delete(anchor);
       return anchor;
@@ -1826,11 +2425,9 @@
     const supplied = kind === "github" || options.icon === "github" ? undefined : options.icon;
     if (!mark || mark.node.parentNode !== anchor) {
       const node = anchor.ownerDocument.createElement("span");
-      node.className = "external-link-icon";
       node.setAttribute("aria-hidden", "true");
       mark = { node, kind: "", supplied: undefined };
       linkMarks.set(anchor, mark);
-      anchor.append(node);
     }
     if (mark.kind !== kind || mark.supplied !== supplied) {
       if (supplied) {
@@ -1842,7 +2439,7 @@
       mark.kind = kind;
       mark.supplied = supplied;
     }
-    const leading = options.position === "before";
+    const leading = options.position !== "after";
     mark.node.className = leading
       ? "external-link-icon external-link-icon-leading"
       : "external-link-icon";
@@ -1855,6 +2452,392 @@
   }
 
   /**
+   * Two menu rows for an external URL supplied by the host or a trusted view. The
+   * caller owns the menu's open state and focus, and may announce the copy result.
+   *
+   * @param {string} url
+   * @param {{onActivate?: () => void, onCopyResult?: (result: "copied" | "failed") => void}} [options]
+   * @returns {[HTMLButtonElement, HTMLAnchorElement]}
+   */
+  function externalLinkMenuItems(url, options = {}) {
+    if (!/^https?:\/\//i.test(url)) {
+      throw new TypeError("An external link menu needs an HTTP or HTTPS URL");
+    }
+    const doc = global.document;
+    const copy = doc.createElement("button");
+    renderLinkMenuItem(copy, "Copy Link", global.MetabrowserIcons?.copy ?? "");
+    copy.setAttribute("type", "button");
+    copy.addEventListener("click", () => {
+      options.onActivate?.();
+      const clipboard = global.navigator?.clipboard;
+      if (!clipboard || typeof clipboard.writeText !== "function") {
+        options.onCopyResult?.("failed");
+        return;
+      }
+      clipboard.writeText(url).then(
+        () => options.onCopyResult?.("copied"),
+        () => options.onCopyResult?.("failed"),
+      );
+    });
+    return [copy, externalLinkMenuItem(url, "Open in Browser", options.onActivate)];
+  }
+
+  /** @param {HTMLElement} item @param {string} text @param {string} glyph */
+  function renderLinkMenuItem(item, text, glyph) {
+    item.className = "menu-item";
+    item.setAttribute("role", "menuitem");
+    item.setAttribute("tabindex", "-1");
+    const icon = global.document.createElement("span");
+    icon.className = "menu-item-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = glyph;
+    const label = global.document.createElement("span");
+    label.className = "menu-item-label";
+    label.textContent = text;
+    item.append(icon, label);
+    mb.ownDelegate(item);
+  }
+
+  /** @param {string} url @param {string} label @param {(() => void) | undefined} activate */
+  function externalLinkMenuItem(url, label, activate) {
+    const external = global.document.createElement("a");
+    renderLinkMenuItem(external, label, destinationGlyphs.arrowUpRight);
+    external.setAttribute("data-web-view", "external");
+    external.setAttribute("href", url);
+    external.setAttribute("target", "_blank");
+    external.setAttribute("rel", "noopener");
+    external.addEventListener("click", () => activate?.());
+    return external;
+  }
+
+  /** Each counterpart provider's mark, drawn before its label. */
+  /** @type {Record<string, string>} */
+  const counterpartMarks = { github: destinationGlyphs.github };
+  /** How long a copied link's confirmation stays under the button, as a code copy's does. */
+  const COUNTERPART_COPIED_MS = 1500;
+  let counterpartDestinationId = 0;
+
+  /**
+   * A page's external counterpart as a split button (docs/design-system.md, "View on
+   * GitHub"): a link to the counterpart, its provider's mark and label, joined to a
+   * chevron that opens a menu of Copy Link and Open in Browser. *counterpart* is what
+   * `GET /api/counterpart` answers, so the provider supplies the label and the URL, and
+   * another provider draws the same control.
+   *
+   * The root carries `data-view-on-<provider>`, which names the button. The links carry
+   * the macOS app's contract, which names no site (mb-730z): the link
+   * `data-web-view="open"`, and the menu's Open in Browser `data-web-view="external"`. In
+   * a browser the link opens the page in a new tab; the app shows a plain click on it in a
+   * web pane of its own, in a popover, when the page is on a site it knows. Nothing here
+   * knows of the app.
+   *
+   * The menu is a menu button's: the chevron opens it with focus on its first item, the
+   * arrow keys, Home, and End move among the items, and Escape, a second click on the
+   * chevron, or an item closes it and gives focus back to the chevron, where a focused item
+   * the menu hid would leave it nowhere (WebKit does not focus a clicked button). Tab or a
+   * press outside closes it and leaves focus to the key or the press. A chord held with
+   * Command, Control, or Option is left to the browser, but for Option-Tab, which closes
+   * it as Tab does. A press, focus, or the window leaving it closes it too, through the
+   * shared closing every menu has (`metabrowser.menus.dismissible`), whose listeners are
+   * held only while a menu is open.
+   *
+   * Copy Link's result, "Link copied" or "Copy failed", shows under the button for
+   * `COUNTERPART_COPIED_MS` in a status line, a polite live region a screen reader
+   * announces, and on the chevron's tooltip.
+   *
+   * @param {MetabrowserCounterpart} counterpart
+   * @returns {HTMLElement}
+   */
+  function counterpartButton(counterpart) {
+    const doc = global.document;
+    const hook = `data-view-on-${counterpart.provider}`;
+    const root = doc.createElement("span");
+    root.className = "counterpart";
+    root.setAttribute(hook, "");
+    const group = doc.createElement("span");
+    group.className = "chip-group counterpart-group";
+    group.dataset.layout = "joined";
+    const open = doc.createElement("a");
+    open.className = "chip counterpart-open";
+    open.setAttribute("data-web-view", "open");
+    open.setAttribute("href", counterpart.url);
+    open.setAttribute("target", "_blank");
+    open.setAttribute("rel", "noopener");
+    open.dataset.tipText = counterpart.url.replace(/^https:\/\//, "");
+    const mark = doc.createElement("span");
+    mark.className = "counterpart-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.innerHTML = counterpartMarks[counterpart.provider] ?? "";
+    const label = doc.createElement("span");
+    label.className = "counterpart-label";
+    label.textContent = counterpart.label;
+    open.append(mark, label);
+    const more = doc.createElement("button");
+    more.type = "button";
+    more.className = "chip chip-menu-trigger counterpart-more disclosure-toggle";
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.setAttribute("aria-label", `${counterpart.label}: Copy Link or Open in Browser`);
+    const restingTip = "Copy Link or Open in Browser";
+    more.dataset.tipText = restingTip;
+    const caret = doc.createElement("span");
+    caret.className = "chip-menu-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.innerHTML = global.MetabrowserIcons?.toggle ?? "";
+    more.append(caret);
+    group.append(open, more);
+    const menu = doc.createElement("div");
+    menu.className = "menu counterpart-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", counterpart.label);
+    menu.hidden = true;
+    const destination = doc.createElement("div");
+    destination.className = "menu-link-url";
+    const destinationId = `counterpart-url-${++counterpartDestinationId}`;
+    destination.setAttribute("id", destinationId);
+    destination.setAttribute("aria-hidden", "true");
+    destination.textContent = counterpart.url;
+    let copies = 0;
+    const [copy, external] = externalLinkMenuItems(counterpart.url, {
+      onActivate: () => close(true),
+      onCopyResult(result) {
+        const words = result === "copied" ? "Link copied" : "Copy failed";
+        const copied = ++copies;
+        status.dataset.result = result;
+        status.textContent = words;
+        more.dataset.tipText = words;
+        global.setTimeout(() => {
+          // A later copy's confirmation keeps its own time.
+          if (copied === copies) {
+            delete status.dataset.result;
+            status.textContent = "";
+            more.dataset.tipText = restingTip;
+          }
+        }, COUNTERPART_COPIED_MS);
+      },
+    });
+    copy.dataset.counterpartAction = "copy";
+    for (const item of [copy, external]) {
+      item.setAttribute("aria-describedby", destinationId);
+    }
+    menu.append(destination, copy, external);
+    // Empty until a copy, and in the page from the start: a live region made and filled at
+    // once is not announced.
+    const status = doc.createElement("span");
+    status.className = "counterpart-status";
+    status.setAttribute("role", "status");
+    root.append(group, menu, status);
+
+    /** @type {HTMLElement[]} */
+    const items = [copy, external];
+    /** @param {boolean} refocus whether focus goes back to the chevron */
+    function close(refocus) {
+      if (!menu.hidden) {
+        menu.hidden = true;
+        more.setAttribute("aria-expanded", "false");
+      }
+      dismissal?.closed();
+      if (refocus) {
+        more.focus();
+      }
+    }
+    // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike").
+    const dismissal = global.metabrowser.menus?.dismissible({
+      name: "counterpart-menu",
+      trigger: more,
+      inside: (node) => menu.contains(node),
+      isOpen: () => !menu.hidden,
+      close: () => close(false),
+    });
+    /** @param {number} at the item to focus, from the end when negative */
+    function show(at) {
+      if (menu.hidden) {
+        menu.hidden = false;
+        more.setAttribute("aria-expanded", "true");
+        dismissal?.opened();
+      }
+      items[((at % items.length) + items.length) % items.length].focus();
+    }
+    more.addEventListener("click", () => (menu.hidden ? show(0) : close(true)));
+    // A chord is the browser's and the app's, Command-Up among them (mb-i1wy).
+    more.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        show(event.key === "ArrowDown" ? 0 : -1);
+      }
+    });
+    menu.addEventListener("keydown", (event) => {
+      // Tab leaves the menu, and so does Option-Tab, with which Safari moves focus: either
+      // closes it and cancels nothing. Any other chord is the browser's and the app's.
+      if (event.key === "Tab") {
+        close(false);
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      const at = items.indexOf(/** @type {HTMLElement} */ (doc.activeElement));
+      const moves = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 };
+      // Escape is the shared closing's, which gives focus back to the chevron.
+      if (event.key in moves) {
+        event.preventDefault();
+        show(moves[/** @type {keyof typeof moves} */ (event.key)]);
+      }
+    });
+    return root;
+  }
+
+  /** The page each corner last asked for, so a repaint of the same page asks once. */
+  /** @type {WeakMap<Element, string>} */
+  const counterpartAsked = new WeakMap();
+  /**
+   * The pages answered or asked for lately, most recent last: the last answer, whether no
+   * drawing has used it yet (`fresh`), and the request in flight. Each answer serves one
+   * drawing as it is: a page drawn again, by a return to it or a repaint with a new header,
+   * draws its last answer with the header and asks again, unless that answer is fresh, as
+   * one `prefetchCounterpart` asked for is. The button had come about 30 ms after the
+   * header on a return to a file's page (median of 7, a mutation observer timing both,
+   * Chrome 152, 2026-11-18).
+   * @type {Map<string, {answer?: MetabrowserCounterpart | null, fresh?: boolean, asking?: Promise<MetabrowserCounterpart | null>}>}
+   */
+  const counterpartPages = new Map();
+  /**
+   * How many pages `counterpartPages` keeps: more than a session goes back to. An entry is
+   * the address and the answer's three strings. In Node 24 on 2026-11-18, 64 entries of
+   * typical addresses held 39 KB of heap, and 64 of the longest the server reads,
+   * `MAX_PAGE_CHARS` (16 KiB), 2.1 MB, with every string flat and distinct.
+   */
+  const COUNTERPART_PAGES_MAX = 64;
+
+  /** @param {string} page @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
+  function counterpartPage(page) {
+    const kept = counterpartPages.get(page) ?? {};
+    counterpartPages.delete(page);
+    counterpartPages.set(page, kept);
+    for (const oldest of counterpartPages.keys()) {
+      if (counterpartPages.size <= COUNTERPART_PAGES_MAX) {
+        break;
+      }
+      counterpartPages.delete(oldest);
+    }
+    return kept;
+  }
+
+  /**
+   * Ask for *page*'s counterpart, once while a request is in flight.
+   * @param {string} page
+   * @returns {Promise<MetabrowserCounterpart | null>}
+   */
+  function askCounterpart(page) {
+    const kept = counterpartPage(page);
+    if (kept.asking === undefined) {
+      const asking = (async () => {
+        /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
+        let answer = null;
+        try {
+          const response = await global.fetch(`/api/counterpart?page=${encodeURIComponent(page)}`);
+          answer = response.ok ? await response.json() : null;
+        } catch {
+          // A server that went away draws no button; the next page asks again.
+          answer = null;
+        }
+        const counterpart = answer?.counterpart ?? null;
+        return counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+      })();
+      kept.asking = asking;
+      // Registered before any drawing waits for the request, so it runs first.
+      asking.then((counterpart) => {
+        kept.answer = counterpart;
+        kept.fresh = true;
+        if (kept.asking === asking) {
+          delete kept.asking;
+        }
+      });
+    }
+    return /** @type {Promise<MetabrowserCounterpart | null>} */ (kept.asking);
+  }
+
+  /**
+   * Start asking for *page*'s counterpart before its header is drawn, so the answer can
+   * arrive with it: the shell calls this as a file's or a folder's page starts loading.
+   * `mountCounterpart` then waits for this request rather than making another.
+   * @param {string} page
+   * @returns {Promise<void>} Resolves when the counterpart request finishes.
+   */
+  async function prefetchCounterpart(page) {
+    await askCounterpart(page);
+  }
+
+  /**
+   * Put *counterpart*'s button in *corner*, keeping the one there when it is the same.
+   * @param {Element} corner
+   * @param {MetabrowserCounterpart | null} counterpart
+   * @returns {HTMLElement | null}
+   */
+  function drawCounterpart(corner, counterpart) {
+    const shown = /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+    if (counterpart === null) {
+      corner.replaceChildren();
+      return null;
+    }
+    const link = shown?.querySelector(".counterpart-open") ?? null;
+    if (
+      shown !== null &&
+      link?.getAttribute("href") === counterpart.url &&
+      shown.hasAttribute(`data-view-on-${counterpart.provider}`) &&
+      link.textContent === counterpart.label
+    ) {
+      return shown;
+    }
+    const button = counterpartButton(counterpart);
+    corner.replaceChildren(button);
+    return button;
+  }
+
+  /**
+   * Ask the server for *page*'s counterpart (`GET /api/counterpart`, the one place a
+   * github.com URL is made) and put its button in *corner*, a header's
+   * `.view-header-end`. *page* is the page's address as `location.pathname` spells it.
+   * A page with none, or an answer that does not arrive, leaves the corner empty. Asked
+   * again for the page a corner already asked for, it asks nothing; a corner asked for
+   * another page before an answer lands drops that answer. A page answered before is
+   * drawn at once, before this returns its promise, and asked again unless its answer is
+   * fresh; the new answer replaces the button only when it differs. A request
+   * `prefetchCounterpart` started is waited for, not repeated.
+   *
+   * @param {Element} corner
+   * @param {string} page
+   * @returns {Promise<HTMLElement | null>}
+   */
+  async function mountCounterpart(corner, page) {
+    if (counterpartAsked.get(corner) === page) {
+      return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+    }
+    counterpartAsked.set(corner, page);
+    const kept = counterpartPages.get(page);
+    if (kept?.answer !== undefined) {
+      const drawn = drawCounterpart(corner, kept.answer);
+      if (kept.fresh && kept.asking === undefined) {
+        kept.fresh = false;
+        counterpartPage(page);
+        return drawn;
+      }
+    }
+    const counterpart = await askCounterpart(page);
+    if (counterpartAsked.get(corner) !== page) {
+      return null;
+    }
+    const answered = counterpartPages.get(page);
+    if (answered !== undefined) {
+      answered.fresh = false;
+    }
+    return drawCounterpart(corner, counterpart);
+  }
+
+  /**
    * The tree of a change set's files, which the Pulls tab and a diff's Diff summary both
    * draw: static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. Loaded
    * the first time a plugin asks, and once; a failed load rejects, and the next call tries
@@ -1862,6 +2845,629 @@
    *
    * @returns {Promise<MetabrowserChangedFilesTree>}
    */
+  // A change set's size line, "77 commits · 83 files changed · 2.3 MB compressed (14.0 MB raw
+  // diff)", the line a page header gives its change set above its Diff summary
+  // (docs/design-system.md, "Change Size Line"). The shared painter gives the counts
+  // their emphasis and the byte values the Files navigation's size style. The words
+  // and parentheses keep the line's weight and ink. Here, not in a startup
+  // script: only a commit's or a pull request's page, and a commit's hover card, draw it.
+
+  /**
+   * A change set's size line in its parts: each group a count and its words, set apart by
+   * muted dots, each kept with the group before it by a no-break space, so no line starts
+   * with one, and said as a comma. A count `undefined` is left out and one null is "?"; the
+   * size group is there once the pushed size is known.
+   *
+   * @param {MetabrowserChangeSizeInput} change
+   * @returns {MetabrowserChangeSizeLine}
+   */
+  function changeSizeLine(change) {
+    /** @param {number | null} count */
+    const written = (count) => (count === null ? "?" : mb.formatInteger(count));
+    /**
+     * @param {number} bytes
+     * @returns {{number: string, sizeStyle: "size" | "size size-large"}}
+     */
+    const bytePart = (bytes) => ({
+      number: formatSize(bytes),
+      sizeStyle: mb.sizeClass(bytes) ? "size size-large" : "size",
+    });
+    /** @type {Array<{parts: MetabrowserCountParts, words: string}>} */
+    const groups = [];
+    if (change.commits !== undefined) {
+      const noun = change.commits === 1 ? "commit" : "commits";
+      groups.push({
+        parts: [{ number: written(change.commits) }, ` ${noun}`],
+        words: `${written(change.commits)} ${noun}`,
+      });
+    }
+    const files = change.files === 1 ? "file changed" : "files changed";
+    groups.push({
+      parts: [{ number: written(change.files) }, ` ${files}`],
+      words: `${written(change.files)} ${files}`,
+    });
+    /** @type {MetabrowserCountParts} */
+    let sizeParts = [];
+    let tooltip = null;
+    if (typeof change.pushedBytes === "number") {
+      const pushed = bytePart(change.pushedBytes);
+      sizeParts = [pushed, " compressed"];
+      groups.push({ parts: [], words: `${pushed.number} compressed` });
+      tooltip = `${pushed.number} compressed: what Git pushes for this change.`;
+      if (typeof change.diffBytes === "number") {
+        const diff = bytePart(change.diffBytes);
+        sizeParts = [...sizeParts, " (", diff, " raw diff)"];
+        groups.push({ parts: [], words: `${diff.number} raw diff` });
+        tooltip += ` ${diff.number} raw diff: its patch, uncompressed.`;
+      }
+    }
+    const separator = { separator: "·", spoken: ", " };
+    const counts = groups.filter((group) => group.parts.length > 0).map((group) => group.parts);
+    /** @type {MetabrowserCountParts} */
+    const parts = [...counts, ...(sizeParts.length > 0 ? [sizeParts] : [])].flatMap((group, at) => [
+      ...(at === 0 ? [] : ["\u00a0", separator, " "]),
+      ...group,
+    ]);
+    const text = parts
+      .map((part) =>
+        typeof part === "string"
+          ? part
+          : "number" in part
+            ? part.number
+            : "separator" in part
+              ? part.separator
+              : "",
+      )
+      .join("");
+    return {
+      parts,
+      sizeParts,
+      text,
+      label: groups.map((group) => group.words).join(", "),
+      tooltip,
+    };
+  }
+
+  /**
+   * The line's counts, and its size in a `span.change-size-line-size` whose tooltip says
+   * what each size is.
+   * @param {MetabrowserChangeSizeLine} line
+   */
+  function sizeLineSplit(line) {
+    const at = line.parts.length - line.sizeParts.length;
+    return { counts: line.parts.slice(0, at), size: line.sizeParts };
+  }
+
+  /**
+   * A change set's size line as the nodes of one `span.change-size-line`.
+   * @param {MetabrowserChangeSizeLine} line
+   * @returns {Array<Node | string>}
+   */
+  function changeSizeLineNodes(line) {
+    const { counts, size } = sizeLineSplit(line);
+    const element = document.createElement("span");
+    element.className = "change-size-line";
+    element.append(...mb.countPartsNodes(counts));
+    if (size.length > 0) {
+      const sized = document.createElement("span");
+      sized.className = "change-size-line-size";
+      if (line.tooltip !== null) {
+        sized.dataset.tipText = line.tooltip;
+      }
+      sized.append(...mb.countPartsNodes(size));
+      element.append(sized);
+    }
+    return [element];
+  }
+
+  /**
+   * A change set's size line as markup, for a view that writes its markup as text, as the
+   * Git panel's commit summary does.
+   * @param {MetabrowserChangeSizeLine} line
+   * @returns {string}
+   */
+  function changeSizeLineHtml(line) {
+    const { counts, size } = sizeLineSplit(line);
+    const paint = global.MetabrowserFormatters.countPartsHtml;
+    const tip = line.tooltip === null ? "" : ` data-tip-text="${escapeHtml(line.tooltip)}"`;
+    return (
+      `<span class="change-size-line">${paint(counts)}` +
+      (size.length > 0 ? `<span class="change-size-line-size"${tip}>${paint(size)}</span>` : "") +
+      "</span>"
+    );
+  }
+
+  // Limit how long a view waits to localize links before rendering. In nine cold loads
+  // of a checkout's README from 127.0.0.1 in headless Chromium 152 on 2026-11-26, the asset
+  // took 4 to 25 ms and always arrived before the Markdown request started. On 2026-11-27,
+  // with the link card in a bundle of its own, 40 cold loads of a checkout's Markdown file
+  // in headless Chrome 158 waited medians of 23.1 and 24.7 ms, at most 31.6 (server.py,
+  // `repository-links`, has the measurement). The limit lets every surface render if that
+  // optional request stalls.
+  const REPOSITORY_LINKS_WAIT_MS = 250;
+
+  /** @type {Promise<MetabrowserRepositoryLinksRuntime | null> | null} */
+  let repositoryLinksWait = null;
+
+  /**
+   * The link resolver for a page with a GitHub repository's identity. All views join one
+   * load and stop waiting at the same deadline. A stalled request stays in flight, so a
+   * later view can use the resolver once installed. A failed request can be retried.
+   *
+   * @returns {Promise<MetabrowserRepositoryLinksRuntime | null>}
+   */
+  function loadRepositoryLinks() {
+    if (!mb.repository) {
+      return Promise.resolve(null);
+    }
+    if (global.MetabrowserRepositoryLinks) {
+      return Promise.resolve(global.MetabrowserRepositoryLinks);
+    }
+    repositoryLinksWait ??= new Promise((resolve) => {
+      const deadline = setTimeout(() => resolve(null), REPOSITORY_LINKS_WAIT_MS);
+      void Promise.resolve()
+        .then(() => mb.ensureAsset("repository-links"))
+        .then(
+          () => resolve(global.MetabrowserRepositoryLinks ?? null),
+          (error) => {
+            repositoryLinksWait = null;
+            console.warn("metabrowser: repository links are unavailable", error);
+            resolve(null);
+          },
+        )
+        .finally(() => clearTimeout(deadline));
+    });
+    return repositoryLinksWait;
+  }
+
+  // ── Link cards, until their bundle loads ──────────────────────
+  //
+  // Every link in authored text has its link card on every page, whatever repository it
+  // serves (docs/design-system.md, "Tooltips on Links"). The card, its registry, and its
+  // providers are the `link-previews` bundle, code that runs only once a pointer rests on a
+  // registered link, so the page loads it at the first such rest (server.py has the
+  // measurement). Until then a surface's links are kept here by identity, with one
+  // delegated listener per root, and only while the page keeps the root, since a page read
+  // by touch or keyboard never loads it. The first `pointerover` of one, not from a touch,
+  // loads the bundle, whose registry then takes every link and the rest that load began, as
+  // old as the load took (`rest` in static/link-previews.js), so that rest shows its card; a
+  // press or a focus meanwhile ends it. From then on each call goes straight to the
+  // registry. A bundle that does not load leaves every link as it was, its author's title
+  // given back, with one warning. tests/dom/link-preview-loader-session.js runs this file
+  // whole.
+
+  const LINK_PREVIEWS_BUNDLE = "link-previews";
+  /** Bounds URL parsing work for one link, as the resolver's `MAX_URL_LENGTH` does. */
+  const MAX_OUTSIDE_URL_LENGTH = 16 * 1024;
+
+  /**
+   * @typedef {{target: MetabrowserLinkPreviewTarget, options: {authorTitle?: string | null}}} PendingLink
+   * @typedef {{links: Map<Element, PendingLink>, over: (event: Event) => void, out: (event: Event) => void, ref: WeakRef<Element>}} PendingRoot
+   * @typedef {{root: Element, anchor: Element, since: number, ended: boolean}} PendingRest
+   */
+
+  /** @type {"waiting" | "loading" | "loaded" | "failed"} */
+  let linkCards = "waiting";
+  /** Each root's links, and its listeners, until the bundle loads. @type {WeakMap<Element, PendingRoot>} */
+  const pendingRoots = new WeakMap();
+  /** Those roots, to hand over. @type {Set<WeakRef<Element>>} */
+  const pendingRootRefs = new Set();
+  const collectedRoots = new FinalizationRegistry((/** @type {WeakRef<Element>} */ ref) =>
+    pendingRootRefs.delete(ref),
+  );
+  /** @type {WeakMap<Element, Element>} */
+  const pendingRootOf = new WeakMap();
+  /** The pointer's rest on a registered link while the bundle loads. @type {PendingRest | null} */
+  let pendingRest = null;
+
+  function linkCardRegistry() {
+    return linkCards === "loaded" ? (global.MetabrowserLinkPreviews ?? null) : null;
+  }
+
+  /**
+   * Give *anchor*, a link of *root* that opens *target*, its link card, in place of any it
+   * had: a page here (a `view` or `route` answer, or a rendered diff's `view-head` link), or
+   * one on another site (`{kind: "external", url}`). *root* is the element whose cards its
+   * surface puts away together (`disposePreviews`). The surface takes *authorTitle*, its
+   * author's title, off the link when this answers that the link has a card: before the
+   * bundle loads, whether the target is one a card is about (`namesLinkCard`). A link the
+   * registry then turns down, or every link when it cannot load, gets that title back.
+   *
+   * @param {Element} root
+   * @param {Element} anchor
+   * @param {MetabrowserLinkPreviewTarget} target
+   * @param {{authorTitle?: string | null}} [options]
+   * @returns {boolean}
+   */
+  function previewLink(root, anchor, target, options = {}) {
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      return registry.register(root, anchor, target, mb, options);
+    }
+    if (linkCards === "failed" || !namesLinkCard(target)) {
+      forgetPreview(anchor);
+      return false;
+    }
+    const previous = pendingRootOf.get(anchor);
+    if (previous !== undefined && previous !== root) {
+      pendingRoots.get(previous)?.links.delete(anchor);
+      if (pendingRest?.anchor === anchor) {
+        pendingRest.root = root;
+      }
+    }
+    pendingRootOf.set(anchor, root);
+    listenBeforeCards(root).links.set(anchor, { target, options });
+    return true;
+  }
+
+  /** *anchor* has no card any more. @param {Element} anchor */
+  function forgetPreview(anchor) {
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      registry.forget(anchor);
+      return;
+    }
+    const root = pendingRootOf.get(anchor);
+    if (root === undefined) {
+      return;
+    }
+    pendingRootOf.delete(anchor);
+    pendingRoots.get(root)?.links.delete(anchor);
+    giveAuthorTitlesBack(anchor);
+    if (pendingRest?.anchor === anchor) {
+      pendingRest = null;
+    }
+  }
+
+  /**
+   * Forget the cards of *root*'s links, and put away the one it shows and no other
+   * surface's, as a surface does with a text it replaces or disposes.
+   *
+   * @param {Element} root
+   */
+  function disposePreviews(root) {
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      registry.dispose(root);
+      return;
+    }
+    const state = pendingRoots.get(root);
+    if (state === undefined) {
+      return;
+    }
+    pendingRoots.delete(root);
+    pendingRootRefs.delete(state.ref);
+    root.removeEventListener("pointerover", state.over);
+    root.removeEventListener("pointerout", state.out);
+    for (const anchor of state.links.keys()) {
+      pendingRootOf.delete(anchor);
+      giveAuthorTitlesBack(anchor);
+    }
+    if (pendingRest?.root === root) {
+      pendingRest = null;
+    }
+  }
+
+  /**
+   * Whether a card is about *target*, as far as the registry's reading (`subject` in
+   * static/link-previews.js) can be told without it: an in-app answer, or an address on
+   * another site (`outsideAddress`), so a mail link has none.
+   *
+   * @param {unknown} target
+   */
+  function namesLinkCard(target) {
+    if (!target || typeof target !== "object") {
+      return false;
+    }
+    const { kind, url } = /** @type {{kind?: unknown, url?: unknown}} */ (target);
+    if (kind === "view" || kind === "view-head" || kind === "route") {
+      return true;
+    }
+    return kind === "external" && outsideAddress(url) !== null;
+  }
+
+  /**
+   * Where a link to another site goes, as the browser follows it: *url* read against the
+   * page's address, if that is an `http` or `https` address off the page's origin, so a
+   * mail link, and `http:x.md` on an `http` page, have none. The card reads it too
+   * (`outsideSubject` in static/link-previews.js), so the two cannot disagree.
+   *
+   * @param {unknown} url
+   * @returns {URL | null}
+   */
+  function outsideAddress(url) {
+    if (typeof url !== "string" || url.length > MAX_OUTSIDE_URL_LENGTH) {
+      return null;
+    }
+    try {
+      const page = new URL(global.document.baseURI);
+      const address = new URL(url, page);
+      return /^https?:$/.test(address.protocol) && address.origin !== page.origin ? address : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+  global.MetabrowserOutsideLinks = Object.freeze({ address: outsideAddress });
+
+  /** @param {Element} root @returns {PendingRoot} */
+  function listenBeforeCards(root) {
+    let state = pendingRoots.get(root);
+    if (state === undefined) {
+      state = {
+        links: new Map(),
+        over: (event) => pointerOverBeforeCards(root, event),
+        out: (event) => pointerOutBeforeCards(root, event),
+        ref: new WeakRef(root),
+      };
+      pendingRoots.set(root, state);
+      pendingRootRefs.add(state.ref);
+      collectedRoots.register(root, state.ref);
+      root.addEventListener("pointerover", state.over);
+      root.addEventListener("pointerout", state.out);
+    }
+    return state;
+  }
+
+  /**
+   * The registered link of *root* at or above *node*, or null.
+   * @param {Element} root
+   * @param {EventTarget | null} node
+   * @returns {Element | null}
+   */
+  function pendingAnchorOf(root, node) {
+    const links = pendingRoots.get(root)?.links;
+    for (let at = /** @type {Node | null} */ (node); links && at && at !== root; ) {
+      if (links.has(/** @type {Element} */ (at))) {
+        return /** @type {Element} */ (at);
+      }
+      at = at.parentNode;
+    }
+    return null;
+  }
+
+  /**
+   * A rest begins on the registered link the pointer moved onto, and loads the bundle; a
+   * touch is a tap that opens the link.
+   * @param {Element} root
+   * @param {Event} event
+   */
+  function pointerOverBeforeCards(root, event) {
+    if (/** @type {PointerEvent} */ (event).pointerType === "touch") {
+      return;
+    }
+    const anchor = pendingAnchorOf(root, event.target);
+    if (anchor === null || pendingRest?.anchor === anchor) {
+      return;
+    }
+    pendingRest = { root, anchor, since: global.performance.now(), ended: false };
+    loadLinkCards();
+  }
+
+  /**
+   * The rest ends when the pointer leaves its link for anything outside it.
+   * @param {Element} root
+   * @param {Event} event
+   */
+  function pointerOutBeforeCards(root, event) {
+    const rest = pendingRest;
+    if (rest === null || rest.root !== root) {
+      return;
+    }
+    const related = /** @type {PointerEvent} */ (event).relatedTarget;
+    if (related !== null && rest.anchor.contains(/** @type {Node} */ (related))) {
+      return;
+    }
+    if (pendingAnchorOf(root, event.target) === rest.anchor) {
+      pendingRest = null;
+    }
+  }
+
+  /** A press or a focus while the bundle loads: that rest shows no card. */
+  function endRestBeforeCards() {
+    if (pendingRest !== null) {
+      pendingRest.ended = true;
+    }
+  }
+
+  /** Load the bundle, once, and hand it every link registered here. */
+  function loadLinkCards() {
+    if (linkCards !== "waiting") {
+      return;
+    }
+    linkCards = "loading";
+    const page = global.document;
+    page.addEventListener("pointerdown", endRestBeforeCards, true);
+    page.addEventListener("focusin", endRestBeforeCards, true);
+    const listened = () => {
+      page.removeEventListener("pointerdown", endRestBeforeCards, true);
+      page.removeEventListener("focusin", endRestBeforeCards, true);
+    };
+    void Promise.resolve()
+      .then(() => mb.ensureAsset(LINK_PREVIEWS_BUNDLE))
+      .then(() => {
+        const registry = global.MetabrowserLinkPreviews;
+        if (registry === undefined) {
+          throw new Error(`the ${LINK_PREVIEWS_BUNDLE} bundle installed no registry`);
+        }
+        return registry;
+      })
+      .then(
+        (registry) => {
+          listened();
+          handOverLinkCards(registry);
+        },
+        (error) => {
+          listened();
+          console.warn("metabrowser: link cards are unavailable", error);
+          handOverLinkCards(null);
+        },
+      );
+  }
+
+  /**
+   * Hand every link of a root the page still keeps to *registry*, or, with none, since the
+   * bundle did not load, give each back the titles its surface handed its card, as a link
+   * the registry turns down gets them (`giveAuthorTitlesBack`).
+   * @param {MetabrowserLinkPreviewsRuntime | null} registry
+   */
+  function handOverLinkCards(registry) {
+    const rest = pendingRest;
+    const refs = Array.from(pendingRootRefs);
+    pendingRest = null;
+    pendingRootRefs.clear();
+    linkCards = registry ? "loaded" : "failed";
+    for (const ref of refs) {
+      const root = ref.deref();
+      const state = root && pendingRoots.get(root);
+      if (!root || !state) {
+        continue;
+      }
+      pendingRoots.delete(root);
+      root.removeEventListener("pointerover", state.over);
+      root.removeEventListener("pointerout", state.out);
+      for (const [anchor, link] of state.links) {
+        pendingRootOf.delete(anchor);
+        if (!registry?.register(root, anchor, link.target, mb, link.options)) {
+          giveAuthorTitlesBack(anchor);
+        }
+      }
+    }
+    if (registry && rest !== null) {
+      registry.rest(rest.anchor, {
+        elapsed: global.performance.now() - rest.since,
+        ended: rest.ended,
+      });
+    }
+  }
+
+  // ── An author's title, which a link's card says ───────────────
+  //
+  // A native `title` is a second tooltip over a link's card, so a surface that hands its
+  // link's title to the card takes every title off the link and what it holds
+  // (docs/design-system.md, "Tooltips on Links"). A title is also what assistive technology
+  // reads of a link: its name where nothing else names it, else its description. So the
+  // titles leave through `takeAuthorTitles` alone, which keeps the one the card says for
+  // assistive technology, and `giveAuthorTitlesBack` gives back exactly what it took and
+  // added wherever the link's card ends: here, and in the card's registry
+  // (`forget` and `dispose` in static/link-previews.js). A link without a card then reads
+  // as its author wrote it. tests/dom/link-preview-loader-session.js holds both on what
+  // Chrome's accessibility tree reads of the same markup.
+
+  /**
+   * What `takeAuthorTitles` took off the link and its descendants and what it added.
+   *
+   * @typedef {{titles: ReadonlyArray<readonly [Element, string]>, added: ReadonlyArray<readonly [Element, string, string]>}} HeldTitles
+   * @type {WeakMap<Element, HeldTitles>}
+   */
+  const heldTitles = new WeakMap();
+
+  /**
+   * Take every title off *anchor*, a link whose card now says *authorTitle*, and off each
+   * element inside it, as a surface does once `previewLink` answers that the link has a
+   * card, and keep *authorTitle* for assistive technology, which read it there: as the
+   * link's `aria-label` where nothing else names the link, and otherwise as its
+   * `aria-description`, unless it says the link's name again. Neither replaces one the link
+   * already has. A title that names an image stays with the image as its aria-label.
+   * A later call for the same link gives back what the last one took first.
+   *
+   * @param {Element} anchor
+   * @param {string | null | undefined} authorTitle
+   */
+  function takeAuthorTitles(anchor, authorTitle) {
+    giveAuthorTitlesBack(anchor);
+    const anchorTitle = anchor.getAttribute("title");
+    /** @type {Array<readonly [Element, string]>} */
+    const titles = [];
+    /** @type {Array<readonly [Element, string, string]>} */
+    const added = [];
+    for (const element of [anchor, ...Array.from(anchor.querySelectorAll("[title]"))]) {
+      const title = element.getAttribute("title");
+      if (title !== null) {
+        titles.push([element, title]);
+        element.removeAttribute("title");
+        if (
+          element.tagName === "IMG" &&
+          !element.hasAttribute("alt") &&
+          !element.hasAttribute("aria-label") &&
+          !element.hasAttribute("aria-labelledby") &&
+          collapsedWords(title) !== ""
+        ) {
+          element.setAttribute("aria-label", title);
+          added.push([element, "aria-label", title]);
+        }
+      }
+    }
+    const said = collapsedWords(authorTitle);
+    const titleNamesImage =
+      anchorTitle === null && added.some(([, , value]) => collapsedWords(value) === said);
+    if (said !== "" && !titleNamesImage) {
+      const name = nameWithoutTitles(anchor);
+      const named = name !== "" || anchor.hasAttribute("aria-labelledby");
+      const attribute = named ? "aria-description" : "aria-label";
+      const described = anchor.hasAttribute("aria-describedby");
+      if (!anchor.hasAttribute(attribute) && !(named && (described || said === name))) {
+        anchor.setAttribute(attribute, said);
+        added.push([anchor, attribute, said]);
+      }
+    }
+    if (titles.length > 0 || added.length > 0) {
+      heldTitles.set(anchor, Object.freeze({ titles, added }));
+    }
+  }
+
+  /**
+   * Give *anchor*, a link with no card any more, back each title `takeAuthorTitles` took off
+   * it and what it holds, and take off it what that added, unless something has changed it
+   * since. A link it took nothing from is left as it is.
+   *
+   * @param {Element} anchor
+   */
+  function giveAuthorTitlesBack(anchor) {
+    const held = heldTitles.get(anchor);
+    if (held === undefined) {
+      return;
+    }
+    heldTitles.delete(anchor);
+    for (const [element, attribute, value] of held.added) {
+      if (element.getAttribute(attribute) === value) {
+        element.removeAttribute(attribute);
+      }
+    }
+    for (const [element, title] of held.titles) {
+      if (!element.hasAttribute("title")) {
+        element.setAttribute("title", title);
+      }
+    }
+  }
+
+  /**
+   * The words that name *anchor* apart from any title, as assistive technology reads a link:
+   * its `aria-label`, else its text, else the names of its images; "" for none.
+   *
+   * @param {Element} anchor
+   */
+  function nameWithoutTitles(anchor) {
+    const label = collapsedWords(anchor.getAttribute("aria-label"));
+    if (label !== "") {
+      return label;
+    }
+    const text = collapsedWords(anchor.textContent);
+    if (text !== "") {
+      return text;
+    }
+    return collapsedWords(
+      Array.from(
+        anchor.querySelectorAll("img"),
+        (image) => image.getAttribute("aria-label") || image.getAttribute("alt"),
+      ).join(" "),
+    );
+  }
+
+  /** @param {unknown} words */
+  function collapsedWords(words) {
+    return typeof words === "string" ? words.replace(/\s+/g, " ").trim() : "";
+  }
+
   function loadChangedFilesTree() {
     return mb.ensureAsset("changed-files-tree").then(() => {
       const tree = global.MetabrowserChangedFilesTree;
@@ -1872,25 +3478,110 @@
     });
   }
 
+  /**
+   * An on-demand module bundle's absolute URL, or null for a name that is not one: what a
+   * frame of a plugin's own imports to run the module in that frame's realm, where the
+   * namespace `ensureModule` returns cannot reach (markdown/diagram-frame.js). Here and not
+   * in the startup scripts, asset-loader.js among them, since only a view that draws such
+   * a frame asks; it reads a bundle as `ensureModule` does, which
+   * tests/dom/markdown-diagram-frame-session.js checks shape by shape.
+   *
+   * @param {string} name
+   * @returns {string | null}
+   */
+  function moduleUrl(name) {
+    // A module bundle is one `{module: url}` entry (asset-loader.js, `ensureModule`).
+    const entries = /** @type {unknown} */ (global.METABROWSER_ASSET_BUNDLES?.[name]);
+    const entry = Array.isArray(entries) && entries.length === 1 ? entries[0] : null;
+    const url =
+      entry && typeof entry === "object" && typeof entry.module === "string" ? entry.module : "";
+    return url ? new URL(url, global.location.href).href : null;
+  }
+
+  /**
+   * Paint an inline index status with the same spinner and typography as the Files scan.
+   * Repeated calls keep the nodes and change the live text only when needed.
+   * @param {HTMLElement} container
+   * @param {string} message
+   */
+  function renderIndexProgress(container, message) {
+    container.classList.add("index-progress");
+    const previous = container.querySelector(".index-progress-text");
+    if (previous) {
+      if (previous.textContent !== message) {
+        previous.textContent = message;
+      }
+      return;
+    }
+    container.setAttribute("role", "status");
+    container.setAttribute("aria-live", "polite");
+    const spinner = container.ownerDocument.createElement("span");
+    spinner.className = "index-progress-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const text = container.ownerDocument.createElement("span");
+    text.className = "index-progress-text";
+    text.textContent = message;
+    container.replaceChildren(spinner, text);
+  }
+
+  /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
+  const mountStructuredNodeTable = async (host, readPage, options) => {
+    const { mountNodeTable } = await import("./structured-node-table.js");
+    return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
+  };
+
+  /** @type {Window["metabrowser"]["createStructuredPageReader"]} */
+  const createStructuredPageReader = async (path, options) => {
+    const { createStructuredPageReader: create } = await import("./structured-page-reader.js");
+    return create(mb.fetchPluginData, path, options);
+  };
+  /** @type {Window["metabrowser"]["mountStructuredExcerpt"]} */
+  const mountStructuredExcerpt = async (host, options) => {
+    const { mountStructuredExcerpt: mount } = await import("./structured-excerpt.js");
+    return mount(host, mb, options);
+  };
+
   Object.assign(mb, {
+    mountStructuredNodeTable,
+    createStructuredPageReader,
+    mountStructuredExcerpt,
+
     actorIdentity,
     actorIdentityHtml,
+    changeSizeLine,
+    changeSizeLineHtml,
+    changeSizeLineNodes,
+    counterpartButton,
     decorateExternalLink,
+    disposePreviews,
+    externalLinkMenuItems,
+    forgetPreview,
+    giveAuthorTitlesBack,
     loadChangedFilesTree,
+    loadRepositoryLinks,
+    mountCounterpart,
+    prefetchCounterpart,
+    previewLink,
     refChipHtml,
     refChip,
     mergeRefs,
-    mountRefCopies,
+    mountRefMenus,
+    mountRefCopies: mountRefMenus,
     ageBucket,
+    ageLabel,
     ageLabelHtml,
+    retellAge,
+    takeAuthorTitles,
     highlightSyntax: highlightSyntax,
     isLargeTextPreview: isLargeTextPreview,
     langForExtension: langForExtension,
     langForPath: langForPath,
     partialNoticeHtml: partialNoticeHtml,
+    renderIndexProgress,
     renderSourceView: renderSourceView,
     renderTextLoadMoreFooter: renderTextLoadMoreFooter,
     renderTextTruncationWarning: renderTextTruncationWarning,
     wrapWithCopy: wrapWithCopy,
+    moduleUrl,
   });
 })(/** @type {Window & typeof globalThis} */ (typeof window !== "undefined" ? window : globalThis));

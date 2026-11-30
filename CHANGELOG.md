@@ -4,34 +4,3427 @@ All notable changes to Metabrowser are documented here.
 
 ## Unreleased
 
-- Live updates recover when the inventory provider fails.
-  Before, a failure in the provider’s change stream stopped live updates until the
-  server restarted, and a failure that was not an ordinary exception, as a native
-  engine’s panic is, stopped them without the browser being told.
-  The server now closes the failed provider, reopens the folder, and tells the browser
-  to reload what it shows; if reopening keeps failing, the folder reports a failed index
-  with a `provider_failure` issue instead.
+New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
-- A tree, grouped tree, catalog, or rollup the inventory could not read at one version,
-  because the files kept changing through every bounded attempt, now answers HTTP 503
-  with a `Retry-After` header and the body
-  `{"error", "code": "inventory_version_moved", "retry_after_s"}`, instead of an
-  internal server error.
-  The event stream, when it cannot assemble its first snapshot for the same reason,
-  sends `fs.resync_required` with that code as its reason and ends, and the browser
-  reconnects for a fresh snapshot as after any other gap; it used to fail the stream.
-  `metab --walk` stops with an error naming the code, and `metab --api` prints the 503
-  envelope and exits non-zero.
-  The retry hint is `INVENTORY_RETRY_AFTER_S` in `inventory_moved.py`. A read the
-  inventory provider failed answers the same way with the code
-  `inventory_provider_failed`, while the server reopens the folder.
+## 0.14.0
 
-- `/_debug/inventory` reports `discovery`, when the served root’s first discovery ended
-  as the server observed it: its index status and phase, and how long the inventory
-  provider’s open and then its discovery took, along with `files_indexed`.
-  `devtools/bench_serving.py` and the performance loop time discovery from it instead of
-  the Python provider’s log line, so any provider is timed the same way, and the
-  benchmark’s cold-scan row is now “cold scan, discovery (ms)”.
+- Keep the compact Folder Overview treemap responsive while the folder is indexing and
+  when the map draws.
+
+- Defer repository acquisition setup until a local checkout has a usable origin.
+
+- Prepare the browser palette and main stylesheet before serving and read the checkout’s
+  shell metadata together.
+
+- Set `WATCHFILES_FORCE_POLLING=1` when starting `metab` to receive live updates on
+  folders where native filesystem notifications stall.
+  Polling periodically scans the served directory tree.
+  Watcher status shows when the environment selected polling.
+
+- Refreshing the pull-request list avoids an extra GitHub request when a concurrent
+  status update briefly locks the cached catalog.
+
+- Stop an isolated Markdown renderer that exceeds its memory budget and keep other
+  documents available.
+
+- The YAML Tree and record grid now share a bounded reader.
+  Files whose aliases or nested values exceed the reader’s limits remain available in
+  Source.
+
+- Oversized block YAML mappings open in Values with a bounded preview.
+  Completed entries retain exact copy, and the preview offers Source for the full file.
+
+- Added a shared **Load more** action to Values for large YAML files, with a bounded
+  default preview, a larger preview on request, and a direct **Open Source** action.
+
+- Reworded the warning shown when a pull request has changed since its guided review was
+  written.
+
+- YAML and JSON use the Values tab.
+  Structured Markdown excerpts number Source from line one, wrap long lines, and use
+  consistent spacing above the chooser.
+
+- Nested values show compact previews on their expand buttons.
+  A structured-view failure explains the reason and offers a Source action.
+
+- Made YAML and JSON leaf keys and values independently copyable from inline hover
+  controls in Values. Complete nested values can still be copied as a block.
+
+- Collection tables explain which scan limits or unreadable paths left the index
+  incomplete.
+
+- Made hour-based relative ages bold while preserving their existing color.
+
+- Remove the standalone pull request link from the navigation footer.
+  Use Back to return to a previously visited pull request.
+
+- Keep the Table grid available for existing JSON5 record lists and YAML record lists
+  with bounded aliases when exact row source ranges are unavailable.
+
+- Show paths checked in the standard scan status while a SoftSchema collection index
+  builds.
+
+- Collection Tables use the same scan status as Files and the same linked table catalog
+  as SQLite. Collection records have copyable links and working source-file links, with
+  return controls in the shared table toolbar.
+
+- Folder Table appears before Treemap when the folder offers both views.
+
+- Markdown frontmatter uses the shared Values, Tree, and Source views.
+  Source numbers the excerpt from line one and preserves its original whitespace when
+  copied.
+
+- Markdown’s top-level YAML and JSON code fences can open the same three views.
+
+- Offer a Table view for folders of SoftSchema records, with contract counts, linked
+  records, source files, and validation details.
+
+- **App contract:** `metab --plugins --json` lists the built-in SoftSchema plugin and
+  its Structured and Table dependencies.
+  The macOS app displays discovered plugins from this list.
+
+- Standalone JSON and YAML files open in Values with nested data, paging, and document
+  selection. Tree and Source are available on the same tab bar, and lists of records keep
+  the shared grid.
+
+- Values previews nested JSON, YAML, and Markdown frontmatter and expands branches in
+  place. The copy controls are available on hover or keyboard focus.
+
+- **A pull request’s status speaks one visual vocabulary.** Merge conflicts are orange,
+  a tone of their own (Primer’s severe), so they never read as failing checks, which
+  stay red, and they take a glyph of their own, a conflicted branch, in place of the
+  warning triangle. The pull request page’s status chips now lead with the glyph the
+  Pulls tab, the stack menu, and the stack page draw alone for the same meaning: the
+  header’s readiness chip, each Merge status row, and each check in the Checks tab,
+  whose marks are all circles, as GitHub draws a check run’s. Ready to merge is a double
+  check, a rule’s block a shield, and leaving the merge queue a list with a cross.
+  `metab` reports each Merge status requirement’s tone beside its status.
+  See
+  [Pull Request Status Vocabulary](docs/design-system.md#pull-request-status-vocabulary),
+  which sets each mark beside the one GitHub draws.
+
+- **The freshest file age is amber.** “Just now”, “<1m”, and the Live badge move from a
+  bright orange to a warm amber a step before the minute tier’s yellow, so they still
+  stand out but no longer compete with a merge conflict’s orange
+  ([File Age](docs/design-system.md#file-age)).
+
+- Show the last pull request or catalog refresh in the navigation’s Refresh tooltip,
+  with the provider, duration, request count, and response size when measured.
+
+- **A link’s own title moves into its link card.** A link in a Markdown file or a
+  folder’s README that carries a title its author wrote, as
+  `[setup](setup.md "How to set it up")` does, now shows that title in its link card, in
+  quotation marks as the author’s, rather than as the browser’s own tooltip beside the
+  card, so the reader sees one tooltip; so does a link to another site.
+  An image’s title inside such a link moves into the card the same way, and an image the
+  page does not load, inside it, has its address in the card in place of a tooltip of
+  its own. The tooltip a link to the branch being browsed was given, “Open the
+  corresponding path in the currently served working tree”, which never showed in
+  rendered text, is gone: the link’s card says it opens in the served working tree.
+
+- **Plugin SDK:** the runtime `metabrowser.loadRepositoryLinks()` answers registers each
+  link its `enhance` reads through the page SDK it is given, whose `previewLink` and
+  `forgetPreview` give the link its link card and take it away, with the element it was
+  given as the link’s root, for a target the resolver opens here, a rendered diff’s link
+  to a file of its head (`view-head`), or a page on another site
+  (`{kind: "external", url}`); its unreleased `WORKING_TREE_TITLE` is gone
+  ([Data and Navigation](docs/plugins.md#data-and-navigation)). The runtime has not been
+  released, so `PLUGIN_SDK_VERSION` is unchanged.
+
+- **A screen reader still reads a link’s title.** A title that moves into the link card
+  stays with assistive technology, as the link’s description, or as its name where
+  nothing else names it, as for a badge whose image says nothing, and the link is as its
+  author wrote it again once its card goes.
+  A plugin hands a link’s titles to its card with
+  `metabrowser.takeAuthorTitles(anchor, authorTitle)`
+  ([Data and Navigation](docs/plugins.md#data-and-navigation)).
+
+- **Link cards on every page.** A Markdown document’s links to files and folders, and
+  its links to other sites, now have their link cards in a folder with no GitHub
+  identity too, and so do a commit message’s links in a repository without one.
+  The card’s code loads when the pointer first rests on a link, so a page no longer
+  waits for it to show its links, and that first card still comes up on time.
+
+- **An outside link’s card names where the browser goes.** Its address is read against
+  the page’s own, as the browser follows the link, so an address that opens a file
+  beside the document, as `http:example.com` does on the local server, has no card and
+  keeps its author’s title, as does an address too long to read.
+
+- **For plugin authors:**
+  `metabrowser.previewLink(root, anchor, target, { authorTitle })` gives a link in
+  authored text its link card on any page, and `forgetPreview` and `disposePreviews`
+  take cards away ([Data and Navigation](docs/plugins.md#data-and-navigation)).
+
+- **A link to the served folder’s root names it as its view header does.** Its link card
+  names the folder by its own name, on a plain folder too and on a checkout cloned under
+  a folder name of its own, as a worktree is, rather than by the repository’s.
+
+- Moving the pointer straight from one link onto the next no longer leaves the first
+  link’s card up beside the second for as long as the pointer rests there.
+  The second link’s card now comes up at its own place.
+  The same goes for any element with a short tooltip, such as moving from one onto a
+  word inside the next one.
+
+- A link card whose title the page reads in time now comes up on the tooltip’s own delay
+  with the title in it.
+  It used to start the delay over, so a title read quickly delayed the card by more than
+  half a second ([A Tooltip Holds Still](docs/design-system.md#a-tooltip-holds-still)).
+
+- **The link card.** A link in rendered text that opens a page in Metabrowser has one
+  tooltip, the link card: what kind of object it opens and which, “Pull request #12 ·
+  Changes · src/app.py”, its title where the app knows it, and that it opens here, or,
+  for a link to a branch, in the served working tree, or at the served revision on a
+  pinned revision or a mirror.
+  A link to another site has a card of one line saying where it goes, “Opens example.com
+  in a new tab”, since no status bar shows its address in the macOS app.
+  It appears when the pointer rests on the link and never on focus or a touch, and a
+  rest also starts loading what the link opens.
+  A card never repeats the link’s own words, and shows a pull request’s state only where
+  its data says it. Tooltips on links follow one rule everywhere
+  ([Tooltips on Links](docs/design-system.md#tooltips-on-links)).
+
+- **Links to commits, the pull request list, and other pull requests open in place.** A
+  plain click on a link in a Markdown file, a folder’s README, a pull request’s or a
+  stack’s text, a commit’s message, or a rendered diff that names a commit’s page, the
+  list of pull requests, or another pull request now opens that page in the app, with
+  its tab in front and its row revealed, instead of loading the page again and losing
+  the app’s state. A modified or middle click still opens the link as the browser does.
+
+- **Plugin SDK:** `metabrowser.navigation.openRoute(href)` opens an in-app page other
+  than a file’s in place by the address a link to it carries, `/pull/…`, `/stack/…`,
+  `/pulls`, or `/commit/…`, and answers whether it did, so a plugin leaves the click to
+  the browser when it answers `false`
+  ([Data and Navigation](docs/plugins.md#data-and-navigation)). The method is additive,
+  so `PLUGIN_SDK_VERSION` is unchanged.
+
+- **A rendered document in Changes and Docs opens a GitHub link to the branch in
+  place.** In a pull request’s Changes or Docs, a link in a Markdown file to a file or
+  folder on the branch or commit being browsed, such as
+  `github.com/<owner>/<repo>/blob/<branch>/docs/setup.md`, opens it here while the page
+  shows the pull request’s head, as it does when you open the Markdown file itself.
+  Away from the head, beside a checkout, or once another tab serves something else, it
+  stays the GitHub link the document wrote, so a link never opens another commit’s files
+  ([Links in a Pull Request’s Text](docs/reviewing-pull-requests.md#links-in-a-pull-requests-text)).
+  A relative link to another file of the head, such as `[setup](setup.md)`, now opens in
+  place on a plain click at the head too, where it loaded the page again and lost the
+  app’s state.
+
+- The Refresh tooltip shows the last source fetch.
+  The navigation footer appears for refresh progress, source issues, and revision
+  actions.
+
+- Prepare the first Commits page in the background when the server opens a repository.
+
+- Show a selected pull request’s Conversation while the checkout’s Git store is still
+  being acquired.
+
+- Keep the previous preview visible while an image opens, then show the image when it is
+  ready to paint.
+
+- A selected pull request’s Conversation can take the next free provider slot during
+  initial Git acquisition.
+  Existing requests keep running and background work continues after a bounded number of
+  selected reads.
+
+- Each `gh` call’s record in the event log now says which lane its work served: a page
+  on screen or a reader’s own action (`visible`), what the session reads for that page
+  without showing it, the attended pull request and the list behind a pull request page
+  (`attended`), the prefetch (`prefetch`), or the catalog’s scan when it is due by age,
+  its backfill, the scan of every open pull request’s status, and the cores walk
+  (`background`). `GET /api/plugin/github/gh-requests` adds up the calls for each lane
+  as well, and no longer lists the lane among what the log does not hold
+  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+
+- `POST /api/plugin/github/pulls-refresh` takes an optional `"lane"`, `"visible"` (the
+  Pulls tab’s ask, and the default) or `"attended"` (a pull request page’s ask for the
+  list behind it), which the probe, the catalog’s pages, and the scan it starts record.
+
+- `GET /api/plugin/github/gh-requests` now says how long each `gh` call waited for a
+  network slot just before it started, where it said how long the spans the calls ran in
+  waited (`queued` counts `waits`, not `spans`); `order`, how many of a less urgent
+  lane’s calls started while a more urgent call asked before them waited for a slot or
+  ran; `repeats`, each read that repeated an identical one, as `gh api user`; and, in
+  `in_flight`, the most spans with a call in flight at once and the most of them holding
+  a network slot. Each `gh` call’s record says how long its span had waited for slots as
+  it started (`parent_queued_ms`)
+  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+
+- A scripted session of browsing pull requests,
+  `explorations/performance-loop/github_browsing.py`, runs against the in-process
+  stand-in in `tests/test_github_browsing_benchmark.py`, which holds its request report
+  to the merge readiness plan’s invariants, and against a running server with
+  `github_browsing.py live --url …`; a live run against this repository is recorded in
+  [GitHub Requests While Browsing](explorations/performance-loop/github-requests/README.md).
+
+- **Chips show whether they are clickable.** A chip you can click, a pull request’s
+  readiness badge, a branch or tag chip, a table’s reference, or the chip that stands
+  for an image a document does not load, shows the pointer and takes a darker ground
+  under it, or a lighter one in the dark theme, and is never underlined: the readiness
+  badge and an image’s chip underlined on hover, and a table reference’s ground matched
+  its row’s. A static chip, a state, a check, a label, or a tag, shows nothing under the
+  pointer, and a front-matter error’s badge no longer shows the help cursor
+  ([Clickable and Static Chips](docs/design-system.md#clickable-and-static-chips)).
+
+- Branches and Remotes open at the top with primary and default branches above other
+  branches. Both groups are sorted by the date of their latest commit.
+
+- A one-shot `metab --api` request now finishes every job its work starts before it
+  exits, where it used to stop any that started while it was waiting: a
+  `POST /api/plugin/github/pulls-refresh` whose look at the mirror found a base branch
+  moved now completes the status scan that look starts, so the next
+  `GET /api/plugin/github/pull-statuses` reports it instead of the scan before.
+  The command still waits at most one Git deadline in all.
+
+- A pull request’s refresh now reads what the requests that started or joined it asked
+  for, whichever of them started it.
+  A refresh of the source that found only the attended pull request’s checks due no
+  longer reads its whole record from GitHub when a rate-limit hold was noted while it
+  waited, and a retried commit fetch, a commit the mirror lacks, or a link into the pull
+  request reads the record, and so brings its newer head, even when a visible page’s own
+  ask joined the same refresh or was refused as one too many just before.
+
+- The event log no longer counts a conditional read GitHub answered unchanged as a
+  failure: `gh` exits 1 on an HTTP `304`, so every cache check that found nothing new
+  ended its `gh` span failed and filled `/api/event-log/failures` with “gh: HTTP 304”.
+  It now ends answered; a refusal GitHub answered (`4xx`, `5xx`) still ends failed.
+
+- `GET /api/plugin/github/gh-requests` reports what the servers sharing the event log
+  asked of GitHub over a window, an hour by default: the `gh` calls for every call, for
+  each budget they were charged to (a reader’s own action, automatic, speculative, and
+  the cores walk), and for each job they ran in, with the HTTP statuses GitHub answered,
+  the `core` calls and GraphQL points spent, the share answered `304`, `gh`’s median and
+  95th percentile time, the calls that repeated an identical one, how many ran at once
+  over time, and how long their jobs waited for a network slot; and what the log does
+  not hold, such as when a page first showed GitHub’s answer.
+  `metab <folder> --api '/api/plugin/github/gh-requests?since=...&pid=...'` prints it
+  ([GitHub Requests](docs/realtime-debugging.md#github-requests)).
+
+- Each `gh` call’s record in the event log now says the HTTP status GitHub answered and
+  what the answer cost, the budget the call was charged to, and a fingerprint that is
+  the same for two calls that ask GitHub the same thing, and its duration is `gh`’s
+  alone, without reading the answer.
+  A job’s `queued_ms` now counts every wait for a network slot, including those of a
+  scan that takes a slot for each page
+  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+
+- The Pulls heading shows the repository’s total pull requests and the open or closed
+  tally.
+
+- The Stack Overview name appears in the Pulls navigation, stack menu, and stack page
+  title.
+
+- While the Pulls tab is open, Metabrowser reads the operational status of the
+  repository’s open pull requests updated last, in the tab’s order, a page of them per
+  GraphQL query: whether each conflicts, GitHub’s merge verdict, its review decision,
+  its checks rolled up, auto-merge, and the merge queue.
+  The tab’s own refresh ask starts it when the list changed, when a fetch moved a base
+  branch they target since the last scan, and otherwise periodically, and reads answers
+  GitHub had not finished computing once more a little later.
+  `GET /api/plugin/github/pull-statuses?numbers=<n>,...` answers each named pull
+  request’s status and verdict from the cache, or why it has none, and how the last scan
+  ended; `metab <repository> --api '/api/plugin/github/pull-statuses?numbers=...'`
+  prints it
+  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+  A pull request the last scan did not read, one past the last updated it reads or no
+  longer open, has no verdict from an older scan: it is answered `not_scanned`; one
+  whose status was observed against another base than its row’s, before a retarget was
+  read, is answered `other_base`.
+
+- A pull request page shows its checks only beside the status that counts them: after
+  the Pulls tab’s scan sees a new head, a new base, or checks that moved, the page reads
+  its own status and checks at once, and meanwhile shows the scan’s verdict with no list
+  of another head’s checks.
+
+- The Checks tab now classifies each check as GitHub does, from the pull request’s
+  status read: a cancelled check is muted, and a stale one or one that failed to start
+  is pending, as `gh pr checks` marks them.
+  Its checks are listed failing first, then pending, then the rest, under GitHub’s
+  summary of them, such as “Some checks are still pending”, and its last line says in
+  GitHub’s words whether the pull request conflicts with its base.
+
+- A check that finishes no longer re-renders a pull request’s conversation: the record
+  no longer holds its check runs, commit statuses, or mergeability, which are its
+  operational status, kept beside it.
+  A change a probe finds in them reads the status alone, with one GraphQL query and no
+  REST read of the record, and a full refresh asks GitHub two fewer REST requests.
+  A page whose record has no status of its head, as a prefetched one has, reads one.
+  Records and cores an older Metabrowser cached are read again once.
+  The pull envelope’s `record` drops `pull.mergeable`, `check_runs`, `status`, and their
+  `truncated` and `unavailable` parts, and `metab <pull request> --show /pull/<n>`
+  prints `checks=pass:2,pending:1` by GitHub’s buckets in place of `check_runs=` and
+  `statuses=`
+  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+
+- **Each open pull request’s readiness in the Pulls tab and on stacks.** A Pulls row’s
+  last line has a column between its lines and its age with the verdict’s icon in its
+  color, green when nothing blocks the pull request, yellow while it waits, red when its
+  author must change something, and, where the tab is wide enough, the verdict’s words
+  after it, such as “Merge conflicts”; a screen reader hears them after the row’s state.
+  A stack’s member, in the stack menu and on the stack’s page, ends its line with the
+  same icon. A closed or merged pull request shows none, and so does an open one GitHub
+  has not yet been asked about for its head.
+  The tab reads every row’s verdict from the cache in one request, and again when the
+  scan of every open pull request’s status starts or ends, however it started, when a
+  pull request page beside it reads that pull request’s status, or when a row’s head or
+  state moves, which draws no verdict until GitHub’s is read for the new one; every
+  surface that shows a pull request holds one answer of it, so a Pulls tab mounted again
+  or a stack menu draws the icon at once, and none of them reads it in turn; the column
+  takes a little of the narrowest tab’s room, where a row’s lines may give way to an
+  ellipsis ([The Pulls Tab](docs/reviewing-pull-requests.md#the-pulls-tab),
+  [A Pull Request’s Readiness](docs/design-system.md#in-the-pulls-tab-and-on-stacks)).
+
+- A pull request’s refresh now also reads its operational status from GitHub with one
+  GraphQL query: whether it conflicts, GitHub’s merge verdict, its review decision, its
+  checks with whether each is required, auto-merge, and the merge queue.
+  The status is kept beside the record, never in it, so a check that finishes changes no
+  record, catalog row, or core.
+  The pull envelope (`/api/plugin/github/pull`) answers it as `status`, the head’s
+  checks as `checks`, and the verdict on them as `readiness`, such as Ready to merge,
+  Merge conflicts, Checks failing, or Checks pending, with one requirement for each row
+  of GitHub’s merge box; a closed or merged pull request has no verdict.
+  `metab <pull request> --show /pull/<n>/checks` prints the verdict and each
+  requirement’s status.
+  The checks are listed and counted as `gh pr checks` lists them, the latest run of each
+  check by its name, workflow, and event, and the verdict’s checks sentence counts that
+  list, naming the required ones beside the failing and the cancelled.
+  A block GitHub reports while every required check passes is shown as Blocked, never as
+  checks pending or failing.
+  A status observed before GitHub retargeted the pull request, as it does when the layer
+  below in a stack merges, is not shown as current: the verdict is Checking until the
+  status is read again.
+  A renamed repository’s status is read under its new name.
+  A status read that fails leaves the record and the status read before it, and the
+  envelope names why as `status_unavailable`, unless a read that began later succeeded
+  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+
+- The repository’s pull-request catalog gains a table for those statuses, which the
+  first write after an upgrade adds to a catalog an older Metabrowser wrote, keeping its
+  list, and an older Metabrowser sharing the cache leaves a newer catalog as it is and
+  says to upgrade.
+
+- An open pull request’s page says whether it can merge, in GitHub’s words: a badge
+  after its state, such as **Merge conflicts**, **Checks pending**, or **Ready to
+  merge**, green, yellow, or red as GitHub’s CLI colors it, whose tooltip lists what
+  stands in the way and which opens **Checks**. The badge keeps one width whatever it
+  says, so nothing in its row moves as checks finish, and in a narrow pane it is the
+  verdict’s icon alone, so the dates beside it keep their room
+  ([A Pull Request’s Readiness](docs/design-system.md#a-pull-requests-readiness)). A
+  verdict is shown only beside the state it was judged in: where the Pulls tab learned
+  of a merge or a draft before the page’s own copy did, the page shows the new state and
+  no verdict until it reads one.
+
+- The **Checks** tab opens with **Merge status**: the verdict, then a row for each thing
+  GitHub weighs, conflicts, checks, reviews, being up to date, the base branch’s rules,
+  and the merge queue, each met, waiting, unmet, or unknown and linked to where to act
+  on it, and a row while auto-merge is on.
+  It replaces the conflicts sentence that ended the tab
+  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md#tabs)).
+
+- A check a rule on the base branch requires is marked **Required**, and pending checks
+  are the same yellow as everything else that waits.
+  Before the page has read a pull request’s list of checks itself, as after the Pulls
+  tab counted them, **Checks** shows GitHub’s summary and says the list is being read.
+
+- The Pulls Refresh tooltip shows the last refresh time and duration on their own.
+
+- Rendered Markdown diffs build each side faster: the projection now asks KPress 0.3.11
+  to sanitize without the diagnostics no diff shows, which were most of the sanitizer’s
+  time.
+
+- Show the Pulls list’s last successful refresh and its duration in the navigation
+  Refresh tooltip. The button gives immediate spinner feedback, and the Metabrowser event
+  log records refresh timings.
+
+- Keep the folder treemap visible while Refresh reads new data, and preserve the
+  selected cell when the new map arrives.
+
+- The Files and Commits source tooltip shows the full checkout path for disk views and
+  the last successful sync for mirror views.
+  The working tree follows changes to the checked-out branch or detached commit.
+
+- Sort the Pulls navigation column by latest activity in Open, Closed, and All.
+  A stack uses its most recently updated member and appears among standalone pull
+  requests.
+
+- Open exactly the rows counted by each back-reference and show readable record names in
+  SQLite and fSQLite record headings and relationship filters.
+
+- A stack page’s rendered diff reads the stack once per file, not twice, and the time a
+  request spends deciding whether its snapshot is still served is recorded as the
+  `admit` Server-Timing phase.
+
+- Add a `yaml-accelerator` extra for faster SoftSchema validation on supported CPython
+  builds, and report the active parser in `metab --doctor`.
+
+- **App contract:** The Check Setup report includes the SoftSchema YAML parser mode.
+
+- **Links in rendered text open in Metabrowser.** A pull request’s description,
+  comments, reviews, and Guided Review notes, a commit’s message, a Markdown file, and a
+  folder’s README now open a `github.com` link into the repository you are browsing in
+  Metabrowser whenever it has the same page: the repository’s root, a pull request and
+  its Changes and Checks, a commit, the list of pull requests, and a file or folder on
+  the branch or commit being browsed.
+  A path such as `docs/plan.md` in a pull request’s text, which GitHub resolves to a
+  page that does not exist, opens that file at the pull request’s head: in place when
+  the head is served, in Changes when the pull request changes the file, and on GitHub
+  otherwise. A link in a rendered document in Changes or Docs to another file of the head
+  opens it on GitHub when Metabrowser serves another revision, where it was plain text.
+  A link to another branch, a tag, an issue, or a comment stays a GitHub link
+  ([Links in a Pull Request’s Text](docs/reviewing-pull-requests.md#links-in-a-pull-requests-text)).
+
+- On a mirrored repository, a `github.com` link into the branch being browsed opens in
+  the same tab, as a relative link does, rather than in a new one.
+
+- **A Markdown file too large to show rendered no longer holds up the files after it.**
+  In a pull request’s Changes, a document whose two sides are over the rendered view’s
+  size limit is now refused from the sizes alone, before either side is read.
+  Reading a 566 KB document’s sides first took 260 to 380 ms on a loaded machine, and
+  the next file’s rendered view waited behind it.
+
+- **The request log says where a rendered diff’s time went.** A pull request’s
+  rendered-diff request now records the time it waited for the projection slot
+  (`queue`), for the Markdown process to start (`start`), for the comparison (`read`),
+  and for the projection (`render`), in `Server-Timing` and the event log.
+  The Markdown process’s start is its own event-log job.
+
+- **A diff no longer moves under the reader when a rendered document arrives late.** On
+  a pull request’s Changes and Docs, and in any diff with Markdown, YAML, or JSON files,
+  a file near the first screen whose rendered view was slow showed its Source first and
+  then swapped it for the rendering, which moved every file below it, sometimes under a
+  press already aimed.
+  Such a file now shows its bar and its progress mark until its rendered view comes, and
+  the files after it show only then, in the places they keep.
+  A file whose rendered view is still not there a short while after the diff opened
+  shows Source and keeps it, with Rendered to choose.
+
+- **A press in a menu that brings no click no longer keeps the menu open** against focus
+  that arrives outside it afterwards, as from an assistive technology or a native menu
+  command. Such a press, on a disabled row say, is over a moment after the button comes
+  up, and at once when the browser takes it for a scroll or a context menu
+  ([Every Menu Closes Alike](docs/design-system.md#every-menu-closes-alike)).
+
+- **Plugin SDK:** `filterControls.bind` answers for every dropdown inside the element it
+  is given, so bind each control’s own element and not a region that holds another bound
+  control ([Menus](docs/plugins.md#menus)).
+
+- **A file folded in a guided review stays folded.** A file’s card you fold in a step is
+  still folded when you come back to the step, with Next and Back or from another tab,
+  and when the page refreshes the step.
+  New commits on the pull request open every file again, since its files may have
+  changed.
+
+- **A guided review’s file cards are built from the bar Changes draws.** In a pull
+  request’s or a stack’s Guided Review, each file’s card now takes its bar and chevron
+  from the one builder a file in Changes uses, so the two look and act alike: the bar
+  shows the pointer a file’s bar does, and a card’s one-line notice keeps its inset when
+  the card is open ([Diff File Bar](docs/design-system.md#diff-file-bar)).
+
+- **Plugin authors:** the diff plugin’s `guidePatchDrawer().disclose(section, folded)`
+  makes the bar and chevron that fold a file’s card in Changes and returns them, for a
+  page that draws its own card; it no longer takes a bar and a trigger the page built
+  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+
+- Use **Diff**, **Excerpt**, and **Full** across comparisons and guided review file
+  blocks. Rendered files keep a per-file **Rendered** | **Source** choice.
+  Set the default source layout in the Metabrowser menu and switch it in the comparison
+  toolbar.
+
+- **A diff’s File type menu filters again in the macOS app and Safari.** Choosing
+  Documentation, or any group, family, or extension, in the File type menu of a pull
+  request’s or a stack’s Changes did nothing there: the menu closed and the diff kept
+  every file. WebKit gives focus to the preview pane on a press on a button, and since
+  menus began closing alike, that focus arriving outside the menu closed it under the
+  press, before its click.
+  Focus that a press in a menu moves is now that press’s own
+  ([Every Menu Closes Alike](docs/design-system.md#every-menu-closes-alike)).
+
+- **The File type menu stays open after a choice** in every browser, so several types
+  can be chosen in turn.
+  A diff with Markdown files closed it as each choice mounted.
+
+- **The Whole stack row’s chevron sits right after its line counts.** In the Pulls tab,
+  the chevron that opens the stack’s files follows the stack’s line counts directly, as
+  a pull request’s row’s does, and the two never wrap; where the row is narrow, the
+  counts shorten to an ellipsis and the chevron stays.
+
+- **The stack page’s list of pull requests has no border.** The list the stack page’s
+  pull request count opens sits on the page like the Diff summary’s files; the bordered
+  look is the stack menu’s.
+
+- **A stack’s pull requests sit beside its Whole stack row again, one level in.** Under
+  a stack’s row in the Pulls tab the Whole stack row comes first and each pull request
+  follows it at the same level; none is nested under Whole stack, and nothing on that
+  row hides them. The stack’s row keeps its size and age, “Stack #286 · 4 pulls”
+  ([Stack Groups in the Pulls Tab](docs/design-system.md#stack-groups-in-the-pulls-tab)).
+
+- **Whole stack expands the whole stack’s changed files.** The row reads “Whole stack ·
+  +1,234 −567” with a chevron after the lines, as a pull request’s row ends, and no
+  chevron before it. A press on the lines or the chevron lists every file the stack
+  changes under the row, the files the stack’s page shows in its Diff summary, and a
+  press anywhere else still opens the stack’s page.
+  Space, Right, and Left on the row open and close the files as they do a pull
+  request’s; Enter opens the page.
+  The files are read when first opened.
+
+- **A branch or tag chip is one size everywhere.** A chip’s name was a little larger on
+  a commit’s page and in a pull request’s header than in the navigation’s Commits list,
+  in a box of the same height, so it sat low in the box there.
+  A chip now has the navigation’s size in every place it is drawn, with its name
+  centered the same way ([Branch Chips](docs/design-system.md#branch-chips)).
+
+- The Commits graph’s lanes are a third narrower, so a history with many concurrent
+  branches and merges takes less of the navigation pane’s width.
+  Dots still clear every neighbouring lane’s line.
+
+- **Lean is a known language.** `.lean` and `.hlean` files are the Lean family, in
+  GitHub’s Lean blue, across the Files filter, Overview, the Treemap, and file icons.
+  Their Source views and diffs highlight Lean 4 through a port of the official Lean 4
+  grammar from `leanprover/vscode-lean4`, with `sorry` and `admit` marked as warnings,
+  and Markdown fences tagged `lean4` highlight as before.
+  [Adding a Language](docs/adding-a-language.md) is the recipe for the next one.
+
+- A stack’s page in a narrow pane now tells its state badges apart by their words: a
+  tally of all four states leaves out each badge’s “Pulls”, “12 Merged”, where every
+  badge was cut to “12 Pull…”, and a badge or an author’s name cut short says itself in
+  its tooltip ([The Stack Page](docs/design-system.md#the-stack-page)).
+
+- A stack whose comparison was kept without a size, by an earlier version or after a
+  measurement ran out of time, now gets its size on the next read, instead of only after
+  a member moves.
+
+- **A stack’s row in the Pulls tab says how big and how fresh the stack is.** It reads
+  “Stack #286 · 4 pulls”, the number bold, with the age of the stack’s most recent
+  change at the row’s end, whether the stack is open or closed.
+  The age is the newest update among the stack’s pull requests in the list.
+  The lines the stack changes moved to its Whole stack row
+  ([Stack Groups in the Pulls Tab](docs/design-system.md#stack-groups-in-the-pulls-tab)).
+
+- **Whole stack holds the stack’s pull requests.** The row under an open stack reads
+  “Whole stack · +1,234 −567” and has a chevron that hides and shows the stack’s pull
+  requests, which sit a level further in and are shown by default.
+  A press on the chevron toggles them; a press anywhere else on the row still opens the
+  stack’s page. Right and Left walk the levels as in a tree: Right on Whole stack shows
+  the pull requests or goes to the first, Left hides them or goes to the stack’s row,
+  Left on a pull request goes to Whole stack, and Space on Whole stack now shows or
+  hides the pull requests instead of opening the stack’s page, which Enter opens.
+  Opening a pull request that is hidden reveals it.
+
+- The Metabrowser skill’s stack guide recipe now says to wait until the stack’s
+  `.lacking` is empty before citing its files, to split the layers step of a stack with
+  more layers than a step’s reference limit, and that a stack guide’s pins are always
+  the whole stack’s pair.
+
+- The branch and tag chooser of a local checkout has four tabs, **Working tree**,
+  **Branches**, **Remotes**, and **Tags**, and opens on the one that holds what the page
+  shows. The Working tree tab has one entry, which names the branch your files are on;
+  choosing it, or clicking the tab from a branch’s or tag’s page, shows the files on
+  disk, and never checks anything out.
+  Arrow keys along the tabs only show each tab’s list.
+
+- The row under the Files and Commits tabs is one shape on every page: “Working tree ·
+  main” for the files on disk, and the branch, tag, or commit alone for anything else.
+  The word “Revision” and the “← Working tree” button are gone.
+
+- A checkout’s row follows its branch: when you, or an agent, check out another branch
+  or detach `HEAD` in a terminal, the row and the Working tree tab name it within about
+  a second, without a reload.
+
+- **Refresh** on a checkout’s working tree reads your files and history again and then
+  fetches the origin in the background, so Remotes and Tags are current; it used to
+  fetch nothing there.
+  An open chooser list is read again in place
+  ([The Ref Selector](docs/design-system.md#the-ref-selector)).
+
+- **A stack’s page has a pull request’s header for the whole stack.** Under the title, a
+  badge for each state its pull requests are in, such as **2 Pulls Open**, then when one
+  was last opened and last updated; their authors and the commits they want to merge,
+  with when the stalest was fetched; the branches; every pull request’s labels, each
+  once; and the commits, files, and size of the stack’s change.
+  The pull requests themselves now sit under a **2 Pulls** toggle just above the Diff
+  summary, closed at first as the Diff summary is
+  ([The Stack Page](docs/design-system.md#the-stack-page)).
+  `GET /api/plugin/github/stack` answers `states`, `opened_at`, `updated_at`, `authors`,
+  `mergers`, `fetched_at`, `labels`, `commits`, and `size` for them, the size its
+  combined comparison’s own; `GET /api/plugin/github/stacks` answers each member’s
+  `labels`, from which the page decides its labels row at first paint.
+
+- In the Pulls tab a stack’s row no longer has a stack icon: its label starts where its
+  pull requests’ icons do, and its **Whole stack** row, in the Pulls tab and the stack
+  menu, carries the icon in the text’s ink ([Stacks](docs/design-system.md#stacks)).
+
+- Refresh is now one circular-arrow icon at the top of the navigation pane, just before
+  the Metabrowser menu’s gear, on every page and under every tab, where the Pulls
+  toolbar’s text button was.
+  One press refreshes everything the page shows, what is on screen first: the open pull
+  request page or file and the tab in front, then the other tabs, so a tab you turn to
+  next is already fresh.
+  For a repository opened by its URL, or a branch or tag of a checkout whose origin
+  Metabrowser keeps a store of, it fetches from the origin first; on a checkout’s
+  working tree it reads the files and history again without a fetch.
+  It dims while what is on screen refreshes, and its key is `1` under every tab, so the
+  Files filters and the Pulls state chips now start at `2`.
+
+- The “Fetched 3 min ago” line at the foot of the navigation pane is no longer a button:
+  Refresh at the top is the one way to fetch again
+  ([Refresh, Retry, and Reload Page](docs/design-system.md#refresh-retry-and-reload-page)).
+
+- **Guided Review shows each step whole, and nothing in it moves.** A step appears in
+  one change, once its text, its excerpts, its documents’ rendered layers, and on the
+  overview the description are drawn, so the step list no longer drops in above the
+  description, a step’s card no longer empties and grows back, and a document no longer
+  shows its source before its rendering.
+  The step a reader leaves stays on screen until the next one replaces it.
+
+- **Guided Review reads ahead of the reader.** A pull request’s page reads its guide’s
+  first step while the reader is on another tab, a stack’s page while Docs or Changes
+  shows, and the guide reads the steps next to the one shown, so opening the tab or
+  moving one step shows the step at once.
+  What a guide has read is kept while the page is open, so leaving the tab and coming
+  back reads nothing again ([Guided Review](docs/design-system.md#guided-review)).
+
+- **The Commits tab has the branch chooser, and shares it with Files.** A repository
+  opened by its URL, or a folder that is a repository’s root, shows one revision row
+  under the Files and Commits tabs, and the Commits graph is the history of the branch,
+  tag, or commit chosen there, as Files shows its files; on a folder’s working tree it
+  is `HEAD`, its upstream, and the trunks, as before.
+  A revision chosen on the Commits tab reloads the page on Commits at its newest commit,
+  and a page left on a revision no longer served offers to reload on either tab
+  ([Browsing History](docs/browsing-history.md#the-commits-tab)).
+
+- A stack’s page no longer says “This stack has changed since its comparison was drawn”
+  a few seconds after it opens, with a Show the new comparison that seemed to do
+  nothing. Until you scroll, click, press a key, or open a tab or a file, the page draws
+  each newer comparison itself, since a stack whose pull requests’ records arrive one by
+  one is catching up, not changing; and a new comparison with the same two commits and
+  the same files changes nothing on the page.
+  After that, one that would look different is offered with what changed, such as “#845
+  has 2 new commits, #843 was merged, and #848 joined the stack.”, and Show the new
+  comparison draws it and clears the notice
+  ([A New Comparison](docs/design-system.md#a-new-comparison)).
+
+- `GET /api/plugin/github/stack` takes `since`, the key of a comparison it answered
+  before, keeps that comparison while a page asks, and answers `moved`: for each member
+  whose head moved since, the commits its new head adds that the comparison did not
+  show, or `null` when its branch was rewritten
+  ([The Stack Page](docs/project/architecture/arch-github-pull-requests.md#the-stack-page)).
+
+- **A stack’s Whole stack row comes first in the Pulls tab, as in the stack menu.** Each
+  open stack lists its Whole stack row directly under the stack’s row, above its pull
+  requests, so `J` or Right from the stack’s row reaches it first and opens the stack’s
+  page; Left from it goes back to the stack’s row.
+  A key that moves on to a pull request takes the current-row mark from it at once
+  ([Stack Groups in the Pulls Tab](docs/design-system.md#stack-groups-in-the-pulls-tab)).
+
+- The agent skill covers a whole stack’s guided review end to end: it finds a stack and
+  its top layer from the repository’s URL, refreshes the list of stacks when a new one
+  is missing, says which layers change each file so a step cites the right one, picks
+  and tests ranges from the comparison’s own lines without a checkout, and hands the
+  user the stack’s page, which `--present` cannot name.
+  It and [Working With Agents](docs/working-with-agents.md) list the `/stack/<s>`
+  addresses.
+
+- **Every age draws in its freshness ink again.** A Pulls row’s age had turned gray; it
+  takes its yellow shade and weight again, as do the ages of the agents views’ session
+  rows, session list, and a session’s Active time, which were gray and spelled their own
+  way, “2 min ago” where every other age reads “2m ago”.
+  One builder now draws every age, and no stylesheet but its freshness rule colors one
+  ([Age](docs/design-system.md#age)).
+
+- **Plugin SDK:** `metabrowser.ageLabel(epochSeconds, options)` and
+  `metabrowser.ageLabelHtml(epochSeconds, options)` draw an age a view shows, its label
+  in its freshness class after your own `className`, which only places it, with `tip`
+  for its exact time; `metabrowser.retellAge(element, epochSeconds, options)` tells a
+  drawn age again as time passes.
+  `formatAge` and the builders take `{now}` to tell an age as of a given time, and
+  `ageLabelHtml` takes these options too ([Plugin SDK](docs/plugins.md)).
+
+- A guide’s row for another pull request reads as a stack’s member does wherever it
+  appears: its title, its place in a stack, its number, and its author, such as “Fix the
+  reader 1/3 · #455 · jlevy”.
+  The place is bare in the guide’s own stack and names any other stack, “⧉300 2/2”, and
+  its tooltip and its name for a screen reader say the stack in words; a pull request in
+  no stack has no place ([Stacks](docs/design-system.md#stacks)).
+
+- A guide’s row for a commit the checkout you are browsing lacks says so after its
+  subject, so when it was committed still ends the row
+  ([Ages End the Row](docs/design-system.md#ages-end-the-row)).
+
+- **A pull request’s fields read in one order.** Its title, its place in its stack, its
+  number, and its author follow one another in that order on a Pulls row, in the stack
+  menu, on a stack’s page, in the ref selector, and in Quick Search.
+  A ref selector row’s pull request line now reads its title before its number, and
+  Quick Search says a pull request’s title before its number to a screen reader.
+  A Pulls row, the stack menu, and a stack’s page draw the fields with one builder
+  ([One Order for a Pull Request’s Fields](docs/design-system.md#one-order-for-a-pull-requests-fields)).
+
+- **A native stack’s page is a pull request’s page for the whole stack.** Its header has
+  a pull request’s parts in a pull request’s order: the Layers glyph, “Stack”, and the
+  number; View on GitHub in the corner; the members, top first, each as the stack menu
+  lists it, its place, number, and author at the line’s end; the top member’s head
+  branch → the stack’s base; the status line; the files changed; and the Diff summary,
+  closed until you open it.
+  Its tabs are a pull request’s Guided Review, when the stack has a guide, Docs, and
+  Changes, which is the front page without a guide
+  ([The Stack Page](docs/design-system.md#the-stack-page)).
+
+- **The Pulls tab lists a stack’s page with its members.** Each open stack’s first row,
+  **Whole stack**, with the stack’s Layers glyph, opens the stack’s page, as the stack
+  menu’s first row does, and is the current row while that page is open.
+  J and K stop on it and open the page, Enter and Space open it, and Left goes to the
+  stack’s row
+  ([Stack Groups in the Pulls Tab](docs/design-system.md#stack-groups-in-the-pulls-tab)).
+
+- **View on GitHub on a stack’s page opens the stack.** The page, each of its tabs, and
+  each file of its Changes open GitHub’s page of the whole stack, `stack/<n>`, through
+  the shared View on GitHub button, where a link in the page’s summary line opened the
+  top member’s pull request
+  ([Where It Appears](docs/design-system.md#where-it-appears)).
+
+- **A stack’s page no longer moves while it loads.** Every row of its header is decided
+  at first paint, so the stack’s answer lands moving nothing under the title, and Docs
+  and Changes show their first screen in one step, as a pull request’s do.
+  On a pull request’s page and a stack’s, the loading block under a diff that is still
+  being laid out stays where it first shows instead of dropping as the diff grows.
+
+- **A stack’s page is spaced as a pull request’s page is.** Guided Review on a stack’s
+  page keeps to the reading column, as on a pull request’s page, where it had run across
+  the whole pane; Docs and Changes still use the full pane.
+  The members’ card is a page card whose rows start at the same inset as every other
+  card’s content, so a member’s icon lines up with Guided Review below it.
+  Docs or Changes that could not load say so in an error notice with Retry, as on a pull
+  request’s page
+  ([The Stack Page’s Spacing](docs/design-system.md#the-stack-pages-spacing)).
+
+- **A rendered Markdown diff draws each run of changes as one band.** Consecutive added
+  blocks, in a pull request’s Changes and Docs, a stack’s page, and a guided review,
+  read as one unbroken green band, and consecutive removed blocks as one red band, with
+  no white gap between two blocks; in Current, the new wording of a run of edits is one
+  band too. Every block sits exactly where it sits without the band
+  ([Rendered Diff Spacing](docs/design-system.md#rendered-diff-spacing)).
+
+- In a pull request’s stack menu, **Whole stack** now lines up with the members’ titles
+  under it, after the stack’s Layers icon in the members’ icon column
+  ([Stacks](docs/design-system.md#stacks)).
+
+- A pull request’s stack menu shows each member’s author after its number, with their
+  avatar, such as “Fix the reader 1/6 · #455 · jlevy”, the order a Pulls row has; a
+  member whose pull request Metabrowser has not listed yet shows no author
+  ([Stacks](docs/design-system.md#stacks)).
+
+- The agent skill’s **Write a Guided Review** pins a guide to the comparison the route
+  checks: when an agent opens a pull request with its guide, `git merge-base` against
+  the fetched base branch and the pushed head, confirmed against Metabrowser’s record of
+  it once it opens; for a pull request that exists, or has merged or closed, the
+  record’s `.record.comparison.base` and `.head`, since `git merge-base` answers the
+  head itself once the base branch holds it.
+  It reads one file’s hunks with `&file=<path>` on a pull request’s or a stack’s
+  comparison route, since a comparison answers the hunks of its first few files only and
+  marks the rest `deferred`, and says the order a guide is checked in: pin, test each
+  range, publish, then read every step through the route and fix what it reports.
+  It reads a guide’s outline from the route’s first answer, and each step’s title, note,
+  and ranges; narrows a stack’s Documentation files to those a reviewer reads; covers a
+  stack whose layers have all merged; and reads a layer’s description from its cached
+  record, or from GitHub when the record cut it short.
+
+- A Guided Review’s step list no longer indents a row that is in no group.
+  The overview’s title, and a step outside any group, start on the edge the group
+  headings start on, so the overview no longer sits out alone at the titles’ column
+  under no heading, in a guide with groups or without.
+  A group’s steps keep their numbered column under its heading
+  ([Guided Review](docs/design-system.md#guided-review)).
+
+- The Pulls tab reads the lines changed of every row it draws in one request again.
+  When the browser was idle between drawing the first rows and drawing them again at
+  their measured heights, the rows that second drawing added waited in their placeholder
+  for a second request until the first had answered.
+
+- **A guided review’s step can cite past its pull request.** Besides a file the pull
+  request changes, a reference can be another pull request, `{pull: 811}`, a file as
+  another pull request changes it, `{pull: 811, path: docs/plan.md}`, or a commit,
+  `{commit: "<full commit ID>"}`, so a layer of a stack can point at its neighbors.
+  A pull request shows as a row with its state, title, and place in its stack, and opens
+  it; another pull request’s file is drawn as a file of this one is, from that pull
+  request’s own changes, and its **Open full diff** opens it there; a commit shows as a
+  row of its subject, when it was made, and its short ID, linked when the checkout being
+  browsed has it. Each is read from what is already cached, and none makes a guide out of
+  date, except a file of the guide’s own pull request cited with its number, which is a
+  file of the guide ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+
+- **Plugin routes:** each reference in a `GET /api/plugin/github/guided-review` answer
+  names its `kind`, `file`, `pull_file`, `pull`, or `commit`, and carries `pull`,
+  `commit`, `comparison`, and `target` beside its other fields, null where its kind has
+  none: a `pull_file`’s `comparison` is its pull request’s pins and routes, and a
+  `pull`’s or a `commit`’s `target` is what its row names, with a null `href` for a
+  commit the served checkout lacks.
+  The `Collection/v1` schema accepts the three new kinds, reads a null field as an
+  absent one, and refuses a range in another pull request’s file and a commit cited
+  beside anything else
+  ([Collection Format](docs/project/architecture/arch-collection-format.md#the-record)).
+
+- **A guided review’s notes render as Markdown.** A step’s note and a group’s note
+  render as the pull request’s description does, inert, in every guide, the ones already
+  published included: code spans, emphasis, links, and lists render, raw HTML is cut to
+  the same safe subset, and a single line break joins two lines into one paragraph.
+  Titles stay plain text.
+  A note whose render takes too long or fails shows as typed, with the line a
+  description’s refusal says under it, and one the renderer was too busy for renders
+  when the step is read again
+  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). The format stays
+  `Collection/v1`.
+
+- The `guided-review` route answers each step’s rendered note as `note_html` beside
+  `note`, and the rendered note of the group a step opens as `group_note_html`, each
+  null when its render is refused, with the refusal’s code as `note_refusal` and
+  `group_note_refusal`
+  ([Collection Format](docs/project/architecture/arch-collection-format.md)).
+
+- The agent skill’s **Write a Guided Review** asks for shorter guides: a description
+  that opens with three to five lines on the end state, about eight steps or fewer, one
+  for each area, notes of one to three sentences, and a stacked layer’s place in one
+  line. A guide cites what a reviewer must read rather than every changed file, and a
+  refresh no longer adds a step for each file a push added.
+
+- **A native stack can have a guide of its own.** A `stack-review` block in a layer’s
+  description, usually the top layer’s, is one guided review of the whole stack, read
+  against the stack’s comparison.
+  The stack’s page then leads with a **Guided Review** tab and opens on it, starting at
+  its first step; the layer’s Conversation leaves the block out and shows a card that
+  opens the stack’s page.
+  The guide is read at the comparison the page shows, as its other tabs are.
+  It stays on screen while a layer is fetched, and is read again, out of date where a
+  layer moved past its pins, when you take the stack’s new comparison; until then, a
+  step re-pinned for the new comparison says the stack has moved.
+  The agent skill’s **Write a Stack Guide** says what each step says and how to publish,
+  confirm, and refresh one
+  ([A Stack’s Guide](docs/reviewing-pull-requests.md#a-stacks-guide)).
+
+- **Plugin routes:** `GET /api/plugin/github/guided-review?stack=<n>&step=<k>` answers a
+  stack’s guide in the envelope a pull request’s guide has, naming its `stack`, its
+  `carrier`, the member whose description holds the block, and that member’s page as
+  `carrier_url`; it answers `stack_unavailable`, with the stack’s `reason`, for a stack
+  this copy cannot pair, and `not_cached` while a member is unread.
+  `left`, `right`, and `key` read it at a comparison the `stack` route gave, current or
+  kept, as `stack-comparison` takes them; one it never gave is `stack_moved`, as is a
+  kept one the guide’s pins are past.
+  Naming both `number` and `stack` is a 400. `GET /api/plugin/github/stack` names that
+  member in `guide`, its `number` and record `revision`, or null.
+
+- **Command line:** `--show /stack/<n>` reports the stack’s guide as `guide=#<member>`
+  and the tab its front page shows, and `/stack/<n>/guided` is a stack page address.
+
+- **A native stack has a page of its own.** `/stack/<n>` shows GitHub stack `<n>` as one
+  comparison, from its bottom pull request’s merge base to its top one’s head, holding
+  only the files some pull request in the stack changes, so a change the base branch
+  merged in is left out.
+  Its header lists the stack’s pull requests from top to base, and its **Docs** and
+  **Changes** tabs draw that comparison as a pull request’s do.
+  A pull request the top does not contain is named instead, and adds no file.
+  The page follows the stack as a pull request’s page follows its head, and offers a new
+  comparison rather than swapping it in while you read; the one you are reading stays
+  while a pull request is fetched, and keeps loading after the stack moves.
+  A pull request it could not fetch is named, with a **Retry**; Retry and **Show the new
+  comparison** take number keys, as a pull request’s status line’s controls do.
+  Each stack menu opens it from a first row, **Whole stack**
+  ([The Stack Page](docs/project/architecture/arch-github-pull-requests.md#the-stack-page)).
+
+- **Plugin routes:** `GET /api/plugin/github/stack` answers a stack’s members, each with
+  its `author` and `avatar`, the members its top lacks, its top member’s head branch
+  (`head_ref`), its comparison’s address, and each file’s layers, and
+  `GET /api/plugin/github/stack-comparison` that comparison as a diff document.
+  `pull-rendered-diff` and `pull-image` take `stack=<n>` in place of `number` and admit
+  the stack’s current pair and its last earlier pairs, which are kept in
+  `sources/<slug>/pulls/stack-<n>.snapshots.json`. Each pending member of the `stack`
+  answer says whether its fetch was running before its record was read (`fetching`).
+  `GET /api/plugin/github/stacks` names a member the repository’s cached list lacks,
+  such as a merged one, by its cached record, so its `titles`, `authors`, and `avatars`
+  name it as the stack’s page does.
+
+- A pull request’s stack menu shows each member’s number, such as “#455”, after its
+  place; a long title is cut short before it ([Stacks](docs/design-system.md#stacks)).
+
+- A pull request’s page no longer has a Refresh of its own: the navigation’s Refresh
+  refreshes it, with the rest of what the page shows.
+  Where the page has not fetched the pull request, or its last fetch or refresh failed,
+  its status line offers Fetch or Retry, which work while the navigation pane is hidden
+  ([Refresh, Retry, and Reload Page](docs/design-system.md#refresh-retry-and-reload-page)).
+
+- On a pull request’s page, the stack button now ends the row of its state and ages, at
+  the content’s right edge, which in a wide pane is under the end of the pull request’s
+  number ([Stacks](docs/design-system.md#stacks)).
+
+- Wherever a diff summary opens a list of changed files, its chevron now comes after the
+  summary, “2 A, 3 D, 30 M · +1,234 −3,423 ›”: on a pull request’s page, on a commit’s
+  page, and in a patch’s toolbar.
+  A folder’s and a stack’s toggle keep their chevrons first
+  ([Diff Summary](docs/design-system.md#diff-summary)).
+
+- In the Mac app, a Pulls row’s state icon no longer sits under the start of its title:
+  the title starts one gap after the icon, as in a browser
+  ([The Pulls Tab](docs/design-system.md#the-pulls-tab)).
+
+- A Pulls row now reads as one run that wraps, each line starting under the title: the
+  title, a stack member’s place, the number, and the author, such as “Fix the reader ·
+  1/6 · #455 · jlevy”, and on the line below, the lines the pull request adds and
+  deletes with the chevron after them, such as “+1,234 −567 ›”, and the age at the row’s
+  right end, as before.
+  The title is never cut short, so at the tab’s default width most rows take four lines,
+  and in a wider tab most take three.
+  Only the lines and the chevron open and close the row’s files; a click anywhere else
+  opens the pull request ([The Pulls Tab](docs/design-system.md#the-pulls-tab)).
+
+- Returning to the Pulls tab keeps the pull request you opened in view when its stack
+  was read while you were on another tab, wherever its rows are taller or shorter than
+  the list first placed them.
+
+- **A diff’s `@@` separators open to the lines between its hunks.** In a pull request’s
+  Changes and Docs, and on a commit’s page, each hunk’s separator in a code file is the
+  diff’s fold bar, the one a long run of changed lines folds behind, with the separator
+  kept beside its label: it opens to the unchanged lines above the hunk, back to the
+  hunk before or the file’s start, and a bar after the last hunk opens to the rest of
+  the file. A long run opens a part at a time, nearest the hunk first; the lines are
+  highlighted as the hunks are, stay open across Split, Unified, and Current, and
+  opening one above what you are reading leaves it where it is.
+  A file whose lines cannot be read, such as a binary file or one Git converts for its
+  diff, keeps its plain separators and says so
+  ([Fold Expanders](docs/design-system.md#fold-expanders)).
+
+- **Route:** `GET /api/plugin/diff/comparison`, and a pull request’s
+  `/api/plugin/github/pull-comparison`, answer `view=lines&file=PATH&start=N&count=M`,
+  or `end=N` for the lines before line N: up to `DIFF_GAP_LINES` lines of that change’s
+  new side from its snapshot, fewer where its lines are long, with the side’s
+  `line_count` and `ends_with_newline`, or a `409` whose `code` is `no_side`,
+  `not_text`, `textconv`, `blob_too_large`, or `no_content`
+  ([Context Between Hunks](docs/project/architecture/arch-diff-pipeline.md#context-between-hunks)).
+
+- The macOS app passes a `METABROWSER_CONFIG_DIR` it was launched with on to every
+  `metab` it runs, so `open --env METABROWSER_CONFIG_DIR=DIR -a Metabrowser` keeps that
+  launch’s recent targets and `config.yml` in `DIR`, apart from your own.
+  The [macOS app hand checks](docs/project/qa/qa-macos-app-hand-checks.md) launch the
+  development build this way, so they no longer record their scratch folders in, or
+  clear, your own recent list.
+  Launched from Finder or the Dock, the app uses the default configuration directory as
+  before, unless launchd’s own environment sets one (`launchctl setenv`).
+
+- **App contract:** `ChildEnvironment` passes `METABROWSER_CONFIG_DIR` through, so
+  `metab --doctor` keeps it out of `STORAGE_OVERRIDES` and lists it in
+  `LAUNCH_STORAGE_OVERRIDES`. Run from the app’s Check Setup…, the doctor takes a
+  `METABROWSER_CONFIG_DIR` it sees as the one the app’s servers use and no longer warns
+  of it; run in a terminal, which cannot tell what the app was launched with, it still
+  warns, since a terminal’s `export` does not reach the app.
+  With a `metab` from before this change, an app launched with `METABROWSER_CONFIG_DIR`
+  still shows that warning in Check Setup…, wrongly, since its servers do get the
+  directory; an app launched without one sees no warning.
+
+- In a repository folder, the row under the Files tab now says which view you are on.
+  On the working tree it reads “Working tree · main”, naming the branch the files on
+  disk are on, or the commit when `HEAD` is detached.
+  Opening the list picks up a branch you switched to in a terminal since the page
+  loaded. A branch, tag, or remote branch chosen from the list reads “Revision · feature”
+  and ends with a **Working tree** button that takes you back in one click.
+  Before, the row named only the branch, so the working tree and the checked-out
+  branch’s last commit looked the same, and choosing **Working tree** seemed to do
+  nothing. The list also marks the one you are on with the highlight a Pulls row uses
+  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+
+- **Every menu closes alike.** Group by, Modified within, File type, the branch chooser,
+  the gear, the root details, a branch or tag name’s menu, View on GitHub, the pull
+  request stack menu, and a table’s column menus now each close on a press or a tap
+  outside them, on a second press of their button, on Escape, which gives focus back to
+  the button, on a press in a preview’s frame, and when focus moves elsewhere, and
+  opening one closes any other.
+  The Files dropdowns used to stay open on a press on the filter bar beside them, on the
+  drawer’s chevron, or on Show ignored, and no menu closed on a press in a preview.
+  The press that closes a menu still acts on what it lands on
+  ([Every Menu Closes Alike](docs/design-system.md#every-menu-closes-alike)).
+
+- **Plugin SDK:** `metabrowser.menus.dismissible(menu)` gives a plugin’s own menu the
+  same closing; feature-detect it with `mb.menus?.dismissible`
+  ([Menus](docs/plugins.md#menus)). `PLUGIN_SDK_VERSION` is unchanged.
+
+- Folded lines and blocks, in a diff and in a review comment’s earlier lines, show the
+  expand and contract icons from a rendered document’s table of contents instead of the
+  turning chevron, which now marks only a row’s disclosure
+  ([Fold Expanders](docs/design-system.md#fold-expanders)).
+
+- With forced colors on, as Windows High Contrast sets them, the chevron after a section
+  heading or a rendered document’s summary and the icon before an image that did not
+  load are drawn in the mode’s text color, as a fold’s expand and contract icons are,
+  instead of vanishing into its background
+  ([Where Icons Come From](docs/design-system-icons.md#where-icons-come-from)).
+
+- The recent folders the macOS app shows, and `metab --recent`, now hold only what you
+  opened. The app records each folder or repository once, as it opens it, and a `metab`
+  serve records only when you run it at a terminal.
+  A `metab` that an agent, a test, a script, or a tool runs has no terminal, so its
+  folders no longer push yours out of the 16 the menus show.
+  Choosing an open folder in the folder chooser or Switch Folder… now moves it to the
+  top as well, and an open is listed even when its server then fails.
+  `METABROWSER_RECORD_RECENT=0` still turns recording off, and `--recent-add` still
+  records unless it is `0`. A script that should record what it serves sets the variable
+  to `1` ([Recent Targets](docs/command-line.md#recent-targets)).
+
+- **App contract:** the macOS app starts every server with `METABROWSER_RECORD_RECENT=0`
+  and records each open itself with `metab ROOT --recent-add`, a folder named by a path
+  that ends in a slash.
+  A serve whose stdin is not a terminal, as every server the app starts is, no longer
+  records unless told to with `1`, so an older app with this `metab` lists only the
+  folders it opens while they are already open, until the app is updated with it.
+
+- **Every folder opens in a window of its own in the macOS app.** File > Open Folder…,
+  Open URL…, Open Recent, the Dock, Finder, `metab --present`, and the folder chooser
+  each give a newly opened folder its own window, and Command-click opens a new window
+  of the same folder. A window never becomes a tab: Settings > General no longer has Open
+  folders in, Window > Merge All Windows and the tab bar are gone, and System Settings’
+  “Prefer tabs when opening documents” no longer applies.
+  A repository’s mirror opens in its own window too, rather than as a tab of an open
+  checkout’s window. A window that an earlier version saved with several folder tabs
+  comes back at the next launch as a window per folder
+  ([Windows](docs/macos-app.md#windows)).
+
+- **App contract:** the macOS app no longer reads `repository` from `/api/identity`,
+  which it used only to put a mirror’s window in a tab beside an open checkout.
+  The route still answers it, so the app’s `MetabRequirement.minimumRelease` is
+  unchanged.
+
+- **A guided review can group its steps.** An entry of a guide’s `items` may be a group,
+  a title, an optional note, and its own steps, one level deep, mixed in any order with
+  steps outside a group.
+  The step list names each group above its steps, which keep their numbers through the
+  groups, a step’s card names its group before its place, as “Decisions · Step 2 of 12”,
+  and a group’s note shows above its first step.
+  A guide without groups reads as before, and the format stays `Collection/v1`
+  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). An earlier `metab`
+  refuses a guide with groups, so a reviewer reading one needs this release or later.
+
+- The `guided-review` route answers each step with the guide’s `outline`, its groups and
+  steps in reading order, and the step’s `group`; `MAX_ITEMS` now counts a guide’s
+  groups with its steps, and a guide past it is refused in words that say so
+  ([Collection Format](docs/project/architecture/arch-collection-format.md)).
+
+- The agent skill’s **Write a Guided Review** recommends the groups Decisions,
+  Documents, Changes, Open questions, Testing, and Future work for a guide of more than
+  about six steps, and one concise rationale step for the key decisions: each one’s
+  alternative and the fact that decided it.
+
+- **A guided-review step shows a document it cites whole rendered.** A step reference
+  that names a Markdown file by its path alone now draws that file as the pull request’s
+  Docs tab draws it, and a YAML or JSON file as Changes draws it: rendered, with its
+  Rendered and Source choice and Diff and Current, instead of its source diff.
+  Such a file no longer counts against the step’s budget for whole files, so a large
+  document shows in its step.
+  A line range, and a whole file of any other format, still shows the diff’s rows
+  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+
+- **Guided-review route:** each reference answers `rendered`, the format the page draws
+  a whole file in (`markdown`, `yaml`, or `json`), or null; a reference with a format
+  carries no hunks.
+
+- **Plugin SDK:** the diff plugin exports `mountRenderedFile`, which draws one file of a
+  comparison as the diff view does, rendered layer included
+  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+
+- **A changed Markdown file chooses Full, Concise, or Source.** On a pull request’s
+  Changes and Docs, the file’s chooser offers **Full**, every block, and **Concise**,
+  each change with a few unchanged blocks beside it and the runs between folded, in
+  place of Rendered. Changes opens on Concise, and Docs on Full, or on Concise for a long
+  document. Where a file can only show Source, both rendered views stay in place,
+  unavailable, and say why.
+  YAML and JSON keep **Rendered** | **Source**
+  ([Rendered Markdown in Changes](docs/reviewing-pull-requests.md#rendered-markdown-in-changes)).
+
+- **A Markdown fold is the diff’s fold bar.** A run of unchanged blocks folds behind the
+  same blue bar a code file’s long run of changed lines does, and opens and closes as it
+  does ([Fold Expanders](docs/design-system.md#fold-expanders)). A long fold’s blocks
+  are fetched when it opens, or when a link goes to a heading inside it, so a long
+  document with a few edits loads in the size of its edits.
+  While its blocks load, the file shows its progress mark; if they do not load, the fold
+  closes again and its bar says so, and a press asks again.
+
+- **Docs and Changes open without drawing hidden Source.** A changed file with a
+  rendered view draws its Source lines only when Source shows and you reach it, so a
+  long document behind its rendered view no longer slows the page as it opens.
+
+- **A very long Markdown diff draws as you scroll.** A rendered Markdown file longer
+  than Docs opens in Full draws its blocks a part at a time near the viewport, keeping
+  its place in the scroll bar; a link into a part not drawn yet draws it first, and
+  printing draws all of it.
+  Switching between Full and Concise keeps the block at the top of the pane where it
+  was, deep in a long document or inside an open fold.
+  In such a file, find in page and Select All reach only the parts drawn.
+  Reaching a 3,408-block book, its worst main-thread task fell from 351 ms to 64 ms.
+
+- **Route:** `github/pull-rendered-diff` takes `view=full`, `view=concise`, or
+  `view=prefer-full`, and `blocks=I-J` for a range of a Markdown projection’s blocks.
+  Its Markdown answer says its `view` and lists its `folds`, each fold’s `at`, `count`,
+  and source `lines`, and a withheld fold’s `withheld` and the `ids` of the headings it
+  holds; an invalid parameter is answered `400` with the code `invalid_rendered_diff`.
+
+- **A lines summary leaves out a line total of zero.** A change that only adds lines
+  reads “+1,234” rather than “+1,234 −0”, one that only deletes them reads “−567”, and
+  one that changes no lines reads a gray “0 lines”; one that adds and deletes still
+  shows both. This holds wherever Metabrowser says a change’s lines: a pull request’s row
+  and a stack’s heading in the Pulls tab, a pull request’s page, the Diff summary and
+  its file and folder rows, a diff’s file bars, the changed files’ summary and its rows,
+  a commit’s hover card, totals line, and file list, and `metab --diff`’s text, and for
+  plugins through `metabrowser.changeLine`
+  ([Brief Change Line](docs/design-system.md#brief-change-line)).
+
+- **Pulls titles are never cut short.** A Pulls row’s title wraps onto as many lines as
+  it needs, each starting under the title rather than under the state icon, and a row is
+  as tall as its title and the parts after it
+  ([The Pulls Tab](docs/design-system.md#the-pulls-tab)).
+
+- **A Pulls row shows the lines its pull request changes.** A row shows “+1,234 −567 ›”
+  and no longer counts files added, deleted, and modified; a stack’s heading drops its
+  file counts too. A click on the lines or the chevron after them opens or closes the
+  pull request’s changed files; a click anywhere else on the row opens its page
+  ([The Pulls Tab](docs/design-system.md#the-pulls-tab)).
+
+- **A stack member’s place shows in its Pulls row.** A pull request in a stack shows its
+  place in bold after its title and a small gray dot, before its number, as in “Fix the
+  reader · 14/15 · #455”, instead of on the line under the title.
+  A pull request in no stack shows no place ([Stacks](docs/design-system.md#stacks)).
+
+- **The macOS app’s buttons say what they do.** In Settings > Runtime, Find Again is now
+  Refresh and Reveal Logs is now Reveal Logs Folder, which is the Help menu’s name for
+  it. In Settings > Check Setup, Check Again is now Refresh.
+  When a folder’s server fails, the window offers Reveal Server Log, the File menu’s
+  name for it, in place of Reveal Logs ([Settings](docs/macos-app.md#settings)).
+
+- On a pull request’s page, each pull request in the stack button’s menu is now one
+  line: its state icon and its title, cut short with the whole title in its tooltip,
+  then at the line’s end its place in the stack in bold and its number, such as “14/15 ·
+  #455”. The menu no longer checks the current pull request, which keeps its highlight
+  ([Stacks](docs/design-system.md#stacks)).
+
+- On a pull request’s page, the stack button now ends the line of state and dates, such
+  as “Draft · Opened 3h ago · updated 18m ago”, instead of the author’s line below it.
+  It still arrives without moving anything on the page, and where the line has no room
+  left the dates give way first
+  ([The Pull Request Page](docs/design-system.md#the-pull-request-page)).
+
+- **A pinned Markdown file’s front matter is the file’s own.** On a served mirror, a
+  GitHub address, or a checkout opened with `--ref`, the Document view of a Markdown
+  file whose YAML front matter is valid no longer says its frontmatter could not be
+  read: the server parses front matter from the file’s own bytes, as it does in a served
+  folder, whatever text the page sends to render in the file’s place, and the wiki
+  preprocessing copies front matter as written instead of reading its last key as a
+  heading.
+
+- **A front matter error is shown once.** When a file’s front matter does not parse, the
+  document shows one Frontmatter error notice, and the Diagnostics disclosure no longer
+  lists the same error as a raw entry.
+  Under the untrusted profile the page draws the notice, where before only its words ran
+  into the top of the document.
+  `/api/kpress/render` keeps the error in `diagnostics` and the reason in
+  `frontmatter_error_detail`; its inert `html` no longer holds KPress’s notice.
+
+- **Every button and disclosure shows the one focus ring.** A diff file bar’s name
+  showed the browser’s own focus outline, in the system accent color outside the
+  control, and a rendered diff’s run of unchanged blocks showed the document renderer’s
+  wider ring; both now show the app’s ring, as every other control does
+  ([Focus Ring](docs/design-system.md#focus-ring)).
+
+- **One word for each way of asking again.** Asking again for what a view shows, in
+  place, is Refresh: the Pulls tab’s Reload is now the navigation’s Refresh, and the
+  Commits tab’s Reload history is now Refresh.
+  Retry is the bare word after the sentence that says what failed, so a page of history
+  that did not load reads “Could not load these commits.”
+  and Retry, and the Changes body offers Retry and Fetch.
+  An offer to reload because the server now serves another revision says Reload page,
+  and every message that sends you to the browser says “Reload the page to try again.”
+  ([Refresh, Retry, and Reload Page](docs/design-system.md#refresh-retry-and-reload-page)).
+
+- **The macOS app’s plugin list opens with a click on its name.** It sat behind a
+  disclosure under Settings > Information, where a click on the word Plugins did
+  nothing, since a disclosure on macOS opens only from its arrow.
+  It is Settings > Plugins now: each plugin’s name, ID, version, source, and the plugins
+  it requires, then any discovery errors, read when the tab first shows and again on
+  Refresh ([Settings](docs/macos-app.md#settings)).
+
+- **The macOS app’s Settings has tabs.** General holds whether the last session reopens;
+  Runtime holds the selected `metab`, Refresh, Choose metab…, and the places discovery
+  looked; Plugins lists the runtime’s plugins; and Check Setup shows the setup report.
+  Help > Check Setup… opens Settings at Check Setup, which runs the report each time it
+  comes on screen, in place of a window of its own
+  ([Settings](docs/macos-app.md#settings)).
+
+- **The macOS app’s setup report is plain text that copies in part.** Check Setup drew
+  each check’s details in a grid, where a value that wrapped ran over the next check.
+  It shows the report as one block of monospaced text now, each check as
+  `metab --doctor` prints one, which wraps under its own indent and scrolls; any part of
+  it can be selected and copied, a selection stays on its text when Refresh runs the
+  report again, and Copy Report still copies all of it
+  ([Checking the Setup](docs/macos-app.md#checking-the-setup)).
+
+- **JSON and YAML record lists use the shared grid in Values.** Other structures open in
+  the nested Values view.
+
+- **Plugins:** a text file kind’s `[[view]]` may now set `offer`, a predicate given the
+  file’s leading bytes and its extension, to serve the view only on the files it suits,
+  as a folder view’s `offer` already could ([Views](docs/plugins.md#views)).
+
+- Make every notice, empty state, and error the app shows say what happened in one
+  statement, with at most one remedy.
+  Commit IDs, internal paths, exception text, HTTP statuses, and internal mechanics no
+  longer appear in them, in the shell, the built-in plugins, or the server answers the
+  pages show; the detail stays in each route’s JSON, as `detail` and `code`, for
+  `metab --api`, and in the browser console.
+  [Reader Messages](docs/design-system-messages.md) sets the rules, and
+  `tests/test_reader_messages.py` checks the browser scripts and the server’s answers
+  against them.
+
+- Stop showing a commit ID in the source freshness offer to switch to a branch that has
+  moved, and in the moved and gone lines of its tooltip; the route still reports the
+  commit.
+
+- Drop the detail block under a Markdown document that could not be rendered; the notice
+  says what happened and points to the Source tab.
+
+- Answer a capability the opened folder lacks, and a Git too old for a checkout’s
+  branches and tags, with a reader sentence as `error`; what was missing, and the Git
+  release needed, move to `detail`.
+
+- **A longer conventional-commit scope is set apart too.** A commit’s or pull request’s
+  title such as `feat(view-on-github): …` now draws its prefix at regular weight and the
+  rest bold, as a short prefix does: a prefix counts up to 32 characters, where it
+  counted up to 16. A parenthetical sentence before a colon is still part of the title
+  ([Titles](docs/design-system.md#titles)).
+
+- **A diff’s PDF card goes to the PDF.** The first-page card below a changed PDF in a
+  pull request’s Changes or a commit’s diff carries its file bar’s View on branch or
+  View file, so the PDF’s own page, with its viewer, Open, and Download, is one press
+  from the card.
+
+- **The macOS app’s About panel credits its author.** “By Joshua Levy” now sits above
+  the link to the repository, and the name links to the author’s page on X.
+
+- **A PDF in a Markdown document stays in Metabrowser.** A link to a `.pdf` opens the
+  PDF’s own page, and an embedded one, `![](report.pdf)`, `<img src="report.pdf">`, or
+  `![[report.pdf]]`, shows a card with its first page, its name, and its page count, and
+  a View link to its page, instead of a broken image or a link that replaced the page
+  with the bare PDF. A document never starts the PDF’s viewer itself.
+  A PDF named without `.pdf` embeds as any other file does.
+
+- **Plugin SDK:** the markdown plugin now requires `pdf`, whose `mountPdfCard` draws a
+  document’s embedded PDF.
+
+- **App contract:** `metab --plugins --json` lists `pdf` among the markdown plugin’s
+  `requires`, since a document draws an embedded PDF’s card with the pdf plugin.
+  The macOS app reads the list as it is and needs no change.
+
+- **The eyebrow’s served root is a link.** Above a file or folder, the served root’s
+  whole address, such as `~/wrk/project`, is now one link that opens the root, where it
+  was dimmed text with a separate `/` after it as the only link.
+  Each folder under the root is its own link, as before, every link is followed by a `/`
+  that is plain text, and the address ends in a slash: `~/wrk/project / docs /`. The
+  directories above the served root are not links, because nothing above the root is
+  open, and a long root is still cut from its start
+  ([View Headers](docs/design-system.md#view-headers)).
+
+- **A PDF’s first page in a diff.** A diff that adds, changes, or deletes a `.pdf` shows
+  a card with the PDF’s first page, its name, and its page count below the binary file’s
+  line, without starting a PDF viewer.
+  A PDF’s own page shows the same first page behind the browser’s viewer while the
+  viewer loads.
+
+- **Previews of untrusted PDFs are drawn only in a sandbox.** Metabrowser draws the
+  first page itself, with PDFium in a separate process under a deadline and resource
+  limits. For an `--untrusted` folder, a GitHub repository, or a pull request, that
+  process runs only inside macOS’s sandbox, which lets it open no connection, write no
+  file, and read nothing of yours; on a system without one, such a PDF’s card has no
+  image and says why.
+
+- **Plugin SDK:** the `pdf` plugin exports `mountPdfCard`, for a plugin that shows a PDF
+  where a viewer does not belong, and serves `/api/plugin/pdf/preview` and
+  `/api/plugin/pdf/preview-image`. The diff plugin now requires `pdf`.
+
+- **App contract:** `metab --plugins --json` lists `pdf` among the diff plugin’s
+  `requires`, since a diff draws a PDF’s card with the pdf plugin.
+  The macOS app reads the list as it is and needs no change.
+
+- **PDFs show inline on every source.** A PDF in a pinned revision, a GitHub repository
+  or pull request, or a folder served `--untrusted` now opens in the browser’s own
+  viewer on its file page, as a trusted folder’s does, instead of a note.
+  The untrusted page admits a frame and an object from `/raw` alone, whose every answer
+  keeps its sandbox; nothing else in the page can be framed or embedded
+  ([the threat model](docs/project/architecture/arch-threat-model.md)).
+
+- **App contract:** the golden line that pins `/raw`’s media type for the app now reads
+  `viewer` where it read `note`, since a pinned revision’s PDF draws the browser’s
+  viewer on its file page.
+  What the app reads, `/raw`’s `Content-Type`, is unchanged, so the app and its
+  `MetabRequirement.minimumRelease` are unchanged.
+
+- **Open in the macOS app names a copy by its type.** For a pinned revision or a GitHub
+  repository, Open’s copy of a file whose name has no extension, or another type’s,
+  takes the extension of the type the server sends, so a PDF named `untitled` opens in
+  Preview as `untitled.pdf` instead of being refused.
+  A type Metabrowser does not open, such as a page or a script, never renames a copy.
+
+- **Open saves to Downloads where no app opens the file.** When no app on the Mac is
+  assigned to a file’s type, Open saves a copy in Downloads, under a new name if one is
+  taken, and says so with Show in Finder, instead of an Open failed alert.
+  The first such save asks once for access to Downloads.
+
+- **App contract:** the macOS app names an Open link’s downloaded copy by the
+  `Content-Type` that `/raw` answers, which for a name that gives no type is the type
+  the file’s leading bytes give.
+  An older `metab` answers such a file as `application/octet-stream`, whose copy keeps
+  its name and is refused as before, so the app’s `MetabRequirement.minimumRelease` is
+  unchanged
+  ([Open Links and the Host Descriptor](docs/project/architecture/arch-macos-app.md#open-links-and-the-host-descriptor)).
+
+- **Security documentation:** a
+  [threat model](docs/project/architecture/arch-threat-model.md) names what Metabrowser
+  protects, from whom, and for each threat the policy that answers it, the test that
+  holds it, and the risk that remains; [SECURITY.md](SECURITY.md) now says what
+  Metabrowser defends against and which risks it accepts.
+
+- **A text file named `.pdf` opens as text.** The `pdf` plugin claims a `.pdf` only when
+  its bytes start with `%PDF-`, so a misnamed text file shows its source instead of a
+  viewer that cannot open it.
+  An all-ASCII PDF is still a PDF.
+
+- **Plugin manifests:** a `magic` rule with `ext` or `exts` beside it now also claims a
+  file with one of those extensions that reads as text, when its leading bytes hold the
+  magic ([Plugins](docs/plugins.md)).
+
+- **PDFs open in the browser’s own viewer.** A new built-in `pdf` plugin claims any file
+  that starts with `%PDF-`, whatever its name, and any `.pdf`, which until now opened in
+  the Bytes view. Its PDF view shows the file in the browser’s viewer, under the same
+  sandbox as every raw file.
+  Above it, Download saves a copy, and Open in new tab shows it at full size; in the
+  macOS app, Open opens it in the app the Mac uses for PDFs, Preview unless you chose
+  another. A pinned revision, a GitHub repository, or a folder served `--untrusted` shows
+  a note and the same actions in place of the inline viewer, which its content policy
+  blocks
+  ([the PDF plan](docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+
+- **Raw files without an extension:** `/raw` answers a file whose name gives no type by
+  its leading bytes where they name one, so a PDF without a `.pdf` extension opens in
+  the browser’s viewer instead of downloading.
+
+- **Plugin SDK:** `metabrowser.capabilities()` reports the trust profile the page was
+  served under, and `metabrowser.host.supports(action)` reports what the page’s host
+  does beyond a browser, by action name.
+  The macOS app supports `open-file`, which opens an `<a data-metabrowser-open-file>`
+  link’s file in its default app ([Plugins](docs/plugins.md)).
+
+- **App contract:** the macOS app takes a plain click on an
+  `a[data-metabrowser-open-file]` link to `/raw?path=…`, whose value is `filesystem` or
+  `git_revision`, and opens the file in its default app: the file itself in a folder, a
+  read-only, quarantined copy of the served bytes for a pinned revision or a repository.
+  It defines `window.metabrowserHost` with the action `open-file` in its pages.
+  A `metab` without the `pdf` plugin draws no such link, so the app’s
+  `MetabRequirement.minimumRelease` is unchanged
+  ([Open Links and the Host Descriptor](docs/project/architecture/arch-macos-app.md#open-links-and-the-host-descriptor)).
+
+- **Plugin manifests:** a new optional `[plugin] python_requires` lists the third-party
+  Python distributions a plugin’s own code imports, by distribution name.
+  It installs nothing; it records which of Metabrowser’s dependencies only a plugin
+  needs. `metab --plugins --json` and `metab --plugin NAME` show it, and every built-in
+  plugin declares its list ([Python Dependencies](docs/plugins.md#python-dependencies)).
+
+- **Dependencies:** `psutil` is no longer installed with Metabrowser; only development
+  tools use it.
+
+- An out-of-date guided review stays readable after a push, a rebase, or a force push:
+  its steps show the diff at the pull request’s current head, under one warning that
+  steps marked changed may not match it, and that its author can update the guide.
+  A step that cites a file changed since is marked “changed” in the step list and on the
+  step. When none of the files it cites changed, as after merging the base branch in, a
+  quiet line says so instead, and the `guided-review` route keeps the commits, pins, and
+  paths for agents ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+
+- The `metabrowser` agent skill now has an agent add or refresh a guided review whenever
+  it opens or updates a pull request, with steps ordered by review concern
+  ([the skill](skills/metabrowser/SKILL.md#write-a-guided-review)).
+
+- Center text vertically inside GitHub label chips.
+
+- A pull request’s **Docs** tab no longer offers the **Split** | **Unified** layout
+  choice or its `L` key, which a rendered document has no use for: a document’s text
+  diff there is always Unified.
+  **Changes** keeps the choice
+  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+
+- A Markdown file in a diff with raw HTML, a task list, footnotes, or a private-use
+  character such as U+E000 renders in Rendered, where it showed only Source before.
+  Raw HTML, such as a centered logo, a `<details>`, or a `<br>`, renders as the Document
+  view renders it, and an HTML edit it does not show, such as a class or a style, is a
+  change that **Source** shows.
+  A `<details>` in a changed block shows open, so the words marked inside it show.
+  A footnote’s reference shows its number in place, and its note shows where its
+  definition is written, numbered as the Document view numbers it, except where a
+  reference written inside math, which Rendered shows as source text, comes first.
+
+- A diff’s toolbar now offers **Diff** | **Current** beside **Split** | **Unified**:
+  **Diff** is the diff as before, and **Current** shows the new version alone, with its
+  changes marked and nothing removed.
+  In **Source**, Current draws the new file’s lines in one column, added lines marked,
+  whatever the layout; in **Rendered**, a Markdown file’s added blocks and front matter
+  keys stay marked and its removed ones are left out, and a YAML or JSON tree is drawn
+  without its removed entries.
+  A deleted file, and a file the change left empty, say so.
+  It is one choice for the whole diff, on a pull request’s Changes and Docs, a commit’s
+  page, and a patch. Changes, a commit’s page, and a patch open on **Diff** and remember
+  the choice as the `diff.show` preference; a pull request’s Docs tab, which has a
+  toolbar again to hold it, opens on **Current** and remembers its own choice as
+  `github.docs.show`, so neither moves the other.
+  `N` switches between the two
+  ([Comparison view](docs/reviewing-pull-requests.md#comparison-view)), and the line or
+  block you are reading stays where it was on the screen.
+  While Current is shown, the layout control stays in place with its choices
+  unavailable. In a narrow pane the two choosers move to the toolbar’s next line
+  together, still at its right.
+
+- A task list in Rendered, and in the Document view of an untrusted document, draws its
+  boxes, each ticked as the document ticks it, where it drew none before, so ticking or
+  unticking a box is a change that **Rendered** shows.
+  A checkbox written in raw HTML, such as one in a table cell, draws and changes the
+  same way, and a tick beside a word edit in the same item still marks the words.
+
+- Raw HTML that writes an attribute twice, or writes words where the render reads no
+  value, such as in a checkbox’s `checked` or a link’s `target`, is a change only
+  **Source** shows, so its block is never folded away and the rendered diff reports it
+  `source_only`.
+
+- A Markdown file in a diff with bytes that are not UTF-8, a NUL, or lines that end at a
+  carriage return alone renders in Rendered as the Document view renders it, where it
+  showed only Source before.
+
+- A JSON file in a diff with a key twice in one object renders in Rendered as the file
+  view’s tree draws it, the key once with its last value, where it showed only Source
+  before; a change to a value the repeated key hides, or an added or deleted file that
+  hides one, is a change **Source** shows.
+  YAML with a key twice in one mapping still opens in Source, as the file view shows it
+  without a tree.
+
+- Guided Review is a new tab, shown first, on a pull request whose description carries a
+  `guided-review` block: the description as its overview, then the author’s ordered
+  review steps, each showing the diff it cites as Changes draws it: a line range as one
+  hunk, or a whole file with its long runs folded behind bars you expand.
+  A list of the steps leads the guide, with the description as step 0, and arrows page
+  through them; every part names a step the same way, “Step 3: title”.
+  A pull request with a guide opens on it at `/pull/<n>`, Conversation moves to
+  `/pull/<n>/conversation`, and there the block is a card that opens the guide.
+  The block is the first use of the new external format
+  `metabrowser.collection:Collection/v1`, a general ordered list of annotated items not
+  tied to pull requests, versioned by its contract ID, and a guide goes out of date when
+  the pull request’s head or merge base changes
+  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). First contributed in
+  #599.
+
+- **App contract:** `metab --plugins --json` lists `diff` among the github plugin’s
+  `requires`, since Guided Review draws its excerpts with the diff plugin’s renderer.
+  The macOS app reads the list as it is and needs no change.
+
+- Keep the current Files branch or tag menu focused on copying and its GitHub link.
+
+- Give the sidebar’s source mark and Info glyph a shared visual centerline beside the
+  heading.
+
+- Order the checkout revision chooser as Branches, Remotes, Tags.
+
+- Close the sidebar Info menu on a second activation and on outside clicks, including in
+  the macOS app.
+
+- Let wide tables in rendered Markdown files use the space beyond the prose column.
+  Medium and narrow panes keep their existing table layout.
+
+- Make the sidebar Info icon easier to recognize and name the folder details on hover.
+
+- Use a right arrow for menu actions that open a branch, tag, or pull request head in
+  Metabrowser.
+
+- Align the height of branch, tag, GitHub label, and other compact reference chips.
+  Table filter chips now match navigation filters.
+
+- The Files sidebar shows the selected branch or tag above its filters.
+  The chip opens its actions, and the adjacent chevron chooses another branch or tag.
+
+- Open the sidebar folder details from the Info button beside the folder name.
+
+- Press `#` in a GitHub repository to open Quick Search with the pull request prefix
+  entered, ready for a number or title.
+
+- Opening a repository whose branches or tags differ only in letter case, on a
+  case-insensitive filesystem such as macOS’s default, again refuses it with
+  `ref_case_collision`, naming the refs, with Git 2.56.1. That Git refuses the second
+  ref of such a pair and exits with an error, which Metabrowser reported as “the fetch
+  into staging failed”; Git 2.50.1 keeps one ref under both names and succeeds, which
+  was already refused.
+
+- On a wide pane, File Overview’s type legend now lines up with a README’s table of
+  contents below it: each dot sits on the line of the contents’ entry marks, each type’s
+  name starts where a top-level entry’s text does at any font size, and each share ends
+  where the entries do.
+
+- Pointing at a tally segment, on File Overview or the Treemap, now shows the family’s
+  category, such as Documentation, over its name in the labels’ grey capitals, and the
+  name leads with the family’s icon, the one the Treemap shows for its files.
+
+- A Treemap file’s name sits under its icon, and a file shows both whenever they fit,
+  its name cut short with an ellipsis if it must be.
+  A cell shows its size only when the whole of it fits, and leaves it out otherwise.
+
+- A rendered Markdown diff, in a pull request’s Changes and Docs, now spaces its
+  headings, paragraphs, lists, quotes, and code blocks as the file’s Document view does.
+  Before, an h2 sat 20 px further below a paragraph than in the document, and two
+  paragraphs were 20 px further apart, because each block’s row padded it and kept its
+  margins. A changed block’s fill and change gutter are now drawn around its text without
+  moving it, so two changed blocks next to each other show two bands rather than one
+  ([Rendered Diff Spacing](docs/design-system.md#rendered-diff-spacing)).
+
+- Rendered Markdown in a pull request’s Changes and Docs reads in the serif reading font
+  again when Metabrowser runs with an editable or development KPress.
+  Such a KPress’s version has a local segment, as in `0.3.10.dev10+5c60a81`, and the
+  diff left out every KPress stylesheet whose address held its `+`, so a document read
+  in sans until another part of the page loaded KPress’s styles.
+  The diff now keeps any same-origin KPress stylesheet, whatever its version, and warns
+  in the browser console when it leaves one out or one does not load
+  ([Serif Is for Documents](docs/design-system.md#serif-is-for-documents)).
+
+- A first clone from GitHub is refused only when it would not fit on the cache’s volume
+  with `METABROWSER_CACHE_RESERVE_MB`, 1 GB by default, still free, in place of a fixed
+  1,350,000 KB size limit; `METABROWSER_MAX_FIRST_CLONE_KB` is gone.
+  Every first clone that does not borrow from a checkout, whatever its origin, is
+  refused while the volume has less than the reserve free.
+  The refusal names the volume’s free space, the reserve, and the repository’s size
+  where GitHub reports one, and `metab --doctor` warns when the volume has less free
+  than the reserve. See
+  [large repositories](docs/reviewing-pull-requests.md#large-repositories).
+
+- The Treemap’s tooltip names a cell as the navigation does: its icon, its path, then
+  its size, file count, and age in the navigation’s formatting and colors.
+  A file’s tooltip no longer says “1 file”.
+
+- `/api/rollup` takes three new parameters.
+  `nodes` names the node budget, up to `ROLLUP_MAX_NODES`, or `max` for the bound; a
+  request that names none keeps the default budget.
+  `ignored=exclude` leaves gitignored entries out of `children` and `rest`, and they
+  spend none of the budget, while every total, tally, and breakdown still counts them.
+  `encoding=compact` writes each expanded folder’s files as positional `files` entries
+  without their paths, 39% of the JSON’s bytes for a whole 38,000-entry tree; a pinned
+  Git revision answers the default encoding.
+  A folder now spends a share of the node budget left in proportion to what it holds, so
+  one flat folder no longer takes the budget: at the default budget, that repository’s
+  map left 19% of its area in unexpanded folders, where it left 52%, and a response
+  whose budget binds emits a different set of nodes than before
+  ([Plugin SDK](docs/plugins.md)).
+
+- **Plugin SDK:** `fetchRollup` and `watchRollup` pass `nodes` (a positive integer or
+  `"max"`), `ignored` (`"include"` or `"exclude"`), and `encoding` (`"json"` or
+  `"compact"`) through to `/api/rollup`, and return a compact body undecoded
+  ([Plugin SDK](docs/plugins.md)).
+
+- The Treemap view draws much more of a large folder: it asks for the route’s largest
+  node budget in the compact encoding, so on a repository of 38,000 entries the area
+  left in unexpanded folders falls from about half the map to under 1%. With Show
+  ignored off it asks without the gitignored entries, and turning Show ignored on or off
+  asks again; the map keeps its drawing until the new tree arrives.
+  The Overview’s compact map keeps the default budget.
+
+- Treemap cells of equal size are now in a fixed order, so the same folder draws the
+  same way whichever order its rollup lists it in.
+
+- Treemap labels shrink further before they give up, so smaller cells keep their names.
+
+- Treemap cells along the top and left of a folder’s contents now draw their border
+  against the folder’s header and frame.
+
+- `/api/rollup` spends its node budget on the heaviest folders first rather than level
+  by level, so large folders under a wide one, such as a `node_modules`, are no longer
+  left unexpanded, and it accepts a deeper `depth` (`ROLLUP_MAX_DEPTH` in
+  `settings.py`).
+
+- The Treemap’s edges between cells are a deeper tone, visible on every fill, and a
+  hover no longer changes them: a hovered folder lifts its header and frame and leaves
+  the edges between its files as they were.
+  The lift now fades in and out on the hover timing the bars use.
+  See [Folder Treemap](docs/design-system.md#folder-treemap).
+
+- A long file name or path with nowhere to break wraps inside its tooltip instead of
+  running past the edge.
+
+- Within a Treemap folder, files of the same size sit together by color family, then by
+  extension and name, so cells of one color sit side by side instead of in a scatter.
+  Size still orders the cells, so no cell changes size.
+
+- On a wide pane, File Overview’s type legend moves beside the bars and the compact
+  treemap, one entry to a line, where a README’s table of contents sits.
+  Narrower panes keep it under the bars.
+
+- The [Folder Treemap](docs/design-system.md#folder-treemap) goes as deep as it has room
+  for, instead of stopping at two levels: a folder too small for its label nests inside
+  a thin frame, every cell names itself in its tooltip, and the cell budget spreads
+  across the map by area.
+  It draws up to twice as many cells, from a rollup of up to 4,000 nodes instead of
+  1,200, so it reaches several levels further into a large repository.
+  Every cell now lies inside its folder and the map’s border: cells on the right and
+  bottom edges are no longer clipped, and small cells are no longer drawn larger than
+  their share, over their neighbours.
+
+- Plugins: `fetchRollup` and `watchRollup` accept `depth: "max"` and `top: "max"` for
+  the deepest and widest tree `/api/rollup` serves, as the Treemap now asks for.
+
+- The Treemap names far more of its cells: each cell’s icon is sized to the cell, so a
+  cell too small for its name shows a smaller icon rather than none, down to a 4 px
+  glyph, and an icon beside a name follows the name’s size, at most 12 px.
+  On this repository at 1400 by 900 the view now names 98% of its cells by Files, from
+  2%, and half by Bytes, from 6%. See
+  [Folder Treemap](docs/design-system.md#folder-treemap).
+
+- `/api/rollup` selects the largest children of each folder it expands instead of
+  sorting all of them, so a rollup that reaches a folder holding many thousands of files
+  answers faster, with the same response.
+
+- A Treemap file too small for its name shows its file-type icon instead, and only the
+  smallest cells show nothing.
+
+- The [Folder Treemap](docs/design-system.md#folder-treemap) and the Overview’s compact
+  map paint their cells on a canvas rather than drawing an element for each, so they
+  draw every file and folder the rollup holds down to a device pixel: a folder of
+  hundreds of small files shows each one.
+  Frames thin with depth, so deep folders keep their area for cells.
+  Every cell still names itself in its tooltip and opens on a click, and the keyboard
+  reaches every folder and file through one focusable control that the arrow keys move.
+
+- A folder’s name and value in the Treemap and the Overview’s compact map stop growing
+  at the navigation’s own type sizes, so a large folder no longer heads its files in
+  display type.
+
+- The Treemap and the Overview’s compact map size each folder for its header and frame
+  as well as its contents, so a file’s area matches its share of the folder at any
+  depth. Before, each level of nesting took its header and frame out of the files inside
+  it, and files a few folders deep drew at half their size or less.
+
+- A nested folder’s header and frame in the Treemap are now drawn in a neutral color
+  rather than its most common file type’s, since a folder usually holds many types.
+  Hovering a legend entry no longer marks nested folders.
+
+- The Overview shows a compact treemap under File Overview’s type breakdown, following
+  its measure, Show ignored, and legend hover.
+  Its outer box is the folder itself: clicking it opens the Treemap view at the folder,
+  and clicking a cell inside opens the Treemap view at that folder, or at the folder
+  holding a file.
+
+- The Treemap view draws the same outer box for the folder, labelled with its name, so
+  the two maps of a folder match.
+
+- Treemap cells of one size draw alike: a file’s name always comes with its icon, and a
+  cell without room for both shows the icon alone.
+  Before, a file just wide enough for its name showed no icon beside smaller neighbours
+  that showed one.
+
+- Treemap icons are painted on the map’s canvas, so a folder of thousands of small files
+  stays fast.
+
+- After GitHub’s rate limit lifted, a Pulls tab whose descriptions of rows not on screen
+  were still held, by the background’s share of the hour or by the catalog’s first fill,
+  asked its server again every second for as long as the hold lasted, rather than
+  backing off as it does for any other hold.
+  It now backs off, and waits for a rate limit’s reset only while the reset is still
+  ahead. Each of those asks was answered locally and cost GitHub nothing.
+
+- A repository’s first visit fills its pull-request catalog first, as fast as GitHub
+  answers within the background’s share of the hour, so Quick Search across every state
+  and the ref chooser’s pull requests by branch are complete once it is read.
+  The descriptions of rows not on screen follow, taking what the background prefetch
+  leaves, which keeps a scan’s records while a Pulls tab is open; the rows on screen are
+  described at once, as before.
+  On a repository with many thousands of pull requests, whose first fill outlasts the
+  background’s share of the hour, the fill comes first: until it is done, the background
+  prefetch and the first read of label colors get only what it leaves.
+
+- Opening a pull request whose prefetch was waiting behind another pull request’s
+  prefetch now stops that other prefetch, on a mirror and in a repository folder alike:
+  the opened pull request’s refresh waited for the other one to finish, not to unwind.
+
+- A remote whose userinfo holds a raw `@`, as in `http://a@b@host/x.git`, now has its
+  userinfo removed whole, not only up to the first `@`, in the list of remotes a refused
+  `--checkout` prints and in the [event log](docs/realtime-debugging.md#event-log).
+
+- `METABROWSER_ORIGIN_STORE=0` keeps a repository folder, served or opened with `--api`,
+  `--show`, or `--ref`, from keeping a store of its origin, so the folder lists its own
+  remote-tracking branches and nothing is fetched for it unless a reader asks for a pull
+  request’s comparison, which still makes the store
+  ([environment variables](docs/command-line.md#environment-variables)).
+
+- In a repository folder, the comparison a Conversation page starts for its pull request
+  is no longer ended by a request for another pull request once the reader has opened
+  the first one’s Changes or asked for its refresh: the request was answered as joining
+  that work, which then ended, and the pull request was not refreshed or compared until
+  its page next asked.
+
+- **A followed head’s line and your choice outlast a reload after you move between
+  changed files.** A key’s walk through a pull request’s files in the Pulls tab, or a
+  click on one, left the page’s address with no memory of what Changes showed, and
+  **Back** to an earlier address left it with what Changes showed there before.
+  So the reload a push makes on a repository URL dropped the line, and replaced an
+  earlier diff you had gone back to with the newest one.
+  See [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+
+- **Docs keeps a followed head’s line and your choice through a reload, as Changes
+  does.** Docs follows new pushes with the same line over the new diff, but a reload,
+  which a push makes on a repository URL, dropped that line there, and the next push
+  replaced an earlier diff you had gone back to with the newer one.
+  The line now outlasts the reload, and so does your choice, with **Show the newer
+  changes** offered. See
+  [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+
+- The macOS title menu brings a folder’s existing window forward or opens a separate
+  window for it. A background folder keeps its page and server.
+
+- A folder whose origin cannot be reached no longer tries it twice in a row when a
+  visible page’s own try ends just as the timer’s falls due.
+
+- A pull request’s **Docs** tab, and its `D` key, are hidden when the pull request
+  changes no document, as its File type counts say; an address on Docs still opens it
+  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+
+- In a repository folder, a branch or tag chosen in the Files chooser now follows it:
+  when you commit on the branch shown, or your own `git fetch` moves `origin/main`, the
+  page goes to the new commit by itself within a few seconds, on the same file or folder
+  when the new commit has it, or at the root.
+  Metabrowser reads the checkout’s refs to see the move, fetches nothing into your
+  checkout, and writes nothing in it; where it keeps a store of the origin, such a page
+  also keeps that store fetched, quietly, about once a freshness window.
+  A branch you delete while it is shown keeps its last commit on the page, and the row
+  at the foot of the navigation pane says the branch no longer exists.
+  A commit opened by its ID stays that commit, even while it is the tip of the branch
+  you came from, and **Working tree** is always the files on disk
+  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+  `GET /api/source/status` reports such a revision with `follows` true, `latest`, and
+  `probe_every_s`, and `POST /api/source/refresh` with `{"for": "page"}` answers
+  `probed` on a folder that shows one, where a folder with no store of its origin
+  answered `409`.
+
+- Checking which GitHub account `gh` is signed in to no longer spends the account’s rate
+  limit. Every refresh checks it, twice for a pull request, and each check was a
+  `gh auth status` that cost one call; it is now a conditional `gh api user`, which
+  GitHub answers without counting it while the account is the same.
+  See
+  [The Provider Boundary](docs/project/architecture/arch-github-pull-requests.md#the-provider-boundary).
+
+- An open pull request page’s change checks no longer spend rate limit when something
+  else in the repository changes.
+  They read the pull request’s issue, whose answer changes only when the pull request
+  does, where the pull request’s own answer changed with every push to any branch and
+  every issue opened or closed.
+  While GitHub is still working out whether a pull request can merge, the page also
+  checks the pull request itself for a short while, so “Merge status unknown” still
+  resolves within seconds.
+  Once GitHub has answered, a later change of that answer with nothing else changed, as
+  when the base branch moves, shows at the next full read, within a minute or two.
+  See
+  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+
+- **A pull request’s page follows new pushes.** Code served on a pull request’s head now
+  moves to the new head when commits are pushed, as a page on a branch does, so **Switch
+  to the head** is gone.
+  A commit opened by its ID still stays put, and when it was the head, the foot of the
+  navigation pane offers the newer one with **Switch**. The same holds for a branch’s
+  tip: View file’s way back to it by ID no longer follows the branch, and when the
+  branch moves on, its **Switch** offer is back.
+  **Changes** shows the new head’s diff by itself, with a line naming the head it showed
+  and the head it shows, and **Show the earlier changes** to go back.
+  It keeps your file, and your place in it, where the new diff still has the file.
+  See [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+
+- A page of a mirror on a branch now shows a push within seconds.
+  While the page is visible, the server asks the origin every few seconds
+  (`STORE_PROBE_S`) where that branch is, with one `git ls-remote` of the branch, and
+  fetches at once when it moved; before, a push waited for the freshness window and the
+  page’s next poll. The whole mirror is fetched once a freshness window while a page on a
+  branch is visible, and a hidden page asks for nothing.
+  That fetch, like the one a server runs while no page is visible, is quiet: the
+  freshness row says and announces nothing for it.
+  `/api/source/status` gains `probe_every_s` and `refresh_quiet`, and
+  `POST /api/source/refresh` takes `{"for": "page"}`, the page’s own ask
+  ([Refresh Cadence](docs/project/architecture/arch-mirror-acquisition-and-refresh.md#refresh-cadence)).
+
+- A folder that is a repository’s root now lists its origin’s branches and tags as
+  Metabrowser last fetched them, from a store of its own beside the checkout that
+  borrows the checkout’s objects, and fetches that store in the background while the
+  folder is served. The **Remotes** and **Tags** lists say when it was fetched, or why
+  the origin is not fetched, and mark the origin’s default branch; choosing an origin
+  branch shows it at the origin’s commit and follows it, and so does
+  `metab <folder> --ref origin/<branch>` once the store exists.
+  Every page of such a folder, its working tree’s too, has the freshness row, which says
+  when the origin was fetched and refreshes the store.
+  The checkout is never fetched into or written
+  ([browsing history](docs/browsing-history.md)). `GET /api/source/refs` answers the
+  store’s state as `origin`, and `POST /api/source/refresh` on such a folder fetches the
+  store, and `POST /api/source/pin` says in `read_from` whether a revision was read from
+  that store or the checkout.
+
+- In a repository folder, the **Remotes** list now marks an origin branch where your
+  checkout’s own `origin/<branch>` is not where the origin is as Metabrowser last
+  fetched it: “yours differs” for a branch you have not fetched since it moved, or have
+  pushed since, and “not in checkout” for one you have never fetched, with your commit
+  in the row’s tooltip
+  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+  `GET /api/source/refs?kind=remote` carries it as `checkout` on such a row: the commit
+  and commit date of the checkout’s own ref, or nulls when it has none.
+
+- Opening a pull request whose prefetch was just being stopped to let other work go no
+  longer leaves it unrefreshed, on a mirror and in a repository folder alike: the
+  request was answered as joining that work, which then ended without fetching, and now
+  the pull request’s refresh starts again as the reader’s own.
+  In a folder the same holds for the optional comparison a Conversation page starts,
+  when a request for another pull request has just ended it.
+
+- An open pull request page’s change checks no longer send the whole pull request back
+  every few seconds. The page names the record it shows, and the server’s answer leaves
+  that record out when nothing replaced it, which for a long conversation was a third of
+  a megabyte each time.
+  `POST /api/plugin/github/pull-refresh` accepts `"held"`, a `record_revision`, and then
+  answers `record_held` in place of `record` for that record.
+  See
+  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+
+- A server left running with no page visible now fetches its mirror every few minutes
+  (`STORE_IDLE_REFRESH_S`), so a page opened later is at most that far behind and its
+  first ask catches up.
+  The fetch is background work: it gives way to anything a reader is waiting for, and
+  one that fails is tried again an interval later
+  ([Refresh Cadence](docs/project/architecture/arch-mirror-acquisition-and-refresh.md#refresh-cadence)).
+
+- All of Metabrowser’s automatic GitHub work now stops while the account has a quarter
+  or less of its hourly rate limit left, where only the catalog’s backfill and the
+  prefetch did: the preparation of descriptions for rows not on screen, native stacks,
+  the label set, the Conversation timeline, and the periodic reads of the list and of
+  changed files wait too.
+  A change found on the page or list on screen is still read, as are the descriptions of
+  the rows on screen, and a reader’s own Refresh, Reload, or Retry is never held by it.
+  A Conversation timeline the budget held is asked for again every minute while its page
+  stays open, and appears once the budget allows.
+
+- Each Metabrowser server now keeps its own automatic GitHub work under 300 calls an
+  hour, counted from what it spends itself, so several servers on one account leave room
+  for the reader’s other tools.
+  Past that, until the hour rolls, it checks for changes every minute and a half, reads
+  in full every five minutes, and prepares nothing in the background; a reader’s own
+  Refresh, Reload, or Fetch is never counted or held.
+  Work nobody is looking at, the prefetch of records and changed-files lists, the
+  catalog’s backfill, descriptions for rows not on screen, and the label set, may spend
+  only a third of those calls, so what is on screen keeps the rest: the prefetch now
+  reads at most 12 records and 20 files lists from GitHub an hour, where it read 40 and
+  100\. Inside that third the catalog’s backfill, which Quick Search and the ref
+  chooser’s pull requests by branch wait on, and the prefetch go first: the descriptions
+  for rows not on screen wait for the backfill, leave the prefetch what its caps can
+  still spend while it has something to read and a scan’s records while a page keeps
+  asking, and take the rest; and a changed-files list the local store gives, which costs
+  GitHub nothing, is never held.
+  `GET /api/plugin/github/pulls-prefetch` reports the ceiling, that share, what the
+  descriptions leave the prefetch, and the hour’s use of each under `governor.ceiling`.
+  See
+  [The Provider Boundary](docs/project/architecture/arch-github-pull-requests.md#the-provider-boundary).
+
+- Native stacks are read again a minute and a half after they were last read while a
+  view shows them, where they waited five minutes, so a stack made or changed on GitHub
+  shows sooner. An unchanged read is one conditional request.
+
+- A change to any pull request now reaches a visible Pulls tab within seconds, where it
+  waited for the next scan, up to a minute.
+  While the tab or a pull request page is visible, the server asks GitHub what was
+  updated last with a conditional request, which GitHub answers without counting it
+  against the rate limit when nothing changed, and scans the list only when something
+  did, and every minute or two regardless.
+  The list’s envelope gains `probe_every_s` and `checked_at`. See
+  [The Catalog](docs/project/architecture/arch-github-pull-requests.md#the-catalog).
+
+- When the account’s GitHub rate limit runs low, an open pull request page stops
+  re-reading the whole pull request every minute or two and keeps only its change
+  checks, which cost nothing while nothing changed.
+  A change those checks find still shows within seconds, and Refresh still reads at
+  once. Prefetching already stopped there.
+  See
+  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+
+- A pull request open in a visible tab now shows a change on GitHub within seconds,
+  where it took up to a minute and a half.
+  While the page is visible it asks every few seconds, and the server checks the pull
+  request with a conditional request, which GitHub answers without counting it against
+  the rate limit when nothing changed; it reads the whole pull request again only when
+  something did, and every minute or two regardless.
+  Pending checks are checked the same way.
+  The page’s envelope gains `probe_every_s`, and `verified_by` can be `probe`. See
+  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+
+- A diff of more than one file has the Files tab’s **File type** menu in its toolbar,
+  beside Split and Unified, on a commit’s page, a pull request’s Changes, and any other
+  comparison. Choosing types narrows the diff to the changed files of those types (a
+  renamed file counts under its old type and its new one), the toolbar says how many of
+  the comparison’s files it keeps, with **Clear**, and the Diff summary still describes
+  the whole change set.
+  The menu lists the Groups, families, and extensions with the number of changed files
+  of each, and `Y` opens it ([Keyboard Shortcuts](docs/keyboard-shortcuts.md)). `metab`
+  answers both: a comparison route’s `types=` narrows it, and `view=types` counts its
+  files by type.
+
+- A pull request’s page has a **Docs** tab (`D`), between Conversation and Changes, that
+  shows only the documents the pull request changes, each rendered with its changes
+  marked, a short document whole and a long one with its unchanged runs folded, so its
+  docs can be read on their own
+  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+  `/api/plugin/diff/comparison` and the pull request comparison take `group=type:<id>`
+  to keep one File type group’s changed files.
+
+- A pull request’s Changes keeps its **File type** choice while you visit Conversation
+  or Checks, and a jump to a changed file the choice hides, from the Diff summary or a
+  list of the pull request’s files, shows every type again and goes to the file.
+
+- A changed Markdown, YAML, or JSON file in a diff always has its Rendered | Source
+  chooser. A file whose rendered diff the server refused, for its size, a task list, raw
+  HTML, or footnotes, lost the chooser and showed only Source with nothing to say why.
+  Large documents now render, bounded by the rendering process’s deadline instead of a
+  size cutoff, and a file that still cannot render keeps Rendered in place, unavailable,
+  with the reason as its tooltip.
+
+- A diff’s file bar reads in one order: the file’s name, then Copy path, shown while the
+  pointer is on the bar or the keyboard’s focus is in it, then the change counts and any
+  note, then **View file** or **View on branch**, and last a file’s **Rendered** |
+  **Source** chooser, alone at the bar’s end.
+  A long path is cut short with Copy path and the counts still beside it.
+  A bar too narrow for its parts moves View file, and then the chooser, to the next line
+  rather than cutting a control off, and a bar with the chooser does so before it cuts
+  the name at all. See [Diff File Bar](docs/design-system.md#diff-file-bar).
+
+- In the macOS app, a folder opened again just after its last window closed writes the
+  folder’s own log, `<folder>-<hash>.log`, again.
+  It could instead write `<folder>-<hash>.app-<pid>.log` when the app was starting
+  another process at the moment the earlier session let the log go, because the claim on
+  the log outlived the session until that process had started.
+
+- An untrusted Markdown document is no longer refused as “The document renderer could
+  not start” when the renderer is only slow to start on a heavily loaded machine.
+  A render waited 5 seconds for the renderer’s process, the render deadline’s default,
+  and a cold start takes 2.7 to 6.8 seconds at a load average near 360. The wait is now
+  its own measured bound (`_START_WAIT_S` in
+  `src/metabrowser/diff/markdown_projection_worker.py`), and
+  `METABROWSER_INERT_RENDER_DEADLINE_MS` still bounds only the render itself.
+
+## 0.13.0
+
+- Preserve the HTTP server’s low-latency TCP settings on Linux when the CLI reserves its
+  port before startup.
+
+- Keep the navigation steady when its font arrives after the first paint.
+  On a slow load, the sidebar keeps the system font for that page so the tabs, filter
+  bar, and folder menu stay in place.
+
+- Center rendered Markdown, YAML, and JSON inside the diff box, with change markers
+  along the left edge.
+  Source follows the selected split or unified layout.
+
+- Pull request size rows use the Commit page’s line height, including while loading.
+
+- The pull request header shows the state and dates directly below the title, followed
+  by the author and branches.
+
+- The pull request header gives the size line more room above and below and tightens the
+  gap after the Diff summary.
+
+- New macOS folder windows open at 92% of the screen’s usable height.
+
+- Pull requests remain available while browsing a pinned revision of a local GitHub
+  checkout.
+
+- The checkout’s folder details open the shared branch menu from its current branch
+  chip.
+
+- The checkout’s folder details show a monospace commit ID and can copy the full ID.
+
+- Branch and tag chip chevrons fade in over a translucent backdrop.
+
+- Clicking an open branch or tag chip again closes its menu.
+
+- The macOS Open URL dialog shows progress until the repository window opens and keeps
+  URL check and setup errors in the dialog so you can retry.
+
+- Opening a GitHub repository through macOS Open URL or by choosing a recent repository
+  skips the extra clone confirmation.
+  Incoming links from Terminal and other apps keep the confirmation for an uncached
+  repository.
+
+- The macOS title-bar folder chooser and Open Recent menu show up to 16 recent targets.
+
+- The main page’s side margins and top padding grow in steps on wider windows, so the
+  page is less cramped against the navigation pane and the window’s edge on a large
+  display. Narrow windows keep the tight margins they had, and hiding or showing the
+  navigation pane never changes them.
+  See [Main View Gutter](docs/design-system.md#main-view-gutter).
+
+- Hiding the navigation pane centers a rendered document, with its table of contents,
+  and a folder’s Overview in the wider page, instead of leaving them at the left edge
+  with the window’s spare width beside them.
+  The title, the Up button, and the tabs move with the text, and what is at the right,
+  such as View on GitHub, stays there; the text glides to its place as the page slides.
+  Source files, tables, diffs, and logs keep the page’s full width, and a page too
+  narrow to dock a table of contents is unchanged.
+  For plugin authors, a view whose body is a reading column can opt in by setting
+  `--reading-unit` on the main view’s children.
+  See [Hiding the Navigation Pane](docs/design-system.md#hiding-the-navigation-pane).
+
+- The folder icon and name in the navigation link to Home.
+  The adjacent details menu closes when you click its chevron again or click outside the
+  menu.
+
+- The Agents overview uses muted text for session indexing progress.
+
+- The Pulls navigation shows file status counts and line totals.
+  Compressed and raw diff sizes appear on the pull request overview.
+
+- View on GitHub opens the repository home from the default branch and uses readable
+  branch links for published files and folders.
+  Commit pages still link to the exact commit.
+
+- An idle server no longer spends CPU in proportion to the files under `.logs` and
+  `.state`. Every 5 seconds the activity tracker reread the catalog and probed each of
+  those files, which kept a server on a folder of 30,000 of them at 11–17% of a core.
+  It now rereads the catalog only when the inventory changes and probes the files it
+  shows as active, the files the inventory just saw change, and a bounded part of the
+  rest in rotation. A write the file watcher reports shows its badge as soon as it did
+  before; where no watcher reports it and a folder has more such files than one poll
+  covers, the badge can take a few minutes to appear.
+  The `pid_alive` label is now set only on a file shown as active.
+
+- `metab --host` now serves on an IPv6 address.
+  `--host ::` and `--host ::1` used to exit with “No available port”, because the port
+  search tried each port on an IPv4 socket whatever the host.
+  An IPv6 host is now printed in the brackets a URL needs, `http://[::1]:8411/view/`,
+  and admitted by the Host check in that form.
+  `--host ::` accepts IPv4 connections as well as IPv6 and still prints `127.0.0.1`. A
+  host this machine has no address for is refused as that, “Cannot listen on host”,
+  where it used to be reported as a range of busy ports.
+
+- A view tab chosen while its file is still coming up is no longer lost.
+  A click on a tab, or a link that names a view, that arrived while a folder or file
+  held its first paint did nothing, and the first view came to the front; now the chosen
+  view opens. A tab picked on the page you are reading while another file loads behind it
+  no longer leaves that file with an empty view under the wrong tab.
+
+- Fixed Load more in a Source view for files with CRLF or lone CR line endings.
+  The text it appended kept the file’s own line endings while the first part had them
+  normalized, so the appended part of a file with lone CRs showed as one line with no
+  line numbers, a copy of the view had mixed line endings, and a CRLF that fell across
+  the boundary between two loaded parts showed as an extra empty line.
+  The first render and every appended part now go through one normalization.
+
+- Table search progress and the clear-filters link stay visible when live updates
+  connect.
+
+- Compressed and raw diff sizes on pull request and commit summaries now use the same
+  blue style as file sizes in the Files navigation.
+
+- Two servers started at the same moment on one port no longer both announce it.
+  Each `metab` now holds its port from the moment it chooses it, so the second takes the
+  next port, where before one exited with “address already in use” after printing a
+  `Serving` line whose address the other server then answered with its own folder.
+  A connection made while a server is still starting now waits for its answer instead of
+  being refused.
+
+- The macOS Open URL panel accepts bare GitHub repository shortcuts like
+  `jlevy/metabrowser` and shows all three accepted repository address forms.
+
+- Opening the repository cache retries if another process removes the same staging lock
+  during startup cleanup.
+
+- Click a branch or tag chip for its context, name-copy action, and available
+  Metabrowser and GitHub destinations.
+  The menu chevron overlays the chip on hover and keyboard focus.
+
+- The folder details menu shows a labeled local path and a short source description.
+  It keeps the file count and size and drops the raw timestamp.
+  Both link menus show the exact address above their actions, and their down chevrons
+  stay still when open.
+
+- Live directory updates now keep each folder’s modification time in sync with its
+  newest file, including when that file is removed.
+
+- Copy Link and Open in Browser use the same icons in the root repository menu and the
+  View on GitHub menu beside a page title.
+
+- A chevron beside the root name opens checkout details, file totals, and repository
+  link actions when a remote URL is available.
+
+- Cloud mirrors use a folder with a cloud overlay in the browser and native Mac menus.
+
+- Agents Overview now uses the file-crawl spinner while it indexes session details, with
+  a count of sessions checked.
+  It reports unreadable sessions when indexing finishes.
+
+- The built-in Agents plugin appears as Agent Session Browser.
+  Its manifest and provider adapters own coding-agent formats, and its plugin ID remains
+  `agents`.
+
+- macOS Settings lists the selected runtime’s plugins and any discovery problems.
+  About Metabrowser includes the full GitHub repository link.
+  Runtime setup and diagnostics direct users to the README for installation and
+  troubleshooting.
+
+- **App contract:** macOS Settings reads the existing `metab --plugins --json` inventory
+  and discovery errors.
+
+- An [fsqlite](https://github.com/jlevy/fsqlite) store opens as one: its `fsqlite.json`
+  marker is the `sqlite-store` kind, and the tree badges the store’s folder.
+  A store is a container whose tables are those of the snapshot its `current` pointer
+  names, each at `<marker>/<table>` as a SQLite database’s are, with the format’s
+  `applied_tx` and `fsqlite_meta` grouped as internal tables.
+  Its Table view is the store’s overview, or at a table’s address the table itself,
+  sorted, filtered, and paged as any SQLite table; its Schema view shows the snapshot’s
+  DDL; and its Info view shows the store’s format and identity, the version `current`
+  names, the transaction envelopes waiting for the next reconcile, and that snapshot as
+  a SQLite database’s Info view shows one, or the state of a store it cannot show
+  (invalid, unsupported, or corrupt).
+  Metabrowser reads a store as a guest: the snapshot with `immutable=1` in a reader
+  process with no writes, locks, or leases.
+  It checks the snapshot’s identity and required metadata before showing its contents.
+  It refuses SQLite WAL files, shared-memory files, and live rollback journals next to a
+  published snapshot. If garbage collection removes the snapshot during the initial read,
+  Metabrowser follows the pointer again.
+  If a later table operation needs the collected file, it returns `snapshot_moved` so
+  the reader can refresh.
+  `metab --api` reaches the same models at `/api/plugin/fsqlite/info`,
+  `/api/plugin/fsqlite/schema`, and `/api/plugin/fsqlite/children`, and the tables
+  through `/api/plugin/table/*` at the marker’s path
+  ([Views, Models, and Routes](docs/project/architecture/arch-views-models-routes.md)).
+
+- The SQLite plugin exports its Info view’s `infoModel` and `drawInfo`, and its Table
+  and Schema views’ `mountTableView` and `mountSchema`, to a plugin that requires it.
+
+- `.csv` and `.tsv` files are now the `delimited` kind, each one table that
+  `metab --api` reads through the new table routes,
+  `/api/plugin/table/{tables,schema,rows,record,card}?path=`: typed columns inferred
+  from the file, pages sorted in either direction, filtered (`f.<field>=<op>:<value>`),
+  and searched, with cursors that name a sort position, and one record or hover card by
+  its row’s position (`@<n>`). A cell keeps what plain JSON would lose: an integer past
+  2⁵³, an infinite real, a long value’s length, invalid UTF-8, a value whose type
+  differs from its column’s, and a short row’s missing cells.
+  Table is the default view, and Source is available
+  ([Table Sources](docs/project/architecture/arch-plugin-system.md#table-sources)).
+
+- **Plugin SDK:** a plugin can serve its own kind as tables through the built-in `table`
+  plugin’s routes by declaring `[[table_source]]` with a Python adapter and
+  `requires = ["table"]`; `metabrowser.plugin_api` exports the protocol, its cell and
+  token helpers, and its bounds ([Table Sources](docs/plugins.md#table-sources)).
+  `metab --plugin NAME` lists a plugin’s table sources, and `metab --doctor` reports one
+  whose adapter does not import.
+
+- **Breaking (Plugin SDK):** `PLUGIN_SDK_VERSION` is now `0.8`. A plugin shares helpers
+  by exporting them from its `index.js` module, and a plugin that uses another’s names
+  it in its manifest, `[plugin] requires = ["markdown"]`, and gets its exports with
+  `await metabrowser.plugins.load("markdown")`, which loads the provider on demand
+  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+  `metabrowser.builtins` and the render-time-only rule for reading it are gone: the
+  Markdown plugin’s `mountRendered`, `renderSource`, and `drawDiagrams`, the structured
+  plugin’s `renderInlineTree` and tree helpers, and the GitHub plugin’s `pullStateIcon`
+  are their modules’ exports, and the agents plugin’s agent-log renderers are what its
+  exported `loadLogRenderers` answers.
+  To upgrade from SDK 0.7, replace `metabrowser.builtins` calls with declared provider
+  dependencies and use their module exports.
+  Set `sdk_version = "0.8"` after updating the plugin.
+  The manifest must match the runtime’s SDK version.
+  See [plugin diagnostics](docs/command-line.md#diagnostics-and-plugins).
+
+- Discovery refuses a plugin that requires one that was not discovered or was refused,
+  and every plugin on a cycle of requirements, naming the cause.
+  An operator plugin that replaces another by name and is refused for its requirements
+  leaves the plugin it would have replaced in place, as an invalid manifest does.
+  `metab --doctor` lists each refusal and reports the plugin dependency graph, and
+  `metab --plugins` and `--plugin NAME` show each plugin’s `requires`.
+
+- An agent log’s opened event payload is always drawn as the structured tree, which
+  loads with the first payload opened; before, it was a flat JSON block unless a JSON or
+  YAML file had been opened first.
+
+- A SQLite database now lists its tables: it expands in the navigation tree like a
+  folder, its Table view is an overview of its tables, views, and virtual tables with an
+  estimate of each one’s rows, and each table opens at `<database>/<table>` in the table
+  view, sorted, filtered, searched, and paged in both directions without reading the
+  whole table. Every value is shown as stored: null apart from the empty string, an
+  integer past what a browser number holds with its digits, infinite reals, text that is
+  not valid UTF-8, JSON, blobs as hex, a value in a column of another type marked, and a
+  long value previewed with its size.
+  Declared foreign keys are references with hover cards, a value naming a missing row is
+  marked missing, and a record counts the rows that reference it.
+  A count past its cap is a lower bound, and on a large table only indexed fields sort.
+  A new Schema view shows each object’s DDL, indexes, triggers, and foreign keys.
+  Reading never changes the database or the files beside it.
+
+- `metab --api` reaches every table at `/api/plugin/table/*?path=<database>/<table>`,
+  and the new `/api/plugin/sqlite/schema` and `/api/plugin/sqlite/children` routes.
+
+- Plugin authors: a `<file>/<table>` address reaches a table source with the inner path
+  as its table, `blob_cell` joins the cell helpers, `resolve_content_container` takes
+  `suffixes=None` for a kind matched by its bytes, and a text read only in part may be
+  `{text, bytes}` and a reference to a missing record `{ref: {…, missing: true}}`.
+
+- **SQLite databases open as SQLite, whatever their name.** A file that starts with
+  SQLite’s 16-byte header opens in an Info view instead of Bytes: how Metabrowser read
+  it and why, its page size and count, encoding, journal or write-ahead log, schema
+  objects, `application_id` (an fsqlite snapshot is named), and the SQLite library
+  against the reader’s minimum.
+  A database named `History`, or with an extension no rule lists, is recognized too; a
+  `.db` file that is not SQLite stays binary, and so does a compressed database.
+  The file-type registry counts `.db`, `.sqlite3`, `.db3`, and `.s3db` as SQLite
+  (revision 4). See [Reading Files](docs/browsing-files.md#reading-files).
+
+- **Another application’s database is read without changing it.** Every connection runs
+  in a separate reader process, never in the server, and opens the database by what it
+  finds beside it: a rollback-journal database and an idle write-ahead-log one with no
+  lock, validated against a commit; a log an application has open through its index; a
+  log with no index, one no application has open (an owner that crashed, a copied
+  folder), or a file with a second name, through a private copy.
+  Metabrowser never writes to the database, its log, or an index no application holds,
+  never creates or removes a file beside it, never rolls back another process’s journal,
+  and never takes a lock that could refuse the owner’s commit; while the owner is
+  writing, the view says so.
+  See
+  [Reading SQLite Databases](docs/project/architecture/arch-plugin-system.md#reading-sqlite-databases).
+
+- **Plugins can claim a binary format by its magic number.** A `[[kind]]` match may name
+  `magic = { offset, hex }`, checked on every file that would otherwise be `binary`,
+  whatever its name; `ext` or `exts` beside it decide only the tree’s chevron.
+  See [Kind Rules](docs/plugins.md#kind-rules).
+
+- **The pull request catalog no longer drops its own locks.** A read of the catalog in
+  one thread of the server could release the lock another thread’s write held, so a
+  second Metabrowser process sharing the cache could read a half-written catalog; every
+  handle on the catalog now closes after the last connection to it.
+
+- JSON and YAML files gain a **Table** view (`A`), beside Tree, still the default, and
+  Source. A file whose top level is a list of mappings, such as an export of records or a
+  YAML list of entries, opens there as a table: one row a mapping, one column a key, in
+  the order each first appears, typed from its values.
+  It sorts, filters, searches, and opens a row’s record as a CSV file’s table does, and
+  a nested mapping or list is its JSON in the table and a collapsible tree in the
+  record. Any other document says in the tab that it is not a list of records, and why.
+  Table and Tree share one parse in either order, and a file opened first in Table
+  parses without writing the copy as YAML that Tree offers, which was most of a large
+  file’s first open; Tree writes it from that parse when first shown.
+  A nested value is read only as far as a cell, a record, or a filter shows it, so YAML
+  aliases cannot make a query cost far more than the file.
+
+- **Plugin SDK:** `mountTable(container, {path, renderJson})` takes a function that
+  draws a JSON value into an element and returns a handle with `dispose()`; the record
+  draws each nested value with it, and the structured plugin passes its inline tree.
+  A table whose source refuses the file (`source_unreadable`) shows the source’s words
+  in place of the table, with no way back to a whole table it does not have.
+
+- `.csv` and `.tsv` files now open in a **Table** view, the kind’s default (`V`), with
+  their text one key away in **Source** (`S`). Sort a column either way from its header,
+  filter it from its header’s menu or by pressing a `true` or `false` value, search the
+  text, choose columns, and open a row’s record in place of the table, by pointer or by
+  the keyboard (one Tab stop, `J` and `K` or the arrows, Enter, and Up from the first
+  row to the header’s buttons).
+  `null`, an empty value, and a short row’s missing value are drawn apart; numbers are
+  right-aligned; a value too long for its column is cut with its whole text in the
+  tooltip. The sort, filters, search, columns, and open record are in the page’s address,
+  so a link reproduces the view and Back returns to it, at the row and scroll the reader
+  left, as a reload does.
+  A table past a few hundred rows draws only the rows near the view; there Search stands
+  in for find in page, Shift with Up, Down, Home, or End selects rows that copy as
+  tab-separated values, and printing prints the rows read, up to a bound, saying on the
+  paper which rows it printed ([Data Tables](docs/design-system.md#data-tables)). A
+  table says what it could not do in the time a request may take: a sort it refused
+  names the column and offers the table’s own order or to try again, and a search it
+  stopped shows the matches among the rows it read.
+  A file larger than the table reads says whether every row or only the leading rows
+  were read.
+
+- **Plugin SDK:** the `table` plugin exports `mountTable(container, {path})`, the table
+  view, so a plugin that serves its kind as tables gives the kind a Table view with
+  `mb.plugins.load("table")` ([Table Sources](docs/plugins.md#table-sources)). Its
+  handle’s `refresh()` asks the table again and redraws it in place, keeping the
+  reader’s row, scroll, and selection.
+  `navigation.open(target, {replace: true})`, which replaces the history entry rather
+  than pushing one, is now documented.
+  `fetchPluginData` sends an array value as its parameter repeated, one value each, as
+  the table rows route takes `cols`; it used to send the array joined with commas.
+
+- The folder’s Distribution and totals tables take the new Data Tables component’s
+  number and heading rules, and the unused `.data-table` and `.table-container`
+  stylesheet rules are gone.
+
+- An open table follows its file: when a CSV or TSV file changes, even an ignored one or
+  one deep in the folder, the table reads its rows again with the same sort, filters,
+  and search, flashes the rows that changed or arrived, offers rows that would land
+  above where you are reading instead of pushing the page down, and keeps your scroll
+  position, focused row, open menus, and unsent filter text.
+  A **Live** button pauses it and counts the changes held back, also from an open
+  record, and a read that fails keeps the rows last read and says so
+  ([Live Updates](docs/browsing-files.md#live-updates)). A table in a hidden tab reads
+  nothing until it is shown, and a file that is slow to read is read less often.
+
+- A container in the tree, such as a patch file, reads its entries again when its file
+  changes, at most once in a short window and without redrawing entries that are the
+  same.
+
+- Plugins can watch a file with
+  `metabrowser.watchFile(path, {generation, onChange, onState})`, which registers it on
+  the page’s one event stream rather than opening another; `fs.snapshot` now names its
+  connection, and `POST /api/events/watch` registers a path on it, answers the
+  generation a watch compares, and reports changes as `file.changed`
+  ([File Watches](docs/project/architecture/arch-live-delivery.md#file-watches),
+  [Plugin Authoring](docs/plugins.md)).
+
+- In the macOS app’s folder chooser, the check mark on the window’s own folder now
+  stands on the line of the folder’s name, beside its mark, rather than centered between
+  the name and the location below it.
+  VoiceOver still reads the row as checked.
+
+- The root’s name at the top of the navigation leads with a mark for what is open: a
+  cloud for a cloud mirror, a folder with Git’s branch for a local Git checkout, and a
+  folder with a dot for a local folder.
+  The main page’s header for the root leads with the same mark, and a folder inside it
+  with the plain folder outline.
+  Hover the mark for its kind, such as “Cloud mirror of owner/repo”, “Local Git checkout
+  (GitHub: owner/repo)”, or “Local folder”.
+  None of them is the plain folder outline of an ordinary folder, and the macOS app
+  draws the same three marks, glyph for glyph, in the title’s folder chooser and path
+  menu, the Switch Folder panel, File > Open Recent, and the Dock menu; the path menu
+  keeps the plain outline for the folders above the root.
+  [Source Kinds](docs/design-system-icons.md#source-kinds) lists each mark.
+
+- `GET /api/identity` says a root’s kind as `folder`, `git`, or `mirror`, with
+  `kind_label` “Local folder”, “Local Git checkout”, or “Cloud mirror” (a mirror was
+  “Cached mirror”), and a new `kind_tip`, the sentence the mark carries as its tooltip.
+  A folder is `git` when it holds a `.git` entry, and it stays `git` while it shows one
+  of its revisions.
+
+- `metab --recent --json` lists `git` for each target, true for a folder that was a
+  checkout when it was opened, so the macOS app can draw its mark without looking at the
+  folder. A recent folder opened before this release lists it as false until it is opened
+  again.
+
+- **App contract:** the macOS app reads a third value of `kind` from
+  `GET /api/identity`, `git`, beside `folder` and `mirror`, and `git` for each target of
+  `metab --recent --json`, which it draws each root’s mark from.
+  The app and `metab` change together, and `MetabRequirement.minimumRelease` stays
+  0.13.0, the release that first has `--recent`.
+
+- A link no rule colors is now the design’s link color everywhere, not the browser’s
+  default blue and visited purple: the shell sets a zero-specificity base anchor color
+  ([Links Have a Base Color](docs/design-system.md#links-have-a-base-color)), which
+  plugin authors’ bare links inherit and any context’s own rule still overrides.
+
+- The agents views follow the design system.
+  Session links are `--link` with an underline on hover and the focus ring, the home’s
+  agent line uses the design’s separator in place of a stray “.”, Running now and Recent
+  sessions are two-line rows whose age stays at the end of the first line however long
+  the project path is, section titles and the page title use the shell’s headings, and
+  the session list’s table scrolls in a keyboard-reachable wrap
+  ([The Agents Views](docs/design-system.md#the-agents-views)).
+
+- **Rendered documents print in KPress’s print model.** A Markdown document, or a
+  folder’s README, prints as KPress’s own PDF export draws it, in the browser and in the
+  macOS app alike: the print button waits for the document’s images, KPress’s print
+  faces, and its diagrams before it prints; the page prints on light paper whatever the
+  app’s theme; a README’s centred logo stays centred; and the Overview prints the README
+  alone, without its label.
+  In the app, whose WebKit printed lazily loaded images as nothing, left headings alone
+  at a page’s foot, and printed edge to edge, pages now have KPress’s margin, headings
+  stay with what follows them, and every image prints.
+  See [Print](docs/design-system.md#print).
+
+- **App contract:** The View on GitHub button’s links carry the macOS app’s marker,
+  which names no site: `data-web-view="open"` and `data-web-view="external"`; the
+  button’s root is `data-view-on-github`. A page or plugin can mark any link
+  `data-web-view="open"`, and the app shows a plain click on it in its web pane when the
+  page is on a site the app knows, GitHub so far.
+  See [View on GitHub](docs/design-system.md#view-on-github).
+
+- In the macOS app, every site its web pane shows, such as github.com in View on
+  GitHub’s popover, shares one store, as a browser profile does, and Metabrowser > Clear
+  Website Data… clears one site or all of them, reloading only a pane whose site’s data
+  it cleared.
+
+- The branch chooser’s list keeps the place it was scrolled to when the Files toolbar is
+  redrawn in the moment after a scroll, as a tally arriving does while a folder’s index
+  warms up: it came back at its top, because the page put back the position the last
+  scroll event had named ([The Ref Selector](docs/design-system.md#the-ref-selector)).
+
+- Coding-agent log support is now the built-in `agents` plugin, in place of `agent-log`:
+  its JSONL adapters (Claude Code, Codex, Pi, Gemini) and the Log, Charts, and Raw JSON
+  views live there. The charts hook moves from `/api/plugin/agent-log/charts` to
+  `/api/plugin/agents/charts`; kind and view ids are unchanged.
+  A JSONL file no adapter recognizes now reports the adapter `unknown`, where it
+  reported `claude`. The agent adapters register when plugins are discovered, so a
+  script that calls `detect_adapter` without starting the server gets `unknown` for
+  them.
+
+- Plugin authors: a manifest’s optional `[plugin] register = "dotted.module"` names a
+  Python module that discovery imports once for registrations such as
+  `register_log_adapter`. It applies to built-in and installed entry-point plugins; an
+  operator-directory plugin is JavaScript-only, so the field is ignored there with a
+  warning and reported by `metab --doctor`.
+
+- Plugin authors: Metabrowser’s own JSONL adapters now register through
+  `register_log_adapter` like a plugin’s, so no adapter name is reserved and
+  `registered_log_adapters()` lists them all in detection order.
+  `register_log_adapter` takes an optional `line_detector` for a stream that opens with
+  plain text. Detection asks Metabrowser’s detectors before a plugin’s.
+
+- Plugin authors: a `[[view]]` of the `folder` kind can declare
+  `offer = "module:function"`, a predicate that decides which folders show the view; an
+  offered default view becomes that folder’s default.
+
+- Plugin authors: a `[[kind]]` with `binary = true` claims a binary file by its path, so
+  a format Metabrowser cannot read as text reaches the plugin’s views.
+
+- Plugin authors: `metabrowser.plugin_api` adds `plugin_cache_directory`,
+  `PluginCacheUnavailableError`, `jsonl_parse_max_bytes`, `extract_agent_charts_bytes`,
+  `lookup_agent_charts`, `remember_agent_charts`, and `registered_log_adapters`.
+
+- The built-in `agents` plugin keeps a catalog of the Claude Code and Codex sessions
+  under a served folder that is, or holds, a `~/.claude` or `~/.codex` home, and answers
+  five routes from it: `/api/plugin/agents/catalog`, `sessions`, `session`, `records`,
+  and `live`. A background worker lists every session and then summarizes them, newest
+  first, into a private cache directory, so a request returns what is ready with its
+  progress and never waits for a full read of your history; `sync=1` waits for it, which
+  is what `metab --api` and a script want
+  ([Agent Catalog](docs/project/architecture/arch-views-models-routes.md#agent-catalog)).
+
+- Serving a Claude Code or Codex home, `~/.claude`, `~/.codex`, or a folder holding
+  them, now opens on an **Agents** page: every session’s count, size, and place in time,
+  the sessions running now, a histogram of session sizes, the most recent sessions, and
+  a progress line while a large history is summarized.
+  A **Sessions** list beside it filters by agent, origin, status, project, model, and
+  start, sorts by any column, pages, and hides automatic reviews until asked
+  ([Browsing Agent History](docs/working-with-agents.md#browsing-agent-history)).
+
+- A Claude Code transcript or a Codex rollout now opens on a **Session** view, a header
+  with the session’s agent, status, origin, project, models, times, and its parent and
+  children, above its events.
+  Rollouts Codex has compressed with zstd, which did not open before, open on their own
+  Session and Log views, read from Codex’s history store.
+  A log that is in no agent home keeps showing the Log it had.
+
+- Event kinds and tool families have one color each, in light and dark, wherever they
+  appear: the Log’s badges, the Charts view’s series, and the Session view.
+  A plugin that styled its own views with the agent log’s `--agent-log-kind-*` tokens
+  now uses `--agent-kind-<kind>-*` and `--agent-tool-<family>-*`
+  ([Color and Theming](docs/design-system.md#color-and-theming)).
+
+- The `sessions` route of the `agents` plugin lists a `model` facet, and the `live`
+  route names each running session’s source files.
+
+- A session opened while its home is still being listed for the first time shows the
+  catalog’s progress and appears when listing finishes, instead of falling back to the
+  plain Log or saying the file is in no agent home.
+  A session with more events than one request can scan says so, rather than offering
+  “Load more events” forever, and the agents plugin’s Log, Charts, and Raw JSON code and
+  styles load only when one of those views is shown, not with every folder page.
+
+- A Git revision now offers **By age** and **Modified within**, and its Recent list,
+  where Git can date its files (`git last-modified`, Git 2.53 or newer): a file is in a
+  window or a band by the time of its last commit, and a file whose last commit is not
+  known yet, or at all in a shallow clone, is in a last group, **Undated**, that says
+  what it is older than when it can.
+  A revision’s page opens at once and draws again when the ages arrive, the open file’s
+  age included, and says, in the line that counts the files a filter keeps and in the
+  name of the Undated group, that the ages are being read, why a read failed, or how
+  many files could not be dated.
+  A folder in a group or window is dated by the files that put it there, and a Recent
+  list counts the files it could not date in any window.
+  With an older Git a revision offers neither, as before.
+  Adds `recency` to a revision’s capabilities where Git can date it, folder names to
+  `/api/recent` rows, `mtime` to `/api/file` envelopes of a revision (`?ages=1` makes
+  `--api` wait for the answer), and `recency_tallies` to a grouped `/api/tree`.
+
+- The branch chooser in the Files toolbar now shows the pull request a branch is the
+  head of, on a second line of its row: its state’s icon, its number, and its title.
+  A branch with several shows the open one first and counts the others, and a fork’s
+  branch of the same name is not the repository’s branch, so it shows none.
+  The filter box then finds a branch by its pull request as well as by its name, by `#`
+  and the start of a number or by the words of a title.
+  The pull requests are only what the cache already holds, so the list opens as fast as
+  before and fills in while the cache does; a list of tags has none
+  ([The Ref Selector](docs/design-system.md#the-ref-selector)). A row lists up to six of
+  a branch’s pull requests and says how many there are, a list that is open keeps its
+  place and its focus as pull requests arrive for the rows above, and a filter says when
+  the cache holds only some of them.
+  `GET /api/source/refs` carries them as `pulls` and `pulls_total` on a row and
+  `pull_requests` on the envelope, and `PLUGIN_SDK_VERSION` is unchanged: the GitHub
+  plugin exports `pullStateIcon` for the chooser.
+
+- A Git revision’s files and folders now show their age, the time of the last commit
+  that changed them, as a hosting site’s file list does, on a mirror, a pull request’s
+  head, and a branch or tag of a checkout alike.
+  Git reads it (`git last-modified`, Git 2.53 or newer) in the background, so a page
+  opens at once and shows the times on its next load, and the answer is kept per commit,
+  so coming back to a branch is free and a branch whose ancestor is known, with no merge
+  since, reads only the commits since it.
+  A shallow clone says a file is older than its oldest commit and never dates it by that
+  commit. With an older Git a revision shows no ages, as before, and `metab --doctor`
+  reports the Git it found and the release it needs, and in the app’s Check Setup…. Adds
+  the `file_ages` block of a pin’s `/api/capabilities`, an `ages` state on its
+  `/api/tree` and `/api/index/progress`, and an `mtime` on tree nodes.
+
+- **App contract:** the `git` check of `metab --doctor --json` gains a third detail,
+  `file ages`, and is a warning when the Git is older than the release that reads file
+  ages on a Git revision, in the shape it had before.
+  The app lists a check’s details as it receives them, so Check Setup… shows the line
+  and the warning with no change to the app, and no release floor moves.
+
+- Images from the web now show in a repository you opened from its URL, in a pull
+  request’s text, and in a folder served with `--untrusted`, as they do on github.com:
+  README badges and screenshots over `https` load, fetched with no referrer sent, where
+  they were links to their images.
+  An image over `http` is still not loaded.
+  A badge that is a link, `[![alt](image)](destination)`, keeps its destination whether
+  or not its image loads: the page no longer draws an empty link and a second, visible
+  one that went to the image.
+  An image that is not loaded is its alt text in a small chip with an image mark, inside
+  its link, and its address in the chip’s tooltip.
+  **Block remote images**, in the Metabrowser menu and off unless you tick it, turns
+  them all into those chips, and the page’s policy then refuses an image from the web,
+  so no request for one leaves the page
+  ([The Untrusted Page Policy](docs/project/architecture/arch-server-and-content.md#the-untrusted-page-policy)).
+  A trusted folder’s own Markdown is unchanged; a pull request’s text, a commit’s, and a
+  Markdown diff follow the setting in any folder.
+
+- A link that holds only an image, such as a badge, no longer has a GitHub mark after
+  it, in a trusted folder or an untrusted one, so the mark no longer wraps onto a line
+  of its own under a row of badges
+  ([External GitHub Links](docs/design-system.md#external-github-links)).
+
+- A repository’s mirror is kept in a directory named for the repository, such as
+  `~/.cache/metabrowser/repos/github-com-jlevy-markform-1bo2sp3ey2l`, where it was named
+  by all 64 hexadecimal digits of an identity, in `repository-stores/`. The name is the
+  repository’s readable name, its words joined by single dashes, and the first 11
+  characters of the mirror’s identity digest written in base 36 (`0-9a-z`): 56.9 bits,
+  which the arithmetic beside `NAME_SUFFIX_CHARS` sizes so that two mirrors on one
+  machine are under one chance in a billion of taking the same first name, even at
+  10,000 mirrors, the most the cache lists, and with every repository name taken to be
+  the same. Chance is not what keeps two mirrors apart: the identity each mirror’s
+  `store.yml` records is read before a name is claimed or a mirror is opened, and a name
+  another mirror holds is never shared, so that mirror takes a longer one.
+  The directory of a repository’s source, which holds what its provider said about it,
+  is named the same way, such as `sources/github-com-jlevy-markform-jqlzm24hgct` where
+  it was `sources/github-com--jlevy--markform--8c5e18ed6f7f`, and `source.yml` records
+  it. The main heading’s note reads `mirror in ~/.cache/metabrowser/repos/<name>`,
+  without the `/repository.git` every mirror ends in; its tooltip and
+  `/api/source/status` still give the whole location, where
+  `git -C <location> log --all` works.
+  `/api/cache/stores` says each store’s `key`, is paged by it (`after` and `next_after`
+  are keys, where they were identities), and reports `id` as `null` for a store whose
+  record cannot be read; `/api/cache/sources` and `/api/cache/source/<slug>` name a
+  source by its new slug.
+  See [Store Keys](docs/project/architecture/arch-repository-cache.md#store-keys) and
+  [Slugs](docs/project/architecture/arch-repository-cache.md#slugs).
+
+- Upgrading to the `f03` cache layout, which names mirrors and sources as above: the
+  first `metab` that opens a repository in an older cache renames each source and mirror
+  where it stands and moves each mirror into `repos/`, so nothing is cloned again, and
+  removes `repository-stores/` once it is empty.
+  A source’s `source.yml` is rewritten as `RepositorySource/v2`, the contract that holds
+  the new slug. A mirror no source names keeps the words its old name had, or, when it
+  had none, is kept as `unattached-<11 characters>`, and an entry the rename cannot read
+  or move is named in a warning and left as it is: a source under its old name in
+  `sources/`, and any other entry under its old name in `repos/`. A pull request’s list
+  of changed files is worked out again the first time the pull request is opened
+  afterwards, since the saved list names its mirror by path.
+  That first open writes to the cache, so the cache must be writable once; a read-only
+  copy is not migrated.
+  Until then `/api/cache/*` answers `migration_pending`. If another app sends a link to
+  a repository already in the old cache, Metabrowser asks its clone question once.
+  Opening the repository migrates the cache.
+  A `metab` of an earlier release refuses a migrated cache and asks for an upgrade.
+  Stop running `metab` servers before the first new `metab` opens a repository (the
+  macOS app restarts its own).
+  The upgrade refuses, and changes nothing, while a `metab` of an earlier release is
+  fetching into a mirror: stop it and open the repository again.
+  A server of an earlier release that is still running fails to read its mirrors until
+  it is restarted, and a clone it starts afterwards is published in a new
+  `repository-stores/` that this release does not read and no command lists.
+  The next open of that repository clones it again; delete that directory.
+
+- File Overview’s legend names up to nine file-type families, up from five, each at
+  least 1% of the folder, then Other for the rest.
+  A family at exactly 1% is named, and Details, which folds rows below that share into
+  “N more”, now shows its row too.
+  The rollup’s `file_type_legend` carries the new `limit`.
+
+- File Overview’s bars start further left, at one place in every row of the Files,
+  Ignored, and Total bars and of Details, with Files or Bytes and with Details open or
+  closed: a label column as wide as the longest label there, the Documentation heading
+  and the No extension and Markdown rows, where it had been a quarter of the table, so
+  the bars start 54 px further left in the default pane.
+  A longer label wraps inside the column and moves no bar, and in a pane too narrow for
+  the column the bars start where they did.
+  See [Aggregate Distributions](docs/design-system.md#aggregate-distributions).
+
+- The text in a pull request’s description, comments, and reviews, and in a commit’s
+  message, now has more room between it and its box’s left and right borders, so a
+  heading that opens a description no longer sits against the border.
+  Every bordered box that holds prose takes one design token,
+  `--boxed-prose-padding-inline`, which `--github-pull-text-inset` and the commit
+  message’s box read; a card’s head, a commit’s row, and a review comment’s hunk lines
+  move in with the text, so an avatar and the text under it still start at one x
+  ([Boxed Prose](docs/design-system.md#boxed-prose)).
+
+- **App contract:** the macOS app asks
+  `metab FOLDER --api '/api/event-log?limit=1' --format json` where Metabrowser’s own
+  event log is, for Help > Open Event Log, which opens the newest segment in a window on
+  the log’s own folder, even when a folder that holds it is open, and keeps that folder
+  out of Open Recent. The route is unchanged, so no `metab` release the app already
+  requires needs a change.
+  `metab --event-log` opens the same log from a terminal: it names the directory the
+  event log is written to as `ROOT`, so serving selects the newest segment, and `--api`,
+  `--show`, `--walk`, and `--check-api` read it as a folder.
+  A pull request page’s Details names the menu item for a server the app started, from
+  `METABROWSER_SETTINGS.EVENT_REPORTS.open_menu`, and the command otherwise, from
+  `open_command`. See [Browsing the Log](docs/realtime-debugging.md#browsing-the-log).
+
+- Metabrowser’s own event log opens in Metabrowser.
+  A file named `events-*.jsonl`, such as a segment of the log a served `metab` writes to
+  its state directory, is an event log, and opens as Timeline (spans nested under the
+  spans that started them: a request, the job it started, the `git` and `gh` processes
+  the job ran), Latency (the slowest spans and the distribution of every span’s time),
+  By kind (each kind and name counted, timed, and ended), and Errors (failures by cause
+  as `/api/event-log/failures` groups them, the page’s reports apart, and the work that
+  had not ended when the log did), beside Raw JSON, with keys `V`, `L`, `B`, `E`, and
+  `S`. Chips choose the kind and the outcome and a menu the least time.
+  Each view is a route, `metab DIR --api '/api/plugin/event-log/timeline?path=<file>'`
+  and its `slowest`, `kinds`, and `errors`, so a terminal reads what the page shows.
+  A server whose folder holds the log, such as `metab ~`, writes its log as usual and
+  leaves out the requests for the log itself; one whose folder is the log’s own writes
+  none, and says so in its Details and in `metab --doctor`, which now checks the event
+  log too. See [Browsing the Log](docs/realtime-debugging.md#browsing-the-log).
+
+- **App contract:** `metab --doctor --json` lists one more check, `event_log`, in
+  `checks` (whether a server writes the event log, where, and what it leaves out), which
+  Help > Check Setup… shows as a row of its own, since the app draws every entry of
+  `checks` it receives.
+  No release the app already requires needs a change: an older `metab` lacks the row,
+  and the app does not look for it.
+
+- On a Git revision, the navigation pane’s freshness line (“Fetched 1 min ago”) now sits
+  above the keyboard shortcut strip, which stays the pane’s last row.
+
+- **A size line above every Diff summary.** A commit’s page, its hover card, and a pull
+  request’s page say a change set’s scale on its own line, “77 commits · 83 files
+  changed · 2.3 MB compressed (14.0 MB raw diff)”. A tooltip explains the two sizes.
+  The Diff summary below shows the statuses and line totals, “› 15 A, 20 D, 70 M ·
+  +1,234 −6,344”. Plugins reach it as `metabrowser.changeSizeLine` and
+  `metabrowser.changeSizeLineNodes`. See
+  [Change Size Line](docs/design-system.md#change-size-line).
+
+- **A commit’s and a pull request’s size, as Git pushes it.**
+  `GET /api/git/commit-size/<rev>` answers a commit’s size against its first parent, and
+  `GET /api/plugin/github/pull-size` a pull request’s head against its merge base: the
+  thin pack `git push` sends (`pushed_bytes`), the uncompressed patch (`diff_bytes`),
+  and the commits the change holds.
+  Every option that could move either is pinned, so a size is measured once and kept,
+  beside a mirror’s store too; the Pulls rows’ `pull-files-summary` answer carries it
+  once kept, and the pull envelope names the page’s `size_route`. See
+  [Change Sizes](docs/project/architecture/arch-git.md#change-sizes).
+
+- Current Claude Code session transcripts open as agent logs with the Log and Charts
+  views. Since about Claude Code 2.1.247 a transcript’s first `assistant` record comes
+  after line 20, so these logs opened as plain JSONL. Queue operations, attachments, and
+  session metadata records each show as one compact line.
+
+- Codex rollout files (`~/.codex/sessions/**/rollout-*.jsonl`) open as agent logs
+  through a new `codex-rollout` adapter.
+  The Log shows the conversation, the commands, file changes, and MCP calls run inside
+  Codex’s `exec` tool, per-response token usage, and each turn’s duration.
+  The `codex exec --json` stream, which the `codex` adapter already parsed, now opens as
+  an agent log too. Compressed rollouts (`.jsonl.zst`) and rollouts older than the typed
+  envelope do not open yet.
+
+- The macOS app keeps one mirror per GitHub repository.
+  A pull request, branch, commit, folder, or file link, whether sent to the app or
+  entered in File > Open URL…, opens the repository on its default branch and goes to
+  the link’s page. A second link into the same repository opens in that window and its
+  running server instead of starting the server again on the new link: the mirror
+  refreshes, a pull request or a commit opens at its page, and a link to another branch
+  switches the window to it.
+  See [GitHub Links](docs/project/architecture/arch-macos-app.md#github-links).
+
+- `POST /api/source/link` with `{"link": "<URL>"}` opens a link into the repository a
+  mirror serves: it starts a refresh, switches the pin where the link names another
+  revision, and answers the page to go to.
+  `metab URL --api /api/source/link --data FILE` asks it from a terminal.
+
+- **App contract:** The macOS app posts every link into a repository to
+  `POST /api/source/link` on the repository’s server, reading `href` and `code`, and
+  reads `refreshing` from `/api/source/status` while a link the mirror lacks waits for
+  its refresh, where it read `ref_name` and `selection_state`. A repository’s server is
+  started on the repository’s address, never on a link.
+  `metab` 0.13.0 is the first release with the route.
+
+- A repository opened by its URL now shows a branch as the mirror last fetched it, the
+  way github.com does.
+  When a fetch moves the branch or tag you are reading, the page follows it to the new
+  commit by itself, on the same file when the new commit has it, in place of the old
+  “main is now at … **Switch**” offer at the foot of the navigation pane.
+  A commit opened by its ID stays put, and a pull request’s new head is still offered
+  with **Switch**. `GET /api/source/status` gains `follows`, which says whether the
+  served pin moves with its ref.
+  See
+  [Following a Branch](docs/project/architecture/arch-mirror-acquisition-and-refresh.md#following-a-branch).
+
+- Mermaid diagrams in a pull request’s description and comments are now drawn beside a
+  checkout too, not only on a repository URL’s page.
+  They are laid out in a hidden frame that can load nothing, so a diagram that names an
+  image cannot fetch it; one drawn around an image, Mermaid’s image shape, shows its
+  source with a message that its image is not loaded
+  ([Trust](docs/reviewing-pull-requests.md#trust)).
+
+- Plugin SDK: `metabrowser.moduleUrl(name)` returns an on-demand module bundle’s
+  absolute URL, for a frame that imports it in its own realm, and the Markdown plugin’s
+  `drawDiagrams(root, {isolated: true})` lays untrusted diagrams out in that frame
+  ([Browser SDK](docs/plugins.md#browser-sdk)).
+
+- A pull request’s Diff summary that has not arrived at the late threshold now says so
+  in place of its placeholder, and a failed refresh’s line ends the same way, each with
+  **Details**: what the server is still running, the failures in the window by cause
+  with the message, the addresses that failed, and the latest calls, the last probe of
+  GitHub, and the page’s own slow or unfinished work, with links to the records.
+  The page reports to the event log what only it saw: a request slower than the
+  slow-request threshold or still pending at it, a frame that froze it, and a wait still
+  running at the late threshold, and how that wait ended, `never_completed` when the
+  reader left first. A wait counts only the time its tab was shown.
+  Every request a page sends to its server’s `/api/` carries the page’s client ID in the
+  `x-metabrowser-client` header, which the server’s records of the request and of the
+  jobs and processes it starts carry as `client`, so
+  `metab . --api '/api/event-log?client=<page>'` reads everything one page asked for and
+  saw. `POST /api/event-log/client` is new.
+  `/api/event-log/failures` lists the page’s reports under `page_reports`, apart from
+  the causes it ranks.
+  See [What the Page Reports](docs/realtime-debugging.md#what-the-page-reports).
+
+- For plugin authors: `mb.eventReports`, present once the shell has loaded the
+  `event-reports` bundle (`mb.ensureAsset("event-reports")`), names a wait the event log
+  hears of if it runs late (`wait(name, {startedAt, detail, onLate})`, ended with
+  `end(outcome)`) and paints the Details for a query (`showDetails(panel, query)`).
+
+- In the macOS app’s folder chooser, under a window’s title, each row’s folder or cloud
+  mark now stands on the line of the folder’s name, with its location or “In another
+  window” on the line below the name, rather than centered between the two lines.
+  A location too long for one line is cut in the middle, as the Switch Folder panel cuts
+  it, and the row’s tooltip shows all of it.
+  The Switch Folder panel’s rows match.
+
+- Markdown lays itself out with the HTML attributes github.com keeps, as github.com
+  does: `align` on a paragraph, `div`, heading, image, or table cell or row, and `width`
+  and `height` on an image or a table cell.
+  Metabrowser’s own README, a 192-pixel logo in a `<p align="center">` over a centered
+  title, drew its logo at the file’s 512 pixels against the left edge with active
+  content off (a repository URL, a served mirror, or `--untrusted`), whose allowlist
+  dropped both attributes.
+  In every render an image sized by its `height` alone now takes that height, an image
+  floated by `align` keeps github.com’s room beside it and stays inside the document, an
+  image sized or aligned by these attributes has no margin, so a badge sits on its line
+  of text, and a table cell’s or row’s `align` sets the cell’s text.
+  An `<img>` with both a `width` and a `height` now draws at exactly that size, as on
+  github.com, even where a narrow pane caps its width and its height stays; before, it
+  kept its file’s proportions.
+  A wiki embed sized as `![[image.png|640x480]]` keeps its file’s proportions, as
+  before. See [Markdown](docs/browsing-files.md#markdown).
+
+- An open branch and tag list keeps its place when the Files toolbar is drawn again, as
+  it is when files in the folder change and while the index warms up.
+  The list jumped back to its top, with no rows drawn there, and the row the reader had
+  reached went out of view.
+
+- **Controls, badges, and messages follow one design system throughout**: every
+  focusable control draws the same inset focus ring; status text (added and deleted line
+  counts, failures, badges) reads at full contrast in both themes; run and agent badges
+  have dark-theme colors; failures and partial results in folder Overview, the Treemap,
+  diffs, and embedded notes are notice boxes with a severity; Retry buttons, the
+  structured view’s copy button, and the text fields in the menu and ref selector use
+  the shared primitives; counts follow your locale everywhere; and the GitHub plugin
+  says a rate limit, a failed load, or a refused refresh in one wording, without HTTP
+  status codes. See [Design System](docs/design-system.md).
+
+- **Plugin authors**: new shared tokens `--focus-ring-width`, `--focus-ring-color`,
+  `--focus-ring-offset`, `--status-*-text`, `--badge-*-bg` and `--badge-*-text`, and
+  `--diff-add-row-bg` / `--diff-del-row-bg`, and a `.field` primitive for text fields
+  ([Design System](docs/design-system.md)).
+
+- A failed GitHub refresh now says what actually went wrong, such as “GitHub could not
+  be reached because the connection to api.github.com at 20.172.24.160 timed out; other
+  sites are reachable” or “GitHub answered HTTP 503”, in place of “gh could not reach
+  api.github.com”. When `gh` gives up with no answer, Metabrowser checks the network
+  itself, resolving `api.github.com` and connecting to each address (through the proxy
+  `gh` would use), to tell an unreachable GitHub from a slow one; on macOS, when GitHub
+  cannot be reached and no proxy is set, it also opens one connection to
+  `captive.apple.com`, the host macOS checks for a working network, to say whether other
+  sites are reachable.
+  `METABROWSER_NETWORK_PROBE_CONTROL=0` turns that connection off, and
+  `METABROWSER_NETWORK_PROBE=0` the whole check.
+  A repeated failure says how many calls to GitHub failed in the last hour, and
+  `metab . --api /api/event-log/failures` lists recent failures by cause; see
+  [GitHub Failures](docs/realtime-debugging.md#github-failures).
+
+- A served Metabrowser writes a structured event log, one JSON line for every request,
+  for the background jobs that refresh and prepare what a page shows (pull request and
+  file list refreshes, comparison listings, the pull request prefetch, a checkout’s idle
+  comparison, GitHub status checks, and repository rediscovery), and for every `git` or
+  `gh` process that runs to completion, with how long it took, how it ended, and what
+  started it. A streaming `git` session, such as a history or tree reader, is not
+  recorded on its own; the request that reads it is.
+  Work that never finishes, such as a pull request refresh whose `gh` stops answering,
+  is on record within seconds, and a `gh` timeout says where it stalled.
+  The log lives under `~/.local/state/metabrowser/events/` (or `METABROWSER_STATE_DIR`),
+  bounded in size, and `metab . --api '/api/event-log?outcome=timeout,failed'` reads it;
+  see [Event Log](docs/realtime-debugging.md#event-log).
+
+- **App contract:** The macOS app passes `METABROWSER_STATE_DIR`, `XDG_STATE_HOME`, and
+  `METABROWSER_EVENT_LOG` from its own environment to the servers it starts, so their
+  event log goes where, and only when, those say.
+  An older `metab` ignores them.
+
+- A pull request opened after the Pulls tab’s catalog last read the repository, opened
+  by a link while the list shows the other filter, is now selected in the list once the
+  catalog reads it
+  ([Navigation Reveals the Item](docs/design-system.md#navigation-reveals-the-item)).
+  Before, the list kept saying “#N is not in this list.”
+
+- The note that a pull request is further down than the Pulls list draws no longer
+  disappears and comes back at each page you scroll in.
+
+- The branch and tag chooser lists every branch, tag, and remote branch.
+  It showed the first 100 and said “filter to narrow” for the rest.
+  Each list is now newest first, by the date of each one’s last commit, which its row
+  shows as an age: branches listed by name before, and tags by when they were tagged.
+  A mirror’s default branch, or the branch a checkout has checked out, still lists
+  first. The list draws only the rows near its view, so scrolling and the arrow keys cost
+  the same over ten thousand branches as over a thousand.
+  Asking again for a list whose refs have not moved runs no Git, except for a list of
+  more than about 9,000 refs, or from a repository with too many unpacked refs to check
+  cheaply: those run Git each time.
+  For API callers, `GET /api/source/refs` takes no `limit` and answers no `limit`,
+  `total`, or `truncated`.
+
+- Markdown documents now draw fenced `mermaid` blocks as diagrams, as GitHub does, with
+  the same Mermaid release GitHub uses, in the page’s light or dark theme.
+  Hovering a diagram shows buttons to copy its source, show the source in its place, and
+  open it in a dialog that zooms and pans with buttons, keys, the wheel, a pinch, or a
+  drag. A diagram Mermaid cannot parse shows the parse error above its source.
+  Mermaid loads only for a document that has a diagram, and its `click` callbacks never
+  run. With active content off, diagrams are drawn as pictures, and a label keeps its
+  bold and line breaks but drops any image or link.
+  `.mmd` and `.mermaid` files open as one diagram, with a Diagram view and a Source
+  view. See [Browsing Files](docs/browsing-files.md#markdown).
+
+- A pull request’s description and comments draw their `mermaid` blocks as pictures too,
+  as GitHub draws them there, when Metabrowser serves a repository or pull-request URL.
+  Beside a checkout, whose page may run without the untrusted page’s protections, they
+  still show the block’s source.
+
+- A fenced `svg` block in Markdown now shows as code, as GitHub shows it, where it was
+  drawn as an image.
+
+- For plugin authors: `metabrowser.ensureModule(name)` imports a published ES module
+  bundle once and resolves to its namespace, beside `ensureAsset` for script bundles.
+  The inert render now keeps `lang="mermaid"` on a `pre`, and no other `lang` value.
+  The Markdown plugin’s `drawDiagrams(root, {inert})` draws the diagrams of a KPress
+  render another plugin placed, as images unless `inert: false`.
+
+- A repository opened by its URL is headed by its name alone in the navigation column,
+  and a branch or tag of a local checkout by the folder’s name alone: the branch and the
+  short commit no longer follow the name there.
+  The branch and tag selector under the heading names the branch, and the heading’s
+  tooltip names the full commit.
+
+- A short commit ID is the size of the text around it wherever it appears, in a commit’s
+  page and hover card, the branch and tag selector, the freshness row, and a pull
+  request’s timeline. Its monospace face is scaled to the x-height of the interface sans
+  in each font set, where it read larger than the text beside it in some places and
+  smaller in others ([Short Commit IDs](docs/design-system.md#short-commit-ids)).
+
+- Opening a pull request that the Pulls tab’s Open or Closed filter leaves out, by a
+  link, Quick Search, Back, a stack key, or its address, now moves the list to All, or
+  to the pull request’s own filter when it is too far down All, and selects it there,
+  instead of saying “#N is not listed under Closed.”
+  Under All, one too far down All moves the list to its own filter the same way, instead
+  of saying “#N is not among the pull requests loaded.”
+  A filter you pick while a pull request is shown stays as you picked it, with no note
+  about the pull request it leaves out
+  ([Navigation Reveals the Item](docs/design-system.md#navigation-reveals-the-item)).
+
+- The macOS app’s File > Open URL… now opens a GitHub URL typed without its scheme
+  instead of asking for the full URL: `github.com/owner/repo` and
+  `//github.com/owner/repo` get `https://`, and `http://github.com/…` becomes
+  `https://`. The field shows the full URL it checks.
+  The app accepts `owner/repo` and refuses other sites’ addresses, local paths, and SSH
+  addresses. On the command line, `metab github.com/owner/repo` opens
+  `https://github.com/owner/repo` when nothing on disk has that name; a folder that does
+  is still served, so write the `https://` to open the repository whatever is on disk.
+  `owner/repo` alone is still a path.
+  See [the app’s guide](docs/macos-app.md#opening-github-links) and
+  [What ROOT Names](docs/command-line.md#what-root-names).
+
+- The main page’s blue focus ring is no longer covered at its top by a pull request’s
+  tabs, or by any page drawn over the pane with a background of its own.
+
+- The navigation column’s path row is shorter, so the space around the folder’s name
+  matches the space around the Files, Pulls, and Commits tabs below it.
+
+- The address above a file’s or a folder’s name is the twin of the navigation’s path row
+  beside it: the same height and text size, its rule on the same line across the window,
+  and its text on the same baseline as the folder’s name.
+  See [View Headers](docs/design-system.md#view-headers).
+
+- The Up arrow before a file’s or a folder’s address is a plain arrow, framed only while
+  it is hovered or focused, as the chevron that hides the navigation pane is.
+  It is a larger target, at the size of the smallest a pointer should have to hit.
+
+- The View on GitHub button sits at the end of the title’s first line, its label on the
+  title’s baseline, on a file’s, a folder’s, a pull request’s, and a commit’s page
+  alike. In a main view too narrow to hold a name of ordinary length beside it, a file’s
+  or a folder’s moves up to the address row, so the name is not broken mid-word.
+  See [View on GitHub](docs/design-system.md#view-on-github).
+
+- The space between a page’s title and the details under it is one moderate gap on a
+  file’s, a folder’s, a pull request’s, and a commit’s page.
+  A pull request’s title or a commit’s subject on one line no longer holds an empty
+  second line above its details.
+  A pull request opened from the Pulls tab shows its own title while its record loads,
+  and one whose record is slow to arrive keeps the loading title’s height, so the page
+  does not move when the record lands.
+  See [Page Headers](docs/design-system.md#page-headers).
+
+- A short commit ID is seven characters everywhere, as GitHub shows them, and on the
+  page always in the commit-ID face and the same gray: the branch chooser’s button and
+  rows, the page heading, the Commits tab, the freshness offer, and the pull request
+  page, its timeline’s commit links included.
+  The CLI’s messages, `metab --version`, and the macOS app’s About box cut an ID to the
+  same seven. See [Short Commit IDs](docs/design-system.md#short-commit-ids).
+  The JSON routes still carry full IDs, and the history routes’ `short_id` is still
+  Git’s own abbreviation.
+
+- The plugin SDK has `metabrowser.shortCommit(commit)`, which cuts a commit ID to the
+  length the page shows.
+
+- The macOS app records the full commit it was built from (`MetabrowserSourceCommit`),
+  and a release check compares it whole with the tag’s commit rather than as a prefix.
+
+- **App contract:** The macOS app copies `SHORT_COMMIT_CHARS` from
+  `src/metabrowser/commit_ids.py` as `AppIdentity.shortCommitChars`, the length its
+  About box shows of the build’s commit; `tests/golden/app-contract-copies.txt` records
+  it.
+
+- In the macOS app, a GitHub link for a repository you have a checkout of open in a
+  window now opens beside it: when the repository’s mirror has no window yet, the mirror
+  opens as a new tab of the checkout’s window rather than in a window of its own.
+  A checkout is matched by the GitHub repository its `origin` names, not by its folder’s
+  name, and of several such windows the one you used most recently takes it
+  ([Opening GitHub Links](docs/macos-app.md#opening-github-links)).
+
+- **App contract:** `GET /api/identity` now reports `repository`, the lowercase
+  `https://github.com/<owner>/<repo>` a served checkout’s `origin` names or a mirror
+  mirrors, or `null` for none on github.com.
+  The macOS app reads it to find a checkout of a link’s repository; with a `metab` that
+  lacks it, a link’s mirror opens as before.
+
+- In the macOS app, Edit > Find (Command-F) works on every page.
+  The find bar used to search through AppKit’s text finder, which found nothing on a
+  Metabrowser page; it now runs WebKit’s own find, which searches the whole page as a
+  browser’s does, including after you open another file in place.
+  Return and Command-G find the next match, Shift-Return and Shift-Command-G the
+  previous one, Command-E uses the selection, and Escape closes the bar.
+
+- A commit’s page shows the rest of its message as Markdown, as a pull request’s page
+  shows its description, through the same renderer and allowlist: lines wrapped at 72
+  columns join into paragraphs, `-` and `*` lines are lists, indented and fenced code
+  stays code, and an absolute link opens in a new tab
+  ([Browsing History](docs/browsing-history.md)). Git’s trailers, such as
+  `Signed-off-by:` and `Co-Authored-By:`, follow the text as written, one per line.
+  `#123` and a bare URL stay text, as in a description, and HTML is reduced to the same
+  plain markup. A body longer than a description may be
+  (`GIT_COMMIT_BODY_MARKDOWN_MAX_BYTES`), or one the renderer refuses, is shown as
+  written, with a notice that says why.
+  The new `GET /api/git/commit-markdown/<rev>` answers the body’s rendered `html`, its
+  `trailers` as written, the `link_base` its links were resolved against, and KPress’s
+  stylesheets, and `422` `body_too_large` past the bound.
+
+- The Files tab’s filter chevron no longer shows a count of the filters set.
+  Clear, beside it, already says some are set, and without the count Clear and the
+  chevron stay on Group by’s line in a Git checkout instead of wrapping below it.
+
+- Show ignored moves from the Files tab’s filter row into the drawer behind the chevron,
+  after Minimum file size, so the row holds the branch and tag chooser where there is
+  one, Group by, Clear, and the chevron.
+  The chevron’s badge now counts Show ignored while it is off, since the closed drawer
+  hides it. See [Grouping the Files Tree](docs/design-system.md#grouping-the-files-tree).
+
+- The chevron that hides the navigation pane has no plate of its own, so the page’s edge
+  and the pane’s shadow show through it, and it sits a little closer to that edge.
+  Holding Shift now shows its Backslash badge, which the button used to cover.
+
+- **App contract:** What the macOS app reads of `metab` is declared in one file,
+  `apps/macos/metab-contract.toml`, and recorded in one golden,
+  `tests/golden/app-contract.txt`: every command the app runs and every route it asks,
+  with the keys and lines it reads of each answer, and beside it each value of `metab`’s
+  that the app copies.
+  A change to any of them is a change to that contract, which a changelog entry now
+  names with `**App contract:**`, or `**App contract fix:**` for a bug fix, and which
+  ships in a minor or major release: `make lint-check` fails a branch that changes the
+  contract without such an entry, and a patch release whose section holds one
+  ([The App’s Contract with metab](docs/project/architecture/arch-app-contract.md)).
+  `python -m devtools.check_app_contract accepts /path/to/metab` asks any `metab`
+  whether it takes every command the app runs.
+
+- A folder created while Metabrowser is watching no longer counts twice in the file
+  counts and sizes of the folders above it when two refreshes reach it at once, such as
+  the watcher’s and an activity refresh, or when a file inside it changes while the
+  folder is still being read.
+  On a folder watched by polling, a deleted file no longer comes off the totals of the
+  folders above it twice.
+  A refresh now sets the totals of the folders it touches, and of those above them, from
+  the files the index holds.
+
+- In the macOS app, a page’s View on GitHub button opens the item’s page on github.com
+  in a native popover below the button, over most of the window.
+  Escape, Command-W, or a click outside closes it, and opened again soon after for the
+  same item it is as you left it.
+  Its header has Back, Forward, the github.com location, Copy Link, and Open in Browser,
+  and while it has the keyboard View > Back, Forward, Reload Page, and zoom act on it.
+  A Command-click on the button opens your default browser instead, and a GitHub link
+  sent to the app still opens Metabrowser’s view of it.
+  The macOS app guide’s View on GitHub section has the details.
+
+- In the macOS app, signing in to github.com in the View on GitHub popover holds in
+  every window and tab and after a relaunch: every popover shares one persistent store
+  of its own, apart from Metabrowser’s pages and your browser.
+  Metabrowser > Clear Website Data… signs you out of github.com, or of every site, and
+  removes what it stored.
+
+- Every page that github.com has a page for has one **View on GitHub** button in its
+  header’s upper right: a file, a folder, the served root, each of a pull request’s
+  tabs, and a commit’s page.
+  It opens the page on github.com in a new tab, and its chevron’s menu offers **Copy
+  Link** and **Open in Browser**; the arrow keys, Home, End, Escape, and Tab work in the
+  menu. A file or folder links to the version `origin` has, as of your last fetch: at
+  your commit once it is pushed, and before then at the commit your branch last shared
+  with its upstream branch, or with `origin`’s default branch.
+  A file with local edits links to its pushed version; a file only your unpushed commits
+  hold, a staged file in no commit, an untracked or ignored file, and a deleted one have
+  no button. The button replaces the View on GitHub link among a pull request’s dates.
+  See [View on GitHub](docs/design-system.md#view-on-github).
+
+- `metab --api '/api/counterpart?page=<page>'` answers a page’s github.com counterpart,
+  or why it has none, and plugins can draw the same button with `mountCounterpart` and
+  `counterpartButton`
+  ([Rendering and Formatting](docs/plugins.md#rendering-and-formatting)).
+
+- The navigation pane can be hidden: a chevron at the start of the main page’s foot, on
+  the row of the navigation’s shortcut hints, slides the page over the pane to fill the
+  window and turns to point back, and a second click shows the pane again.
+  Backslash does the same from anywhere outside a text field, and so does
+  Shift-Backslash (`|`). Help lists it, and holding Shift shows it on the chevron.
+  While the pane is hidden its keys, such as `0` and `F`, do nothing until it is shown.
+  See [Hiding the Navigation Pane](docs/design-system.md#hiding-the-navigation-pane).
+
+- A file’s or a folder’s size and age, and a folder’s file count, now sit just to the
+  right of its name in the view header, on the name’s baseline, rather than on a line of
+  their own under it, so the header is 26 px shorter.
+  A file’s badges, such as Gzip or a run’s status, move with them.
+  A name too long for its row now wraps, whole, with the metadata after its last line,
+  where it was cut short with the whole name as its tooltip; where the metadata does not
+  fit after the name, it wraps to the next line, whole
+  ([View Headers](docs/design-system.md#view-headers)).
+
+- The macOS app has **File > Close Folder**, which closes the folder the front window
+  shows in every window that shows it.
+  Each of those windows shows the folder open in the background that you looked at last,
+  or closes if there is none, and the folder’s server stops.
+  A folder open in the background is saved with the session and reopens in the
+  background, starting its server only when a window shows it.
+  Close Folder does nothing while a dialog or panel is open on one of those windows.
+
+- A macOS app window’s title is a folder chooser.
+  Click it, marked by a small chevron, for the open folders and the recent ones;
+  choosing one shows it in this window, and the folder the window showed stays open in
+  the background, so switching back is instant.
+  A folder another window shows brings that window forward instead, and a recent GitHub
+  repository opens in a window of its own.
+  Option opens the choice in a new window, and **Close Background Folders** closes the
+  folders no window shows.
+  A double-click on the title opens the chooser too, rather than zooming the window; the
+  rest of the title bar still zooms.
+  View > Switch Folder… (Shift-Command-O) lists the same folders from the keyboard, in a
+  panel, the last one shown first, filtered as you type.
+
+- The macOS app’s File > Open Folder… shows hidden folders and files, so a folder such
+  as `~/.claude`, where Claude Code keeps its logs, can be chosen without first pressing
+  Command-Shift-Period, which still hides them.
+
+- The branch and tag chooser is in the Files tab’s toolbar, before Group by, instead of
+  above the tabs, since it chooses what the Files tab shows and nothing else.
+  The Commits tab no longer follows it.
+  A local checkout’s Commits tab shows the checkout’s history whichever branch or tag
+  the Files tab shows, and keeps working when another tab switches the server; a
+  commit’s page is read as before.
+  A repository URL’s Commits tab shows the default branch’s history whichever branch,
+  tag, or commit the Files tab shows, so a `/tree/<branch>` or `/pull/<n>` address no
+  longer narrows it to that branch’s or pull request’s commits.
+  When another tab switches a checkout’s server, the offer to reload is at the foot of
+  the pane, where every tab shows it, as a mirror’s freshness row is.
+  Each branch and tag in the chooser’s list shows its commit’s short ID in the commit-ID
+  face and that commit’s age, with the exact time as its tooltip, a tag’s being its
+  commit’s. A commit’s short ID has one length in the list, on the button, in the
+  navigation heading, and in a mirror’s offer of a newer commit, which now shows it in
+  the commit-ID face. The working tree row names the folder by its path, with the
+  folder’s own name kept whole, in place of “Live local files”.
+  `GET /api/source/refs` rows gain `committed_at`, and its `working_tree` gains the
+  folder’s `name` and `location`.
+
+- `metab --doctor` reports what GitHub work needs from GitHub CLI: the `gh` it found and
+  its version, the account it is signed in to, that account’s token scopes, and one
+  state (`ok`, `gh_missing`, `gh_too_old`, `not_logged_in`, `missing_scope`,
+  `network_error`, or `gh_failed`) with the command or page that fixes it.
+  A token GitHub refuses in `GH_TOKEN` or `GITHUB_TOKEN` names that variable, since `gh`
+  will not sign in while it is set.
+  `--doctor --json` carries the same report as `github`, and
+  `POST /api/plugin/github/status` serves it to any page or tool.
+  The report never changes the doctor’s exit status.
+  Opening a pull-request URL now checks it first: when `gh` is missing, too old, or not
+  signed in and the pull request is not cached, the command stops with exit status 1 and
+  that step, without cloning anything, where it used to clone and then serve the default
+  branch. A repository that is not found while the token lacks the `repo` scope now says
+  so, with the `gh auth refresh` command that adds it.
+
+- A pull request’s Changes now opens a changed YAML or JSON file in **Rendered**, as it
+  opens a Markdown file: the tree the file view draws, with added and removed keys and
+  items in the change gutter, and a changed value as its old row removed and its new row
+  added, wrapped so a long string shows where it changed.
+  Mappings and lists that hold a change are open, as far as a first screen of rows
+  allows, and unchanged ones closed; a long list draws a page at a time behind a “… N
+  more” row that also counts the changes it holds, so a large changed file opens and
+  responds at once. Aliases and merge keys read as the values they name.
+  **Source** shows the exact diff, and the only view of a change to a comment, quoting,
+  or key order, or of a value whose type changed and whose text did not, such as a date
+  that became the string that spells it; the tree says so above it.
+  A file with a key twice in one mapping, or too large or too deeply nested for the
+  rendered view, opens in Source.
+  A Markdown file’s front matter now shows in **Rendered** as the Document view’s
+  Frontmatter disclosure, open with each changed key marked when it changed; a
+  front-matter change no longer shows only in Source, and front matter that does not
+  load leaves its lines to Source while the body still renders.
+  `GET /api/plugin/github/pull-rendered-diff` answers a YAML or JSON file as
+  `structured-diff-v1`, a refusal of such a file included, and a Markdown answer carries
+  `frontmatter`. See
+  [Reviewing Pull Requests](docs/reviewing-pull-requests.md#rendered-yaml-and-json-in-changes).
+
+- For plugin authors: the structured plugin’s `materializeRows` and
+  `calculateOptimalExpansion` now write a row’s path by position (`$/3/0`) instead of by
+  key (`$.a[0]`), and `materializeRows` takes options.
+  `renderRowHtml` and `expansion`, the file view’s first-draw expansion options, are
+  new. These, a tree row’s fields and the rows’ `data-path` values are internal to
+  Metabrowser’s views and may change; `renderInlineTree` remains the stable embedding
+  contract.
+
+- The macOS app needs `metab` 0.13.0 or later; 0.12.0 is too old.
+  A `metab` change the app depends on ships in a new minor or major release, never a
+  patch ([Choosing a Version](docs/publishing.md#choosing-a-version)). A source checkout
+  reports the next minor release as its development version, and `make install` or any
+  `uv run` rebuilds that version after each new commit or tag.
+
+- `metab --doctor` checks the setup as well as the plugins: `metab` itself (version,
+  Python, how it was installed, and whether the macOS app `--present` would open runs
+  it), Git against the floors for cloning and for a partial clone, and the configuration
+  and cache directories.
+  A directory that cannot be created is a problem; low free space for a clone, and a
+  directory override the macOS app’s servers do not get, are warnings.
+  Each check has a state, details, and the step that fixes it, and `--doctor --json`
+  lists them, the plugins and `open_in` first, under `checks`
+  ([Diagnostics](docs/command-line.md#diagnostics-and-plugins)). A warning never changes
+  the exit status; a broken configuration or cache directory exits 1. A configuration
+  directory with a problem is listed once, not also under `open_in`.
+
+- Opening a pull request that is not cached needs `gh` 2.81.0 or later, the release that
+  added `gh auth status --json`; an older `gh` already stopped there in this release,
+  and a public clone or a cached pull request still opens with one.
+  `metab --doctor` and the GitHub status route report an older `gh` by its version, with
+  `gh_minimum`, and its fix is the upgrade for how `gh` was installed:
+  `brew upgrade gh`, `sudo port upgrade gh`, or the install page.
+  The status’s new `remedy` gives that fix in the checks’ `{text, command, url}` shape,
+  and names a command only for one that runs as written.
+
+- The macOS app has Help > Check Setup…, which runs `metab --doctor --json` as the app’s
+  servers run it and shows each check with its fix, Check Again, and Copy Report;
+  Settings’ Run Doctor button is now Check Setup… and opens it
+  ([Checking the Setup](docs/macos-app.md#checking-the-setup)). The step that upgrades
+  an older `metab` uses the tool that installed it: uv, pipx, or
+  `git pull && make install` in a source checkout.
+
+- **App contract:** Help > Check Setup… reads `metab --doctor --json`: `ok`, `problems`,
+  each entry of `checks` (`id`, `title`, `state`, `summary`, `details[].name` and
+  `.value`, and `remedy`’s `text`, `command`, and `url`), and `github`’s `state`,
+  `message`, `remedy`, `gh_path`, `gh_version`, `gh_minimum`, and `account`. It sets
+  `METABROWSER_DOCTOR_APP` to its own bundle, whose `MetabrowserMinimumMetab` the
+  `metab` check compares with.
+  The doctor’s configuration and cache checks rely on the app giving its servers none of
+  the storage variables (`STORAGE_OVERRIDES` in `cli/doctor.py`).
+
+- A pull request’s description no longer shows as raw Markdown for a second or more when
+  the pull request opens before its full record is cached.
+  The page opened on the description prepared ahead of selection and asked for no
+  Markdown until the full record arrived; now it renders that description at once, and
+  the record that follows keeps the render.
+  A text whose render is still on its way past the page’s short first-paint hold shows a
+  quiet placeholder in its place, never its source; source shows only when the render
+  will not come, with the line that says why.
+  The same holds for the comments in view when the full record arrives, which are now
+  asked for before they first show, and the placeholder stops pulsing under reduced
+  motion. `GET /api/plugin/github/pull-markdown` renders a pull request’s description
+  from its prepared core when no record is cached, and answers `core_revision` for it.
+
+- In the Pulls list, a pull request’s three lines are one row: they hover, show as
+  selected, and take keyboard focus together, as a Files row does.
+  Up and Down move between whole pull requests, Enter opens one, Space shows or hides
+  its changed files, and Right and Left show and hide them as on a folder.
+  Clicking the title or number opens the pull request without showing its files;
+  clicking anywhere on the third line, the one with the chevron, shows or hides them,
+  and that line shows its own hover on the chevron.
+  The third line no longer takes focus of its own, and screen readers no longer meet it
+  as a button inside the row: the row says whether its files are open, and is described
+  by the third line’s words.
+  Moving onto a pull request, or revealing one, scrolls all three of its lines into
+  view. Every key acts on the pull request with focus, even after a refresh of the list.
+
+- The rule under the Files totals and under the Pulls count and connection lines now
+  runs the navigation pane’s full width, as the rules under the tabs and the toolbars
+  do. It stopped 11 px short of the pane’s right edge, where the tree’s scrollbar has its
+  space. These lines now stand under their tab’s toolbar rather than at the top of the
+  list, so they stay in view while the tree or the list scrolls, as the Commits tally
+  does. A line that comes or goes while the list is scrolled, such as the note that a
+  recency window may be out of date, now moves the rows by its height.
+
+- `metab ROOT --present` opens the target in a browser when no app takes it, and the new
+  `open_in` preference chooses: `auto`, the default, uses the app when an installed
+  build takes the target and otherwise a browser; `app` uses the app or nothing, exiting
+  4 as before; and `browser` never looks for the app.
+  `--open-in WHERE` sets it for one command, `METABROWSER_OPEN_IN` for a shell, and
+  `open_in` in `config.yml`, a setting `ApplicationConfig` now declares, for good; a
+  value that is not one of the three is an `Error:` line naming where it was read.
+  For a browser, `--present` starts `metab ROOT` detached, in a session of its own with
+  its output in a log in the temporary folder, waits for its `Serving` line and for that
+  address to answer `/api/identity` as a server of the target, and reports
+  `delivered_to: browser` with the server’s `url`, `pid`, and `log`; the server opens
+  the page once it answers and runs until `kill` stops it.
+  Its codes are `server_started` and `server_starting` (status 0) and `server_failed`
+  (status 1); under `auto` the report’s `fallback` says why no app took the target.
+  `present_browser: false` in `config.yml` turns browser delivery off: `--present` then
+  opens a target in the app or nowhere, with `browser_off` and status 4. No option of
+  the command overrides it, and `--present` refuses `--config-dir`; the environment
+  still chooses the configuration directory (`METABROWSER_CONFIG_DIR`,
+  `XDG_CONFIG_HOME`, `HOME`), and one without `config.yml` allows a browser.
+  Set it with any sandbox rule for `metab --present`, which otherwise lets an agent
+  start a server outside the sandbox for any path.
+  Every `--present` report gains `open_in`, `open_in_source`, `url`, `pid`, `log`, and
+  `fallback`, and `--present --dry-run` adds a `decision`: where the target would go and
+  why, looking the app up but sending nothing and starting nothing; its status still
+  says only whether ROOT resolved.
+  `--app-bundle-id` is now valid with `--dry-run`, and refused with `--open-in browser`.
+  `metab --doctor` reports the preference, where it was read, and the app it finds, as
+  an `open_in` line and an `open_in` object in `--doctor --json`; an unreadable
+  preference, or `app` with no app to take a target, is a problem.
+  Bare `metab ROOT` is unchanged and does not read the preference.
+  The agent skill gives the user `.url` for a page opened in a browser, adds
+  `--open-in browser` for when the user asks for one, stops the server with `kill` when
+  the user is done, adds `--open-in app` to every rerun outside the sandbox, and never
+  reruns a delivery to a browser there.
+  See
+  [choosing the app or a browser](docs/command-line.md#choosing-the-app-or-a-browser).
+
+- Each file-type category has one icon, its most important format’s, drawn in the
+  heading’s gray: Documentation leads with Markdown’s icon.
+  It leads the category’s heading in File Overview’s Details, in the Files tab’s **By
+  file type** sections, and in the File type menu’s sections, with the headings’ type
+  unchanged. `/api/tree?group_by=type` names it on each group as `icon`, and an age
+  group’s is `null`. The design system’s **File-Type Category Icons** lists each choice
+  and why.
+
+- Changelog entries for unreleased changes are files under `changelog.d/`, one per
+  change, which a release folds into this changelog
+  ([changelog.d/README.md](changelog.d/README.md)). A pull request that adds an entry to
+  the Unreleased section directly fails `make lint-check`, and
+  `python -m devtools.changelog show` prints the Unreleased section with every pending
+  entry folded in.
+
+- An agent log event’s chevron and a code block’s copy button draw the app’s one chevron
+  and copy icon. The chevron was larger and thinner than every other one, and the copy
+  button an older shape than the app’s other copy buttons.
+  For plugin authors, `mb.icons` no longer has `chevron`, `step`, `process`, `dep`, or
+  `alert`, so each now returns `""`; a disclosure chevron is `mb.icons.toggle`. The type
+  registry schema’s `icon` (`file-type-registry.schema.json`) now permits only the
+  shapes the recommended registry gives a category or a format, so a registry that gives
+  one any of those five, or `folder`, `fileSymlink`, `gear`, `sun`, `moon`, `print`,
+  `serif`, `sans`, or `toggle`, fails validation.
+  See the [Icon Catalog](docs/design-system-icons.md).
+
+- Choosing a branch or tag in the branch and tag chooser no longer flashes **Reload** on
+  the page you are leaving.
+  That page went on asking the server for data during the switch, and a refresh of its
+  Files totals that fell due then was refused, as a request from a page left behind is,
+  which the page took for a switch made in another tab.
+  It now holds its requests while the switch is under way.
+
+- The macOS app shows a first clone’s progress in the window of the repository being
+  opened: how far the clone has got, how fast, and for how long, as `metab` reports it
+  in Terminal, then that it is reading the pull request the link names.
+  A repository that could not be cloned because of GitHub says which problem it is: the
+  repository was not found or your account cannot read it, which is also how a
+  signed-out GitHub CLI shows until the app checks the sign-in itself; it was not found
+  and GitHub CLI was not found either; the connection failed; or GitHub is limiting
+  requests or answered with an error.
+  The window shows `metab`’s message and the `gh` commands that fix the problem, each
+  with Copy, a Copy Message button that copies all of it, and Retry.
+  The app tries a repository that was not found again when you switch back to it, so a
+  sign-in in Terminal clears the failure; other failures wait for Retry.
+  See [the app’s guide](docs/macos-app.md#opening-github-links).
+
+- A link to one file of a pull request’s **Changes** on GitHub, such as
+  `https://github.com/o/r/pull/7/changes#diff-<hash>R12` or its older `/files` spelling,
+  now opens that file, and a `/pull/7/changes` link, which `metab` refused, opens the
+  Changes tab as `/pull/7/files` does.
+  GitHub names the file in the link only as a hash of its path, so `metab` finds which
+  changed file it is in the list of changed files it has cached, or in the pull
+  request’s comparison in the repository it has cloned, without fetching, and the page
+  opens at `/pull/7/files/<path>`. `metab <URL>` says so with `file:` and, for a link to
+  a line, `diff_line:` lines, since the Changes tab opens at the file and not yet at the
+  line. Before, the anchor was ignored and the link opened the whole Changes tab, which
+  is still what it opens, with the reason, when the file is not one the pull request
+  changes, its path has no address on the Changes tab, or the cache cannot yet say.
+  `metab <URL> --present --dry-run` reports no page for such a link, since only the
+  cache can name the file, and hands the app the link with its anchor.
+
+- With the Files tab grouped by age, each section’s name is drawn in the age color its
+  files’ ages show: Past hour in the yellow of a file changed minutes ago, then quieter
+  yellow-greens through Past month, Older in the oldest age’s gray, and Live in Live’s
+  orange. Only the color changes, in both themes; the headings keep their size and
+  weight, and grouping by file type is unchanged.
+
+- A file’s and a folder’s header is now a view header of three rows on the main view’s
+  ground: a quiet line with the Up button and the folders that hold the item, then the
+  item’s icon and its name at the page title’s size, then its badges, size, file count,
+  and age, “4.7 MB · 138 files · 8m ago”, in the navigation rows’ inks.
+  The size and age moved from the header’s upper right to the line under the name, and a
+  file’s header shows its age too, from a new `mtime` in the `/api/file` envelope.
+  A file now has the Up button a folder has, which `U` presses; the item’s own name is
+  the title, so the address no longer ends in a crumb that reopens the page.
+  The header and its tabs share the content’s white or dark ground with one rule under
+  the tabs, where the header was a gray band with a rule of its own above the tabs; a
+  pull request’s tabs moved onto that ground too.
+  Copy path sits at the end of the quiet line, so the name keeps its row.
+  The line holds its height and puts the age last, so a value arriving or an age
+  changing width moves nothing; in a narrow pane values leave it from the end, each
+  whole. See [View Headers](docs/design-system.md#view-headers).
+
+- In the macOS app, Open Recent, the Dock menu and the title’s path menu show folders
+  with the page’s own outline folder glyph, drawn in the menu’s ink like a repository’s
+  cloud, instead of Finder’s colored folder.
 
 - In a navigation pane too narrow for the Files toolbar’s controls, the Files tree no
   longer moves down as the page loads.
@@ -203,8 +3596,8 @@ All notable changes to Metabrowser are documented here.
   Command-P, or Control-P outside macOS, still prints every view, and in the macOS app
   File > Print does; a source view, which had the header’s button, now prints that way.
   For plugin authors, the Markdown builtin’s `mountRendered` takes
-  `printIndicator: true` to draw the button, off unless asked; `PLUGIN_SDK_VERSION`
-  remains `0.7`. See [Print](docs/design-system.md#print).
+  `printIndicator: true` to draw the button, off unless asked.
+  See [Print](docs/design-system.md#print).
 
 - `metab ROOT --present` hands a folder, a file, or a GitHub URL to the macOS app and
   reports what it sent.
@@ -254,10 +3647,11 @@ All notable changes to Metabrowser are documented here.
   the app opens the repository’s mirror in its one window, cloning the repository or
   reusing its cache as `metab URL` does; a link `metab` refuses shows `metab`’s message,
   and what a burst of links could not open is said in one alert.
-  A link to a repository the cache does not hold asks first, with Cancel as the default,
-  while other links go on opening; one into a repository with a window starts its server
-  again on the link, so the window shows the revision the link names, and the app says
-  when GitHub has nothing the link names.
+  An incoming link asks before cloning a repository the cache does not hold.
+  Cancel is the default, and other links go on opening.
+  A link to a repository with an open window navigates that window to the revision it
+  names and keeps its server running.
+  The app says when GitHub has nothing the link names.
   Servers start on the canonical link `metab` hands back, never on the link as sent, so
   a token in a link reaches no server.
   A first clone is no longer stopped 60 seconds after its server started: the app waits
@@ -273,11 +3667,8 @@ All notable changes to Metabrowser are documented here.
   sent to the app opens: `metab URL --present --dry-run --format json` checks it, and it
   opens in the repository’s mirror, never a checkout.
   A space or a letter outside ASCII in the path is sent encoded, as a browser sends it.
-  A URL it does not open keeps the panel open with the reason under the field: `metab`’s
-  message for a GitHub page it refuses, and the app’s own for a shorthand such as
-  `owner/repo`, which is not taken, or for anything but an `https` URL on GitHub.
-  While the app is still finding or rechecking its `metab`, the panel closes instead,
-  and a URL it does not open is reported in an alert once `metab` is ready.
+  The panel stays open while Metabrowser checks its runtime or resolves the URL, and
+  shows errors below the field.
   File > Open… is now Open Folder…. See
   [the app’s guide](docs/macos-app.md#opening-github-links).
 
@@ -361,9 +3752,10 @@ All notable changes to Metabrowser are documented here.
   can move, that `--diff-check` can take more than a minute in a large repository, that
   a server’s address answers a moment after its `Serving` line, and that `--remote` is
   for the user’s own terminal, and it lists `/pull/<n>/files/<path>`. It says that it is
-  tested against the `metab` of its own commit, so the skill on `main` can need a source
-  checkout’s `metab` until the next release, and `tests/test_skill_commands.py` fails
-  when a flag, route, recipe, or field name in it drifts from that `metab`.
+  tested against the `metab` of its own commit.
+  Using an unreleased feature on `main` can require a source checkout’s `metab`. The
+  `tests/test_skill_commands.py` check fails when a flag, route, recipe, or field name
+  in it drifts from that `metab`.
 
 - A Pulls row now leads with its title, right after the state icon, on its first line,
   and puts the stack position, number, author, and age on the second; its author’s
@@ -429,7 +3821,7 @@ All notable changes to Metabrowser are documented here.
   heading on the folder’s address instead of opening the README as a file.
   For plugin authors, `metabrowser.kpressInitToc(container, config)` hands KPress its
   per-binding configuration, and the Markdown builtin’s `mountRendered` takes a
-  `pagePath`; `PLUGIN_SDK_VERSION` remains `0.7`. See
+  `pagePath`. See
   [Embedded Document Navigation](docs/design-system.md#embedded-document-navigation).
 
 - The Files panel’s totals no longer move the tree when the count of ignored files
@@ -536,9 +3928,8 @@ All notable changes to Metabrowser are documented here.
   A pull request’s author with no avatar on GitHub now shows it too, in the header and
   on the Conversation; a Pulls row still shows no icon for one.
   For plugin authors, `metabrowser.actorIdentity(name, options)` and
-  `metabrowser.actorIdentityHtml(name, options)` draw a person as the shell does, and
-  `PLUGIN_SDK_VERSION` remains `0.7`. See
-  [Page Headers](docs/design-system.md#page-headers) and
+  `metabrowser.actorIdentityHtml(name, options)` draw a person as the shell does.
+  See [Page Headers](docs/design-system.md#page-headers) and
   [Actor Identity](docs/design-system.md#actor-identity).
 
 - A Files tree row’s tooltip stays under a pointer that has not moved when something
@@ -1515,7 +4906,7 @@ All notable changes to Metabrowser are documented here.
   shown controls hold.
   With `numbered: true` instead of a letter, a situational control takes a number from
   its place on screen, beside the shell’s. `METABROWSER_SETTINGS` serves the reserved
-  keys as `RESERVED_SHELL_KEYS`. `PLUGIN_SDK_VERSION` remains `0.7`.
+  keys as `RESERVED_SHELL_KEYS`.
 
 - Hold Shift outside a text field to see the keys: a keycap appears on each control a
   key reaches now, and the shortcut strip lists the common keys that are live.
@@ -1562,7 +4953,6 @@ All notable changes to Metabrowser are documented here.
   reports it, naming the plugin that holds a shared key.
   A view left alone, as HTML’s Source is without active content, has no other tab to
   switch to and is served without its key.
-  `PLUGIN_SDK_VERSION` remains `0.7`.
 
 - A pull request that is already shown no longer shows a spinner while it refreshes.
   Its page, the changed files under its row, and the Pulls list keep what they show and

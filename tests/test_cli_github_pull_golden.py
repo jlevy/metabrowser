@@ -19,7 +19,10 @@ A pull envelope carries the whole record, and this story reads pull request 7's 
 dozen times. The transcript prints a record in full once and after that as
 ``<RECORD n>``: the record of pull request *n*, equal to the last one printed in full.
 A record that differs is printed in full again, so a read that changed it shows as the
-whole record appearing where the label was.
+whole record appearing where the label was. The envelope's operational status, its
+verdict, and its checks, which the status read keeps beside the record, are printed the
+same way, as ``<STATUS n>``, ``<READINESS head>``, and ``<CHECKS n>``
+(``golden_harness.operational_once``).
 """
 
 from __future__ import annotations
@@ -28,11 +31,14 @@ import json
 import os
 import re
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from metabrowser.builtin_plugins.github import gh_budget, pull_timeline
+from metabrowser.builtin_plugins.github.gh_status import SIGN_IN_STATES
 from metabrowser.cache import pull_refs
 from metabrowser.cache.urls import GitSource
 from metabrowser.git.process import GitCommandError
@@ -55,6 +61,7 @@ from tests.golden_harness import (
     isolate_cli,
     label_home,
     normalize_pull_comparison_scopes,
+    operational_once,
     origin_identity,
     quoted,
     run_metab,
@@ -126,7 +133,8 @@ class _Session:
 def _body(tmp_path: Path, **fields: Any) -> str:
     """A request body in the sandbox, which the transcript names by its file alone."""
 
-    body = tmp_path / ("reader.json" if fields.get("retry") else "automatic.json")
+    name = "reader" if fields.get("retry") else "held" if "held" in fields else "automatic"
+    body = tmp_path / f"{name}.json"
     body.write_text(json.dumps(fields) + "\n", encoding="utf-8")
     return str(body)
 
@@ -148,7 +156,8 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
 
     session.blocks.append(
         "## <RECORD n> is the record of pull request n, equal to the last one printed in "
-        "full above; a record that differs is printed in full.\n"
+        "full above; a record that differs is printed in full. <STATUS n>, <READINESS "
+        "head>, and <CHECKS n> are its status, verdict, and checks, the same way.\n"
     )
     first = session.run(f"{PULL}/7", "--api", f"{ROUTE}?number=7")
     assert first.exit_code == 0, first.stderr
@@ -174,6 +183,25 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
         f"{PULL}/7/commits/{origin['fork_earlier'][:7]}", "--show", "src/app.txt"
     )
     assert fork_commit.exit_code == 0, fork_commit.stderr
+
+    # GitHub refuses the status query alone: the record's refresh succeeds as ever, and the
+    # status the read before kept stays, named unavailable.
+    session.blocks.append(
+        "## GitHub refuses the status query alone: the record is read and published as "
+        "ever, the status an earlier read kept is still answered, and status_unavailable "
+        "says why. The Checks tab's model line prints the verdict and each requirement.\n"
+    )
+    status_page = "graphql:status:7:start"
+    session.answer(_api(online, status_page, {"status": 502, "body": {"message": "Bad Gateway"}}))
+    refused = session.run(f"{PULL}/7", "--no-serve")
+    assert refused.exit_code == 0 and "the refresh failed" not in refused.stdout
+    checks_tab = session.run(f"{PULL}/7", "--show", "/pull/7/checks")
+    assert checks_tab.exit_code == 0, checks_tab.stderr
+    assert (
+        " readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting"
+        " status_unavailable=" in checks_tab.stdout
+    )
+    session.answer(online)
 
     # Offline: every API read fails, and nothing that reads the cache asks gh.
     session.answer(
@@ -211,6 +239,23 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     )
     assert not_due.exit_code == 0, not_due.stderr
     assert not_due.payload()["refresh"] == "not_due"
+    assert logged_gh_calls(tmp_path) == []
+    # A page left open names the record it shows, and the answer leaves that record out.
+    revision = not_due.payload()["pull"]["record_revision"]
+    session.blocks.append(
+        "## held.json names that record_revision as the record the asker holds: the answer "
+        "says record_held in place of the record.\n"
+    )
+    held = session.run(
+        CANONICAL, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=10, held=revision)
+    )
+    assert held.exit_code == 0, held.stderr
+    answered = held.payload()["pull"]
+    assert answered["record_held"] is True and "record" not in answered
+    whole = not_due.payload()["pull"]
+    assert {name: answered[name] for name in answered if name != "record_held"} == {
+        name: whole[name] for name in whole if name != "record"
+    }
     assert logged_gh_calls(tmp_path) == []
     # The pin is still the default branch, and status names no pull request.
     status = session.run(CANONICAL, "--api", "/api/source/status").payload()
@@ -282,6 +327,12 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     for state, answers in refusals:
         session.answer(answers)
         refused = session.run(f"{PULL}/11", "--no-serve")
+        if state in SIGN_IN_STATES:
+            # Only gh reads a pull request, so the default branch would answer another
+            # URL: the command stops with the step that fixes it.
+            assert refused.exit_code == 1, (state, refused.stdout)
+            assert refused.stderr.rstrip().endswith(f"({state})"), (state, refused.stderr)
+            continue
         assert refused.exit_code == 0, (state, refused.stderr)
         assert f"({state}); the pin is the default branch)" in refused.stdout, (
             state,
@@ -337,10 +388,8 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
 
     monkeypatch.setattr("metabrowser.builtin_plugins.github.gh.gh_executable", lambda: None)
     missing = session.run(f"{PULL}/11", "--api", f"{ROUTE}?number=11")
-    assert (
-        missing.exit_code == 0 and "(gh_missing); the pin is the default branch)" in missing.stderr
-    )
-    assert missing.payload()["reason"] == "not_cached"
+    assert missing.exit_code == 1 and missing.stderr.rstrip().endswith("(gh_missing)")
+    assert missing.stdout == ""
     # The cached record outlived every failed refresh.
     kept = session.run(f"{PULL}/7", "--api", f"{ROUTE}?number=7")
     assert kept.exit_code == 0 and kept.payload()["record"] == envelope["record"]
@@ -360,7 +409,7 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     assert "file://" not in rendered
     # One full print of each distinct record: pull request 7's, 10's, and 8's.
     assert session.in_full == [7, 10, 8]
-    check_golden("cli-github-pull-refresh.txt", rendered)
+    check_golden("cli-github-pull-refresh.txt", operational_once(rendered))
 
 
 def test_golden_pull_timeline_fetch_and_offline(
@@ -424,6 +473,32 @@ def test_golden_pull_timeline_fetch_and_offline(
     body = tmp_path / "timeline.json"
     body.write_text(json.dumps({"number": 7, "record_revision": revision}), encoding="utf-8")
     args = (selected, "--api", f"{ROUTE}-timeline", "--data", str(body))
+    session.blocks.append(
+        "## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic "
+        "work leaves to the reader. The page's own ask for the timeline waits: nothing is "
+        "asked of GitHub, and the answer says to ask again in a minute, which the page does "
+        "for as long as the budget refuses.\n"
+    )
+    gh_budget.observe(
+        {
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "1000",
+            "x-ratelimit-reset": str(int((datetime.now(UTC) + timedelta(hours=1)).timestamp())),
+        },
+        resource="graphql",
+    )
+    waiting = session.run(*args)
+    assert waiting.exit_code == 0, waiting.stderr
+    assert waiting.payload() == {
+        "record_revision": revision,
+        "state": "unavailable",
+        "retryable": True,
+        "retry_after_s": pull_timeline.HELD_RETRY_S,
+        "events": [],
+    }, session.blocks[-1]
+    assert "gh api graphql timeline" not in session.blocks[-1]
+    gh_budget.forget()
+    session.blocks.append("## With the budget above the floor again, it is read.\n")
     live = session.run(*args)
     assert live.exit_code == 0, live.stderr
     assert live.payload() == {
@@ -457,4 +532,4 @@ def test_golden_pull_timeline_fetch_and_offline(
     assert unchanged.payload() == envelope
     rendered = label_home(Labels().apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered
-    check_golden("cli-github-pull-timeline.txt", rendered)
+    check_golden("cli-github-pull-timeline.txt", operational_once(rendered))
