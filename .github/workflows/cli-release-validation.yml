@@ -9,7 +9,7 @@ permissions:
 
 env:
   CONTROL_SHA: b0c894fe71f927827b0a30ea9f366e3ad04f24d3
-  CANDIDATE_SHA: cc5047c9cc0b2dcdbf947a3d17d4c6eb8e56ed11
+  CANDIDATE_SHA: febffde168a52582ddf418e707f86e3200b0465e
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
