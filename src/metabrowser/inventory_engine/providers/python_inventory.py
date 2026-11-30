@@ -24,7 +24,7 @@ from collections.abc import AsyncGenerator, Callable, Collection, Iterator, Mapp
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import Literal, cast, override
 
 from metabrowser.cancellable_thread import run_cancellable_thread
 from metabrowser.events import (
@@ -866,6 +866,24 @@ def _bounded_count(total: int, count_cap: int, returned: int) -> CountResult:
     if total <= count_cap:
         return CountResult(CountKind.EXACT, total)
     return CountResult(CountKind.AT_LEAST, max(count_cap, returned))
+
+
+def projection_rows(projection: ProjectionResult) -> int:
+    """The rows one projection returns, as ``WorkCounters.rows_returned`` counts them."""
+
+    if isinstance(projection, QueryLimitProjection):
+        return 0
+    if isinstance(projection, (DirectoryProjection, FilteredTreeProjection)):
+        return len(projection.entries)
+    if isinstance(projection, GroupedTreeProjection):
+        return sum(len(group.entries) for group in projection.groups)
+    if isinstance(projection, RecentProjection):
+        return len(projection.entries)
+    if isinstance(projection, CatalogProjection):
+        return len(projection.records)
+    if isinstance(projection, EntryProjection):
+        return int(projection.entry is not None)
+    return 1
 
 
 def _catalog_entry_filter(query: CatalogQuery) -> Callable[[FsEntry], bool]:
@@ -2796,19 +2814,7 @@ class _PythonInventoryStore:
 
     @staticmethod
     def _projection_rows(projection: ProjectionResult) -> int:
-        if isinstance(projection, QueryLimitProjection):
-            return 0
-        if isinstance(projection, (DirectoryProjection, FilteredTreeProjection)):
-            return len(projection.entries)
-        if isinstance(projection, GroupedTreeProjection):
-            return sum(len(group.entries) for group in projection.groups)
-        if isinstance(projection, RecentProjection):
-            return len(projection.entries)
-        if isinstance(projection, CatalogProjection):
-            return len(projection.records)
-        if isinstance(projection, EntryProjection):
-            return int(projection.entry is not None)
-        return 1
+        return projection_rows(projection)
 
     def _valid_relative_path(self, rel: str) -> bool:
         path = PurePosixPath(rel)
@@ -4523,6 +4529,226 @@ class _PythonInventoryStore:
                 queue.put_nowait(self._reset_batch())
 
 
+type ComposedQuery = (
+    FilteredTreeQuery | GroupedTreeQuery | RollupQuery | NavigationQuery | RecentQuery
+)
+"""The kinds :class:`ImageProjector` answers: the five that read the whole index."""
+
+COMPOSED_QUERY_TYPES: tuple[type[ComposedQuery], ...] = (
+    FilteredTreeQuery,
+    GroupedTreeQuery,
+    RollupQuery,
+    NavigationQuery,
+    RecentQuery,
+)
+"""The classes of :data:`ComposedQuery`, for an ``isinstance`` test."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectorImage:
+    """Every retained entry of one provider version, for :class:`ImageProjector`.
+
+    *entries* holds the root, whose path is ``""``, and every entry below it, each once;
+    *files* and *directories* are the counts the provider's diagnostics report for that
+    version, the root among the directories.
+    """
+
+    sequence: int
+    entries: Sequence[InventoryEntry]
+    files: int
+    directories: int
+
+
+class _ImageStore(_PythonInventoryStore):
+    """The store's projections over a loaded image, with nothing walked or watched.
+
+    Its version, state, and diagnostics are the supplying provider's, so a projection,
+    and a continuation it retains, name that provider's version.
+    """
+
+    def __init__(
+        self,
+        *,
+        config: InventoryConfig,
+        version_for: Callable[[int], EngineVersion],
+        max_retained_rows: int | None,
+    ) -> None:
+        super().__init__(config=config, seams=ProviderSeams(max_retained_rows=max_retained_rows))
+        self._version_for = version_for
+        self._image_state: IndexState | None = None
+        self._image_diagnostics: ProviderDiagnostics | None = None
+
+    @override
+    def _version(self, sequence: int) -> EngineVersion:
+        return self._version_for(sequence)
+
+    @override
+    def _state_for(
+        self,
+        status: IndexStatus,
+        *,
+        entries_observed: int,
+        files_indexed: int,
+        directory_count: int,
+    ) -> IndexState:
+        if self._image_state is None:
+            raise RuntimeError("the image projector has no image loaded")
+        return self._image_state
+
+    @override
+    def _provider_diagnostics(
+        self,
+        *,
+        files_indexed: int,
+        directory_count: int,
+        read_requests: int,
+        cumulative_work: WorkCounters,
+        cumulative_metrics: BoundaryMetrics,
+    ) -> ProviderDiagnostics:
+        if self._image_diagnostics is None:
+            raise RuntimeError("the image projector has no image loaded")
+        return self._image_diagnostics
+
+    def load_image(
+        self,
+        entries: dict[str, FsEntry] | None,
+        *,
+        sequence: int,
+        files: int,
+        directories: int,
+        state: IndexState,
+        diagnostics: ProviderDiagnostics,
+    ) -> None:
+        self._image_state = state
+        self._image_diagnostics = diagnostics
+        if entries is None:
+            return
+        with self._rollup_cache_lock:
+            self._entries = entries
+            self._files_indexed = files
+            self._directories_indexed = directories
+            self._rollup_generation = sequence
+            # Every cache below is a function of the entries, so a new image empties
+            # them; a continuation already retained keeps its own rows and version.
+            self._subtree_aggregates = {}
+            self._aggregate_evicted_at = {}
+            self._aggregate_epoch += 1
+        with self._navigation_tally_lock:
+            self._navigation_tally_memo = None
+            self._navigation_read_memo = None
+
+    def release_image(self) -> None:
+        with self._rollup_cache_lock:
+            self._entries = {}
+            self._subtree_aggregates = {}
+            self._aggregate_evicted_at = {}
+            self._aggregate_epoch += 1
+        with self._navigation_tally_lock:
+            self._navigation_tally_memo = None
+            self._navigation_read_memo = None
+        self._image_state = None
+        self._image_diagnostics = None
+
+    def project(self, query: ComposedQuery) -> tuple[ProjectionResult, WorkCounters]:
+        result = self._read_snapshot_sync(ReadRequest(queries=(query,)))
+        return result.projections[0], result.work
+
+    def continued(self, request: ReadRequest) -> ReadResult | None:
+        return self._read_cached_page_sync(request)
+
+
+class ImageProjector:
+    """The Python provider's projections of the five whole-index kinds, over an image
+    another provider supplies.
+
+    A provider whose engine cannot answer a :data:`ComposedQuery` natively loads every
+    entry of one of its own versions (:class:`ProjectorImage`), with that version's state
+    and diagnostics, and asks for projections, which are the ones this provider gives for
+    the same entries. Nothing is walked, watched, or read from the filesystem: what the
+    image holds is the whole index. *version_for* names a sequence as the supplying
+    provider's ``EngineVersion``, so the continuations a projection retains are pinned to
+    that provider's versions, and *max_retained_rows* bounds them as
+    ``ProviderSeams.max_retained_rows`` bounds this provider's (``MAX_ASSEMBLED_ROWS``
+    when ``None``).
+
+    One image is loaded at a time. The caller serializes :meth:`load`, :meth:`project`,
+    and :meth:`release`; :meth:`continued` may run beside them.
+    ``tests/test_image_projector.py`` holds every kind to this provider's own answer.
+    """
+
+    def __init__(
+        self,
+        *,
+        config: InventoryConfig,
+        version_for: Callable[[int], EngineVersion],
+        max_retained_rows: int | None = None,
+    ) -> None:
+        self._store = _ImageStore(
+            config=config, version_for=version_for, max_retained_rows=max_retained_rows
+        )
+        self._image: ProjectorImage | None = None
+
+    @property
+    def loaded_sequence(self) -> int | None:
+        """The sequence of the image loaded now, or ``None`` when none is."""
+
+        return None if self._image is None else self._image.sequence
+
+    def load(
+        self, image: ProjectorImage, *, state: IndexState, diagnostics: ProviderDiagnostics
+    ) -> None:
+        """Answer from *image*, at *state* and *diagnostics*, until the next load.
+
+        Loading the image already loaded replaces only its state and diagnostics.
+        """
+
+        entries: dict[str, FsEntry] | None = None
+        if image is not self._image:
+            entries = {entry.path: _internal_entry(entry) for entry in image.entries}
+        self._store.load_image(
+            entries,
+            sequence=image.sequence,
+            files=image.files,
+            directories=image.directories,
+            state=state,
+            diagnostics=diagnostics,
+        )
+        self._image = image
+
+    def project(self, query: ComposedQuery) -> tuple[ProjectionResult, WorkCounters]:
+        """*query*'s projection over the loaded image, and the work it took.
+
+        A query whose ``max_work`` is below the image's entry count answers the typed
+        limit, as this provider's own reads do.
+        """
+
+        if self._image is None:
+            raise RuntimeError("the image projector has no image loaded")
+        return self._store.project(query)
+
+    def continued(self, request: ReadRequest) -> ReadResult | None:
+        """The next page of a filtered tree a projection retained, at the version it was
+        projected at, or ``None`` when *request* is no such continuation.
+
+        A continuation that was consumed or evicted raises ``VersionUnavailableError``.
+        """
+
+        if (
+            len(request.queries) != 1
+            or request.at_version is None
+            or not isinstance(request.queries[0], FilteredTreeQuery)
+            or request.queries[0].after is None
+        ):
+            return None
+        return self._store.continued(request)
+
+    def release(self) -> None:
+        """Drop the loaded image and what was computed from it; continuations stay."""
+
+        self._image = None
+        self._store.release_image()
+
+
 class PythonInventoryBackend:
     """Construct one Python reference-provider handle per served root.
 
@@ -4553,5 +4779,10 @@ class PythonInventoryBackend:
 
 
 __all__ = [
+    "COMPOSED_QUERY_TYPES",
+    "ComposedQuery",
+    "ImageProjector",
+    "ProjectorImage",
     "PythonInventoryBackend",
+    "projection_rows",
 ]
