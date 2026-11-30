@@ -5,7 +5,7 @@ title: Write native release notes and document independent CLI and app release h
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 delegate: codex@spud10
 labels: []
@@ -16,7 +16,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T17:36:47.586Z
-updated_at: 2026-11-30T18:32:24.246Z
+updated_at: 2026-11-30T18:54:40.610Z
 started_at: 2026-11-30T17:37:47.026Z
 ---
 Prepare a concise first app release brief covering CLI and core, plugin framework, new built-ins, and the native app. Give each build product its own note baseline and explain CLI runtime floors, dependency updates, and product-specific compatibility. Keep approved 0.15.0 CLI notes fixed and avoid backporting unpublished native features into released CLI history.
+
+## Notes
+
+Drafted four clean app note sections, independent CLI/native fragment queues and version histories, and release-note/approval instructions about recorded compatibility, same-product comparisons and historical corrections. Corrected B1 shared footer validation and B2 documented hygiene invocation. Folded in the owner’s late requirement to qualify each desktop alpha on only the latest published CLI, tracked by mb-9k9g. Native gate against 0.15.0 and 97 focused tests passed. Final make verify and guided PR are next.
