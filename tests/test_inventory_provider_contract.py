@@ -206,6 +206,7 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
         "test_provider_change_stream_reaches_every_refresh_receipt_version",
         "test_provider_close_joins_change_delivery_and_is_idempotent",
+        "test_provider_commands_in_flight_at_close_answer_or_raise_closed",
         "test_provider_lifecycle_is_monotonic_and_one_handle_keeps_one_session",
     }
 )
@@ -2646,6 +2647,61 @@ def test_provider_close_joins_change_delivery_and_is_idempotent(
                 pass
 
         await asyncio.wait_for(wait_for_stream_end(), timeout=1)
+        with pytest.raises(InventoryClosedError):
+            await handle.read(ReadRequest())
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_commands_in_flight_at_close_answer_or_raise_closed(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+) -> None:
+    """`close()` may overlap commands in flight, and each still answers or raises
+    `InventoryClosedError`, without touching what the close released.
+
+    The coordinator starts no command on a handle once it has detached it after a
+    failure, but recovery closes a failed handle whose commands outlived the drain bound
+    (D14), so a provider meets this overlap whenever a command runs long on a poisoned
+    root.
+    """
+
+    for index in range(20):
+        (tmp_path / f"file-{index}.txt").write_text(str(index), encoding="utf-8")
+
+    async def run() -> None:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="off")
+        )
+        commands: list[asyncio.Future[Any]] = [
+            asyncio.ensure_future(
+                handle.read(
+                    ReadRequest(queries=(DirectoryQuery(query_id=f"tree-{index}", path=""),))
+                )
+            )
+            for index in range(4)
+        ]
+        commands.append(
+            asyncio.ensure_future(
+                handle.refresh(
+                    RefreshRequest(
+                        observations=(
+                            RefreshObservation(path="file-0.txt", kind=ObservationKind.MODIFIED),
+                        )
+                    )
+                )
+            )
+        )
+        commands.append(asyncio.ensure_future(handle.prioritize(PriorityRequest(paths=("new",)))))
+        # Every command has taken its first step, and is in flight.
+        await asyncio.sleep(0)
+        await handle.close()
+        outcomes = await asyncio.gather(*commands, return_exceptions=True)
+        for outcome in outcomes:
+            assert outcome is None or isinstance(
+                outcome, (ReadResult, RefreshReceipt, InventoryClosedError)
+            ), repr(outcome)
         with pytest.raises(InventoryClosedError):
             await handle.read(ReadRequest())
 
