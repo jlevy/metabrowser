@@ -7,6 +7,10 @@
 **Status:** Complete for Linux; macOS validation is pending (`mb-6xfh`). Each decision
 below is marked decided, when it is Metabrowser’s alone, or open pending fdu, when it
 needs fdu’s agreement.
+Its per-kind conclusion, that fdu natively answers three of the nine query kinds, was
+refuted on 2026-11-30: see the correction under
+[Only Three of Nine Query Kinds Map Natively](#only-three-of-nine-query-kinds-map-natively)
+and [Addendum (2026-11-30)](#addendum-2026-11-30).
 
 ## Overview
 
@@ -128,6 +132,28 @@ projection benefits yet, so the cheapest next fdu work is to serve bounded views
 structures that already exist.
 fdu’s plan routes those views through its existing report and selected-tree machinery
 rather than new projection variants (`fdu-a0cf`), and the proposal below follows it.
+
+**Correction (2026-11-30).** The
+[report projection audit](../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+and
+[its adversarial review](../reviews/review-2026-11-30-fdu-report-projection-review.md)
+tested `ReportProjection` inside an opened read for correctness, which this table never
+did. The Status column judged each kind by output-bounded cost, and by that measure it
+stands: every report with a selection walks the index.
+As a statement of what fdu can answer, it was wrong in three rows and incomplete in one:
+
+| Kind | What the table said | What holds on fdu 0.6.0 |
+| --- | --- | --- |
+| `RecentQuery` | none (`Report` sorts everything and returns native paths) | The table named the report and judged its cost. A `recent` report is identical to the Python provider on every field, the native path mapping through the total escape; with ignored files included it needs a second report and each ignored row’s ancestor flags |
+| `FilteredTreeQuery`, `GroupedTreeQuery` | none | Wrong: a selected-tree report answers both, identical for filters that reject symlinks and for age groups over files; symlink leaves (the audit’s U3), type groups (U2), and exact extension matching (U1) need fdu |
+| `NavigationQuery` | none | Wrong: `summary`, `types`, and windowed `summary` reports answer six of its eight fields identically; the two extension lists need tallies at the registry’s level (U4) |
+| `RollupQuery` | `RollUp` scalars only | Incomplete: a tree report sorted by size gives every node’s facts identically, but not the node budget the treemap expands under, `dominant_ext`, or logical-level tallies |
+
+F9 to F13 below already asked for properties of these report views, not new projection
+variants, so the correction changes what an adapter can answer now, not what fdu is
+asked for. The U-numbered items are the audit’s upstream list, which
+[fdu Integration Groundwork](../specs/active/plan-2026-11-30-fdu-integration-groundwork.md)
+orders.
 
 ### Two Open-Time Blockers Arrived After the Last Spike
 
@@ -1068,6 +1094,43 @@ Both clones were shallow, so history between September and November comes from
 changelogs, plans, and beads rather than commit logs.
 fdu’s unpaired performance figures come from its own experiment records and are cited as
 orientation, not as Metabrowser claims.
+
+## Addendum (2026-11-30)
+
+On 2026-11-30 an amendment to D12 let the fdu adapter compose five kinds from an image
+of the whole index, and that adapter was built and measured; the
+[fdu integration retrospective](../reviews/review-2026-11-30-fdu-integration-retrospective.md)
+records the result. Its findings correct this document in four ways.
+
+- **Three of nine was wrong.** fdu 0.6.0’s `ReportProjection` answers Recent, filtered
+  trees whose filter drops every symlink, age-grouped trees, six of the eight navigation
+  fields, and every rollup node fact, as the correction under
+  [Only Three of Nine Query Kinds Map Natively](#only-three-of-nine-query-kinds-map-natively)
+  sets out. The paused native layers then answered Recent and those filtered trees
+  natively.
+- **Composition fails under churn.** An image of the whole index takes longer to build
+  than a version lives.
+  Under a writer that commits, native reads answered every time and composed reads
+  answered none, so D12 stands as this research wrote it: native or typed unsupported,
+  never composed in `src/`.
+- **D7 is Metabrowser’s alone.** The host assembles every page of a filtered or grouped
+  tree before it answers, so paging bounds nothing, and fdu’s report already answers
+  complete or a typed limit.
+  It was decided on 2026-11-30.
+- **Several gaps are smaller on 0.6.0 than stated here**
+  ([native layers’ status](../reviews/evidence/fdu-integration-2026-11-30/native-layers-status.md),
+  Where AUDIT.md or REVIEW.md Was Wrong or Incomplete):
+  - instants are exact to the nanosecond through the `@seconds.nanoseconds` grammar;
+  - extension globs are exact, except for one-component extensions the registry matches
+    whole, such as `.qqq`;
+  - `RecentQuery.prefix`, a raw string prefix, is expressible with anchored globs;
+  - Recent with ignored files keeps a second read for the ancestors’ ignored flags, and
+    an unpinned follow-up checked against fdu’s journal answered 45 of 45 under churn;
+  - each report is charged its own work ceiling, about 2.04 times the root’s entries,
+    which is an accounting defect in fdu, not a limit of the model.
+
+[fdu Integration Groundwork](../specs/active/plan-2026-11-30-fdu-integration-groundwork.md)
+replaces this research’s Recommendations as the plan of record.
 
 ## References
 

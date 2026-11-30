@@ -272,7 +272,8 @@ A research record stays here while it informs open work, and moves to
 
 - [fdu as the inventory backend, revisited on fdu 0.6](research/research-2026-11-17-fdu-backend-revisited.md):
   the Linux spike, decisions, fdu changes, and Metabrowser refactors for a swappable
-  Python and Rust inventory backend
+  Python and Rust inventory backend, with a 2026-11-30 correction of its per-kind
+  conclusion
 
 - [Why CI takes twenty minutes](research/research-2026-11-16-ci-speed.md): where a CI
   run’s minutes go by job, step, and test, what flakes cost, and the options for the
@@ -342,6 +343,15 @@ A research record stays here while it informs open work, and moves to
   why the fdu stack is rebuilt from `main`, the verdict on each earlier pull request and
   branch, the real gaps, and the evidence, which is kept under
   `reviews/evidence/fdu-integration-2026-11-30/`
+- [fdu report projection audit](reviews/review-2026-11-30-fdu-report-projection-audit.md):
+  how fdu 0.6.0’s `ReportProjection` maps onto the five composed kinds, why composition
+  rested on a false premise, and the target architecture and upstream list it proposed
+- [Adversarial review of the report projection audit](reviews/review-2026-11-30-fdu-report-projection-review.md):
+  what held, the gaps the audit missed (the work ceiling, the lock-held walk, the
+  rollup’s node budget), and the churn experiment redone
+- [fdu integration, feature coverage and swap safety](reviews/review-2026-11-30-fdu-integration.md):
+  what fdu 0.6.0 answers against Metabrowser’s inventory needs, the migration risks, and
+  whether the earlier stack made the backend safely swappable
 - [fdu backend design, two rounds](reviews/review-2026-11-17-fdu-backend-design.md): the
   findings of both review rounds of the revisited fdu research, plan, and Linux spike,
   and where each was applied

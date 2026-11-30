@@ -4,7 +4,8 @@
 [Corrections After Review](#corrections-after-review).
 macOS validation is pending; its commands and empty result slots are in
 [macOS Validation](#macos-validation).
-Only this README is in the tree.
+Its five-kinds conclusion was refuted on 2026-11-30; see
+[Addendum (2026-11-30)](#addendum-2026-11-30). Only this README is in the tree.
 The adapter, harness, research inputs, and evidence it cites are at the tag
 `record/fdu-provider-spike-2026-11-17`, commit `85af074b3`.
 
@@ -31,7 +32,7 @@ installed wheel, an eighteenth passes once its hardcoded provider name is masked
 the remaining four are fdu’s soft tree work budget (two cases) and two tests that assume
 Python’s behavior (which files a budget admits, and replay capacity as a maximum).
 This spike found no native answer for five of the nine query kinds (filtered tree,
-grouped tree, rollup, navigation, recent).
+grouped tree, rollup, navigation, recent); the 2026-11-30 addendum corrects that.
 Its Python binding costs about 9 to 14 µs per returned row, most of it rebuilding wire
 dictionaries as dataclasses, so even its natively answered directory pages are slower
 than the Python provider’s retained store.
@@ -706,6 +707,41 @@ FSEvents-specific checks, to fill in:
 | Served root through a symlink (`/tmp` to `/private/tmp`) | issue and dirty paths stay root-relative | Not applicable |  |
 | Budget admission order | `test_provider_budget_stop_is_explicit_and_absence_remains_unknown` | readdir order |  |
 | `watch_mode="poll"` | typed refusal at open | Typed refusal |  |
+
+## Addendum (2026-11-30)
+
+**The five-kinds conclusion was wrong.** This spike judged a kind native only where fdu
+0.6.0 had a dedicated projection variant, and found none for five kinds.
+The 2026-11-30
+[report projection audit](../../docs/project/reviews/review-2026-11-30-fdu-report-projection-audit.md)
+and
+[its adversarial review](../../docs/project/reviews/review-2026-11-30-fdu-report-projection-review.md)
+tested fdu’s `ReportProjection` inside an opened read for correctness, which this spike
+never did. On 0.6.0 it answers Recent, filtered trees whose filter drops every symlink,
+age-grouped trees, six of the eight navigation fields, and every rollup node fact, each
+equal to the Python provider’s. The paused native layers then answered Recent and those
+filtered trees natively, and under a writer that commits they answered every time where
+composed reads answered none.
+
+**The fallback design should not be reused.** The adapter here answers those five kinds
+from a flat image of the whole index, which is the composition design in miniature.
+That design failed under churn by construction, because an image takes longer to build
+than a version lives.
+The
+[fdu integration retrospective](../../docs/project/reviews/review-2026-11-30-fdu-integration-retrospective.md)
+records the evidence, and
+[fdu Integration Groundwork](../../docs/project/specs/active/plan-2026-11-30-fdu-integration-groundwork.md)
+plans a native-first adapter that answers each kind natively or with a typed unsupported
+result.
+
+**What still holds.** The lifecycle, identity, version pin, and change-delivery
+findings; the conformance results; discovery as fdu’s clear win; and the per-row binding
+cost, which the 2026-11-30 performance work attributes in more detail.
+
+**Why the code is at a tag.** No code or test reads this directory, and its 12,000 lines
+of adapter, harness, research inputs, and evidence would invite reuse of the composition
+design. A pushed tag is durable, so citing `record/fdu-provider-spike-2026-11-17` keeps
+the evidence without keeping the design in the tree.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
