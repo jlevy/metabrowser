@@ -5,7 +5,7 @@ title: Attribute repeated relative interaction timing in CLI 0.15.0
 kind: bug
 status: in_progress
 priority: 2
-version: 10
+version: 11
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46376113377
@@ -37,11 +37,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:03:29.505Z
-updated_at: 2026-11-30T09:22:28.947Z
+updated_at: 2026-11-30T09:53:18.114Z
 started_at: 2026-11-30T08:03:30.159Z
 ---
 Exp-133 passed hard budgets, exact row and tally comparison, and the relative first-byte checks. Synthetic sentinel interaction p95 crossed 1.3x twice at 16 to 32 ms. Use the independent exp-134 repeat, a same-wheel control, and an event-phase trace to distinguish product scheduling or rendering work from quantization and browser-phase variability before release.
 
 ## Notes
 
-The exact prior product passed hard budgets and backend equivalence. Interaction p95 crossed 1.3× in 2/5 and 4/5 original pairs of exp-133 and exp-134. The same-wheel control exp-135 produced four 32 to 16 ms swings across both run orders. Exp-136 reconstructed all 11 event profiles and measured excess after the sentinel handler, with stage attribution unresolved. The reviewed Overview optimization merged in #980 at 996b8c10b. Exp-137 and exp-138 now compare that exact candidate against v0.14.0 with normalized metrics and complete same-order retry records; no release timing acceptance yet.
+Exp-133 and exp-134 reproduced interaction p95 crossings; exp-135 showed same-wheel frame-duration variation; exp-136 located excess after the handler without identifying the presentation stage. The reviewed Overview optimization is merged at 996b8c10b. Exact exp-137 clears the isolated interaction crossing on its matched retry, while independent exp-138 has two retained crossings, 16→32 and 16→24, despite equal p95 medians and ranges. Both exact runs pass candidate hard budgets and rows/tallies equivalence. The release comparison remains held pending a version-specific Chrome frame trace that distinguishes feedback and fallback, or required explicit acceptance.
