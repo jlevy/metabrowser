@@ -8,7 +8,6 @@ import inspect
 import itertools
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -81,7 +80,6 @@ from metabrowser.inventory_engine.contract import (
     RollupQuery,
     SourceKind,
     TreeGroupFilter,
-    TreeGroupProjection,
     VersionUnavailableError,
     WorkCounters,
     canonical_inventory_name,
@@ -97,8 +95,6 @@ from tests.inventory_harness import next_registry_revision
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHITECTURE_DOC = REPO_ROOT / "docs/project/architecture/arch-inventory-provider.md"
-# Bound transient watcher churn so this conformance case cannot hang.
-_PROVIDER_PAGE_ATTEMPTS = 3
 
 EXPECTED_QUERIES = {
     "entry": EntryQuery,
@@ -117,7 +113,7 @@ PROVIDER_FACTORIES: tuple[Any, ...] = (pytest.param(PythonInventoryBackend, id="
 PROVIDER_CONFORMANCE_TESTS = frozenset(
     {
         "test_checkpoint_read_returns_only_a_coherent_constant_work_envelope",
-        "test_paged_time_dependent_reads_reuse_one_as_of",
+        "test_a_filtered_tree_s_folder_rows_describe_only_the_selection",
         "test_provider_semantic_digest",
         "test_provider_derives_registry_identity_from_supplied_content",
         "test_provider_uses_supplied_registry_content_for_classification",
@@ -220,7 +216,7 @@ def test_lifecycle_transition_graph_is_explicit_and_terminal() -> None:
     [
         (DirectoryQuery, {"max_depth": 0, "max_rows": 1}),
         (DirectoryQuery, {"max_depth": 1, "max_rows": 0}),
-        (FilteredTreeQuery, {"max_depth": 1, "max_rows": 0}),
+        (FilteredTreeQuery, {"max_depth": 0}),
         (RollupQuery, {"max_depth": 1, "max_nodes": 0}),
         (NavigationQuery, {"max_rows": 0}),
         (RecentQuery, {"max_rows": 0, "as_of_ns": 1}),
@@ -251,14 +247,6 @@ def test_read_request_defaults_to_a_checkpoint_and_rejects_duplicate_projection_
     "factory",
     (
         lambda: DirectoryProjection(query_id="directory", entries=(), next_page="next"),
-        lambda: FilteredTreeProjection(
-            query_id="filtered",
-            entries=(),
-            matching_leaves=0,
-            matching_files=0,
-            matching_bytes=0,
-            next_page="next",
-        ),
         lambda: CatalogProjection(
             query_id="catalog",
             records=(),
@@ -988,63 +976,79 @@ def test_checkpoint_read_returns_only_a_coherent_constant_work_envelope(
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
-def test_paged_time_dependent_reads_reuse_one_as_of(
+def test_a_filtered_tree_s_folder_rows_describe_only_the_selection(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    for index, mtime_ns in enumerate((210_000_000_000, 220_000_000_000, 230_000_000_000)):
-        path = tmp_path / f"recent-{index}.txt"
-        path.write_text(str(index), encoding="utf-8")
-        os.utime(path, ns=(mtime_ns, mtime_ns))
+    """A kept folder row describes what the filter keeps beneath it and nothing else
+    (`FilteredTreeProjection`): read deep enough to list every kept leaf, the kept
+    folders are those holding one, each folder's totals and age follow from the kept
+    files beneath it, and it has no unignored split. Each folder's own mtime is set
+    apart from every file's, so a row that kept it would show."""
 
-    async def run() -> tuple[str, ...]:
-        handle = await _open_settled_provider(provider_factory, tmp_path)
+    _grouped_tree_fixture(tmp_path)
+    for folder in sorted(
+        (path for path in (tmp_path / "scope").rglob("*") if path.is_dir()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    ):
+        os.utime(folder, ns=(_AS_OF_NS - 1, _AS_OF_NS - 1))
+    selections = {
+        "every leaf": InventoryFilter(as_of_ns=_AS_OF_NS),
+        "extensions": InventoryFilter(extensions=(".md", ".PY"), as_of_ns=_AS_OF_NS),
+        "size, ignored hidden": InventoryFilter(
+            minimum_size=10, include_ignored=False, as_of_ns=_AS_OF_NS
+        ),
+        "recency": InventoryFilter(recency_seconds=7_200, as_of_ns=_AS_OF_NS),
+    }
+
+    async def run() -> dict[str, FilteredTreeProjection]:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="off")
+        )
         try:
-            as_of_ns = 300_000_000_000
-            for _attempt in range(_PROVIDER_PAGE_ATTEMPTS):
-                after: str | None = None
-                version: EngineVersion | None = None
-                paths: list[str] = []
-                try:
-                    while True:
-                        result = await handle.read(
-                            ReadRequest(
-                                queries=(
-                                    FilteredTreeQuery(
-                                        query_id="recent-page",
-                                        max_depth=1,
-                                        max_rows=1,
-                                        after=after,
-                                        filter=InventoryFilter(
-                                            recency_seconds=100,
-                                            as_of_ns=as_of_ns,
-                                        ),
-                                    ),
-                                ),
-                                at_version=version,
-                            )
-                        )
-                        if version is None:
-                            version = result.version
-                        projection = cast(
-                            "FilteredTreeProjection",
-                            result.projection("recent-page"),
-                        )
-                        paths.extend(entry.path for entry in projection.entries)
-                        after = projection.next_page
-                        if after is None:
-                            return tuple(paths)
-                except VersionUnavailableError:
-                    continue
-            raise AssertionError("the provider version moved during all page attempts")
+            result = await handle.read(
+                ReadRequest(
+                    queries=tuple(
+                        FilteredTreeQuery(query_id=name, path="scope", max_depth=8, filter=chosen)
+                        for name, chosen in selections.items()
+                    )
+                )
+            )
+            answers: dict[str, FilteredTreeProjection] = {}
+            for name in selections:
+                projection = result.projection(name)
+                assert isinstance(projection, FilteredTreeProjection)
+                answers[name] = projection
+            return answers
         finally:
             await handle.close()
 
-    assert asyncio.run(run()) == (
-        "recent-0.txt",
-        "recent-1.txt",
-        "recent-2.txt",
-    )
+    for name, answer in asyncio.run(run()).items():
+        folders = [entry for entry in answer.entries if entry.type is EntryType.DIRECTORY]
+        leaves = [entry for entry in answer.entries if entry.type is not EntryType.DIRECTORY]
+        assert len(leaves) == answer.matching_leaves, name
+        holding = {
+            "/".join(parts[:depth])
+            for leaf in leaves
+            for parts in (leaf.path.split("/"),)
+            for depth in range(2, len(parts))
+        }
+        assert {folder.path for folder in folders} == holding, name
+        for folder in folders:
+            files = [
+                leaf
+                for leaf in leaves
+                if leaf.type is EntryType.FILE and leaf.path.startswith(f"{folder.path}/")
+            ]
+            newest = max((leaf.mtime_ns for leaf in files), default=None)
+            label = (name, folder.path)
+            assert (folder.total_files, folder.total_size) == (
+                len(files),
+                sum(leaf.size for leaf in files),
+            ), label
+            assert (folder.newest_mtime_ns, folder.mtime_ns) == (newest, newest or 0), label
+            assert (folder.unignored_files, folder.unignored_size) == (None, None), label
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
@@ -1090,7 +1094,6 @@ def test_provider_semantic_digest(
                         FilteredTreeQuery(
                             query_id="filtered",
                             max_depth=3,
-                            max_rows=100,
                             filter=InventoryFilter(
                                 extensions=(".min.js",),
                                 include_ignored=False,
@@ -1420,7 +1423,6 @@ def test_filtered_tree_and_recent_share_filter_semantics_before_caps(
                             query_id="filtered",
                             path="scope",
                             max_depth=2,
-                            max_rows=len(expected),
                             filter=selection,
                         ),
                         RecentQuery(
@@ -1451,7 +1453,6 @@ def test_filtered_tree_and_recent_share_filter_semantics_before_caps(
         3,
         21,
     )
-    assert filtered.next_page is None
     assert recent.total_matches == CountResult(CountKind.EXACT, 3)
 
 
@@ -1558,19 +1559,14 @@ def test_provider_applies_work_bounds_to_continuation_pages(
             config=InventoryConfig(watch_mode="off"),
         )
         try:
-            for kind in (QueryKind.DIRECTORY, QueryKind.FILTERED_TREE, QueryKind.CATALOG):
+            for kind in (QueryKind.DIRECTORY, QueryKind.CATALOG):
                 if kind is QueryKind.DIRECTORY:
                     first_query = DirectoryQuery(query_id=kind, max_depth=1, max_rows=2)
-                elif kind is QueryKind.FILTERED_TREE:
-                    first_query = FilteredTreeQuery(query_id=kind, max_depth=1, max_rows=2)
                 else:
                     first_query = CatalogQuery(query_id=kind, max_rows=2)
                 first = await handle.read(ReadRequest(queries=(first_query,)))
                 first_projection = first.projection(kind)
-                assert isinstance(
-                    first_projection,
-                    (DirectoryProjection, FilteredTreeProjection, CatalogProjection),
-                )
+                assert isinstance(first_projection, (DirectoryProjection, CatalogProjection))
                 after = first_projection.next_page
                 assert after is not None
 
@@ -1583,21 +1579,6 @@ def test_provider_applies_work_bounds_to_continuation_pages(
                         after=after,
                     )
                     retry_query = DirectoryQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=4,
-                        after=after,
-                    )
-                elif kind is QueryKind.FILTERED_TREE:
-                    limited_query = FilteredTreeQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=1,
-                        after=after,
-                    )
-                    retry_query = FilteredTreeQuery(
                         query_id=kind,
                         max_depth=1,
                         max_rows=4,
@@ -2152,8 +2133,8 @@ def test_grouped_tree_answers_each_group_as_its_filtered_tree(
     tmp_path: Path,
 ) -> None:
     """A grouped tree's group is exactly its filtered tree (`GroupedTreeQuery.group_query`):
-    the same rows, totals, and pages, read from one pass at one version, for each grouping,
-    shared filter, depth, and page bound."""
+    the same rows and totals, read from one pass at one version, for each grouping, shared
+    filter, and depth."""
 
     _grouped_tree_fixture(tmp_path)
     shared_filters = {
@@ -2165,29 +2146,11 @@ def test_grouped_tree_answers_each_group_as_its_filtered_tree(
         "recency": InventoryFilter(recency_seconds=7_200, as_of_ns=_AS_OF_NS),
     }
     cases = [
-        (grouping, shared_name, path, max_depth, max_rows)
+        (grouping, shared_name, path, max_depth)
         for grouping in (_TYPE_GROUPS, _AGE_GROUPS)
         for shared_name in shared_filters
         for path, max_depth in (("", 2), ("scope", 1), ("scope", 3), ("scope/a", 2))
-        for max_rows in (2, 4_096)
     ]
-
-    async def pages(
-        handle: InventoryHandle,
-        first: tuple[InventoryEntry, ...],
-        next_page: str | None,
-        continuation: Callable[[str], FilteredTreeQuery],
-        version: EngineVersion,
-    ) -> list[InventoryEntry]:
-        rows = list(first)
-        while next_page is not None:
-            query = continuation(next_page)
-            result = await handle.read(ReadRequest(queries=(query,), at_version=version))
-            page = result.projection(query.query_id)
-            assert isinstance(page, FilteredTreeProjection)
-            rows.extend(page.entries)
-            next_page = page.next_page
-        return rows
 
     async def run() -> int:
         handle = await _open_settled_provider(
@@ -2195,13 +2158,12 @@ def test_grouped_tree_answers_each_group_as_its_filtered_tree(
         )
         compared = 0
         try:
-            for grouping, shared_name, path, max_depth, max_rows in cases:
+            for grouping, shared_name, path, max_depth in cases:
                 grouped = GroupedTreeQuery(
                     query_id="grouped",
                     groups=grouping,
                     path=path,
                     max_depth=max_depth,
-                    max_rows=max_rows,
                     filter=shared_filters[shared_name],
                 )
                 singles = [grouped.group_query(group) for group in grouping]
@@ -2212,31 +2174,13 @@ def test_grouped_tree_answers_each_group_as_its_filtered_tree(
                 for group, single, own in zip(grouping, singles, answer.groups, strict=True):
                     expected = result.projection(single.query_id)
                     assert isinstance(expected, FilteredTreeProjection)
-                    label = (shared_name, path, max_depth, max_rows, group.key)
+                    label = (shared_name, path, max_depth, group.key)
                     assert (own.matching_leaves, own.matching_files, own.matching_bytes) == (
                         expected.matching_leaves,
                         expected.matching_files,
                         expected.matching_bytes,
                     ), label
                     assert own.entries == expected.entries, label
-                    assert (own.next_page is None) == (expected.next_page is None), label
-                    own_rows = await pages(
-                        handle,
-                        own.entries,
-                        own.next_page,
-                        lambda after, grouped=grouped, group=group: grouped.group_query(
-                            group, after=after
-                        ),
-                        result.version,
-                    )
-                    expected_rows = await pages(
-                        handle,
-                        expected.entries,
-                        expected.next_page,
-                        lambda after, single=single: replace(single, after=after),
-                        result.version,
-                    )
-                    assert own_rows == expected_rows, label
                     compared += 1
         finally:
             await handle.close()
@@ -2271,16 +2215,7 @@ def test_grouped_tree_queries_are_validated() -> None:
         )
     with pytest.raises(ValueError, match="requires the shared filter's as_of_ns"):
         GroupedTreeQuery(query_id="g", groups=(live,))
-    with pytest.raises(ValueError, match="max_rows must be positive"):
+    with pytest.raises(ValueError, match="max_depth must be positive"):
         GroupedTreeQuery(
-            query_id="g", groups=(TreeGroupFilter(key="docs", type_group="docs"),), max_rows=0
-        )
-    with pytest.raises(ValueError, match="continuation requires a nonempty page"):
-        TreeGroupProjection(
-            key="docs",
-            entries=(),
-            matching_leaves=0,
-            matching_files=0,
-            matching_bytes=0,
-            next_page="token",
+            query_id="g", groups=(TreeGroupFilter(key="docs", type_group="docs"),), max_depth=0
         )

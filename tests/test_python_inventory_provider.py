@@ -265,7 +265,6 @@ async def _python_provider_implements_every_projection(tmp_path: Path) -> None:
                     FilteredTreeQuery(
                         query_id="filtered",
                         max_depth=3,
-                        max_rows=20,
                         filter=InventoryFilter(extensions=(".py",)),
                     ),
                     RollupQuery(query_id="rollup"),
@@ -350,33 +349,6 @@ async def _tree_continuations_reuse_the_first_projection(tmp_path: Path) -> None
         )
         assert first_directory.work.rows_visited == file_count
         assert second_directory.work.rows_visited == page_rows
-
-        filtered_query = FilteredTreeQuery(
-            query_id="filtered-page",
-            max_depth=1,
-            max_rows=page_rows,
-            filter=InventoryFilter(extensions=(".txt",)),
-        )
-        first_filtered = await handle.read(ReadRequest(queries=(filtered_query,)))
-        filtered_page = first_filtered.projection(filtered_query.query_id)
-        assert isinstance(filtered_page, FilteredTreeProjection)
-        assert filtered_page.next_page is not None
-        second_filtered = await handle.read(
-            ReadRequest(
-                queries=(
-                    FilteredTreeQuery(
-                        query_id=filtered_query.query_id,
-                        max_depth=filtered_query.max_depth,
-                        max_rows=filtered_query.max_rows,
-                        after=filtered_page.next_page,
-                        filter=filtered_query.filter,
-                    ),
-                ),
-                at_version=first_filtered.version,
-            )
-        )
-        assert first_filtered.work.rows_visited == file_count + 1
-        assert second_filtered.work.rows_visited == page_rows
     finally:
         await handle.close()
 
@@ -395,15 +367,7 @@ async def _filtered_directory_newest_time_uses_regular_files(tmp_path: Path) -> 
     handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
     try:
         result = await handle.read(
-            ReadRequest(
-                queries=(
-                    FilteredTreeQuery(
-                        query_id="filtered",
-                        max_depth=2,
-                        max_rows=20,
-                    ),
-                )
-            )
+            ReadRequest(queries=(FilteredTreeQuery(query_id="filtered", max_depth=2),))
         )
         projection = result.projection("filtered")
         assert isinstance(projection, FilteredTreeProjection)
@@ -1226,6 +1190,29 @@ def test_phase_one_contract_has_no_fdu_runtime_placeholder() -> None:
     assert all("FduInventory" not in source for source in sources)
 
 
+def test_the_provider_reads_the_filter_s_rules_from_the_contract() -> None:
+    """A filter's time windows and its symlink rule belong to `InventoryFilter`, and the
+    provider reads them there and keeps no copy, so a provider reading the same
+    properties cannot keep a file or a link this one drops."""
+
+    module = ast.parse(inspect.getsource(python_provider))
+    read = {node.attr for node in ast.walk(module) if isinstance(node, ast.Attribute)}
+    # The windows are cut only at the contract's edges (`recency_cutoff_ns` and the band's).
+    assert not read & {"recency_seconds", "band_within_seconds", "older_than_seconds"}
+    symlink_rules = [
+        keyword.value
+        for node in ast.walk(module)
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "rejects_symlinks"
+    ]
+    assert symlink_rules
+    assert all(
+        isinstance(rule, ast.Attribute) and rule.attr == "rejects_symlinks"
+        for rule in symlink_rules
+    )
+
+
 @pytest.mark.parametrize("external", [False, True])
 def test_refresh_never_descends_through_symlink_ancestors(tmp_path: Path, external: bool) -> None:
     root = tmp_path / "root"
@@ -1278,7 +1265,7 @@ def test_diagnostic_directory_count_includes_the_served_root(tmp_path: Path) -> 
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("kind", ["directory", "filtered_tree", "catalog"])
+@pytest.mark.parametrize("kind", ["directory", "catalog"])
 def test_retained_pages_remain_coherent_while_live_facts_advance(tmp_path: Path, kind: str) -> None:
     for name in ("a.txt", "b.txt", "c.txt"):
         (tmp_path / name).write_text("old")
@@ -1287,15 +1274,12 @@ def test_retained_pages_remain_coherent_while_live_facts_advance(tmp_path: Path,
         handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
         query = {
             "directory": DirectoryQuery(query_id="page", max_rows=1),
-            "filtered_tree": FilteredTreeQuery(query_id="page", max_rows=1),
             "catalog": CatalogQuery(query_id="page", max_rows=1),
         }[kind]
         try:
             first = await handle.read(ReadRequest(queries=(query,)))
             page = first.projection("page")
-            assert isinstance(
-                page, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
-            )
+            assert isinstance(page, (DirectoryProjection, CatalogProjection))
             assert page.next_page is not None
             (tmp_path / "c.txt").write_text("newer contents")
             receipt = await handle.refresh(
@@ -1312,9 +1296,7 @@ def test_retained_pages_remain_coherent_while_live_facts_advance(tmp_path: Path,
                 assert later.version == first.version
                 assert later.state == first.state
                 page = later.projection("page")
-                assert isinstance(
-                    page, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
-                )
+                assert isinstance(page, (DirectoryProjection, CatalogProjection))
                 rows.extend(page.records if isinstance(page, CatalogProjection) else page.entries)
             assert [(row.path, row.size) for row in rows] == [
                 (name, 3) for name in ("a.txt", "b.txt", "c.txt")

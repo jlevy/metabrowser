@@ -118,10 +118,11 @@ INVENTORY_MAX_DEPTH = 20
 # docs/project/architecture/arch-inventory-provider.md. docs/scale-benchmark.md measures
 # walk times.
 INVENTORY_MAX_FILES = 500_000
-# One provider read may materialize this many tree rows. Complete route and event
-# snapshots follow version-pinned pages, so this bounds individual projection work
-# without truncating the response. It is deliberately separate from ``max_files``:
-# the latter is a discovery coverage budget and can be two orders of magnitude larger.
+# One provider read may materialize this many directory-tree rows. Complete route and
+# event snapshots follow version-pinned pages, so this bounds individual projection work
+# without truncating the response; a filtered or grouped tree does not page, and its
+# ``max_work`` bounds it instead. It is deliberately separate from ``max_files``: the
+# latter is a discovery coverage budget and can be two orders of magnitude larger.
 INVENTORY_TREE_PAGE_ROWS = 4_096
 # Not read by anything: ``walker.py`` re-exports it as ``DEFAULT_REFRESH_TTL_S``,
 # and no idle re-walk of old entries exists.

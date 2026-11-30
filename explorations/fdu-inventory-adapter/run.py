@@ -174,7 +174,6 @@ async def _representative_read(
                     FilteredTreeQuery(
                         query_id="markdown",
                         max_depth=4,
-                        max_rows=10_000,
                         filter=InventoryFilter(extensions=(".md",)),
                     ),
                     RollupQuery(query_id="rollup", max_depth=4, max_nodes=50_000),

@@ -35,14 +35,11 @@ from metabrowser.inventory_engine.contract import (
     EntryPresence,
     EntryProjection,
     EntryQuery,
-    FilteredTreeQuery,
     GroupedTreeQuery,
     InventoryEntry,
     ReadRequest,
-    VersionUnavailableError,
 )
-from metabrowser.inventory_engine.coordinator import CoordinatedRead, InventoryReadSession
-from metabrowser.inventory_engine.providers import python_inventory
+from metabrowser.inventory_engine.coordinator import CoordinatedRead
 from metabrowser.settings import INVENTORY_MAX_FILES, INVENTORY_TREE_PAGE_ROWS
 from tests.inventory_harness import inventory_harness
 
@@ -94,9 +91,12 @@ class _FakeRequest:
 # ── proc_browser.api_tree: route-level integration ────────────
 
 
-def test_api_tree_pages_provider_reads_independently_of_the_discovery_budget(
+def test_api_tree_pages_a_directory_independently_of_the_discovery_budget(
     tmp_path: Path,
 ) -> None:
+    """A directory tree pages by `INVENTORY_TREE_PAGE_ROWS`, not the discovery budget; a
+    filtered tree pages not at all, being one complete-or-limit read."""
+
     assert 0 < INVENTORY_TREE_PAGE_ROWS < INVENTORY_MAX_FILES
     _build_fixture(tmp_path)
 
@@ -107,7 +107,7 @@ def test_api_tree_pages_provider_reads_independently_of_the_discovery_budget(
         observed_page_bounds: list[int] = []
 
         async def recording_assemble(*args: Any, **kwargs: Any) -> Any:
-            query = cast(DirectoryQuery | FilteredTreeQuery, kwargs["page_query"])
+            query = cast(DirectoryQuery, kwargs["page_query"])
             observed_page_bounds.append(query.max_rows)
             return await original_assemble(*args, **kwargs)
 
@@ -116,19 +116,13 @@ def test_api_tree_pages_provider_reads_independently_of_the_discovery_budget(
             async with inventory_harness(tmp_path) as harness:
                 await proc_browser.api_tree(cast(Any, _FakeRequest(app=harness.app)))
                 await proc_browser.api_tree(
-                    cast(
-                        Any,
-                        _FakeRequest({"extensions": ".md"}, app=harness.app),
-                    )
+                    cast(Any, _FakeRequest({"types": ".md"}, app=harness.app))
                 )
                 return tuple(observed_page_bounds)
         finally:
             server_namespace["assemble_tree_pages"] = original_assemble
 
-    assert asyncio.run(_run()) == (
-        INVENTORY_TREE_PAGE_ROWS,
-        INVENTORY_TREE_PAGE_ROWS,
-    )
+    assert asyncio.run(_run()) == (INVENTORY_TREE_PAGE_ROWS,)
 
 
 def test_api_tree_uses_inventory_when_populated(tmp_path: Path) -> None:
@@ -254,11 +248,12 @@ def _tree_paths(nodes: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def test_api_tree_group_by_assembles_a_group_past_the_page_bound(
+def test_api_tree_reads_a_filtered_or_grouped_tree_past_the_page_bound_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A group whose rows outrun `INVENTORY_TREE_PAGE_ROWS` is read to its end from its
-    continuation: its tree is the one its own `?group=` read draws."""
+    """A filtered or grouped tree whose rows outrun `INVENTORY_TREE_PAGE_ROWS` is one
+    read at one version, with no page to follow: a group's tree is the one its own
+    `?group=` read draws, and a filtered tree lists every file it keeps."""
 
     _build_fixture(tmp_path)
     for folder in ("docs", "guides"):
@@ -267,28 +262,51 @@ def test_api_tree_group_by_assembles_a_group_past_the_page_bound(
             (tmp_path / folder / f"page-{index}.md").write_text("page")
     page_rows = 3
     monkeypatch.setattr(proc_browser, "INVENTORY_TREE_PAGE_ROWS", page_rows)
+    queries = {
+        "grouped": {"group_by": "type", "depth": "2"},
+        "alone": {"group": "type:docs", "depth": "2"},
+        "filtered": {"types": ".md", "depth": "2"},
+    }
 
-    async def run() -> tuple[dict[str, Any], dict[str, Any]]:
+    async def run() -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
         paths_safe._set_root_dir(tmp_path)
         async with inventory_harness(tmp_path) as harness:
-            grouped = await proc_browser.api_tree(
-                cast(Any, _FakeRequest({"group_by": "type", "depth": "2"}, app=harness.app))
-            )
-            alone = await proc_browser.api_tree(
-                cast(Any, _FakeRequest({"group": "type:docs", "depth": "2"}, app=harness.app))
-            )
-            assert grouped.status_code == alone.status_code == 200
-            return json.loads(bytes(grouped.body)), json.loads(bytes(alone.body))
+            coordinator = harness.runtime.coordinator
+            original_read = coordinator.read
+            reads: list[ReadRequest] = []
 
-    grouped, alone = asyncio.run(run())
-    docs = next(group for group in grouped["groups"] if group["id"] == "docs")
+            async def counting_read(request: ReadRequest, **kwargs: bool) -> CoordinatedRead:
+                reads.append(request)
+                return await original_read(request, **kwargs)
+
+            monkeypatch.setattr(coordinator, "read", counting_read)
+            monkeypatch.setattr(proc_browser, "assemble_tree_pages", None)
+            bodies: dict[str, dict[str, Any]] = {}
+            read_counts: dict[str, int] = {}
+            for label, query in queries.items():
+                reads.clear()
+                response = await proc_browser.api_tree(
+                    cast(Any, _FakeRequest(query, app=harness.app))
+                )
+                assert response.status_code == 200
+                bodies[label] = json.loads(bytes(response.body))
+                read_counts[label] = len(reads)
+            return bodies, read_counts
+
+    bodies, read_counts = asyncio.run(run())
+    assert read_counts == dict.fromkeys(queries, 1)
+    docs = next(group for group in bodies["grouped"]["groups"] if group["id"] == "docs")
     assert len(_tree_paths(docs["tree"])) > page_rows
-    assert docs["tree"] == alone["tree"]
+    assert docs["tree"] == bodies["alone"]["tree"]
     assert (docs["files"], docs["size"], docs["entries"]) == (
-        alone["filtered"]["files"],
-        alone["filtered"]["size"],
-        alone["filtered"]["entries"],
+        bodies["alone"]["filtered"]["files"],
+        bodies["alone"]["filtered"]["size"],
+        bodies["alone"]["filtered"]["entries"],
     )
+    filtered_files = [
+        path for path in _tree_paths(bodies["filtered"]["tree"]) if path.endswith(".md")
+    ]
+    assert len(filtered_files) == bodies["filtered"]["filtered"]["files"] > page_rows
 
 
 def test_api_tree_group_by_builds_each_group_s_tree_in_a_turn_of_its_own(
@@ -322,82 +340,51 @@ def test_api_tree_group_by_builds_each_group_s_tree_in_a_turn_of_its_own(
     assert turns == ["tree", "turn"] * (len(turns) // 2)
 
 
-def test_api_tree_group_by_reads_overlapping_wide_groupings_without_missing_a_page(
+def test_api_tree_group_by_reads_overlap_and_each_answers_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Grouped reads that overlap, each retaining every group's remaining rows for its
-    continuations, take turns, so none evicts another's pages (mb-ub75).
-
-    The provider keeps one grouped read's continuations within `MAX_ASSEMBLED_ROWS`, here
-    lowered to exactly what one read retains, so a second read retaining its own beside
-    it would evict the first's. Each read's first pass is held until every grouped pass
-    already begun has retained its pages, as passes that take seconds overlap."""
+    """Grouped reads that overlap neither queue behind one another nor disturb one
+    another: each holds its provider read until all three are in flight at once, and
+    each answers what one grouped read alone answers."""
 
     _build_fixture(tmp_path)
     for folder, extension in (("docs", ".md"), ("src", ".py"), ("data", ".json")):
         (tmp_path / folder).mkdir(exist_ok=True)
         for index in range(6):
             (tmp_path / folder / f"item-{index}{extension}").write_text("item")
-    page_rows = 3
-    monkeypatch.setattr(proc_browser, "INVENTORY_TREE_PAGE_ROWS", page_rows)
+    monkeypatch.setattr(proc_browser, "INVENTORY_TREE_PAGE_ROWS", 3)
     query = {"group_by": "type", "depth": "2"}
-    passes = {"started": 0, "finished": 0}
-    retained_all = asyncio.Condition()
-    missed: list[str] = []
-    original_read = InventoryReadSession.read
-
-    async def overlapping_read(
-        self: InventoryReadSession, request: ReadRequest, **kwargs: bool
-    ) -> CoordinatedRead:
-        grouped = any(isinstance(entry, GroupedTreeQuery) for entry in request.queries)
-        passes["started"] += grouped
-        try:
-            read = await original_read(self, request, **kwargs)
-        except VersionUnavailableError as error:
-            missed.append(str(error))
-            raise
-        if grouped:
-            passes["finished"] += 1
-            async with retained_all:
-                retained_all.notify_all()
-                await asyncio.wait_for(
-                    retained_all.wait_for(lambda: passes["finished"] >= passes["started"]), 5
-                )
-        return read
+    overlapping = 3
 
     async def run() -> tuple[dict[str, Any], list[Any]]:
         paths_safe._set_root_dir(tmp_path)
         async with inventory_harness(tmp_path) as harness:
             alone = await proc_browser.api_tree(cast(Any, _FakeRequest(query, app=harness.app)))
-            body = json.loads(bytes(alone.body))
-            retained = sum(
-                count
-                for group in body["groups"]
-                if (count := len(_tree_paths(group["tree"]))) > page_rows
-            )
-            # One row less, and a read evicts its own pages: it says so when it gives up.
-            monkeypatch.setattr(python_inventory, "MAX_ASSEMBLED_ROWS", retained - 1)
-            with pytest.raises(
-                VersionUnavailableError,
-                match=r"grouped tree assembly failed 3 attempts; the last: the filtered-tree "
-                r"page cursor is unavailable: its page was evicted, as retained continuations "
-                rf"reached {retained - 1} rows",
-            ):
-                await proc_browser.api_tree(cast(Any, _FakeRequest(query, app=harness.app)))
-            monkeypatch.setattr(python_inventory, "MAX_ASSEMBLED_ROWS", retained)
-            monkeypatch.setattr(InventoryReadSession, "read", overlapping_read)
+            coordinator = harness.runtime.coordinator
+            original_read = coordinator.read
+            started = 0
+            all_started = asyncio.Event()
+
+            async def overlapping_read(request: ReadRequest, **kwargs: bool) -> CoordinatedRead:
+                nonlocal started
+                if any(isinstance(entry, GroupedTreeQuery) for entry in request.queries):
+                    started += 1
+                    if started == overlapping:
+                        all_started.set()
+                    await asyncio.wait_for(all_started.wait(), 5)
+                return await original_read(request, **kwargs)
+
+            monkeypatch.setattr(coordinator, "read", overlapping_read)
             responses = await asyncio.gather(
                 *(
                     proc_browser.api_tree(cast(Any, _FakeRequest(query, app=harness.app)))
-                    for _request in range(3)
+                    for _request in range(overlapping)
                 )
             )
-            return body, list(responses)
+            return json.loads(bytes(alone.body)), list(responses)
 
     alone, responses = asyncio.run(run())
     assert sum(1 for group in alone["groups"] if len(_tree_paths(group["tree"])) > 3) >= 2
-    assert missed == []
-    assert passes == {"started": 3, "finished": 3}
     for response in responses:
         assert response.status_code == 200
         assert json.loads(bytes(response.body)) == alone

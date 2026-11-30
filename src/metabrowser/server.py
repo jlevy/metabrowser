@@ -163,6 +163,7 @@ from metabrowser.inventory_engine.contract import (
     EntryType,
     FilteredTreeProjection,
     FilteredTreeQuery,
+    GroupedTreeProjection,
     GroupedTreeQuery,
     InventoryEntry,
     InventoryFilter,
@@ -182,15 +183,13 @@ from metabrowser.inventory_engine.contract import (
     native_inventory_path,
     parse_inventory_path,
 )
-from metabrowser.inventory_engine.coordinator import CoordinatedRead, HostVersion
-from metabrowser.inventory_engine.runtime import InventoryRuntime
-from metabrowser.inventory_engine.tree_page_assembly import (
-    GroupedTreeAssembly,
-    TreePageAssembly,
-    TreePageQuery,
-    assemble_grouped_tree,
-    assemble_tree_pages,
+from metabrowser.inventory_engine.coordinator import (
+    CoordinatedRead,
+    HostVersion,
+    InventoryConsistencyError,
 )
+from metabrowser.inventory_engine.runtime import InventoryRuntime
+from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -3200,8 +3199,9 @@ async def _grouped_tree_from_provider(
     """`/api/tree?group_by=`: every group's tree under the filter, from one grouped read.
 
     The provider computes every group from one pass over the index at one version
-    (`GroupedTreeQuery`), and cuts every age band at one instant, so the bands partition
-    mtimes and a file written mid-request is counted in one group or in none.
+    (`GroupedTreeQuery`), complete or limited, and cuts every age band at one instant, so
+    the bands partition mtimes and a file written mid-request is counted in one group or
+    in none.
     """
 
     runtime = _inventory_runtime_for(request)
@@ -3219,32 +3219,34 @@ async def _grouped_tree_from_provider(
         groups=tuple(inventory_group_filter(group) for group in groups),
         path=subpath,
         max_depth=max(1, remaining_depth),
-        max_rows=INVENTORY_TREE_PAGE_ROWS,
         filter=shared,
     )
 
-    async def read_groups() -> GroupedTreeAssembly:
-        # One grouped assembly at a time, so overlapping reads cannot evict each other's
-        # continuations (InventoryRuntime.grouped_tree_admission).
-        async with runtime.grouped_tree_admission:
-            return await assemble_grouped_tree(
-                runtime.coordinator,
-                query=query,
-                companion_queries=(EntryQuery(query_id="tree-parent", path=subpath),),
+    async def read_groups() -> tuple[CoordinatedRead, GroupedTreeProjection]:
+        read = await runtime.coordinator.read(
+            ReadRequest(queries=(EntryQuery(query_id="tree-parent", path=subpath), query))
+        )
+        answer = read.result.completed_projection(query.query_id)
+        if not isinstance(answer, GroupedTreeProjection):
+            raise TypeError("a grouped tree query returned the wrong projection")
+        if [group.key for group in answer.groups] != [group.key for group in query.groups]:
+            raise InventoryConsistencyError(
+                "a grouped tree answered other groups than it was asked for"
             )
+        return read, answer
 
-    assembly, parent = await _read_with_known_parent(
+    (read, grouped), parent = await _read_with_known_parent(
         runtime,
         subpath=subpath,
         remaining_depth=remaining_depth,
         read=read_groups,
-        first_read=lambda answer: answer.first_read,
+        first_read=lambda answer: answer[0],
     )
     if not _is_folder(parent):
         return JSONResponse({"error": "Not found"}, status_code=404)
     parent_ignored = bool(parent.entry.gitignored) if parent.entry is not None else False
     rows: list[dict[str, Any]] = []
-    for group, answer in zip(groups, assembly.groups, strict=True):
+    for group, answer in zip(groups, grouped.groups, strict=True):
         rows.append(
             group_row(
                 group,
@@ -3273,7 +3275,7 @@ async def _grouped_tree_from_provider(
         # holds it for 0.33-0.64 s, the largest group's tree or the body (measured in
         # process, warm, with a 5 ms ticker beside the request, 2026-11-15).
         await asyncio.sleep(0)
-    state = assembly.final_read.result.state
+    state = read.result.state
     envelope = {
         "root": str(session_filesystem_root()),
         "tally_cache_status": _index_status_from_state(
@@ -3301,19 +3303,18 @@ async def _tree_payload_from_provider(
 
     runtime = _inventory_runtime_for(request)
     companion_queries: list[ReadQuery] = [EntryQuery(query_id="tree-parent", path=subpath)]
-    projection_id = "tree-filtered" if tree_filter.active else "tree-directory"
-    page_query: TreePageQuery | None = None
+    filtered_query: FilteredTreeQuery | None = None
+    page_query: DirectoryQuery | None = None
     if tree_filter.active:
-        page_query = FilteredTreeQuery(
-            query_id=projection_id,
+        filtered_query = FilteredTreeQuery(
+            query_id="tree-filtered",
             path=subpath,
             max_depth=max(1, remaining_depth),
-            max_rows=INVENTORY_TREE_PAGE_ROWS,
             filter=_inventory_filter(tree_filter, as_of_ns=as_of_ns),
         )
     elif remaining_depth > 0:
         page_query = DirectoryQuery(
-            query_id=projection_id,
+            query_id="tree-directory",
             path=subpath,
             max_depth=remaining_depth,
             max_rows=INVENTORY_TREE_PAGE_ROWS,
@@ -3339,21 +3340,32 @@ async def _tree_payload_from_provider(
             )
         )
 
-    async def read_tree() -> tuple[CoordinatedRead, TreePageAssembly | None]:
-        query = page_query
-        if query is None:
-            return (
-                await runtime.coordinator.read(ReadRequest(queries=tuple(companion_queries))),
-                None,
-            )
-        assembly = await assemble_tree_pages(
-            runtime.coordinator,
-            page_query=query,
-            companion_queries=tuple(companion_queries),
-        )
-        return assembly.first_read, assembly
+    async def read_tree() -> tuple[
+        CoordinatedRead, CoordinatedRead, DirectoryProjection | FilteredTreeProjection | None
+    ]:
+        """The read carrying the companion queries, the read whose state the answer
+        reports, and the tree's rows: a filtered tree in that one read, a directory from
+        every page."""
 
-    (read, assembly), parent = await _read_with_known_parent(
+        if page_query is not None:
+            assembly = await assemble_tree_pages(
+                runtime.coordinator,
+                page_query=page_query,
+                companion_queries=tuple(companion_queries),
+            )
+            return assembly.first_read, assembly.final_read, assembly.projection
+        queries = tuple(companion_queries)
+        if filtered_query is not None:
+            queries = (*queries, filtered_query)
+        read = await runtime.coordinator.read(ReadRequest(queries=queries))
+        if filtered_query is None:
+            return read, read, None
+        filtered = read.result.completed_projection(filtered_query.query_id)
+        if not isinstance(filtered, FilteredTreeProjection):
+            raise TypeError("a filtered tree query returned the wrong projection")
+        return read, read, filtered
+
+    (read, final_read, projection), parent = await _read_with_known_parent(
         runtime,
         subpath=subpath,
         remaining_depth=remaining_depth,
@@ -3363,13 +3375,8 @@ async def _tree_payload_from_provider(
     if not _is_folder(parent):
         return None
 
-    tree_entries = ()
-    filtered_projection: FilteredTreeProjection | None = None
-    if assembly is not None:
-        projection = assembly.projection
-        if isinstance(projection, FilteredTreeProjection):
-            filtered_projection = projection
-        tree_entries = projection.entries
+    tree_entries = projection.entries if projection is not None else ()
+    filtered_projection = projection if isinstance(projection, FilteredTreeProjection) else None
 
     root_dir = session_filesystem_root()
     tree = (
@@ -3388,7 +3395,7 @@ async def _tree_payload_from_provider(
         if not isinstance(candidate, NavigationProjection):
             raise TypeError("the navigation query returned the wrong projection")
         navigation = candidate.payload
-    state = assembly.final_read.result.state if assembly is not None else read.result.state
+    state = final_read.result.state
     status = _index_status_from_state(
         state.phase,
         complete=state.coverage.complete,

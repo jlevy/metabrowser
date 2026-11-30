@@ -2,8 +2,8 @@
 
 The application owns this vocabulary. Providers implement it without exposing their
 retained-index types, concurrency model, or transport details. Every potentially large
-query carries an explicit output bound, and every read returns its state and version at
-the same observation boundary as its projections.
+query carries an explicit bound on its output or on the work that produces it, and every
+read returns its state and version at the same observation boundary as its projections.
 
 Row order is part of that contract, and every order below is **total**: two providers
 answering one query at one version return the same rows in the same sequence, with no tie
@@ -12,11 +12,11 @@ provider merely happens to produce is not a contract, and one stated only in pro
 either. These were undocumented here while two implementations quietly disagreed, which is
 the failure this section exists to prevent.
 
-Directory and filtered-tree pages are **breadth-first level order**: every child of the
-requested path, then every child of those directories, until `max_depth` or the row bound
-is reached. Within one parent, directories precede non-directories and each partition is
-ordered by the canonical POSIX name's UTF-8 bytes — so uppercase sorts before lowercase,
-as byte order gives.
+Directory pages and filtered-tree rows are **breadth-first level order**: every child of
+the requested path, then every child of those directories, until `max_depth`, or a
+directory page's row bound, is reached. Within one parent, directories precede
+non-directories and each partition is ordered by the canonical POSIX name's UTF-8 bytes —
+so uppercase sorts before lowercase, as byte order gives.
 
 Level order rather than pre-order, because it keeps truncation honest. A pre-order page
 cut at its row bound can return one directory and a thousand of its descendants while
@@ -87,6 +87,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 from metabrowser.constants import LOGS_DIR, STATE_DIR
 from metabrowser.file_type_registry import (
+    FileTypeRegistry,
     FileTypeRegistryError,
     load_file_type_registry_document,
     load_file_type_registry_from_text,
@@ -124,6 +125,8 @@ DEFAULT_QUERY_MAX_WORK = 1_000_000
 DEFAULT_COUNT_CAP = 10_000
 MAX_COUNT_CAP = 1_000_000
 INVENTORY_SCOPE_IDENTITY_SCHEMA = "inventory-scope-v2"
+# Converts a filter's second-based windows to the nanosecond mtimes they are cut against.
+_NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 def _require_nonempty(value: str, name: str) -> None:
@@ -980,7 +983,6 @@ class DirectoryQuery:
 class InventoryFilter:
     extensions: tuple[str, ...] = ()
     filenames: tuple[str, ...] = ()
-    type_families: tuple[str, ...] = ()
     recency_seconds: float | None = None
     # A Group by group, which places every entry it keeps, symlinks included, where the
     # filter fields above drop symlinks. An age band: entries modified within
@@ -1010,15 +1012,81 @@ class InventoryFilter:
         if self.as_of_ns is not None:
             _require_positive(self.as_of_ns, "as_of_ns")
 
+    # The rules below are the filter's, and every provider reads them rather than its own
+    # copy: a provider that rounded a window edge differently, or kept a link another
+    # drops, would answer the same filter with other files.
+
+    @property
+    def recency_cutoff_ns(self) -> int | None:
+        """The oldest mtime the recency window keeps, or ``None`` without one."""
+
+        return _window_cutoff_ns(self.as_of_ns, self.recency_seconds)
+
+    @property
+    def band_cutoff_ns(self) -> int | None:
+        """The oldest mtime the age band keeps, its near edge, or ``None``."""
+
+        return _window_cutoff_ns(self.as_of_ns, self.band_within_seconds)
+
+    @property
+    def floor_ns(self) -> int | None:
+        """The age band's far edge: it keeps mtimes before this, or ``None``."""
+
+        return _window_cutoff_ns(self.as_of_ns, self.older_than_seconds)
+
+    @property
+    def rejects_symlinks(self) -> bool:
+        """Whether the filter drops every symlink.
+
+        Its extension, filename, recency, and size fields each keep files only, since a
+        link is no file of any type, size, or age. With none of them set, a filter keeps
+        links (an ignored link only where ignored entries are included), and a type group
+        or an age band places a link as it places a file.
+        """
+
+        return bool(self.extensions or self.filenames or self.recency_seconds or self.minimum_size)
+
+
+def window_cutoff_ns(as_of_ns: int, seconds: float) -> int:
+    """The oldest mtime a window of *seconds* ending at *as_of_ns* keeps.
+
+    Every time window is cut here, a filter's and a navigation tally's alike, so a count
+    beside a window and the files its filter keeps cannot disagree by a rounding.
+    """
+
+    return as_of_ns - int(seconds * _NANOSECONDS_PER_SECOND)
+
+
+def _window_cutoff_ns(as_of_ns: int | None, seconds: float | None) -> int | None:
+    if as_of_ns is None or seconds is None:
+        return None
+    return window_cutoff_ns(as_of_ns, seconds)
+
+
+def extension_matches_by_suffix(registry: FileTypeRegistry, extension: str) -> bool:
+    """Whether a filter's *extension* keeps a file whose logical extension ends with it,
+    rather than only one whose logical extension is it: an extension the registry files
+    under a family, as `.zip` keeps `release.v2.zip`. Every provider's filter reads this
+    one rule."""
+
+    match = registry.match("", extension)
+    return match is not None and match.kind.family_id is not None
+
 
 @dataclass(frozen=True, slots=True)
 class FilteredTreeQuery:
+    """The rows a filter keeps below *path* to *max_depth*, and their totals.
+
+    One complete-or-limit read: the answer holds every kept row at the read's version,
+    or `QueryLimitProjection` when *max_work* does not cover it, and never a page, so it
+    cannot move to another version. Paging bounded nothing here, since every caller read
+    each page before it answered, and *max_work* bounds the rows as it bounds the work.
+    """
+
     query_id: str
     path: str = ""
     max_depth: int = 2
-    max_rows: int = 10_000
     max_work: int = DEFAULT_QUERY_MAX_WORK
-    after: str | None = None
     filter: InventoryFilter = field(default_factory=InventoryFilter)
     kind: Literal[QueryKind.FILTERED_TREE] = field(init=False, default=QueryKind.FILTERED_TREE)
 
@@ -1026,7 +1094,6 @@ class FilteredTreeQuery:
         _require_nonempty(self.query_id, "query_id")
         require_canonical_inventory_path(self.path, "path", allow_root=True)
         _require_positive(self.max_depth, "max_depth")
-        _require_positive(self.max_rows, "max_rows")
         _require_query_max_work(self.max_work)
 
 
@@ -1066,16 +1133,13 @@ class GroupedTreeQuery:
     """Every group's filtered tree under one shared filter, from one pass over the index.
 
     Each group's answer is exactly the `FilteredTreeQuery` that `group_query` names: the
-    same rows, totals, and page bound. A group whose rows outrun `max_rows` carries a
-    continuation for that filtered tree at this read's version, so the first read returns
-    at most `max_rows` rows per group.
+    same rows and totals, complete or limited as that filtered tree is.
     """
 
     query_id: str
     groups: tuple[TreeGroupFilter, ...]
     path: str = ""
     max_depth: int = 2
-    max_rows: int = 10_000
     max_work: int = DEFAULT_QUERY_MAX_WORK
     filter: InventoryFilter = field(default_factory=InventoryFilter)
     kind: Literal[QueryKind.GROUPED_TREE] = field(init=False, default=QueryKind.GROUPED_TREE)
@@ -1084,7 +1148,6 @@ class GroupedTreeQuery:
         _require_nonempty(self.query_id, "query_id")
         require_canonical_inventory_path(self.path, "path", allow_root=True)
         _require_positive(self.max_depth, "max_depth")
-        _require_positive(self.max_rows, "max_rows")
         _require_query_max_work(self.max_work)
         if not self.groups:
             raise ValueError("a grouped tree names at least one group")
@@ -1103,16 +1166,14 @@ class GroupedTreeQuery:
         if any(group.timed for group in self.groups) and shared.as_of_ns is None:
             raise ValueError("an age group requires the shared filter's as_of_ns")
 
-    def group_query(self, group: TreeGroupFilter, *, after: str | None = None) -> FilteredTreeQuery:
-        """The filtered tree *group*'s answer equals, and its continuation continues."""
+    def group_query(self, group: TreeGroupFilter) -> FilteredTreeQuery:
+        """The filtered tree *group*'s answer equals."""
 
         return FilteredTreeQuery(
             query_id=f"{self.query_id}:{group.key}",
             path=self.path,
             max_depth=self.max_depth,
-            max_rows=self.max_rows,
             max_work=self.max_work,
-            after=after,
             # The shared filter, every field of it, with the group's own set.
             filter=replace(
                 self.filter,
@@ -1307,8 +1368,7 @@ class ReadRequest:
         if len(query_ids) != len(set(query_ids)):
             raise ValueError("query_id values must be unique within a read request")
         if self.at_version is None and any(
-            isinstance(query, (DirectoryQuery, FilteredTreeQuery, CatalogQuery))
-            and query.after is not None
+            isinstance(query, (DirectoryQuery, CatalogQuery)) and query.after is not None
             for query in self.queries
         ):
             raise ValueError("a page continuation requires an exact provider version")
@@ -1348,48 +1408,42 @@ class DirectoryProjection:
 
 @dataclass(frozen=True, slots=True)
 class FilteredTreeProjection:
+    """Every row a filtered tree keeps below its path to its depth, and its totals.
+
+    A kept folder row describes the selection alone: its totals, `mtime_ns`, and
+    `newest_mtime_ns` are over the files it keeps at any depth (0 and `None` when it keeps
+    only links), and its `unignored_files` and `unignored_size` are `None`.
+    """
+
     query_id: str
     entries: tuple[InventoryEntry, ...]
     matching_leaves: int
     matching_files: int
     matching_bytes: int
-    next_page: str | None = None
 
     def __post_init__(self) -> None:
         _require_nonempty(self.query_id, "query_id")
         _require_nonnegative(self.matching_leaves, "matching_leaves")
         _require_nonnegative(self.matching_files, "matching_files")
         _require_nonnegative(self.matching_bytes, "matching_bytes")
-        if self.next_page is not None:
-            _require_nonempty(self.next_page, "next_page")
-            if not self.entries:
-                raise ValueError("a tree continuation requires a nonempty page")
 
 
 @dataclass(frozen=True, slots=True)
 class TreeGroupProjection:
-    """One group of a grouped tree: its filtered tree's first page and totals.
-
-    `next_page` continues that filtered tree (`GroupedTreeQuery.group_query`) at the
-    grouped read's version.
-    """
+    """One group of a grouped tree: its filtered tree's rows and totals, as the
+    `FilteredTreeProjection` of `GroupedTreeQuery.group_query` holds them."""
 
     key: str
     entries: tuple[InventoryEntry, ...]
     matching_leaves: int
     matching_files: int
     matching_bytes: int
-    next_page: str | None = None
 
     def __post_init__(self) -> None:
         _require_nonempty(self.key, "key")
         _require_nonnegative(self.matching_leaves, "matching_leaves")
         _require_nonnegative(self.matching_files, "matching_files")
         _require_nonnegative(self.matching_bytes, "matching_bytes")
-        if self.next_page is not None:
-            _require_nonempty(self.next_page, "next_page")
-            if not self.entries:
-                raise ValueError("a tree continuation requires a nonempty page")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1423,12 +1477,9 @@ class RollupProjection:
 class NavigationProjection:
     query_id: str
     payload: NavigationTallies
-    valid_until_ns: int | None = None
 
     def __post_init__(self) -> None:
         _require_nonempty(self.query_id, "query_id")
-        if self.valid_until_ns is not None:
-            _require_positive(self.valid_until_ns, "valid_until_ns")
 
 
 class CountKind(StrEnum):
@@ -1445,6 +1496,15 @@ class CountResult:
 
     def __post_init__(self) -> None:
         _require_nonnegative(self.value, "count value")
+
+
+def bounded_count(total: int, count_cap: int, returned: int) -> CountResult:
+    """*total* as a count result under *count_cap*: exact up to the cap, and past it the
+    strongest lower bound already proved, the cap or the *returned* rows."""
+
+    if total <= count_cap:
+        return CountResult(CountKind.EXACT, total)
+    return CountResult(CountKind.AT_LEAST, max(count_cap, returned))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1472,7 +1532,6 @@ class RecentProjection:
     entries: tuple[RecentRecord, ...]
     total_matches: CountResult
     gitignored_directories: tuple[str, ...] = ()
-    valid_until_ns: int | None = None
 
     def __post_init__(self) -> None:
         _require_nonempty(self.query_id, "query_id")
@@ -1482,8 +1541,6 @@ class RecentProjection:
             raise ValueError("gitignored_directories entries must be unique")
         for path in self.gitignored_directories:
             require_canonical_inventory_path(path, "gitignored directory", allow_root=False)
-        if self.valid_until_ns is not None:
-            _require_positive(self.valid_until_ns, "valid_until_ns")
 
     @property
     def truncated(self) -> bool:

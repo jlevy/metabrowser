@@ -75,12 +75,12 @@ Configuration separates state identity from execution policy:
 | Observation | watch mode | Reported through source, freshness, and diagnostics |
 | Selection | depth, row, and work bounds carried by each query | Changes one answer without changing the opened root’s identity |
 
-Query `max_rows` bounds each returned page independently, and complete directory-style
-consumers follow every continuation.
-Metabrowser route and initial-stream tree assembly use `INVENTORY_TREE_PAGE_ROWS` rather
-than reusing the discovery budget.
-One `ReadRequest` contains at most `MAX_QUERIES_PER_READ` queries, which also bounds a
-dirty-path projection batch.
+A directory or catalog query’s `max_rows` bounds each returned page independently, and
+complete consumers follow every continuation; a filtered or grouped tree does not page
+([Closed Query Algebra](#closed-query-algebra)). Metabrowser route and initial-stream
+directory assembly use `INVENTORY_TREE_PAGE_ROWS` rather than reusing the discovery
+budget. One `ReadRequest` contains at most `MAX_QUERIES_PER_READ` queries, which also
+bounds a dirty-path projection batch.
 The opened provider discovers without a depth limit.
 Discovery and observation both apply `hidden_allowlist`; a name that changes scope
 cannot be fingerprinted without also changing observation behavior.
@@ -117,8 +117,8 @@ version-check-and-retry, provided that:
 
 A version-pinned request either returns that version or raises
 `VersionUnavailableError`. It never continues on a newer version.
-This rule lets the coordinator assemble complete paged catalogs and trees without
-joining generations.
+This rule lets the coordinator assemble complete paged catalogs and directory trees
+without joining generations.
 `InventoryReadSession` leases the root and retains an immutable sparse-overlay snapshot
 while those pages assemble.
 It does not hold the coordinator lock across provider I/O; root replacement and shutdown
@@ -162,8 +162,9 @@ Browsing a tree larger than the cap, rather than stopping at it, is planned
 `ReadRequest.queries` accepts only the registered records below.
 Each record has a request-local `query_id`, identifiers must be unique within a bundled
 read, and the bundle itself has the `MAX_QUERIES_PER_READ` bound.
-Output bounds are mandatory at the provider boundary even when an HTTP route later
-assembles a complete response from version-pinned pages.
+A bound on the output, or on the work that produces it, is mandatory at the provider
+boundary even when an HTTP route later assembles a complete response from version-pinned
+pages.
 
 `ReadRequest()` with no projections is the constant-work checkpoint form.
 It returns only the coherent version, cursor, lifecycle state, and work envelope.
@@ -174,8 +175,8 @@ must not traverse inventory entries or manufacture a diagnostics dependency.
 | --- | --- | --- | --- |
 | `entry` | `EntryQuery` | One relative path | Present, absent, or unknown lookup plus filesystem facts |
 | `directory` | `DirectoryQuery` | Positive depth, page-row, and work bounds | Directory-first, canonical UTF-8 name-ordered rows and an opaque continuation |
-| `filtered_tree` | `FilteredTreeQuery` | Positive depth, page-row, and work bounds | Matching tree rows and selected scalar totals |
-| `grouped_tree` | `GroupedTreeQuery` | Positive depth, page-row, and work bounds; one to `MAX_TREE_GROUPS` groups | Each group’s filtered tree from one pass: its first page, totals, and a filtered-tree continuation |
+| `filtered_tree` | `FilteredTreeQuery` | Positive depth and work bounds | Every matching tree row and selected scalar totals, complete or a typed limit |
+| `grouped_tree` | `GroupedTreeQuery` | Positive depth and work bounds; one to `MAX_TREE_GROUPS` groups | Each group’s filtered tree from one pass: its rows and totals, complete or a typed limit |
 | `rollup` | `RollupQuery` | Nonnegative depth and ranking bounds; positive node and work bounds; an ignored scope, `include` or `exclude`, and an encoding, `json` or `compact` | Typed File Rollup Format record for one directory |
 | `navigation` | `NavigationQuery` | Positive tally-row and work bounds | Typed population, extension, family, preset, and recency record |
 | `recent` | `RecentQuery` | Positive row, count, and work bounds plus explicit observation time | Newest matching files and an exact-or-lower-bound product count; truncation is derived |
@@ -186,18 +187,23 @@ must not traverse inventory entries or manufacture a diagnostics dependency.
 registered query. The row orders above are total, and the module docstring of
 `contract.py` states them.
 
+A filtered or grouped tree is one complete-or-limit read: every row it keeps at the
+read’s version, or a `QueryLimitProjection` when `max_work` does not cover them, and
+never a page, so it cannot fail with `VersionUnavailableError`. Paging bounded nothing,
+since every caller read each page before it answered, and `max_work` bounds the rows as
+it bounds the work. A kept folder row describes the selection alone: its totals and age
+are over the files it keeps, and it has no unignored split (`FilteredTreeProjection`).
+The filter’s rules are the contract’s: `InventoryFilter` cuts each time window
+(`recency_cutoff_ns`, `band_cutoff_ns`, and `floor_ns`) and says whether it drops every
+symlink (`rejects_symlinks`), and `extension_matches_by_suffix` says which extensions
+keep longer ones, so every provider reads one copy of each.
+
 A grouped tree is Group by’s read (`metabrowser/tree_groups.py`). It answers each group
 exactly as the `FilteredTreeQuery` that `GroupedTreeQuery.group_query` names, from one
 pass over the index: the shared filter is tested once per leaf, and each group adds only
 its type group and age band.
-A group whose rows outrun the page bound carries that filtered tree’s continuation at
-the grouped read’s version, so a caller completes every group from one engine version.
 A folder stands in every group that holds something under it, with that group’s totals,
 so grouped rows take no host decoration join.
-`/api/tree` admits one grouped assembly at a time per runtime
-(`InventoryRuntime.grouped_tree_admission`), so overlapping grouped reads take turns;
-the Python engine’s reason, its retained continuations, is in
-[Retained State](arch-inventory-engine-python.md#retained-state).
 
 Recency filters carry `as_of_ns`; an unchanged engine version does not freeze a
 time-dependent answer.
@@ -210,11 +216,6 @@ and ignored state. The name derives from the canonical path; directory aggregate
 host preview and activity decorations are absent because the Recent response consumes
 neither. `tests/test_browser_recent.py` checks the wire fields and the absence of a
 coordinator decoration join, alongside filtering and ordering.
-Providers may return `valid_until_ns` when the answer has a known expiry.
-The coordinator includes that time boundary in request fingerprints, validators, and
-retained-body keys. A caller assembling a time-dependent result from several
-version-pinned pages chooses one `as_of_ns` before the first page and reuses it for
-every page in that assembly.
 
 Catalog terminal extensions follow `catalog_terminal_suffix`, which spells the rule
 rather than leaving it to a path library, so `archive.tar.gz` has `.gz` and `.gitignore`
@@ -389,7 +390,7 @@ The performance gate shared by every provider is in the
 
 | Consumer | Queries |
 | --- | --- |
-| `/api/tree` | Version-pinned `DirectoryQuery` or `FilteredTreeQuery` pages, with `NavigationQuery` at the same host boundary for root tallies; with `group_by`, one `GroupedTreeQuery` and its groups’ version-pinned continuations |
+| `/api/tree` | Version-pinned `DirectoryQuery` pages or one `FilteredTreeQuery`, with `NavigationQuery` at the same host boundary for root tallies; with `group_by`, one `GroupedTreeQuery` |
 | `/api/rollup` and folder hooks | `RollupQuery` |
 | `/api/recent` | `RecentQuery` |
 | Quick File catalog | Empty checkpoint read followed, on a cache miss, by version-pinned `CatalogQuery` pages of `budget.max_files` rows, so a catalog that fits the budget is one page |
@@ -402,8 +403,8 @@ The performance gate shared by every provider is in the
 Safe-path validation and file-content reads remain above the engine.
 No inventory-serving route performs a second filesystem walk or reads a concrete
 provider directly.
-Every provider implements flat filtered-tree and catalog continuations
-natively with the requested version and mandatory row bound.
+Every provider implements directory and catalog continuations natively
+with the requested version and mandatory row bound.
 An adapter cannot materialize an unbounded result, retain a mirror solely to page it, or
 claim a truncated first page is terminal.
 Continuations are opaque, one-shot, and version-pinned; a provider that no longer holds
@@ -441,7 +442,7 @@ verifies that every row resolves to a provider-parametrized test in
 | Test |
 | --- |
 | `test_checkpoint_read_returns_only_a_coherent_constant_work_envelope` |
-| `test_paged_time_dependent_reads_reuse_one_as_of` |
+| `test_a_filtered_tree_s_folder_rows_describe_only_the_selection` |
 | `test_provider_semantic_digest` |
 | `test_provider_derives_registry_identity_from_supplied_content` |
 | `test_provider_uses_supplied_registry_content_for_classification` |

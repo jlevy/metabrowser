@@ -52,10 +52,7 @@ from metabrowser.inventory_engine.runtime import (
     default_inventory_config,
     inventory_provider_from_environment,
 )
-from metabrowser.inventory_engine.tree_page_assembly import (
-    TreePageQuery,
-    assemble_tree_pages,
-)
+from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
 from metabrowser.tree import build_inventory_tree_from_entries
 from metabrowser.tree_filter import TreeFilter
 from metabrowser.walker import (
@@ -433,17 +430,17 @@ async def build_tree_envelope(
         companion_queries: tuple[ReadQuery, ...] = (
             EntryQuery(query_id="walk-parent", path=subpath),
         )
-        page_query: TreePageQuery | None = None
+        filtered_query: FilteredTreeQuery | None = None
+        page_query: DirectoryQuery | None = None
         as_of_ns = time.time_ns() if now_sec is None else int(now_sec * 1_000_000_000)
         if active_filter:
             assert tree_filter is not None
             extensions = tuple(value for value in tree_filter.types if value.startswith("."))
             filenames = tuple(value for value in tree_filter.types if not value.startswith("."))
-            page_query = FilteredTreeQuery(
+            filtered_query = FilteredTreeQuery(
                 query_id=projection_id,
                 path=subpath,
                 max_depth=max(1, max_depth),
-                max_rows=max_files,
                 filter=InventoryFilter(
                     extensions=extensions,
                     filenames=filenames,
@@ -463,6 +460,7 @@ async def build_tree_envelope(
                 max_rows=max_files,
             )
 
+        # A directory pages; a filtered tree is one read beside the parent's entry.
         assembly = (
             await assemble_tree_pages(
                 runtime.coordinator,
@@ -475,18 +473,29 @@ async def build_tree_envelope(
         read = (
             assembly.first_read
             if assembly is not None
-            else await runtime.coordinator.read(ReadRequest(queries=companion_queries))
+            else await runtime.coordinator.read(
+                ReadRequest(
+                    queries=(
+                        companion_queries
+                        if filtered_query is None
+                        else (*companion_queries, filtered_query)
+                    )
+                )
+            )
         )
         parent = read.result.completed_projection("walk-parent")
         if not isinstance(parent, EntryProjection):
             raise TypeError("the walk parent query returned the wrong projection")
         entries = ()
         filtered_projection: FilteredTreeProjection | None = None
-        if assembly is not None:
-            projection = assembly.projection
-            if isinstance(projection, FilteredTreeProjection):
-                filtered_projection = projection
-            entries = projection.entries
+        if filtered_query is not None:
+            filtered = read.result.completed_projection(filtered_query.query_id)
+            if not isinstance(filtered, FilteredTreeProjection):
+                raise TypeError("the walk filtered query returned the wrong projection")
+            filtered_projection = filtered
+            entries = filtered.entries
+        elif assembly is not None:
+            entries = assembly.projection.entries
         tree = build_inventory_tree_from_entries(
             entries=entries,
             parent_rel=subpath,

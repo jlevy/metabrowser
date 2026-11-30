@@ -187,17 +187,12 @@ and test fixtures use `conftest.SyntheticIndexWriter` for the same reason.
 - **Versions** come from one process-wide sequence, `_ROLLUP_REVISIONS`, with a session
   identity per store, so a tag never repeats for different content across roots or
   handles.
-- **Continuations** are retained in `_page_memos`, bounded by `_PAGE_MEMO_CAPACITY` and
-  `MAX_ASSEMBLED_ROWS`. A page consumes its single-use cursor, and eviction raises
-  `VersionUnavailableError`, whose message names the eviction for a cursor among the
-  last `_EVICTED_PAGE_TOKEN_MEMORY` evicted, so it does not read as a change to the
-  files. A grouped tree retains every outrunning group’s rows at once, against the
-  `MAX_ASSEMBLED_ROWS` bound that every continuation shares, which is why `/api/tree`
-  admits one grouped assembly at a time per runtime
-  (`InventoryRuntime.grouped_tree_admission`) and overlapping grouped reads take turns
-  rather than evicting each other’s pages.
-  A grouped read whose own continuations do not fit evicts its oldest, retries, and
-  fails with `VersionUnavailableError`.
+- **Continuations** of directory and catalog pages are retained in `_page_memos`,
+  bounded by `_PAGE_MEMO_CAPACITY` and `MAX_ASSEMBLED_ROWS`. A page consumes its
+  single-use cursor, and eviction raises `VersionUnavailableError`, whose message names
+  the eviction for a cursor among the last `_EVICTED_PAGE_TOKEN_MEMORY` evicted, so it
+  does not read as a change to the files.
+  A filtered or grouped tree retains nothing: it answers whole in one read.
 - **Change history** is bounded by the change-queue size; a cursor older than the
   history, or from another session, gets a reset.
 

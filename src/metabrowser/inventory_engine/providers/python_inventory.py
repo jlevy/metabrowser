@@ -106,9 +106,12 @@ from metabrowser.inventory_engine.contract import (
     VersionUnavailableError,
     WorkCounters,
     ascii_casefold,
+    bounded_count,
     catalog_terminal_suffix,
+    extension_matches_by_suffix,
     inventory_scope_fingerprint,
     native_inventory_path,
+    window_cutoff_ns,
 )
 from metabrowser.inventory_rollup import (
     RollupEncoding,
@@ -144,8 +147,6 @@ from metabrowser.wire_models import (
 
 LOG = logging.getLogger(__name__)
 
-# Unit conversion for comparing second-based filter windows with inventory mtimes.
-_NANOSECONDS_PER_SECOND = 1_000_000_000
 # The first exact v0.7 release comparison found one 928.9 ms tally pass on a
 # 123,658-file corpus and a 291.7 ms unrelated-request delay. At that cold-tail
 # rate, 2,048 entries are about 15 ms of work. GitHub's shared Linux runner
@@ -354,7 +355,7 @@ def _with_recency(
 
     rows: list[list[object]] = []
     for window_key, seconds in recency_windows:
-        cutoff_ns = current_ns - int(seconds * _NANOSECONDS_PER_SECOND)
+        cutoff_ns = window_cutoff_ns(current_ns, seconds)
         tracked = len(base.tracked_mtimes) - bisect_left(base.tracked_mtimes, cutoff_ns)
         ignored = len(base.ignored_mtimes) - bisect_left(base.ignored_mtimes, cutoff_ns)
         rows.append([window_key, tracked, ignored])
@@ -437,21 +438,6 @@ class _DirectoryPageMemo:
 
 
 @dataclass(frozen=True, slots=True)
-class _FilteredTreePageMemo:
-    """One multi-page filtered projection at a coherent provider version."""
-
-    version: EngineVersion
-    state: IndexState
-    query: FilteredTreeQuery
-    rows: tuple[InventoryEntry, ...]
-    matching_leaves: int
-    matching_files: int
-    matching_bytes: int
-    token: str
-    offset: int
-
-
-@dataclass(frozen=True, slots=True)
 class _CatalogPageMemo:
     """One multi-page catalog projection at a coherent provider version."""
 
@@ -464,7 +450,7 @@ class _CatalogPageMemo:
     offset: int
 
 
-type _PageMemo = _DirectoryPageMemo | _FilteredTreePageMemo | _CatalogPageMemo
+type _PageMemo = _DirectoryPageMemo | _CatalogPageMemo
 
 
 @dataclass(slots=True)
@@ -609,7 +595,14 @@ class _TreeSelection:
         semantic: Callable[[FsEntry], InventoryEntry],
     ) -> list[InventoryEntry]:
         """The kept *rows*, in their order: each folder with its totals over the kept
-        files, and each kept leaf. *rows* lists folders to the listed depth."""
+        files, and each kept leaf. *rows* lists folders to the listed depth.
+
+        A kept folder describes the selection alone: its totals and its age (`mtime_ns`
+        and `newest_mtime_ns`, the newest kept file's, 0 and `None` when it keeps only
+        links) are over the kept files, and it has no unignored split. The folder's own
+        mtime and unfiltered unignored totals, beside filtered totals, told no consumer
+        anything and let a row say four files and six unignored.
+        """
 
         selected: list[InventoryEntry] = []
         totals_by_path = self.listed_totals()
@@ -622,8 +615,11 @@ class _TreeSelection:
                 selected.append(
                     replace(
                         semantic(entry),
+                        mtime_ns=totals.newest_mtime_ns or 0,
                         total_files=totals.file_count,
                         total_size=totals.size,
+                        unignored_files=None,
+                        unignored_size=None,
                         newest_mtime_ns=totals.newest_mtime_ns,
                         empty=False,
                     )
@@ -641,7 +637,6 @@ class _CompiledInventoryFilter:
     extensions: frozenset[str]
     semantic_suffixes: tuple[str, ...]
     filenames: frozenset[str]
-    type_families: frozenset[str]
     cutoff_ns: int | None
     # An age band: entries modified before `band_cutoff_ns` are older than its near edge,
     # and entries modified at or after `floor_ns` are newer than its far edge.
@@ -850,14 +845,6 @@ def _catalog_selection(query: CatalogQuery) -> tuple[object, ...]:
         query.size_less_than,
         query.count_cap,
     )
-
-
-def _bounded_count(total: int, count_cap: int, returned: int) -> CountResult:
-    """Report an exact count or the strongest lower bound already proved."""
-
-    if total <= count_cap:
-        return CountResult(CountKind.EXACT, total)
-    return CountResult(CountKind.AT_LEAST, max(count_cap, returned))
 
 
 def _catalog_entry_filter(query: CatalogQuery) -> Callable[[FsEntry], bool]:
@@ -1624,10 +1611,7 @@ class _PythonInventoryStore:
         if (
             len(request.queries) != 1
             or request.at_version is None
-            or not isinstance(
-                request.queries[0],
-                (DirectoryQuery, FilteredTreeQuery, CatalogQuery),
-            )
+            or not isinstance(request.queries[0], (DirectoryQuery, CatalogQuery))
             or request.queries[0].after is None
         ):
             return None
@@ -1672,39 +1656,6 @@ class _PythonInventoryStore:
                     projection = DirectoryProjection(
                         query_id=query.query_id,
                         entries=tuple(_semantic_entry(entry) for entry in rows),
-                        next_page=next_page,
-                    )
-            elif isinstance(query, FilteredTreeQuery):
-                if not isinstance(memo, _FilteredTreePageMemo) or not (
-                    memo.version == request.at_version
-                    and memo.query.path == query.path
-                    and memo.query.max_depth == query.max_depth
-                    and memo.query.filter == query.filter
-                    and memo.token == query.after
-                ):
-                    raise self._unavailable_cursor_locked("filtered-tree", after)
-                rows = memo.rows[memo.offset : memo.offset + query.max_rows]
-                if len(rows) > query.max_work:
-                    projection = QueryLimitProjection(
-                        query_id=query.query_id,
-                        query_kind=query.kind,
-                        max_work=query.max_work,
-                        rows_visited=query.max_work,
-                    )
-                else:
-                    self._page_memos.pop(after)
-                    next_offset = memo.offset + len(rows)
-                    next_page = uuid.uuid4().hex if next_offset < len(memo.rows) else None
-                    if next_page is not None:
-                        self._retain_page_memo_locked(
-                            replace(memo, token=next_page, offset=next_offset)
-                        )
-                    projection = FilteredTreeProjection(
-                        query_id=query.query_id,
-                        entries=rows,
-                        matching_leaves=memo.matching_leaves,
-                        matching_files=memo.matching_files,
-                        matching_bytes=memo.matching_bytes,
                         next_page=next_page,
                     )
             else:
@@ -2295,9 +2246,9 @@ class _PythonInventoryStore:
         if isinstance(query, DirectoryQuery):
             return self._directory_projection(query, children, image=image)
         if isinstance(query, FilteredTreeQuery):
-            return self._filtered_tree_projection(query, image.entries, image=image)
+            return self._filtered_tree_projection(query, image.entries)
         if isinstance(query, GroupedTreeQuery):
-            return self._grouped_tree_projection(query, image.entries, image=image)
+            return self._grouped_tree_projection(query, image.entries)
         if isinstance(query, RollupQuery):
             options = RollupOptions(
                 depth=query.max_depth,
@@ -2356,7 +2307,7 @@ class _PythonInventoryStore:
             records = tuple(selected_records)
             page = records[: query.max_rows]
             next_offset = len(page)
-            total_matches = _bounded_count(len(records), query.count_cap, len(page))
+            total_matches = bounded_count(len(records), query.count_cap, len(page))
             next_page = uuid.uuid4().hex if next_offset < len(records) else None
             if next_page is not None:
                 with self._page_lock:
@@ -2422,8 +2373,6 @@ class _PythonInventoryStore:
         self,
         query: FilteredTreeQuery,
         entries: Sequence[FsEntry],
-        *,
-        image: _ReadImage,
     ) -> FilteredTreeProjection:
         selection = self._compile_inventory_filter(query.filter)
         ignored_dirs = (
@@ -2440,54 +2389,18 @@ class _PythonInventoryStore:
             max_depth=query.max_depth,
             include_ignored=query.filter.include_ignored,
         )
-        page, next_page = self._first_tree_page(
-            query, kept, kept.rows(rows, _semantic_entry), image=image
-        )
         return FilteredTreeProjection(
             query_id=query.query_id,
-            entries=page,
+            entries=tuple(kept.rows(rows, _semantic_entry)),
             matching_leaves=kept.matching_leaves,
             matching_files=kept.matching_files,
             matching_bytes=kept.matching_bytes,
-            next_page=next_page,
         )
-
-    def _first_tree_page(
-        self,
-        query: FilteredTreeQuery,
-        kept: _TreeSelection,
-        selected: list[InventoryEntry],
-        *,
-        image: _ReadImage,
-    ) -> tuple[tuple[InventoryEntry, ...], str | None]:
-        """A filtered tree's first page, retaining the rest for *query*'s continuation."""
-
-        page = tuple(selected[: query.max_rows])
-        next_offset = len(page)
-        next_page = uuid.uuid4().hex if next_offset < len(selected) else None
-        if next_page is not None:
-            with self._page_lock:
-                self._retain_page_memo_locked(
-                    _FilteredTreePageMemo(
-                        version=image.version,
-                        state=image.state,
-                        query=query,
-                        rows=tuple(selected),
-                        matching_leaves=kept.matching_leaves,
-                        matching_files=kept.matching_files,
-                        matching_bytes=kept.matching_bytes,
-                        token=next_page,
-                        offset=next_offset,
-                    )
-                )
-        return page, next_page
 
     def _grouped_tree_projection(
         self,
         query: GroupedTreeQuery,
         entries: Sequence[FsEntry],
-        *,
-        image: _ReadImage,
     ) -> GroupedTreeProjection:
         """Every group's filtered tree from one pass over *entries*.
 
@@ -2560,22 +2473,17 @@ class _PythonInventoryStore:
                 row = semantic[entry.path] = _semantic_entry(entry)
             return row
 
-        projections: list[TreeGroupProjection] = []
-        for group, group_query, selection in zip(query.groups, group_queries, kept, strict=True):
-            page, next_page = self._first_tree_page(
-                group_query, selection, selection.rows(rows, semantic_once), image=image
+        projections = tuple(
+            TreeGroupProjection(
+                key=group.key,
+                entries=tuple(selection.rows(rows, semantic_once)),
+                matching_leaves=selection.matching_leaves,
+                matching_files=selection.matching_files,
+                matching_bytes=selection.matching_bytes,
             )
-            projections.append(
-                TreeGroupProjection(
-                    key=group.key,
-                    entries=page,
-                    matching_leaves=selection.matching_leaves,
-                    matching_files=selection.matching_files,
-                    matching_bytes=selection.matching_bytes,
-                    next_page=next_page,
-                )
-            )
-        return GroupedTreeProjection(query_id=query.query_id, groups=tuple(projections))
+            for group, selection in zip(query.groups, kept, strict=True)
+        )
+        return GroupedTreeProjection(query_id=query.query_id, groups=projections)
 
     def _group_type_id(self, entry: FsEntry, by_extension: dict[str, str]) -> str:
         """The type group Group by places *entry* in, as `_filter_matches` tests it: a
@@ -2623,10 +2531,6 @@ class _PythonInventoryStore:
             filename_match = ascii_casefold(entry.name) in selection.filenames
             if not extension_match and not filename_match:
                 return False
-        if selection.type_families:
-            family_id = self._registry_family_id(entry.ext)
-            if family_id is None or family_id not in selection.type_families:
-                return False
         return (
             selection.type_group is None
             or self._registry_group_id(entry, selection.group_by_extension) == selection.type_group
@@ -2642,37 +2546,16 @@ class _PythonInventoryStore:
             semantic_suffixes=tuple(
                 extension
                 for extension in extensions
-                if self._registry_family_id(extension) is not None
+                if extension_matches_by_suffix(self._registry, extension)
             ),
             filenames=frozenset(ascii_casefold(value) for value in selection.filenames),
-            type_families=frozenset(selection.type_families),
-            cutoff_ns=(
-                selection.as_of_ns - int(selection.recency_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.recency_seconds is not None
-                else None
-            ),
-            band_cutoff_ns=(
-                selection.as_of_ns - int(selection.band_within_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.band_within_seconds is not None
-                else None
-            ),
-            floor_ns=(
-                selection.as_of_ns - int(selection.older_than_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.older_than_seconds is not None
-                else None
-            ),
+            cutoff_ns=selection.recency_cutoff_ns,
+            band_cutoff_ns=selection.band_cutoff_ns,
+            floor_ns=selection.floor_ns,
             type_group=selection.type_group,
             group_by_extension={},
             minimum_size=selection.minimum_size,
-            # The filters drop symlinks, which are no file of any type, size, or age; a
-            # group keeps them (`_filter_matches`).
-            rejects_symlinks=bool(
-                selection.extensions
-                or selection.filenames
-                or selection.type_families
-                or selection.recency_seconds
-                or selection.minimum_size
-            ),
+            rejects_symlinks=selection.rejects_symlinks,
         )
 
     @staticmethod
@@ -2695,10 +2578,6 @@ class _PythonInventoryStore:
             group = self._registry.classify("", entry.ext).group_id
             by_extension[entry.ext] = group
         return group
-
-    def _registry_family_id(self, extension: str) -> str | None:
-        match = self._registry.match("", extension)
-        return match.kind.family_id if match is not None else None
 
     @staticmethod
     def _effective_ignored_directories(entries: Sequence[FsEntry]) -> dict[str, bool]:
@@ -2769,7 +2648,7 @@ class _PythonInventoryStore:
                 RecentRecord(entry.path, entry.ext, entry.size, entry.mtime_ns, entry.gitignored)
                 for entry in capped
             ),
-            total_matches=_bounded_count(total, query.count_cap, len(capped)),
+            total_matches=bounded_count(total, query.count_cap, len(capped)),
             gitignored_directories=tuple(sorted(ignored_directories)),
         )
 
