@@ -7,18 +7,21 @@ A fake mirror and a fake companion drive the real :class:`MirrorSession` and
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
 
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.mirror_refresh import (
+    FRESHNESS_WINDOW_S,
     MAX_FIRST_IN_A_ROW,
     MAX_PULL_JOBS,
     CommitFetchAnswer,
     MirrorDisplay,
     MirrorRef,
     MirrorSession,
+    NetworkSlots,
     RecordedFreshness,
     RefKind,
     RefreshCoordinator,
@@ -68,10 +71,19 @@ class _Mirror:
             return RecordedFreshness(self.fetched_at, None, None, None)
         return RecordedFreshness(self.fetched_at, "refresh", "succeeded", self.recorded_at)
 
+    async def origin_tip(self, ref: str) -> str | None:
+        raise AssertionError("not reached")
+
     async def ref_tip(self, ref: str) -> str | None:
         return None
 
-    async def list_refs(self, kind: RefKind) -> tuple[MirrorRef, ...]:
+    async def ref_tips(self, refs: Sequence[str]) -> dict[str, str]:
+        return {}
+
+    async def default_ref(self) -> str | None:
+        return None
+
+    async def list_refs(self, kind: RefKind, *, default_ref: str | None) -> tuple[MirrorRef, ...]:
         raise AssertionError("not reached")
 
     async def refresh_running_elsewhere(self) -> bool:
@@ -97,7 +109,7 @@ class _Companion:
     def is_stale(self, now: datetime, *, window_s: float) -> bool:
         return self.stale
 
-    async def refresh(self) -> None:
+    async def refresh(self, asks: object) -> None:
         self.events.append("pull start")
         self.started.set()
         if self.gate is not None:
@@ -138,9 +150,9 @@ async def _attending(
 
 
 async def _settle(coordinator: RefreshCoordinator) -> None:
-    # A job can start another as it ends, as a refresh that follows another process's.
-    for _ in range(3):
-        await coordinator.drain(timeout_s=5)
+    # The drain waits for a job another starts as it ends, as a refresh that follows another
+    # process's.
+    await coordinator.drain(timeout_s=5)
     await coordinator.aclose()
 
 
@@ -153,7 +165,7 @@ def test_the_mirror_waits_its_turn_behind_the_pull_requests_fetch() -> None:
         companion = _Companion(events, stale=True)
         companion.gate = asyncio.Event()
         session = await _attending(_Mirror(events), coordinator, companion)
-        session.request_companion_refresh()
+        session.request_companion_refresh("due")
         await companion.started.wait()
         session.request_refresh(for_selection=True)
         for _ in range(10):
@@ -193,8 +205,8 @@ def test_any_pull_requests_refresh_takes_its_turn_and_counts_only_when_attended(
         await session.observe()
         eight = await pulls.companion(8)
         eight.gate = asyncio.Event()
-        assert session.request_pull_refresh(8) == "started"
-        assert session.request_pull_refresh(8) == "joined"
+        assert session.request_pull_refresh(8, "record") == "started"
+        assert session.request_pull_refresh(8, "record") == "joined"
         await eight.started.wait()
         assert session.pull_refreshing(8) is True and session.pull_refreshing(9) is False
         # It is nothing to the session's own state, and to the status built from it.
@@ -294,7 +306,7 @@ def test_a_commit_fetch_joins_the_mirror_fetch_but_not_the_pull_requests() -> No
             _Mirror(events, fetched_at=_now()), coordinator, companion, serving=True
         )
         await session.observe()
-        session.request_companion_refresh()
+        session.request_companion_refresh("due")
         await companion.started.wait()
         beside = session.request_commit_fetch(retry=False).refresh
         assert session.refreshing() is False and session.companion_refreshing() is True
@@ -324,7 +336,7 @@ class _Gated:
     def is_stale(self, now: datetime, *, window_s: float) -> bool:
         return True
 
-    async def refresh(self) -> None:
+    async def refresh(self, asks: object) -> None:
         self.events.append(f"pull {self.number}")
         await self.gate.wait()
         self.gate.clear()
@@ -415,7 +427,7 @@ class _Stand:
                 await _spin()
                 await self.end_mirror()
             else:
-                assert self.session.request_pull_refresh(7) == "started"
+                assert self.session.request_pull_refresh(7, "record") == "started"
                 await _spin()
                 await self.end(7)
         assert not self.session.refreshing() and not self.session.pull_refreshing(7)
@@ -429,7 +441,7 @@ def test_a_job_waiting_its_turn_holds_no_slot_so_a_list_refresh_starts_at_once()
     async def scenario() -> list[str]:
         stand = _Stand()
         for number in (8, 9, 10, 11):
-            assert stand.session.request_pull_refresh(number) == "started"
+            assert stand.session.request_pull_refresh(number, "record") == "started"
         assert stand.session.request_refresh(for_selection=True) == "started"
         await _spin()
         assert stand.events == ["pull 8"]
@@ -467,7 +479,7 @@ def test_a_store_job_with_the_turn_waits_for_a_slot_and_runs_when_one_frees(
         if mirror_first:
             stand.session.request_refresh(for_selection=True)
             await _spin()
-        stand.session.request_pull_refresh(8)
+        stand.session.request_pull_refresh(8, "record")
         if not mirror_first:
             await _spin()
             stand.session.request_refresh(for_selection=True)
@@ -495,7 +507,7 @@ def test_the_mirrors_refresh_goes_ahead_of_every_queued_pull_request() -> None:
     async def scenario() -> list[str]:
         stand = _Stand()
         for number in (8, 9, 10, 11):
-            assert stand.session.request_pull_refresh(number) == "started"
+            assert stand.session.request_pull_refresh(number, "record") == "started"
         await _spin()
         assert stand.session.request_refresh(for_selection=True) == "started"
         await _spin()
@@ -518,14 +530,14 @@ def test_the_attended_pull_request_goes_ahead_of_queued_ones_even_if_attended_la
         stand = _Stand()
         await stand.session.attend(7)
         for number in (8, 9, 10):
-            assert stand.session.request_pull_refresh(number) == "started"
+            assert stand.session.request_pull_refresh(number, "record") == "started"
         await _spin()
-        assert stand.session.request_pull_refresh(7) == "started"
+        assert stand.session.request_pull_refresh(7, "record") == "started"
         await _spin()
         await stand.end(8)
         await stand.end(7)
         # 9 is next, in order. Attending to 11's job, queued behind it, puts it ahead of 10.
-        assert stand.session.request_pull_refresh(11) == "started"
+        assert stand.session.request_pull_refresh(11, "record") == "started"
         await _spin()
         await stand.session.attend(11)
         await stand.end(9)
@@ -541,10 +553,10 @@ def test_a_job_whose_number_stopped_being_attended_waits_its_place() -> None:
     async def scenario() -> list[str]:
         stand = _Stand()
         await stand.session.attend(7)
-        assert stand.session.request_pull_refresh(8) == "started"
+        assert stand.session.request_pull_refresh(8, "record") == "started"
         await _spin()
-        assert stand.session.request_pull_refresh(9) == "started"
-        assert stand.session.request_pull_refresh(7) == "started"
+        assert stand.session.request_pull_refresh(9, "record") == "started"
+        assert stand.session.request_pull_refresh(7, "record") == "started"
         await _spin()
         await stand.session.attend(20)
         await stand.end(8)
@@ -597,7 +609,7 @@ def test_the_mirror_and_the_attended_pull_request_cannot_starve_each_other() -> 
         stand.session.request_refresh(for_selection=True)
         await _spin()
         assert stand.events == ["mirror"]
-        stand.session.request_pull_refresh(7)
+        stand.session.request_pull_refresh(7, "record")
         await _spin()
         for _ in range(3):
             await stand.end_mirror()
@@ -606,7 +618,7 @@ def test_the_mirror_and_the_attended_pull_request_cannot_starve_each_other() -> 
             await _spin()
             await stand.end(7)
             assert stand.events[-1] == "mirror", "the mirror's goes after the attended job"
-            stand.session.request_pull_refresh(7)
+            stand.session.request_pull_refresh(7, "record")
             await _spin()
         await stand.finish()
         return stand.events
@@ -621,12 +633,12 @@ def test_a_queued_pull_request_waits_through_at_most_one_job_of_each_that_goes_f
         stand = _Stand()
         session = stand.session
         await session.attend(7)
-        assert session.request_pull_refresh(8) == "started"
+        assert session.request_pull_refresh(8, "record") == "started"
         await _spin()
         for number in (9, 10):
-            assert session.request_pull_refresh(number) == "started"
+            assert session.request_pull_refresh(number, "record") == "started"
         session.request_refresh(for_selection=True)
-        session.request_pull_refresh(7)
+        session.request_pull_refresh(7, "record")
         await _spin()
         await stand.end(8)
         await stand.end_mirror()
@@ -634,7 +646,7 @@ def test_a_queued_pull_request_waits_through_at_most_one_job_of_each_that_goes_f
         session.request_refresh(for_selection=True)
         await _spin()
         await stand.end(7)
-        session.request_pull_refresh(7)
+        session.request_pull_refresh(7, "record")
         await _spin()
         await stand.end(9)
         await stand.end_mirror()
@@ -674,16 +686,16 @@ def test_jobs_that_went_first_with_nothing_waiting_do_not_hold_back_the_next_fir
         assert session.request_refresh(for_selection=True) == "started"
         await _spin()
         assert stand.events == ["mirror"]
-        assert session.request_pull_refresh(7) == "started"
+        assert session.request_pull_refresh(7, "record") == "started"
         await _spin()
-        assert session.request_pull_refresh(8) == "started"
+        assert session.request_pull_refresh(8, "record") == "started"
         await _spin()
         # Each that goes first asks again as soon as it can; 8 still goes after one of each.
         await stand.end_mirror()
         session.request_refresh(for_selection=True)
         await _spin()
         await stand.end(7)
-        session.request_pull_refresh(7)
+        session.request_pull_refresh(7, "record")
         await _spin()
         await stand.end_mirror()
         seen = list(stand.events)
@@ -782,10 +794,10 @@ async def _fill_the_queue(stand: _Stand) -> None:
 
     await stand.session.attend(7)
     for number in range(8, 16):
-        assert stand.session.request_pull_refresh(number) == "started"
-    assert stand.session.request_pull_refresh(7) == "started"
+        assert stand.session.request_pull_refresh(number, "record") == "started"
+    assert stand.session.request_pull_refresh(7, "record") == "started"
     await stand.session.attend(20)
-    assert stand.session.request_companion_refresh() == "too_many"
+    assert stand.session.request_companion_refresh("due") == "too_many"
 
 
 def test_a_source_refresh_the_queue_has_no_room_for_says_so_and_starts_nothing() -> None:
@@ -909,7 +921,7 @@ def test_attending_changes_the_number_and_its_refresh_together() -> None:
         attending = asyncio.create_task(session.attend(8))
         await _spin()
         assert session.companion is seven
-        assert session.request_companion_refresh() == "started"
+        assert session.request_companion_refresh("due") == "started"
         assert session.pull_refreshing(7) and not session.pull_refreshing(8)
         pulls.read.set()
         await attending
@@ -928,10 +940,10 @@ def test_a_background_job_yields_the_store_to_a_readers_job_at_once() -> None:
     async def scenario() -> list[str]:
         stand = _Stand()
         session = stand.session
-        assert session.request_pull_refresh(8, background=True) == "started"
+        assert session.request_pull_refresh(8, "due", background=True) == "started"
         await _spin()
         assert stand.events == ["pull 8"] and not session._pull_jobs  # pyright: ignore[reportPrivateUsage]
-        assert session.request_pull_refresh(9) == "started"
+        assert session.request_pull_refresh(9, "record") == "started"
         await _spin()
         assert not session.pull_refreshing(8)
         await stand.end(9)
@@ -947,11 +959,11 @@ def test_a_readers_request_promotes_the_background_job_it_joins() -> None:
     async def scenario() -> list[str]:
         stand = _Stand()
         session = stand.session
-        assert session.request_pull_refresh(8, background=True) == "started"
+        assert session.request_pull_refresh(8, "due", background=True) == "started"
         await _spin()
-        assert session.request_pull_refresh(8) == "joined"
+        assert session.request_pull_refresh(8, "record") == "joined"
         assert session._pull_jobs == {"store:pull/8"}  # pyright: ignore[reportPrivateUsage]
-        assert session.request_pull_refresh(9) == "started"
+        assert session.request_pull_refresh(9, "record") == "started"
         await _spin()
         assert session.pull_refreshing(8)
         await stand.end(8)
@@ -962,14 +974,87 @@ def test_a_readers_request_promotes_the_background_job_it_joins() -> None:
     assert asyncio.run(scenario()) == ["pull 8", "pull 9"]
 
 
+def test_network_slots_preserve_the_default_and_keyword_capacity() -> None:
+    async def scenario() -> None:
+        for slots, capacity in [(NetworkSlots(), 1), (NetworkSlots(value=2), 2)]:
+            for _ in range(capacity):
+                assert not slots.locked()
+                assert await slots.acquire() is True
+            assert slots.locked()
+            for _ in range(capacity):
+                slots.release()
+            assert not slots.locked()
+
+    asyncio.run(scenario())
+
+
+def test_selected_provider_slots_leave_room_for_ordinary_waiters() -> None:
+    async def scenario() -> list[str]:
+        coordinator = RefreshCoordinator(limit=1)
+        order: list[str] = []
+
+        async def record(name: str, *, selected: bool = False) -> None:
+            async with coordinator.selected_slot() if selected else coordinator.slot():
+                order.append(name)
+
+        await coordinator.slot().acquire()
+        async with asyncio.TaskGroup() as group:
+            group.create_task(record("ordinary first"))
+            group.create_task(record("ordinary second"))
+            for i in range(MAX_FIRST_IN_A_ROW + 1):
+                group.create_task(record(f"selected {i}", selected=True))
+            await asyncio.sleep(0)
+            assert order == []
+            coordinator.slot().release()
+        return order
+
+    assert asyncio.run(scenario()) == [
+        "selected 0",
+        "selected 1",
+        "ordinary first",
+        "selected 2",
+        "ordinary second",
+    ]
+
+
+def test_cancelling_a_selected_waiter_before_and_after_handoff_releases_the_slot() -> None:
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator(limit=1)
+        order: list[str] = []
+
+        async def record(name: str, *, selected: bool = False) -> None:
+            async with coordinator.selected_slot() if selected else coordinator.slot():
+                order.append(name)
+
+        slot = coordinator.slot()
+        await slot.acquire()
+        queued = asyncio.create_task(record("cancelled while queued", selected=True))
+        granted = asyncio.create_task(record("cancelled at handoff", selected=True))
+        ordinary = asyncio.create_task(record("ordinary"))
+        await asyncio.sleep(0)
+        queued.cancel()
+        slot.release()
+        granted.cancel()
+        results = await asyncio.wait_for(
+            asyncio.gather(queued, granted, ordinary, return_exceptions=True), timeout=2
+        )
+        assert isinstance(results[0], asyncio.CancelledError)
+        assert isinstance(results[1], asyncio.CancelledError)
+        assert results[2] is None
+        assert order == ["ordinary"]
+        assert not slot.locked()
+
+    asyncio.run(scenario())
+
+
 def test_a_background_job_waits_behind_every_other_and_holds_no_slot() -> None:
     async def scenario() -> tuple[list[str], int]:
         stand = _Stand()
         session = stand.session
-        assert session.request_pull_refresh(7) == "started"
+        assert session.request_pull_refresh(7, "record") == "started"
         await _spin()
-        assert session.request_pull_refresh(8, background=True) == "started"
-        assert session.request_pull_refresh(9) == "started"
+        assert session.request_pull_refresh(8, "due", background=True) == "started"
+        assert session.request_pull_refresh(9, "record") == "started"
         await _spin()
         await stand.end(7)
         await stand.end(9)
@@ -989,15 +1074,62 @@ def test_a_background_job_waits_behind_every_other_and_holds_no_slot() -> None:
     assert asyncio.run(scenario()) == (["pull 7", "pull 9", "pull 8"], 2)
 
 
+def test_the_restart_of_a_pull_job_a_reader_joined_runs_however_many_reader_jobs_run_then() -> None:
+    """Review A5 of #762: the reader's job for 50 took its place among the reader's jobs
+    when the reader joined it as it stopped. By the time it has unwound,
+    :data:`MAX_PULL_JOBS` other reader jobs run, one of them a prefetch a reader promoted,
+    which no bound refuses. The restart is no new start, so it is not refused either."""
+
+    async def scenario() -> tuple[list[str], int, bool, list[str]]:
+        stand = _Stand()
+        session = stand.session
+        coordinator = stand.coordinator
+        key = stand.pulls.key(50)
+        assert session.request_pull_refresh(50, "due", background=True) == "started"
+        await _spin()
+        assert stand.events == ["pull 50"]
+        # A reader's job for another pull request arrives: 50's is told to stop.
+        assert session.request_pull_refresh(1, "record") == "started"
+        await asyncio.sleep(0)
+        stopped = coordinator.job(key)
+        assert stopped is not None and stopped.cancelling()
+        assert session.request_pull_refresh(50, "record") == "joined"
+        # The reader's other jobs fill the bound with 50's...
+        starts = [
+            session.request_pull_refresh(number, "record") for number in range(2, MAX_PULL_JOBS)
+        ]
+        assert session.request_pull_refresh(99, "record") == "too_many"
+        # ...and one more joins it, a prefetch a reader opened.
+        assert session.request_pull_refresh(100, "due", background=True) == "started"
+        assert session.request_pull_refresh(100, "record") == "joined"
+        others = len(session._pull_jobs - {key})
+        # Its done callbacks, the restart among them, run before this wait's.
+        await asyncio.wait({stopped}, timeout=5)
+        assert stopped.done()
+        restarted = coordinator.job(key)
+        for _ in range(MAX_PULL_JOBS + 3):
+            for pull in stand.pulls.by_number.values():
+                pull.gate.set()
+            await _spin()
+        await stand.finish()
+        return starts, others, restarted is not None and restarted is not stopped, stand.events
+
+    starts, others, restarted, events = asyncio.run(scenario())
+    assert starts == ["started"] * (MAX_PULL_JOBS - 2)
+    assert others == MAX_PULL_JOBS
+    assert restarted is True
+    assert events.count("pull 50") == 2, events
+
+
 def test_background_jobs_count_toward_no_bound() -> None:
     async def scenario() -> tuple[str, str]:
         stand = _Stand()
         session = stand.session
-        background = session.request_pull_refresh(100, background=True)
+        background = session.request_pull_refresh(100, "due", background=True)
         for number in range(1, MAX_PULL_JOBS + 1):
-            assert session.request_pull_refresh(number) == "started"
+            assert session.request_pull_refresh(number, "record") == "started"
         await _spin()
-        refused = session.request_pull_refresh(MAX_PULL_JOBS + 1)
+        refused = session.request_pull_refresh(MAX_PULL_JOBS + 1, "record")
         await stand.finish()
         return background, refused
 
@@ -1041,3 +1173,619 @@ def test_the_turn_gives_background_waiters_nothing_ahead_of_others() -> None:
         "background 1",
         "background 2",
     ]
+
+
+# ── The idle refresh ─────────────────────────────────────────────────
+
+
+class _HeldFetch(_Mirror):
+    """A mirror whose fetch holds until released, and says when it was stopped."""
+
+    def __init__(self, events: list[str], *, outcome: str = "succeeded") -> None:
+        super().__init__(events)
+        self.gate = asyncio.Event()
+        self.started = asyncio.Event()
+        self.outcome = outcome
+
+    async def refresh(self) -> RefreshResult:
+        self.events.append("mirror start")
+        self.started.set()
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.events.append("mirror stopped")
+            raise
+        self.events.append("mirror end")
+        return RefreshResult(self.outcome, _now())
+
+
+async def _idle_for(session: MirrorSession, seconds: float) -> None:
+    """Run the server's idle timer for *seconds*, then stop it as shutdown does."""
+
+    timer = asyncio.create_task(session.run_idle_refresh())
+    await asyncio.sleep(seconds)
+    timer.cancel()
+    await asyncio.gather(timer, return_exceptions=True)
+
+
+def test_an_idle_server_fetches_a_mirror_older_than_the_idle_interval_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no page asking, the server's own timer fetches a mirror that has grown old,
+    and then not again until the interval has passed."""
+
+    monkeypatch.setattr("metabrowser.mirror_refresh.IDLE_CHECK_FLOOR_S", 0.01)
+
+    async def scenario() -> list[str]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(_Mirror(events), coordinator, fetch_on_miss=True)
+        await session.observe()
+        await _idle_for(session, 0.3)
+        await coordinator.aclose()
+        return events
+
+    assert asyncio.run(scenario()) == ["mirror"]
+
+
+def test_an_idle_server_leaves_a_mirror_inside_the_idle_interval_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("metabrowser.mirror_refresh.IDLE_CHECK_FLOOR_S", 0.01)
+
+    async def scenario() -> list[str]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(_Mirror(events, fetched_at=_now()), coordinator)
+        await session.observe()
+        await _idle_for(session, 0.2)
+        await coordinator.aclose()
+        return events
+
+    assert asyncio.run(scenario()) == []
+
+
+def test_the_idle_refresh_follows_another_processs_fetch_instead_of_repeating_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The store's record is read again when the fetch comes due: one another process
+    wrote meanwhile is this server's too, and the origin is not asked again."""
+
+    monkeypatch.setattr("metabrowser.mirror_refresh.IDLE_CHECK_FLOOR_S", 0.01)
+
+    async def scenario() -> tuple[list[str], str | None]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _Mirror(events)
+        session = MirrorSession(mirror, coordinator)
+        await session.observe()
+        # Another process fetched the store since this server last read its record.
+        mirror.fetched_at = _now()
+        await _idle_for(session, 0.2)
+        await coordinator.aclose()
+        return events, session.last_fetch_at()
+
+    events, fetched = asyncio.run(scenario())
+    assert events == []
+    assert fetched is not None and fetched != _OLD
+
+
+def test_a_failed_idle_fetch_is_tried_again_only_after_the_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("metabrowser.mirror_refresh.IDLE_CHECK_FLOOR_S", 0.01)
+
+    class _Unreachable(_Mirror):
+        async def refresh(self) -> RefreshResult:
+            self.events.append("mirror")
+            return RefreshResult("network_unreachable", _now())
+
+    async def scenario() -> list[str]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(_Unreachable(events), coordinator)
+        await session.observe()
+        await _idle_for(session, 0.3)
+        first = list(events)
+        # The same server with a short interval tries again, so it is the interval that held it.
+        monkeypatch.setattr("metabrowser.mirror_refresh.STORE_IDLE_REFRESH_S", 0.02)
+        await _idle_for(session, 0.3)
+        await coordinator.aclose()
+        return [*first, "|", *events[len(first) :]]
+
+    events = asyncio.run(scenario())
+    assert events[:2] == ["mirror", "|"]
+    assert len(events) > 2
+
+
+def test_the_idle_fetch_gives_way_to_a_readers_job_at_the_store() -> None:
+    """Background work: when a job a reader waits on wants the store, the idle fetch is
+    stopped, not waited for, and it is nobody's refresh to report as cancelled."""
+
+    async def scenario() -> tuple[list[str], object, bool]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        companion = _Companion(events, stale=True)
+        session = await _attending(mirror, coordinator, companion, serving=True)
+        assert session.request_idle_refresh() == "started"
+        await mirror.started.wait()
+        refreshing = session.refreshing()
+        session.request_companion_refresh("due")
+        await _settle(coordinator)
+        return events, session._last_outcome(), refreshing
+
+    events, outcome, refreshing = asyncio.run(scenario())
+    assert events == ["mirror start", "mirror stopped", "pull start", "pull end"]
+    assert outcome is None
+    assert refreshing is True
+
+
+def test_the_idle_fetch_takes_no_network_slot() -> None:
+    """A job a reader waits on holding every slot does not hold the idle fetch back, and
+    the idle fetch holds none a reader's job would wait for."""
+
+    async def scenario() -> list[str]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator(limit=1)
+        release = asyncio.Event()
+
+        async def a_list() -> None:
+            events.append("list start")
+            await release.wait()
+
+        coordinator.start("list", a_list)
+        await _spin()
+        session = MirrorSession(_Mirror(events), coordinator, fetch_on_miss=True)
+        session.request_idle_refresh()
+        await _spin()
+        seen = list(events)
+        release.set()
+        await _settle(coordinator)
+        return seen
+
+    assert asyncio.run(scenario()) == ["list start", "mirror"]
+
+
+def test_a_readers_refresh_that_joins_the_idle_fetch_makes_it_theirs() -> None:
+    """From then on a page waits on it, so it goes first and nothing stops it."""
+
+    async def scenario() -> tuple[list[str], str, object]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        companion = _Companion(events, stale=True)
+        session = await _attending(mirror, coordinator, companion, serving=True)
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        joined = session.request_refresh(for_selection=True)
+        session.request_companion_refresh("due")
+        await _spin()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return events, joined, session._last_outcome()
+
+    events, joined, outcome = asyncio.run(scenario())
+    assert joined == "joined"
+    assert events == ["mirror start", "mirror end", "pull start", "pull end"]
+    assert isinstance(outcome, dict) and outcome["outcome"] == "succeeded"
+
+
+# ── A request that joins the idle fetch ──────────────────────────────
+
+
+async def _stopping_idle_fetch(
+    events: list[str], coordinator: RefreshCoordinator
+) -> tuple[MirrorSession, _HeldFetch]:
+    """A session whose idle fetch a reader's pull-request job has just told to stop: the
+    cancellation is asked for and not yet delivered, which takes one more loop step."""
+
+    mirror = _HeldFetch(events)
+    session = await _attending(mirror, coordinator, _Companion(events, stale=True), serving=True)
+    assert session.request_idle_refresh() == "started"
+    await mirror.started.wait()
+    session.request_companion_refresh("due")
+    await asyncio.sleep(0)
+    return session, mirror
+
+
+def test_a_readers_refresh_that_joins_an_idle_fetch_being_stopped_is_fetched_all_the_same() -> None:
+    """Review A1 of #721: the reader's Refresh was answered ``joined``, the fetch it joined
+    was then cancelled, nothing fetched, and status reported a cancelled refresh."""
+
+    async def scenario() -> tuple[list[str], str, object, bool]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session, mirror = await _stopping_idle_fetch(events, coordinator)
+        joined = session.request_refresh(for_selection=True)
+        await _spin()
+        running = session.refreshing()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return events, joined, session._last_outcome(), running
+
+    events, joined, outcome, running = asyncio.run(scenario())
+    assert joined == "joined"
+    assert running is True, "the reader's fetch runs once the stopped one has unwound"
+    assert events.count("mirror start") == 2 and events[:2] == ["mirror start", "mirror stopped"]
+    assert "mirror end" in events
+    assert isinstance(outcome, dict) and outcome["outcome"] == "succeeded"
+
+
+def test_a_page_ask_that_joins_an_idle_fetch_being_stopped_reports_no_cancelled_refresh() -> None:
+    """Review A1 of #721: a page whose reader pressed nothing showed a failed refresh."""
+
+    async def scenario() -> tuple[list[str], str, object, bool]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session, mirror = await _stopping_idle_fetch(events, coordinator)
+        answer = await session.page_ask()
+        await _spin()
+        quiet = session._refresh_quiet()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return events, answer, session._last_outcome(), quiet
+
+    events, answer, outcome, quiet = asyncio.run(scenario())
+    assert answer == "joined"
+    assert "mirror end" in events
+    assert isinstance(outcome, dict) and outcome["outcome"] == "succeeded"
+    # The page's fetch, which nobody pressed for, stays quiet.
+    assert quiet is True
+
+
+def test_a_url_selection_that_joins_an_idle_fetch_being_stopped_is_not_left_pending() -> None:
+    """Review A1 of #721: the selection was marked pending for a fetch that never ran."""
+
+    async def scenario() -> tuple[list[str], str | None]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        opened: list[str] = []
+
+        async def opener() -> None:
+            opened.append("asked")
+            return None
+
+        mirror = _HeldFetch(events)
+        session = MirrorSession(
+            mirror,
+            coordinator,
+            fetch_on_miss=True,
+            pending_selection=opener,
+            pull_requests=_Set(_Companion(events, stale=True)),
+        )
+        await session.attend(7)
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        session.request_companion_refresh("due")
+        await asyncio.sleep(0)
+        session.start_pending_selection()
+        await _spin()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return opened, session._selection_state
+
+    opened, state = asyncio.run(scenario())
+    assert opened == ["asked"], "the fetch the selection waited for ran to its end"
+    assert state == "not_found"
+
+
+def test_a_readers_refresh_that_joins_a_queued_idle_fetch_stops_background_work() -> None:
+    """Review A3 of #721: an idle fetch queues as background work and stops nothing; the
+    reader's Refresh that joins it must stop the background job holding the turn, as it
+    does when no idle fetch is queued, and not wait for that job to finish."""
+
+    async def scenario(*, idle_queued: bool) -> tuple[list[str], list[str]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(_Mirror(events), coordinator, fetch_on_miss=True)
+        stopped: list[str] = []
+        release = asyncio.Event()
+
+        async def prefetch() -> None:
+            async with session.background_store_turn(lambda: stopped.append("prefetch")):
+                events.append("prefetch start")
+                await release.wait()
+
+        task = asyncio.create_task(prefetch())
+        await _spin()
+        if idle_queued:
+            session.request_idle_refresh()
+            await _spin()
+            assert stopped == [], "background work does not stop background work"
+        session.request_refresh(for_selection=True)
+        await _spin()
+        seen = list(stopped)
+        release.set()
+        await task
+        await _settle(coordinator)
+        return seen, events
+
+    for idle_queued in (True, False):
+        stopped, events = asyncio.run(scenario(idle_queued=idle_queued))
+        assert stopped == ["prefetch"], f"idle fetch queued: {idle_queued}"
+        assert events == ["prefetch start", "mirror"]
+
+
+def test_a_readers_request_that_joins_a_queued_background_pull_stops_background_work() -> None:
+    """The same gap for a prefetched pull request a reader then asks for (review A3)."""
+
+    async def scenario() -> list[str]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = await _attending(
+            _Mirror(events, fetched_at=_now()), coordinator, _Companion(events, stale=True)
+        )
+        stopped: list[str] = []
+        release = asyncio.Event()
+
+        async def prefetch() -> None:
+            async with session.background_store_turn(lambda: stopped.append("prefetch")):
+                await release.wait()
+
+        task = asyncio.create_task(prefetch())
+        await _spin()
+        assert session.request_pull_refresh(7, "due", background=True) == "started"
+        await _spin()
+        assert stopped == []
+        assert session.request_pull_refresh(7, "record") == "joined"
+        await _spin()
+        seen = list(stopped)
+        release.set()
+        await task
+        await _settle(coordinator)
+        return seen
+
+    assert asyncio.run(scenario()) == ["prefetch"]
+
+
+def test_a_page_ask_that_joins_the_idle_fetch_keeps_it_running_and_quiet() -> None:
+    """A visible page waits on it from then on, so a pull request's job no longer stops
+    it; nobody pressed for it, so status still calls it quiet (review A5 of #721)."""
+
+    async def scenario() -> tuple[list[str], str, bool]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        companion = _Companion(events, stale=True)
+        session = await _attending(mirror, coordinator, companion, serving=True)
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        answer = await session.page_ask()
+        session.request_companion_refresh("due")
+        await _spin()
+        quiet = session._refresh_quiet()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return events, answer, quiet
+
+    events, answer, quiet = asyncio.run(scenario())
+    assert answer == "joined"
+    assert events == ["mirror start", "mirror end", "pull start", "pull end"]
+    # The pull request's job was waiting by then, which a reader does see.
+    assert quiet is False
+
+
+def test_an_idle_fetch_a_readers_job_stopped_is_tried_again_only_a_window_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A5 of #721: nothing failed when the hold after a preemption was deleted.
+    The timer sleeps for as long as :meth:`MirrorSession._idle_due_in` says, so what it
+    says is what is held to the clock here."""
+
+    clock = [1000.0]
+    monkeypatch.setattr("metabrowser.mirror_refresh._monotonic", lambda: clock[0])
+
+    async def scenario() -> tuple[list[str], float, float]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        companion = _Companion(events, stale=True)
+        session = await _attending(mirror, coordinator, companion, serving=True)
+        await session.observe()
+        assert session._idle_due_in(clock[0]) <= 0, "a mirror this old is due at once"
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        session.request_companion_refresh("due")
+        await _settle(coordinator)
+        stopped = session._idle_due_in(clock[0])
+        clock[0] += FRESHNESS_WINDOW_S
+        return events, stopped, session._idle_due_in(clock[0])
+
+    events, stopped, later = asyncio.run(scenario())
+    assert events == ["mirror start", "mirror stopped", "pull start", "pull end"]
+    assert stopped == FRESHNESS_WINDOW_S
+    assert later <= 0
+
+
+def test_status_calls_a_fetch_nobody_asked_for_quiet_until_a_reader_joins_it() -> None:
+    """Review A2 of #721: the idle fetch made every visible page say "Refreshing…"."""
+
+    async def scenario() -> list[tuple[bool, bool]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        session = MirrorSession(mirror, coordinator, fetch_on_miss=True)
+        seen = [(session.refreshing(), session._refresh_quiet())]
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        seen.append((session.refreshing(), session._refresh_quiet()))
+        session.request_refresh(for_selection=True)
+        seen.append((session.refreshing(), session._refresh_quiet()))
+        mirror.gate.set()
+        await _settle(coordinator)
+        seen.append((session.refreshing(), session._refresh_quiet()))
+        return seen
+
+    assert asyncio.run(scenario()) == [(False, False), (True, True), (True, False), (False, False)]
+
+
+class _Elsewhere(_Mirror):
+    """A mirror whose store another process is fetching until the test says it has ended."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__(events, busy_at=_now())
+        self.other_done = False
+
+    async def refresh_running_elsewhere(self) -> bool:
+        return not self.other_done
+
+
+def test_a_quiet_fetch_stays_quiet_while_it_follows_another_processs_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review B1 of #721: two servers on one store go stale together, so one's fetch
+    often finds the other's running; the row then said "Refreshing…" for as long as the
+    other fetched. A reader's Refresh during the follow is theirs, and shows."""
+
+    monkeypatch.setattr("metabrowser.mirror_refresh.ELSEWHERE_POLL_S", 0.01)
+
+    async def scenario() -> tuple[list[object], list[tuple[bool, bool]]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _Elsewhere(events)
+        session = MirrorSession(mirror, coordinator, fetch_on_miss=True, follow_elsewhere=True)
+        answers: list[object] = []
+        seen: list[tuple[bool, bool]] = []
+        for ask in ("page", "idle", "idle, then a reader"):
+            mirror.other_done = False
+            answers.append(
+                await session.page_ask() if ask == "page" else session.request_idle_refresh()
+            )
+            seen.append((session.refreshing(), session._refresh_quiet()))
+            await _spin()
+            # This server's own job has ended; it follows the other process's fetch.
+            assert not coordinator.running(mirror.key)
+            if ask == "idle, then a reader":
+                session.request_refresh(for_selection=True)
+            seen.append((session.refreshing(), session._refresh_quiet()))
+            mirror.other_done = True
+            await coordinator.drain(timeout_s=5)
+        await coordinator.aclose()
+        return answers, seen
+
+    answers, seen = asyncio.run(scenario())
+    assert answers == ["started", "started", "started"]
+    assert seen == [
+        (True, True),
+        (True, True),
+        (True, True),
+        (True, True),
+        (True, True),
+        (True, False),
+    ]
+
+
+def test_a_page_ask_before_the_restart_of_a_stopped_idle_fetch_does_not_quiet_a_readers_refresh() -> (
+    None
+):
+    """Review B2 of #721: the reader's Refresh joined an idle fetch being stopped. A page's
+    ask handled in the one loop step between that job's end and its restart started the
+    fetch as quiet, and the reader's refresh, which then joined it, showed nothing.
+
+    Review C3 of #721: status is read in that step too, before the restart, so the page's
+    ask is what starts the fetch loud; the restart leaves the quiet alone."""
+
+    async def scenario() -> tuple[list[object], list[str]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session, mirror = await _stopping_idle_fetch(events, coordinator)
+        seen: list[object] = [session.request_refresh(for_selection=True)]
+
+        def a_page_asks() -> None:
+            # Queued behind the stopped job's last step: it runs once that job is done and
+            # before the job's done callbacks, which restart the fetch.
+            asking = session.page_ask()
+            try:
+                asking.send(None)
+            except StopIteration as answered:
+                seen.append(answered.value)
+            seen.append(("before the restart", session.refreshing(), session._refresh_quiet()))
+
+        asyncio.get_running_loop().call_soon(a_page_asks)
+        await _spin()
+        seen.append((session.refreshing(), session._refresh_quiet()))
+        mirror.gate.set()
+        await _settle(coordinator)
+        return seen, events
+
+    seen, events = asyncio.run(scenario())
+    assert seen == ["joined", "started", ("before the restart", True, False), (True, False)]
+    assert events.count("mirror start") == 2, "one fetch after the stopped one, not two"
+
+
+def test_the_restart_of_a_stopped_fetch_does_not_depend_on_the_idle_flag() -> None:
+    """Review B4 of #721: the cancel handler clears the idle flag before the task is done.
+    Nothing awaits between the two today; if something ever does, a request that joins
+    there must still get its fetch, so the task is asked, not the flag."""
+
+    async def scenario() -> tuple[list[str], object]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session, mirror = await _stopping_idle_fetch(events, coordinator)
+        # As a request would find it after the handler ran and before the task ended.
+        session._idle_fetch = False
+        session.request_refresh(for_selection=True)
+        await _spin()
+        mirror.gate.set()
+        await _settle(coordinator)
+        return events, session._last_outcome()
+
+    events, outcome = asyncio.run(scenario())
+    assert "mirror end" in events
+    assert isinstance(outcome, dict) and outcome["outcome"] == "succeeded"
+
+
+def test_a_readers_request_that_joins_a_background_pull_being_stopped_gets_its_job() -> None:
+    """Bead mb-iz5l (review B3 of #721): a reader's job arrived at the store, so the
+    prefetched pull request's job holding the turn was told to stop; before it had
+    unwound the reader opened that pull request. The request was answered ``joined``,
+    the job ended cancelled, and nothing fetched the pull request.
+
+    Review C3 of #721: the reader's job is counted before the stopped one has unwound,
+    from the join, as well as once it starts again."""
+
+    async def scenario() -> tuple[list[str], str, bool, bool, bool]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        stops = [True]
+
+        class _Stoppable(_Companion):
+            async def refresh(self, asks: object) -> None:
+                events.append("pull start")
+                if stops:
+                    stops.pop()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        events.append("pull stopped")
+                        raise
+                events.append("pull end")
+
+        session = await _attending(
+            _Mirror(events, fetched_at=_now()), coordinator, _Stoppable(events, stale=True)
+        )
+        assert session.request_pull_refresh(7, "due", background=True) == "started"
+        await _spin()
+        # A reader's Refresh of the mirror arrives: the background job is told to stop.
+        session.request_refresh(for_selection=True)
+        await asyncio.sleep(0)
+        joined = session.request_pull_refresh(7, "record")
+        key = _Companion.key
+        assert coordinator.job(key) is not None, "the stopped job has not unwound"
+        counted_at_join = key in session._pull_jobs
+        # Asked again before the stopped job has unwound: still one job after it.
+        assert session.request_pull_refresh(7, "record") == "joined"
+        await _spin()
+        running = session.pull_refreshing(7)
+        counted = key in session._pull_jobs
+        await _settle(coordinator)
+        return events, joined, running, counted_at_join, counted
+
+    events, joined, running, counted_at_join, counted = asyncio.run(scenario())
+    assert joined == "joined"
+    assert events == ["pull start", "pull stopped", "mirror", "pull start", "pull end"]
+    assert counted_at_join is True, "the reader's job counts from the join"
+    assert counted is True, "the reader's job counts among the reader's jobs"
+    # By then the reader's job has run or is running; it is never simply gone.
+    assert running is True or events[-1] == "pull end"

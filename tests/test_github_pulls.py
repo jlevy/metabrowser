@@ -11,13 +11,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import itertools
 import json
 import os
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Awaitable, Callable, Generator, Iterator
+from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
@@ -31,17 +32,21 @@ from pydantic import ValidationError
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
-from metabrowser.builtin_plugins.github import gh_lists, pulls
+from metabrowser.builtin_plugins.github import gh_budget, gh_lists, pulls
 from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhFailureState,
     GhResponse,
     gh_account,
     gh_api,
-    parse_account,
+    parse_active_account,
     parse_included_response,
     rate_limit_reset,
 )
+from metabrowser.builtin_plugins.github.gh_lists import active_account
+from metabrowser.builtin_plugins.github.pull_catalog import read_pull_status, write_pull_status
+from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_markdown import render_part
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_BODY_BYTES,
@@ -50,17 +55,26 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PULL_RECORD_PROJECTION,
     PullRecord,
     PullRefreshStamp,
+    PullRefreshTiming,
     PullRequest,
     apply_text_budget,
     cut_text,
     escaped_size,
     read_pull_record,
     read_pull_refresh,
+    read_pull_refresh_timing,
     serialize_pull_record,
     write_pull_record,
     write_pull_refresh,
 )
 from metabrowser.builtin_plugins.github.pull_route import PullView, pull_state
+from metabrowser.builtin_plugins.github.pull_status import PullStatus
+from metabrowser.builtin_plugins.github.pull_status_store import (
+    CheckProbes,
+    kept_status,
+    read_pull_checks,
+    read_status_outcome,
+)
 from metabrowser.builtin_plugins.github.pulls import PullDataError, open_pull_request
 from metabrowser.builtin_plugins.github.served_pull import (
     MAX_KEPT_PULLS,
@@ -104,12 +118,16 @@ from tests.github_pull_fixture import (
     account,
     graph_core_data,
     graph_core_entry,
+    graph_status_entry,
     install_fake_gh,
+    logged_gh_calls,
     ok,
     page,
+    pull_bodies,
     scenario,
 )
 from tests.golden_harness import read_recording, settle
+from tests.held_port import listener_on
 from tests.loop_gate import held_until
 from tests.required_tools import needs_git
 from tests.test_cache_acquire import _allow_installed_git
@@ -286,10 +304,22 @@ def test_gh_api_runs_isolated_with_fixed_arguments(
 
 
 @pytest.mark.parametrize(
-    "path", ["../repos/x", "repos/octo/../demo", "repos/octo/demo --paginate", "-X"]
+    "path",
+    [
+        "../repos/x",
+        "repos/octo/../demo",
+        "repos/octo/demo --paginate",
+        "-X",
+        # Only ``user`` itself is admitted outside a repository (the account check).
+        "users/octo",
+        "user/repos",
+        "user?per_page=1",
+        "user/",
+        "rate_limit",
+    ],
 )
 def test_gh_api_refuses_a_path_it_did_not_build(path: str) -> None:
-    with pytest.raises(ValueError, match="not a repository API path"):
+    with pytest.raises(ValueError, match="not an API path Metabrowser reads"):
         asyncio.run(gh_api(path))
 
 
@@ -336,19 +366,212 @@ def test_gh_api_returns_304_and_types_refusals(stand: _Stand) -> None:
 
 
 def test_account_is_the_active_login_even_in_an_error_state() -> None:
-    assert parse_account(account("octo", state="error")["stdout"].encode()) == "octo"
-    assert parse_account(b'{"hosts":{}}') is None
+    errored = parse_active_account(account("octo", state="error")["stdout"].encode())
+    assert errored is not None and errored.login == "octo"
+    assert parse_active_account(b'{"hosts":{}}') is None
     inactive = {"hosts": {"github.com": [{"active": False, "login": "other", "state": "success"}]}}
-    assert parse_account(json.dumps(inactive).encode()) is None
+    assert parse_active_account(json.dumps(inactive).encode()) is None
     with pytest.raises(GhError):
-        parse_account(b'{"hosts":{"github.com":[{"active":true,"login":"bad login"}]}}')
+        parse_active_account(b'{"hosts":{"github.com":[{"active":true,"login":"bad login"}]}}')
+
+
+def _gh_commands(stand: _Stand) -> list[str]:
+    """Each logged gh call as its command, with the ETag a conditional one sent."""
+
+    commands: list[str] = []
+    for call in stand.calls():
+        args: list[str] = call["args"]
+        sent = next((arg for arg in args if arg.startswith("If-None-Match: ")), None)
+        named = "auth status" if args[:2] == ["auth", "status"] else f"api {args[-1]}"
+        commands.append(named + (f" [{sent.split(': ', 1)[1]}]" if sent else ""))
+    return commands
+
+
+def test_the_account_check_is_a_conditional_read_that_a_304_answers(stand: _Stand) -> None:
+    """mb-1bir: ``gh auth status`` cost one core call each time; a ``304`` costs none."""
+
+    assert asyncio.run(active_account()) == READER
+    assert asyncio.run(active_account()) == READER
+    # The second carries the first's ETag, GitHub answers 304, and the login stands.
+    assert _gh_commands(stand) == ["api user", 'api user ["user-octo-reader"]']
+    # Another account's token gets a 200 for the old ETag, and its own from then on.
+    stand.answer({**scenario(stand.origin), "auth": account("someone-else")})
+    assert asyncio.run(active_account()) == "someone-else"
+    assert asyncio.run(active_account()) == "someone-else"
+    assert _gh_commands(stand) == [
+        'api user ["user-octo-reader"]',
+        'api user ["user-someone-else"]',
+    ]
+
+
+def test_an_account_check_that_finds_no_account_asks_gh_auth_status_why(stand: _Stand) -> None:
+    stand.answer({**scenario(stand.origin), "auth": {"stdout": '{"hosts":{}}\n', "exit": 0}})
+    with pytest.raises(PullDataError) as signed_out:
+        asyncio.run(active_account())
+    assert signed_out.value.state == "not_logged_in"
+    assert "gh auth login --hostname github.com" in str(signed_out.value)
+    assert _gh_commands(stand) == ["api user", "auth status"]
+    # A refused token in the environment: only gh auth status names the variable.
+    refused = {
+        "active": True,
+        "login": "",
+        "state": "error",
+        "error": "HTTP 401: Bad credentials",
+        "tokenSource": "GH_TOKEN",
+    }
+    stand.answer(
+        {
+            **scenario(stand.origin),
+            "auth": {"stdout": json.dumps({"hosts": {"github.com": [refused]}}), "exit": 0},
+        }
+    )
+    with pytest.raises(PullDataError) as token:
+        asyncio.run(active_account())
+    assert token.value.state == "not_logged_in"
+    assert "replace the token in GH_TOKEN" in str(token.value)
+
+
+def test_an_account_check_that_cannot_reach_github_names_the_account_gh_has_saved(
+    stand: _Stand,
+) -> None:
+    """Offline, ``gh auth status`` still names the saved account, so a switch is seen."""
+
+    assert asyncio.run(active_account()) == READER
+    stand.calls()
+    offline = {"stderr": "error connecting to api.github.com\n", "exit": 1}
+    stand.answer(
+        {**scenario(stand.origin), "auth": account("someone-else"), "api_failure": offline}
+    )
+    assert asyncio.run(active_account()) == "someone-else"
+    assert _gh_commands(stand) == ['api user ["user-octo-reader"]', "auth status"]
+
+
+def test_a_gh_too_old_for_auth_status_json_still_passes_the_account_check(
+    stand: _Stand,
+) -> None:
+    old = {"stderr": "unknown flag: --json\n\nUsage: gh auth status\n", "exit": 1}
+    named = {"status": 200, "headers": {"Etag": '"old"'}, "body": {"login": READER}}
+    stand.answer(_api({**scenario(stand.origin), "auth": old}, "user", named))
+    assert asyncio.run(active_account()) == READER
+    assert _gh_commands(stand) == ["api user"]
+    # Signed out, it is asked why and cannot say: the status check's own state.
+    stand.answer({**scenario(stand.origin), "auth": old})
+    with pytest.raises(PullDataError) as too_old:
+        asyncio.run(active_account())
+    assert too_old.value.state == "gh_too_old"
+    assert _gh_commands(stand) == ['api user ["old"]', "auth status"]
+
+
+def test_an_account_check_github_refuses_keeps_the_last_login_for_the_next(
+    stand: _Stand,
+) -> None:
+    assert asyncio.run(active_account()) == READER
+    limited = {
+        "status": 403,
+        "headers": {"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": "1790181960"},
+        "body": {"message": "API rate limit exceeded"},
+    }
+    stand.answer(_api(scenario(stand.origin), "user", limited))
+    with pytest.raises(PullDataError) as refused:
+        asyncio.run(active_account())
+    assert (refused.value.state, refused.value.reset_at) == (
+        "rate_limited",
+        "2026-09-23T16:46:00Z",
+    )
+    stand.answer(scenario(stand.origin))
+    stand.calls()
+    assert asyncio.run(active_account()) == READER
+    assert _gh_commands(stand) == ['api user ["user-octo-reader"]']
+
+
+def test_a_304_names_the_account_to_the_budget_as_a_200_does(stand: _Stand) -> None:
+    """Review A5 on #726: the status check can name another account between two checks,
+    and the budget then belongs to the one this check answers for."""
+
+    from metabrowser.builtin_plugins.github import gh_budget
+
+    assert asyncio.run(active_account()) == READER
+    gh_budget.note_account("someone-else")
+    gh_budget.hold("2026-09-17T13:00:00Z", now=FETCHED_AT)
+    assert gh_budget.held_until(FETCHED_AT) is not None
+    assert asyncio.run(active_account()) == READER
+    assert _gh_commands(stand) == ["api user", 'api user ["user-octo-reader"]']
+    # The 304 named octo-reader, so someone-else's hold is forgotten.
+    assert gh_budget.held_until(FETCHED_AT) is None
+
+
+def test_a_saved_token_github_refuses_fails_as_gh_auth_status_says(stand: _Stand) -> None:
+    """Review A5 on #726: gh names the saved account and says GitHub refused its token."""
+
+    refused = {
+        "active": True,
+        "login": READER,
+        "state": "error",
+        "error": "HTTP 401: Bad credentials",
+        "tokenSource": "keyring",
+    }
+    stand.answer(
+        {
+            **scenario(stand.origin),
+            "auth": {"stdout": json.dumps({"hosts": {"github.com": [refused]}}), "exit": 0},
+        }
+    )
+    with pytest.raises(PullDataError) as failed:
+        asyncio.run(active_account())
+    assert failed.value.state == "not_logged_in"
+    # The step gh auth status's own verdict names, not the bare 401's.
+    assert "gh auth login --hostname github.com" in str(failed.value)
+    assert _gh_commands(stand) == ["api user", "auth status"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        # The login becomes the record's reader, so it is checked as gh auth status's is.
+        (ok("user", {"login": "not a login"}), "not a GitHub login"),
+        (ok("user", {"login": 7}), "not a GitHub login"),
+        ({"status": 404, "body": {"message": "Not Found"}}, "would not name the account"),
+        # A 304 for a request that sent no ETag names no one.
+        ({"status": 304}, "not conditional"),
+    ],
+)
+def test_an_account_answer_that_names_no_login_fails_the_check(
+    stand: _Stand, entry: dict[str, Any], message: str
+) -> None:
+    stand.answer(_api(scenario(stand.origin), "user", entry))
+    with pytest.raises(PullDataError) as failed:
+        asyncio.run(active_account())
+    assert failed.value.state == "gh_failed" and message in str(failed.value)
+    assert "pull request" not in str(failed.value)
+
+
+def test_an_account_answer_with_no_etag_is_asked_for_unconditionally_next(
+    stand: _Stand,
+) -> None:
+    """Review A5 on #726: the old ETag would be another answer's."""
+
+    assert asyncio.run(active_account()) == READER
+    bare = {
+        "status": 200,
+        "headers": {"X-Ratelimit-Limit": "5000"},
+        "body": {"login": "someone-else"},
+    }
+    stand.answer(_api(scenario(stand.origin), "user", bare))
+    assert asyncio.run(active_account()) == "someone-else"
+    assert asyncio.run(active_account()) == "someone-else"
+    assert _gh_commands(stand) == ["api user", 'api user ["user-octo-reader"]', "api user"]
 
 
 @pytest.mark.parametrize(
     ("state", "diagnostic", "outcome", "message"),
     [
-        ("error", "dial tcp: no such host", "network_error", "gh could not reach api.github.com"),
-        ("timeout", None, "network_error", "gh could not reach api.github.com"),
+        (
+            "error",
+            "dial tcp: no such host",
+            "network_error",
+            "api.github.com did not resolve (DNS)",
+        ),
+        ("timeout", None, "network_error", "GitHub did not answer in time"),
         ("error", "HTTP 503: private diagnostic", "network_error", "GitHub answered HTTP 503"),
         ("error", "HTTP 401: private diagnostic", "not_logged_in", "gh auth login"),
         ("error", "private diagnostic", "gh_failed", "not a GitHub login"),
@@ -360,7 +583,7 @@ def test_environment_token_login_resolution_failure_is_typed(
     active = {"active": True, "login": "", "state": state, "error": diagnostic}
     payload = {"hosts": {"github.com": [active]}}
     with pytest.raises(GhError) as failure:
-        parse_account(json.dumps(payload).encode())
+        parse_active_account(json.dumps(payload).encode())
     assert failure.value.state == outcome
     assert message in str(failure.value) and "private diagnostic" not in str(failure.value)
 
@@ -371,8 +594,7 @@ def test_environment_token_login_resolution_failure_is_typed(
 def test_merged_and_closed_pull_requests_compare_from_base_sha(stand: _Stand) -> None:
     origin = stand.origin
     merged = stand.refresh(8)
-    assert merged.pull.merged and merged.pull.mergeable == "unknown"
-    assert merged.comparison is not None
+    assert merged.pull.merged and merged.comparison is not None
     assert (merged.comparison.base_commit, merged.comparison.base_from) == (
         origin["topic_before_merge"],
         "base_sha",
@@ -384,8 +606,16 @@ def test_merged_and_closed_pull_requests_compare_from_base_sha(stand: _Stand) ->
     assert closed.comparison.base_commit == origin["rewritten_base"]
     assert closed.comparison.base == origin["base"]
     draft = stand.refresh(10)
-    assert draft.pull.draft and draft.pull.mergeable == "conflicting"
-    assert draft.comparison is not None and draft.comparison.base == origin["topic"]
+    assert draft.pull.draft and draft.comparison is not None
+    assert draft.comparison.base == origin["topic"]
+    # Whether each can merge is its status's, read after its record.
+    home, slug = stand.published.home, stand.published.slug
+    conflicts = {number: read_pull_status(home, slug, number) for number in (8, 9, 10)}
+    assert {number: kept and kept.conflicts for number, kept in conflicts.items()} == {
+        8: "unknown",
+        9: "unknown",
+        10: "conflicting",
+    }
 
 
 def test_etags_are_not_sent_for_another_reader(stand: _Stand) -> None:
@@ -394,7 +624,13 @@ def test_etags_are_not_sent_for_another_reader(stand: _Stand) -> None:
     stand.calls()
     record = stand.refresh(7)
     assert record.reader == "gh:someone-else"
-    sent = [call["args"] for call in stand.calls() if call["args"][0] == "api"]
+    # The pull request's own reads; the account check's ``user`` is conditional on the
+    # account, not on a record.
+    sent = [
+        call["args"]
+        for call in stand.calls()
+        if call["args"][0] == "api" and call["args"][-1] != "user"
+    ]
     assert not any(arg.startswith("If-None-Match: ") for args in sent for arg in args)
 
 
@@ -510,11 +746,13 @@ def test_a_record_from_another_schema_or_damaged_is_refetched(stand: _Stand) -> 
     # What a record may hold is checked again when it is read, not only when it is
     # written: a login that is not one, a link that is not https, and a field the record
     # does not have, such as GitHub's own rendering of a body.
-    pull, check = payload["pull"], payload["check_runs"][0]
+    pull = payload["pull"]
     for damaged in (
         {**payload, "pull": {**pull, "author": "not a login"}},
-        {**payload, "check_runs": [{**check, "details_url": "javascript:alert(1)"}]},
+        {**payload, "pull": {**pull, "html_url": "javascript:alert(1)"}},
         {**payload, "pull": {**pull, "body_html": "<script>alert(1)</script>"}},
+        # A field an earlier schema had, now the status's.
+        {**payload, "pull": {**pull, "mergeable": "mergeable"}},
     ):
         path.write_text(json.dumps(damaged), encoding="utf-8")
         assert stand.record(7) == "unreadable"
@@ -793,6 +1031,106 @@ def test_the_markdown_route_names_a_part_before_it_reads_anything(
     assert (status, body["code"]) == answer
 
 
+def test_a_core_description_and_its_record_share_one_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A text renders by its part, its page, and itself, not by when it was read (mb-d59o).
+
+    The record that follows a core preview usually carries the same description. Keyed by
+    the core's ``observed_at`` and the record's ``fetched_at``, the two asked the Markdown
+    child for two renders of one text, so the record's could not join the core's in flight.
+    """
+
+    from types import SimpleNamespace
+
+    from metabrowser.builtin_plugins.github import pull_markdown, pull_text_render
+
+    fixtures = Path(__file__).parent / "fixtures" / "github-pull-page-responses.json"
+    recorded = json.loads(fixtures.read_text(encoding="utf-8"))
+    record = PullRecord.model_validate(recorded["current"]["body"]["record"])
+    asked: list[Any] = []
+
+    class Child:
+        async def render_inert(self, request: Any) -> dict[str, Any]:
+            asked.append(request)
+            return {"html": "<p>rendered</p>"}
+
+    cached: list[Any] = ["not_cached", record]
+    monkeypatch.setattr(pull_text_render, "shared_worker", Child)
+    monkeypatch.setattr(pull_markdown.kpress_adapter, "document_stylesheets", dict)
+    monkeypatch.setattr(
+        pull_markdown, "cached_pull_record", lambda *_: (cached.pop(0), None, "f" * 64)
+    )
+    preview: Any = {
+        "pull": record.pull.model_dump(mode="json"),
+        "observed_at": "2026-09-17T11:59:00Z",
+        "revision": "a" * 64,
+    }
+
+    async def core() -> Any:
+        return preview
+
+    view = PullView(
+        number=7,
+        host=SimpleNamespace(pulls=SimpleNamespace(home=Path(), slug="octo/demo")),  # pyright: ignore[reportArgumentType]
+        pin=None,
+        pin_ref=None,
+        refreshing=False,
+        kept=None,
+    )
+    early = asyncio.run(render_part(view, "body", current_core=core))
+    later = asyncio.run(render_part(view, "body", current_core=core))
+    assert (early[0], early[1]["core_revision"], later[0], later[1]["record_revision"]) == (
+        200,
+        "a" * 64,
+        200,
+        "f" * 64,
+    )
+    assert record.fetched_at != preview["observed_at"]
+    assert len(asked) == 2
+    assert asked[0].flight_key == asked[1].flight_key
+
+
+def test_the_envelope_carries_the_status_its_verdict_and_checks_beside_the_record(
+    pinned_pull: tuple[_Stand, TestClient],
+) -> None:
+    stand, client = pinned_pull
+    answered = _read(client, 7)
+    envelope = answered.json()
+    head = envelope["record"]["pull"]["head"]["sha"]
+    assert envelope["status"]["head"] == envelope["checks"]["head"] == head
+    readiness = envelope["readiness"]
+    assert (readiness["verdict"], readiness["head"]) == ("checks_pending", head)
+    assert [row["kind"] for row in readiness["requirements"]] == ["conflicts", "checks", "reviews"]
+    assert envelope["status_unavailable"] is None
+    assert "readiness" not in envelope["record"]
+    etag = answered.headers["etag"]
+    assert _read(client, 7, etag=etag).status_code == 304
+    # A newer read of the same head moves its observed_at, and so the tag.
+    status = PullStatus.model_validate(envelope["status"])
+    later = status.model_copy(update={"observed_at": "2026-09-17T12:05:00Z"})
+    repository = ListedRepository(stand.published.home, stand.published.slug, "octo", "demo")
+    assert write_pull_status(repository, later)
+    moved = _read(client, 7, etag=etag)
+    assert moved.status_code == 200 and moved.headers["etag"] != etag
+    assert moved.json()["status"]["observed_at"] == "2026-09-17T12:05:00Z"
+    # One for another head is kept and shown, and judges nothing: the verdict is status unavailable.
+    pushed = later.model_copy(update={"head": "f" * 40, "observed_at": "2026-09-17T12:06:00Z"})
+    assert write_pull_status(repository, pushed)
+    other = _read(client, 7, etag=moved.headers["etag"])
+    assert other.status_code == 200
+    assert other.json()["readiness"] == {
+        "verdict": "status_unavailable",
+        "tone": "attention",
+        "label": "Status unavailable",
+        "head": head,
+        "observed_at": None,
+        "requirements": [],
+        "auto_merge": None,
+        "auto_merge_summary": None,
+    }
+
+
 def test_a_record_that_is_gone_or_replaced_stops_being_answered(
     pinned_pull: tuple[_Stand, TestClient],
 ) -> None:
@@ -842,11 +1180,35 @@ def test_the_markdown_route_drops_the_kpress_icon_sprite(
         plain_code=True,
     )
     assert "<symbol" in str(raw["html"])
-    html = client.get(
-        "/api/plugin/github/pull-markdown", params={"number": 7, "part": "body"}
-    ).json()["html"]
+    answered = client.get("/api/plugin/github/pull-markdown", params={"number": 7, "part": "body"})
+    # A refusal names its code in the body; indexing it would say only that a key is missing.
+    assert answered.status_code == 200, answered.text
+    html = answered.json()["html"]
     for gone in ("<svg", "<symbol", "<use"):
         assert gone not in html, gone
+
+
+def test_the_markdown_route_keeps_a_mermaid_block_for_the_page_to_draw(
+    pinned_pull: tuple[_Stand, TestClient],
+) -> None:
+    """A text's Mermaid fence reaches the page as GitHub's fallback markup, the one block it
+    draws as an image (pull-page.js, `drawTextDiagrams`); any other fence stays code."""
+
+    stand, client = pinned_pull
+    record = stand.record(7)
+    assert isinstance(record, PullRecord)
+    text = "Two boxes:\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```python\nx = 1\n```\n"
+    write_pull_record(
+        stand.published.home,
+        stand.published.slug,
+        record.model_copy(update={"pull": record.pull.model_copy(update={"body": text})}),
+    )
+    answered = client.get("/api/plugin/github/pull-markdown", params={"number": 7, "part": "body"})
+    # A refusal names its code in the body; indexing it would say only that a key is missing.
+    assert answered.status_code == 200, answered.text
+    html = answered.json()["html"]
+    assert '<pre lang="mermaid"><code>flowchart LR\n  A --&gt; B\n</code></pre>' in html
+    assert (html.count("<pre"), html.count("lang=")) == (2, 1)
 
 
 def test_the_markdown_route_names_only_kpress_stylesheets_and_the_same_ones_for_any_text(
@@ -855,9 +1217,9 @@ def test_the_markdown_route_names_only_kpress_stylesheets_and_the_same_ones_for_
     """A page sets a text in KPress's stylesheets; a comment must not choose what it loads."""
 
     _stand, client = pinned_pull
-    answer = client.get(
-        "/api/plugin/github/pull-markdown", params={"number": 7, "part": "body"}
-    ).json()
+    answered = client.get("/api/plugin/github/pull-markdown", params={"number": 7, "part": "body"})
+    assert answered.status_code == 200, answered.text
+    answer = answered.json()
     assets = answer["assets"]["assets"]
     assert {asset["id"] for asset in assets} >= {"css/document.css", "css/components.css"}
     assert {asset["loading"] for asset in assets} == {"stylesheet"}
@@ -880,7 +1242,8 @@ def test_harden_keeps_the_allowlist_and_is_idempotent() -> None:
     )
     once = harden(source, base)
     assert once == (
-        '<p>a &amp; b &lt;c&gt; <code>x</code></p><span>"q"</span><ol start="3"><li>i</li></ol>'
+        '<p>a &amp; b &lt;c&gt; <code>x</code></p><span class="mb-image-fallback">"q"</span>'
+        '<ol start="3"><li>i</li></ol>'
         '<table><tr><td colspan="2" align="center">t</td></tr></table>'
         "<details open><summary>s</summary>d</details>kept text"
     )
@@ -892,40 +1255,21 @@ def test_harden_keeps_the_allowlist_and_is_idempotent() -> None:
 
 def test_unreadable_optional_fields_are_left_empty_and_items_left_out(stand: _Stand) -> None:
     answers = scenario(stand.origin)
-    head = stand.origin["fork_head"]
-    checks = page(f"repos/octo/demo/commits/{head}/check-runs")
-    runs = answers["api"][checks]["body"]["check_runs"]
-    listed = {
-        "total_count": 3,
-        "check_runs": [
-            {**runs[0], "details_url": "http://ci.example.invalid/job/1"},
-            {**runs[1], "details_url": "https://" + "x" * 5000, "conclusion": 7},
-            {**runs[1], "id": 3, "name": None},
-        ],
-    }
-    status_path = page(f"repos/octo/demo/commits/{head}/status")
-    status = answers["api"][status_path]["body"]
-    combined = {
-        **status,
-        "statuses": [{**status["statuses"][0], "target_url": "http://docs.example.invalid/"}],
-    }
     comments = page("repos/octo/demo/issues/7/comments")
     comment = answers["api"][comments]["body"][0]
     odd = [{**comment, "user": {"login": "not a login"}}, {**comment, "id": "seven"}]
-    answers = _api(answers, checks, ok(checks, listed))
-    answers = _api(answers, status_path, ok(status_path, combined))
     answers = _api(answers, comments, ok(comments, odd))
     stand.answer(answers)
     record = stand.refresh(7)
-    assert [run.details_url for run in record.check_runs] == [None, None]
-    assert record.check_runs[1].conclusion is None
-    assert record.truncated.check_runs
-    assert record.status is not None and record.status.statuses[0].target_url is None
     assert [comment.author for comment in record.issue_comments] == [None]
     assert record.truncated.issue_comments
 
 
-def test_refused_checks_and_status_leave_the_record_standing(stand: _Stand) -> None:
+def test_a_record_reads_no_checks_so_refused_check_pages_change_nothing(stand: _Stand) -> None:
+    """Whether a pull request conflicts and how its checks stand are its status's, read
+    with GraphQL: the full read asks neither check page, so a token without checks access
+    leaves the record whole, and its status is read all the same."""
+
     answers = scenario(stand.origin)
     head = stand.origin["fork_head"]
     checks = page(f"repos/octo/demo/commits/{head}/check-runs")
@@ -934,9 +1278,68 @@ def test_refused_checks_and_status_leave_the_record_standing(stand: _Stand) -> N
     answers = _api(answers, status_path, {"status": 422, "body": {"message": "No commit found"}})
     stand.answer(answers)
     record = stand.refresh(7)
-    assert record.check_runs == () and record.status is None
-    assert record.unavailable == {"check_runs": "not_found_or_private", "status": "gh_failed"}
-    assert record.comparison is not None
+    assert record.unavailable == {} and record.comparison is not None
+    asked = [" ".join(call["args"]) for call in stand.calls()]
+    assert not any("/commits/" in call for call in asked)
+    assert sum("query=query PullStatus(" in call for call in asked) == 1
+    assert set(record.model_dump()) >= {"pull", "issue_comments", "reviews", "review_comments"}
+    assert not {"check_runs", "status"} & set(record.model_dump())
+    assert "mergeable" not in record.pull.model_dump()
+
+
+def _status_calls(stand: _Stand) -> list[str]:
+    return [
+        call["args"][call["args"].index("-F") + 1]
+        for call in stand.calls()
+        if any(arg.startswith("query=query PullStatus(") for arg in call["args"])
+    ]
+
+
+def test_a_refresh_keeps_the_status_beside_the_record_and_out_of_it(stand: _Stand) -> None:
+    """The status is read after the record is published, and kept apart from it."""
+
+    record = stand.refresh(7)
+    assert _status_calls(stand) == ["number=7"]
+    kept = kept_status(stand.published.home, stand.published.slug, 7)
+    assert kept.status is not None and kept.checks is not None and kept.unavailable is None
+    assert kept.status.head == kept.checks.head == record.pull.head.sha
+    assert (kept.status.merge_state, kept.status.checks.state) == ("blocked", "pending")
+    assert {item.name for item in kept.checks.items} == {
+        "tests (3.13)",
+        "docs",
+        "docs/readthedocs.org:demo",
+    }
+    # The record is what it was before there was a status: nothing of it lives there.
+    assert stand.record(7) == record and "merge_state" not in record.model_dump_json()
+
+
+def test_a_status_read_github_refuses_leaves_the_record_and_the_status_before_it(
+    stand: _Stand,
+) -> None:
+    first = stand.refresh(7)
+    home, slug = stand.published.home, stand.published.slug
+    before = kept_status(home, slug, 7)
+    stand.monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT + timedelta(minutes=5))
+    path = "graphql:status:7:start"
+    stand.answer(_api(scenario(stand.origin), path, {"status": 502, "body": {"message": "bad"}}))
+    record = stand.refresh(7)
+    assert record.fetched_at > first.fetched_at
+    assert pulls.last_refresh(stand.published, 7).outcome == "succeeded"  # pyright: ignore[reportOptionalMemberAccess]
+    kept = kept_status(home, slug, 7)
+    assert (kept.status, kept.checks) == (before.status, before.checks)
+    assert kept.unavailable is not None and kept.unavailable != "succeeded"
+
+
+def test_the_prefetch_leaves_the_status_to_the_page(stand: _Stand) -> None:
+    """A record nobody is looking at reads no status: the prefetch's caps leave it out."""
+
+    async def speculative() -> PullRecord:
+        with gh_budget.speculative():
+            return await pulls.refresh_pull_request(stand.published, 7)
+
+    asyncio.run(speculative())
+    assert _status_calls(stand) == []
+    assert kept_status(stand.published.home, stand.published.slug, 7).status is None
 
 
 def test_a_base_that_cannot_be_fetched_leaves_no_comparison(stand: _Stand) -> None:
@@ -1131,11 +1534,11 @@ def test_a_git_failure_is_reported_without_gits_own_text(
 
 
 def test_the_route_parses_a_record_again_only_when_it_changed(
-    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_route
 
-    stand.refresh(7)
+    stand, client = pinned_pull
     reads: list[int] = []
     original = pull_route.read_pull_record
 
@@ -1144,13 +1547,28 @@ def test_the_route_parses_a_record_again_only_when_it_changed(
         return original(home, slug, number)
 
     monkeypatch.setattr(pull_route, "read_pull_record", counting)
+    observed: list[int] = []
+    observation_key = pull_route.pull_observation_key
+
+    def count_observation(record: PullRecord) -> str:
+        observed.append(record.number)
+        return observation_key(record)
+
+    monkeypatch.setattr(pull_route, "pull_observation_key", count_observation)
     home, slug = stand.published.home, stand.published.slug
     first, _, first_revision = pull_route.cached_pull_record(home, slug, 7)
     again, _, again_revision = pull_route.cached_pull_record(home, slug, 7)
     assert again is first and reads == [7] and again_revision == first_revision
+    assert observed == []
+    for _ in range(2):
+        assert _read(client, 7).json()["refresh_timing"]["provider"] == "github_cli"
+    assert observed == [7]
     stand.refresh(7)
     pull_route.cached_pull_record(home, slug, 7)
     assert reads == [7, 7]
+    assert observed == [7]
+    assert _read(client, 7).json()["refresh_timing"]["provider"] == "github_cli"
+    assert observed == [7, 7]
 
 
 # ── served beside the mirror: the fetch lock, the refresh route, and serve mode ──
@@ -1231,7 +1649,7 @@ def test_a_served_pull_request_is_stale_by_its_record_or_its_last_try(
     # record, where the next command reads it.
     monkeypatch.setattr(pulls, "utc_now", lambda: later)
     monkeypatch.setattr("metabrowser.builtin_plugins.github.gh.gh_executable", lambda: None)
-    asyncio.run(served.refresh())
+    asyncio.run(served.refresh({"record"}))
     for tried in (served, served_pull(stand.published, 7)):
         assert tried.last is not None and tried.last["outcome"] == "gh_missing"
         assert tried.fetched_at == "2026-09-17T12:00:00Z"
@@ -1444,7 +1862,7 @@ def test_the_refresh_route_starts_or_joins_one_job(
     release = threading.Event()
     runs: list[int] = []
 
-    async def held() -> None:
+    async def held(_asks: object) -> None:
         runs.append(7)
         # The job stays running until the test thread sets it.
         await held_until(release, 30)
@@ -1492,6 +1910,18 @@ def test_the_refresh_route_refuses_what_is_not_a_refresh_request(
         (b'{"number": 7, "retry": true, "prepare_comparison": "' + b"a" * 64 + b'"}', 400),
         (b'{"number": 7, "retry": true, "comparison": "yes"}', 400),
         (b'{"number": 7, "state": "open"}', 400),
+        # The record an asker holds is named by its whole revision, and not while idle.
+        (b'{"number": 7, "held": null}', 400),
+        (b'{"number": 7, "held": "abc"}', 400),
+        (b'{"number": 7, "held": 7}', 400),
+        (
+            b'{"number": 7, "held": "'
+            + b"a" * 64
+            + b'", "prepare_comparison": "'
+            + b"a" * 64
+            + b'"}',
+            400,
+        ),
     ):
         refused = client.post(_REFRESH_ROUTE, content=content, headers=_JSON)
         assert (refused.status_code, refused.json()["code"]) == (status, "invalid_request")
@@ -1503,6 +1933,49 @@ def test_the_refresh_route_refuses_what_is_not_a_refresh_request(
     assert client.post(_REFRESH_ROUTE, content=b"{}", headers=plain).status_code == 415
     outdated = client.post(_REFRESH_ROUTE, json=_ASK_7, headers={**_JSON, PIN_HEADER: "0" * 40})
     assert (outdated.status_code, outdated.json()["code"]) == (409, "pin_changed")
+
+
+def test_a_refresh_answer_leaves_out_the_record_its_asker_holds(
+    pinned_pull: tuple[_Stand, TestClient],
+) -> None:
+    """An ask that names the record it holds gets every field but that record (mb-jd08).
+
+    A visible page asks every ``probe_every_s``; what the whole envelope cost each time
+    is recorded beside ``pull_route.refresh_answer_pull``.
+    """
+
+    _stand, client = pinned_pull
+
+    def ask(**fields: Any) -> tuple[int, dict[str, Any]]:
+        answer = client.post(_REFRESH_ROUTE, json={"number": 7, **fields}, headers=_JSON)
+        return answer.status_code, answer.json()["pull"]
+
+    status, whole = ask()
+    assert status == 200 and whole["record"]["number"] == 7 and "record_held" not in whole
+    revision = whole["record_revision"]
+
+    status, held = ask(held=revision)
+    assert status == 200 and held["record_held"] is True and "record" not in held
+    # Everything else an envelope says still arrives: the state, the verdict, the outcome.
+    assert set(held) - {"record_held"} == set(whole) - {"record"}
+    assert (held["record_revision"], held["state"], held["fetched_at"]) == (
+        revision,
+        whole["state"],
+        whole["fetched_at"],
+    )
+    # The answer is smaller by the record, and by nothing else: the status, its verdict,
+    # and the checks are not the record's, and change without it.
+    saved = len(json.dumps(whole)) - len(json.dumps(held))
+    assert abs(saved - len(json.dumps(whole["record"]))) < 32
+    assert held["checks"] == whole["checks"] and held["readiness"] == whole["readiness"]
+
+    # Another revision is a record the asker does not have, so it is sent.
+    status, other = ask(held="0" * 64)
+    assert status == 200 and other["record"] == whole["record"] and "record_held" not in other
+
+    # A reader's own refresh may name it too, and its answer as it starts holds that record.
+    status, started = ask(retry=True, held=revision)
+    assert status == 202 and started["record_held"] is True and "record" not in started
 
 
 def _answering_head(stand: _Stand, head: str) -> dict[str, Any]:
@@ -1524,7 +1997,9 @@ def _answering_head(stand: _Stand, head: str) -> dict[str, Any]:
 def _serve(url: str) -> Any:
     with (
         patch("metabrowser.cli.serve._QuietForceExitServer") as server_class,
-        patch("metabrowser.cli.serve.find_available_local_port", return_value=8411),
+        patch(
+            "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
+        ),
     ):
         result = CliRunner().invoke(_app, [url, "--no-open"])
     if result.exit_code == 0:
@@ -1536,7 +2011,7 @@ def test_a_served_pull_request_pins_its_head_and_refreshes_beside_the_mirror(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Serve mode: the cold read pins the head, the pull route answers, a refresh runs in
-    the coordinator, and a newer head is offered as ``latest`` rather than switched to."""
+    the coordinator, and the pin follows a newer head that refresh finds (mb-6a6w)."""
 
     monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)
     # The session's freshness window reads the wall clock, so records do too here.
@@ -1560,12 +2035,15 @@ def test_a_served_pull_request_pins_its_head_and_refreshes_beside_the_mirror(
             started = client.post(_REFRESH_ROUTE, json=_ASK_7, headers=_JSON)
             assert started.status_code == 202 and started.json()["pull"]["refreshing"] is True
             status = settle(client)
-            assert (status["pin"], status["latest"]) == (earlier, head)
+            # The pull request's own job observed the mirror when it ended, and the pin,
+            # served under the pull request's head, went with the ref it had just fetched.
+            assert (status["follows"], status["ref"]) == (True, "refs/pull/7/head")
+            assert (status["pin"], status["latest"]) == (head, head)
             envelope = _read(client, 7).json()
             assert envelope["last_refresh"]["outcome"] == "succeeded"
-            assert (envelope["pin"], envelope["record"]["pull"]["head"]["sha"]) == (earlier, head)
+            assert (envelope["pin"], envelope["record"]["pull"]["head"]["sha"]) == (head, head)
 
-            # Taking the offer switches by the pull request's ref, as the page does.
+            # A page drawn for the earlier head asks for the ref, which changes nothing now.
             taken = client.post("/api/source/pin", json={"ref": "refs/pull/7/head"}, headers=_JSON)
             assert taken.status_code == 200, taken.text
             assert taken.json()["status"]["pin"] == head
@@ -1582,14 +2060,107 @@ def test_a_served_pull_request_pins_its_head_and_refreshes_beside_the_mirror(
         git_repo.clear_repo_cache()
 
 
+def test_a_commit_pinned_by_its_id_stays_when_the_pull_request_it_heads_moves(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit opened by its ID stays put, also while it is a pull request's head.
+
+    The mirror names such a pin by the pull request whose head it is, so the selector can
+    say so, but the reader asked for a commit: the next push must not move it, and a pull
+    request they never opened is not attended, so nothing probes it (A2 of review A on
+    #745, reproduced as the review did: from a page on the branch, with no pull request
+    attended, pin the head by ID and refresh). The newer head is reported as ``latest``.
+    A request that names the ref, as Browse code and View on branch do with ``under``,
+    follows it.
+    """
+
+    monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)
+    monkeypatch.setattr(pulls, "utc_now", lambda: datetime.now(UTC).replace(microsecond=0))
+    earlier, head = stand.origin["fork_earlier"], stand.origin["fork_head"]
+    _move_pull_head(stand, earlier)
+    stand.answer(_answering_head(stand, earlier))
+
+    def pin(client: TestClient, body: dict[str, str]) -> dict[str, Any]:
+        answer = client.post("/api/source/pin", json=body, headers=_JSON)
+        assert answer.status_code == 200, answer.text
+        return answer.json()["status"]
+
+    try:
+        result = _serve(CANONICAL)
+        assert result.exit_code == 0, result.output
+        with TestClient(app) as client:
+            assert settle(client)["pull_request"] is None
+            assert client.post(_REFRESH_ROUTE, json=_ASK_7, headers=_JSON).status_code == 202
+            _until(client, 7)
+            by_id = pin(client, {"oid": earlier})
+            assert (by_id["pin"], by_id["ref"]) == (earlier, "refs/pull/7/head")
+            assert (by_id["follows"], by_id["pull_request"]) == (False, None)
+
+            _move_pull_head(stand, head)
+            stand.answer(scenario(stand.origin))
+            assert client.post(_REFRESH_ROUTE, json=_ASK_7, headers=_JSON).status_code == 202
+            deadline = time.monotonic() + 30
+            while _read(client, 7).json()["record"]["pull"]["head"]["sha"] != head:
+                assert time.monotonic() < deadline, "the refresh did not read the newer head"
+                time.sleep(0.01)
+            _until(client, 7)
+            status = client.get("/api/source/status").json()
+            assert (status["pin"], status["latest"]) == (earlier, head)
+            assert (status["follows"], status["pull_request"]) == (False, None)
+
+            named = pin(client, {"oid": head, "under": "refs/pull/7/head"})
+            assert (named["pin"], named["follows"], named["pull_request"]) == (head, True, 7)
+    finally:
+        serve_mirror(None)
+        git_repo.clear_repo_cache()
+
+
+def test_a_record_another_process_published_moves_the_pin_on_that_pull_requests_head(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two servers on one store: the one that only reads the other's record follows too.
+
+    The other process's refresh fetched the newer head into the shared store and wrote the
+    record. This server ran no job, so nothing observed the mirror; the read that adopts
+    the record asks for that (A7 of review A on #745).
+    """
+
+    monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)
+    monkeypatch.setattr(pulls, "utc_now", lambda: datetime.now(UTC).replace(microsecond=0))
+    earlier, head = stand.origin["fork_earlier"], stand.origin["fork_head"]
+    _move_pull_head(stand, earlier)
+    stand.answer(_answering_head(stand, earlier))
+    try:
+        result = _serve(f"{CANONICAL}/pull/7")
+        assert result.exit_code == 0, result.output
+        with TestClient(app) as client:
+            assert settle(client)["pin"] == earlier
+            _move_pull_head(stand, head)
+            stand.answer(scenario(stand.origin))
+            time.sleep(1.1)  # A record's time has one-second resolution; this one is newer.
+            assert stand.refresh(7).pull.head.sha == head
+            assert client.get("/api/source/status").json()["pin"] == earlier
+            assert _read(client, 7).json()["record"]["pull"]["head"]["sha"] == head
+            deadline = time.monotonic() + 30
+            while client.get("/api/source/status").json()["pin"] != head:
+                assert time.monotonic() < deadline, "the pin did not follow the adopted head"
+                time.sleep(0.01)
+    finally:
+        serve_mirror(None)
+        git_repo.clear_repo_cache()
+
+
 def test_a_switch_by_commit_id_back_to_the_head_keeps_the_pull_requests_ref(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """View file on Files changed switches by commit ID: to the merge base and back.
+    """A commit asked for by its ID alone: the merge base, and back to the head.
 
-    Back on the head, the server serves ``refs/pull/7/head`` again, so the selector
-    names the pull request rather than a bare commit, also after a branch was served
-    in between.
+    Back on the head, the server serves it under ``refs/pull/7/head`` again, so the
+    selector names the pull request rather than a bare commit, also after a branch was
+    served in between. Asked for by ID, the head stays put (``follows`` is false) and the
+    attended pull request stays the one the URL named: only a request that names the ref,
+    as View on branch does with ``under``, follows it (A2 of review A, B5 of review B on
+    #745).
     """
 
     monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)
@@ -1611,12 +2182,52 @@ def test_a_switch_by_commit_id_back_to_the_head_keeps_the_pull_requests_ref(
             assert (at_base["pin"], at_base["ref"], at_base["pull_request"]) == (base, None, 7)
             at_head = pin({"oid": head})
             assert (at_head["pin"], at_head["ref"]) == (head, "refs/pull/7/head")
+            assert (at_head["follows"], at_head["pull_request"]) == (False, 7)
             # A branch served in between is the ref last served; the head is still the
             # pull request's.
             assert pin({"ref": DEFAULT_BRANCH})["ref"] == f"refs/remotes/origin/{DEFAULT_BRANCH}"
             assert pin({"oid": base})["ref"] is None
             again = pin({"oid": head})
             assert (again["pin"], again["ref"]) == (head, "refs/pull/7/head")
+            assert (again["follows"], again["pull_request"]) == (False, 7)
+    finally:
+        serve_mirror(None)
+        git_repo.clear_repo_cache()
+
+
+def test_a_changes_url_anchoring_one_file_is_served_at_that_file(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub's `#diff-<sha256 of the path>` opens the file it names on the Changes tab.
+
+    The first open fetches the record, whose comparison lists the changed files; an
+    anchor that names none of them opens the tab itself, and the banner says why.
+    """
+
+    monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)
+    app_txt = path_digest("src/app.txt")
+    try:
+        result = _serve(f"{CANONICAL}/pull/7/files#diff-{app_txt}R2")
+        assert result.exit_code == 0, result.output
+        served = next(line for line in result.stdout.splitlines() if line.startswith("Serving "))
+        assert served.split()[3] == "http://127.0.0.1:8411/pull/7/files/src/app.txt"
+        assert "Selection: pull_request files\nFile: src/app.txt\n" in result.stdout
+        assert "Diff line: R2 (the Changes tab opens at the file, not the line)\n" in (
+            result.stdout
+        )
+        with TestClient(app) as client:
+            assert client.get("/pull/7/files/src/app.txt").status_code == 200
+    finally:
+        serve_mirror(None)
+        git_repo.clear_repo_cache()
+    try:
+        result = _serve(f"{CANONICAL}/pull/7/files#diff-{path_digest('README.md')}")
+        assert result.exit_code == 0, result.output
+        served = next(line for line in result.stdout.splitlines() if line.startswith("Serving "))
+        assert served.split()[3] == "http://127.0.0.1:8411/pull/7/files"
+        note = next(line for line in result.stdout.splitlines() if line.startswith("File: "))
+        assert note.startswith("File: not resolved: no file pull request 7 changes ")
+        assert note.endswith("(file_not_changed); opening the Changes tab")
     finally:
         serve_mirror(None)
         git_repo.clear_repo_cache()
@@ -1646,9 +2257,23 @@ def test_a_pin_on_another_pull_requests_head_makes_it_the_attended_one(
     assert pin({"ref": DEFAULT_BRANCH})["pull_request"] == 8
     assert session.companion is attended
     assert pin({"ref": "refs/pull/7/head"})["pull_request"] == 7
-    # View file switches by commit ID: under that head's ref, it is the same switch.
+    # A switch by commit ID alone is named by the head it is, and attends nothing new: the
+    # reader opened a commit. Naming the head too, as View on branch does, attends it.
     by_commit = pin({"oid": stand.origin["merged_head"]})
-    assert (by_commit["ref"], by_commit["pull_request"]) == ("refs/pull/8/head", 8)
+    assert (by_commit["ref"], by_commit["pull_request"]) == ("refs/pull/8/head", 7)
+    assert by_commit["follows"] is False
+    # The same commit asked for by the head's name is the same pin, which now follows the
+    # head and attends its pull request.
+    flipped = pin({"ref": "refs/pull/8/head"})
+    assert (flipped["pin"], flipped["pull_request"], flipped["follows"]) == (
+        stand.origin["merged_head"],
+        8,
+        True,
+    )
+    assert pin({"ref": "refs/pull/7/head"})["pull_request"] == 7
+    assert pin({"ref": DEFAULT_BRANCH})["follows"] is True
+    named = pin({"oid": stand.origin["merged_head"], "under": "refs/pull/8/head"})
+    assert (named["ref"], named["pull_request"], named["follows"]) == ("refs/pull/8/head", 8, True)
 
 
 def _serving_repository_url(stand: _Stand, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1796,7 +2421,7 @@ def test_past_the_bound_on_jobs_a_request_is_refused_and_starts_nothing(
     gate = threading.Event()
     ran: list[int] = []
 
-    async def waiting(served: ServedPull) -> None:
+    async def waiting(served: ServedPull, _asks: object) -> None:
         ran.append(served.number)
         await held_until(gate, 30)
 
@@ -1834,7 +2459,7 @@ def test_past_the_bound_on_jobs_a_request_is_refused_and_starts_nothing(
 
 
 async def _attended_refresh(session: Any) -> Any:
-    return session.request_companion_refresh()
+    return session.request_companion_refresh("due")
 
 
 def test_on_a_real_session_a_queue_of_pull_requests_delays_neither_the_mirror_nor_the_attended(
@@ -1847,7 +2472,7 @@ def test_on_a_real_session_a_queue_of_pull_requests_delays_neither_the_mirror_no
     ran: list[object] = []
     release = threading.Semaphore(0)
 
-    async def waiting(served: ServedPull) -> None:
+    async def waiting(served: ServedPull, _asks: object) -> None:
         ran.append(served.number)
         await held_until(release, 30)
 
@@ -1901,7 +2526,7 @@ def test_the_attended_pull_request_may_run_one_over_the_bound_and_no_more(
     gate = threading.Event()
     ran: list[int] = []
 
-    async def waiting(served: ServedPull) -> None:
+    async def waiting(served: ServedPull, _asks: object) -> None:
         ran.append(served.number)
         await held_until(gate, 30)
 
@@ -1943,6 +2568,187 @@ def test_the_attended_pull_request_may_run_one_over_the_bound_and_no_more(
     assert client.portal.call(_attended_refresh, session) == "started", "there is room now"
     while session.pull_refreshing(10):
         time.sleep(0.01)
+
+
+# ── What a job reads, whoever started it (mb-ucnu) ─────────────
+
+
+def _gated_mirror_fetch(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Hold the mirror's fetch, and with it the store's turn, until the event is set."""
+
+    release = threading.Event()
+    original = StoreMirror.refresh
+
+    async def gated(self: StoreMirror) -> Any:
+        await held_until(release, 30)
+        return await original(self)
+
+    monkeypatch.setattr(StoreMirror, "refresh", gated)
+    return release
+
+
+def _at(monkeypatch: pytest.MonkeyPatch, seconds: float) -> datetime:
+    """Move the server's clocks, the record's and the mirror's, *seconds* past the fetch."""
+
+    now = FETCHED_AT + timedelta(seconds=seconds)
+    monkeypatch.setattr(pulls, "utc_now", lambda: now)
+    monkeypatch.setattr("metabrowser.mirror_refresh._now_utc", lambda: now)
+    return now
+
+
+def _quiet(session: Any, numbers: Iterable[int] = (7,)) -> None:
+    deadline = time.monotonic() + 30
+    while session.refreshing() or any(session.pull_refreshing(number) for number in numbers):
+        assert time.monotonic() < deadline, "a refresh did not finish"
+        time.sleep(0.01)
+
+
+def _read_the_record(calls: list[str]) -> bool:
+    """Whether pull request 7's record was read: its REST pull, which a read of the status
+    alone never asks for."""
+
+    return any(call.startswith("gh api repos/octo/demo/pulls/7") for call in calls)
+
+
+def test_a_source_refresh_for_a_due_status_reads_nothing_once_a_hold_is_noted_before_its_turn(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attended pull request's status alone is due, so the source's refresh starts its
+    job beside the mirror's fetch, and the job waits behind that fetch for its turn at the
+    store. A rate-limit hold noted meanwhile holds the status and the record alike. The job
+    was asked for what was due and none of it still is, so it reads nothing; it read the
+    record in full, as an ask for the record would have."""
+
+    stand, client = pinned_pull
+    # Past the status's window, and inside the record's while a probe vouches for it.
+    now = _at(monkeypatch, FRESHNESS_WINDOW_S + 1)
+    session = mirror_session(app)
+    assert session is not None and client.portal is not None
+    companion = session.companion
+    assert isinstance(companion, ServedPull)
+
+    def only_the_status_due() -> tuple[bool, bool]:
+        companion.checks_due = True
+        companion.probed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return (
+            companion.status_due(now),
+            companion.record_due(now, window_s=companion.record_window(now)),
+        )
+
+    assert client.portal.call(only_the_status_due) == (True, False)
+    release = _gated_mirror_fetch(monkeypatch)
+    logged_gh_calls(stand.tmp_path)
+    answer = client.post("/api/source/refresh", json={}, headers=_JSON)
+    assert answer.status_code == 202, answer.text
+    assert session.pull_refreshing(7), "the status alone was due, so its job started"
+    client.portal.call(partial(gh_budget.hold, "2026-09-17T13:00:00Z", now=now))
+    release.set()
+    _quiet(session)
+    assert logged_gh_calls(stand.tmp_path) == []
+
+
+def test_a_pages_ask_that_joins_a_job_for_the_record_leaves_it_reading_the_record(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page's ask probes the pull request and finds its checks changed, and by then a
+    reader's retry of a commit fetch has started its job, which waits behind the mirror's
+    fetch for its turn at the store; the page's ask joins it. The retry asked for the
+    record, which is what brings a newer head, so the job reads the record and its status
+    after it, whoever joined. It read the status alone, as the page's ask would have."""
+
+    from metabrowser.builtin_plugins.github import served_pull as served_module
+
+    stand, client = pinned_pull
+    # After the status was last read, so a change a probe finds in it is due.
+    _at(monkeypatch, 5)
+    # The probe is held below for as long as the test takes, not the page's usual wait.
+    monkeypatch.setattr(served_module, "PROBE_WAIT_S", 30)
+    session = mirror_session(app)
+    assert session is not None
+    probing, probed = threading.Event(), threading.Event()
+
+    async def probe(*_args: object, **_kwargs: object) -> pulls.PullProbe:
+        probing.set()
+        await held_until(probed, 30)
+        return pulls.PullProbe("checks_changed", {})
+
+    monkeypatch.setattr(pulls, "probe_pull_request", probe)
+    release = _gated_mirror_fetch(monkeypatch)
+    fetch = client.post("/api/source/refresh", json={}, headers=_JSON)
+    assert fetch.status_code == 202, fetch.text
+    assert not session.pull_refreshing(7), "nothing of the pull request was due"
+    logged_gh_calls(stand.tmp_path)
+    answers: list[str] = []
+
+    def page_ask() -> None:
+        answer = client.post(_REFRESH_ROUTE, json={"number": 7}, headers=_JSON)
+        answers.append(answer.json()["refresh"])
+
+    page = threading.Thread(target=page_ask, name="page-ask")
+    page.start()
+    try:
+        assert probing.wait(30), "the page's ask did not probe"
+        retry = client.post(
+            "/api/source/refresh", json={"for": "commit", "retry": True}, headers=_JSON
+        )
+        assert retry.status_code == 202, retry.text
+        assert session.pull_refreshing(7)
+    finally:
+        probed.set()
+        page.join(30)
+    assert answers == ["joined"]
+    release.set()
+    _quiet(session)
+    assert _read_the_record(logged_gh_calls(stand.tmp_path))
+
+
+def test_a_pages_ask_refused_too_many_leaves_nothing_for_the_next_job(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the bound, a page's ask that found the status alone due is refused and starts
+    nothing, and nothing of it is left for the pull request's next job: the reader's retry
+    of a commit fetch that starts one later reads the record, as it asked. It read the
+    status alone, as the refused ask would have."""
+
+    stand, client = pinned_pull
+    # After the status was last read, so a change a probe finds in it is due.
+    _at(monkeypatch, 5)
+    session = mirror_session(app)
+    assert session is not None and client.portal is not None
+    gate = threading.Event()
+    queued = {*range(100, 100 + MAX_PULL_JOBS), 8}
+    original = ServedPull.refresh
+
+    async def held_or_read(served: ServedPull, *asks: Any) -> None:
+        if served.number in queued:
+            await held_until(gate, 30)
+            return
+        await original(served, *asks)
+
+    async def checks_changed(*_args: object, **_kwargs: object) -> pulls.PullProbe:
+        return pulls.PullProbe("checks_changed", {})
+
+    monkeypatch.setattr(ServedPull, "refresh", held_or_read)
+    monkeypatch.setattr(pulls, "probe_pull_request", checks_changed)
+
+    def ask(number: int, **fields: Any) -> str:
+        answer = client.post(_REFRESH_ROUTE, json={"number": number, **fields}, headers=_JSON)
+        return answer.json()["refresh"]
+
+    for number in range(100, 100 + MAX_PULL_JOBS):
+        assert ask(number, retry=True) == "started"
+    # The attended pull request's one place past the bound is held by an earlier attended.
+    client.portal.call(session.attend, 8)
+    assert ask(8, retry=True) == "started"
+    client.portal.call(session.attend, 7)
+    logged_gh_calls(stand.tmp_path)
+    assert ask(7) == "too_many"
+    gate.set()
+    _quiet(session, queued)
+    retry = client.post("/api/source/refresh", json={"for": "commit", "retry": True}, headers=_JSON)
+    assert retry.status_code == 202, retry.text
+    _quiet(session)
+    assert _read_the_record(logged_gh_calls(stand.tmp_path))
 
 
 def test_a_commit_url_newer_than_the_record_refreshes_the_pull_request_to_serve_it(
@@ -2230,7 +3036,7 @@ def test_the_commit_count_is_kept_only_within_its_bound(value: object, kept: int
 def test_the_parts_are_in_flight_together_and_read_as_they_did_in_sequence(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Five requests at once, and a record whose bytes do not say in what order they answered."""
+    """Three requests at once, and a record whose bytes do not say in what order they answered."""
     real = gh_lists.gh_api
     running = 0
     most = 0
@@ -2251,16 +3057,10 @@ def test_the_parts_are_in_flight_together_and_read_as_they_did_in_sequence(
     monkeypatch.setattr(gh_lists, "gh_api", counted)
     stand.answer(scenario(stand.origin))
     record = stand.refresh(7)
-    assert most == 5, "the pull is read first, for its head, and then the other five together"
+    assert most == 3, "the pull is read first, for its head, and then the other three together"
     assert seen[0] == "repos/octo/demo/pulls/7"
     # The ETags are written in the order the parts are named, whichever answered first.
-    parts = [
-        "/issues/7/comments",
-        "/pulls/7/reviews",
-        "/pulls/7/comments",
-        "/check-runs",
-        "/status",
-    ]
+    parts = ["/issues/7/comments", "/pulls/7/reviews", "/pulls/7/comments"]
     written = [next(i for i, part in enumerate(parts) if part in p) for p in list(record.etags)[1:]]
     assert written == sorted(written) and len(written) > 1
 
@@ -2573,14 +3373,24 @@ def test_author_and_merger_avatars_come_from_existing_detail_responses(stand: _S
     assert upgraded.projection_version == PULL_RECORD_PROJECTION
     assert upgraded.pull.author_avatar_url == wanted
     assert all(item.author_avatar_url == wanted for item in upgraded.issue_comments)
-    sent = [call["args"] for call in stand.calls() if call["args"][0] == "api"]
+    # The pull request's own REST reads; the account check's ``user`` is conditional on
+    # the account, not on a record, and its status is one GraphQL query, never conditional.
+    sent = [
+        call["args"]
+        for call in stand.calls()
+        if call["args"][0] == "api" and call["args"][-1] != "user" and "graphql" not in call["args"]
+    ]
     assert sent and not any(arg.startswith("If-None-Match: ") for args in sent for arg in args)
     assert not any("users/" in str(args) for args in sent)
     warm = stand.refresh(7)
     assert warm.pull.author_avatar_url == wanted
     assert warm.projection_version == PULL_RECORD_PROJECTION
-    reused = [call["args"] for call in stand.calls() if call["args"][0] == "api"]
-    assert len(reused) == len(sent) == 6
+    reused = [
+        call["args"]
+        for call in stand.calls()
+        if call["args"][0] == "api" and call["args"][-1] != "user" and "graphql" not in call["args"]
+    ]
+    assert len(reused) == len(sent) == 4
     assert all(any(arg.startswith("If-None-Match: ") for arg in args) for args in reused)
 
 
@@ -2618,7 +3428,13 @@ def test_a_record_of_bare_label_names_is_shown_neutral_until_its_refresh_colors_
     upgraded = stand.refresh(7)
     assert upgraded.projection_version == PULL_RECORD_PROJECTION
     assert upgraded.pull.labels == record.pull.labels
-    sent = [call["args"] for call in stand.calls() if call["args"][0] == "api"]
+    # The pull request's own reads; the account check's ``user`` is conditional on the
+    # account, not on a record.
+    sent = [
+        call["args"]
+        for call in stand.calls()
+        if call["args"][0] == "api" and call["args"][-1] != "user"
+    ]
     assert sent and not any(arg.startswith("If-None-Match: ") for args in sent for arg in args)
 
 
@@ -2859,13 +3675,13 @@ def test_h82_selected_publication_during_snapshot(
     _exercise_selected_core_wait(pinned_pull, monkeypatch, settle_in_get="captured_snapshot")
 
 
-# How long the selected-core scenario's five reads stay held when nothing opens them, as
+# How long the selected-core scenario's three reads stay held when nothing opens them, as
 # this module's refresh stubs are bounded. A hold that gives up lets its read go on, so a
 # stall at the scenario's POST fails that one test instead of ending the run at the
 # suite's timeout, as it did in mb-xorh.
 CORE_HOLD_S: Final = 30.0
-# How long the one-thread scenario below may take before it counts as stuck: its five held
-# reads and its requests took 0.3 to 0.4 s on 3.14t (2026-11-17). Stuck, it waits until
+# How long the one-thread scenario below may take before it counts as stuck: its held
+# reads, five then, and its requests took 0.3 to 0.4 s on 3.14t (2026-11-17). Stuck, it waits until
 # its holds give up, so the bound has to sit well past a loaded run and under CORE_HOLD_S.
 ONE_WORKER_SCENARIO_S: Final = 20.0
 
@@ -2881,7 +3697,7 @@ def test_a_selected_core_wait_and_its_settlement_run_on_one_worker_thread(
     revoke_in_thread: bool,
     settle_in_get: Literal["same_pin", "switch_pin"] | None,
 ) -> None:
-    """The selected-core scenarios answer while their five reads are held, on one thread.
+    """The selected-core scenarios answer while their three reads are held, on one thread.
 
     The hold is a read in flight, as GitHub's slow answer is, and nothing in the refresh,
     its ``wait_core`` request, or the reads that settle it may keep a worker thread while
@@ -2929,7 +3745,7 @@ def _exercise_selected_core_wait(
     settle_in_get: Literal["same_pin", "switch_pin", "captured_snapshot"] | None = None,
     release: threading.Event | None = None,
 ) -> None:
-    """Hold pull request 8's five reads while its core is staged, then settle it.
+    """Hold pull request 8's three reads while its core is staged, then settle it.
 
     *release* opens the holds; a caller that bounds the scenario passes its own, to open
     them when the bound passes.
@@ -2957,8 +3773,7 @@ def _exercise_selected_core_wait(
         return await read_list(path, **kwargs)
 
     async def held_get(path: str, **kwargs: Any) -> Any:
-        if "/status?" in path:
-            await hold(path)
+        assert "/commits/" not in path, "a record reads no checks"
         return await get(path, **kwargs)
 
     monkeypatch.setattr(pulls, "_read_list", held_list)
@@ -2991,7 +3806,7 @@ def _exercise_selected_core_wait(
             "pull",
             "comparison_state",
         }
-        assert len(started) == 5
+        assert len(started) == 3
         assert stand.record(8) == "not_cached"
         first = client.get("/api/plugin/github/pull?number=8")
         assert first.json()["core_preview"] == preview
@@ -3234,7 +4049,7 @@ class _CoreGate:
 
         async def part() -> None:
             self.started += 1
-            if self.started == 5:
+            if self.started == 3:
                 self.parts_started.set()
             try:
                 await self.release.wait()
@@ -3261,10 +4076,8 @@ class _CoreGate:
             return graph_core_data(await core(), reader=self.viewer)
 
         async def get(path: str, **_kwargs: Any) -> GhResponse:
-            if "/pulls/7" in path:
-                return GhResponse(200, {}, json.dumps(await core()).encode())
-            await part()
-            return GhResponse(200, {}, b'{"state":"success","statuses":[]}')
+            assert "/pulls/7" in path, "a record reads no checks"
+            return GhResponse(200, {}, json.dumps(await core()).encode())
 
         async def listed(_path: str, **_kwargs: Any) -> gh_lists.ListRead:
             await part()
@@ -3304,7 +4117,7 @@ def test_selected_core_account_change_revokes_and_drains_without_publication(
         gate.accounts = (READER,) if when == "before_preview" else (READER, "changed")
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         if when == "after_preview":
             await held.wait_for_core()
             assert held.core_preview is not None
@@ -3318,9 +4131,34 @@ def test_selected_core_account_change_revokes_and_drains_without_publication(
             await asyncio.wait_for(job, 5)
         assert held.core_preview is None
         assert held.last is not None and held.last["outcome"] == "account_changed"
-        assert gate.started == gate.finished == (0 if when == "before_preview" else 5)
+        assert gate.started == gate.finished == (0 if when == "before_preview" else 3)
         assert gate.account_reads == (1 if when == "before_preview" else 2)
         assert stand.record(7) == "not_cached"
+
+    asyncio.run(run())
+
+
+def test_selected_core_is_revoked_when_the_source_observes_another_reader(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        gate = _core_gate(stand, monkeypatch)
+        repository = ServedPulls(stand.published)
+        held = await repository.companion(7)
+        held.request_core_preview()
+        job = asyncio.create_task(held.refresh({"record"}))
+        try:
+            await held.wait_for_core()
+            preview = held.core_preview
+            assert preview is not None
+            waiter = asyncio.create_task(held.wait_for_full(preview))
+            await asyncio.sleep(0)
+            repository.observe_reader(stand.published, "gh:another-reader")
+            assert await asyncio.wait_for(waiter, timeout=2)
+            assert held.core_preview is None and not job.done()
+        finally:
+            gate.release.set()
+            await asyncio.wait_for(job, timeout=5)
 
     asyncio.run(run())
 
@@ -3337,7 +4175,7 @@ def test_selected_full_wait_does_not_own_the_refresh(
         gate = _core_gate(stand, monkeypatch)
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         try:
             await held.wait_for_core()
             preview = held.core_preview
@@ -3372,7 +4210,7 @@ def test_selected_core_does_not_add_auth_or_replace_an_existing_full_record(
     async def run() -> None:
         gate = _core_gate(stand, monkeypatch)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await gate.parts_started.wait()
         await held.wait_for_core()
         assert not job.done()
@@ -3395,7 +4233,7 @@ def test_selected_core_head_retry_removes_the_old_attempt_before_the_next_core(
         gate.release.set()
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await asyncio.wait_for(gate.second_core.wait(), 5)
         assert held.core_preview is None
         assert stand.record(7) == "not_cached"
@@ -3418,7 +4256,7 @@ def test_selected_core_binding_change_rejects_an_inflight_viewer_checked_core(
         gate.release_core = asyncio.Event()
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await asyncio.wait_for(gate.core_started.wait(), 5)
         held.bind(replace(stand.published, store_id="rebound-store"))
         gate.release_core.set()
@@ -3442,7 +4280,7 @@ def test_selected_core_wait_owns_no_producer_and_has_one_lease(
         gate.release_core = asyncio.Event()
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await asyncio.wait_for(gate.core_started.wait(), 5)
         waiter = asyncio.create_task(held.wait_for_core())
         await asyncio.sleep(0)
@@ -3494,7 +4332,7 @@ def test_selected_checkout_core_has_no_store_or_git_acquisition(
         gate = _core_gate(stand, monkeypatch)
         held = ServedPull(repository, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await held.wait_for_core()
         assert held.core_preview is not None
         assert held.core_preview["comparison_state"] == "no_store"
@@ -3537,13 +4375,31 @@ def test_h80_graph_core_keeps_the_complete_validated_rest_model(stand: _Stand, n
     assert pulls._graph_pull(answer["repository"]["pull"], number) == pulls._pull(rest, number)
 
 
+def test_h80_graph_core_of_a_renamed_repository_is_read_under_its_new_name(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub answers a renamed repository's old name with its new one, as ``tiangolo/fastapi``
+    answers ``fastapi/fastapi``, and as the REST reads after the core follow its redirect."""
+
+    rest = scenario(stand.origin)["api"]["repos/octo/demo/pulls/7"]["body"]
+    answer = _h80_graph_answer(rest)
+    answer["repository"]["nameWithOwner"] = "octo-org/demo-renamed"
+
+    async def graph(_query: str, _variables: Any, **_kwargs: Any) -> dict[str, Any]:
+        return answer
+
+    monkeypatch.setattr(pulls, "gh_graphql", graph)
+    core = asyncio.run(pulls._read_graph_core("octo", "demo", 7, f"gh:{READER}"))
+    assert core == pulls._pull(rest, 7)
+
+
 @pytest.mark.parametrize(
     "damage,expected",
     [
         ("viewer_changed", "account_changed"),
         ("viewer_malformed", "gh_failed"),
         ("repository_missing", "not_found_or_private"),
-        ("repository_wrong", "gh_failed"),
+        ("repository_unnamed", "gh_failed"),
         ("pull_missing", "not_found_or_private"),
         ("number_wrong", "gh_failed"),
         ("head_invalid", "gh_failed"),
@@ -3563,8 +4419,8 @@ def test_h80_graph_core_refuses_before_any_preview_or_part_can_start(
         answer["viewer"]["login"] = 12
     elif damage == "repository_missing":
         answer["repository"] = None
-    elif damage == "repository_wrong":
-        answer["repository"]["nameWithOwner"] = "octo/elsewhere"
+    elif damage == "repository_unnamed":
+        answer["repository"]["nameWithOwner"] = None
     elif damage == "pull_missing":
         answer["repository"]["pull"] = None
     elif damage == "number_wrong":
@@ -3612,13 +4468,13 @@ def test_h80_full_record_refresh_never_enters_the_graph_path(
     monkeypatch.setattr(pulls, "_get", counted)
     held = served_pull(stand.published, 7)
     held.request_core_preview()
-    asyncio.run(held.refresh())
+    asyncio.run(held.refresh({"record"}))
     assert held.last is not None and held.last["outcome"] == "succeeded"
     assert ("repos/octo/demo/pulls/7", original.etags["repos/octo/demo/pulls/7"]) in calls
     assert held.core_preview is None
 
 
-@pytest.mark.parametrize("damage", ["ghost_merger", "deleted_repositories", "unknown_mergeability"])
+@pytest.mark.parametrize("damage", ["ghost_merger", "deleted_repositories", "no_merge_commit"])
 def test_h80_graph_core_preserves_nullable_metadata(stand: _Stand, damage: str) -> None:
     rest = scenario(stand.origin)["api"]["repos/octo/demo/pulls/8"]["body"]
     if damage == "ghost_merger":
@@ -3627,26 +4483,26 @@ def test_h80_graph_core_preserves_nullable_metadata(stand: _Stand, damage: str) 
         rest["base"]["repo"] = None
         rest["head"]["repo"] = None
     else:
-        rest["mergeable"] = None
+        rest["merge_commit_sha"] = None
     data = graph_core_data(rest)
     assert pulls._graph_pull(data["repository"]["pull"], 8) == pulls._pull(rest, 8)
 
 
-def test_h80_cancel_after_verified_core_drains_all_five_parts(
+def test_h80_cancel_after_verified_core_drains_all_three_parts(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def run() -> None:
         gate = _core_gate(stand, monkeypatch)
         held = ServedPull(stand.published, 7)
         held.request_core_preview()
-        job = asyncio.create_task(held.refresh())
+        job = asyncio.create_task(held.refresh({"record"}))
         await held.wait_for_core()
         await asyncio.wait_for(gate.parts_started.wait(), 5)
-        assert held.core_preview is not None and gate.started == 5
+        assert held.core_preview is not None and gate.started == 3
         job.cancel()
         with pytest.raises(asyncio.CancelledError):
             await job
-        assert gate.finished == 5 and held.core_preview is None
+        assert gate.finished == 3 and held.core_preview is None
         assert stand.record(7) == "not_cached"
 
     asyncio.run(run())
@@ -3669,19 +4525,24 @@ def test_h80_initial_graph_core_then_real_rest_etag_then_304(
     stand.calls()
     held = ServedPull(stand.published, 7)
     held.request_core_preview()
-    asyncio.run(held.refresh())
+    asyncio.run(held.refresh({"record"}))
     first = stand.record(7)
     assert isinstance(first, PullRecord) and path not in first.etags and replies == []
     initial_calls = stand.calls()
-    assert sum(c["args"][:2] == ["auth", "status"] for c in initial_calls) == 2
-    assert sum("graphql" in c["args"] for c in initial_calls) == 1
+    assert sum(c["args"][-1] == "user" for c in initial_calls) == 2
+    # The core, and then the status read after the record (``pull_status_read``).
+    assert [
+        next(arg for arg in c["args"] if arg.startswith("query=")).split("(", 1)[0]
+        for c in initial_calls
+        if "graphql" in c["args"]
+    ] == ["query=query PullCore", "query=query PullStatus"]
     second = stand.refresh(7)
     assert replies == [(200, None)] and second.etags[path]
-    assert sum(c["args"][:2] == ["auth", "status"] for c in stand.calls()) == 2
+    assert sum(c["args"][-1] == "user" for c in stand.calls()) == 2
     third = stand.refresh(7)
     assert replies == [(200, None), (304, second.etags[path])]
     assert third.pull == first.pull
-    assert sum(c["args"][:2] == ["auth", "status"] for c in stand.calls()) == 2
+    assert sum(c["args"][-1] == "user" for c in stand.calls()) == 2
 
 
 @pytest.mark.parametrize("state,draft", [("open", False), ("open", True), ("closed", False)])
@@ -4039,6 +4900,394 @@ def test_visible_core_preemption_honors_a_failure_recorded_during_its_checks(
     assert answer["failure"]["outcome"] == "network_error"
     # The source-wide failure hold covers the visible batch: no second provider read.
     _drain_visible_cores(client)
+    assert calls == [(8,)]
+
+
+# Each route that may start a refresh for a reader's own click: the module and name of the
+# start it calls inside ``_whose``, and what else its body must name.
+_RETRY_ROUTES: Final[dict[str, tuple[str, str, dict[str, Any]]]] = {
+    "pull-refresh": ("pull_route", "start_refresh", {"number": 7}),
+    "pulls-refresh": ("pull_list_route", "start_refresh", {}),
+    "stacks-refresh": ("pull_stacks_route", "start_refresh", {}),
+    "labels-refresh": ("pull_labels_route", "start_refresh", {}),
+    "pull-files-refresh": ("pull_files_route", "start_files_refresh", {"number": 7}),
+}
+
+
+@pytest.mark.parametrize("retry", [True, False], ids=["reader", "automatic"])
+@pytest.mark.parametrize("route", sorted(_RETRY_ROUTES))
+def test_each_refresh_route_starts_a_readers_click_where_the_ceiling_does_not_count_it(
+    pinned_pull: tuple[_Stand, TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    retry: bool,
+) -> None:
+    """A9 of review A on #737: the unit tests proved the context and the coordinator's copy
+    of it, and nothing proved a route enters it, so a handler that dropped ``_whose`` would
+    count a reader's Refresh against the process's ceiling unseen.
+
+    The start each route calls is replaced by one that spends where it is called, which is
+    where the job it starts would copy its context from.
+    """
+
+    import importlib
+    import inspect
+
+    from metabrowser.builtin_plugins.github import gh_budget, pull_list_route
+
+    module_name, name, body = _RETRY_ROUTES[route]
+    module = importlib.import_module(f"metabrowser.builtin_plugins.github.{module_name}")
+    counted: list[tuple[int, int]] = []
+
+    def spend() -> str:
+        now = datetime.now(UTC)
+        before = (gh_budget.automatic_spent(now), gh_budget.speculative_spent(now))
+        gh_budget.spent(5, now=now)
+        after = (gh_budget.automatic_spent(now), gh_budget.speculative_spent(now))
+        counted.append((after[0] - before[0], after[1] - before[1]))
+        return "not_due"
+
+    async def started_async(*_args: object, **_kwargs: object) -> str:
+        return spend()
+
+    def started(*_args: object, **_kwargs: object) -> str:
+        return spend()
+
+    real = getattr(module, name)
+    monkeypatch.setattr(
+        module, name, started_async if inspect.iscoroutinefunction(real) else started
+    )
+    # A page's automatic ask also probes the list, which spends on its own.
+    monkeypatch.setattr(pull_list_route, "attend_list", lambda _view: None)
+    _stand, client = pinned_pull
+    response = client.post(
+        f"/api/plugin/github/{route}", json={**body, "retry": retry}, headers=_JSON
+    )
+    assert response.status_code == 200, response.text
+    # A reader's click is not counted; an automatic ask is, and the label set's periodic
+    # read is speculative work as well (A1 of review A on #737).
+    speculative = 5 if route == "labels-refresh" else 0
+    assert counted == ([(0, 0)] if retry else [(5, speculative)])
+
+
+def test_cores_for_rows_on_screen_are_held_over_the_process_ceiling(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A9 of review A on #737: no test spent the ceiling before asking for visible cores.
+
+    The rows on screen are the visible lane, which the floor does not hold; the ceiling
+    and a rate-limit hold do.
+    """
+
+    from metabrowser.builtin_plugins.github import gh_budget, pulls
+
+    visible, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), lane="visible"
+    )
+    _stand, client = pinned_pull
+    ninth = {**visible, "window": {**visible["window"], "id": "viewport"}, "numbers": [9]}
+    assert ninth["lane"] == "visible"
+    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=pulls.utc_now())
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
+    # What the cache covers is answered all the same, with no request.
+    assert client.post(_PREPARE_CORES, json=visible).json()["preparation"] == "ready"
+    assert calls == [(8,)]
+    gh_budget.forget()
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "started"
+    _drain_visible_cores(client)
+    assert calls == [(8,), (9,)]
+
+
+def test_a_spent_speculative_share_holds_the_cores_walk_and_not_the_rows_on_screen(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A1 of review A on #737: the walk's batches are speculative, and counted as such."""
+
+    from metabrowser.builtin_plugins.github import gh_budget, pulls
+
+    async def spend() -> None:
+        gh_budget.spent(1, now=pulls.utc_now())
+
+    walk, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), hold_batch=spend, lane="background"
+    )
+    _stand, client = pinned_pull
+    _drain_visible_cores(client)
+    now = pulls.utc_now()
+    assert gh_budget.speculative_spent(now) == 1
+    # What the stand's own reads spent, which were not the walk's.
+    others = gh_budget.automatic_spent(now) - 1
+    with gh_budget.speculative():
+        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR - 1, now=now)
+    assert not gh_budget.over_ceiling(now)
+    ninth = {**walk, "window": {**walk["window"], "id": "walk-9"}, "numbers": [9]}
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
+    assert calls == [(8,)]
+    # The same row on screen is read, and its batch is not speculative work.
+    on_screen = {**ninth, "window": {**walk["window"], "id": "viewport"}, "lane": "visible"}
+    assert client.post(_PREPARE_CORES, json=on_screen).json()["preparation"] == "started"
+    _drain_visible_cores(client)
+    assert calls == [(8,), (9,)]
+    now = pulls.utc_now()
+    assert gh_budget.speculative_spent(now) == gh_budget.SPECULATIVE_CORE_PER_HOUR
+    assert gh_budget.automatic_spent(now) == others + gh_budget.SPECULATIVE_CORE_PER_HOUR + 1
+
+
+def test_the_cores_walk_leaves_a_prefetch_with_work_its_caps_and_spends_what_an_idle_one_leaves(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D1 and D2 of review D on #737: the walk stopped at 8 points an hour whatever the
+    prefetch was doing, so a cold walk of 800 rows took about 13 hours, and no test asked
+    for a walk batch through ``request_preparation`` with that part spent. Its batches are
+    counted as the walk's; while the served repository's prefetch lane has work the walk
+    is held once the share less what the lane's caps can still spend is spent, though the
+    share has room; with the lane idle it is read."""
+
+    from collections import deque
+
+    from metabrowser.builtin_plugins.github import gh_budget, pull_prefetch, pulls
+    from metabrowser.builtin_plugins.github.pull_prefetch import Item
+    from metabrowser.builtin_plugins.github.pull_route import pull_host
+
+    async def spend() -> None:
+        gh_budget.spent(1, now=pulls.utc_now())
+
+    walk, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), hold_batch=spend, lane="background"
+    )
+    _stand, client = pinned_pull
+    _drain_visible_cores(client)
+    now = pulls.utc_now()
+    assert (gh_budget.walk_spent(now), gh_budget.speculative_spent(now)) == (1, 1)
+    host = pull_host(app)
+    assert host is not None
+    lane = pull_prefetch.lane_of(host.pulls)
+    ninth = {**walk, "window": {**walk["window"], "id": "walk-9"}, "numbers": [9]}
+    lane.queue = deque([Item("record", 103)])
+    try:
+        reserve = pull_prefetch.reserved(now)
+        assert reserve == (
+            pull_prefetch.RECORDS_PER_HOUR * pull_prefetch.POINTS_PER_RECORD
+            + pull_prefetch.FILES_PER_HOUR * pull_prefetch.POINTS_PER_FILES_LIST
+        )
+        with gh_budget.speculative():
+            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR - reserve - 1, now=now)
+        assert gh_budget.speculative_spent(now) < gh_budget.SPECULATIVE_CORE_PER_HOUR
+        assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
+        assert calls == [(8,)]
+    finally:
+        lane.queue.clear()
+    # A lane no page asked for reserves nothing: the walk spends what is left of the share.
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "started"
+    _drain_visible_cores(client)
+    assert calls == [(8,), (9,)]
+    assert gh_budget.walk_spent(pulls.utc_now()) == 2
+
+
+@pytest.mark.parametrize("releases", ["done", "failed"])
+def test_the_cores_walk_waits_for_a_backfill_that_is_running_or_due_and_runs_once_done(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch, releases: str
+) -> None:
+    """A2 of review A on #761: the walk and the catalog's backfill were first come in
+    speculative work's share, so a cold catalog of 5,000 rows, whose Quick Search and ref
+    chooser wait for the backfill, read it in about an hour in review A's model. While the
+    catalog's backfill has pages and the budget admits them, a background batch is held;
+    the rows on screen are not. A backfill whose last refresh failed is not due, so it
+    does not hold the walk; once the backfill is done the walk runs."""
+
+    from metabrowser.builtin_plugins.github import pull_cores
+    from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+    from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+
+    real_catalog, real_listed = pull_cores.read_catalog, pull_cores.read_list_refresh
+    done = [False]
+    failed: list[PullRefreshStamp] = []
+
+    def catalog(home: Path, slug: str) -> Any:
+        state = real_catalog(home, slug)
+        if state is None or done[0]:
+            return state
+        return state.model_copy(update={"done": {**state.done, "all": False}})
+
+    def listed(home: Path, slug: str, name: Any) -> Any:
+        return failed[0] if failed else real_listed(home, slug, name)
+
+    monkeypatch.setattr(pull_cores, "read_catalog", catalog)
+    monkeypatch.setattr(pull_cores, "read_list_refresh", listed)
+    walk, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), lane="visible"
+    )
+    _stand, client = pinned_pull
+    _drain_visible_cores(client)
+    assert calls == [(8,)]
+    ninth = {
+        **walk,
+        "window": {**walk["window"], "id": "walk-9"},
+        "numbers": [9],
+        "lane": "background",
+    }
+    # The backfill has pages and nothing refuses them: the walk waits for it.
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
+    assert calls == [(8,)]
+    if releases == "done":
+        # Done, the backfill holds nothing: the walk runs.
+        done[0] = True
+    else:
+        # A backfill whose last refresh failed, longer ago than the failure itself holds
+        # the walk, is due only at its retry: it does not hold the walk meanwhile.
+        failed.append(
+            PullRefreshStamp(
+                outcome="network_error", at=utc_stamp(pulls.utc_now() - timedelta(minutes=5))
+            )
+        )
+    assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "started"
+    _drain_visible_cores(client)
+    assert calls == [(8,), (9,)]
+
+
+def _unfinished_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The catalog the walk reads, with its backfill not done, as a first visit's is."""
+
+    from metabrowser.builtin_plugins.github import pull_cores
+
+    real = pull_cores.read_catalog
+
+    def catalog(home: Path, slug: str) -> Any:
+        state = real(home, slug)
+        return (
+            None
+            if state is None
+            else state.model_copy(update={"done": {**state.done, "all": False}})
+        )
+
+    monkeypatch.setattr(pull_cores, "read_catalog", catalog)
+
+
+def _ninth(walk: dict[str, Any]) -> dict[str, Any]:
+    """The background walk's next batch after the rows on screen, pull request 9."""
+
+    return {
+        **walk,
+        "window": {**walk["window"], "id": "walk-9"},
+        "numbers": [9],
+        "lane": "background",
+    }
+
+
+@pytest.mark.parametrize(
+    ("outcome", "job_running", "preparation"),
+    [
+        ("succeeded", False, "held"),
+        ("network_error", True, "held"),
+        ("network_error", False, "started"),
+    ],
+)
+def test_the_catalog_jobs_written_stamp_says_whether_its_backfill_holds_the_walk(
+    pinned_pull: tuple[_Stand, TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+    job_running: bool,
+    preparation: str,
+) -> None:
+    """B4 of review B on #761: the catalog job writes a stamp after every page, so the walk
+    reads one in production, not none. A stamp that succeeded on an unfinished catalog is a
+    backfill the next catalog ask resumes, even with no job running, such as one the budget
+    paused: the walk waits. A failed one longer ago than the failure holds the walk is due
+    only at its retry: the walk waits while that retry, the catalog job, runs, and not
+    otherwise."""
+
+    from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+    from metabrowser.builtin_plugins.github.pull_list import write_list_refresh
+    from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key
+    from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+    from metabrowser.builtin_plugins.github.pull_route import pull_host
+
+    _unfinished_catalog(monkeypatch)
+    walk, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), lane="visible"
+    )
+    stand, client = pinned_pull
+    _drain_visible_cores(client)
+    assert calls == [(8,)]
+    now = pulls.utc_now()
+    at = now if outcome == "succeeded" else now - timedelta(minutes=5)
+    write_list_refresh(
+        stand.published.home,
+        stand.published.slug,
+        "all",
+        PullRefreshStamp(outcome=outcome, at=utc_stamp(at)),
+    )
+    host = pull_host(app)
+    assert host is not None and host.coordinator is not None and client.portal is not None
+    coordinator, key = host.coordinator, catalog_job_key(host.pulls.source)
+    release: list[asyncio.Event] = []
+
+    async def start_catalog_job() -> None:
+        release.append(asyncio.Event())
+
+        async def job() -> None:
+            await release[0].wait()
+
+        assert coordinator.start(key, job, network=False) == "started"
+
+    if job_running:
+        client.portal.call(start_catalog_job)
+    try:
+        assert client.post(_PREPARE_CORES, json=_ninth(walk)).json()["preparation"] == preparation
+    finally:
+        for each in release:
+            client.portal.call(each.set)
+    _drain_visible_cores(client)
+    assert calls == ([(8,)] if preparation == "held" else [(8,), (9,)])
+
+
+def test_a_walk_held_after_a_rate_limit_lifts_names_no_lapsed_failure(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1 of review B on #761: the walk's last failure is kept until a batch succeeds, and a
+    held answer named it. After a rate limit lifted, with the walk held for the catalog's
+    backfill, it named the lapsed limit, and the panel, which waits for a reset it is told
+    of, asked again every second for the rest of the backfill. Held while the limit holds,
+    the answer names it, so the panel wakes once at its reset; held for the backfill after,
+    it names none."""
+
+    from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+    from metabrowser.builtin_plugins.github.pull_list import write_list_refresh
+    from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+
+    _unfinished_catalog(monkeypatch)
+    walk, _rest, calls = _visible_core_fixture(
+        pinned_pull, monkeypatch, sibling=True, visible=(8,), lane="visible"
+    )
+    stand, client = pinned_pull
+    _drain_visible_cores(client)
+    home, slug = stand.published.home, stand.published.slug
+    clock = [pulls.utc_now()]
+    monkeypatch.setattr(pulls, "utc_now", lambda: clock[0])
+    reset = utc_stamp(clock[0] + timedelta(seconds=2))
+    write_list_refresh(
+        home,
+        slug,
+        "all",
+        PullRefreshStamp(
+            outcome="rate_limited", message="limit", reset_at=reset, at=utc_stamp(clock[0])
+        ),
+    )
+    during = client.post(_PREPARE_CORES, json=_ninth(walk)).json()
+    assert (during["preparation"], during["failure"]["outcome"], during["failure"]["reset_at"]) == (
+        "held",
+        "rate_limited",
+        reset,
+    )
+    # The limit lifts, and the backfill reads its next page.
+    clock[0] += timedelta(seconds=3)
+    write_list_refresh(
+        home, slug, "all", PullRefreshStamp(outcome="succeeded", at=utc_stamp(clock[0]))
+    )
+    assert client.post(_PREPARE_CORES, json=_ninth(walk)).json() == {
+        "preparation": "held",
+        "failure": None,
+    }
     assert calls == [(8,)]
 
 
@@ -4454,11 +5703,17 @@ def test_visible_core_revokes_staged_reader_while_failure_stamp_is_held(
     async def graph(_query: str, _variables: Any, **_kwargs: Any) -> dict[str, Any]:
         return graph_core_data(rest[8])
 
-    def held_stamp(published: Any, number: int, fields: dict[str, Any], expected: Any) -> None:
+    def held_stamp(
+        published: Any,
+        number: int,
+        fields: dict[str, Any],
+        expected: Any,
+        timing: PullRefreshTiming | None = None,
+    ) -> None:
         if number == 8 and fields["outcome"] == "account_changed":
             stamp_entered.set()
             assert stamp_release.wait(5)
-        actual_keep_stamp(published, number, fields, expected)
+        actual_keep_stamp(published, number, fields, expected, timing)
 
     monkeypatch.setattr(pulls, "active_account", account)
     monkeypatch.setattr(pulls, "gh_graphql", graph)
@@ -5747,6 +7002,40 @@ def test_same_window_admitted_during_preflight_is_joined_without_revocation(
     assert client.post(_PREPARE_CORES, json=ask).json()["preparation"] == "ready"
 
 
+def test_full_pull_refresh_timing_stays_with_the_observation_on_failure(
+    stand: _Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times = iter((100_000_000, 525_000_000, 600_000_000, 800_000_000))
+    monkeypatch.setattr(pulls, "monotonic_ns", times.__next__)
+    record = stand.refresh(7)
+    home, slug = stand.published.home, stand.published.slug
+    timing = read_pull_refresh_timing(home, slug, record)
+    assert timing is not None and timing.duration_ms == 425
+    assert timing.github.request_count == 6
+    assert timing.github.response_body_bytes > 0
+
+    last = read_pull_refresh(home, slug, 7)
+    assert last is not None
+    write_pull_refresh(
+        home, slug, 7, last.model_copy(update={"outcome": "failed"}), expected=record
+    )
+    assert read_pull_refresh_timing(home, slug, record) == timing
+    earlier = timing.model_copy(update={"finished_at": timing.finished_at - timedelta(seconds=1)})
+    assert write_pull_refresh(home, slug, 7, last, expected=record, timing=earlier)
+    assert read_pull_refresh_timing(home, slug, record) == timing
+
+    # Preparing or removing its comparison changes no GitHub observation.
+    without_comparison = record.model_copy(update={"comparison": None})
+    assert read_pull_refresh_timing(home, slug, without_comparison) == timing
+
+    edited = record.model_copy(update={"pull": record.pull.model_copy(update={"title": "Edited"})})
+    # Even a same-second replacement must never inherit another record's metrics.
+    write_pull_record(home, slug, edited)
+    assert read_pull_refresh_timing(home, slug, edited) is None
+    assert not write_pull_refresh(home, slug, 7, last, expected=record, timing=timing)
+    assert read_pull_refresh_timing(home, slug, edited) is None
+
+
 def test_obsolete_observation_cannot_replace_the_current_record_or_stamp(stand: _Stand) -> None:
     record = stand.refresh(7)
     published = stand.published
@@ -5908,93 +7197,449 @@ def test_a_catalog_scan_does_not_send_a_polled_record_again(
 
 
 def _api_paths(stand: _Stand) -> list[str]:
-    return sorted(call["args"][-1] for call in stand.calls() if call["args"][:1] == ["api"])
+    """The repository paths asked for, leaving out the account check's ``user``.
+
+    A GraphQL query is named by its operation, as ``graphql PullStatus``.
+    """
+
+    def asked(args: list[str]) -> str:
+        if "graphql" in args:
+            query = next(arg for arg in args if arg.startswith("query="))
+            return "graphql " + query.removeprefix("query=query ").split("(", 1)[0]
+        return args[-1]
+
+    paths = (asked(call["args"]) for call in stand.calls() if call["args"][:1] == ["api"])
+    return sorted(path for path in paths if path != "user")
 
 
-def test_a_checks_only_refresh_reads_the_pull_its_checks_and_its_status_alone(
+_STATUS_QUERY: Final = "graphql PullStatus"
+
+
+def test_a_status_read_asks_the_status_alone_and_leaves_the_record(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review A1: ``updated_at`` covers the conversation, not checks, statuses, or ``mergeable``.
+    """Review A1: ``updated_at`` covers the conversation, not checks or mergeability.
 
     The three cases a record the catalog vouched for went on showing wrong: no CI
     registered yet when it was read, a re-run of completed checks, and a conflict a moved
-    base made. Each leaves ``updated_at`` and the head alone, and a checks-only read sees
-    each by asking for the pull, its check runs, and its status, and nothing else: no list
-    of the conversation and no fetch into the store, whose comparison stands.
+    base made. Each leaves ``updated_at`` and the head alone, and each is the status's: a
+    status read sees each with its account check and one GraphQL query, and nothing else,
+    no REST read of the record, no fetch into the store, and no new record, so the
+    record's revision, its comparison, and how its last refresh ended stand.
     """
 
     answers = scenario(stand.origin)
-    head = stand.origin["fork_head"]
-    pull_path = "repos/octo/demo/pulls/7"
-    runs_path = page(f"repos/octo/demo/commits/{head}/check-runs")
-    status_path = page(f"repos/octo/demo/commits/{head}/status")
-    recorded_runs = answers["api"][runs_path]["body"]
-    none_yet = {"total_count": 0, "check_runs": []}
-    no_status = {"state": "pending", "total_count": 0, "statuses": []}
-    stand.answer(
-        _api(
-            _api(answers, runs_path, ok(runs_path, none_yet)),
-            status_path,
-            ok(status_path, no_status),
-        )
-    )
+    parts = pull_bodies(stand.origin)[7]
+    status_entry = "graphql:status:7:start"
+    none_yet = {
+        **parts,
+        "check_runs": {"total_count": 0, "check_runs": []},
+        "status": {"state": "pending", "total_count": 0, "statuses": []},
+    }
+    stand.answer(_api(answers, status_entry, graph_status_entry(none_yet)))
     first = stand.refresh(7)
-    assert first.check_runs == () and first.comparison is not None
+    assert first.comparison is not None
+    home, slug = stand.published.home, stand.published.slug
+    kept = read_pull_status(home, slug, 7)
+    assert kept is not None and kept.checks.state == "none"
+    stamp = read_pull_refresh(home, slug, 7)
     stand.calls()
 
     async def no_fetch(*_args: object, **_kwargs: object) -> str:
-        raise AssertionError("a checks-only read fetched into the store")
+        raise AssertionError("a status read fetched into the store")
 
     monkeypatch.setattr(pulls, "fetch_pull_head", no_fetch)
+    moments = itertools.count(1)
 
-    def checks_only() -> PullRecord:
-        return asyncio.run(pulls.refresh_pull_request(stand.published, 7, checks_only=True))
+    def status_read() -> PullStatus | None:
+        # Each read observes a moment after the last: two of one moment are kept by what
+        # they observed, not by which was written last (:func:`.pull_status.observation_key`).
+        later = FETCHED_AT + timedelta(seconds=next(moments))
+        monkeypatch.setattr(pulls, "utc_now", lambda: later)
+        return asyncio.run(pulls.refresh_pull_status(stand.published, 7))
 
     # No CI registered when it was read; now it has.
     stand.answer(answers)
-    registered = checks_only()
-    assert len(registered.check_runs) == len(recorded_runs["check_runs"]) > 0
-    assert registered.comparison == first.comparison
-    assert (registered.issue_comments, registered.reviews, registered.review_comments) == (
-        first.issue_comments,
-        first.reviews,
-        first.review_comments,
-    )
-    assert _api_paths(stand) == sorted([pull_path, runs_path, status_path])
+    registered = status_read()
+    assert registered is not None and registered.checks.total > 0
+    assert _api_paths(stand) == [_STATUS_QUERY]
+    assert stand.record(7) == first and read_pull_refresh(home, slug, 7) == stamp
 
     # Completed checks re-run.
-    rerun = copy.deepcopy(recorded_runs)
-    for run in rerun["check_runs"]:
+    rerun = copy.deepcopy(parts)
+    for run in rerun["check_runs"]["check_runs"]:
         run.update(status="in_progress", conclusion=None, completed_at=None)
-    stand.answer(_api(answers, runs_path, ok(runs_path, rerun)))
-    rerunning = checks_only()
-    assert {run.status for run in rerunning.check_runs} == {"in_progress"}
-    assert _api_paths(stand) == sorted([pull_path, runs_path, status_path])
+    stand.answer(_api(answers, status_entry, graph_status_entry(rerun)))
+    rerunning = status_read()
+    assert rerunning is not None and rerunning.checks.state == "pending"
+    checks = read_pull_checks(home, slug, 7)
+    assert checks is not None
+    assert {item.bucket for item in checks.items if item.kind == "run"} == {"pending"}
+    assert _api_paths(stand) == [_STATUS_QUERY]
 
-    # The base moved and the pull request now conflicts: GitHub says so in the pull alone.
-    body = answers["api"][pull_path]["body"]
-    assert registered.pull.mergeable == "mergeable"
-    conflicting = {**body, "mergeable": False, "mergeable_state": "dirty"}
-    stand.answer(_api(answers, pull_path, ok(pull_path, conflicting)))
-    conflict = checks_only()
-    assert conflict.pull.mergeable == "conflicting"
-    assert conflict.comparison == first.comparison
-    assert _api_paths(stand) == sorted([pull_path, runs_path, status_path])
-    assert stand.record(7) == conflict
+    # The base moved and the pull request now conflicts: GitHub says so in the status.
+    shape = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "reviewDecision": None}
+    stand.answer(_api(answers, status_entry, graph_status_entry(parts, shape=shape)))
+    conflict = status_read()
+    assert conflict is not None and conflict.conflicts == "conflicting"
+    assert _api_paths(stand) == [_STATUS_QUERY]
+    assert stand.record(7) == first
+    held = read_pull_status(home, slug, 7)
+    assert held is not None and held.observed_at == conflict.observed_at
+    # An account check that fails fails the status alone, and is kept as how it ended.
+    stand.answer({**answers, "auth": {"stdout": '{"hosts":{}}\n', "exit": 0}})
+    assert status_read() is None
+    outcome = read_status_outcome(home, slug, 7)
+    assert outcome is not None and outcome.outcome != "succeeded"
+    assert read_pull_status(home, slug, 7) == held
 
 
-def test_a_checks_only_refresh_reads_everything_when_the_pull_moved(stand: _Stand) -> None:
-    """A pull whose ``updated_at`` moved since the record is the full read, every part."""
+ISSUE_PATH = "repos/octo/demo/issues/7"
+
+
+def _probe(
+    stand: _Stand,
+    record: PullRecord,
+    *,
+    checks: bool,
+    etags: dict[str, str] | None = None,
+    seen: pulls.IssueSeen | None = None,
+    mergeability: bool = False,
+    status: PullStatus | None = None,
+    probes: CheckProbes | None = None,
+) -> pulls.PullProbe:
+    """One probe, comparing with *status*, by default the one the stand keeps."""
+
+    kept = read_pull_status(stand.published.home, stand.published.slug, record.number)
+    return asyncio.run(
+        pulls.probe_pull_request(
+            stand.published,
+            record,
+            etags=etags or {},
+            checks=checks,
+            seen=seen,
+            mergeability=mergeability,
+            status=kept if status is None else status,
+            probes=probes,
+        )
+    )
+
+
+def _sent_etags(stand: _Stand) -> list[tuple[str, str | None]]:
+    """Each ``gh api`` call's path and the ETag it sent, if it was conditional."""
+
+    sent: list[tuple[str, str | None]] = []
+    for call in stand.calls():
+        args: list[str] = call["args"]
+        etag = next((arg for arg in args if arg.startswith("If-None-Match: ")), None)
+        sent.append((args[-1], etag.split(": ", 1)[1] if etag else None))
+    return sent
+
+
+def test_a_probe_asks_only_the_issue_and_never_the_account(stand: _Stand) -> None:
+    """The first probe of a number reads its issue once; after that an unchanged pull
+    request is one conditional read that GitHub answers ``304``."""
+
+    record = stand.refresh(7)
+    assert pulls.probe_path(stand.published, 7) == ISSUE_PATH
+    stand.calls()
+    first = _probe(stand, record, checks=False)
+    assert first.outcome == "unchanged" and first.etags == {}
+    assert first.seen is not None and first.seen.updated_at == record.pull.updated_at
+    assert _sent_etags(stand) == [(ISSUE_PATH, None)]
+    again = _probe(stand, record, checks=False, seen=first.seen)
+    assert again == pulls.PullProbe("unchanged", {}, first.seen, record.pull.updated_at)
+    assert _sent_etags(stand) == [(ISSUE_PATH, first.seen.etag)]
+
+
+def test_a_push_to_the_repository_moves_the_pulls_etag_and_not_the_probes(
+    stand: _Stand,
+) -> None:
+    """mb-2ppr: the pull embeds its repositories, whose ``pushed_at`` and counts move with
+    every push and every issue opened; the issue a probe reads embeds neither, so its
+    ETag holds (measured 2026-11-23, beside ``pulls.PROBE_RESOURCE``)."""
 
     answers = scenario(stand.origin)
     pull_path = "repos/octo/demo/pulls/7"
-    first = stand.refresh(7)
-    stand.calls()
+    record = stand.refresh(7)
+    seen = _probe(stand, record, checks=False).seen
     body = answers["api"][pull_path]["body"]
-    edited = {**body, "updated_at": "2026-09-17T11:00:00Z", "title": "Count to three"}
-    stand.answer(_api(answers, pull_path, ok(pull_path, edited)))
-    record = asyncio.run(pulls.refresh_pull_request(stand.published, 7, checks_only=True))
-    assert record.pull.title == "Count to three" and record.comparison == first.comparison
-    read = _api_paths(stand)
-    assert page("repos/octo/demo/issues/7/comments") in read
-    assert page("repos/octo/demo/pulls/7/reviews") in read
+    base = {**body["base"], "repo": {"pushed_at": "2026-09-17T11:59:00Z", "open_issues": 12}}
+    pushed = ok(pull_path, {**body, "base": base})
+    assert pushed["headers"]["Etag"] != record.etags[pull_path]
+    stand.answer(_api(answers, pull_path, pushed))
+    stand.calls()
+    assert _probe(stand, record, checks=False, seen=seen) == pulls.PullProbe(
+        "unchanged", {}, seen, record.pull.updated_at
+    )
+    assert seen is not None and _sent_etags(stand) == [(ISSUE_PATH, seen.etag)]
+
+
+def test_a_probe_finds_a_change_by_the_issues_updated_at_and_keeps_what_it_saw(
+    stand: _Stand,
+) -> None:
+    answers = scenario(stand.origin)
+    pull_path = "repos/octo/demo/pulls/7"
+    record = stand.refresh(7)
+    seen = _probe(stand, record, checks=False).seen
+    body = answers["api"][pull_path]["body"]
+    merged = {**body, "state": "closed", "merged": True, "updated_at": "2026-09-17T11:00:00Z"}
+    stand.answer(_api(answers, pull_path, ok(pull_path, merged)))
+    stand.calls()
+    found = _probe(stand, record, checks=True, seen=seen)
+    assert found.outcome == "changed" and found.seen is not None and found.seen != seen
+    assert found.seen.updated_at == "2026-09-17T11:00:00Z"
+    # The checks are not asked once the pull request itself changed.
+    assert _api_paths(stand) == [ISSUE_PATH]
+    # A 304 for what that probe saw is still a change beside the older record, for free...
+    assert _probe(stand, record, checks=False, seen=found.seen) == pulls.PullProbe(
+        "changed", {}, found.seen, "2026-09-17T11:00:00Z"
+    )
+    assert _sent_etags(stand) == [(ISSUE_PATH, found.seen.etag)]
+    # ...and no change beside the record the full read brings.
+    newer = stand.refresh(7)
+    assert newer.pull.updated_at == "2026-09-17T11:00:00Z"
+    assert _probe(stand, newer, checks=False, seen=found.seen) == pulls.PullProbe(
+        "unchanged", {}, found.seen, "2026-09-17T11:00:00Z"
+    )
+
+
+def test_a_new_issue_etag_with_the_same_updated_at_changes_nothing(stand: _Stand) -> None:
+    """A reaction moves the issue's ETag and not its ``updated_at``: one paid read, the new
+    ETag kept, and no full read."""
+
+    answers = scenario(stand.origin)
+    record = stand.refresh(7)
+    seen = _probe(stand, record, checks=False).seen
+    reacted = ok(
+        ISSUE_PATH,
+        {"number": 7, "updated_at": record.pull.updated_at, "reactions": {"+1": 1}},
+        {"Etag": 'W/"rotated"'},
+    )
+    stand.answer(_api(answers, ISSUE_PATH, reacted))
+    found = _probe(stand, record, checks=False, seen=seen)
+    assert found == pulls.PullProbe(
+        "unchanged",
+        {},
+        pulls.IssueSeen(record.pull.updated_at, 'W/"rotated"'),
+        record.pull.updated_at,
+    )
+    # An issue GitHub answers for another number, or without a time, fails the probe.
+    for wrong in (
+        {"number": 8, "updated_at": record.pull.updated_at},
+        {"number": 7, "updated_at": None},
+    ):
+        stand.answer(_api(answers, ISSUE_PATH, ok(ISSUE_PATH, wrong)))
+        with pytest.raises(PullDataError) as unreadable:
+            _probe(stand, record, checks=False, seen=seen)
+        assert unreadable.value.state == "gh_failed"
+
+
+def test_an_app_authored_pull_reads_the_same_through_graphql_and_rest(stand: _Stand) -> None:
+    """GraphQL names an app by its slug and REST by its bot account; the core read projects
+    REST's, so the first probe after a cold open finds no change (review B2 on #709)."""
+
+    answers = scenario(stand.origin)
+    rest = copy.deepcopy(answers["api"]["repos/octo/demo/pulls/7"]["body"])
+    rest["user"] = {"login": "dependabot[bot]", "type": "Bot"}
+    rest["merged_by"] = {"login": "renovate[bot]", "type": "Bot"}
+    graph = graph_core_data(rest)["repository"]["pull"]
+    graph["author"] = {"__typename": "Bot", "login": "dependabot"}
+    graph["mergedBy"] = {"__typename": "Bot", "login": "renovate"}
+    assert pulls._graph_pull(graph, 7) == pulls._pull(rest, 7)  # pyright: ignore[reportPrivateUsage]
+    # Review C1 on #709: the Copilot coding agent is not named <slug>[bot] through REST.
+    rest["user"] = {"login": "Copilot", "type": "Bot"}
+    graph["author"] = {"__typename": "Bot", "login": "copilot-swe-agent"}
+    assert pulls._graph_pull(graph, 7) == pulls._pull(rest, 7)  # pyright: ignore[reportPrivateUsage]
+    assert pulls._graph_pull(graph, 7).author == "Copilot"  # pyright: ignore[reportPrivateUsage]
+    # A person is named the same both ways, whatever their login.
+    graph["author"] = {"__typename": "User", "login": "octocat"}
+    assert pulls._graph_pull(graph, 7).author == "octocat"  # pyright: ignore[reportPrivateUsage]
+
+
+def _computing(stand: _Stand) -> dict[str, Any]:
+    """The stand's answers while GitHub computes whether 7 can merge, in REST and GraphQL."""
+
+    answers = scenario(stand.origin)
+    pull_path = "repos/octo/demo/pulls/7"
+    body = answers["api"][pull_path]["body"]
+    computing = {**body, "state": "open", "merged": False, "mergeable": None}
+    shape = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN", "reviewDecision": None}
+    parts = {**pull_bodies(stand.origin)[7], "pull": computing}
+    answers = _api(answers, pull_path, ok(pull_path, computing))
+    return _api(answers, "graphql:status:7:start", graph_status_entry(parts, shape=shape))
+
+
+def test_a_probe_of_unknown_mergeability_asks_the_pull_and_sees_github_answer(
+    stand: _Stand,
+) -> None:
+    """Review A1 on #726: GitHub computes ``mergeable`` after the read that first asks, and
+    nothing the issue carries moves when it does. Before, three probes asked the issue and
+    never the pull, and each vouched for "Merge status unknown". The status holds it now,
+    so the pull is asked while the status's mergeability is unknown, and an answer starts
+    a status read."""
+
+    answers = _computing(stand)
+    pull_path = "repos/octo/demo/pulls/7"
+    stand.answer(answers)
+    record = stand.refresh(7)
+    home, slug = stand.published.home, stand.published.slug
+    status = read_pull_status(home, slug, 7)
+    assert status is not None and status.conflicts == "unknown"
+    assert pulls.mergeability_probe_path(stand.published, record, status) == pull_path
+    seen = _probe(stand, record, checks=False).seen
+    stand.calls()
+    # Not asked for: the issue alone.
+    assert _probe(stand, record, checks=False, seen=seen).outcome == "unchanged"
+    assert _api_paths(stand) == [ISSUE_PATH]
+    # Still computing: the pull answers 304 to the record's own ETag.
+    waiting = _probe(stand, record, checks=False, seen=seen, mergeability=True)
+    assert (waiting.outcome, waiting.etags) == ("unchanged", {})
+    assert sorted(_sent_etags(stand)) == sorted(
+        [(ISSUE_PATH, seen.etag if seen else None), (pull_path, record.etags[pull_path])]
+    )
+    # The repository moved and GitHub is still computing: the new ETag is kept.
+    computing = answers["api"][pull_path]["body"]
+    base = {**computing["base"], "repo": {"pushed_at": "2026-09-17T11:59:00Z"}}
+    moved = ok(pull_path, {**computing, "base": base})
+    stand.answer(_api(answers, pull_path, moved))
+    still = _probe(stand, record, checks=False, seen=seen, mergeability=True)
+    assert (still.outcome, still.etags) == ("unchanged", {pull_path: moved["headers"]["Etag"]})
+    # A draft's mergeable_state is no news either.
+    drafted = ok(pull_path, {**computing, "mergeable_state": "draft"})
+    stand.answer(_api(answers, pull_path, drafted))
+    assert _probe(stand, record, checks=False, seen=seen, mergeability=True).outcome == (
+        "unchanged"
+    )
+    # GitHub answers, with the same updated_at: the status is read again, alone.
+    computed = ok(pull_path, {**computing, "mergeable": True, "mergeable_state": "clean"})
+    stand.answer(_api(scenario(stand.origin), pull_path, computed))
+    assert _probe(stand, record, checks=False, seen=seen, mergeability=True).outcome == (
+        "checks_changed"
+    )
+    # The read that follows observes a later moment than the one that left it unknown.
+    stand.monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT + timedelta(seconds=1))
+    resolved = asyncio.run(pulls.refresh_pull_status(stand.published, 7))
+    assert resolved is not None and resolved.conflicts == "mergeable"
+    # A status that holds an answer, or a closed pull request, never has the pull asked.
+    assert pulls.mergeability_probe_path(stand.published, record, resolved) is None
+    stand.calls()
+    assert _probe(stand, record, checks=False, seen=seen, mergeability=True).outcome == (
+        "unchanged"
+    )
+    assert _api_paths(stand) == [ISSUE_PATH]
+    closed = record.model_copy(update={"pull": record.pull.model_copy(update={"state": "closed"})})
+    assert pulls.mergeability_probe_path(stand.published, closed, status) is None
+    # Nor does a status of another head: a status read comes first.
+    other = status.model_copy(update={"head": stand.origin["fork_earlier"]})
+    assert pulls.mergeability_probe_path(stand.published, record, other) is None
+
+
+def test_a_pull_answer_that_cannot_be_read_is_not_taken_for_still_unknown(
+    stand: _Stand,
+) -> None:
+    """Review B3 on #726: read as "the same", a malformed 200 would be vouched for and its
+    ETag kept, so the pull would answer 304 from then on."""
+
+    answers = _computing(stand)
+    pull_path = "repos/octo/demo/pulls/7"
+    stand.answer(answers)
+    record = stand.refresh(7)
+    seen = _probe(stand, record, checks=False).seen
+    issue = ok(ISSUE_PATH, {"number": 7, "updated_at": record.pull.updated_at})
+    malformed = ok(pull_path, {"number": 7, "message": "?"})
+    stand.answer(_api(_api(answers, ISSUE_PATH, issue), pull_path, malformed))
+    found = _probe(stand, record, checks=False, seen=seen, mergeability=True)
+    assert (found.outcome, found.etags) == ("checks_changed", {})
+
+
+def test_an_issue_older_than_the_record_is_behind_and_not_a_change(stand: _Stand) -> None:
+    """Review A8 on #726: an answer that lags the pull's would have cost a full read."""
+
+    answers = scenario(stand.origin)
+    record = stand.refresh(7)
+    older = "2000-01-01T00:00:00Z"
+    assert older < record.pull.updated_at
+    stand.answer(_api(answers, ISSUE_PATH, ok(ISSUE_PATH, {"number": 7, "updated_at": older})))
+    stand.calls()
+    found = _probe(stand, record, checks=True)
+    assert (found.outcome, found.updated_at) == ("behind", older)
+    assert _api_paths(stand) == [ISSUE_PATH]
+    # A time in another spelling would not compare as text, so it is not read as one.
+    offset = ok(ISSUE_PATH, {"number": 7, "updated_at": "2030-01-01T00:00:00+00:00"})
+    stand.answer(_api(answers, ISSUE_PATH, offset))
+    with pytest.raises(PullDataError) as unreadable:
+        _probe(stand, record, checks=False)
+    assert unreadable.value.state == "gh_failed"
+
+
+def test_a_checks_probe_seeds_its_baseline_and_then_sees_only_a_real_change(
+    stand: _Stand,
+) -> None:
+    """The status is read with GraphQL, which has no ETag, so the probe keeps its own: the
+    first probe of a head asks both pages unconditionally, a ``200`` each that seeds the
+    baseline and counts as a change, and later probes are conditional on it. A ``200``
+    that changes nothing a status keeps, such as a run's output, is no change."""
+
+    answers = scenario(stand.origin)
+    head = stand.origin["fork_head"]
+    runs_path = page(f"repos/octo/demo/commits/{head}/check-runs")
+    status_path = page(f"repos/octo/demo/commits/{head}/status")
+    record = stand.refresh(7)
+    status = read_pull_status(stand.published.home, stand.published.slug, 7)
+    assert status is not None and status.head == head
+    assert pulls.checks_probe_paths(stand.published, record, status) == (runs_path, status_path)
+    seen = _probe(stand, record, checks=False).seen
+    stand.calls()
+    first = _probe(stand, record, checks=True, seen=seen)
+    assert first.outcome == "checks_changed" and first.checks is not None
+    assert sorted(_sent_etags(stand)) == sorted(
+        [(ISSUE_PATH, seen.etag if seen else None), (runs_path, None), (status_path, None)]
+    )
+    baseline = first.checks
+    assert (baseline.head, baseline.reader, baseline.refused) == (head, record.reader, False)
+    assert set(baseline.pages) == {runs_path, status_path}
+    # Unchanged: both pages answer 304 to the baseline's ETags, and nothing is to be kept.
+    again = _probe(stand, record, checks=True, seen=seen, probes=baseline)
+    assert (again.outcome, again.checks) == ("unchanged", None)
+    assert sorted(_sent_etags(stand)) == sorted(
+        [
+            (ISSUE_PATH, seen.etag if seen else None),
+            (runs_path, baseline.pages[runs_path].etag),
+            (status_path, baseline.pages[status_path].etag),
+        ]
+    )
+    # A run's output moved, and nothing a status keeps: a paid 200, its ETag kept.
+    runs = copy.deepcopy(answers["api"][runs_path]["body"])
+    runs["check_runs"][0]["output"] = {"title": "still going"}
+    stand.answer(_api(answers, runs_path, ok(runs_path, runs)))
+    quiet = _probe(stand, record, checks=True, seen=seen, probes=baseline)
+    assert quiet.outcome == "unchanged" and quiet.checks is not None
+    assert quiet.checks.pages[runs_path].digest == baseline.pages[runs_path].digest
+    assert quiet.checks.pages[runs_path].etag != baseline.pages[runs_path].etag
+    # A re-run is a change, and the baseline the next probe compares with.
+    rerun = copy.deepcopy(answers["api"][runs_path]["body"])
+    for run in rerun["check_runs"]:
+        run.update(status="in_progress", conclusion=None)
+    stand.answer(_api(answers, runs_path, ok(runs_path, rerun)))
+    changed = _probe(stand, record, checks=True, seen=seen, probes=quiet.checks)
+    assert changed.outcome == "checks_changed" and changed.checks is not None
+    assert _probe(stand, record, checks=True, seen=seen, probes=changed.checks).outcome == (
+        "unchanged"
+    )
+    # A baseline of another head, or another reader, is none: the pages are asked afresh.
+    elsewhere = changed.checks.model_copy(update={"head": stand.origin["fork_earlier"]})
+    assert _probe(stand, record, checks=True, seen=seen, probes=elsewhere).outcome == (
+        "checks_changed"
+    )
+    # A page GitHub refuses marks the head's pages refused, which are then not probed.
+    refusing = _api(answers, status_path, {"status": 403, "body": {"message": "Forbidden"}})
+    stand.answer(_api(refusing, runs_path, ok(runs_path, rerun)))
+    refused = _probe(stand, record, checks=True, seen=seen, probes=changed.checks)
+    assert refused.outcome == "unchanged" and refused.checks is not None
+    assert refused.checks.refused
+    assert pulls.checks_probe_paths(stand.published, record, status, refused.checks) is None
+    # More checks than a page holds cannot be probed by its first page.
+    counts = {**status.checks.counts, "pass": 100}
+    full = status.model_copy(update={"checks": status.checks.model_copy(update={"counts": counts})})
+    assert pulls.checks_probe_paths(stand.published, record, full) is None

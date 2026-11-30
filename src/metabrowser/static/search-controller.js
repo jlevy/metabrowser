@@ -89,7 +89,7 @@
   /**
    * @typedef {object} MetabrowserFileFuzzyMatchRuntime
    * @property {(left: MetabrowserFuzzyMatch, right: MetabrowserFuzzyMatch) => number} compareMatches
-   * @property {(query: string, path: string) => MetabrowserFuzzyMatch | null} matchPath
+   * @property {(query: string) => (path: string) => MetabrowserFuzzyMatch | null} prepareQuery
    */
 
   /**
@@ -171,7 +171,7 @@
    *   truncated: boolean,
    * }>[] } batches
    * @property {boolean} complete
-   * @property {readonly string[]} errors
+   * @property {readonly string[]} errors the ids of the providers whose search failed
    * @property {"idle" | "searching" | "complete"} phase
    * @property {Readonly<MetabrowserSearchRequest> | null} request
    * @property {number} requestId
@@ -269,7 +269,6 @@
       LOCAL_SEARCH_DEFAULTS.syncThreshold,
     );
     const chunkSize = positiveInteger(options.chunkSize, LOCAL_SEARCH_DEFAULTS.chunkSize);
-    const yieldControl = options.yieldControl || defaultYieldControl;
 
     /** @param {MetabrowserSearchRequest} request */
     function supports(request) {
@@ -297,25 +296,44 @@
       if (query) {
         const scanChunkSize =
           snapshot.files.length <= syncThreshold ? snapshot.files.length || 1 : chunkSize;
-        for (let chunkStart = 0; chunkStart < snapshot.files.length; chunkStart += scanChunkSize) {
-          const chunkEnd = Math.min(snapshot.files.length, chunkStart + scanChunkSize);
-          for (let index = chunkStart; index < chunkEnd; index += 1) {
-            throwIfAborted(signal);
-            const file = snapshot.files[index];
-            const match = matcher.matchPath(query, knownFileDisplayPath(file.path));
-            if (!match) {
-              continue;
+        const matchPath = matcher.prepareQuery(query);
+        const taskYielder =
+          !options.yieldControl && scanChunkSize < snapshot.files.length
+            ? window.MetabrowserCatalogFeed.createTaskYielder()
+            : null;
+        if (taskYielder) {
+          signal.addEventListener("abort", taskYielder.dispose, { once: true });
+        }
+        try {
+          for (
+            let chunkStart = 0;
+            chunkStart < snapshot.files.length;
+            chunkStart += scanChunkSize
+          ) {
+            const chunkEnd = Math.min(snapshot.files.length, chunkStart + scanChunkSize);
+            for (let index = chunkStart; index < chunkEnd; index += 1) {
+              throwIfAborted(signal);
+              const file = snapshot.files[index];
+              const match = matchPath(knownFileDisplayPath(file.path));
+              if (!match) {
+                continue;
+              }
+              matchCount += 1;
+              retained.push({ file, match });
+              if (retained.length >= maxResults * RETAINED_RESULT_MULTIPLIER) {
+                retained.sort((left, right) => matcher.compareMatches(left.match, right.match));
+                retained = retained.slice(0, maxResults);
+              }
             }
-            matchCount += 1;
-            retained.push({ file, match });
-            if (retained.length >= maxResults * RETAINED_RESULT_MULTIPLIER) {
-              retained.sort((left, right) => matcher.compareMatches(left.match, right.match));
-              retained = retained.slice(0, maxResults);
+            if (chunkEnd < snapshot.files.length) {
+              await (options.yieldControl?.(signal) || taskYielder?.yieldControl());
+              throwIfAborted(signal);
             }
           }
-          if (chunkEnd < snapshot.files.length) {
-            await yieldControl(signal);
-            throwIfAborted(signal);
+        } finally {
+          if (taskYielder) {
+            signal.removeEventListener("abort", taskYielder.dispose);
+            taskYielder.dispose();
           }
         }
       }
@@ -344,7 +362,7 @@
       const coverage = snapshot.complete
         ? ""
         : snapshot.truncated
-          ? " Indexing stopped at the file limit."
+          ? " Some files are not indexed."
           : " Scanning continues.";
       const matching =
         request.target === "all"
@@ -470,7 +488,7 @@
       async function lookup() {
         const response = await read(`/api/plugin/github/pulls?${params}`, { signal });
         if (!response.ok) {
-          throw new Error("Could not search cached pull requests.");
+          throw new Error("Could not search pull requests.");
         }
         return response.json();
       }
@@ -512,8 +530,8 @@
           results.length > 0
             ? `${results.length} pull ${results.length === 1 ? "request" : "requests"} shown.`
             : body.refreshing
-              ? "The pull request catalog is still incomplete. Try again shortly."
-              : "No matching cached pull requests.";
+              ? "Pull requests are still loading. Try again shortly."
+              : "No matching pull requests.";
         const coverage = body.limited ? " Search by number for older pull requests." : "";
         return {
           complete: body.complete,
@@ -858,8 +876,11 @@
               publishBatch(batch);
             } catch (error) {
               if (isCurrent()) {
-                const detail = error instanceof Error ? error.message : String(error);
-                errors.set(provider.id, `${provider.id}: ${detail}`);
+                // The state names the provider that failed; the palette says only that the
+                // search could not complete, and the exception goes to the console
+                // (docs/design-system-messages.md).
+                console.error(`metabrowser search: the ${provider.id} provider failed`, error);
+                errors.set(provider.id, provider.id);
                 publishComposition("searching");
               }
             } finally {
