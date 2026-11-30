@@ -19,6 +19,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, BinaryIO, Final
+from urllib.parse import parse_qs, urlsplit
 
 import typer
 import yaml
@@ -38,6 +39,25 @@ from metabrowser.mirror_refresh import drain_refreshes
 from metabrowser.normalize import NormalizeContext, normalize_payload, normalize_text
 
 LOG = logging.getLogger(__name__)
+
+# The routes that print a Git revision's file ages, which a command waits for the background
+# read of (`wait_for_index`), beside the index.
+_AGES_DEPENDENT: tuple[str, ...] = ("/api/tree", "/api/recent", "/api/index/progress")
+
+
+def _waits_for_ages(route: str) -> bool:
+    """Whether a command asking for *route* waits for the read of file ages.
+
+    A file's envelope carries its time only from an answer that is already there, and never
+    starts a read (a page opens many files and asks for none), so a command that prints it
+    asks ``?ages=1``, which only makes the command wait; the route ignores it.
+    """
+
+    if route.startswith(_AGES_DEPENDENT):
+        return True
+    split = urlsplit(route)
+    return split.path == "/api/file" and "1" in parse_qs(split.query).get("ages", [])
+
 
 # Routes whose answer changes once the inventory scan finishes. Measured by
 # requesting each one with and without the wait and comparing: /api/recent grew
@@ -88,7 +108,10 @@ _REFRESH_ENDED_WELL = frozenset({"succeeded", "default_branch_unknown", "refresh
 _STATUS_ROUTE_FIELD = "status_route"
 # How long a one-shot command waits for that refresh: one Git deadline. A refresh that
 # prunes and fetches again can run longer; the command then says it did not finish, and
-# leaving stops it, as a server's shutdown does.
+# leaving stops it, as a server's shutdown does. It is one deadline for all the work the
+# request led to, the jobs it started and any those start in turn, such as the status scan
+# a list's look at the mirror starts (``RefreshCoordinator.drain``): a chain of jobs waits
+# no longer than one job, so the bound is still the slowest single fetch it was set for.
 _REFRESH_DRAIN_S = GIT_ACQUISITION_TIMEOUT_S
 
 
@@ -118,15 +141,20 @@ async def _issue(
     index_detail = "skipped"
     async with InProcessClient(app, label="api", logger=LOG) as client:
         if route.startswith(_INDEX_DEPENDENT):
-            result = await _wait_for_index(client, timeout_s=index_timeout_s)
+            result = await _wait_for_index(
+                client,
+                timeout_s=index_timeout_s,
+                ages=_waits_for_ages(route),
+            )
             index_detail = result.detail if result.completed else f"incomplete: {result.detail}"
         if body:
             response = await client.post(route, body=body)
         else:
             response = await client.get(route)
         # Leaving the client shuts the application down, which cancels background work.
-        # The only background work a one-shot command has is a refresh its own request
-        # asked for, and that is the work the command exists to do, so let it finish.
+        # The only background work a one-shot command has is what its own request asked
+        # for, and the jobs that work starts, which is the work the command exists to do,
+        # so let it finish.
         await drain_refreshes(app, timeout_s=_REFRESH_DRAIN_S)
         after: tuple[str, ApiResponse] | None = None
         follow = _follow_route(route, response) if body else None

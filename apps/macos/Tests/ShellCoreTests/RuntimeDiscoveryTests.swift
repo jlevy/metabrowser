@@ -93,11 +93,11 @@ private func loginShellOutput(path: String) -> [String] {
         machine.executables = ["/Volumes/Home/.local/bin/metab", "/opt/homebrew/bin/metab"].reduce(into: homebrewTools) {
             $0.insert($1)
         }
-        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab 0.12.1"]
+        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab \(MetabRequirement.minimum)"]
         let calls = Recorder<String>()
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(report.setup?.runtime == Runtime(
-            executable: "/Volumes/Home/.local/bin/metab", version: "0.12.1", source: .localBin))
+            executable: "/Volumes/Home/.local/bin/metab", version: MetabRequirement.minimum, source: .localBin))
         #expect(report.setup?.tools == ToolPaths(git: "/opt/homebrew/bin/git", gh: "/opt/homebrew/bin/gh"))
         #expect(!report.consultedLoginShell)
         #expect(calls.all == ["/Volumes/Home/.local/bin/metab --exit-on-eof --present --recent --version"])
@@ -107,13 +107,13 @@ private func loginShellOutput(path: String) -> [String] {
         var machine = Machine()
         machine.environment = ["METABROWSER_METAB": "/srv/metab"]
         machine.executables = homebrewTools.union(["/srv/metab", "/Volumes/Home/.local/bin/metab", "/opt/homebrew/bin/metab"])
-        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab 0.12.0", "/opt/homebrew/bin/metab": "metab 0.13.0"]
+        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab 0.12.0", "/opt/homebrew/bin/metab": "metab \(MetabRequirement.minimum)"]
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: Recorder()))
         #expect(report.setup?.runtime.executable == "/opt/homebrew/bin/metab")
         // ~/.local/bin is also uv's default tool directory, so it is tried once.
         #expect(report.tried.map(\.result) == [
             .rejected("--exit-on-eof --present --recent --version printed: Traceback (most recent call last):"),
-            .tooOld(version: "0.12.0"), .valid(version: "0.13.0"),
+            .tooOld(version: "0.12.0"), .valid(version: MetabRequirement.minimum),
         ])
     }
 
@@ -135,13 +135,13 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func loginShellFindsWhatTheCheapLocationsMiss() async {
         var machine = Machine()
         machine.executables = ["/Volumes/Home/bin/metab", "/Volumes/Home/bin/gh", "/usr/bin/git"]
-        machine.versions = ["/Volumes/Home/bin/metab": "metab 0.12.1"]
+        machine.versions = ["/Volumes/Home/bin/metab": "metab \(MetabRequirement.minimum)"]
         machine.loginOutput = loginShellOutput(path: "/Volumes/Home/bin:/usr/bin:/bin")
         let calls = Recorder<String>()
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(report.consultedLoginShell)
         #expect(report.setup?.runtime == Runtime(
-            executable: "/Volumes/Home/bin/metab", version: "0.12.1", source: .loginShell))
+            executable: "/Volumes/Home/bin/metab", version: MetabRequirement.minimum, source: .loginShell))
         #expect(report.setup?.tools == ToolPaths(git: "/usr/bin/git", gh: "/Volumes/Home/bin/gh"))
         #expect(calls.all.contains { $0.hasPrefix("/bin/zsh -l -i -c ") })
     }
@@ -149,7 +149,7 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func missingGhAloneConsultsTheShellButKeepsTheRuntime() async {
         var machine = Machine()
         machine.executables = ["/Volumes/Home/.local/bin/metab", "/opt/homebrew/bin/git"]
-        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab 0.12.1"]
+        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab \(MetabRequirement.minimum)"]
         machine.loginOutput = loginShellOutput(path: "/usr/bin:/bin")
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: Recorder()))
         #expect(report.consultedLoginShell)
@@ -222,6 +222,29 @@ private func loginShellOutput(path: String) -> [String] {
         }
     }
 
+    @Test func theEventLogsLocationAndOffSwitchPassThrough() {
+        // `metabrowser.event_log` logs under METABROWSER_STATE_DIR, else XDG_STATE_HOME,
+        // and METABROWSER_EVENT_LOG=0 turns it off.
+        let parent = [
+            "METABROWSER_STATE_DIR": "/Volumes/Home/state", "XDG_STATE_HOME": "/Volumes/Home/.state",
+            "METABROWSER_EVENT_LOG": "0",
+        ]
+        let built = ChildEnvironment.build(inherited: parent, toolDirectories: [])
+        for (name, value) in parent {
+            #expect(built[name] == value)
+        }
+    }
+
+    @Test func theConfigurationDirectoryPassesThrough() {
+        // An app started with a scratch METABROWSER_CONFIG_DIR, as the hand checks start a
+        // development build, hands it to every `metab` it runs, so its recent targets stay
+        // out of the user's own list.
+        let parent = ["METABROWSER_CONFIG_DIR": "/Volumes/Scratch/config", "XDG_CONFIG_HOME": "/Volumes/Home/.xdg"]
+        let built = ChildEnvironment.build(inherited: parent, toolDirectories: [])
+        #expect(built["METABROWSER_CONFIG_DIR"] == "/Volumes/Scratch/config")
+        #expect(built["XDG_CONFIG_HOME"] == nil)
+    }
+
     @Test func toolDirectoriesComeFirstOnAFixedPath() {
         let tools = ToolPaths(git: "/opt/homebrew/bin/git", gh: "/opt/homebrew/bin/gh")
         let built = ChildEnvironment.build(inherited: [:], toolDirectories: tools.directories + ["relative", "/a:b"])
@@ -276,7 +299,7 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func aCandidateAnotherAccountCanChangeNeverReachesTheCommandRunner() async {
         var machine = Machine()
         machine.executables = homebrewTools.union(["/opt/homebrew/bin/metab", "/srv/shared/metab"])
-        machine.versions = ["/opt/homebrew/bin/metab": "metab 0.13.0", "/srv/shared/metab": "metab 0.13.0"]
+        machine.versions = ["/opt/homebrew/bin/metab": "metab \(MetabRequirement.minimum)", "/srv/shared/metab": "metab \(MetabRequirement.minimum)"]
         machine.loginOutput = loginShellOutput(path: "/srv/shared:/usr/bin")
         machine.refused = [
             "/opt/homebrew/bin/metab": shared,
@@ -296,7 +319,7 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func anUninspectableCandidateIsNotRun() async {
         var machine = Machine()
         machine.executables = homebrewTools.union(["/Volumes/Home/.local/bin/metab", "/opt/homebrew/bin/metab"])
-        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab 0.12.1", "/opt/homebrew/bin/metab": "metab 0.12.1"]
+        machine.versions = ["/Volumes/Home/.local/bin/metab": "metab \(MetabRequirement.minimum)", "/opt/homebrew/bin/metab": "metab \(MetabRequirement.minimum)"]
         machine.refused = [
             "/Volumes/Home/.local/bin/metab":
                 "/Volumes/Home/.local/bin has an access control list that could not be read (Permission denied)",
@@ -317,7 +340,7 @@ private func loginShellOutput(path: String) -> [String] {
         let bin = directory.appending(path: "bin").path(percentEncoded: false)
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         let metab = bin + "/metab"
-        try Data("#!/bin/sh\necho metab 0.13.0\n".utf8).write(to: URL(filePath: metab))
+        try Data("#!/bin/sh\necho metab \(MetabRequirement.minimum)\n".utf8).write(to: URL(filePath: metab))
         chmod(metab, 0o755)
         chmod(bin, 0o775)
         let ran = Recorder<String>()
@@ -326,7 +349,7 @@ private func loginShellOutput(path: String) -> [String] {
             isExecutable: FileChecks.isExecutableFile, canonicalPath: FileChecks.canonicalPath,
             run: { spec, _ in
                 ran.append(spec.executable)
-                return CommandResult(status: 0, output: ["metab 0.13.0"])
+                return CommandResult(status: 0, output: ["metab \(MetabRequirement.minimum)"])
             })
         let result = await RuntimeDiscovery.validate(metab, env, source: .loginShell)
         guard case .untrusted(let reason) = result else {
@@ -336,7 +359,7 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(reason.contains("can be changed by its group"))
         #expect(ran.all.isEmpty)
         chmod(bin, 0o755)
-        #expect(await RuntimeDiscovery.validate(metab, env, source: .loginShell) == .valid(version: "0.13.0"))
+        #expect(await RuntimeDiscovery.validate(metab, env, source: .loginShell) == .valid(version: MetabRequirement.minimum))
         #expect(ran.all == [metab])
     }
 
@@ -345,9 +368,9 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func aSavedRuntimeIsCheckedUnlessTheUserChoseIt() async {
         var machine = Machine()
         machine.executables = homebrewTools.union(["/opt/homebrew/bin/metab"])
-        machine.versions = ["/opt/homebrew/bin/metab": "metab 0.13.0"]
+        machine.versions = ["/opt/homebrew/bin/metab": "metab \(MetabRequirement.minimum)"]
         machine.refused = ["/opt/homebrew/bin/metab": shared]
-        machine.saved = Runtime(executable: "/opt/homebrew/bin/metab", version: "0.13.0", source: .homebrew)
+        machine.saved = Runtime(executable: "/opt/homebrew/bin/metab", version: MetabRequirement.minimum, source: .homebrew)
         let calls = Recorder<String>()
         let found = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(found.setup == nil)
@@ -362,10 +385,10 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func aFileTheUserChoseIsValidatedAsChosen() async {
         var machine = Machine()
         machine.executables = ["/srv/shared/metab"]
-        machine.versions = ["/srv/shared/metab": "metab 0.13.0"]
+        machine.versions = ["/srv/shared/metab": "metab \(MetabRequirement.minimum)"]
         machine.refused = ["/srv/shared/metab": "/srv/shared/metab belongs to another account (uid 502)"]
         let env = machine.discovery(calls: Recorder())
-        #expect(await RuntimeDiscovery.validate("/srv/shared/metab", env, source: .chosen) == .valid(version: "0.13.0"))
+        #expect(await RuntimeDiscovery.validate("/srv/shared/metab", env, source: .chosen) == .valid(version: MetabRequirement.minimum))
         #expect(await RuntimeDiscovery.validate("/srv/shared/metab", env) == .untrusted(
             "/srv/shared/metab belongs to another account (uid 502)"), "no source is one the app found")
     }
@@ -375,7 +398,7 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func aLaunchDoesNotUseASavedRuntimeThatFailsTheCheck() {
         let settings = RuntimeSettings(defaults: UserDefaults(suiteName: "shellcore-trust-\(UUID().uuidString)")!)
         let homebrew = RuntimeSetup(
-            runtime: Runtime(executable: "/opt/homebrew/bin/metab", version: "0.13.0", source: .homebrew), tools: ToolPaths())
+            runtime: Runtime(executable: "/opt/homebrew/bin/metab", version: MetabRequirement.minimum, source: .homebrew), tools: ToolPaths())
         settings.save(homebrew)
         let refuse: (String) -> String? = { _ in "/opt/homebrew/bin is writable by its group" }
         #expect(settings.usable(isExecutable: { _ in true }, refusal: refuse) == nil)
@@ -387,10 +410,10 @@ private func loginShellOutput(path: String) -> [String] {
     }
 }
 
-/// Validation ran `metab --version` alone, and `MetabRequirement` counts any 0.12.1
-/// development build as the minimum, so a 0.12.1.dev38 built before `--exit-on-eof`
-/// passed; every window then failed on click's "No such option: --exit-on-eof" with no
-/// remedy (mb-sugi). Validation now runs `metab --exit-on-eof --present --recent
+/// Validation ran `metab --version` alone, and `MetabRequirement` counted any 0.12.1
+/// development build as the minimum, 0.12.1 then, so a 0.12.1.dev38 built before
+/// `--exit-on-eof` passed; every window then failed on click's "No such option:
+/// --exit-on-eof" with no remedy (mb-sugi). Validation now runs `metab --exit-on-eof --present --recent
 /// --version`, and a `metab` that rejects a flag as an unknown option but answers
 /// `--version` alone is too old.
 ///
@@ -398,8 +421,8 @@ private func loginShellOutput(path: String) -> [String] {
 /// (D1), and any failed probe followed by a working `--version` was called too old,
 /// although only an unknown-option rejection of the flag shows that (D2).
 @Suite struct ServeFlagValidationTests {
-    private let current = "metab 0.12.1.dev218+8b0603f7 (+218 commits, 8b0603f78)"
-    private let beforeTheFlag = "metab 0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"
+    private let current = "metab \(MetabRequirement.minimum).dev218"
+    private let beforeTheFlag = "metab 0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"
     /// The app's own environment: validation passes on only the minimal one.
     private let inherited = ["HOME": "/Volumes/Home", "PYTHONPATH": "/src", "VIRTUAL_ENV": "/Volumes/Home/.venv"]
 
@@ -445,7 +468,7 @@ private func loginShellOutput(path: String) -> [String] {
         let ran = Recorder<LaunchSpec>()
         let printed = current
         let result = await validate(ran: ran) { _ in CommandResult(status: 0, output: [printed]) }
-        #expect(result == .valid(version: "0.12.1.dev218+8b0603f7 (+218 commits, 8b0603f78)"))
+        #expect(result == .valid(version: "\(MetabRequirement.minimum).dev218"))
         #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"]])
         #expect(ran.all.map(\.environment) == [ChildEnvironment.build(inherited: inherited, toolDirectories: [])])
     }
@@ -466,17 +489,15 @@ private func loginShellOutput(path: String) -> [String] {
             arguments.contains("--present")
                 ? CommandResult(status: 2 << 8, output: usage) : CommandResult(status: 0, output: [printed])
         }
-        #expect(result == .tooOld(version: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
+        #expect(result == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
         #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"], ["--version"]])
         #expect(MetabRequirement.requiredFlags == ["--exit-on-eof", PresentDryRun.flag, RecentTargets.listFlag])
     }
 
-    /// A development build from after `--present` and before `--recent` meets the number
-    /// too, and File > Open Recent needs the mode: click names `--recent`, and the build is
-    /// too old, with the upgrade it needs, not one whose menu is quietly empty.
+    /// A probe can reject a required mode even when the candidate reports the minimum version.
     @Test func aDevelopmentBuildFromBeforeTheRecentModeIsTooOld() async {
         let ran = Recorder<[String]>()
-        let version = "0.12.1.dev900+abc1234 (+900 commits, abc1234)"
+        let version = "\(MetabRequirement.minimum).dev1"
         let run: CommandRunner.Run = { spec, _ in
             ran.append(spec.arguments)
             if spec.arguments.contains(RecentTargets.listFlag) {
@@ -496,14 +517,13 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func aDevelopmentBuildFromBeforeTheFlagIsTooOld() async {
         let ran = Recorder<LaunchSpec>()
         let result = await validate(ran: ran, Self.predatingTheFlag([beforeTheFlag]))
-        #expect(result == .tooOld(version: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
+        #expect(result == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
         #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"], ["--version"]])
         // Both runs get the minimal environment a server gets.
         let minimal = ChildEnvironment.build(inherited: inherited, toolDirectories: [])
         #expect(ran.all.map(\.environment) == [minimal, minimal])
-        // Its number meets the minimum, so the screens name the flag instead.
-        #expect(MetabRequirement.flagShortfall("0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)")
-            == "built before --recent")
+        // This captured checkout is now below the floor, so the setup screen names the minimum.
+        #expect(MetabRequirement.flagShortfall("0.13.0.dev38+5f0c2a1") == nil)
     }
 
     /// 0.12.0, the published release, has no flag either; one that answered the probe
@@ -621,7 +641,7 @@ private func loginShellOutput(path: String) -> [String] {
         let asChosen = await validate(
             ran: chosen, source: .chosen, refusal: { _ in chosen.count > 0 ? shared : nil },
             Self.predatingTheFlag([beforeTheFlag]))
-        #expect(asChosen == .tooOld(version: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
+        #expect(asChosen == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
         #expect(chosen.count == 2)
     }
 
@@ -666,28 +686,24 @@ private func loginShellOutput(path: String) -> [String] {
         let calls = Recorder<String>()
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(report.setup?.runtime == Runtime(
-            executable: "/opt/homebrew/bin/metab", version: "0.12.1.dev218+8b0603f7 (+218 commits, 8b0603f78)",
+            executable: "/opt/homebrew/bin/metab", version: "\(MetabRequirement.minimum).dev218",
             source: .homebrew))
         #expect(report.tried.map(\.result) == [
-            .tooOld(version: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"),
-            .valid(version: "0.12.1.dev218+8b0603f7 (+218 commits, 8b0603f78)"),
+            .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"),
+            .valid(version: "\(MetabRequirement.minimum).dev218"),
         ])
         #expect(calls.all == [
             local + " --exit-on-eof --present --recent --version", local + " --version",
             "/opt/homebrew/bin/metab --exit-on-eof --present --recent --version",
         ])
-        // With nothing newer, the first-run screen names the flag rather than the number.
+        // With only the old checkout, the first-run screen explains the current minimum.
         machine.executables.remove("/opt/homebrew/bin/metab")
         let alone = await RuntimeDiscovery.discover(machine.discovery(calls: Recorder()))
         #expect(alone.setup == nil)
         let guide = SetupGuide(
-            tried: alone.tried, uv: "/Volumes/Home/.local/bin/uv", binDirectory: "/Volumes/Home/.local/bin",
-            home: "/Volumes/Home", loginPath: ["/Volumes/Home/.local/bin"], hasHomebrew: false,
-            minimumIsReleased: false)
-        #expect(guide.steps == [.buildFromCheckout(
-            oldPath: local, oldVersion: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)", inNewTerminal: false)])
-        #expect(guide.steps.first?.title(home: "/Volumes/Home").contains(
-            "~/.local/bin/metab is metab 0.12.1.dev38+5f0c2a1, built before --recent, and") == true)
+            tried: alone.tried, binDirectory: "/Volumes/Home/.local/bin", home: "/Volumes/Home")
+        #expect(guide.notices.first?.contains(
+            "~/.local/bin/metab is metab 0.13.0.dev38+5f0c2a1. It is incompatible: the app needs \(MetabRequirement.minimum) or later.") == true)
     }
 
     /// Validates a script written to a fresh folder through the app's command runner, and
@@ -727,7 +743,7 @@ private func loginShellOutput(path: String) -> [String] {
             echo "\(beforeTheFlag)"
 
             """)
-        #expect(old == .tooOld(version: "0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
+        #expect(old == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
         let probe = try #require(oldRuns.first)
         #expect(probe.status.map(ExitStatus.init(waitStatus:)) == .exited(2))
         #expect(probe.output == clickUsageError)
@@ -750,7 +766,7 @@ private func loginShellOutput(path: String) -> [String] {
 /// (`scripts/setup-check`), copied as it copies them and run through `validate` and the
 /// app's command runner, so they answer whatever the app's check asks. They answered only
 /// a first argument of `--version` after the check had put its flags before `--version`
-/// (`RuntimeDiscovery.probeArguments`): the 0.12.0 stand-in was rejected as broken rather than too old, and the 0.13.0 wrapper
+/// (`RuntimeDiscovery.probeArguments`): the 0.12.0 stand-in was rejected as broken rather than too old, and the upgrade wrapper
 /// passed the check through to the real `metab`, so no restart was offered (mb-jeb5).
 @Suite struct SetupCheckStandInTests {
     /// Copies `name` from `scripts/setup-check` into a fresh folder as `metab`, mode 0755,
@@ -813,20 +829,19 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(server.status.map(ExitStatus.init(waitStatus:)) != .exited(0))
     }
 
-    /// Valid at 0.13.0 from the check itself, without reaching the `metab` it wraps, which
-    /// gets a server's run, every argument intact.
-    @Test func theUpgradeWrapperReports0130AndServesThroughTheCheckout() async throws {
-        let directory = try install("metab-0.13.0", beside: [
-            "metab-checkout": #"echo "metab 0.12.1.dev1"; for argument in "$@"; do echo "argument $argument"; done"#
+    /// The wrapper answers the version probe and forwards every server argument to the checkout.
+    @Test func theUpgradeWrapperReportsItsVersionAndServesThroughTheCheckout() async throws {
+        let directory = try install("metab-upgraded", beside: [
+            "metab-checkout": #"echo "metab 0.13.0.dev1"; for argument in "$@"; do echo "argument $argument"; done"#
                 + "\n",
         ])
         defer { try? FileManager.default.removeItem(at: directory) }
         let (result, ran, _) = await validate(directory)
-        #expect(result == .valid(version: "0.13.0"))
+        #expect(result == .valid(version: "1.0.0"))
         #expect(ran == [RuntimeDiscovery.probeArguments])
         let server = await serve(directory)
         #expect(server.status.map(ExitStatus.init(waitStatus:)) == .exited(0))
-        #expect(server.output == ["metab 0.12.1.dev1"]
+        #expect(server.output == ["metab 0.13.0.dev1"]
             + CLIServeLaunch().arguments(serving: URL(filePath: "/tmp/notes/")).map { "argument " + $0 })
     }
 }

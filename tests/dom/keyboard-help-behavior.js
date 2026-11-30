@@ -19,6 +19,29 @@ class FakeElement {
     this.textContent = "";
   }
 
+  // As the DOM has them: an element's nodes, text among them (here an element named "#text").
+  get childNodes() {
+    return this.children;
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  insertBefore(node, before) {
+    node.remove();
+    node.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index, 0, node);
+    return node;
+  }
+
+  get nodeType() {
+    return this.tagName === "#TEXT" ? 3 : 1;
+  }
+
+  get nodeValue() {
+    return this.textContent;
+  }
+
   get isConnected() {
     let node = this;
     while (node) {

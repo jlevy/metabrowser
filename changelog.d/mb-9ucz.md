@@ -1,0 +1,1 @@
+- Keep visible Values rows in place and double their number when you select More.

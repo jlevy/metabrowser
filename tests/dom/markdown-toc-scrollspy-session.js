@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { createSdkSandbox, linkCardRegistration } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(process.argv[2] || ".");
 const markdownModuleRoot = path.join(repoRoot, "src/metabrowser/builtin_plugins/markdown");
@@ -305,11 +305,11 @@ async function overviewReadmeSession({
   const opened = [];
   let mountOptions = null;
   const mb = {
-    builtins: {},
     decorateExternalLink: createSdkSandbox().metabrowser.decorateExternalLink,
-    ensureKindAssets: async () => {
+    ...linkCardRegistration(),
+    plugins: {
       // index.js's mountRendered, with the session's stand-in for the Markdown Worker.
-      mb.builtins.markdown = {
+      load: async () => ({
         mountRendered: (container, ctx, options) => {
           mountOptions = options;
           return mountRenderedMarkdown(container, ctx, mb, {
@@ -320,7 +320,7 @@ async function overviewReadmeSession({
             },
           });
         },
-      };
+      }),
     },
     errors: { isAbortError: () => false },
     escapeHtml: (value) => value,
@@ -543,6 +543,7 @@ async function overviewReadmeSession({
   let tocMountedWithoutCatalogSnapshot = false;
   const mb = {
     decorateExternalLink: createSdkSandbox().metabrowser.decorateExternalLink,
+    ...linkCardRegistration(),
     errors: { isAbortError: () => false },
     escapeHtml: (value) => value,
     fetchKpressRender: async () => ({ diagnostics: [], html: "<article></article>" }),

@@ -1,0 +1,1 @@
+- Values copy controls stay at the top of each field when long keys and values wrap.

@@ -8,11 +8,22 @@ writes are held browserless (``tests/test_design_vocabulary.py``); the computed 
 cascade's, which only a browser resolves: ``tests/dom/page-header-chrome.mjs`` draws both
 headers with their production code in headless Chrome at 980, 560, and 360 px, each with
 the Diff summary the diff plugin draws in its place, and holds every line under each title
-and every run of its text to the body size, a chip to its own and a revision to its one step
-down, the two pages' lines to one size and one line height, the shared lines to one order,
+and every run of its text to the body size, a revision among them and a chip at its own,
+the two pages' lines to one size and one line height, the shared lines to one order,
+each title as tall as its lines and its first line `--page-title-gap` under it (mb-wcbc),
 both authors' boxes to 18 px holding the person glyph, both names to one start and one
 type, and an avatar arriving in either box to moving nothing (docs/design-system.md, "Page
 Headers" and "Actor Identity").
+
+The same production renderers exercise one shared vertical rhythm (mb-wdoq): all
+compact metadata rows, labels and the summary included, have equal envelopes and gaps;
+the title keeps its larger gap, and wrapped commit refs keep the compact row stride,
+with Chrome’s default and raised minimum font preferences.
+Production Agent Session facts and family links and status, and an actually opened Pull
+error Details panel, retain the body role beneath the header’s measurement font; their
+explicit label and title roles remain intact.
+The stack's corresponding rows are measured against Pull in
+``tests/test_github_stack_page_chrome.py``.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 """
@@ -42,8 +53,11 @@ LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
 
+@pytest.mark.parametrize(
+    "minimum_font_size", [None, 16, 20], ids=["default", "minimum-16", "minimum-20"]
+)
 def test_the_commit_and_pull_request_headers_are_one_design_in_chrome(
-    tmp_path: Path, chrome_profile: Path
+    tmp_path: Path, chrome_profile: Path, minimum_font_size: int | None
 ) -> None:
     chrome = require_chrome()
     # The session leads a process group of its own, which Chrome joins, and the whole group
@@ -56,6 +70,7 @@ def test_the_commit_and_pull_request_headers_are_one_design_in_chrome(
             "CHROME_BIN": chrome,
             "CHROME_PROFILES": str(chrome_profile),
             "KPRESS_STATIC": str(_kpress_faces(tmp_path / "kpress")),
+            "CHROME_MINIMUM_FONT_SIZE": str(minimum_font_size) if minimum_font_size else "",
         },
     )
     if result.timed_out:

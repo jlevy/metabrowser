@@ -43,6 +43,10 @@ USE_SITE_CLASSES = (
     "metabrowser-source-anchor-notice",
     "github-pull-notice",
     "tree-truncation-note",
+    "folder-overview-panel-error",
+    "tm-status",
+    "diff-notice",
+    "metabrowser-transclusion-notice",
 )
 
 # The notice's visual identity. A use site that sets one of these has forked
@@ -187,11 +191,11 @@ def test_every_notice_the_sdk_emits_carries_the_primitive() -> None:
     """One builder, so markup cannot drift even if a caller is careless."""
     src = "\n".join(path.read_text() for path in SDK_JS)
     assert "function partialNoticeHtml" in src
-    assert 'class="notice partial-notice' in src
+    assert 'class="notice-row partial-notice' in src
     assert 'data-severity="warning"' in src
     for fn in ("renderTextTruncationWarning", "renderTextLoadMoreFooter"):
         assert fn in src
-    assert src.count('<div class="notice') == 1, "the notice box is built in exactly one place"
+    assert src.count('<div class="notice"') == 1, "the notice box is built in exactly one place"
 
 
 def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:
@@ -201,10 +205,12 @@ def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:
         for cls in USE_SITE_CLASSES:
             if f'class="{cls}' in source or f' {cls}"' in source:
                 where = source_js.relative_to(REPO_ROOT)
-                # In markup, or as an attribute object.
-                assert 'class="notice ' in source or 'class: "notice ' in source, (
-                    f"{where} draws a notice without .notice"
-                )
+                # In markup, as an attribute object, or as a className string.
+                assert (
+                    'class="notice ' in source
+                    or 'class: "notice ' in source
+                    or '"notice ' in source
+                ), f"{where} draws a notice without .notice"
                 assert "data-severity" in source, f"{where} draws a notice without a severity"
         if "partial-notice" in source and "partialNoticeHtml" not in source:
             raise AssertionError(
