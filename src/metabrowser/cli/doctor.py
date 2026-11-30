@@ -412,6 +412,8 @@ def git_check() -> Check:
 
 def _availability(availability: ProviderAvailability) -> str:
     if not availability.installed:
+        if availability.release is not None:
+            return f"{availability.release} installed, which this metab does not run"
         return "not installed"
     if not availability.optional:
         return "part of every install"

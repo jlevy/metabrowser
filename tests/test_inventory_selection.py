@@ -9,6 +9,7 @@ selection ends with its command.
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import os
 import shlex
@@ -42,6 +43,7 @@ from metabrowser.inventory_engine.selection import (
     DEFAULT_INVENTORY_PROVIDER,
     FDU_FREE_THREADED_CAUSE,
     FDU_PACKAGE,
+    FDU_VERSION,
     INVENTORY_PROVIDER_ENV,
     InventoryProvider,
     InventoryProviderUnavailableError,
@@ -51,6 +53,7 @@ from metabrowser.inventory_engine.selection import (
     UnreadableInventoryConfigError,
     apply_provider_selection,
     configured_inventory_provider,
+    provider_availability,
     provider_choices,
     provider_selection,
     resolve_provider_selection,
@@ -429,6 +432,50 @@ def test_fdu_without_its_extra_is_refused_wherever_it_is_chosen_and_never_replac
     )
 
 
+def _with_fdu_release(monkeypatch: pytest.MonkeyPatch, release: str) -> None:
+    """This environment as one with fdu *release* installed."""
+
+    find_spec = importlib.util.find_spec
+    version = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *rest: find_spec("json") if name == FDU_PACKAGE else find_spec(name, *rest),
+    )
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: release if name == FDU_PACKAGE else version(name),
+    )
+
+
+def test_an_fdu_release_the_adapter_does_not_run_is_refused_before_anything_opens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The adapter runs one fdu release (D19). Another one installed is the provider
+    being unavailable, said before anything opens: one `Error:` line for a mode and a
+    problem for the doctor, each naming both releases, never a traceback from the
+    server's startup (review S5)."""
+
+    _with_fdu_release(monkeypatch, "0.5.9")
+    availability = provider_availability(InventoryProvider.FDU)
+    assert (availability.installed, availability.release) == (False, "fdu 0.5.9")
+    assert availability.cause == f"which has fdu 0.5.9 where it runs fdu {FDU_VERSION}"
+    with pytest.raises(SystemExit) as exited:
+        _run_cli([str(tmp_path), "--api", "/api/index/progress", "--inventory-provider", "fdu"])
+    assert exited.value.code == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith("Error: the fdu inventory provider is not installed with this metab")
+    assert f"which has fdu 0.5.9 where it runs fdu {FDU_VERSION}" in line
+    monkeypatch.setenv(INVENTORY_PROVIDER_ENV, "fdu")
+    check = doctor.inventory_check(config_unreadable=False)
+    assert check.state == "problem"
+    assert "which has fdu 0.5.9" in check.summary
+    assert ("fdu", "fdu 0.5.9 installed, which this metab does not run") in check.details
+    _with_fdu_release(monkeypatch, FDU_VERSION)
+    assert provider_availability(InventoryProvider.FDU).installed
+
+
 def test_asking_whether_fdu_is_installed_and_serving_python_import_none_of_it() -> None:
     """The factory imports the fdu provider in its own branch, and availability asks
     without importing, so a process serving Python never loads fdu (`Deferred Imports`
@@ -483,6 +530,9 @@ def test_the_default_provider_is_named_in_one_place() -> None:
     allowed = {
         REPO_ROOT / "src/metabrowser/inventory_engine/selection.py",
         REPO_ROOT / "src/metabrowser/inventory_engine/factory.py",
+        # Names the Python provider because `--walk`'s text and stream output are the
+        # Python walker's whatever is chosen (mb-iyu7), not because it is the default.
+        REPO_ROOT / "src/metabrowser/cli/walk_cli.py",
     }
     sources = [
         *(REPO_ROOT / "src/metabrowser").rglob("*.py"),

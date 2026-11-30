@@ -115,6 +115,10 @@ INVENTORY_PROVIDER_FLAG: Final = "--inventory-provider"
 FDU_PACKAGE: Final = "fdu"
 FDU_EXTRA: Final = "fdu"
 FDU_PYTHON: Final = "3.14+gil"
+# The one fdu release the adapter runs (decision D19). `tests/test_fdu_provider.py` holds
+# it equal to the extra's pin; an installed fdu of another release is not the provider
+# this metab knows, so it is unavailable, with the cause, rather than a failure at open.
+FDU_VERSION: Final = "0.6.0"
 FDU_FREE_THREADED_CAUSE: Final = (
     "which runs on a free-threaded Python, and fdu publishes no build for one"
 )
@@ -195,6 +199,19 @@ def provider_availability(provider: InventoryProvider) -> ProviderAvailability:
         except importlib.metadata.PackageNotFoundError:
             version = None
         release = None if version is None else f"{FDU_PACKAGE} {version}"
+        if version != FDU_VERSION:
+            # The adapter runs one release, and another may answer differently or not at
+            # all, so it is reported here, before anything opens, as the provider being
+            # unavailable: one `Error:` line for a mode, and a problem for the doctor.
+            found = "no release of fdu" if version is None else f"fdu {version}"
+            return ProviderAvailability(
+                installed=False,
+                optional=True,
+                extra=FDU_EXTRA,
+                python=FDU_PYTHON,
+                cause=f"which has {found} where it runs fdu {FDU_VERSION}",
+                release=release,
+            )
         return ProviderAvailability(
             installed=True, optional=True, extra=FDU_EXTRA, python=FDU_PYTHON, release=release
         )
@@ -506,6 +523,7 @@ __all__ = [
     "FDU_FREE_THREADED_CAUSE",
     "FDU_PACKAGE",
     "FDU_PYTHON",
+    "FDU_VERSION",
     "INVENTORY_PROVIDER_ENV",
     "INVENTORY_PROVIDER_FLAG",
     "INVENTORY_PROVIDER_SETTING",

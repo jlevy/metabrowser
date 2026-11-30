@@ -115,16 +115,16 @@ from metabrowser.inventory_engine.providers.python_inventory import (
     projection_rows,
 )
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
+
+# The one fdu release this adapter runs (decision D19), which `provider_availability`
+# checks before anything opens and `FduInventoryBackend.open` checks again.
+from metabrowser.inventory_engine.selection import FDU_VERSION
 from metabrowser.watch_backends import select_watch_mode
 
 LOG = logging.getLogger(__name__)
 
 PROVIDER_ID: Final = "fdu"
 _CONTRACT_ID: Final = "inventory-provider-v1"
-# The one fdu release this adapter was run against (decision D19). pyproject.toml's `fdu`
-# extra pins the same release, `tests/test_fdu_provider.py` holds the two equal, and
-# `FduInventoryBackend.open` refuses any other installed release.
-FDU_VERSION: Final = "0.6.0"
 
 # fdu 0.6.0's bounds. fdu exports none of them to Python (F24), so each is restated from
 # fdu's source at the pinned release, `crates/fdu-core/src/engine_contract.rs`,
