@@ -6,7 +6,7 @@ const CANDIDATE = "996b8c10b0627d6f9c9e6a03e1800900bec079c4";
 const CONTROL = "b0c894fe71f927827b0a30ea9f366e3ad04f24d3";
 // Administrative evidence caps; reaching one invalidates attribution, not product speed.
 const LIMITS = { rawBytes: 64 * 1024 * 1024, rawEvents: 250000, browserKb: 32768, pageEvents: 16384, stopMs: 10000, clockDriftUs: 1000 };
-const CATEGORIES = ["toplevel", "devtools.timeline", "blink.user_timing", "latency", "input"];
+const CATEGORIES = ["devtools.timeline", "blink.user_timing", "latency"];
 
 function readContext(options, filename = process.env.FRAME_TRACE_CONTEXT) {
   if (options.scenario) throw new Error("Frame diagnostic supports the unchanged startup capture only");
@@ -31,7 +31,8 @@ function observerSource(prefix, sentinel, cap) {
     if (window !== window.top) return;
     const entries = [];
     let seen = 0;
-    const retain = (batch) => {
+    const retain = (batch, source) => {
+      const observedAt = performance.now();
       for (const entry of batch) {
         seen += 1;
         if (entries.length < ${cap}) entries.push({
@@ -39,14 +40,15 @@ function observerSource(prefix, sentinel, cap) {
           startTime: entry.startTime, processingStart: entry.processingStart,
           processingEnd: entry.processingEnd, duration: entry.duration,
           target_is_sentinel: entry.target?.id === ${JSON.stringify(sentinel)},
+          observed_at_ms: observedAt, observation_source: source,
         });
       }
     };
-    const observer = new PerformanceObserver((list) => retain(list.getEntries()));
+    const observer = new PerformanceObserver((list) => retain(list.getEntries(), "callback"));
     observer.observe({type: "event", buffered: true, durationThreshold: 16});
     const start = performance.mark(${JSON.stringify(prefix + "-start")}).startTime;
     window.__metabrowserFrameTrace = { collect() {
-      retain(observer.takeRecords());
+      retain(observer.takeRecords(), "drain");
       observer.disconnect();
       const end = performance.mark(${JSON.stringify(prefix + "-end")}).startTime;
       return {time_origin_ms: performance.timeOrigin, start_mark_ms: start, end_mark_ms: end,
@@ -132,8 +134,8 @@ class FrameTrace {
       }
       const result = await session.send("Tracing.getCategories");
       this.available = result.categories;
-      this.categories = CATEGORIES.filter((category) => result.categories.includes(category));
-      if (!["devtools.timeline", "blink.user_timing", "latency"].every((category) => this.categories.includes(category))) this.errors.push("required_trace_categories_unavailable");
+      // The pre-navigation list can be empty before renderer categories register.
+      this.categories = CATEGORIES;
       await session.send("Tracing.start", {transferMode: "ReportEvents", bufferUsageReportingInterval: 1000, traceConfig: {recordMode: "recordUntilFull", traceBufferSizeInKb: this.limits.browserKb, includedCategories: this.categories, enableSampling: false}});
       this.started = true;
       await session.send("Page.addScriptToEvaluateOnNewDocument", {source: observerSource(this.prefix, sentinel, this.limits.pageEvents)});
@@ -155,23 +157,25 @@ class FrameTrace {
     return this.finishing;
   }
 
+  async captureSentinelIdentity() {
+    try {
+      await this.session.send("DOM.enable");
+      const { root } = await this.session.send("DOM.getDocument", { depth: 0 });
+      const { nodeId } = await this.session.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#" + this.sentinel });
+      const { node } = await this.session.send("DOM.describeNode", { nodeId });
+      const { frameTree } = await this.session.send("Page.getFrameTree");
+      if (!Number.isInteger(node.backendNodeId) || node.backendNodeId <= 0 || !frameTree?.frame?.id) throw new Error("Sentinel node or top frame is missing");
+      this.sentinelTarget = { backendNodeId: node.backendNodeId, frameId: frameTree.frame.id };
+    } catch (error) { this.errors.push(`sentinel_identity:${error.message}`); }
+  }
+
   async finishOnce(payload) {
     let page = null;
     try { page = await this.evaluate(this.session, "window.__metabrowserFrameTrace.collect()"); }
     catch (error) { this.errors.push(`page_collection:${error.message}`); }
-    let sentinelTarget = null;
-    if (payload && page) {
-      try {
-        await this.session.send("DOM.enable");
-        const { root } = await this.session.send("DOM.getDocument", { depth: 0 });
-        const { nodeId } = await this.session.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#" + this.sentinel });
-        const { node } = await this.session.send("DOM.describeNode", { nodeId });
-        const { frameTree } = await this.session.send("Page.getFrameTree");
-        if (!Number.isInteger(node.backendNodeId) || node.backendNodeId <= 0 || !frameTree?.frame?.id) throw new Error("Sentinel node or top frame is missing");
-        sentinelTarget = { backendNodeId: node.backendNodeId, frameId: frameTree.frame.id };
-      } catch (error) { this.errors.push(`sentinel_identity:${error.message}`); }
-    }
     if (page?.entries_dropped) this.errors.push("page_event_cap");
+    if (payload && !this.sentinelTarget) this.errors.push("sentinel_identity_unavailable");
+    if (payload && (!Number.isFinite(payload.diagnostic_snapshot?.started_ms) || !Number.isFinite(payload.diagnostic_snapshot?.finished_ms) || payload.diagnostic_snapshot.finished_ms < payload.diagnostic_snapshot.started_ms)) this.errors.push("profile_snapshot_window_unavailable");
     if (page && payload && (!Number.isFinite(payload.time_origin_epoch_ms) || Math.abs(page.time_origin_ms - payload.time_origin_epoch_ms) > 1)) this.errors.push("page_time_origin_differs");
     if (!payload) this.errors.push("standard_profile_unavailable");
     else if (payload.measurement_run_id !== this.context.measurement_run_id) this.errors.push("profile_nonce_differs");
@@ -188,6 +192,7 @@ class FrameTrace {
     if (this.sink.errored) this.errors.push(`raw_sink:${this.sink.errored.message}`);
     const alignment = alignClock(this.markers, page, this.prefix, this.limits.clockDriftUs);
     if (alignment.status !== "aligned") this.errors.push("clock_alignment_unavailable");
+    if (!["EventTiming", "EventProcessing"].every(name => this.names.has(name))) this.errors.push("native_event_timing_unavailable");
     const fields = ["measurement_run_id", "time_origin_epoch_ms", "profile_started_at_ms", "long_task_window_ms", "window_ms", "interaction_inputs", "interaction_input_first_ms", "interaction_input_last_ms", "interactions", "interaction_percentile_scope", "interaction_samples_retained", "interaction_p95_ms", "interaction_max_ms"];
     const report = {
       schema: "metabrowser-frame-diagnostic/v1", diagnostic_only: true,
@@ -199,7 +204,11 @@ class FrameTrace {
       trace: {path: path.basename(this.output) + ".trace.jsonl", events_seen: this.seen, events_retained: this.retained, events_dropped: this.seen - this.retained, bytes_retained: this.bytes, buffer_peak: this.bufferPeak, completion: this.completion ?? null, requested_categories: CATEGORIES, categories: this.categories ?? [], available_categories: this.available ?? [], event_names: [...this.names].sort()},
       clock_alignment: alignment,
       presentation_marker: {status: "unavailable", reason: "No Chrome-version-specific compositor frame-flow join is available in legacy JSON; use the native event's explicit endpoint classification"},
-      page, target: sentinelTarget, standard_profile: payload ? Object.fromEntries(fields.map((key) => [key, payload[key]])) : null,
+      page, target: this.sentinelTarget ?? null, standard_profile: payload ? {
+        ...Object.fromEntries(fields.map((key) => [key, payload[key]])),
+        profile_snapshot_started_ms: payload.diagnostic_snapshot?.started_ms,
+        profile_snapshot_finished_ms: payload.diagnostic_snapshot?.finished_ms,
+      } : null,
     };
     const target = this.output + ".frame-trace.json";
     const temporary = target + ".partial";

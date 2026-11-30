@@ -1,8 +1,8 @@
 # CLI 0.15.0 Interaction Endpoint Diagnostic
 
 This diagnostic localizes the startup interaction crossings in experiments 137 and 138.
-It preserves the standard browser profile and records unrounded native event intervals
-as a separate sidecar.
+Experiment 141 recorded its standard profiles and rejected every diagnostic sidecar.
+This repeat preserves those records and repairs two collection errors before measurement.
 
 ## Frozen Conditions
 
@@ -20,8 +20,10 @@ Chrome is headed under Xvfb on Ubuntu 24.04. The exact Chrome 158.0.8127.36 revi
 `14d6f648e8cd7ad750a4044200ce94d3321be260`. Use the standard 1600×1040 viewport and
 the existing trusted 3 px startup pulse, which toggles only the sentinel's paint.
 The product startup milestones and standard profile export stay in the existing
-capture driver. The trailing diagnostic collection reads the sentinel's native node and
-top-frame identifiers after the profile and end mark.
+capture driver. The diagnostic reads the sentinel's native node and top-frame IDs after the final pulse
+settles and before the existing removal. The derived probe records two clock reads
+around the existing profile snapshot. The observer records its delivery time and source
+for each batch. The recorder receives the unchanged standard profile fields.
 
 Start with two blocks of one A/A and one A/B pair. Block 1 runs A/B (control, candidate)
 then A/A (candidate-a, candidate-b). Block 2 runs A/A in reversed order then A/B in
@@ -34,8 +36,9 @@ their normalized records. A timing crossing does not trigger a replacement.
 Require the same nonce, frozen wheels, browser revision, successful standard profile
 record, unique page/trace clock mapping, and intact bounded trace. Use the
 `latency`, `devtools.timeline` and `blink.user_timing` event families.
-The driver keeps raw trace events and observer entries with explicit overflow and
-protocol data-loss evidence. Perform endpoint analysis on the retained complete pairs.
+Request those three trace categories explicitly. The list reported before navigation
+can be empty while renderer categories are registering. The driver keeps raw trace
+events and observer entries with explicit overflow and protocol data-loss evidence. Perform endpoint analysis on the retained complete pairs.
 
 Match each profiler-visible interaction event to a unique native Event Timing event
 and typed processing interval using the sentinel's node, top frame, interaction ID,

@@ -100,6 +100,19 @@ jobs:
           bench=(uv --config-file uv.toml run --frozen python explorations/performance-loop/run.py)
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
+          capture_probe="$support/timed-profile-probe.js"
+          node - "$PWD/explorations/performance-loop/probe.js" "$capture_probe" <<'JAVASCRIPT'
+          const fs = require("node:fs");
+          const [input, output] = process.argv.slice(2);
+          let source = fs.readFileSync(input, "utf8");
+          const snapshot = "  const perf = profiler ? profiler.snapshot() : { raw_measure: [], label_totals: [] };";
+          const origin = "    measurement_origin: location.origin,";
+          if (source.split(snapshot).length !== 2 || source.split(origin).length !== 2) throw Error("Profile probe anchors changed");
+          source = source.replace(snapshot, "  const snapshotStarted = performance.now();\n" + snapshot + "\n  const snapshotFinished = performance.now();");
+          source = source.replace(origin, origin + "\n    diagnostic_snapshot: {started_ms: snapshotStarted, finished_ms: snapshotFinished},");
+          fs.writeFileSync(output, source);
+          JAVASCRIPT
+          sha256sum "$capture_probe" > "$results/timed-profile-probe.sha256"
           control_wheel="$(cat "$support/control.wheel-path")"
           candidate_wheel="$(cat "$support/candidate.wheel-path")"
           {
@@ -143,7 +156,7 @@ jobs:
             test "$("$support/browser-env/bin/metab" --version)" = "metab $expected"
             "${bench[@]}" serve --metab "$support/browser-env/bin/metab" \
               --artifact "$wheel" --build-ref "$ref" \
-              --tree "$support/project-10" --files "$count" --exp exp-141 --label "$label"
+              --tree "$support/project-10" --files "$count" --exp exp-142 --label "$label"
           }
 
           capture() {
@@ -168,10 +181,11 @@ jobs:
             FRAME_TRACE_CONTEXT="$stem.context.json" \
               xvfb-run -a -s '-screen 0 1920x1200x24' node "$driver/capture-frame-trace.cjs" \
                 --headed --chrome "$(command -v google-chrome)" --width 1600 --height 1040 \
-                --probe "$PWD/explorations/performance-loop/probe.js" --url "$profile_url" --output "$stem.json" \
+                --probe "$capture_probe" --url "$profile_url" --output "$stem.json" \
                 > "$stem.log" 2>&1 || capture_status=$?
             if (( capture_status == 0 )); then
-              "${bench[@]}" record --json-file "$stem.json" >> "$stem.log" 2>&1 || record_status=$?
+              jq 'del(.diagnostic_snapshot)' "$stem.json" > "$support/record.json"
+              "${bench[@]}" record --json-file "$support/record.json" >> "$stem.log" 2>&1 || record_status=$?
               if grep -q '^recorded ' "$stem.log" &&
                  jq -e 'select(.status == "retained" and .clock_alignment.status == "aligned")' "$stem.json.frame-trace.json" > /dev/null; then
                 state=recorded
@@ -225,7 +239,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-0150-exp-141-${{ env.CANDIDATE_SHA }}
+          name: cli-0150-exp-142-${{ env.CANDIDATE_SHA }}
           path: ${{ runner.temp }}/mb-release-comparison/evidence
           if-no-files-found: warn
           retention-days: 7

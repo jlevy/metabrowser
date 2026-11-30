@@ -2010,7 +2010,7 @@ async function removeInputSentinel(session) {
   );
 }
 
-async function startTrustedInputPulse(session) {
+async function startTrustedInputPulse(session, beforeRemoval) {
   const point = await installInputSentinel(session);
   let count = 0;
   let running = true;
@@ -2040,6 +2040,7 @@ async function startTrustedInputPulse(session) {
         await dispatchTrustedClickAtPoint(session, point);
         count += 1;
         await delay(INTERACTION_OBSERVER_SETTLE_MS);
+        await beforeRemoval?.();
         return count;
       } finally {
         await removeInputSentinel(session);
@@ -2284,7 +2285,7 @@ async function capture(options) {
     // state through client quiescence. The click toggles only its own paint, so
     // Event Timing samples input-to-next-paint latency without changing the
     // application state or adding application work to one side of a comparison.
-    const inputPulse = await startTrustedInputPulse(session);
+    const inputPulse = await startTrustedInputPulse(session, () => diagnostic.captureSentinelIdentity());
     let inputPulseCount;
     try {
       await waitForIndex(options.url, options.timeoutMs);
