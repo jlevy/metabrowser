@@ -1001,6 +1001,8 @@ def test_a_failed_root_does_not_reprobe_beside_an_open_that_never_returned(
                 await _wait_for(lambda: skipped() >= 5)
                 assert backend.opens_attempted == 2
             finally:
+                # The re-probe that follows gets a bound no loaded run can miss.
+                monkeypatch.setattr(coordinator_module, "RECOVERY_OPEN_TIMEOUT_S", 10.0)
                 gate.set()
             await _wait_until_served(coordinator)
             assert backend.opens_attempted == 3
@@ -1149,6 +1151,53 @@ def test_a_close_as_a_reopen_completes_closes_the_reopened_handle(tmp_path: Path
         asyncio.run(run())
     finally:
         _FirstReadHook.armed.clear()
+
+
+def test_a_root_left_failed_at_its_failure_never_names_an_early_reprobe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handle that fails once the budget is spent leaves the root failed at once, but
+    its re-probe schedule starts only after the handle is torn down; the re-probe the
+    outage names meanwhile is never earlier than the one that comes, so a client told
+    when to retry is not told too soon. Before, the hint left the teardown out."""
+
+    attempts = len(coordinator_module.RECOVERY_ATTEMPT_DELAYS_S)
+    monkeypatch.setattr(coordinator_module, "RECOVERY_REPROBE_DELAYS_S", (0.05, 60.0))
+    # Longer than the hint's rounding to whole seconds, so an early hint shows.
+    teardown_s = 1.2
+    wrapper = _Wrapper()
+
+    async def named_reprobe(coordinator: InventoryCoordinator) -> float:
+        """When, on this clock, the root's outage says its next re-probe comes."""
+
+        with pytest.raises(InventoryRootFailedError) as raised:
+            await coordinator.read(ReadRequest())
+        hint = raised.value.outage.reprobe_in_s
+        assert hint is not None
+        return time.monotonic() + hint
+
+    async def run() -> tuple[float, float]:
+        async with inventory_harness(tmp_path, config=_CONFIG, wrap=wrapper) as harness:
+            coordinator = harness.runtime.coordinator
+            backend = wrapper.wrapped
+            backend.fail_opens(*(OSError(f"open {index}") for index in range(attempts)))
+            backend.handles[0].fail_changes(RuntimeError("injected"))
+            # The episode's reopens fail, and the first re-probe serves a second handle,
+            # which fails before it proves itself: the budget is spent at that failure.
+            await _wait_for(lambda: len(backend.handles) == 2)
+            await _wait_until_served(coordinator)
+            reprobed = backend.handles[1]
+            reprobed.delay_close(teardown_s)
+            reprobed.fail_changes(RuntimeError("again"))
+            await _wait_for_phase(coordinator, LifecyclePhase.FAILED)
+            at_failure = await named_reprobe(coordinator)
+            await _wait_for(lambda: reprobed.closed)
+            # The supervisor's schedule, set in the step after the close returns.
+            await asyncio.sleep(0.05)
+            return at_failure, await named_reprobe(coordinator)
+
+    at_failure, after_teardown = asyncio.run(run())
+    assert at_failure >= after_teardown
 
 
 def test_close_joins_the_close_of_a_handle_an_abandoned_open_returns_meanwhile(
