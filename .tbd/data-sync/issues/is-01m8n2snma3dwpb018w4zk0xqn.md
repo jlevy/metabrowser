@@ -1,0 +1,19 @@
+---
+type: is
+id: is-01m8n2snma3dwpb018w4zk0xqn
+title: Attribute the repeated CLI navigation first-byte timing regression
+kind: bug
+status: open
+priority: 1
+version: 1
+labels: []
+dependencies: []
+parent_id: is-01m8men4j995t96p5m3f8n64y3
+created_at: 2026-11-30T01:58:31.305Z
+updated_at: 2026-11-30T01:58:31.305Z
+---
+The merged CLI 0.14.1 candidate and v0.14.0 match ordered rows and tallies and pass all absolute budgets. Browser first-byte time exceeded the 1.3× relative threshold in two of five pairs in experiment 130 and three of five pairs in experiment 131. Interaction p95 also exceeded the threshold in two of five pairs in the repeat. Exact candidate febffde168a52582ddf418e707f86e3200b0465e, control b0c894fe71f927827b0a30ea9f366e3ad04f24d3.
+
+A local diagnostic using the same wheel hashes measured little browser pre-request delay, large variance during scanning, and no pair exceeding tolerance in a settled small corpus. It does not explain the hosted regression. Run 46337563893 measures navigation request timing and Server-Timing on the public corpus without changing either wheel.
+
+Release preparation PR #972 stays in draft until the reproduced result is explained or fixed and retested under the publishing runbook.
