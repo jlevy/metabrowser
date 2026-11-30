@@ -145,6 +145,10 @@ exclude = [
     "/node_modules/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",
+    # fdu's source, a Git submodule kept for reading and never built here, and the file
+    # that declares it (docs/development.md, "Vendored Source").
+    "/vendor/",
+    "/.gitmodules",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -155,6 +159,10 @@ packages = ["src/metabrowser"]
 [tool.ruff]
 # Set as desired, typically 88 (black standard) or 100 (wide).
 line-length = 100
+# The Make targets name the trees they check; this keeps a bare `ruff` run out of fdu's
+# vendored source, which fdu lints by its own rules. `./` anchors it at this directory,
+# where a bare `vendor` would also match src/metabrowser/static/vendor.
+extend-exclude = ["./vendor"]
 
 [tool.ruff.lint]
 select = [
@@ -244,10 +252,11 @@ known-first-party = ["metabrowser"]
 ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 # Vendored third-party browser bundles are minified upstream artifacts;
 # their identifiers are not prose to spell-check. attic/ holds read-only
-# third-party checkouts kept for research (gitignored, never shipped); this
-# guard covers a direct codespell run, since devtools/lint.py already asks
-# git for the doc set and git honors .gitignore.
-skip = "*/static/vendor/*,./attic/*"
+# third-party checkouts kept for research (gitignored, never shipped), and
+# vendor/ holds fdu's source as a Git submodule; these guards cover a direct
+# codespell run, since devtools/lint.py already asks git for the doc set, and
+# git honors .gitignore and lists no file inside a submodule.
+skip = "*/static/vendor/*,./attic/*,./vendor/*"
 
 [tool.pytest.ini_options]
 python_files = ["*.py"]

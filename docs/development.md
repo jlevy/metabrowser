@@ -304,6 +304,81 @@ To bump one, update its pin in `package.json`, run `npm install` and
 KPress is an exact runtime dependency, because its rendering contract is part of the
 release surface, so a KPress bump takes the same validation as a source change.
 
+## Vendored Source
+
+`vendor/fdu` is a Git submodule of [fdu](https://github.com/jlevy/fdu), the first-party
+inventory engine the
+[provider plan](project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
+adopts, pinned to the commit of one release’s tag: `FDU_SOURCE_COMMIT` and
+`FDU_SOURCE_TAG` in `tests/test_vendored_source.py`. It is a source reference, not a
+build input. Nothing here builds, imports, or installs it, so a clone without
+`--recurse-submodules` and CI’s checkout, which fetch no submodule, work unchanged; no
+Make target or CI step reads it, and the sdist and wheel leave it out.
+
+Initialize it when a task needs it:
+
+```shell
+git submodule update --init vendor/fdu
+```
+
+`.gitmodules` makes the clone shallow and keeps it out of Metabrowser’s own fetches, so
+only `git submodule update` reaches fdu’s server; `git -C vendor/fdu fetch --unshallow`
+brings its history.
+
+It serves three purposes:
+
+- **Reading the engine’s source** at a released commit, to check what an adapter assumes
+  against what fdu does.
+
+- **Preparing upstream fixes.** Work on a branch inside `vendor/fdu`, under fdu’s own
+  `AGENTS.md` and checks, and open the pull request on fdu.
+  Leave the commit Metabrowser records alone: it moves only to a release.
+
+- **Trying an fdu build here**, released or not, by building its wheel the way fdu’s own
+  Makefile does and running a command with it, as the
+  [fdu adapter spike](../explorations/fdu-inventory-adapter/README.md) does:
+
+  ```shell
+  wheels="$(mktemp -d)"
+  (cd vendor/fdu/crates/fdu-py &&
+    uv run --frozen --only-group dev maturin build --locked --release --out "$wheels")
+  uv --config-file uv.toml run --frozen --with "$(echo "$wheels"/fdu-*.whl)" \
+    python -c 'import fdu; print(fdu.__version__)'
+  ```
+
+  `--with` adds the wheel to that one command and leaves the locked environment alone.
+
+There is no Make target for that build.
+It compiles fdu’s Rust crates from crates.io, which Metabrowser’s cool-off and audits do
+not see; fdu’s repository holds them to its own cool-off (`supply-chain-policy.json`)
+and `deny.toml`, so the build belongs to fdu’s workflow, with fdu’s lock, toolchain, and
+policy, run in fdu’s directory under fdu’s `uv.toml`. Metabrowser’s uv only runs the
+result.
+
+**Moving the pin.** Point it at another release’s tag, update both constants, and record
+the change in
+[Supply-Chain Security](../SUPPLY-CHAIN-SECURITY.md#vendored-fdu-source-november-30-2026):
+
+```shell
+git -C vendor/fdu fetch --depth 1 origin tag v<version>
+git -C vendor/fdu checkout v<version>
+git -C vendor/fdu rev-parse HEAD   # the new FDU_SOURCE_COMMIT
+git add vendor/fdu
+```
+
+`tests/test_vendored_source.py` holds the commit the repository records to
+`FDU_SOURCE_COMMIT`; where the submodule is initialized, it also reads the release from
+that commit’s own manifest and checks that `FDU_SOURCE_TAG` names it.
+Once fdu is a dependency, the pin moves in the commit that moves the release it
+installs.
+
+**Kept out of Metabrowser’s checks.** Every tool that walks this tree leaves `vendor/`
+out, so initializing the submodule changes no check’s verdict: the tools that name their
+inputs name nothing under it, those that list files through git see no file inside a
+submodule, and Flowmark, the sdist, a bare Ruff or codespell run, and the public-hygiene
+scan exclude it. `tests/test_vendored_source.py` names each and checks it against every
+path `.gitmodules` declares; a new tool that walks the tree joins that test.
+
 ## Deferred Imports
 
 Imports go at the top of a module.

@@ -181,6 +181,19 @@ def _git_ignored(paths: list[Path]) -> set[Path]:
     return {ROOT / path for path in result.stdout.split("\0") if path}
 
 
+def _another_repository(directory: Path) -> bool:
+    """Whether *directory* is the work tree of a repository other than this one.
+
+    A directory holding a ``.git`` is a submodule, such as fdu's source at
+    ``vendor/fdu`` (docs/development.md, "Vendored Source"), or a clone. Git records
+    another repository as one commit and never tracks a file inside it, so none of
+    it is published here; it is held to its own repository's rules. It has to be
+    pruned before ``_git_ignored`` sees it, too: ``git check-ignore`` refuses a path
+    inside a submodule, and the whole batch then falls back to an unfiltered scan.
+    """
+    return (directory / ".git").exists()
+
+
 def _text_files() -> list[Path]:
     """Every candidate file in the work tree, ignored trees never descended into.
 
@@ -189,6 +202,9 @@ def _text_files() -> list[Path]:
     out of scope, and ``devtools/bench_serving.py`` puts a benchmark corpus of
     up to a million files at ``.bench/`` by default -- an ordinary developer's
     checkout, on which the scan stopped finishing.
+
+    Another repository's work tree is pruned the same way: see
+    :func:`_another_repository`.
     """
     self_path = Path(__file__).resolve()
     files: list[Path] = []
@@ -202,6 +218,7 @@ def _text_files() -> list[Path]:
             for name in dirnames
             if name not in SKIP_PARTS
             and not any((here / name).is_relative_to(skip_root) for skip_root in SKIP_ROOTS)
+            and not _another_repository(here / name)
         ]
         ignored_dirs = _git_ignored(candidates)
         dirnames[:] = [directory.name for directory in candidates if directory not in ignored_dirs]

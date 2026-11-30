@@ -1,0 +1,8 @@
+# fdu's source at the commit of the release Metabrowser runs, a reference that nothing
+# builds or ships; docs/development.md ("Vendored Source") says how to initialize it.
+# Shallow, and outside Metabrowser's own fetches, so only `git submodule update` reaches fdu.
+[submodule "vendor/fdu"]
+	path = vendor/fdu
+	url = https://github.com/jlevy/fdu
+	shallow = true
+	fetchRecurseSubmodules = false

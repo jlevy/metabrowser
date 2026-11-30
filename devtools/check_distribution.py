@@ -28,10 +28,18 @@ REPOSITORY_ONLY_PARTS = {
 }
 # Repository-root directories that never ship, matched only at the top of the archive
 # (after the sdist's `metabrowser-<version>/` prefix), so a package directory of the
-# same name deeper in the tree is not flagged. Native app shells such as apps/macos
-# build with their own toolchains.
-REPOSITORY_ONLY_TOP_LEVEL = {"apps"}
-REPOSITORY_ONLY_NAMES = {".copier-answers.yml", "AGENTS.md", "CLAUDE.md", "skills-lock.json"}
+# same name deeper in the tree is not flagged, such as static/vendor. Native app shells
+# such as apps/macos build with their own toolchains, and vendor/ holds fdu's source as a
+# Git submodule kept for reading (docs/development.md, "Vendored Source"), which
+# .gitmodules declares.
+REPOSITORY_ONLY_TOP_LEVEL = {"apps", "vendor"}
+REPOSITORY_ONLY_NAMES = {
+    ".copier-answers.yml",
+    ".gitmodules",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "skills-lock.json",
+}
 EXPECTED_LICENSE_METADATA = {
     "License-Expression: AGPL-3.0-or-later",
     "License-File: LICENSE",

@@ -63,6 +63,7 @@ introduces.
 | `tryscript==0.3.1` | `0.3.0` | Security patch only; upgrades zod from 3.25.76 to 4.6.6 for GHSA-mrhx-c7xc-m3w5 |
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
+| `vendor/fdu` | n/a | Source of the first-party inventory engine fdu (MIT, [jlevy/fdu](https://github.com/jlevy/fdu)) as a Git submodule, pinned to the commit of its `v0.6.0` tag; kept for reading and preparing upstream fixes, and not a build, packaging, or runtime input. See [Vendored fdu Source](#vendored-fdu-source-november-30-2026) |
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the
@@ -594,6 +595,33 @@ an untrusted source an OS sandbox (threat model T7 in
 - **Reach.** The wheel, and so the macOS app that bundles its requirements, install it
   and its native library (7.6 MB installed on macOS arm64, from a 3.7 MB wheel).
   A disabled `pdf` plugin never starts the child.
+
+### Vendored fdu Source (November 30, 2026)
+
+`vendor/fdu` is a Git submodule of [jlevy/fdu](https://github.com/jlevy/fdu), the
+first-party inventory engine (MIT), pinned to the commit of its `v0.6.0` tag.
+`FDU_SOURCE_COMMIT` and `FDU_SOURCE_TAG` in `tests/test_vendored_source.py` record the
+pin in one place, and it is recorded in the table above.
+
+- **Not a build input.** Nothing here builds, imports, or installs it, and no
+  dependency, lock, or `uv.toml` setting changes with it.
+  No Make target or CI step reads it, and CI’s checkout fetches no submodule.
+  `pyproject.toml` leaves it and `.gitmodules` out of the sdist, the wheel ships only
+  `src/metabrowser`, and `devtools/check_distribution.py` refuses an sdist or wheel that
+  carries either.
+- **Pin.** `tests/test_vendored_source.py` holds the commit the repository records to
+  `FDU_SOURCE_COMMIT`. Where the submodule is initialized, it also reads the release
+  from that commit’s own manifest and checks that `FDU_SOURCE_TAG` names it, so the pin
+  is a release’s source and not a working commit.
+  A change that makes fdu a dependency ties the tag to the release it installs, and
+  moves the pin with each release after it.
+- **What our audits do not see.** fdu’s Rust crates, which its `Cargo.lock` pins.
+  Neither `uv audit` nor `npm audit` reads them; fdu’s own repository holds them to its
+  `deny.toml` and its own cool-off (`supply-chain-policy.json`). Building fdu from this
+  source is fdu’s own workflow under that policy
+  ([Vendored Source](docs/development.md#vendored-source)).
+- **Fetches.** `.gitmodules` makes the clone shallow and keeps Metabrowser’s own fetches
+  from recursing into it, so only `git submodule update` reaches fdu.
 
 ### Automated Checks
 

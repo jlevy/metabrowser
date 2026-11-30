@@ -2,3 +2,5 @@
 .claude/
 .tbd/
 tests/fixtures/
+# fdu's source, a Git submodule whose Markdown is fdu's to format (docs/development.md).
+/vendor/
