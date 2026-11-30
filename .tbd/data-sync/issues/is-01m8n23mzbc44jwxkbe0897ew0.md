@@ -3,9 +3,9 @@ type: is
 id: is-01m8n23mzbc44jwxkbe0897ew0
 title: Size inline code with its surrounding rendered text
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/973
@@ -18,8 +18,12 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-30T01:46:29.738Z
-updated_at: 2026-11-30T01:55:40.135Z
+updated_at: 2026-11-30T02:02:34.540Z
 started_at: 2026-11-30T01:46:53.870Z
+closed_at: 2026-11-30T02:02:34.538Z
+close_reason: "Merged PR #973 at dec3e2916219e565700eca72b1b1c73e45418472 from exact independently reviewed 3bd08e79ca6b8d699aa61b54ac840587627f8684. Astra Review A approved. Current main CI 46336782168 and PR CI 46337587973 were green. Chrome and native WebKit confirmed inline sizing matches headings, prose, and table context and preserves code block sizing. Supplemental full verify 46337581583 continues."
+resolution: null
+duplicate_of: null
 ---
 Use the containing text’s computed size for inline code in Markdown headings, prose, tables, and rendered comparisons. Keep the shared monospace face and the existing block-code and compact UI typography roles. Document the distinction and enforce it with browser paint checks.
 
