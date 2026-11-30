@@ -498,7 +498,7 @@ event_log: ok: no event log is written yet; the first server creates its directo
   not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
 inventory: warning: config.yml could not be read, so a server walks a folder with the python provider, the default
   provider: python (default)
-  not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Until then, metab serves the default inventory provider, python, and metab --doctor reports it.
+  not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Until then, metab serves the default inventory provider, python.
   python: part of every install
 ? 1
 ```
@@ -528,7 +528,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab -
 exit: 1
 inventory: warning: config.yml could not be read, so a server walks a folder with the python provider, the default
   provider: python (default)
-  not read: [SANDBOX]/badconfig/config.yml is not YAML; until it is fixed, metab serves the default inventory provider, python, and metab --doctor reports it
+  not read: [SANDBOX]/badconfig/config.yml is not YAML; until it is fixed, metab serves the default inventory provider, python.
   python: part of every install
 ? 0
 ```
@@ -541,8 +541,8 @@ exit status 1.
 ```console
 $ METABROWSER_INVENTORY_PROVIDER=nope METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep '• inventory' doctor.txt; grep -A1 '^inventory:' doctor.txt
 exit: 1
-  • inventory: METABROWSER_INVENTORY_PROVIDER is not an inventory provider this build knows; set it to python, or unset it
-inventory: problem: METABROWSER_INVENTORY_PROVIDER is not an inventory provider this build knows; set it to python, or unset it
+  • inventory: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python, or unset it
+inventory: problem: METABROWSER_INVENTORY_PROVIDER 'nope' is not an inventory provider this build knows; set it to python, or unset it
   python: part of every install
 ? 0
 ```
