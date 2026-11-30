@@ -32,7 +32,11 @@ and read projection for one root.
 - **Ignore state.** `build_gitignore_check` (`tree.py`) builds one checker per root and
   caches it, and a child of an ignored directory inherits the flag without matching
   again. So editing a `.gitignore` does not re-flag entries already indexed until they
-  are rewritten.
+  are rewritten. The checker, `HierarchicalGitIgnore` (`ignore_filter.py`), decides a
+  path as `git status` does: by the last rule that matches the path itself, once no
+  directory above it is ignored, so `gen/**` ignores what is inside `gen` and not `gen`.
+  A refresh asks the same checker, so it flags a path as the walk does
+  (`tests/test_gitignore_hierarchical.py`).
 - **Post-order finalize.** A directory’s totals are written only after every descendant
   has been walked, so a large root has no totals of its own until the walk ends; until
   then it is a placeholder with null aggregates.

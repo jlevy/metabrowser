@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from threading import Event, Lock
@@ -83,6 +85,47 @@ ignore_none: IgnoreFilter = lambda path, *, is_dir=False: False
 """No-op filter that ignores nothing."""
 
 
+# pathspec compiles a rule to match a flat list of paths, so a rule that matches a directory
+# matches everything inside it too. Its regular expression ends in this group, pathspec's
+# directory mark (`_DIR_MARK`), which matches the slash after a directory that a name rule
+# (`gen`) or a directory rule (`gen/`) matched; or, for a rule that matches only what is
+# inside a directory (`gen/**`), in a literal slash; or it is `.`, which matches every path.
+_DIRECTORY_MARK = "ps_d"
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    """One ``.gitignore`` rule, matched as git matches it: against a path itself.
+
+    A rule that matches a directory does not match what is inside it. Git ignores that
+    with the directory, and `HierarchicalGitIgnore` decides a path's ancestors first, so
+    only a rule that matches the path itself can decide it. Matched pathspec's way, a
+    rule for a directory's contents (`gen/**`) matched the directory itself, and a deeper
+    file's rule for a directory (`!keep/`) re-included every file inside it.
+    """
+
+    ignores: bool
+    regex: re.Pattern[str]
+    marked: bool
+
+    @classmethod
+    def compile(cls, include: bool, regex: re.Pattern[str]) -> _Rule:
+        if _DIRECTORY_MARK not in regex.groupindex:
+            return cls(include, regex, marked=False)
+        # Anchored at the end, a match must end with the path itself, so the mark can only
+        # be the slash after a directory the rule matched whole.
+        return cls(include, re.compile(rf"(?:{regex.pattern})\Z", regex.flags), marked=True)
+
+    def matches(self, path: str, *, is_dir: bool) -> bool:
+        if self.marked:
+            # A name or directory rule matches all of *path*, a directory followed by the
+            # mark, so a directory rule (`build/`) matches no file.
+            return self.regex.search(f"{path}/" if is_dir else path) is not None
+        # A rule for what is inside a directory matches a path below it, never the
+        # directory itself; `*` matches every path.
+        return self.regex.search(path) is not None
+
+
 class HierarchicalGitIgnore:
     """Decide paths under one repository root from its ``.gitignore`` files, lazily.
 
@@ -92,6 +135,10 @@ class HierarchicalGitIgnore:
     re-included. So a verdict needs only the files on its ancestor chain, and
     this reads each directory's file the first time a path inside that
     directory is checked.
+
+    A path's verdict is the last rule on that chain that matches the path itself
+    (`_Rule`), once no ancestor directory is ignored. So `gen/**` ignores what is
+    inside `gen` but not `gen`, and `!gen/keep` re-includes, as `git status` says.
 
     That removes the eager alternative, a second traversal of the whole tree to
     collect every nested ``.gitignore`` before the indexing walk may start. On
@@ -108,10 +155,10 @@ class HierarchicalGitIgnore:
     def __init__(self, root: Path) -> None:
         self._root = root
         self._lock = Lock()
-        # Directory (relative to root, "" for root) -> its parsed .gitignore.
-        self._specs: dict[str, GitIgnoreSpec | None] = {}
-        # Directory -> the (directory, spec) chain governing paths inside it.
-        self._chains: dict[str, tuple[tuple[str, GitIgnoreSpec], ...]] = {}
+        # Directory (relative to root, "" for root) -> its .gitignore's rules.
+        self._rules: dict[str, tuple[_Rule, ...] | None] = {}
+        # Directory -> the (directory, rules) chain governing paths inside it.
+        self._chains: dict[str, tuple[tuple[str, tuple[_Rule, ...]], ...]] = {}
         # Directory -> whether the directory itself is ignored.
         self._directory_verdicts: dict[str, bool] = {}
 
@@ -126,16 +173,16 @@ class HierarchicalGitIgnore:
             return self._matches(rel, parent, is_dir=is_dir)
 
     def _matches(self, rel: str, parent: str, *, is_dir: bool) -> bool:
-        """Apply the chain above *rel*, deeper files overriding shallower ones."""
+        """Whether the last rule above *rel* that matches it ignores it: the rules of
+        each file on the chain in order, deeper files after shallower ones."""
 
-        verdict: bool | None = None
-        suffix = "/" if is_dir else ""
-        for directory, spec in self._chain(parent):
+        ignored = False
+        for directory, rules in self._chain(parent):
             relative = rel[len(directory) + 1 :] if directory else rel
-            result = spec.check_file(relative + suffix)
-            if result.include is not None:
-                verdict = result.include
-        return bool(verdict)
+            for rule in rules:
+                if rule.matches(relative, is_dir=is_dir):
+                    ignored = rule.ignores
+        return ignored
 
     def _directory_ignored(self, directory: str) -> bool:
         cached = self._directory_verdicts.get(directory)
@@ -156,12 +203,12 @@ class HierarchicalGitIgnore:
             ignored = verdict
         return ignored
 
-    def _chain(self, directory: str) -> tuple[tuple[str, GitIgnoreSpec], ...]:
+    def _chain(self, directory: str) -> tuple[tuple[str, tuple[_Rule, ...]], ...]:
         cached = self._chains.get(directory)
         if cached is not None:
             return cached
         pending = [directory]
-        chain: tuple[tuple[str, GitIgnoreSpec], ...] = ()
+        chain: tuple[tuple[str, tuple[_Rule, ...]], ...] = ()
         current = directory
         while current:
             current = current.rpartition("/")[0]
@@ -171,27 +218,30 @@ class HierarchicalGitIgnore:
                 break
             pending.append(current)
         for pending_directory in reversed(pending):
-            spec = self._spec(pending_directory)
-            if spec is not None:
-                chain = (*chain, (pending_directory, spec))
+            rules = self._rules_of(pending_directory)
+            if rules is not None:
+                chain = (*chain, (pending_directory, rules))
             self._chains[pending_directory] = chain
         return chain
 
-    def _spec(self, directory: str) -> GitIgnoreSpec | None:
-        if directory in self._specs:
-            return self._specs[directory]
+    def _rules_of(self, directory: str) -> tuple[_Rule, ...] | None:
+        if directory in self._rules:
+            return self._rules[directory]
         path = self._root / directory / ".gitignore" if directory else self._root / ".gitignore"
-        spec: GitIgnoreSpec | None = None
         try:
             with open(path, encoding="utf-8", errors="surrogateescape") as f:
                 lines = f.readlines()
         except OSError:
             lines = []
-        if any(line.strip() and not line.lstrip().startswith("#") for line in lines):
-            spec = GitIgnoreSpec.from_lines(lines)
+        rules = tuple(
+            _Rule.compile(pattern.include, pattern.regex)
+            for pattern in GitIgnoreSpec.from_lines(lines).patterns
+            if pattern.include is not None and pattern.regex is not None
+        )
+        if rules:
             log.debug("Loaded gitignore patterns (%s lines) from %s", len(lines), path)
-        self._specs[directory] = spec
-        return spec
+        self._rules[directory] = rules or None
+        return rules or None
 
 
 def make_ignore_filter(
