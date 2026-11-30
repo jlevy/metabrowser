@@ -8,11 +8,15 @@ import socket
 import sys
 from pathlib import Path
 
-from tests.process_group import run_in_own_group
+import pytest
+
+from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
 from tests.test_structured_initial_expansion_chrome import SESSION_TIMEOUT_S
 
 SESSION = Path(__file__).parent / "dom" / "structured-excerpt-tree-layout-chrome.mjs"
+LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
+pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
 
 def test_frontmatter_tree_fits_its_rows_and_bounds_overflow_in_chrome(

@@ -100,6 +100,18 @@ $ node tests/dom/markdown-frontmatter-views-session.js
     "defaultPanel": true,
     "unavailablePanel": true,
     "focusesScrollport": true
+  },
+  "pendingScrollportFocus": {
+    "Tree": {
+      "ready": "scrollport",
+      "movedAway": "outside",
+      "failed": "panel"
+    },
+    "Source": {
+      "ready": "scrollport",
+      "movedAway": "outside",
+      "failed": "panel"
+    }
   }
 }
 ? 0

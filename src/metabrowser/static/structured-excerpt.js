@@ -85,12 +85,16 @@ export function mountStructuredExcerpt(host, mb, options) {
     if (!options.scrollPanels) {
       return;
     }
+    /** @type {HTMLElement | null} */
     const scrollport = view.panel.querySelector(selector);
     if (scrollport) {
       scrollport.setAttribute("tabindex", "0");
       scrollport.setAttribute("role", "region");
       scrollport.setAttribute("aria-labelledby", view.tab.id);
       view.panel.tabIndex = -1;
+      if (doc.activeElement === view.panel) {
+        scrollport.focus({ preventScroll: true });
+      }
     }
   }
 
