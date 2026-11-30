@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Final
 
 from metabrowser.constants import LOGS_DIR, STATE_DIR
 from metabrowser.file_type_registry import load_file_type_registry_document
@@ -18,7 +19,14 @@ from metabrowser.inventory_engine.coordinator import (
     HostVersion,
     InventoryCoordinator,
 )
-from metabrowser.inventory_engine.factory import InventoryProvider, create_inventory_backend
+from metabrowser.inventory_engine.factory import (
+    InventoryProvider,
+    UnknownInventoryProviderError,
+    create_inventory_backend,
+    inventory_provider_choices,
+    resolve_inventory_provider,
+)
+from metabrowser.invisible_chars import display_segment
 from metabrowser.projections import (
     invalidate_all_projection_caches,
 )
@@ -43,10 +51,41 @@ def default_inventory_config() -> InventoryConfig:
     )
 
 
-def inventory_provider_from_environment() -> str:
-    """Return the configured provider spelling for the sealed factory."""
+# The variable that chooses the provider. It is read from the process environment only:
+# `dotenv.py` refuses it from a browsed folder's `.env`, because a folder must not choose
+# the engine that walks it.
+INVENTORY_PROVIDER_ENV: Final = "METABROWSER_INVENTORY_PROVIDER"
+# How much of a refused value the refusal repeats: every provider name is far shorter, and
+# a variable can hold kilobytes, all of which would land on one line.
+_QUOTED_CHARS: Final = 40
 
-    return os.environ.get("METABROWSER_INVENTORY_PROVIDER", InventoryProvider.PYTHON.value)
+
+def _quoted(value: str) -> str:
+    """*value* as a refusal repeats it: `repr` escapes controls and the surrogates
+    `os.environ` keeps for undecodable bytes, cut at `_QUOTED_CHARS`, with what a reader
+    could not see made visible."""
+
+    text = repr(value[:_QUOTED_CHARS]) + ("…" if len(value) > _QUOTED_CHARS else "")
+    return display_segment(text.encode(errors="surrogateescape"))
+
+
+def inventory_provider_from_environment() -> InventoryProvider:
+    """The provider `INVENTORY_PROVIDER_ENV` names, or the Python provider when it is unset.
+
+    An unknown name, the empty one included, raises `UnknownInventoryProviderError`, whose
+    message repeats the value and names the variable, rather than falling back.
+    """
+
+    named = os.environ.get(INVENTORY_PROVIDER_ENV)
+    if named is None:
+        return InventoryProvider.PYTHON
+    try:
+        return resolve_inventory_provider(named)
+    except UnknownInventoryProviderError as error:
+        raise UnknownInventoryProviderError(
+            f"{INVENTORY_PROVIDER_ENV} {_quoted(named)} is not an inventory provider this "
+            f"build ships; set it to {inventory_provider_choices()}, or unset it"
+        ) from error
 
 
 class InventoryRuntime:
@@ -136,6 +175,7 @@ class InventoryRuntime:
 
 
 __all__ = [
+    "INVENTORY_PROVIDER_ENV",
     "InventoryRuntime",
     "default_inventory_config",
     "inventory_provider_from_environment",

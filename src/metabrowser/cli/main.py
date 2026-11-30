@@ -516,6 +516,20 @@ def _open_folder_on(ref: str | None) -> None:
     open_on_ref(ref)
 
 
+def _require_inventory_provider() -> None:
+    """Refuse an unknown ``METABROWSER_INVENTORY_PROVIDER`` before a folder is opened.
+
+    Said for every mode that serves a folder's inventory, before its server or walk
+    starts. They read the variable again when they open the inventory; reading it here
+    first makes an unknown name one ``Error:`` line and exit 1 in every mode, where a
+    server's startup would print a traceback (``UnknownInventoryProviderError``).
+    """
+
+    from metabrowser.inventory_engine.runtime import inventory_provider_from_environment
+
+    inventory_provider_from_environment()
+
+
 def _refuse_ref_on_source(ref: str | None) -> None:
     if ref is not None:
         raise CLIError(
@@ -1081,6 +1095,7 @@ def _metab(
         if isinstance(classified, Path):
             _refuse_checkout_on_folder(checkout)
             _open_folder_on(ref)
+            _require_inventory_provider()
             run_serve(
                 classified,
                 path=path,
@@ -1112,6 +1127,7 @@ def _metab(
                 checkout=checkout,
             )
     elif mode == "walk":
+        _require_inventory_provider()
         run_walk(
             _require_root(ctx, root, mode),
             fmt=fmt,
@@ -1152,6 +1168,7 @@ def _metab(
         if isinstance(classified, Path):
             _refuse_checkout_on_folder(checkout)
             _open_folder_on(ref)
+            _require_inventory_provider()
             run_api(
                 classified,
                 route=api,
@@ -1212,6 +1229,7 @@ def _metab(
         if isinstance(classified, Path):
             _refuse_checkout_on_folder(checkout)
             _open_folder_on(ref)
+            _require_inventory_provider()
             run_show(
                 classified,
                 path=show,
@@ -1244,6 +1262,7 @@ def _metab(
         if isinstance(classified, Path):
             _refuse_checkout_on_folder(checkout)
             _open_folder_on(ref)
+            _require_inventory_provider()
             from metabrowser.cli.check_api import run_api_check
 
             run_api_check(

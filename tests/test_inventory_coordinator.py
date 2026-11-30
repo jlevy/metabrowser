@@ -10,6 +10,7 @@ from typing import cast
 
 import pytest
 
+from metabrowser.errors import CLIError
 from metabrowser.file_type_registry import load_file_type_registry_from_text
 from metabrowser.inventory_engine.contract import (
     BoundaryMetrics,
@@ -60,7 +61,9 @@ from metabrowser.inventory_engine.coordinator import (
 )
 from metabrowser.inventory_engine.factory import (
     InventoryProvider,
+    UnknownInventoryProviderError,
     create_inventory_backend,
+    resolve_inventory_provider,
 )
 from metabrowser.inventory_engine.overlay import InventoryDecoration
 from metabrowser.inventory_engine.providers.python_inventory import PythonInventoryBackend
@@ -298,6 +301,33 @@ def test_factory_is_sealed_to_the_real_python_provider() -> None:
 
     source = inspect.getsource(__import__("metabrowser.inventory_engine.factory", fromlist=["*"]))
     assert "FduInventory" not in source
+
+
+@pytest.mark.parametrize(
+    "spelling", [InventoryProvider.PYTHON, "python", " PYTHON ", "Python\n", "\tpython"]
+)
+def test_a_provider_name_resolves_to_its_member_ignoring_case_and_space(
+    spelling: InventoryProvider | str,
+) -> None:
+    resolved = resolve_inventory_provider(spelling)
+    assert resolved is InventoryProvider.PYTHON
+    assert type(resolved) is InventoryProvider
+
+
+@pytest.mark.parametrize(
+    "spelling", ["", " ", "\t", "fdu", "missing", "python\x00", "py thon", "\uff50ython"]
+)
+def test_an_unknown_provider_name_is_a_typed_refusal_that_names_it(spelling: str) -> None:
+    """An unknown name never falls back: it is a `CLIError`, so a command reports it as
+    one `Error:` line, and a `ValueError`, naming the spelling it was given."""
+
+    with pytest.raises(UnknownInventoryProviderError) as refused:
+        resolve_inventory_provider(spelling)
+    assert isinstance(refused.value, CLIError)
+    assert isinstance(refused.value, ValueError)
+    assert repr(spelling) in str(refused.value)
+    assert "choose python" in str(refused.value)
+    assert isinstance(refused.value.__cause__, ValueError)
 
 
 def test_tree_page_assembly_enforces_page_and_row_bounds(tmp_path: Path) -> None:

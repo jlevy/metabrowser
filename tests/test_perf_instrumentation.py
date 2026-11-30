@@ -35,7 +35,9 @@ import pytest
 
 from devtools import bench_serving
 from metabrowser import server, tree
+from metabrowser.inventory_engine.factory import InventoryProvider, UnknownInventoryProviderError
 from metabrowser.inventory_engine.runtime import (
+    INVENTORY_PROVIDER_ENV,
     InventoryRuntime,
     inventory_provider_from_environment,
 )
@@ -300,13 +302,26 @@ def test_debug_inventory_reports_provider_contract_and_work(
 def test_inventory_provider_environment_selection_is_explicit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("METABROWSER_INVENTORY_PROVIDER", " PYTHON ")
-    assert inventory_provider_from_environment() == " PYTHON "
+    monkeypatch.delenv(INVENTORY_PROVIDER_ENV, raising=False)
+    assert inventory_provider_from_environment() is InventoryProvider.PYTHON
+    monkeypatch.setenv(INVENTORY_PROVIDER_ENV, " PYTHON ")
+    assert inventory_provider_from_environment() is InventoryProvider.PYTHON
     runtime = InventoryRuntime(provider=inventory_provider_from_environment())
     assert runtime.config.budget.max_files > 0
-    monkeypatch.setenv("METABROWSER_INVENTORY_PROVIDER", "missing")
-    with pytest.raises(ValueError, match="unknown inventory provider"):
-        InventoryRuntime(provider=inventory_provider_from_environment())
+    # An empty value is a name, and no provider's, so it is refused rather than unset.
+    for value, shown in (
+        ("missing", "'missing'"),
+        ("", "''"),
+        ("bell\x07", "'bell\\x07'"),
+        ("x" * 100, repr("x" * 40) + "…"),
+    ):
+        monkeypatch.setenv(INVENTORY_PROVIDER_ENV, value)
+        with pytest.raises(UnknownInventoryProviderError) as refused:
+            inventory_provider_from_environment()
+        assert str(refused.value) == (
+            f"{INVENTORY_PROVIDER_ENV} {shown} is not an inventory provider this build "
+            "ships; set it to python, or unset it"
+        )
 
 
 def test_serving_benchmark_records_and_validates_provider_identity() -> None:

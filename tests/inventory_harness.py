@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from metabrowser.events_route import _EventBus
 from metabrowser.inventory_engine.contract import InventoryConfig, LifecyclePhase
-from metabrowser.inventory_engine.factory import InventoryProvider, resolve_inventory_provider
+from metabrowser.inventory_engine.factory import InventoryProvider
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
     default_inventory_config,
@@ -28,7 +28,7 @@ from metabrowser.inventory_engine.runtime import (
 def selected_inventory_provider() -> InventoryProvider:
     """The provider the environment selects, resolved as the application lifespan does."""
 
-    return resolve_inventory_provider(inventory_provider_from_environment())
+    return inventory_provider_from_environment()
 
 
 @dataclass(frozen=True, slots=True)

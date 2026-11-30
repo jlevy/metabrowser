@@ -62,11 +62,14 @@ Every concurrent `close()` caller joins the same shutdown before returning.
 
 `METABROWSER_INVENTORY_PROVIDER` selects an entry of the sealed factory
 (`InventoryProvider` in `inventory_engine/factory.py`), which lists the providers this
-build ships. An unknown value fails at startup instead of falling back.
-The performance harnesses take the same selection as `--provider`, so a new provider
-needs no second benchmark path.
-The tests read the same variable: `tests/inventory_harness.py`, which the product suites
-open inventory through, and `PROVIDER_FACTORIES` in
+build ships; unset, it serves the Python provider.
+An unknown value, the empty one included, never falls back: every mode that opens a
+folder refuses it before it starts, with one `Error:` line that repeats the value, and
+exits 1 (`UnknownInventoryProviderError`;
+`tests/golden/cli-inventory-provider-unknown.tryscript.md`). The performance harnesses
+take the same selection as `--provider`, so a new provider needs no second benchmark
+path. The tests read the same variable: `tests/inventory_harness.py`, which the product
+suites open inventory through, and `PROVIDER_FACTORIES` in
 `tests/test_inventory_provider_contract.py` build the selected provider through the
 factory, so setting it runs those suites against that provider.
 
@@ -507,7 +510,7 @@ decision with its date; a rule the research decided is never recorded as open.
 | D9 | The engine receives classification, not presentation: a File Rollup classification profile names the fields an engine reads, providers derive semantic identity from what they parse, and the host stamps the browser’s registry fingerprint | Intent decided; profile open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Providers parse the whole registry document today (`test_provider_derives_registry_identity_from_supplied_content`, `test_provider_uses_supplied_registry_content_for_classification`) (R9) |
 | D10 | Metabrowser’s total canonical grammar is the identity, `%5C` for a POSIX backslash included | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | `canonical_inventory_name` in `contract.py` (`test_the_canonical_path_is_total_and_injective`, `test_an_unescaped_posix_backslash_is_not_an_identity`); fdu’s grammar does not escape the backslash |
 | D11 | Every bound both providers must meet is one contract constant, set from a measurement of both and recorded beside it, and the adapter asserts fdu’s exported bounds against those constants at open | Method decided; values pending measurement | The constants at the top of `contract.py`, set for the Python provider today (`test_configuration_and_command_bounds_are_enforced`) (R5, after R20) |
-| D12 | The fdu adapter in `src/` is thin from its first commit: a kind fdu cannot answer exactly returns a typed unsupported result in its projection’s place, listed as a strict expected difference that names its upstream item, and that list may only shrink. No kind is composed from an image of fdu’s index; fallbacks over the Python oracle live outside `src/`. The provider stays experimental until every kind is native, with one golden, recorded only where it is installed, that pins its name | Decided | With the adapter (4.6); the contract has no unsupported result yet. 1.2 adds the check that asks each installed provider for its pin golden |
+| D12 | The fdu adapter in `src/` is thin from its first commit: a kind fdu cannot answer exactly returns a typed unsupported result in its projection’s place, listed as a strict expected difference that names its upstream item, and that list may only shrink. No kind is composed from an image of fdu’s index; fallbacks over the Python oracle live outside `src/`. The provider stays experimental until every kind is native, with one golden, recorded only where it is installed, that pins its name | Decided | With the adapter (4.6); the contract has no unsupported result yet. `test_each_shipped_provider_has_the_one_golden_that_pins_its_name` asks each shipped provider for its pin golden, and every shipped provider is installed until 4.5 adds an optional one |
 | D13 | A complete assembly of path-keyed rows equals one version while the version moves: a continuation names a position in the total order, and the coordinator re-reads what its dirty ledger names until a pass finds nothing new | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Today a pin fails instead of moving ([Version Pins](#version-pins), `test_provider_version_pins_fail_instead_of_moving`); fdu’s resumable continuations (3.8) come first |
 | D14 | A native panic or poisoned root becomes a typed provider failure. A coordinator supervisor, not the relay, closes the failed handle with a bounded wait and reopens the root up to a cap counted per root, publishing a host reset for each reopen. Past the cap the root stays failed until it is replaced or the server restarts; nothing re-probes it on a schedule | Decided | Not yet (R26, 4.4). On `main`, a `BaseException` from `changes()`, as a native panic is, escapes the relay, so no reset is published, live updates stop silently, and the failed provider handle is never closed |
 | D15 | The seam has two latency bounds, measured separately and stated in the contract: the uninterruptible native hold and event-loop lag, which also counts preemptible conversion; page sizes follow from both, `open`, `close`, and root replacement have bounds under the coordinator lock, and an iterator cancellation does not wait out a poll interval | Decided | Not yet: measured with the adapter, and stated with D11’s constants |
