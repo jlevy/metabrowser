@@ -145,8 +145,11 @@ the original input. Visual wrapping or highlighting never changes the copy.
 
 Values reveals a copy icon beside each scalar key and value when hovered or focused.
 Copy key uses the decoded field name, and Copy index uses the displayed sequence index.
-Copy value uses the scalar text, including decoded strings and the original precision of
-numbers. A scalar at the root offers only Copy value.
+Copy value uses the displayed scalar text, including decoded strings and the original
+precision of numbers.
+For a YAML timestamp, Copy value uses the decoded scalar.
+Source retains the original tag and quoting.
+A scalar at the root offers only Copy value.
 Copy subtree on a complete container reads a standalone YAML or JSON fragment on demand
 at the displayed revision.
 A mapping entry includes its field key and complete value.
@@ -155,8 +158,12 @@ page.
 An incomplete container has no whole-subtree action, and its complete children keep
 their copy actions. Hovering a field reveals its action without shading the row.
 The shared record grid uses the item’s source position even when rows are sorted or
-filtered. Row copy produces a standalone fragment, adding enclosing syntax or restoring
-indentation where needed.
+filtered. Row copy preserves authored syntax when possible and produces a semantically
+equivalent standalone fragment, adding enclosing syntax or restoring indentation where
+needed. YAML row copy may reserialize a value when its original surrounding context is
+needed to parse it.
+A reserialized timestamp row preserves the native YAML timestamp type
+and value; its explicit tag or quoting may change.
 The Source tab remains available for an exact excerpt.
 The record grid can still browse some files outside the ordered projection’s budgets.
 It also reads standalone JSON5 record lists and YAML record lists with aliases when a
@@ -175,11 +182,12 @@ Unicode escapes that parse to the same string.
 Keep parser semantics explicit for format-specific values, multiline scalars, multiple
 documents, numeric precision and permitted JSON extensions.
 Preserve the source spelling of values that a browser number cannot represent
-faithfully. Handle duplicate or non-string keys, unresolved tags and cyclic aliases
-explicitly: preserve a distinguishable node and location where supported, or return a
-diagnostic and exact Source.
-Never silently overwrite keys, coerce distinct keys into one row or recursively expand
-an alias cycle.
+faithfully. Values shows valid YAML timestamps as text using the authored spelling.
+Source preserves the exact timestamp token, including any explicit tag or quotes.
+Handle duplicate or non-string keys, unresolved tags and cyclic aliases explicitly:
+preserve a distinguishable node and location where supported, or return a diagnostic and
+exact Source. Never silently overwrite keys, coerce distinct keys into one row or
+recursively expand an alias cycle.
 
 ## Source Identity and Embedding
 
