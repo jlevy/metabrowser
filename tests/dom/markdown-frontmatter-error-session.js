@@ -83,6 +83,9 @@ class Element {
   get textContent() {
     return this.childNodes.map((node) => node.textContent).join("");
   }
+  set textContent(value) {
+    this.replaceChildren(this.ownerDocument.createTextNode(value));
+  }
   get children() {
     return this.childNodes.filter((node) => node.nodeType === 1);
   }
@@ -92,8 +95,7 @@ class Element {
   get childElementCount() {
     return this.children.length;
   }
-  // The markup the page sets as HTML: a loading spinner, an error box, or the
-  // Diagnostics disclosure built from a string. It is kept as written, one element.
+  // A loading spinner or error box is kept as its written markup, one element.
   set innerHTML(value) {
     const markup = new Element(/^<([a-z]+)/.exec(value)?.[1] ?? "div", this.ownerDocument);
     markup.markup = value;
@@ -273,9 +275,10 @@ const detail =
 const body = [tag("h1", [], "Tide Tables"), "\n", tag("p", [], "The office posts the table.")];
 const otherDiagnostic = {
   type: "broken_anchor",
-  message: "Link to #missing has no heading",
+  message: 'Link to #missing and text <b>anchor</b> & "quotes"',
   severity: "warning",
 };
+const stringDiagnostic = "The document contains extra prose.";
 const frontmatterError = { type: "frontmatter_error", message: reason, severity: "warning" };
 
 // KPress's trusted document: its notice, then the layout and prose.
@@ -334,10 +337,17 @@ function preamble(container) {
           reason: child.querySelector("span")?.textContent,
         };
       }
-      const listed = [...(child.markup ?? "").matchAll(/<dt>(\w+)<\/dt><dd>([^<]*)<\/dd>/g)];
+      const table = child.querySelector("table");
+      const rows = table.querySelector("tbody").children;
+      assert(!child.querySelector("b"), "diagnostic text creates no HTML elements");
       return {
-        disclosure: /<summary[^>]*>([^<]*)</.exec(child.markup ?? "")?.[1],
-        listed: listed.filter(([, key]) => key === "type").map(([, , value]) => value),
+        disclosure: child.querySelector("summary")?.textContent,
+        startsClosed: child.getAttribute("open") === null,
+        headers: table.querySelectorAll('th[scope="col"]').map((cell) => cell.textContent),
+        fields: rows.map((row) => [
+          row.querySelector('th[scope="row"]').textContent,
+          row.querySelector("td").textContent,
+        ]),
       };
     }),
     notices: container.querySelectorAll(".kpress-frontmatter-error").length,
@@ -425,7 +435,7 @@ async function main() {
     html: inertHtml,
     inert: true,
     toc: false,
-    diagnostics: [otherDiagnostic],
+    diagnostics: [otherDiagnostic, stringDiagnostic],
   });
 
   const frontMatter = note.slice(0, note.indexOf("---\n", 4) + 4);

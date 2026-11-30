@@ -10,6 +10,23 @@ function element(parent, className) {
 
 let distributionViewSequence = 0;
 
+// Closing grid setup and midpoint layout, Chrome 152 at 1280 x 900 on an
+// Apple M1 Pro, 2026-11-29 (load average 147; three runs): 10 rows 2.3-2.7 ms,
+// 20 rows 7.0-7.4 ms, 40 rows 26.3-28.0 ms. Keep this below a frame's layout budget;
+// a longer range changes immediately. Each row keeps its semantic table cells.
+export const FAMILY_MOTION_MAX_ROWS = 20;
+
+/** @param {HTMLElement} cell @param {HTMLElement} contents */
+function revealCell(cell, contents) {
+  const reveal = document.createElement("div");
+  reveal.className = "file-type-summary-cell-reveal";
+  const clip = document.createElement("div");
+  clip.className = "file-type-summary-cell-clip";
+  clip.append(contents);
+  reveal.append(clip);
+  cell.append(reveal);
+}
+
 /**
  * Make the section's status line a `.notice` of one severity, or plain muted text for
  * `null`. A line that says something is incomplete or failed is a notice; progress and a
@@ -46,7 +63,7 @@ function createMetricCell() {
   const percent = document.createElement("span");
   percent.className = "file-type-summary-percent data-num";
   contents.append(value, track, percent);
-  cell.append(contents);
+  revealCell(cell, contents);
   return { cell, fill, percent, value };
 }
 
@@ -120,6 +137,7 @@ export function mountDistributionView(
     groups: new Map(),
     /** @type {Set<string>} */
     expandedFamilies: new Set(),
+    familyMotion: /** @type {FamilyMotion | null} */ (null),
     // Whether Details is open. Held on the handle rather than the body, so it
     // survives every repaint of this mount — a control change, a refresh, a
     // skeleton while a rescan runs — and starts closed on the next mount, like
@@ -133,6 +151,7 @@ export function mountDistributionView(
     metricHeader: /** @type {HTMLTableCellElement | null} */ (null),
     caption: /** @type {HTMLElement | null} */ (null),
     detailsToggle: /** @type {HTMLButtonElement | null} */ (null),
+    detailsBody: /** @type {HTMLElement | null} */ (null),
     metric: /** @type {"files" | "size"} */ ("files"),
     status: /** @type {HTMLElement | null} */ (null),
     mode: "",
@@ -212,19 +231,19 @@ export function updateDistributionView(handle, model) {
 
   ensureDistributionBody(handle);
   handle.metric = model.metric === "size" ? "size" : "files";
-  if (handle.metricHeader) {
-    handle.metricHeader.textContent = handle.metric === "size" ? "Bytes" : "Files";
-  }
+  handle.lastRows = model.rows;
+  handle.lastGroupOrder = model.groups || [];
   if (handle.caption) {
     handle.caption.textContent = model.caption ?? "";
   }
   // The tally row the legend's shares are of, Total while Show ignored is on and Files
   // while it is off: the row whose segment of a family gives an entry's tooltip.
   handle.legendView?.update(model.legend ?? [], model.showIgnored ? "all" : "files");
-  // The rows are kept current while Details is closed. They are bounded — ten
-  // to a group and the families someone opened — so opening Details has
-  // nothing left to build and shows the numbers at once.
-  updateRows(handle, model.rows, model.groups || [], handle.metric);
+  // Rollups behind closed Details update its model only. A family already closing
+  // still finishes removing its rows so their full height never returns mid-transition.
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   if (!handle.status) {
     return;
   }
@@ -255,6 +274,7 @@ export function updateDistributionView(handle, model) {
 
 /** @param {DistributionHandle} handle @param {string} mode */
 function resetBody(handle, mode) {
+  stopFamilyMotion(handle);
   // The legend leaves with the body: it lets go of the hover an entry under the pointer
   // holds, which a removed element never hears leave, and stops listening.
   handle.legendView?.dispose();
@@ -268,7 +288,124 @@ function resetBody(handle, mode) {
   handle.metricHeader = null;
   handle.caption = null;
   handle.detailsToggle = null;
+  handle.detailsBody = null;
   handle.status = null;
+}
+
+/** @param {FamilyMotion} motion */
+function clearFamilyMotion(motion) {
+  for (const animation of motion.animations) {
+    animation.cancel();
+  }
+  for (const row of motion.rows) {
+    row.tr.classList.remove("file-type-summary-row-motion", "file-type-summary-row-collapsed");
+    row.tr.inert = false;
+    row.tr.removeAttribute("aria-hidden");
+  }
+}
+
+/** @param {DistributionHandle} handle */
+function stopFamilyMotion(handle) {
+  const motion = handle.familyMotion;
+  handle.familyMotion = null;
+  if (motion) {
+    clearFamilyMotion(motion);
+  }
+}
+
+/** @param {DistributionHandle} handle @param {string} key */
+function toggleFamily(handle, key) {
+  /** @type {SummaryRow | undefined} */
+  let family;
+  /** @param {ReadonlyArray<SummaryRow>} rows */
+  const find = (rows) => {
+    for (const row of rows) {
+      if (row.key === key) {
+        family = row;
+      }
+      find(row.children || []);
+    }
+  };
+  find(handle.lastRows);
+  if (!family) {
+    return;
+  }
+  const previous = handle.familyMotion;
+  const reversing = previous?.key === key;
+  if (!reversing) {
+    stopFamilyMotion(handle);
+  }
+  const closing = handle.expandedFamilies.has(key);
+  if (closing) {
+    handle.expandedFamilies.delete(key);
+  } else {
+    handle.expandedFamilies.add(key);
+  }
+  /** @type {FamilyMotion} */
+  const motion = { key, closing, rows: [], animations: [] };
+  handle.familyMotion = motion;
+  updateRows(handle, motion);
+  /** @param {ReadonlyArray<SummaryRow>} rows */
+  const collect = (rows) => {
+    for (const row of rows) {
+      const drawn = handle.rows.get(row.key);
+      if (drawn) {
+        motion.rows.push(drawn);
+      }
+      collect(row.children || []);
+    }
+  };
+  collect(family.children || []);
+  const finish = () => {
+    if (handle.familyMotion !== motion) {
+      return;
+    }
+    handle.familyMotion = null;
+    if (closing) {
+      // Only these descendants were retained for their closing paint. A newer
+      // rollup may be waiting behind closed Details until the reader reopens it.
+      for (const row of motion.rows) {
+        row.tr.remove();
+        handle.rows.delete(row.key);
+      }
+    }
+    clearFamilyMotion(motion);
+  };
+  const focused = document.activeElement;
+  if (closing && focused && motion.rows.some((row) => row.tr.contains(focused))) {
+    handle.rows.get(key)?.disclosure.focus({ preventScroll: true });
+  }
+  if (!handle.detailsExpanded || motion.rows.length > FAMILY_MOTION_MAX_ROWS) {
+    finish();
+    return;
+  }
+  for (const row of motion.rows) {
+    row.tr.classList.add("file-type-summary-row-motion");
+    if (!closing && !reversing) {
+      row.tr.classList.add("file-type-summary-row-collapsed");
+    }
+    row.tr.inert = closing;
+    row.tr.setAttribute("aria-hidden", String(closing));
+  }
+  // Establish newly inserted cells at zero before opening; on reversal, retain their
+  // current interpolated size and let CSS reverse the existing transition.
+  motion.rows[0]?.tr.getBoundingClientRect?.();
+  for (const row of motion.rows) {
+    row.tr.classList.toggle("file-type-summary-row-collapsed", closing);
+  }
+  motion.animations = motion.rows.flatMap((row) => row.tr.getAnimations?.({ subtree: true }) || []);
+  if (
+    !motion.animations.some(
+      (animation) =>
+        "transitionProperty" in animation && animation.transitionProperty === "grid-template-rows",
+    )
+  ) {
+    finish();
+    return;
+  }
+  void Promise.all(motion.animations.map((animation) => animation.finished.catch(() => {}))).then(
+    finish,
+  );
 }
 
 /**
@@ -298,16 +435,23 @@ export function disposeDistributionView(handle) {
  */
 export function toggleDetails(handle) {
   handle.detailsExpanded = !handle.detailsExpanded;
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   applyDetailsState(handle);
 }
 
 /** @param {DistributionHandle} handle */
 function applyDetailsState(handle) {
-  if (!handle.detailsToggle || !handle.table) {
+  if (!handle.detailsToggle || !handle.detailsBody) {
     return;
   }
   handle.detailsToggle.setAttribute("aria-expanded", String(handle.detailsExpanded));
-  handle.table.hidden = !handle.detailsExpanded;
+  const focused = document.activeElement;
+  if (focused && !handle.detailsExpanded && handle.detailsBody.contains(focused)) {
+    handle.detailsToggle.focus({ preventScroll: true });
+  }
+  handle.detailsBody.inert = !handle.detailsExpanded;
   drawHover(handle);
 }
 
@@ -362,14 +506,18 @@ function ensureDistributionBody(handle) {
   toggle.className =
     "file-type-summary-disclosure section-disclosure-trigger file-type-summary-details-toggle disclosure-toggle";
   toggle.textContent = "Details";
-  table.id = `${handle.idPrefix}-details`;
+  const body = document.createElement("div");
+  body.className = "disclosure-slide";
+  body.id = `${handle.idPrefix}-details`;
   table.setAttribute("aria-labelledby", captionId);
-  toggle.setAttribute("aria-controls", table.id);
+  toggle.setAttribute("aria-controls", body.id);
   toggle.addEventListener("click", () => toggleDetails(handle));
-  details.append(toggle, table);
+  element(body, "disclosure-slide-content").append(table);
+  details.append(toggle, body);
 
   handle.caption = caption;
   handle.detailsToggle = toggle;
+  handle.detailsBody = body;
   handle.table = table;
   applyDetailsState(handle);
   handle.status = element(handle.body, "file-type-summary-status");
@@ -407,13 +555,19 @@ function ensureGroup(handle, descriptor) {
   return group;
 }
 
-/** @param {DistributionHandle} handle @param {ReadonlyArray<SummaryRow>} rows @param {ReadonlyArray<SummaryGroup>} groupOrder */
-function updateRows(handle, rows, groupOrder, metric = "files") {
+/** @param {DistributionHandle} handle @param {FamilyMotion | null} [motion] */
+function updateRows(handle, motion = null) {
   if (!handle.table) {
     return;
   }
-  handle.lastRows = rows;
-  handle.lastGroupOrder = groupOrder;
+  if (handle.familyMotion !== motion) {
+    stopFamilyMotion(handle);
+  }
+  const focused = /** @type {HTMLElement | null} */ (document.activeElement);
+  const { lastRows: rows, lastGroupOrder: groupOrder, metric } = handle;
+  if (handle.metricHeader) {
+    handle.metricHeader.textContent = metric === "size" ? "Bytes" : "Files";
+  }
   const liveKeys = new Set();
   const liveCategories = new Set();
   /** @type {Array<SummaryRow>} */
@@ -442,13 +596,14 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
       )
       .map((id) => ({ id, label: id })),
   ];
+  let groupPosition = 2;
   for (const descriptor of orderedGroups) {
     const category = descriptor.id;
     /** @param {ReadonlyArray<SummaryRow>} items @returns {Array<SummaryRow>} */
     const visibleRows = (items) =>
       items.flatMap((row) => [
         row,
-        ...(row.disclosable && handle.expandedFamilies.has(row.key)
+        ...(row.disclosable && (handle.expandedFamilies.has(row.key) || motion?.key === row.key)
           ? visibleRows(row.children || [])
           : []),
       ]);
@@ -461,7 +616,11 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
     if (!group) {
       continue;
     }
-    handle.table.append(group.body);
+    if (handle.table.children[groupPosition] !== group.body) {
+      handle.table.insertBefore(group.body, handle.table.children[groupPosition] ?? null);
+    }
+    groupPosition += 1;
+    let rowPosition = 1;
     for (const row of categoryRows) {
       liveKeys.add(row.key);
       let rowHandle = handle.rows.get(row.key);
@@ -487,18 +646,18 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
           if (key === undefined) {
             return;
           }
-          if (handle.expandedFamilies.has(key)) {
-            handle.expandedFamilies.delete(key);
-          } else {
-            handle.expandedFamilies.add(key);
+          const keepFocus = document.activeElement === disclosure;
+          toggleFamily(handle, key);
+          if (keepFocus && document.activeElement !== disclosure) {
+            disclosure.focus({ preventScroll: true });
           }
-          updateRows(handle, handle.lastRows, handle.lastGroupOrder, handle.metric);
         });
         typeContent.append(icon, label, disclosure);
-        type.append(typeContent);
+        revealCell(type, typeContent);
         const metricCell = createMetricCell();
         tr.append(type, metricCell.cell);
         rowHandle = {
+          key: row.key,
           tr,
           icon,
           label,
@@ -569,12 +728,11 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
         "aria-label",
         `${handle.expandedFamilies.has(row.key) ? "Collapse" : "Expand"} ${row.label}`,
       );
-      const normalizedMetric = metric === "size" ? "size" : "files";
-      const isFiles = normalizedMetric === "files";
-      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${normalizedMetric}`;
+      const isFiles = metric === "files";
+      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${metric}`;
       updateMetricValue(
         rowHandle.metricValue,
-        normalizedMetric,
+        metric,
         isFiles ? row.files : row.bytes,
         isFiles ? row.filesText : row.bytesText,
         handle.metricClasses,
@@ -585,7 +743,10 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
       handle.palette.paint(rowHandle.metricFill, paletteKey);
       rowHandle.metricFill.style.width = `${isFiles ? row.fileShare : row.byteShare}%`;
       rowHandle.metricPercent.textContent = isFiles ? row.filePercent : row.bytePercent;
-      group.body.append(rowHandle.tr);
+      if (group.body.children[rowPosition] !== rowHandle.tr) {
+        group.body.insertBefore(rowHandle.tr, group.body.children[rowPosition] ?? null);
+      }
+      rowPosition += 1;
     }
   }
   for (const [key, rowHandle] of handle.rows) {
@@ -600,6 +761,9 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
       handle.groups.delete(category);
     }
   }
+  if (focused && handle.root.contains(focused) && document.activeElement !== focused) {
+    focused.focus({ preventScroll: true });
+  }
 }
 
 /** @typedef {{id: string, label: string, icon?: string | null}} SummaryGroup */
@@ -611,7 +775,8 @@ function updateRows(handle, rows, groupOrder, metric = "files") {
 /** @typedef {(name: string) => string} CategoryIconResolver */
 /** @typedef {{state: "pending" | "failed" | "unavailable" | "populated" | "empty" | "ignored-only" | "zero-bytes" | "truncated", metric?: "files" | "size", rows: ReadonlyArray<SummaryRow>, legend?: ReadonlyArray<SummaryLegendEntry>, groups?: ReadonlyArray<SummaryGroup>, caption?: string, files?: number, bytes?: number, filesText?: string, allFilesText?: string, bytesText?: string, showIgnored?: boolean, ignoredFiles?: number, ignoredBytes?: number, ignoredFilesText?: string, ignoredBytesText?: string, ignoredFilePercent?: string, ignoredBytePercent?: string, ignoredFileShare?: number, ignoredByteShare?: number, scanning?: boolean, indexFailed?: boolean, indexedFiles?: number, maxFiles?: number, indexedFilesText?: string, maxFilesText?: string}} SummaryModel */
 /** @typedef {{body: HTMLTableSectionElement}} SummaryGroupHandle */
-/** @typedef {{tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
+/** @typedef {{key: string, tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
+/** @typedef {{key: string, closing: boolean, rows: SummaryRowHandle[], animations: Animation[]}} FamilyMotion */
 /** @typedef {import("./distribution-hover.js").DistributionHover} DistributionHover */
 /** @typedef {import("./distribution-legend.js").DistributionLegend} DistributionLegend */
-/** @typedef {{body: HTMLElement, container: HTMLElement, root: HTMLElement, palette: Palette, metricClasses: MetricClasses, fileTypeIcon: FileTypeIconResolver, categoryIcon: CategoryIconResolver, hover: DistributionHover, legendView: DistributionLegend | null, hovered: Array<HTMLElement>, unsubscribeHover: () => void, idPrefix: string, rows: Map<string, SummaryRowHandle>, groups: Map<string, SummaryGroupHandle>, expandedFamilies: Set<string>, lastRows: ReadonlyArray<SummaryRow>, lastGroupOrder: ReadonlyArray<SummaryGroup>, table: HTMLTableElement | null, metricHeader: HTMLTableCellElement | null, caption: HTMLElement | null, detailsToggle: HTMLButtonElement | null, detailsExpanded: boolean, metric: "files" | "size", status: HTMLElement | null, mode: string}} DistributionHandle */
+/** @typedef {{body: HTMLElement, container: HTMLElement, root: HTMLElement, palette: Palette, metricClasses: MetricClasses, fileTypeIcon: FileTypeIconResolver, categoryIcon: CategoryIconResolver, hover: DistributionHover, legendView: DistributionLegend | null, hovered: Array<HTMLElement>, unsubscribeHover: () => void, idPrefix: string, rows: Map<string, SummaryRowHandle>, groups: Map<string, SummaryGroupHandle>, expandedFamilies: Set<string>, familyMotion: FamilyMotion | null, lastRows: ReadonlyArray<SummaryRow>, lastGroupOrder: ReadonlyArray<SummaryGroup>, table: HTMLTableElement | null, metricHeader: HTMLTableCellElement | null, caption: HTMLElement | null, detailsToggle: HTMLButtonElement | null, detailsBody: HTMLElement | null, detailsExpanded: boolean, metric: "files" | "size", status: HTMLElement | null, mode: string}} DistributionHandle */

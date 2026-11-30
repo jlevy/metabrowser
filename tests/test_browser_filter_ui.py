@@ -1516,11 +1516,8 @@ def test_the_drawer_animates_open_and_stays_out_of_reach_when_closed() -> None:
     start = css.index(".filter-drawer {")
     block = css[start : css.index("}", start)]
     assert "grid-template-rows: 0fr;" in block
-    assert "transition: grid-template-rows var(--transition-fast);" in block
+    assert "transition: grid-template-rows var(--transition-disclosure);" in block
     assert '.filter-drawer[data-open="true"]' in css
-    # Reduced motion still changes state, just without the travel.
-    reduced = css[css.index("@media (prefers-reduced-motion: reduce)") :]
-    assert ".filter-drawer," in reduced
 
     js = _read("app.js")
     assert '" inert"' in js

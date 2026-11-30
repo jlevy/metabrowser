@@ -372,8 +372,9 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
     excerpt: options.excerpt === true,
   };
   const indent = tree.expansion.indentChars;
-  /** @param {Row[]} rows */
-  const html = (rows) => rows.map((row) => tree.renderRowHtml(row, indent)).join("");
+  /** @param {Row[]} rows @param {string | null} [toggledPath] */
+  const html = (rows, toggledPath = null) =>
+    rows.map((row) => tree.renderRowHtml(row, indent, row.path === toggledPath)).join("");
   const viewport = document.createElement("div");
   viewport.className = "tree-viewport tree-viewport-flat";
   let rows = diffRows(root, view.open, tree, view.shown, view.current, view.excerpt);
@@ -382,8 +383,9 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
   /**
    * Redraw the container drawn at rows[at], replacing only the rows that differ.
    * @param {number} at
+   * @param {string | null} toggledPath Only the branch whose expansion changed animates.
    */
-  const redraw = (at) => {
+  const redraw = (at, toggledPath) => {
     const anchor = rows[at];
     let end = at + 1;
     while (end < rows.length && rows[end].level > anchor.level) {
@@ -403,7 +405,9 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       stale.push(node);
       node = node.nextElementSibling;
     }
-    const added = html(fresh.slice(same));
+    const restoreFocus = stale.some((each) => each.contains(document.activeElement));
+    const tabIndex = /** @type {HTMLElement | undefined} */ (viewport.children[at])?.tabIndex ?? -1;
+    const added = html(fresh.slice(same), toggledPath);
     if (node) {
       node.insertAdjacentHTML("beforebegin", added);
     } else {
@@ -413,6 +417,20 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       each.remove();
     }
     rows = rows.slice(0, start).concat(fresh.slice(same), rows.slice(end));
+    if (toggledPath !== null) {
+      const changed = viewport.children[at];
+      // Resolve the inserted glyph's starting style once, then retire its marker so
+      // hiding and showing a retained tab cannot replay that interaction.
+      changed?.firstElementChild?.getAnimations?.();
+      changed?.classList.remove("srow-disclosure-changed");
+    }
+    if (restoreFocus) {
+      const replacement = /** @type {HTMLElement | undefined} */ (viewport.children[at]);
+      if (replacement) {
+        replacement.tabIndex = tabIndex;
+        replacement.focus({ preventScroll: true });
+      }
+    }
   };
 
   /** @param {Event} event */
@@ -443,7 +461,7 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
     } else {
       return;
     }
-    redraw(at);
+    redraw(at, row.kind === "open" ? path : null);
   };
   viewport.addEventListener("click", onClick);
   container.classList.add("structured-tree");

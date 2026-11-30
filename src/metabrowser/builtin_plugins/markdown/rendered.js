@@ -23,38 +23,63 @@ const MARKDOWN_LINK_LIMIT_DIAGNOSTIC = Object.freeze({
   severity: "warning",
 });
 
-/** @param {Array<unknown>} diagnostics @param {(value: string) => string} escapeHtml */
-export function renderKpressDiagnosticsHtml(diagnostics, escapeHtml) {
+/** @param {Document} doc @param {Array<unknown>} diagnostics */
+function buildDiagnosticsNode(doc, diagnostics) {
   if (!diagnostics.length) {
-    return "";
-  }
-  const rows = diagnostics
-    .map((diagnostic) => {
-      if (typeof diagnostic === "string") {
-        return `<dt>message</dt><dd>${escapeHtml(diagnostic)}</dd>`;
-      }
-      if (!diagnostic || typeof diagnostic !== "object") {
-        return "";
-      }
-      const value = /** @type {Record<string, unknown>} */ (diagnostic);
-      return ["code", "type", "message", "severity"]
-        .filter((key) => value[key])
-        .map((key) => `<dt>${key}</dt><dd>${escapeHtml(String(value[key]))}</dd>`)
-        .join("");
-    })
-    .join("");
-  return `<details class="kpress-frontmatter metabrowser-kpress-diagnostics kpress-no-print"><summary class="section-disclosure-trigger disclosure-toggle">Diagnostics</summary><dl>${rows}</dl></details>`;
-}
-
-/** @param {Array<unknown>} diagnostics @param {MetabrowserPublicSdk} mb */
-export function buildDiagnosticsNode(diagnostics, mb) {
-  const html = renderKpressDiagnosticsHtml(diagnostics, mb.escapeHtml);
-  if (!html) {
     return null;
   }
-  const temporary = document.createElement("div");
-  temporary.innerHTML = html;
-  return temporary.firstElementChild;
+  const table = doc.createElement("table");
+  table.className = "data-grid structured-node-grid";
+  const head = doc.createElement("thead");
+  const header = doc.createElement("tr");
+  for (const label of ["Field", "Value"]) {
+    const cell = doc.createElement("th");
+    cell.setAttribute("scope", "col");
+    cell.textContent = label;
+    header.append(cell);
+  }
+  head.append(header);
+  const body = doc.createElement("tbody");
+  /** @param {string} name @param {string} value */
+  function addRow(name, value) {
+    const row = doc.createElement("tr");
+    const field = doc.createElement("th");
+    field.setAttribute("scope", "row");
+    const key = doc.createElement("div");
+    key.className = "structured-row-content tok-key";
+    key.textContent = name;
+    field.append(key);
+    const cell = doc.createElement("td");
+    const text = doc.createElement("div");
+    text.className = "structured-row-content tok-string";
+    text.textContent = value;
+    cell.append(text);
+    row.append(field, cell);
+    body.append(row);
+  }
+  for (const diagnostic of diagnostics) {
+    if (typeof diagnostic === "string") {
+      addRow("message", diagnostic);
+    } else if (diagnostic && typeof diagnostic === "object") {
+      const fields = /** @type {Record<string, unknown>} */ (diagnostic);
+      for (const name of ["code", "type", "message", "severity"]) {
+        if (fields[name]) {
+          addRow(name, String(fields[name]));
+        }
+      }
+    }
+  }
+  table.append(head, body);
+  const details = doc.createElement("details");
+  details.className =
+    "kpress-frontmatter metabrowser-kpress-diagnostics kpress-no-print disclosure-native";
+  const summary = doc.createElement("summary");
+  summary.className = "section-disclosure-trigger disclosure-toggle";
+  summary.textContent = "Diagnostics";
+  const content = doc.createElement("div");
+  content.append(table);
+  details.append(summary, content);
+  return details;
 }
 
 /**
@@ -63,12 +88,12 @@ export function buildDiagnosticsNode(diagnostics, mb) {
  * its prose. A front-matter error is left out of the disclosure: the document shows it
  * as its notice (`isFrontmatterError`).
  *
- * @param {HTMLElement} container @param {Array<unknown>} diagnostics @param {MetabrowserPublicSdk} mb
+ * @param {HTMLElement} container @param {Array<unknown>} diagnostics
  */
-export function injectDiagnostics(container, diagnostics, mb) {
+export function injectDiagnostics(container, diagnostics) {
   const node = buildDiagnosticsNode(
+    container.ownerDocument,
     diagnostics.filter((diagnostic) => !isFrontmatterError(diagnostic)),
-    mb,
   );
   const article = container.querySelector("article.kpress");
   const layout = article?.querySelector(":scope > .kpress-doc-layout");
@@ -325,7 +350,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
           return;
         }
       }
-      injectDiagnostics(container, diagnostics, mb);
+      injectDiagnostics(container, diagnostics);
 
       // An inert render's table of contents is the page's own; a trusted one's is KPress's.
       const inert = inertRender?.inertArticle(container);

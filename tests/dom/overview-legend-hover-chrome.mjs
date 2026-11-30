@@ -287,7 +287,7 @@ const READ = `(async () => {
     return [r.left, r.top, r.width, r.height].map(round).join(",");
   };
   const layout = [
-    ...[...document.querySelectorAll(".folder-totals tr, .file-type-summary-details tr, .file-type-summary-track, .file-type-summary-details-toggle")].filter((e) => e.offsetParent).map(box),
+    ...[...document.querySelectorAll(".folder-totals tr, .file-type-summary-details tr, .file-type-summary-track, .file-type-summary-details-toggle")].filter((e) => e.offsetParent && !e.closest('[inert]')).map(box),
     ...entries.flatMap((item) => [item, ...item.children]).map(box),
     ...fills.map((fill) => [fill.offsetLeft, fill.offsetTop, fill.offsetWidth, fill.offsetHeight].join(",")),
   ];
@@ -415,7 +415,28 @@ try {
   // Details, toggled by its own control without the pointer, as a key toggles it while
   // the pointer rests on a legend entry.
   const toggleDetails = () =>
-    chrome.evaluate(`document.querySelector(".file-type-summary-details-toggle").click()`);
+    chrome.evaluate(`(() => {
+      const trigger = document.querySelector(".file-type-summary-details-toggle");
+      const body = document.getElementById(trigger.getAttribute("aria-controls"));
+      const before = body.getBoundingClientRect().height;
+      const wasOpen = trigger.getAttribute("aria-expanded") === "true";
+      const focusInBody = wasOpen && body.querySelector("button");
+      if (focusInBody) focusInBody.focus();
+      trigger.click();
+      const flight = body.getAnimations().find((item) => item.transitionProperty === "grid-template-rows");
+      if (!flight) throw new Error("Details opened or closed without a transition");
+      flight.pause();
+      flight.currentTime = flight.effect.getComputedTiming().duration / 2;
+      const middle = body.getBoundingClientRect().height;
+      flight.finish();
+      const after = body.getBoundingClientRect().height;
+      if (!(Math.min(before, after) < middle && middle < Math.max(before, after))) {
+        throw new Error("Details did not travel: " + [before, middle, after].join(", "));
+      }
+      if (body.inert !== wasOpen || (focusInBody && document.activeElement !== trigger)) {
+        throw new Error("Details did not restore focus or exposure on collapse");
+      }
+    })()`);
   const result = {};
   result.theme = await chrome.evaluate(
     `getComputedStyle(document.documentElement).getPropertyValue("--viz-data-mark-hover-filter").trim()`,
@@ -466,6 +487,147 @@ try {
   await move(ENTRY("Other", "label"));
   result.other = await chrome.evaluate(READ);
   await away();
+  result.familyMotion = await chrome.evaluate(`(async () => {
+    const url = performance.getEntriesByType("resource").map((entry) => entry.name)
+      .find((name) => name.endsWith("/distribution-view.js"));
+    const view = await import(url);
+    const { createDistributionHover } = await import(new URL("distribution-hover.js", url));
+    const frame = () => new Promise(requestAnimationFrame);
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const base = { category: "code", files: 1, bytes: 2, filesText: "1 file", bytesText: "2 B",
+      filePercent: "1%", bytePercent: "1%", fileShare: 1, byteShare: 1 };
+    const mount = (count) => {
+      const host = document.createElement("div");
+      host.style.width = "900px";
+      document.body.append(host);
+      const children = Array.from({ length: count }, (_, index) => ({ ...base,
+        key: "family:probe/." + index, label: ".type" + index, child: true,
+        disclosable: index === 0,
+        children: index === 0 ? [{ ...base, key: "family:probe/.0/nested", label: "nested", child: true }] : [] }));
+      const family = { ...base, key: "family:probe", label: "Probe", disclosable: true, children };
+      const model = { state: "populated", rows: [family] };
+      const handle = view.mountDistributionView(host, model,
+        { paint() {}, classFor() { return ""; }, styleFor() { return ""; } },
+        { countClass() { return ""; }, sizeClass() { return ""; } },
+        () => ({ className: "", svg: "" }), createDistributionHover(), () => "");
+      view.toggleDetails(handle);
+      for (const animation of handle.detailsBody.getAnimations()) animation.finish();
+      const button = () => handle.rows.get(family.key).disclosure;
+      const rows = () => children.flatMap((row) => handle.rows.get(row.key)?.tr ?? []);
+      const height = () => rows().reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+      const seek = () => {
+        assert(handle.familyMotion !== null, "a bounded family did not animate");
+        for (const animation of handle.familyMotion.animations) {
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration / 2;
+        }
+        return height();
+      };
+      const finish = async () => {
+        for (const animation of handle.familyMotion?.animations ?? []) animation.finish();
+        await frame();
+      };
+      return { host, handle, model, family, children, button, rows, height, seek, finish };
+    };
+    const probe = mount(view.FAMILY_MOTION_MAX_ROWS);
+    const { handle, button, rows, height, seek, finish } = probe;
+    button().focus();
+    button().click();
+    const opening = seek();
+    await finish();
+    const full = height();
+    assert(opening > 0 && opening < full, "family opening has no intermediate geometry");
+    assert(document.activeElement === button(), "family opening lost focus");
+    assert(handle.table.querySelectorAll("table").length === 0 && rows().every((row) =>
+      row.parentElement.tagName === "TBODY" && row.children.length === 2 &&
+      row.children[0].tagName === "TH" && row.children[1].tagName === "TD"), "family motion changed table semantics");
+    handle.rows.get(probe.children[0].key).disclosure.focus();
+    button().click();
+    assert(rows().every((row) => row.inert && row.getAttribute("aria-hidden") === "true") &&
+      document.activeElement === button(), "closing family did not retire descendants and recover focus immediately");
+    const closing = seek();
+    await finish();
+    assert(closing > 0 && closing < full && rows().length === 0 &&
+      document.activeElement === button(), "family close did not travel, release paint, and retain focus");
+    button().click();
+    const beforeReverse = seek();
+    button().click();
+    const afterReverse = height();
+    button().click();
+    await finish();
+    assert(Math.abs(beforeReverse - afterReverse) <= 1 && rows().length === probe.children.length &&
+      button().getAttribute("aria-expanded") === "true", "rapid reversal jumped or lost reopened rows");
+    button().click();
+    await finish();
+    button().click();
+    seek();
+    const reversed = [...probe.children].reverse().map((row) => ({ ...row, bytesText: "updated" }));
+    view.updateDistributionView(handle, { ...probe.model, metric: "size", rows: [{ ...probe.family, children: reversed }] });
+    await frame();
+    assert(handle.familyMotion === null && JSON.stringify([...handle.table.querySelectorAll(".file-type-summary-child-row")]
+      .map((row) => row.dataset.typeKey)) === JSON.stringify(reversed.map((row) => row.key)) &&
+      handle.rows.get(reversed[0].key).metricValue.textContent === "updated", "model update retained stale motion, order, or values");
+    button().click();
+    view.updateDistributionView(handle, { state: "pending", rows: [] });
+    await frame();
+    assert(handle.familyMotion === null && handle.table === null, "rescan retained family motion");
+    view.updateDistributionView(handle, probe.model);
+    button().click();
+    view.disposeDistributionView(handle);
+    await frame();
+    assert(handle.familyMotion === null && !handle.root.isConnected, "disposal retained family motion");
+    probe.host.remove();
+    // Hold Details at one point in its close while a closing family's rows retire.
+    // Releasing their animation must not put their full height back into the parent.
+    const overlap = mount(8);
+    overlap.button().click();
+    await overlap.finish();
+    overlap.button().click();
+    view.toggleDetails(overlap.handle);
+    const parentClose = overlap.handle.detailsBody.getAnimations()
+      .find((animation) => animation.transitionProperty === "grid-template-rows");
+    assert(parentClose && overlap.handle.familyMotion, "the nested close did not animate both levels");
+    parentClose.pause();
+    parentClose.currentTime = parentClose.effect.getTiming().duration / 2;
+    for (const animation of overlap.handle.familyMotion.animations) animation.finish();
+    const bodyHeight = () => overlap.handle.detailsBody.getBoundingClientRect().height;
+    const beforeCleanup = bodyHeight();
+    const freshRows = overlap.children.map((_, i) => ({ ...base, key: "new-" + i, label: "new " + i }));
+    view.updateDistributionView(overlap.handle, { ...overlap.model, metric: "size", rows: freshRows });
+    await frame();
+    const afterCleanup = bodyHeight();
+    assert(beforeCleanup > 0 && Math.abs(afterCleanup - beforeCleanup) <= 1 &&
+      overlap.rows().length === 0, "family cleanup jumped the closing Details body: " + beforeCleanup + " to " + afterCleanup);
+    const paintedKeys = () => [...overlap.handle.table.querySelectorAll("[data-type-key]")].map(row => row.dataset.typeKey);
+    assert(paintedKeys().length === 1 && paintedKeys()[0] === overlap.family.key,
+      "a newer rollup replaced painted rows while Details was closing");
+    view.toggleDetails(overlap.handle);
+    assert(JSON.stringify(paintedKeys()) === JSON.stringify(freshRows.map(row => row.key)) &&
+      overlap.handle.metricHeader.textContent === "Bytes", "reopening Details did not draw the latest rollup");
+    view.disposeDistributionView(overlap.handle);
+    overlap.host.remove();
+    const large = mount(view.FAMILY_MOTION_MAX_ROWS + 1);
+    large.button().click();
+    assert(large.handle.familyMotion === null && large.rows().length === large.children.length,
+      "an oversized family animated");
+    large.handle.rows.get(large.children[0].key).disclosure.focus();
+    large.button().click();
+    assert(large.rows().length === 0 && document.activeElement === large.button(), "instant collapse lost focus");
+    view.disposeDistributionView(large.handle);
+    large.host.remove();
+    const noGrid = document.createElement("style");
+    noGrid.textContent = ".file-type-summary-row-motion .file-type-summary-cell-reveal { transition: none !important; }";
+    document.head.append(noGrid);
+    const fallback = mount(2);
+    fallback.button().click();
+    assert(fallback.handle.familyMotion === null && fallback.rows().length === 2, "missing grid motion did not fall back immediately");
+    fallback.button().click();
+    assert(fallback.rows().length === 0, "instant fallback retained closing rows");
+    view.disposeDistributionView(fallback.handle);
+    fallback.host.remove();
+    noGrid.remove();
+    return { full, opening, closing, beforeReverse, afterReverse, limit: view.FAMILY_MOTION_MAX_ROWS };
+  })()`);
   phase("hovered");
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } finally {

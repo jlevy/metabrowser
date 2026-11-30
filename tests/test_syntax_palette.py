@@ -393,4 +393,3 @@ def test_diff_syntax_hosts_and_split_geometry_keep_the_css_contract() -> None:
     assert "border-inline-start-color: var(--diff-del-gutter);" in _rule_body(
         css, ".metabrowser-diff-host .diff-line-del > .diff-line-number:first-child"
     )
-    assert "@media (prefers-reduced-motion: reduce)" in css

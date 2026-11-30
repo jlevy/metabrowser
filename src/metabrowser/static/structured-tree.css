@@ -39,6 +39,14 @@
   background: var(--bg);
 }
 
+/* A copy wrapper has no definite percentage height. In served Chrome at 1280×900,
+   its 2,001-row spacer made clientHeight 36,018px and mounted every row. Bound the
+   virtual scroller to the reader's viewport; flat log and diff embeds keep their
+   own sizing. tests/dom/structured-initial-expansion-chrome.mjs holds this. */
+.structured-tree .tree-viewport:not(.tree-viewport-flat) {
+  max-height: 100dvh;
+}
+
 .structured-tree .tree-viewport-flat {
   position: relative;
   overflow-y: auto;
@@ -76,6 +84,16 @@
 }
 
 .srow-container {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--mono-block-font-size);
+  font-weight: inherit;
+  padding-block: 0;
+  text-align: start;
+  width: 100%;
   cursor: pointer;
 }
 
@@ -89,7 +107,7 @@
   width: 1em;
   text-align: center;
   margin-right: 4px;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
   color: var(--muted);
 }
 
@@ -100,44 +118,20 @@
 .srow-expanded .srow-chevron {
   transform: rotate(90deg);
 }
+/* The flat tree replaces a window of rows. Animate only the glyph of the
+   row the reader toggled, from its previous direction. */
+@starting-style {
+  .srow-disclosure-changed.srow-expanded .srow-chevron {
+    transform: rotate(0deg);
+  }
+  .srow-disclosure-changed.srow-collapsed .srow-chevron {
+    transform: rotate(90deg);
+  }
+}
 
 .srow-chevron-leaf,
 .srow-chevron-empty {
   visibility: hidden;
-}
-
-/* Tokens — referenced from preview.js / tree.js render output */
-.tok-key {
-  color: var(--color-syntax-key);
-}
-
-.tok-string {
-  color: var(--color-syntax-string);
-}
-
-.tok-number {
-  color: var(--color-syntax-number);
-}
-
-.tok-bool {
-  color: var(--color-syntax-bool);
-}
-
-.tok-null {
-  color: var(--color-syntax-null);
-  font-style: italic;
-}
-
-.tok-punct {
-  color: var(--color-syntax-punct);
-}
-
-/* Inline collapsed-content stand-ins ({…}, […], {}, []). Still
-   content (they stand in for JSON structure), so stay in the
-   monospace family + use the syntax-summary gray. No italic — the
-   monospace + the dimmed color already read as "collapsed". */
-.tok-summary {
-  color: var(--color-syntax-summary);
 }
 
 /* Chrome metadata in inline previews: the "(N more)" overflow markers
@@ -177,4 +171,32 @@
 .log-event-raw .tree-viewport-flat {
   height: auto;
   overflow: visible;
+}
+
+/* An embedded front-matter Tree takes only the height of its current rows. Its
+   viewport, including a virtual spacer, scrolls past the excerpt's shared line
+   budget. Keep percentage-height file Trees and their full-pane budget separate. */
+.kpress-frontmatter .structured-tree {
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kpress-frontmatter .structured-tree .tree-viewport {
+  height: auto;
+  max-height: calc(var(--structured-excerpt-visible-lines) * var(--tree-row-height));
+  min-height: 0;
+  overflow-x: hidden;
+}
+
+/* KPress resets box sizing to content-box. A full-width button plus its indent
+   otherwise makes a 661px viewport 675px wide, hiding the end of even short rows. */
+.kpress-frontmatter .srow {
+  box-sizing: border-box;
+}
+
+/* A narrow excerpt must keep its disclosure target while the selectable text
+   ellipsizes. Its compact indentation is supplied by the front-matter caller. */
+.kpress-frontmatter .srow-chevron {
+  flex-shrink: 0;
 }

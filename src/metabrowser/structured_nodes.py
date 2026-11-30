@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from ruamel.yaml import YAML
 from ruamel.yaml.composer import MaxDepthExceededError
+from ruamel.yaml.constructor import SafeConstructor
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 from ruamel.yaml.events import (
     AliasEvent,
@@ -25,6 +26,7 @@ from ruamel.yaml.events import (
     SequenceStartEvent,
 )
 from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+from ruamel.yaml.resolver import VersionedResolver
 
 from metabrowser.diff.structured_projection import (
     _MAX_NODES,
@@ -45,6 +47,10 @@ INLINE_DEPTH_MAX = 4
 _JSON_SPACE = re.compile(r"[ \t\r\n]*")
 _NUMERIC = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _PREFIX = "tag:yaml.org,2002:"
+# The inline Values label fits a single row. Stop visiting nodes and slicing scalar
+# tokens as soon as this many code points and one lookahead establish its prefix.
+_PREVIEW_CHARS = 80
+_YAML_FLOW_PUNCTUATION = re.compile(r"[][{},]|:\s|\s#")
 
 
 @dataclass(slots=True)
@@ -56,6 +62,7 @@ class _Value:
     children: dict[Segment, _Value] | None = None
     key_start: int | None = field(default=None, compare=False)
     yaml_node: Node | None = field(default=None, compare=False, repr=False)
+    partial: bool = field(default=False, compare=False)
 
 
 class _Refusal(ValueError):
@@ -190,7 +197,8 @@ class _SourceComposer(_Composer):
 
 
 def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
-    # Only compose nodes. No constructor runs, including for an explicit tag.
+    # Compose without constructor dispatch. Only the known safe timestamp method
+    # validates a scalar below; an explicit tag never selects a constructor.
     yaml = YAML(typ="safe", pure=True)
     yaml.Composer = _SourceComposer
     yaml.max_depth = YAML_MAX_DEPTH
@@ -209,7 +217,11 @@ def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
         if isinstance(node, MappingNode) and tag == "map":
             for key, child in node.value:
                 field = read(key)
-                if field.kind != "string" or not isinstance(field.value, str):
+                if (
+                    key.tag != _PREFIX + "str"
+                    or field.kind != "string"
+                    or not isinstance(field.value, str)
+                ):
                     raise _Refusal("Mapping keys must be strings", field.start)
                 if field.value in children:
                     raise _Refusal("Duplicate mapping key", field.start)
@@ -222,6 +234,12 @@ def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
         if isinstance(node, ScalarNode):
             value = node.value
             if tag == "str":
+                return _Value("string", _unicode(value, start), start, end)
+            if tag == "timestamp":
+                try:
+                    SafeConstructor.construct_yaml_timestamp(yaml.constructor, node)
+                except (MarkedYAMLError, ValueError, OverflowError) as exc:
+                    raise _Refusal("Invalid YAML timestamp", start) from exc
                 return _Value("string", _unicode(value, start), start, end)
             if tag == "null" and value.lower() in {"null", "~", ""}:
                 return _Value("null", None, start, end)
@@ -300,14 +318,134 @@ def _tree_value(node: _Value) -> object:
     return node.value
 
 
-def _summary(node: _Value, offsets: list[int]) -> dict[str, Any]:
+type _PreviewKind = Literal["key", "string", "number", "boolean", "null", "punct", "summary"]
+# Text, balancing delimiters, and the corresponding Structured Tree token kind.
+type _PreviewPart = tuple[str, str, _PreviewKind]
+type _PreviewToken = tuple[int, int, _PreviewKind]
+
+
+class _ValuesPreview:
+    def __init__(self, format: Format) -> None:
+        self.format = format
+        # ruamel initializes the resolver table lazily. Keep it within this projection.
+        self.resolver = VersionedResolver(version=(1, 2)) if format == "yaml" else None
+
+    def yaml_needs_quotes(self, value: str) -> bool:
+        """A plain string must survive both flow delimiters and implicit tag resolution."""
+        return self.resolver is not None and (
+            not value
+            or value[0] in "?:#&*!|>'\"%@`"
+            or value in {"...", "---", "-"}
+            or value.startswith("- ")
+            or value[0].isspace()
+            or value[-1].isspace()
+            or value.endswith(":")
+            or not value.isprintable()
+            or _YAML_FLOW_PUNCTUATION.search(value) is not None
+            or self.resolver.resolve(ScalarNode, value, (True, False)) != _PREFIX + "str"
+        )
+
+    def _string_parts(
+        self, value: str, closing: str, kind: Literal["key", "string"]
+    ) -> Iterator[_PreviewPart]:
+        sample = value[: _PREVIEW_CHARS + 1]
+        if self.format == "yaml" and not self.yaml_needs_quotes(sample):
+            for char in sample:
+                yield char, closing, kind
+            return
+        quoted = '"' + closing
+        yield '"', quoted, kind
+        for char in sample:
+            if char.isprintable() and char not in '\\"':
+                yield char, quoted, kind
+            elif self.format == "yaml" and ord(char) > 0xFFFF:
+                yield f"\\U{ord(char):08x}", quoted, kind
+            else:
+                yield json.dumps(char)[1:-1], quoted, kind
+        yield '"', closing, kind
+
+    def _parts(self, node: _Value, closing: str) -> Iterator[_PreviewPart]:
+        """Yield indivisible parts. Visit only the visible prefix."""
+        if node.children is None:
+            if isinstance(node.value, str) and node.kind == "string":
+                yield from self._string_parts(node.value, closing, "string")
+            elif isinstance(node.value, str):
+                for char in node.value[: _PREVIEW_CHARS + 1]:
+                    yield char, closing, "number"
+            else:
+                yield json.dumps(node.value), closing, "null" if node.value is None else "boolean"
+            return
+        opening, end = ("{", "}") if node.kind == "object" else ("[", "]")
+        nested = end + closing
+        yield opening, nested, "punct"
+        for i, (key, child) in enumerate(node.children.items()):
+            if i:
+                yield ", ", nested, "punct"
+            if isinstance(key, str):
+                yield from self._string_parts(key, nested, "key")
+                yield ": ", nested, "punct"
+            yield from self._parts(child, nested)
+        if node.partial:
+            yield ", …" if node.children else "…", nested, "summary"
+        yield end, closing, "punct"
+
+    def branch(self, node: _Value) -> tuple[str, list[_PreviewToken]]:
+        """Return the label and its token ranges in Unicode code points."""
+        text = closing = ""
+        keep = 0
+        quote_kind = None
+        tokens: list[_PreviewToken] = []
+        for part, suffix, kind in self._parts(node, ""):
+            start = len(text)
+            text += part
+            if len(text) > _PREVIEW_CHARS:
+                tokens = [
+                    (first, min(last, keep), token) for first, last, token in tokens if first < keep
+                ]
+                tokens.append((keep, keep + 1, "summary"))
+                suffix_start = keep + 1
+                if quote_kind is not None:
+                    tokens.append((suffix_start, suffix_start + 1, quote_kind))
+                    suffix_start += 1
+                if suffix_start < keep + 1 + len(closing):
+                    tokens.append((suffix_start, keep + 1 + len(closing), "punct"))
+                return text[:keep] + "…" + closing, tokens
+            if kind == "summary" and len(part) > 1:
+                # Keep the separator and omission marker indivisible for shortening.
+                tokens.append((start, len(text) - 1, "punct"))
+                start = len(text) - 1
+            if tokens and tokens[-1][2] == kind:
+                tokens[-1] = (tokens[-1][0], len(text), kind)
+            else:
+                tokens.append((start, len(text), kind))
+            if len(text) + len(suffix) < _PREVIEW_CHARS:
+                keep, closing = len(text), suffix
+                quote_kind = kind if suffix.startswith('"') else None
+        return text, tokens
+
+
+def _summary(
+    node: _Value, offsets: list[int], presentation: _ValuesPreview | None
+) -> dict[str, Any]:
     result: dict[str, Any] = {
         "kind": node.kind,
         "child_count": len(node.children or {}),
-        "source_range": {"start_byte": offsets[node.start], "end_byte": offsets[node.end]},
     }
+    if node.partial:
+        result["partial"] = True
+    else:
+        result["source_range"] = {"start_byte": offsets[node.start], "end_byte": offsets[node.end]}
     if node.children is None:
         result["value"] = node.value
+        if (
+            presentation
+            and node.kind == "string"
+            and isinstance(node.value, str)
+            and presentation.yaml_needs_quotes(node.value)
+        ):
+            result["quoted"] = True
+    elif presentation and node.children:
+        result["preview"], result["preview_tokens"] = presentation.branch(node)
     return result
 
 
@@ -315,12 +453,15 @@ type _Branch = tuple[dict[str, Any], Iterator[tuple[Segment, _Value]]]
 
 
 def _inline_rows(
-    page: Iterable[tuple[Segment, _Value]], offsets: list[int], depth: int
+    page: Iterable[tuple[Segment, _Value]],
+    offsets: list[int],
+    depth: int,
+    presentation: _ValuesPreview | None,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     level: deque[_Branch] = deque()
     for segment, value in page:
-        node = _summary(value, offsets)
+        node = _summary(value, offsets, presentation)
         rows.append({"segment": segment, "node": node})
         if depth > 1 and value.children:
             level.append((node, iter(value.children.items())))
@@ -337,7 +478,7 @@ def _inline_rows(
             if entry is None:
                 continue
             segment, value = entry
-            node = _summary(value, offsets)
+            node = _summary(value, offsets, presentation)
             parent.setdefault("children", []).append({"segment": segment, "node": node})
             remaining -= 1
             level.append((parent, entries))
@@ -457,12 +598,14 @@ def project_structured(
     tree: bool = False,
     truncated_yaml: bool = False,
     expanded_yaml: bool = False,
+    presentation: Format | None = None,
 ) -> dict[str, Any]:
     """Return one node and a page of immediate children. Ranges are half-open UTF-8 bytes.
 
     The number value is its decimal token as text, including its precision and exponent.
     Source reads use the exact bytes from the same revision. Empty YAML documents in a
     stream occupy their own index, including a trailing explicit empty document.
+    A presentation format adds branch labels and YAML string quoting hints for Values.
     """
     if (
         format not in ("json", "yaml")
@@ -479,7 +622,6 @@ def project_structured(
         return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
     unavailable = {"status": "too_large", "preview": True, "record_table": False}
     partial_collection = None
-    partial_node = False
     try:
         text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated_yaml)
         if truncated_yaml:
@@ -522,6 +664,7 @@ def project_structured(
                 tree=tree,
                 truncated_yaml=True,
                 expanded_yaml=True,
+                presentation=presentation,
             )
         return {"status": "too_large", "diagnostic": "Projection exceeds its node or depth budget"}
     except json.JSONDecodeError as exc:
@@ -539,6 +682,10 @@ def project_structured(
     if document >= len(docs):
         return missing
     node = docs[document]
+    if truncated_yaml:
+        node.partial = True
+        if partial_collection is not None and node.children and partial_collection in node.children:
+            node.children[partial_collection].partial = True
     parent = None
     for part in path:
         if type(part) not in (str, int) or node.children is None or part not in node.children:
@@ -546,16 +693,9 @@ def project_structured(
         parent, node = node, node.children[part]
     children = node.children or {}
     page = islice(children.items(), min(offset, len(children)), min(offset + limit, len(children)))
-    summary = _summary(node, offsets)
-    rows = _inline_rows(page, offsets, depth)
-    if partial_node:
-        summary.pop("source_range")
-        summary["partial"] = True
-        if not path:
-            for row in rows:
-                if row["segment"] == partial_collection:
-                    row["node"].pop("source_range")
-                    row["node"]["partial"] = True
+    values = _ValuesPreview(presentation) if presentation else None
+    summary = _summary(node, offsets, values)
+    rows = _inline_rows(page, offsets, depth, values)
     return {
         **(
             {"copy_text": _copy_row(text, node, path[-1] if path else None, parent)}
@@ -564,6 +704,7 @@ def project_structured(
         ),
         **({"tree_value": _tree_value(node)} if tree else {}),
         "status": "ready",
+        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
         **({"preview": True} if truncated_yaml else {"document_count": len(docs)}),
         "record_table": (
             len(docs) == 1

@@ -1519,7 +1519,25 @@ type StructuredMaterializeOptions = {
   shown?: ReadonlyMap<string, number>;
 };
 
-/** The file view's first-draw expansion (static/structured-tree.js `EXPANSION`). */
+/**
+ * Optional first-draw budget in data rows. Tree counts its root.
+ * Values excludes the column header and paging controls.
+ */
+type StructuredInitialExpansion =
+  | "standalone"
+  | "embedded"
+  | Readonly<{ maxRows: number; maxDepth?: number }>;
+type StructuredTreeOptions = {
+  initialExpansion?: StructuredInitialExpansion;
+  /** Keep immediate children visible even when the initial row budget closes the root. */
+  expandRoot?: boolean;
+  maxLines?: number;
+  maxExpandThreshold?: number;
+  indentChars?: number;
+  virtualize?: boolean;
+};
+
+/** Explicit Tree line/branch limits (static/structured-tree.js `EXPANSION`). */
 type StructuredExpansion = Readonly<{
   maxLines: number;
   maxExpandThreshold: number;
@@ -1540,11 +1558,15 @@ type StructuredExports = {
     expandedPaths: ReadonlySet<string>,
     options?: StructuredMaterializeOptions,
   ) => StructuredTreeRow[];
-  renderRowHtml: (row: StructuredTreeRow, indentChars: number) => string;
+  renderRowHtml: (
+    row: StructuredTreeRow,
+    indentChars: number,
+    animateDisclosure?: boolean,
+  ) => string;
   renderInlineTree(
     container: HTMLElement,
     data: unknown,
-    options?: Record<string, unknown>,
+    options?: StructuredTreeOptions,
   ): DisposableHandle | undefined;
   renderSource: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderTree: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
@@ -1977,7 +1999,8 @@ type MetabrowserSdk = {
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
   prefetchCounterpart(page: string): Promise<void>;
-  /** View-phase destination mark; a state icon may come only from trusted view metadata. */
+  /** A view-phase destination mark before the label by default.
+   * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
     anchor: T,
     options?: { icon?: Element | "github"; position?: "before" | "after" },
@@ -2209,11 +2232,7 @@ type StructuredTreeGlobal = {
   expansion: StructuredExpansion;
   materializeRows: StructuredExports["materializeRows"];
   renderRowHtml: StructuredExports["renderRowHtml"];
-  renderInlineTree: (
-    container: HTMLElement,
-    data: unknown,
-    options?: Record<string, unknown>,
-  ) => DisposableHandle | undefined;
+  renderInlineTree: MetabrowserStructuredRawTreeRenderer;
 };
 
 type MetabrowserTreeExpansionNode = {
@@ -2876,6 +2895,10 @@ type MetabrowserCatalogFeedApi = Readonly<{
 }>;
 
 type MetabrowserCatalogFeedRuntime = Readonly<{
+  createTaskYielder(): Readonly<{
+    dispose(): void;
+    yieldControl(): Promise<void>;
+  }>;
   BULK_APPLY_SLICE_ITEMS: number;
   create(options: {
     catalog: Pick<
@@ -2918,6 +2941,7 @@ type MetabrowserFuzzyMatch = Readonly<{
 type MetabrowserFileFuzzyMatchRuntime = Readonly<{
   compareMatches(left: MetabrowserFuzzyMatch, right: MetabrowserFuzzyMatch): number;
   matchPath(query: string, path: string): MetabrowserFuzzyMatch | null;
+  prepareQuery(query: string): (path: string) => MetabrowserFuzzyMatch | null;
   rankPaths(query: string, paths: string[], limit?: number): ReadonlyArray<MetabrowserFuzzyMatch>;
 }>;
 
@@ -5358,6 +5382,13 @@ declare global {
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
+  type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
+  type MetabrowserStructuredRawTreeRenderer = (
+    container: HTMLElement,
+    data: unknown,
+    options?: StructuredTreeOptions,
+    expandedPaths?: Set<string>,
+  ) => DisposableHandle | undefined;
   type MetabrowserPublicViewDescriptor = MetabrowserViewDescriptor;
   type MetabrowserPublicViewRenderHandle = MetabrowserViewRenderHandle;
   type MetabrowserPublicViewSpec = MetabrowserViewSpec;
@@ -5384,6 +5415,7 @@ declare global {
   interface Window {
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
+
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
     METABROWSER_ASSET_BUNDLES?: Record<

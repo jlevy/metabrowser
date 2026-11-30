@@ -21,7 +21,8 @@ place of its Worker, over a trusted render, inert renders with and without the
 front-matter error, and one whose only diagnostic is that error.
 Each document’s preamble, at the top of its prose, holds one notice with that sentence
 and not the parser’s reason (`detailShown`), and the Diagnostics disclosure lists the
-render’s other diagnostics only; with no other, there is no disclosure.
+render’s other diagnostics in a field and value table.
+The disclosure starts closed, and appears only when there are other diagnostics to list.
 `sentText` is what the view sent to render: the front matter as the file has it, with
 the heading’s anchor written into the body only.
 
@@ -38,8 +39,24 @@ $ node tests/dom/markdown-frontmatter-error-session.js
       },
       {
         "disclosure": "Diagnostics",
-        "listed": [
-          "broken_anchor"
+        "startsClosed": true,
+        "headers": [
+          "Field",
+          "Value"
+        ],
+        "fields": [
+          [
+            "type",
+            "broken_anchor"
+          ],
+          [
+            "message",
+            "Link to #missing and text <b>anchor</b> & \"quotes\""
+          ],
+          [
+            "severity",
+            "warning"
+          ]
         ]
       }
     ],
@@ -56,8 +73,24 @@ $ node tests/dom/markdown-frontmatter-error-session.js
       },
       {
         "disclosure": "Diagnostics",
-        "listed": [
-          "broken_anchor"
+        "startsClosed": true,
+        "headers": [
+          "Field",
+          "Value"
+        ],
+        "fields": [
+          [
+            "type",
+            "broken_anchor"
+          ],
+          [
+            "message",
+            "Link to #missing and text <b>anchor</b> & \"quotes\""
+          ],
+          [
+            "severity",
+            "warning"
+          ]
         ]
       }
     ],
@@ -81,8 +114,28 @@ $ node tests/dom/markdown-frontmatter-error-session.js
     "children": [
       {
         "disclosure": "Diagnostics",
-        "listed": [
-          "broken_anchor"
+        "startsClosed": true,
+        "headers": [
+          "Field",
+          "Value"
+        ],
+        "fields": [
+          [
+            "type",
+            "broken_anchor"
+          ],
+          [
+            "message",
+            "Link to #missing and text <b>anchor</b> & \"quotes\""
+          ],
+          [
+            "severity",
+            "warning"
+          ],
+          [
+            "message",
+            "The document contains extra prose."
+          ]
         ]
       }
     ],

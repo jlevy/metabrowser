@@ -138,15 +138,12 @@
           if (!children?.classList.contains("tally-children")) {
             return;
           }
-          if (children.classList.contains("collapsed")) {
-            children.classList.remove("collapsed");
-            node.classList.remove("collapsed");
-            node.classList.add("expanded");
-          } else {
-            children.classList.add("collapsed");
-            node.classList.remove("expanded");
-            node.classList.add("collapsed");
+          const expanded = node.getAttribute("aria-expanded") === "true";
+          if (expanded && children.contains(document.activeElement)) {
+            /** @type {HTMLElement} */ (node).focus({ preventScroll: true });
           }
+          node.setAttribute("aria-expanded", String(!expanded));
+          children.toggleAttribute("inert", expanded);
         });
 
         container.appendChild(treeDiv);
@@ -186,26 +183,25 @@
       );
     }
 
-    var collapsedCls = startCollapsed ? " collapsed" : " expanded";
     var html =
-      '<div class="tally-node disclosure-toggle' +
-      collapsedCls +
-      '"><span class="tally-toggle">' +
+      `<button type="button" class="tally-node disclosure-toggle" aria-expanded="${!startCollapsed}">` +
+      '<span class="tally-toggle" aria-hidden="true">' +
       ICONS.toggle +
       "</span>" +
       '<span class="tally-label">' +
       esc(label) +
       "</span>" +
       countHtml +
-      "</div>";
-    html += `<div class="tally-children${startCollapsed ? " collapsed" : ""}">`;
+      "</button>";
+    html += `<div class="tally-children disclosure-slide"${startCollapsed ? " inert" : ""}>`;
+    html += '<div class="disclosure-slide-content">';
     for (var i = 0; i < childKeys.length; i++) {
       var k = childKeys[i];
       var child = children[k];
       // Top-level nodes start collapsed by default
       html += renderTallyNode(k, child._count, child._children, depth + 1, depth === 0);
     }
-    html += "</div>";
+    html += "</div></div>";
     return html;
   }
 

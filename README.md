@@ -53,20 +53,19 @@ Run `metab --help` for the available modes and options.
 
 ### Command line and web browser
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then install the
-published CLI and check your setup:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On macOS and on
+x86-64 or ARM64 Linux, install the CLI with the YAML accelerator and check your setup:
 
 ```shell
-uv tool install metabrowser
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
 metab --version
 metab --doctor
 ```
 
+See [Install metab](docs/installation.md#install-metab) for upgrades and the plain
+install for other platforms or free-threaded Python.
 If your terminal cannot find `metab`, run `uv tool update-shell` and open a new
 terminal. `uv tool dir --bin` shows where uv put it.
-To update, run `uv tool upgrade metabrowser`, or `pipx upgrade metabrowser` for a pipx
-installation. To repair a uv installation, run `uv tool install --reinstall metabrowser`
-and check it again with `metab --doctor`.
 
 Local file browsing needs only `metab`. To browse repositories, install Git.
 For pull requests and private GitHub repositories, install the GitHub CLI and sign in.
@@ -80,13 +79,12 @@ Check [release status](docs/installation.md#release-status) for availability.
 
 #### Developer preview
 
-The preview requires `metab` 0.13.0 or later.
 Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
 the app from source.
-If the published CLI is too old for your build, select the checkout’s `.venv/bin/metab`
-in **Settings > Runtime > Choose metab…**. After a CLI upgrade, choose **Refresh** and
-restart any servers the app offers to restart.
-**Help > Check Setup…** checks the runtime and tools the app actually uses.
+The app can use the published CLI installed under [Installation](#installation).
+To use the checkout’s `.venv/bin/metab`, select it in **Settings > Runtime > Choose
+metab…**. After a CLI upgrade, choose **Refresh** and restart any servers the app offers
+to restart. **Help > Check Setup…** checks the runtime and tools the app actually uses.
 See [Choosing a metab](docs/macos-app.md#choosing-a-metab) if the app rejects an
 executable.
 

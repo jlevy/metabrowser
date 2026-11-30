@@ -17,7 +17,7 @@ The macOS app is a developer preview built from source on your Mac.
 A public disk image and Homebrew cask are pending.
 Published downloads appear on
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-For this preview, the app needs `metab` 0.13.0 or later.
+For this preview, the app needs `metab` 0.14.0 or later, available from PyPI.
 [The macOS App](#the-macos-app) explains how to select a compatible runtime.
 
 ## Requirements
@@ -65,20 +65,30 @@ reviewed:
 uvx 'metabrowser@<version>' ./path/to/directory
 ```
 
-Install `metab` as a tool for everyday use:
+On macOS and on x86-64 or ARM64 Linux, install `metab` with the YAML accelerator for
+everyday use. The native parser speeds up indexing folders with many YAML records.
 
 ```shell
-uv tool install metabrowser
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
 metab ./path/to/directory
 ```
 
-The package installs the command under two names, `metab` and `metabrowser`; the second
-is what makes `uvx metabrowser@latest` work.
-To upgrade, name the reviewed release:
+The `3.14+gil` selector chooses a standard, GIL-enabled CPython build with a parser
+wheel. On other platforms, use `uv tool install metabrowser` for the pure-Python parser.
+To keep a free-threaded Python, use the plain install with its interpreter selector,
+such as `--python 3.14t`.
+
+The package installs both `metab` and `metabrowser`. The second name lets `uvx` run the
+package by name. To upgrade an accelerated install, name the reviewed release and keep
+the accelerator in the requirement:
 
 ```shell
-uv tool install --upgrade 'metabrowser==<version>'
+uv tool install --upgrade --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'
 ```
+
+For a plain install, use `uv tool install --upgrade 'metabrowser==<version>'`. For a
+pipx install, use `pipx upgrade metabrowser`. To repair a uv install, add `--reinstall`
+to the matching install command and check it with `metab --doctor`.
 
 Metabrowser installs KPress, its Markdown renderer, at the exact version that
 `pyproject.toml` and `uv.lock` record.
@@ -193,8 +203,8 @@ See
 
 ### Choose the runtime and open a folder
 
-If the published CLI meets the app’s minimum, `uv tool install metabrowser` installs it
-where the app can find it.
+If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
+install or upgrade it where the app can find it.
 If your preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime >
 Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
 to open a folder. The app starts its server and displays its files in a window.

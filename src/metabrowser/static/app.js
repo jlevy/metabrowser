@@ -7243,8 +7243,13 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
 // biome-ignore lint/correctness/noUnusedVariables: called by the agent-log plugin through window.
 function toggleEvent(header) {
   var parent = header.parentElement;
-  parent.classList.toggle("expanded");
-  if (parent.classList.contains("expanded")) {
+  var expanded = parent.classList.toggle("expanded");
+  var disclosure = parent.querySelector(":scope > .disclosure-slide");
+  if (!expanded && disclosure?.contains(document.activeElement)) {
+    header.focus({ preventScroll: true });
+  }
+  disclosure?.toggleAttribute("inert", !expanded);
+  if (expanded) {
     // First-expand mount: agent-log emits log-event-raw containers
     // empty and registers mountLogEventRaw on window. An object payload
     // is the structured plugin's collapsible tree, drawn once that plugin

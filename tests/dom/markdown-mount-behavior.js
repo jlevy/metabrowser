@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { FakeElement } = require("./pulls-test-dom.js");
 
 const repoRoot = path.resolve(process.argv[2]);
 const failures = [];
@@ -104,7 +105,10 @@ class FakeWorker {
   globalThis.__markdownEnhanceCalls = [];
   globalThis.Worker = FakeWorker;
   globalThis.document = {
-    createElement() {
+    createElement(tag) {
+      if (tag !== "template") {
+        return new FakeElement(tag);
+      }
       return {
         content: null,
         firstElementChild: null,
@@ -370,10 +374,11 @@ class FakeWorker {
   });
   await crashedMount.ready;
   check("worker failure paints the document", crashed.innerHTML.includes("authored"));
+  const crashedDiagnostics = crashed.prepended.map((node) => node.textContent).join(" ");
   check(
     "worker failure is explained by a diagnostic",
-    JSON.stringify(crashed.prepended).includes("markdown-preprocessing-unavailable"),
-    JSON.stringify(crashed.prepended),
+    crashedDiagnostics.includes("markdown-preprocessing-unavailable"),
+    crashedDiagnostics,
   );
   check("a fatal failure terminates the failed Worker", crashedWorker.terminated);
   const recovered = makeContainer();
@@ -464,12 +469,12 @@ class FakeWorker {
     diagnostics: [{ type: "kpress-warning" }],
   });
   await limitedWikiMount.ready;
-  const diagnosticHtml = limitedWiki.prepended[0]?.html || "";
+  const diagnosticText = limitedWiki.prepended[0]?.textContent ?? "";
   check(
     "preprocessing diagnostics remain visible beside KPress diagnostics",
-    diagnosticHtml.includes("transformed-source-byte-limit") &&
-      diagnosticHtml.includes("kpress-warning"),
-    diagnosticHtml,
+    diagnosticText.includes("transformed-source-byte-limit") &&
+      diagnosticText.includes("kpress-warning"),
+    diagnosticText,
   );
   limitedWikiMount.dispose();
   check(

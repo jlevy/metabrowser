@@ -10,10 +10,13 @@ before: >-
   printf '%s\n' '{"speaker":{"name":"Ada","roles":["host",null]}}' > corpus/block.json &&
   printf '%s\n' 'speaker:' '  name: Ada' '  roles: [host, null]' > corpus/block.yaml &&
   printf '%s\n' 'speaker: {name: Ada, roles: [host, null]}' > corpus/flow.yaml &&
+  printf '%s\n' 'person: {name: Ada, roles: [host, "null"]}' 'flag: "true"' 'other: {}' > corpus/values.yaml &&
   printf '%s\r\n' '---' '# Original comment' 'speaker: {name: Ada}' '---' '# Body' > corpus/flow.md &&
   printf '%s\n' '---' '{"speaker":{"name":"Ada"}}' '---' '# Body' > corpus/json.md &&
   printf '%s\r\n' '# Notes' '' '~~~json' '{"who": [' '  "Zoé", null' ']}' '~~~' 'After.' > corpus/fences.md &&
-  touch -t 202311142213.20 corpus/block.json corpus/block.yaml corpus/flow.yaml corpus/flow.md corpus/json.md corpus/fences.md
+  printf '%s\r\n' 'day: 2031-05-17' 'when: 2031-05-17 09:08:07.1200 -05:30' > corpus/timestamps.yaml &&
+  printf '%s\r\n' '---' 'day: 2031-05-17' 'when: 2031-05-17 09:08:07.1200 -05:30' '---' '# Study' > corpus/timestamps.md &&
+  touch -t 202311142213.20 corpus/block.json corpus/block.yaml corpus/flow.yaml corpus/values.yaml corpus/flow.md corpus/json.md corpus/fences.md corpus/timestamps.yaml corpus/timestamps.md
 ---
 # Golden test: structured JSON and YAML nodes
 
@@ -64,11 +67,11 @@ status: 200
 ? 0
 ```
 
-## Test: a JSON frontmatter value opens its original spelling and line
+## Test: JSON frontmatter Values and Source use the same grammar
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D'
-api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values'
+api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values
 status: 200
 {
   "type": "structured_nodes",
@@ -77,6 +80,8 @@ status: 200
   "mtime_hash": "json_md_42_1700000000000000000_p9okp7hr3or2wn3zggzj75xgndf5fn5",
   "size": 42,
   "status": "ready",
+  "format": "json",
+  "page_limit": 100,
   "document_count": 1,
   "record_table": false,
   "node": {
@@ -85,7 +90,35 @@ status: 200
     "source_range": {
       "start_byte": 15,
       "end_byte": 29
-    }
+    },
+    "preview": "{\"name\": \"Ada\"}",
+    "preview_tokens": [
+      [
+        0,
+        1,
+        "punct"
+      ],
+      [
+        1,
+        7,
+        "key"
+      ],
+      [
+        7,
+        9,
+        "punct"
+      ],
+      [
+        9,
+        14,
+        "string"
+      ],
+      [
+        14,
+        15,
+        "punct"
+      ]
+    ]
   },
   "children": [
     {
@@ -107,8 +140,7 @@ status: 200
     "end_byte": 31
   },
   "source_text": "{\"name\":\"Ada\"}",
-  "source_start_line": 2,
-  "format": "json"
+  "source_start_line": 2
 }
 ? 0
 ```
@@ -268,6 +300,218 @@ status: 200
     }
   ],
   "next_offset": null
+}
+? 0
+```
+
+## Test: Values previews include collapsed descendants and preserve YAML string types
+
+```console
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2'
+api: /api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2
+status: 200
+{
+  "type": "structured_nodes",
+  "path": "values.yaml",
+  "ext": ".yaml",
+  "mtime_hash": "values_yaml_66_170000000000000000_aefbexi6weqff6zwbbhmf13w5wxk88q",
+  "size": 66,
+  "status": "ready",
+  "format": "yaml",
+  "page_limit": 100,
+  "document_count": 1,
+  "record_table": false,
+  "node": {
+    "kind": "object",
+    "child_count": 3,
+    "source_range": {
+      "start_byte": 0,
+      "end_byte": 66
+    },
+    "preview": "{person: {name: Ada, roles: [host, \"null\"]}, flag: \"true\", other: {}}",
+    "preview_tokens": [
+      [
+        0,
+        1,
+        "punct"
+      ],
+      [
+        1,
+        7,
+        "key"
+      ],
+      [
+        7,
+        10,
+        "punct"
+      ],
+      [
+        10,
+        14,
+        "key"
+      ],
+      [
+        14,
+        16,
+        "punct"
+      ],
+      [
+        16,
+        19,
+        "string"
+      ],
+      [
+        19,
+        21,
+        "punct"
+      ],
+      [
+        21,
+        26,
+        "key"
+      ],
+      [
+        26,
+        29,
+        "punct"
+      ],
+      [
+        29,
+        33,
+        "string"
+      ],
+      [
+        33,
+        35,
+        "punct"
+      ],
+      [
+        35,
+        41,
+        "string"
+      ],
+      [
+        41,
+        45,
+        "punct"
+      ],
+      [
+        45,
+        49,
+        "key"
+      ],
+      [
+        49,
+        51,
+        "punct"
+      ],
+      [
+        51,
+        57,
+        "string"
+      ],
+      [
+        57,
+        59,
+        "punct"
+      ],
+      [
+        59,
+        64,
+        "key"
+      ],
+      [
+        64,
+        69,
+        "punct"
+      ]
+    ]
+  },
+  "children": [
+    {
+      "segment": "person",
+      "node": {
+        "kind": "object",
+        "child_count": 2,
+        "source_range": {
+          "start_byte": 8,
+          "end_byte": 42
+        },
+        "preview": "{name: Ada, roles: [host, \"null\"]}",
+        "preview_tokens": [
+          [
+            0,
+            1,
+            "punct"
+          ],
+          [
+            1,
+            5,
+            "key"
+          ],
+          [
+            5,
+            7,
+            "punct"
+          ],
+          [
+            7,
+            10,
+            "string"
+          ],
+          [
+            10,
+            12,
+            "punct"
+          ],
+          [
+            12,
+            17,
+            "key"
+          ],
+          [
+            17,
+            20,
+            "punct"
+          ],
+          [
+            20,
+            24,
+            "string"
+          ],
+          [
+            24,
+            26,
+            "punct"
+          ],
+          [
+            26,
+            32,
+            "string"
+          ],
+          [
+            32,
+            34,
+            "punct"
+          ]
+        ]
+      }
+    },
+    {
+      "segment": "flag",
+      "node": {
+        "kind": "string",
+        "child_count": 0,
+        "source_range": {
+          "start_byte": 49,
+          "end_byte": 55
+        },
+        "value": "true",
+        "quoted": true
+      }
+    }
+  ],
+  "next_offset": 2
 }
 ? 0
 ```
@@ -523,5 +767,79 @@ $ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.
 ```console
 $ jq -c '{status,preview:(.preview // false),can_load_more:(.can_load_more // false),entries:(.children[]|select(.segment=="entries")|.node.child_count)}' expanded-values.json
 {"status":"ready","preview":false,"can_load_more":false,"entries":1200}
+? 0
+```
+
+## Test: YAML timestamps are display strings with exact frontmatter source and standalone copy
+
+```console
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&path=timestamps.md&node=%5B%22when%22%5D&presentation=values&source=1&tree=1&copy=row'
+api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&path=timestamps.md&node=%5B%22when%22%5D&presentation=values&source=1&tree=1&copy=row
+status: 200
+{
+  "type": "structured_nodes",
+  "path": "timestamps.md",
+  "ext": ".md",
+  "mtime_hash": "timestamps_md_75_1700000000000000_3mfjprydsbmzlj3hcnpxxg98ey1yonm",
+  "size": 75,
+  "copy_text": "when: 2031-05-17 09:08:07.1200 -05:30",
+  "tree_value": "2031-05-17 09:08:07.1200 -05:30",
+  "status": "ready",
+  "format": "yaml",
+  "page_limit": 100,
+  "document_count": 1,
+  "record_table": false,
+  "node": {
+    "kind": "string",
+    "child_count": 0,
+    "source_range": {
+      "start_byte": 28,
+      "end_byte": 59
+    },
+    "value": "2031-05-17 09:08:07.1200 -05:30",
+    "quoted": true
+  },
+  "children": [],
+  "next_offset": null,
+  "excerpt": {
+    "start_byte": 5,
+    "end_byte": 61
+  },
+  "source_text": "2031-05-17 09:08:07.1200 -05:30",
+  "source_start_line": 3
+}
+? 0
+```
+
+```console
+$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=timestamps.yaml&node=%5B%22day%22%5D&presentation=values&tree=1&copy=row'
+api: /api/plugin/structured/parsed?projection=nodes&path=timestamps.yaml&node=%5B%22day%22%5D&presentation=values&tree=1&copy=row
+status: 200
+{
+  "type": "structured_nodes",
+  "path": "timestamps.yaml",
+  "ext": ".yaml",
+  "mtime_hash": "timestamps_yaml_56_17000000000000_d70vrjuc0oxg3bixprhpe1ypbwsbtzt",
+  "size": 56,
+  "copy_text": "day: 2031-05-17",
+  "tree_value": "2031-05-17",
+  "status": "ready",
+  "format": "yaml",
+  "page_limit": 100,
+  "document_count": 1,
+  "record_table": false,
+  "node": {
+    "kind": "string",
+    "child_count": 0,
+    "source_range": {
+      "start_byte": 5,
+      "end_byte": 15
+    },
+    "value": "2031-05-17",
+    "quoted": true
+  },
+  "children": [],
+  "next_offset": null
+}
 ? 0
 ```

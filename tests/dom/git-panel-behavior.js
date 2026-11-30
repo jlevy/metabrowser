@@ -145,6 +145,9 @@ class FakeElement {
   get childNodes() {
     return this.children;
   }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
   get lastChild() {
     return this.children.at(-1) ?? null;
   }
@@ -256,6 +259,13 @@ class FakeElement {
     child.remove();
     child.parentNode = this;
     this.children.push(child);
+    return child;
+  }
+  insertBefore(child, before) {
+    child.remove();
+    child.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index, 0, child);
     return child;
   }
   /** Text appended as a string, as `Element.append` takes it, is a text node of its own. */

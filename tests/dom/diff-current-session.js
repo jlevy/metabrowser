@@ -453,9 +453,8 @@ const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;
 const unescapeHtml = (value) =>
   value.replace(/&(?:amp|lt|gt|quot|#39);/g, (each) => ENTITIES[each]);
 
-// One row of renderRowHtml: a div with its class, path and indent, holding spans only.
-const ROW =
-  /<div class="([^"]*)" data-path="([^"]*)" style="([^"]*)">((?:(?!<\/?div)[\s\S])*)<\/div>/g;
+// One row of renderRowHtml: a div or native disclosure button, holding spans only.
+const ROW = /<(div|button)\s+([^>]+)>((?:(?!<\/?(?:div|button))[\s\S])*)<\/\1>/g;
 
 /** A tree's markup as the elements a page parses it into: rows, and nothing else. */
 function parseRows(html) {
@@ -464,11 +463,15 @@ function parseRows(html) {
   for (const match of html.matchAll(ROW)) {
     assert(match.index === consumed, `a tree's markup holds only rows: ${html.slice(consumed)}`);
     consumed = match.index + match[0].length;
-    const row = element("div");
-    row.className = match[1];
-    row.setAttribute("data-path", unescapeHtml(match[2]));
-    row.setAttribute("style", match[3]);
-    row.inner = match[4];
+    const row = element(match[1]);
+    for (const [, name, value] of match[2].matchAll(/([\w-]+)="([^"]*)"/g)) {
+      if (name === "class") {
+        row.className = unescapeHtml(value);
+      } else {
+        row.setAttribute(name, unescapeHtml(value));
+      }
+    }
+    row.inner = match[3];
     built.push(row);
   }
   assert(consumed === html.length, `a tree's markup holds only rows: ${html.slice(consumed)}`);
@@ -821,13 +824,15 @@ function renderedBody(article) {
     } else if (node.classList.contains("diff-markdown-spacer")) {
       shown.push(`[blocks ${node.dataset.span} not drawn yet]`);
     } else if (node.classList.contains("diff-markdown-frontmatter")) {
-      const list = node.querySelector("dl");
-      const parts = list.children.filter((part) => !part.hidden);
-      for (let index = 0; index < parts.length; index += 2) {
-        const [term, value] = parts.slice(index, index + 2);
-        const change = term.className.replace("diff-frontmatter-", "") || "context";
-        const key = term.childNodes.filter((part) => part.className !== "sr-only")[0];
-        shown.push(`front matter ${change}: ${key.textContent} = ${value.textContent}`);
+      const body = node.querySelector("tbody");
+      for (const row of body.children) {
+        if (row.hidden) {
+          continue;
+        }
+        const [field, value] = row.children;
+        const change = row.className.replace("diff-frontmatter-", "") || "context";
+        const key = field.querySelector(".tok-key").textContent;
+        shown.push(`front matter ${change}: ${key} = ${value.textContent}`);
       }
     } else {
       const kind = node.className.replace("diff-markdown-block diff-markdown-", "").split(" ")[0];

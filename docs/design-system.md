@@ -341,6 +341,7 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
+| Inline code | Inherits the containing text’s size | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
 | Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -360,26 +361,30 @@ Document (rendered prose) sizes are a single token:
   Anything a reader reads as prose takes it, a pull request’s description and comments
   as much as a README, so the same text is the same size wherever it appears.
 
-Everything else inside a rendered document, such as secondary text, table cells,
-captions, footnotes, and code at every tier, belongs to KPress’s ramp, which it derives
-from this one value through `--kpress-host-font-size-base` on `:root`. Chrome-context
-monospace is a separate concern and uses `--mono-block-font-size`. Diff row reservation
-uses the same token and line-height as the rendered rows, so deferred mounting reserves
-the height the code occupies.
-Browser zoom scales the whole interface; changing the browser’s root font preference
-does not selectively enlarge diff code.
+KPress derives the sizes of secondary text, table cells, captions, footnotes, and code
+blocks from `--kpress-host-font-size-base` on `:root`. Its graded families preserve the
+size differences among these contexts.
+The Contents label uses `--label-font-size` to match app labels.
 
-Do not add a host token that restates a ratio KPress already owns.
-KPress ships *graded families*, secondary text at `small`, `smaller`, and `tiny` and
-code at `mono`, `mono-small`, and `mono-tiny`, and steps each by context, because the
-smaller tiers land where the surrounding text is already reduced.
-A host token collapses the whole family onto one size: a flat mono ratio sets inline
-code in a table cell larger than the cell’s prose, and a flat secondary ratio shrinks
-table text well under the size KPress intends.
+Inline code inherits the computed size of the text around it and uses the shared
+monospace face. A heading keeps its scale even when an identifier is nested in a link,
+and code in a table cell follows the cell’s text.
+The same rule applies to rendered Markdown in comparisons, commit bodies, and plugin
+prose.
 
-The bridge keeps one size override, because it is a real design difference: the CONTENTS
-label uses `--label-font-size` so it matches app labels.
-When adding a size, extend the ramp and its comment; do not create a one-off.
+Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
+same token and line-height as the rendered rows, so deferred mounting reserves the
+height the code occupies.
+Browser zoom scales the whole interface.
+Diff code uses the app’s type scale even when the browser’s root font preference
+changes.
+
+Use the ramp for new size roles.
+Keep KPress’s graded sizes on its existing base-size hook.
+
+`test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
+`tests/test_prose_faces_chrome.py` checks the inline size and face against the
+surrounding text and checks that code blocks keep their size roles.
 
 `test_font_sizes_come_from_the_type_scale` in `tests/test_design_vocabulary.py` holds
 every stylesheet the app ships to this, plugins included.
@@ -663,11 +668,27 @@ Its refs and the pull request’s branches say where the change lives.
 `test_page_headers_set_every_line_under_the_title_at_the_body_size` in
 `tests/test_design_vocabulary.py` holds that each page writes the classes on every line
 but the labels, and that no rule sets another size on a line.
-The pull request adds half the shared line gap above and below its size line and reduces
-the padding below its Diff summary by the same total amount.
+Every metadata row centers its contents in `--page-header-row-height`, derived from the
+body line, summary control, and labelled button boxes in `static/styles.css`. It is a
+registered inherited length, computed once in the common header’s button font context,
+so a browser’s minimum font preference gives every row and wrapped ref the same resolved
+envelope. A label or ref chip keeps its own size inside that envelope.
+The small measurement context stops at the header: its content children default to body
+type through a zero-specificity rule, so explicit title, label, and control roles still
+win. Agent Session facts and family links and an open Pull error’s Details retain their
+reading size. Header summary controls fill the envelope so opening their children keeps
+the toggle on its metadata baseline.
+The same `--page-header-line-gap` separates every pair of metadata rows, including the
+size line, and each header keeps the content inset below its summary.
+Wrapped commit refs keep that row envelope and gap on every continuation; a failure
+message can grow to show its remedy.
+The title keeps the larger `--page-title-gap`, so it remains distinct from metadata.
 `tests/dom/git-panel-behavior.js` checks the commit’s header order.
 `tests/test_page_header_chrome.py` draws both headers with their Diff summaries and
-checks the row order, type sizes, title gap, and gaps around the size lines.
+checks the row order, type sizes, title gap, equal compact row heights and gaps, and
+wrapped commit refs under the default and raised browser minimum font preferences.
+`tests/test_github_stack_page_chrome.py` measures the stack against the pull request in
+both themes at desktop and phone widths, including the members toggle.
 Its measurements are in
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#page-headers).
 
@@ -1473,14 +1494,16 @@ console line or an error’s own text is not held to it.
 
 ### External GitHub Links
 
-External GitHub destinations share a small inline icon beside the link label.
+An icon that identifies a link’s destination goes before its label in reading order.
+Keep the icon inline so the link’s text can wrap with the surrounding prose.
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
-The explicit **View on GitHub** action uses the GitHub brand mark before its text,
-including when its destination is a PR. Other PR references retain their entity/state
-icon. Icons preserve text, wrapping, focus and safe external-navigation attributes.
+The explicit **View on GitHub** action uses the GitHub brand mark even when its
+destination is a PR. Other PR references use their entity or state icon.
+The icon is hidden from assistive technology.
+The link keeps its label, focus behavior, and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
 sanitization.
@@ -1495,7 +1518,7 @@ prefix keep their authored form.
 A link whose whole content is images, a badge, or the chip an image the page does not
 load becomes ([Images the Page Does Not Load](#images-the-page-does-not-load)), takes no
 mark: github.com draws none on one, and the mark wrapped onto a line of its own under a
-row of badges. A link with words of its own is marked as before.
+row of badges. A link with words of its own takes the icon before its content.
 `decorateExternalLink` decides this from the link’s content (`holdsImagesOnly`), so
 every caller, a trusted render and an untrusted one alike, gets it.
 
@@ -1856,9 +1879,20 @@ A button trigger declares `type="button"`, `aria-expanded`, and `aria-controls`;
 section uses `aria-labelledby` to preserve the visible heading as the accessible name.
 Collapsing an already mounted section hides its body without remounting or disposing its
 renderer. Overview panels start expanded on each mount.
-Markdown Frontmatter and Diagnostics disclosures start collapsed through the absence of
-the native `open` attribute.
-These defaults are not saved as user preferences.
+Markdown Frontmatter starts open in Values.
+Its tab bar sits close to the heading and leaves the same space before the content in
+Values, Tree, and Source.
+The bar uses the same divider as the Values table rows.
+Tree and Source fit short front matter to its content.
+Their panes scroll vertically when the content exceeds
+`--structured-excerpt-visible-lines` in `src/metabrowser/static/styles.css`. Tree opens
+the document root and budgets initial nested expansion so fields can be scanned at a
+glance. Tree rows fit the pane width.
+Source preserves the original line breaks and scrolls long lines within its pane.
+The scroll pane takes keyboard focus and uses the shared inset focus ring.
+
+Diagnostics starts collapsed and uses the same field and value table styling as
+Frontmatter. These defaults are not saved as user preferences.
 
 This pattern does not replace the navigation-tree disclosure.
 The tree keeps its leading chevron because that mark communicates hierarchy and shares
@@ -1877,9 +1911,12 @@ shell’s summary toggle, `.summary-toggle`, as the Diff summary’s header it s
 is, one rule for both ([The Stack Page](#the-stack-page)). A
 [fold expander](#fold-expanders) takes no chevron: it sets withheld content back in
 place rather than opening a row’s children, so it draws its own pair of glyphs.
-Row-like activation targets share `--ui-row-height` and `--hover-bg`. These agreements
-are enforced by `tests/test_design_vocabulary.py`, which fails when a surface forks the
-glyph, the row height, or the hover token, or puts the chevron on a fold.
+Row-like activation targets share `--ui-row-height` and `--hover-bg`. A page header
+gives its summary toggles `--page-header-row-height` through `--summary-toggle-height`,
+so their controls fill the metadata row as their children open below.
+These agreements are enforced by `tests/test_design_vocabulary.py`, which fails when a
+surface forks the glyph, the row height, or the hover token, or puts the chevron on a
+fold.
 
 ### Row Text Shares a Baseline
 
@@ -2028,19 +2065,42 @@ warning, `The unchanged lines of this file cannot be shown.`
 
 ### Disclosure Motion
 
-Every toggle travels the same way: the body animates `height` between `auto` and `0` on
-`var(--transition-fast)` (the same duration its chevron rotates with; a fold’s glyph
-swaps at once), with `overflow: hidden` during travel and `visibility: hidden` at rest
-so collapsed content leaves the tab order and the accessibility tree.
-`interpolate-size: allow-keywords` is scoped to each animated body; engines without it
-swap instantly. Collapse is always class-driven (`.tree-children-collapsed`,
-`.diff-file-body-collapsed`, `.diff-fold-collapsed`,
-`.folder-overview-panel-body-collapsed`, `.github-pull-stack-members-body-collapsed`),
-never inline `display`, so the stylesheet owns the motion, and reduced-motion drops
-every travel to 1ms while keeping the state change.
-A native `details` keeps its state in `open` and takes the same recipe on
-`::details-content`, as a pull request hunk’s earlier lines do.
-`tests/test_design_vocabulary.py` pins the recipe on every site.
+The body and its own chevron use `--transition-disclosure` from `static/styles.css`. It
+follows `--transition-fast` and shortens when the reader prefers reduced motion.
+Fold glyphs swap with the control’s state.
+A nested disclosure owns its own glyph.
+
+- For retained content, use `.disclosure-slide` with one `.disclosure-slide-content`
+  child. Its grid track grows to the content’s height.
+  Keep spacing inside the clipped child so it can shrink to zero.
+  The closing region becomes `inert` immediately and gives focus back to its trigger
+  when necessary.
+- Managed native `details` with one content child use `.disclosure-native`. The browser
+  owns the open state, keyboard activation, and summary.
+  A retained body can travel on `::details-content` where that pseudo-element is
+  available. A lazy excerpt animates its managed child, so the renderer can observe
+  completion and release the mounted view.
+- Existing tree groups, diff folds, and other height-based bodies scope
+  `interpolate-size: allow-keywords` to the body and travel between `auto` and `0`. An
+  engine without intrinsic height interpolation swaps those bodies in place.
+- Structured Values keeps real table rows and clips the contents of their cells during
+  travel. Larger branches update in place at once and their chevron keeps the same
+  motion. The limit and measurement are beside the Values renderer.
+  Flat and windowed trees place their rows immediately and animate the toggled chevron.
+- File-type families inside Overview Details also clip the cells of a native table.
+  Their measured limit is `FAMILY_MOTION_MAX_ROWS` in the folder distribution renderer.
+
+Structured keys use the regular text color and weight in Tree and Values.
+A Values branch has an abbreviated preview while collapsed.
+Its expanded row shows the count and chevron.
+The row text is available directly without a duplicate tooltip.
+
+The control updates `aria-expanded` when it changes state.
+A closing row or body can stay mounted as inert paint until its transition finishes.
+Cleanup runs immediately if the transition does not start, and reversal or disposal
+clears obsolete paint.
+Use `tests/test_design_vocabulary.py` for the shared timing checks and the Chrome
+sessions for the position of content during travel.
 
 Only a toggle the reader asked for travels.
 When navigation reveals a path, as a link, Back, or Quick Search does, the tree opens
@@ -2137,10 +2197,12 @@ A use site carries `.notice` in the markup alongside its own class, and owns onl
 **layout and position**: how it arranges its contents and where it sits.
 It never restates the fill, border, or type, the same rule the
 [control families](#control-families) follow, for the same reason.
-Layout is deliberately not shared: a one-line notice with a button and a stacked render
-error with a detail block have nothing useful in common there.
+Structured and partial-content notices place the bordered message first in a
+`.notice-row` and their buttons directly to its right.
+The row wraps when space is tight.
+Keep the status or alert role on the message so it announces the explanation once.
 
-`tests/test_notice_style.py` enforces all of it.
+`tests/test_notice_style.py` enforces the notice’s visual identity.
 It fails the build if the primitive is redefined outside core, if its fill stops being
 the surface, if a severity does anything but set a border color, if a use site declares
 its own background, border, color, or font, or if any stylesheet uses a status tint as a
@@ -2182,7 +2244,7 @@ Three supporting rules follow from the same reasoning:
 - **A notice that content is missing carries its own control.** Telling a reader that
   more exists and pointing them elsewhere to ask for it puts the explanation and the
   remedy in different places.
-  The partial-content banner holds a Load more button rather than naming one.
+  The partial-content notice places **Load more** beside its message.
 - **Retire the control when nothing remains.** A control that cannot do anything reads
   as a broken control, and any trailing rule or spacing it owns goes with it.
 - **A bound on loading is not a refusal to show anything.** When a view caps how much it
@@ -3270,7 +3332,7 @@ in `builtin_plugins/github/styles.css`, and `tests/test_github_pull_header_chrom
 `cold-landing` part holds it.
 The header’s last row is the pull request’s [Diff summary](#diff-summary), on every tab,
 so its counts are at the page’s top and not inside Changes.
-The row is held at `--ui-row-height` from first paint, holding the
+The row is held at `--page-header-row-height` from first paint, holding the
 [pending placeholder](#diff-summary) from first paint while the comparison is on its way
 and while it is read, and the summary’s header is one line, its breakdown cut short at
 its end, so the summary that arrives moves nothing; opened, its tree pushes the tabs
@@ -8106,6 +8168,11 @@ nothing.
 Use structured rows rather than syntax-colored walls of punctuation when the user is
 inspecting object relationships.
 Keys, scalar values, array counts, and expansion controls each have consistent roles.
+
+A YAML or JSON mapping key uses the standard text color and regular weight, including
+dollar-prefixed keys such as `$schema`. Values, Tree, Source, and syntax-highlighted
+diffs share that rule from `static/styles.css`. Markdown front matter and structured
+fence Source excerpts use the same syntax highlighting as standalone Source.
 
 ## Data Tables
 

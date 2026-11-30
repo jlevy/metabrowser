@@ -96,6 +96,14 @@ class Element {
     }
     return at.tag === "main";
   }
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
+  }
   get childNodes() {
     return this.children;
   }

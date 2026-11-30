@@ -761,6 +761,16 @@
           "change": "modified",
           "entries": [
             {
+              "key": "audience",
+              "change": "added",
+              "text": "internal"
+            },
+            {
+              "key": "legacy",
+              "change": "removed",
+              "text": "archived"
+            },
+            {
               "key": "owner",
               "change": "removed",
               "text": "docs"
@@ -810,6 +820,16 @@
         "frontmatter": {
           "change": "modified",
           "entries": [
+            {
+              "key": "audience",
+              "change": "added",
+              "text": "internal"
+            },
+            {
+              "key": "legacy",
+              "change": "removed",
+              "text": "archived"
+            },
             {
               "key": "owner",
               "change": "removed",

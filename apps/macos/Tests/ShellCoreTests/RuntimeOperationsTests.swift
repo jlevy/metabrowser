@@ -297,7 +297,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
             isExecutable: { _ in true }, canonicalPath: { $0 },
             run: { spec, _ in
                 ran.append(spec.executable)
-                return CommandResult(status: 0, output: ["metab 0.13.0"])
+                return CommandResult(status: 0, output: ["metab \(MetabRequirement.minimum)"])
             },
             refusal: { refused[$0] })
         let subject = RuntimeOperations(
@@ -339,7 +339,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         subject.beginRecheck()
         #expect(await eventually { finishes.count == 1 })
         #expect(ran.all == ["/opt/homebrew/bin/metab"])
-        #expect(subject.selection.launchableSetup?.runtime.version == "0.13.0")
+        #expect(subject.selection.launchableSetup?.runtime.version == MetabRequirement.minimum)
     }
 }
 
@@ -369,7 +369,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
             for folder in ["opt/bin", "shared/bin"] {
                 try FileManager.default.createDirectory(atPath: home + "/" + folder, withIntermediateDirectories: true)
                 let metab = home + "/" + folder + "/metab"
-                try Data("#!/bin/sh\necho metab 0.13.0\n".utf8).write(to: URL(filePath: metab))
+                try Data("#!/bin/sh\necho metab \(MetabRequirement.minimum)\n".utf8).write(to: URL(filePath: metab))
                 chmod(metab, 0o755)
                 chmod(home + "/" + folder, 0o755)
             }
@@ -384,7 +384,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
                 isExecutable: FileChecks.isExecutableFile, canonicalPath: FileChecks.canonicalPath,
                 run: { spec, _ in
                     ran.append(spec.executable)
-                    return CommandResult(status: 0, output: ["metab 0.13.0"])
+                    return CommandResult(status: 0, output: ["metab \(MetabRequirement.minimum)"])
                 })
             let searches = self.searches
             let operations = RuntimeOperations(

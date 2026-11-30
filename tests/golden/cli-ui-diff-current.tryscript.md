@@ -121,6 +121,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removed: legacy = archived",
             "front matter removed: owner = docs",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
@@ -176,6 +178,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removal-marker: legacy = Removed. See Diff.",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",
@@ -293,6 +297,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removal-marker: legacy = Removed. See Diff.",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",
@@ -383,6 +389,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removed: legacy = archived",
             "front matter removed: owner = docs",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
@@ -502,6 +510,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removal-marker: legacy = Removed. See Diff.",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",
@@ -570,6 +580,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removed: legacy = archived",
             "front matter removed: owner = docs",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
@@ -693,6 +705,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removal-marker: legacy = Removed. See Diff.",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",
@@ -762,6 +776,8 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
+            "front matter removed: legacy = archived",
             "front matter removed: owner = docs",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
@@ -847,6 +863,7 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",
@@ -1042,6 +1059,7 @@ $ node tests/dom/diff-current-session.js
       "files": {
         "docs/guide.md": {
           "rendered": [
+            "front matter added: audience = internal",
             "front matter added: owner = platform",
             "front matter context: title = Guide",
             "context: Guide",

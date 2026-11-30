@@ -20,7 +20,7 @@
 // the page scrolls as the whole document would, and is drawn as the reader comes near it,
 // follows a link into it, or prints; find and Select All reach only what is drawn.
 
-import { foldExpander } from "./diff-fold.js";
+import { afterHeightTransition, foldExpander } from "./diff-fold.js";
 import { isStructuredProjection, mountStructuredDiff } from "./diff-structured.js";
 
 // The formats a changed file renders as, by its extension, as the server's route admits
@@ -161,7 +161,7 @@ const UNREADABLE = {
  *   control: HTMLElement, expand: HTMLButtonElement, fallback: HTMLElement, fallbackMessage: HTMLElement,
  *   id: string, format: RenderedFormat, mode: Mode, pending: boolean,
  *   expandedContext: boolean, forceFull: boolean, automaticView: View | null, fullFailed: boolean,
- *   expanded: boolean, holding: boolean,
+ *   expanded: boolean, holding: boolean, disclosureGeneration: number,
  *   tree: ReturnType<typeof mountStructuredDiff> | null,
  *   retryAt: number, retries: number,
  *   model: Model | null, build: ((html: string) => Node) | null,
@@ -277,59 +277,91 @@ function isFrontmatter(value) {
 }
 
 /**
- * Front matter as the Document view's Frontmatter disclosure shows it (KPress's
- * `kpress-frontmatter`), closed when nothing in it changed, as the Document view's is,
- * and open with each changed key in the change gutter otherwise. Every key and value is
- * text, set as text.
+ * One Field/Value row using the shared Values styles. Changes carry a spoken label in
+ * their row header, and values from the diff projection remain plain text.
+ * @param {string} key
+ * @param {string} text
+ * @param {FrontmatterEntry["change"]} [change]
+ */
+function frontmatterField(key, text, change = "context") {
+  const row = document.createElement("tr");
+  const field = document.createElement("th");
+  field.scope = "row";
+  const fieldContent = document.createElement("div");
+  fieldContent.className = "structured-row-content";
+  if (change !== "context") {
+    row.className = `diff-frontmatter-${change}`;
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = change === "added" ? "Added: " : "Removed: ";
+    fieldContent.append(label);
+  }
+  const name = document.createElement("span");
+  name.className = "tok-key";
+  name.textContent = key;
+  fieldContent.append(name);
+  field.append(fieldContent);
+
+  const value = document.createElement("td");
+  const valueContent = document.createElement("div");
+  valueContent.className = "structured-row-content";
+  const literal = document.createElement("span");
+  literal.className = "tok-string";
+  literal.textContent = text;
+  valueContent.append(literal);
+  value.append(valueContent);
+  row.append(field, value);
+  return row;
+}
+
+/**
+ * Front matter in the Document view's disclosure and Values grid, closed when
+ * unchanged and open with a gutter for each change otherwise.
  * @param {Frontmatter} frontmatter
  * @returns {HTMLElement}
  */
 export function frontmatterRow(frontmatter) {
   const whole = frontmatter.change === "added" || frontmatter.change === "removed";
   const row = document.createElement("div");
-  row.className = `diff-markdown-block diff-markdown-frontmatter diff-markdown-${
+  row.className = `diff-markdown-block diff-markdown-frontmatter metabrowser-doc-meta diff-markdown-${
     whole ? frontmatter.change : "context"
   }`;
   const details = document.createElement("details");
-  details.className = "kpress-frontmatter";
+  details.className = "kpress-frontmatter disclosure-native";
   details.open = frontmatter.change !== "context";
   const heading = document.createElement("summary");
-  heading.className = "disclosure-toggle";
+  heading.className = "section-disclosure-trigger";
+  heading.classList.add("disclosure-toggle");
   heading.textContent = "Frontmatter";
-  const list = document.createElement("dl");
+  const table = document.createElement("table");
+  table.className = "data-grid structured-node-grid";
+  const head = document.createElement("thead");
+  const header = document.createElement("tr");
+  for (const title of ["Field", "Value"]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = title;
+    header.append(cell);
+  }
+  head.append(header);
+
+  const body = document.createElement("tbody");
   const added = new Set(
     frontmatter.entries.filter((entry) => entry.change === "added").map((entry) => entry.key),
   );
   for (const entry of frontmatter.entries) {
-    const term = document.createElement("dt");
-    const value = document.createElement("dd");
-    value.textContent = entry.text;
-    if (!whole && entry.change !== "context") {
-      const label = document.createElement("span");
-      label.className = "sr-only";
-      label.textContent = entry.change === "added" ? "Added: " : "Removed: ";
-      const key = document.createElement("span");
-      key.textContent = entry.key;
-      term.append(label, key);
-      term.className = `diff-frontmatter-${entry.change}`;
-      value.className = `diff-frontmatter-${entry.change}`;
-    } else {
-      term.textContent = entry.key;
-    }
-    list.append(term, value);
+    body.append(frontmatterField(entry.key, entry.text, whole ? "context" : entry.change));
     if (!whole && entry.change === "removed" && !added.has(entry.key)) {
-      const removedKey = document.createElement("dt");
-      const marker = document.createElement("dd");
-      removedKey.textContent = entry.key;
-      marker.textContent = "Removed. See Diff.";
-      for (const part of [removedKey, marker]) {
-        part.className = "diff-frontmatter-removal-marker";
-        part.hidden = true;
-      }
-      list.append(removedKey, marker);
+      const marker = frontmatterField(entry.key, "Removed. See Diff.");
+      marker.className = "diff-frontmatter-removal-marker";
+      marker.hidden = true;
+      body.append(marker);
     }
   }
-  details.append(heading, list);
+  table.append(head, body);
+  const content = document.createElement("div");
+  content.append(table);
+  details.append(heading, content);
   if (whole) {
     const label = document.createElement("span");
     label.className = "sr-only";
@@ -1109,25 +1141,13 @@ function emptiedModel(model) {
  * together, so a hidden run draws no band, and a row says by its own attribute whether it
  * shows. Every deleted word is in a removed block (`<del>` marks only those), so what is
  * left is the new version, its added blocks still marked. A fold holds only unchanged
- * blocks, so the rows are the article's own and the front matter's terms.
+ * blocks, so the rows are the article's own and the front matter's fields.
  * @param {Iterable<Element>} rows What `changeRuns` placed.
  * @returns {HTMLElement[]}
  */
 export function removedParts(rows) {
   /** @type {HTMLElement[]} */
   const parts = [];
-  /** @param {Element} node */
-  const keys = (node) => {
-    for (const child of node.children) {
-      if (
-        child.classList.contains("diff-frontmatter-removed") ||
-        child.classList.contains("diff-frontmatter-removal-marker")
-      ) {
-        parts.push(/** @type {HTMLElement} */ (child));
-      }
-      keys(child);
-    }
-  };
   for (const row of rows) {
     if (isChange(row)) {
       for (const run of row.children) {
@@ -1137,7 +1157,14 @@ export function removedParts(rows) {
         }
       }
     } else if (row.classList.contains("diff-markdown-frontmatter")) {
-      keys(row);
+      for (const field of row.querySelectorAll("tr")) {
+        if (
+          field.classList.contains("diff-frontmatter-removed") ||
+          field.classList.contains("diff-frontmatter-removal-marker")
+        ) {
+          parts.push(field);
+        }
+      }
     }
   }
   return parts;
@@ -1345,7 +1372,30 @@ export function createMarkdownViews(deps) {
     // Nothing shows below a file whose first drawing is still to come (styles.css), so
     // its body, whenever it arrives, moves nothing a reader can see or press.
     file.section.classList.toggle(WAITING_CLASS, waiting);
-    file.rendered.hidden = !file.expanded || !rich;
+    const generation = ++file.disclosureGeneration;
+    const chunked =
+      (file.top?.chunks.length ?? 0) > 1 ||
+      Array.from(file.foldViews.values()).some((view) => (view.region?.chunks.length ?? 0) > 1);
+    if (rich && file.expanded && file.rendered.hidden) {
+      file.rendered.hidden = false;
+      // Establish the closed size before reopening a body hidden after its last close.
+      if (!chunked && file.rendered.classList.contains("diff-file-body-collapsed")) {
+        file.rendered.getBoundingClientRect?.();
+      }
+    }
+    file.rendered.classList.toggle("diff-disclosure-instant", chunked);
+    file.rendered.classList.toggle("diff-file-body-collapsed", !file.expanded);
+    file.rendered.inert = !file.expanded;
+    file.rendered.setAttribute("aria-hidden", String(!file.expanded || !rich));
+    if (!rich || file.expanded) {
+      file.rendered.hidden = !rich;
+    } else {
+      afterHeightTransition(file.rendered, () => {
+        if (!disposed && generation === file.disclosureGeneration && !file.expanded) {
+          file.rendered.hidden = true;
+        }
+      });
+    }
     const markdown = wanted && file.format === "markdown" && file.model !== null;
     const shortened = shown === "full" && file.drawn === "concise";
     const hasContext = shown === "diff" && (file.model?.folds.length ?? 0) > 0;
@@ -2025,6 +2075,7 @@ export function createMarkdownViews(deps) {
               ? `Could not load ${count} unchanged ${blocks}. Retry`
               : `${count} unchanged ${blocks}`,
         onToggle: (expanded) => toggleFold(file, view, expanded),
+        onCollapsed: () => view.expander.group.replaceChildren(),
         groupClass: "diff-markdown-fold",
       }),
     };
@@ -2058,10 +2109,10 @@ export function createMarkdownViews(deps) {
         }
       }
       view.region = null;
-      expander.group.replaceChildren();
       return;
     }
     file.openFolds.add(fold.at);
+    expander.group.replaceChildren();
     view.status.failed = false;
     const model = /** @type {Model} */ (file.model);
     if (holds(model, fold.at, fold.at + fold.count)) {
@@ -2103,6 +2154,7 @@ export function createMarkdownViews(deps) {
       index: at + offset,
     }));
     view.region = fillRegion(file, view.expander.group, units, false);
+    view.expander.group.classList.toggle("diff-disclosure-instant", view.region.chunks.length > 1);
     observeSpacers(file);
   }
 
@@ -2327,6 +2379,7 @@ export function createMarkdownViews(deps) {
         forceFull: false,
         fullFailed: false,
         expanded: true,
+        disclosureGeneration: 0,
         pending: false,
         holding: unavailable === undefined,
         retryAt: 0,

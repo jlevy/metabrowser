@@ -341,7 +341,7 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
-        "diff-file-toggle expanded",
+        "diff-file-toggle disclosure-toggle expanded",
         box("diff-file-chevron"),
         text("diff-file-kind diff-file-kind-modified"),
         text("diff-file-path"),
@@ -466,16 +466,18 @@ def test_disclosure_motion_is_one_recipe_everywhere() -> None:
     )
     for css, selector in (
         (styles, ".tree-children"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body"),
         (diff_css, ".metabrowser-diff-host .diff-file-body"),
         (diff_css, ".metabrowser-diff-host .diff-fold-group"),
         (overview_css, ".folder-overview-panel-body"),
         (github_css, ".github-pull-stack-members-body"),
     ):
         rule = _rule(css, selector)
-        assert "height var(--transition-fast)" in rule, f"{selector} lost the travel"
+        assert "height var(--transition-disclosure)" in rule, f"{selector} lost the travel"
         assert "interpolate-size: allow-keywords" in rule, f"{selector} lost keyword sizing"
     for css, selector in (
         (styles, ".tree-children-collapsed"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-file-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-fold-collapsed"),
         (overview_css, ".folder-overview-panel-body-collapsed"),
@@ -1253,8 +1255,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     One since mb-26zj, and the stack's since mb-cm31.
 
     Each is a `.page-header`, with its first line `--page-title-gap` under the title and
-    the common line gap beneath it. The pull request adds half a gap on each side of its
-    size line. Every line under the title but the labels and a stack's members card is a
+    the common line gap beneath it. Each metadata row reserves the same envelope. Every
+    line under the title but the labels and a stack's members card is a
     `.page-header-line` at
     `--body-font-size`, including the ages and Diff summary, whose text the diff plugin sets at the
     same token: the owner found the summary and the pull request's
@@ -1268,16 +1270,11 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     assert "### Page Headers" in doc
     assert "test_page_headers_set_every_line_under_the_title_at_the_body_size" in doc
     shell = dict(_rules_of(STATIC / "styles.css"))
-    assert shell[".page-header"] == {
-        "--page-header-line-gap": "6px",
-        "--page-header-size-margin": "0px",
-        "--page-header-end-padding": (
-            "calc(var(--content-padding-y) - 2 * var(--page-header-size-margin))"
-        ),
-        "display": "flex",
-        "flex-direction": "column",
-        "gap": "var(--page-header-line-gap)",
-    }
+    # Geometry belongs to the Chrome invariants, including the browser's minimum-font
+    # preference. Keep only the ownership contract here: header summary controls consume
+    # the common envelope, and metadata spacing comes from the header's shared token.
+    assert shell[".page-header"]["--summary-toggle-height"] == "var(--page-header-row-height)"
+    assert shell[".page-header"]["gap"] == "var(--page-header-line-gap)"
     # The first line is `--page-title-gap` under the title, the gap a view header leaves
     # between its title and the metadata line after it (mb-wcbc).
     assert shell[".page-header > .page-heading"] == {
@@ -1287,9 +1284,6 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "var(--page-title-gap)"
     )
     assert shell[".page-header-line"]["font-size"] == "var(--body-font-size)"
-    assert shell[".page-header > .page-header-size"]["margin-block"] == (
-        "var(--page-header-size-margin)"
-    )
     # An age in a line takes the line's size because the age primitive sets none
     # (tests/test_age_single_source.py), so no rule restates it here.
     assert not any(":is(.age-live" in selector for selector in shell if ".page-header" in selector)
@@ -1604,7 +1598,7 @@ _TYPE_SCALE_TOKENS = frozenset(
     }
 )
 _TYPE_SCALE_VALUE = re.compile(
-    r"var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\)"
+    r"(?:inherit|var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\))"
 )
 
 
@@ -1617,8 +1611,8 @@ def _sheet_name(sheet: Path) -> str:
 def test_font_sizes_come_from_the_type_scale() -> None:
     """No literal font size at a use site, as "Type Scale" says, or a reason named above.
 
-    And no size outside the ramp: a `var()` names one of its tokens, never a variable of its
-    own that a stylesheet sets to whatever it likes.
+    Named sizes take a ramp token. Inherited sizes take the containing text role, as
+    inline code does in a rendered document.
 
     A plugin's stylesheet is held to it too: it consumes the host's tokens, so a change to
     the ramp reaches it. `font` shorthands count, since they set a size just the same.
@@ -1649,6 +1643,10 @@ def test_font_sizes_come_from_the_type_scale() -> None:
 _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".app-header"): "the navigation header's controls; its path sets its own",
     ("styles.css", ".btn"): "a button",
+    (
+        "styles.css",
+        ".page-header",
+    ): "the button font context for its typed row envelope; each visible row sets its own text role",
     ("styles.css", ".parent-nav-arrow"): "a button's glyph",
     ("styles.css", ".fold-expander"): "a control row (Fold Expanders)",
     ("styles.css", ".menu-item"): "a menu",
@@ -1999,7 +1997,7 @@ def test_section_headings_and_fold_expanders_are_primitives() -> None:
     for selector, declarations in _rules_of(github):
         details.setdefault(selector, declarations)
     travel = details[".github-pull-hunk-earlier::details-content"]
-    assert "height var(--transition-fast)" in travel["transition"]
+    assert "height var(--transition-disclosure)" in travel["transition"]
     assert travel["interpolate-size"] == "allow-keywords"
     assert travel["height"] == "0"
     assert details[".github-pull-hunk-earlier[open]::details-content"]["height"] == "auto"
@@ -2137,7 +2135,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"icon-btn nav-collapse-toggle disclosure-toggle"',
     ),
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
-    "charts.js": ("'<div class=\"tally-node disclosure-toggle'",),
+    "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
     "source-ref-selector.js": ('"icon-btn source-ref-selector-toggle disclosure-toggle"',),
     # The View on GitHub button's chevron, which opens its menu.
@@ -2149,7 +2147,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
-    "structured-node-table.js": ('"btn structured-branch-toggle disclosure-toggle"',),
+    "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
     "markdown/inert-toc.js": ('"kpress-toc-toggle disclosure-toggle"',),
     "markdown/frontmatter-view.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
@@ -2157,7 +2155,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "markdown/fenced-views.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
-    "markdown/rendered.js": ('class="section-disclosure-trigger disclosure-toggle">Diagnostics',),
+    "markdown/rendered.js": ('summary.className = "section-disclosure-trigger disclosure-toggle"',),
     "folder/distribution-view.js": (
         "file-type-summary-details-toggle disclosure-toggle",
         '"file-type-summary-disclosure section-disclosure-trigger disclosure-toggle"',
@@ -2168,12 +2166,13 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
+        '"diff-file-toggle disclosure-toggle expanded"',
         '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',
     ),
     "diff/diff-summary.js": (
         '"changed-file-row diff-summary-row diff-summary-folder disclosure-toggle"',
     ),
-    "diff/diff-markdown.js": ('heading.className = "disclosure-toggle"',),
+    "diff/diff-markdown.js": ('heading.classList.add("disclosure-toggle")',),
     "github/pulls-panel.js": (
         '"github-pulls-change disclosure-toggle collapsed"',
         '"github-pulls-row github-pulls-stack-row disclosure-toggle"',
@@ -2208,7 +2207,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ("ICONS.toggle +", "'<div class=\"tree-item tree-folder disclosure-toggle collapsed'"),
         ("${ICONS.toggle}", '"icon-btn nav-collapse-toggle disclosure-toggle"'),
     ),
-    "charts.js": (("ICONS.toggle +", "'<div class=\"tally-node disclosure-toggle'"),),
+    "charts.js": (("ICONS.toggle +", 'class="tally-node disclosure-toggle"'),),
     "filter-controls.js": (("${menuChevron}", 'class="chip chip-menu-trigger disclosure-toggle"'),),
     "source-ref-selector.js": (
         (
@@ -2226,7 +2225,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
     "structured-node-table.js": (
-        ("MetabrowserIcons?.toggle ??", '"btn structured-branch-toggle disclosure-toggle"'),
+        ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
     ),
     "markdown/frontmatter-view.js": (
         (
@@ -2241,10 +2240,13 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "markdown/rendered.js": (
-        ("<summary", 'class="section-disclosure-trigger disclosure-toggle">Diagnostics'),
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
     ),
     "diff/diff-view.js": (
-        ('shellIcon("toggle")', '"diff-file-bar disclosure-toggle"'),
+        ('shellIcon("toggle")', '"diff-file-toggle disclosure-toggle expanded"'),
         (
             'shellIcon("toggle")',
             '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',
@@ -2257,7 +2259,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "diff/diff-markdown.js": (
-        ('createElement("summary")', 'heading.className = "disclosure-toggle"'),
+        ('createElement("summary")', 'heading.classList.add("disclosure-toggle")'),
     ),
     "github/pulls-panel.js": (
         ("[chevron()]", '"github-pulls-change disclosure-toggle collapsed"'),

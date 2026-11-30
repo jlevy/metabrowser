@@ -184,11 +184,11 @@ case "$scenario" in
     step "Upgraded (the stand-in replaced by this checkout's metab)" \
       "Within a few seconds, without clicking anything, the notes folder opens in its own window."
     install_link "$checkout_metab" "$home/.local/bin/metab-checkout"
-    install_stand_in metab-0.13.0 "$home/.local/bin/metab"
-    step "Upgraded again under the running server (a wrapper that reports 0.13.0)" \
-      "Within a few seconds an alert: \"metab was updated to 0.13.0\"," \
+    install_stand_in metab-upgraded "$home/.local/bin/metab"
+    step "Upgraded again under the running server (a wrapper that reports 1.0.0)" \
+      "Within a few seconds an alert: \"metab was updated to 1.0.0\"," \
       "\"1 open folder runs a server started from metab ${current%%+*}…\"." \
-      "Restart Servers reloads the folder's window on a new port; Settings shows metab 0.13.0."
+      "Restart Servers reloads the folder's window on a new port; Settings shows metab 1.0.0."
     ;;
   disk-image)
     install_link "$checkout_metab" "$home/.local/bin/metab"

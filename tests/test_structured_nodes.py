@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from metabrowser.structured_nodes import Format, project_structured, projection_byte_limit
+from metabrowser.structured_nodes import PAGE_MAX, Format, project_structured, projection_byte_limit
 
 
 @pytest.mark.parametrize(
@@ -164,10 +165,6 @@ def test_inline_node_is_the_same_addressed_node(fmt: Format) -> None:
 
 
 def test_inline_budget_is_shared_after_reserving_root_page() -> None:
-    import json
-
-    from metabrowser.structured_nodes import PAGE_MAX
-
     width = PAGE_MAX
     data = json.dumps([list(range(width)) for _ in range(width + 1)]).encode()
     complete = project_structured(data, "json", limit=width, depth=4)
@@ -185,6 +182,135 @@ def test_inline_budget_is_shared_after_reserving_root_page() -> None:
         assert [child["segment"] for child in row["node"]["children"]] == list(range(count))
         tail = project_structured(data, "json", path=[row["segment"], count])
         assert tail["node"]["value"] == str(count)
+
+
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+def test_values_preview_is_independent_of_paging_and_inline_depth(fmt: Format) -> None:
+    data = b'{"z": {"first": ["Ada", "true"], "second": {}}, "a": false}'
+    expected = (
+        '{"first": ["Ada", "true"], "second": {}}'
+        if fmt == "json"
+        else '{first: [Ada, "true"], second: {}}'
+    )
+    page = project_structured(data, fmt, limit=1, presentation=fmt)
+    assert page["format"] == fmt and page["next_offset"] == 1
+    assert page["page_limit"] == PAGE_MAX
+    assert [row["segment"] for row in page["children"]] == ["z"]
+    collapsed = page["children"][0]["node"]
+    assert collapsed["preview"] == expected and "children" not in collapsed
+
+    branch = project_structured(data, fmt, path=["z"], offset=1, limit=1, presentation=fmt)
+    assert branch["node"] == collapsed
+    assert [row["segment"] for row in branch["children"]] == ["second"]
+    assert branch["next_offset"] is None
+
+    expanded = project_structured(data, fmt, limit=1, depth=4, presentation=fmt)
+    leaf = expanded["children"][0]["node"]["children"][0]["node"]["children"][1]["node"]
+    assert leaf["value"] == "true" and leaf.get("quoted", False) is (fmt == "yaml")
+    assert expanded["children"][0]["node"]["preview"] == collapsed["preview"]
+
+    plain = project_structured(data, fmt, limit=1)
+    assert "format" not in plain and "page_limit" not in plain
+    assert plain["children"][0]["node"] == {
+        k: v for k, v in collapsed.items() if k not in {"preview", "preview_tokens"}
+    }
+
+
+def _preview_tokens(node: dict[str, Any]) -> list[tuple[str, str]]:
+    label = node["preview"]
+    parts: list[tuple[str, str]] = []
+    cursor = 0
+    for start, end, kind in node["preview_tokens"]:
+        assert start == cursor < end <= len(label)
+        parts.append((kind, label[start:end]))
+        cursor = end
+    assert cursor == len(label)
+    return parts
+
+
+def _mark_preview_keys(node: dict[str, Any]) -> str:
+    return "".join(f"‹{part}›" if kind == "key" else part for kind, part in _preview_tokens(node))
+
+
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        ("json", '[{‹"🌊"›: "🌊", ‹"next"›: [{‹"next"›: "next"}]}, {‹"true"›: "true"}]'),
+        ("yaml", '[{‹🌊›: 🌊, ‹next›: [{‹next›: next}]}, {‹"true"›: "true"}]'),
+    ],
+)
+def test_values_preview_marks_mapping_keys_in_code_points(fmt: Format, expected: str) -> None:
+    items = [{"🌊": "🌊", "next": [{"next": "next"}]}, {"true": "true"}]
+    data = json.dumps(items, ensure_ascii=False).encode()
+    node = project_structured(data, fmt, presentation=fmt)["node"]
+    assert _mark_preview_keys(node) == expected
+
+
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+def test_values_preview_marks_scalar_kinds_without_coercion(fmt: Format) -> None:
+    data = b'[{"label":"true","values":[true,false,1.234567890123456789e-100,null]}]'
+    node = project_structured(data, fmt, presentation=fmt)["node"]
+    assert [
+        (kind, part) for kind, part in _preview_tokens(node) if kind not in {"key", "punct"}
+    ] == [
+        ("string", '"true"'),
+        ("boolean", "true"),
+        ("boolean", "false"),
+        ("number", "1.234567890123456789e-100"),
+        ("null", "null"),
+    ]
+
+
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+def test_values_preview_marks_only_visible_keys_and_strings_when_clipped(fmt: Format) -> None:
+    raw = json.dumps({"🌊" * 128: 0, "later": 1}, ensure_ascii=False).encode()
+    node = project_structured(raw, fmt, presentation=fmt)["node"]
+    expected = '{‹"' + "🌊" * 75 + '›…‹"›}' if fmt == "json" else "{‹" + "🌊" * 77 + "›…}"
+    assert _mark_preview_keys(node) == expected
+    assert ("summary", "…") in _preview_tokens(node)
+
+    raw = json.dumps(["x" * 128, {"later": 1}]).encode()
+    node = project_structured(raw, fmt, presentation=fmt)["node"]
+    parts = _preview_tokens(node)
+    assert {kind for kind, _ in parts} == {"punct", "string", "summary"}
+    assert ("summary", "…") in parts
+
+
+def test_values_yaml_preview_preserves_ambiguous_strings_and_keys() -> None:
+    values = {
+        "true": "null",
+        "first": "x # y",
+        "": "",
+        "date": "2026-11-29",
+        "ordinary": "Ada Lovelace",
+        "option": "-option",
+    }
+    data = json.dumps(values).encode()
+    page = project_structured(data, "yaml", presentation="yaml")
+    quoted = {row["segment"] for row in page["children"] if row["node"].get("quoted")}
+    assert quoted == {"true", "first", "", "date"}
+    assert page["node"]["preview"].startswith('{"true": "null", first: "x # y", "": ""')
+    for key, value in values.items():
+        selected = project_structured(data, "yaml", path=[key], copy_row=True, presentation="yaml")
+        assert selected["node"]["value"] == value
+        assert (
+            selected["copy_text"]
+            == project_structured(data, "yaml", path=[key], copy_row=True)["copy_text"]
+        )
+
+
+@pytest.mark.parametrize("fill", [63, 64, 65, 66])
+def test_values_preview_bounds_a_long_escaped_value_at_complete_characters(fill: int) -> None:
+    prefix = "x" * fill
+    for escape in ("\n", "\\", "\u2028", "\U000e0061"):
+        data = json.dumps({"first": prefix + escape + "tail" * 2000, "second": 2}).encode()
+        node = project_structured(data, "json", limit=1, presentation="json")["node"]
+        label = node["preview"]
+        assert len(label) <= 80 and "second" not in label
+        assert _mark_preview_keys(node).startswith('{‹"first"›: "')
+        abbreviated = json.loads(label)["first"]
+        assert abbreviated in {prefix + "…", prefix + escape + "…", prefix + escape + "t…"}
+        assert len(label.splitlines()) == 1
 
 
 def test_copy_jsonc_field_keeps_original_member_and_all_children() -> None:
@@ -356,6 +482,18 @@ def test_yaml_preview_exposes_only_proven_siblings(indent: str) -> None:
     seq = root["children"][1]["node"]
     assert seq["partial"] and "source_range" not in seq
     assert seq["child_count"] == 3
+    values = project_structured(prefix, "yaml", truncated_yaml=True, presentation="yaml")
+    preview = values["children"][1]["node"]["preview"]
+    assert preview.startswith('[{note: "- text inside a scalar\\n"}')
+    assert preview.endswith(", …]") and "Café" not in preview
+    parts = _preview_tokens(values["children"][1]["node"])
+    assert parts[-2:] == [("summary", "…"), ("punct", "]")]
+    assert (
+        values["children"][1]["node"]
+        == project_structured(
+            prefix, "yaml", path=["items"], truncated_yaml=True, presentation="yaml"
+        )["node"]
+    )
     for index in range(3):
         full = project_structured(text, "yaml", path=["items", index], copy_row=True, tree=True)
         page = project_structured(

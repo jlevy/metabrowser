@@ -774,15 +774,21 @@ Useful helpers include:
   The table previews nested rows and expands branches in place.
   Use `options.onSelect` to update a companion view and `options.copyRow` to read a
   complete row on demand.
-  Dispose the returned handle when the host unmounts.
+  Pass `options.initialExpansion` to apply the shared initial row and depth policy
+  described below. Dispose the returned handle when the host unmounts.
 - `createStructuredPageReader(path, options)` builds revision-pinned Table, Tree, Source
   excerpt and row-copy readers.
   Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
   original opening line.
   A collection or excerpt can supply its own readers using the same ordered node model.
-- `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
+- `mountStructuredExcerpt(element, options)` mounts the shared Values, Tree and Source
   controls inside an existing view.
   Pass a reader factory, a Source extension and an accessible label.
+  `initialExpansion` applies to Values and Tree.
+  `tree.initialExpansion` overrides the Tree policy, `tree.expandRoot` opens its root,
+  and `tree.indentChars` sets the indentation per Tree level in character widths.
+  With `scrollPanels`, the mounted Tree and Source scrollports take their panels’
+  keyboard tab stops. The host styles the scrollports and sets their height limits.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
@@ -792,8 +798,10 @@ Useful helpers include:
   write the same markup;
 - `decorateExternalLink(anchor, {icon, position})` for the shared external GitHub
   treatment: the GitHub mark, or neutral entity glyphs for an issue or pull-request
-  address whose state is unknown; `icon: "github"` and `position: "before"` mark an
-  explicit GitHub action.
+  address whose state is unknown.
+  The icon precedes the label by default.
+  An explicit GitHub action can pass `icon: "github"` to use the brand mark.
+  Pass `position: "after"` for a trailing icon.
   Decorate after localization and sanitization;
 - `refChipHtml(name, options)` and `refChip(name, options)` for the shared Git ref chip,
   where `name` is the copy value, `label` the display, and `kind` is `local`, `remote`,
@@ -975,7 +983,40 @@ toolbar or an empty state, keeps the chrome face without a face of its own
 `await mb.loadStructuredTree()` loads the shared structured Tree renderer and its
 stylesheet. Call `renderInlineTree(container, value, options)` on the returned object,
 and dispose its handle when replacing the view.
-The `expansion` property supplies the file view’s initial expansion settings.
+Pass `initialExpansion: {maxRows, maxDepth}` to apply the same shallow expansion policy
+to Tree, `mountStructuredNodeTable` and `mountStructuredExcerpt`. The planner opens
+complete available pages by depth, with smaller sibling pages first and source order
+breaking ties. The root is depth zero; Values always shows its root page.
+`maxRows` counts data rows, including the Tree root.
+Column headers, paging controls, and wrapped lines within a data row are outside the
+budget.
+`maxDepth` defaults to `DEFAULT_MAX_DEPTH`. `normalize` validates both parameters
+in [structured-expansion.js](../src/metabrowser/static/structured-expansion.js).
+The public presets `initialExpansion: "standalone"` and `initialExpansion: "embedded"`
+select the same defaults.
+Values requests the selected depth within the projection route’s bounds and opens only
+descendants present in that response.
+
+File views use `STANDALONE`. Markdown frontmatter Values and structured fences use the
+shorter `EMBEDDED` policy.
+The frontmatter Tree opens at the root and applies the `STANDALONE` budget to its
+initial nested expansion.
+Wide roots scroll inside the disclosure so their top-level fields stay available.
+Automatic Values expansion uses complete pages already present in its bounded
+projection. A partial child page stays closed until you open it to read the first page.
+Tree can open complete branches from the parsed value.
+Explicit expansion and pagination continue beyond the initial row budget.
+Closing an ancestor can discard its descendant pages; those descendants return collapsed
+when the ancestor reopens, with pending replies ignored.
+
+Tree disclosures are native buttons.
+Large parsed values keep a virtual viewport even when their initial expansion is small,
+so opening a wide branch does not mount every row.
+Focus stays on the disclosure after expansion and collapse.
+
+Without `initialExpansion`, reusable callers keep their existing renderer limits.
+The Tree’s `maxLines` and `maxExpandThreshold` options, and its `expansion` preset,
+remain available to callers such as rendered diffs and log payloads.
 
 `ensureAsset(name)` loads a vendored library the shell does not put on every page, and
 resolves once its globals are present.

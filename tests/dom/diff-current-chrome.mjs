@@ -224,14 +224,15 @@ ${INPUT.sheets.map((sheet) => `<link rel="stylesheet" href="/kpress/${sheet}">`)
 <script>window.METABROWSER_SETTINGS = { FILTER_TYPE_PRESETS: ${JSON.stringify(INPUT.presets)} };</script>
 <script src="/static/icons.js"></script>
 <script src="/static/formatters.js"></script>
-<script>window.metabrowser = { icons: window.MetabrowserIcons };</script>
+<script>window.metabrowser = { icons: window.MetabrowserIcons, ownDelegate() {} };</script>
 <script src="/static/filter-controls.js"></script>
 <script src="/static/inert-html.js"></script>
 <script type="module">
 import { mountDiffView } from "/diff/diff-view.js";
 import * as markdownViews from "/diff/diff-markdown.js";
+import { mountNodeTable } from "/static/structured-node-table.js";
 import { createTypeFilterControl } from "/diff/diff-type-filter.js";
-window.diffCurrent = { mountDiffView, markdownViews, createTypeFilterControl };
+window.diffCurrent = { mountDiffView, markdownViews, createTypeFilterControl, mountNodeTable };
 </script>
 </head>`;
 const PAGE = `${head("diff current")}<body><div id="preview-pane" class="preview-pane">
@@ -318,7 +319,7 @@ const MOUNT = `async (hostId, options, comparison, answer, imageRoute, typeState
   mountDiffView(host, { ...comparison, __revision: "fixture" }, api, {
     showSummary: false,
     markdownViews,
-    renderMarkdown: async () => structuredClone(answer),
+    renderMarkdown: async (_id, _signal, ask) => structuredClone(answer?.[ask?.view ?? "concise"] ?? answer),
     markdownTargets: markdownViews.markdownTargets(imageRoute, () => true),
     markdownHoldMs: 0,
     ...(toolbarControl === null ? {} : { toolbarControl }),
@@ -742,7 +743,11 @@ const mount = (
   options,
   {
     comparison = COMPARISON,
-    answer = recorded.answers.f1["view=concise"],
+    answer = {
+      concise: recorded.answers.f1["view=concise"],
+      "prefer-full": recorded.answers.f1["view=prefer-full"],
+      full: recorded.answers.f1["view=prefer-full"],
+    },
     typeState = null,
     stored = {},
   } = {},
@@ -768,6 +773,94 @@ const click = (hostId, where, value) =>
 /** @param {string} hostId @param {Record<string, unknown>} state */
 const paint = (hostId, state) =>
   chrome?.evaluate(`(${PAINT})(${JSON.stringify(hostId)}, ${JSON.stringify(state)})`);
+// Mount the production Values table beside the diff, in the Document preamble's
+// context, and compare computed styles where the two views display the same field.
+const FRONTMATTER_STYLES = `(async () => {
+  const host = document.createElement("div");
+  host.className = "metabrowser-kpress-host";
+  host.innerHTML = '<article class="kpress"><div class="kpress-prose"><div class="metabrowser-doc-meta"><details class="kpress-frontmatter disclosure-native" open><summary class="section-disclosure-trigger disclosure-toggle">Frontmatter</summary><div></div></details></div></div></article>';
+  document.getElementById("preview-pane").append(host);
+  const control = host.querySelector("details");
+  const page = {
+    status: "ready", format: "yaml", node: { kind: "object", child_count: 1 },
+    children: [{ segment: "title", node: { kind: "string", child_count: 0, value: "Guide" } }],
+  };
+  const values = window.diffCurrent.mountNodeTable(control.lastElementChild, async () => page);
+  await values.ready;
+  const diff = document.querySelector("#bare .diff-markdown-frontmatter details");
+  const sample = (details) => {
+    const summary = details.querySelector("summary");
+    const row = [...details.querySelectorAll("tbody tr")].find((row) => row.cells[0].textContent === "title");
+    const style = (node, keys, part) => keys.map((key) => getComputedStyle(node, part)[key]);
+    return {
+      frame: style(details, ["borderBlockStartWidth"]),
+      heading: style(summary, ["color", "fontSize", "fontWeight", "letterSpacing", "paddingInlineStart", "userSelect"]),
+      chevron: style(summary, ["maskImage", "transform"], "::after"),
+      column: style(details.querySelector("thead th"), ["fontSize", "paddingInlineStart"]),
+      field: style(row.querySelector(".tok-key"), ["color", "fontFamily", "fontWeight"]),
+      padding: style(row.querySelector(".structured-row-content"), ["paddingInlineStart", "paddingBlockStart"]),
+      value: style(row.querySelector(".tok-string"), ["color", "fontFamily", "fontWeight"]),
+    };
+  };
+  const result = { diff: sample(diff), values: sample(control) };
+  values.dispose();
+  host.remove();
+  return result;
+})()`;
+
+const FRONTMATTER_ROWS = `(hostId) => {
+  const grid = document.querySelector("#" + hostId + " .diff-markdown-frontmatter details");
+  const rows = [...grid.querySelectorAll("tbody tr")];
+  const visible = rows.filter((row) => row.getBoundingClientRect().height > 0);
+  return visible.map((row) => {
+    const [field, value] = row.cells;
+    const style = getComputedStyle(row);
+    const mark = getComputedStyle(field, "::before");
+    return [
+      field.textContent,
+      value.textContent,
+      style.backgroundColor,
+      mark.borderInlineStartWidth,
+      mark.borderInlineStartColor,
+      mark.borderInlineStartStyle,
+    ];
+  });
+}`;
+
+// Measure rendered text ranges inside a narrow diff. A newline and a space must land
+// differently, and the long unbroken value must fit within the cell's right edge.
+const NARROW_FRONTMATTER = `(() => {
+  const host = document.getElementById("bare");
+  const width = host.style.width;
+  host.style.width = "320px";
+  const sample = window.diffCurrent.markdownViews.frontmatterRow({
+    change: "modified",
+    entries: [
+      { key: "notes", change: "removed", text: "alpha\\nbeta" },
+      { key: "notes", change: "added", text: "alpha beta" },
+      { key: "identifier", change: "context", text: "x".repeat(250) },
+    ],
+  });
+  host.querySelector("article.diff-markdown").append(sample);
+  const [multiline, inline, long] = sample.querySelectorAll("tbody td");
+  const textRect = (cell, index) => {
+    const text = cell.querySelector(".tok-string").firstChild;
+    const range = document.createRange();
+    range.setStart(text, index);
+    range.setEnd(text, index + 1);
+    return range.getBoundingClientRect();
+  };
+  const result = {
+    multiline: textRect(multiline, 6).top - textRect(multiline, 0).top,
+    inline: textRect(inline, 6).top - textRect(inline, 0).top,
+    long: textRect(long, 249).top - textRect(long, 0).top,
+    overflow: Math.max(0, long.scrollWidth - long.clientWidth),
+  };
+  sample.remove();
+  host.style.width = width;
+  return result;
+})()`;
+
 // Choosing keeps every chooser where it was. Only the chosen chip's word changes, to the
 // medium weight a selected chip takes ("Choosing Among Values"), so a chooser's width moves
 // by that word's, measured at 0.28 to 0.31 px in Chrome, and the chooser before it moves by
@@ -887,8 +980,111 @@ try {
   await shot("changes", "changes-diff");
   await shot("docs", "docs-current");
 
+  const gridStyles = await chrome.evaluate(FRONTMATTER_STYLES);
+  check(
+    "diff metadata shares the Document disclosure and Values grid styles",
+    JSON.stringify(gridStyles.diff) === JSON.stringify(gridStyles.values),
+    JSON.stringify(gridStyles),
+  );
+
+  const frontmatterRows = (hostId) =>
+    chrome.evaluate(`(${FRONTMATTER_ROWS})(${JSON.stringify(hostId)})`);
+  const comparedFields = await frontmatterRows("bare");
+  const words = (rows) => rows.map(([field, value]) => [field, value]);
+  const currentFields = [
+    ["Added: audience", "internal"],
+    ["Added: owner", "platform"],
+    ["title", "Guide"],
+  ];
+  check(
+    "Diff shows the real removed and added field values",
+    JSON.stringify(words(comparedFields)) ===
+      JSON.stringify([
+        currentFields[0],
+        ["Removed: legacy", "archived"],
+        ["Removed: owner", "docs"],
+        ...currentFields.slice(1),
+      ]),
+    JSON.stringify(comparedFields),
+  );
+  const [addedField, removedField, , , contextField] = comparedFields;
+  check(
+    "changed fields keep visibly distinct bands and gutters",
+    addedField[2] !== removedField[2] &&
+      addedField[2] !== contextField[2] &&
+      removedField[2] !== contextField[2] &&
+      addedField[3] !== "0px" &&
+      addedField[3] === removedField[3] &&
+      addedField[4] !== removedField[4],
+    JSON.stringify(comparedFields),
+  );
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  const forcedFields = await frontmatterRows("bare");
+  await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  check(
+    "forced colors retain distinguishable gutters for each direction",
+    forcedFields[0][3] !== "0px" &&
+      forcedFields[1][3] !== "0px" &&
+      forcedFields[0][5] !== forcedFields[1][5],
+    JSON.stringify(forcedFields),
+  );
+  const narrowFields = await chrome.evaluate(NARROW_FRONTMATTER);
+  check(
+    "at 320 px a newline is visible and an unbroken value wraps without overflow",
+    narrowFields.multiline > 0 &&
+      narrowFields.inline === 0 &&
+      narrowFields.long > 0 &&
+      narrowFields.overflow === 0,
+    JSON.stringify(narrowFields),
+  );
+  const fullFields = await frontmatterRows("docs");
+  check(
+    "Full shows only the current field values",
+    JSON.stringify(words(fullFields)) === JSON.stringify(currentFields),
+    JSON.stringify(fullFields),
+  );
+
+  const summary = "#bare .diff-markdown-frontmatter summary";
+  await chrome.evaluate(`document.querySelector(${JSON.stringify(summary)}).focus()`);
+  for (const [key, code, windowsVirtualKeyCode, open] of [
+    ["Enter", "Enter", 13, false],
+    [" ", "Space", 32, true],
+  ]) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await chrome.send("Input.dispatchKeyEvent", {
+        type,
+        key,
+        code,
+        windowsVirtualKeyCode,
+        ...(type === "keyDown" ? { text: key === "Enter" ? "\r" : key } : {}),
+      });
+    }
+    const toggled = await chrome.evaluate(`(() => {
+      const summary = document.querySelector(${JSON.stringify(summary)});
+      return { focused: summary === document.activeElement, open: summary.parentElement.open };
+    })()`);
+    check(
+      "the native summary keeps focus and toggles with " + code,
+      toggled.focused && toggled.open === open,
+      JSON.stringify(toggled),
+    );
+  }
+
   const shown = await click("changes", ".diff-toolbar .diff-show-control", "current");
   check("Current is chosen on Changes", shown === "current", `${shown}`);
+  const excerptFields = await frontmatterRows("changes");
+  check(
+    "Excerpt shows a marker where a field was removed, and hides its old value",
+    JSON.stringify(words(excerptFields)) ===
+      JSON.stringify([
+        currentFields[0],
+        ["legacy", "Removed. See Diff."],
+        ...currentFields.slice(1),
+      ]),
+    JSON.stringify(excerptFields),
+  );
   const current = await measure("changes", 900);
   toolbarChecks("Changes", current, "Changes in Current, 900 px");
   barChecks(current, "Changes in Current, 900 px");

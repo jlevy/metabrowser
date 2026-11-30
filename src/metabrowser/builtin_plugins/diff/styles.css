@@ -133,8 +133,8 @@
   overflow: clip;
   border-bottom: 1px solid var(--border);
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-summary-body-collapsed {
@@ -495,8 +495,8 @@
   overflow-x: auto;
   overflow-y: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-file-body-collapsed {
@@ -662,20 +662,13 @@
   height: auto;
   overflow: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 
 .metabrowser-diff-host .diff-fold-collapsed {
   height: 0;
   visibility: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .metabrowser-diff-host .diff-file-body,
-  .metabrowser-diff-host .diff-fold-group {
-    transition-duration: 1ms;
-  }
 }
 
 /* Progress is a box with the app's spinner, never prose; the delayed
@@ -748,7 +741,7 @@
    matter keys, which the format controller hides by the attribute (`removedParts` in
    diff-markdown.js): hidden whatever display a block's own styles give it. */
 .metabrowser-diff-host
-:is(.diff-markdown-run, .diff-markdown-block, .diff-markdown-frontmatter :is(dt, dd))[hidden] {
+:is(.diff-markdown-run, .diff-markdown-block, .diff-markdown-frontmatter tr)[hidden] {
   display: none;
 }
 
@@ -761,6 +754,26 @@
     calc((100cqi - var(--doc-measure)) / 2)
   );
   padding-block: 4px;
+  interpolate-size: allow-keywords;
+  height: auto;
+  overflow: clip;
+  transition:
+    height var(--transition-disclosure),
+    padding-block var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
+}
+
+.metabrowser-diff-host :is(.diff-markdown, .diff-structured).diff-file-body-collapsed {
+  height: 0;
+  padding-block: 0;
+  visibility: hidden;
+}
+
+/* Chunked Markdown keeps estimated offscreen spacers. Its height changes as those
+   materialize, so its folds and file cards close immediately instead of interpolating
+   a virtual extent. The bounded, whole regions use the shared disclosure recipe. */
+.metabrowser-diff-host .diff-disclosure-instant {
+  transition: none;
 }
 
 /* The comparison's article is a KPress fragment outside the document host; the shell's
@@ -870,7 +883,10 @@
 
 /* A changed YAML or JSON file's tree is the file view's (static/structured-tree.css), at its
    own height, with each added or removed row in the change gutter Markdown blocks use. */
-.metabrowser-diff-host .diff-structured.structured-tree,
+.metabrowser-diff-host .diff-structured.structured-tree {
+  overflow: clip;
+}
+
 .metabrowser-diff-host .diff-structured .tree-viewport-flat {
   height: auto;
   overflow: visible;
@@ -888,12 +904,14 @@
 }
 
 .metabrowser-diff-host :is(.diff-structured .srow-change-added, .diff-frontmatter-added) {
-  border-inline-start-color: var(--diff-add-gutter);
+  --diff-entry-gutter: var(--diff-add-gutter);
+  border-inline-start-color: var(--diff-entry-gutter);
   background: var(--diff-add-row-bg);
 }
 
 .metabrowser-diff-host :is(.diff-structured .srow-change-removed, .diff-frontmatter-removed) {
-  border-inline-start-color: var(--diff-del-gutter);
+  --diff-entry-gutter: var(--diff-del-gutter);
+  border-inline-start-color: var(--diff-entry-gutter);
   background: var(--diff-del-row-bg);
 }
 
@@ -937,20 +955,23 @@
   color: var(--muted);
 }
 
-/* A changed key of front matter: its term carries the gutter, and its value the row's
-   ground, across the disclosure's two columns. */
-.metabrowser-diff-host .diff-markdown-frontmatter dl {
-  column-gap: 0;
+/* A newline in a projected value is part of the change. The Values grid still wraps
+   an unbroken value at the cell's edge. */
+.metabrowser-diff-host .diff-markdown-frontmatter .tok-string {
+  white-space: pre-wrap;
 }
 
-/* The disclosure's column gap, as the term's padding, so a changed key's band is one. */
-.metabrowser-diff-host .diff-markdown-frontmatter dt {
-  border-inline-start: var(--diff-change-gutter-width) solid transparent;
-  padding-inline: 4px 0.75rem;
+/* The field header anchors the change gutter without moving either cell's content. */
+.metabrowser-diff-host :is(.diff-frontmatter-added, .diff-frontmatter-removed) > th {
+  position: relative;
 }
 
-.metabrowser-diff-host .diff-markdown-frontmatter .kpress-frontmatter {
-  margin: 0;
+.metabrowser-diff-host :is(.diff-frontmatter-added, .diff-frontmatter-removed) > th::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: var(--diff-change-gutter-width) solid var(--diff-entry-gutter);
 }
 
 @media (forced-colors: active) {
@@ -964,7 +985,10 @@
       .diff-frontmatter-added,
       .diff-frontmatter-removed
     ) {
-    border-inline-start-color: CanvasText;
+    --diff-entry-gutter: CanvasText;
+  }
+  .metabrowser-diff-host .diff-frontmatter-removed > th::before {
+    border-inline-start-style: dashed;
   }
   .metabrowser-diff-host .diff-markdown-removed del {
     text-decoration-color: CanvasText;

@@ -44,9 +44,8 @@ Source exposes differences in spelling and layout.
   [Structured manifest](../../../../src/metabrowser/builtin_plugins/structured/manifest.toml),
   [node model](../../../../src/metabrowser/structured_nodes.py), and
   [core table renderer](../../../../src/metabrowser/static/structured-node-table.js).
-- Metabrowser enhances the closed KPress Frontmatter disclosure with Values, Tree, and
-  Source when a Markdown file provides frontmatter.
-  Opening it requests the bounded projection.
+- Metabrowser opens the Frontmatter disclosure in Values when a Markdown file provides
+  frontmatter. The initial Values draw requests a bounded projection.
   Switching to Tree or Source retains the selected value.
   The main app provides the Values, Tree and Source renderers and the revision-aware
   page reader. The Markdown plugin connects them to the disclosure and file envelope.
@@ -95,16 +94,37 @@ container.
 | Empty mapping or sequence | Empty-state text identifies the container kind | Tree and Source remain available |
 | Multi-document YAML | A document index with ordered, individually addressable roots | Open a document using the same shape rules |
 
-The node table renders the initial preview at `PREVIEW_DEPTH` in
-`structured-node-table.js`. Each page reserves its root rows first and shares the
+The node table requests `PREVIEW_DEPTH` and `VALUES_PAGE_SIZE` from
+`structured-node-table.js`. The projection reserves its root rows first and shares the
 remaining `PAGE_MAX` rows among sibling containers.
-A disclosure chevron expands the rows below its field in place.
-It keeps focus on that control and leaves the surrounding rows visible.
-A compact JSON preview identifies the value in the disclosure.
-A condensed preview uses an ellipsis and gives the total number of keys or items.
-The chevron follows the text, and the control fits the existing row height.
-Use More to page through a branch beyond its preview.
-Tree keeps its disclosure, expansion and virtualization behavior.
+An inline preview opens a branch only when it includes the whole first page.
+A shorter preview can label a collapsed branch.
+Opening that branch reads its first page directly, so a small mapping’s keys appear
+together.
+
+The Values projection provides a compact preview in the file or excerpt’s format.
+It includes keys and values even when the inline row budget leaves a branch collapsed.
+YAML displays ordinary strings plainly and quotes strings that need it.
+JSON preserves its quoting conventions.
+An ellipsis marks omitted text.
+
+The preview, muted count, and trailing chevron form one flat disclosure.
+Clicking the preview expands or collapses the branch in place, and the same control
+retains keyboard focus.
+Field labels, cell values, and preview tokens share the Tree’s syntax palette.
+Keys use `--weight-normal` and scalar values use `--weight-bold`. Array indexes and
+counts remain muted, and the copy control is separate.
+
+Nested fields and sequence indexes keep the table’s cell inset and add one
+`--tree-indent` step per level.
+An indented ellipsis and **More…** follow the visible entries when more remain.
+In the root or a branch, **More…** adds as many immediate siblings as are already
+visible, or all remaining siblings if fewer.
+The renderer fills that batch with bounded reads and appends it in source order,
+preserving existing rows and open descendants.
+Failed reads leave the current rows available for retry.
+Document changes cancel pending reads and reset the visible rows.
+Oversized-file **Load more** remains a separate file-level action.
 
 Three levels show the useful nested fields in the Universe People sample without
 reaching the inline row cap.
@@ -125,8 +145,11 @@ the original input. Visual wrapping or highlighting never changes the copy.
 
 Values reveals a copy icon beside each scalar key and value when hovered or focused.
 Copy key uses the decoded field name, and Copy index uses the displayed sequence index.
-Copy value uses the scalar text, including decoded strings and the original precision of
-numbers. A scalar at the root offers only Copy value.
+Copy value uses the displayed scalar text, including decoded strings and the original
+precision of numbers.
+For a YAML timestamp, Copy value uses the decoded scalar.
+Source retains the original tag and quoting.
+A scalar at the root offers only Copy value.
 Copy subtree on a complete container reads a standalone YAML or JSON fragment on demand
 at the displayed revision.
 A mapping entry includes its field key and complete value.
@@ -135,8 +158,12 @@ page.
 An incomplete container has no whole-subtree action, and its complete children keep
 their copy actions. Hovering a field reveals its action without shading the row.
 The shared record grid uses the item’s source position even when rows are sorted or
-filtered. Row copy produces a standalone fragment, adding enclosing syntax or restoring
-indentation where needed.
+filtered. Row copy preserves authored syntax when possible and produces a semantically
+equivalent standalone fragment, adding enclosing syntax or restoring indentation where
+needed. YAML row copy may reserialize a value when its original surrounding context is
+needed to parse it.
+A reserialized timestamp row preserves the native YAML timestamp type
+and value; its explicit tag or quoting may change.
 The Source tab remains available for an exact excerpt.
 The record grid can still browse some files outside the ordered projection’s budgets.
 It also reads standalone JSON5 record lists and YAML record lists with aliases when a
@@ -155,11 +182,12 @@ Unicode escapes that parse to the same string.
 Keep parser semantics explicit for format-specific values, multiline scalars, multiple
 documents, numeric precision and permitted JSON extensions.
 Preserve the source spelling of values that a browser number cannot represent
-faithfully. Handle duplicate or non-string keys, unresolved tags and cyclic aliases
-explicitly: preserve a distinguishable node and location where supported, or return a
-diagnostic and exact Source.
-Never silently overwrite keys, coerce distinct keys into one row or recursively expand
-an alias cycle.
+faithfully. Values shows valid YAML timestamps as text using the authored spelling.
+Source preserves the exact timestamp token, including any explicit tag or quotes.
+Handle duplicate or non-string keys, unresolved tags and cyclic aliases explicitly:
+preserve a distinguishable node and location where supported, or return a diagnostic and
+exact Source. Never silently overwrite keys, coerce distinct keys into one row or
+recursively expand an alias cycle.
 
 ## Source Identity and Embedding
 
@@ -179,6 +207,10 @@ It cannot claim reconstructed text as Source.
 | Rendered structured or Markdown diff | Keep change marks, current-side filtering, folds, side labels and the enclosing comparison. Values, Tree and Source act on the selected side or paired entries; unchanged context may remain collapsed | Exact base or head range, including deleted values from base and added values from head; a merged projection alone cannot supply either side’s original text |
 | Embedded value or collection cell | Use the same tabs and recursive layout inside the host’s detail surface. A plugin can add validation, references and field descriptions around it | Original backing file and field range when reliably identified. A repaired, inferred or projected value identifies its provenance and any difference from the original |
 
+The [front matter sizing rules](../../../design-system.md#section-disclosure-headers)
+apply to regular Markdown and Markform documents.
+The viewport budget belongs to the renderer and does not limit the source or the fields
+available to the reader.
 A malformed fenced region shows a scoped diagnostic and its source while the readable
 Markdown body remains available.
 Recognize frontmatter only at the host’s document boundary.
@@ -206,7 +238,7 @@ The shared partial-file notice offers **Load more** when the server reports a la
 window. That request can complete a moderately sized file or produce a larger preview of
 a much bigger one. Expansion, pagination, and row copying keep the chosen window and
 check the original file revision.
-The terminal notice keeps **Open Source** available when the preview reaches its limit.
+The terminal notice keeps **View Source** available when the preview reaches its limit.
 The input limits and measurements are recorded next to `projection_byte_limit` in
 [`structured_nodes.py`](../../../../src/metabrowser/structured_nodes.py).
 Full Values paging will need a bounded parser or position index that can address later
