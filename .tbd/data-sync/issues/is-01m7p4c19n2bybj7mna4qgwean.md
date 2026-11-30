@@ -5,7 +5,7 @@ title: "fdu-swap groundwork stack on the Python provider: updated to main 2026-1
 kind: epic
 status: in_progress
 priority: 1
-version: 23
+version: 29
 spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 refs:
   - kind: other
@@ -16,6 +16,21 @@ refs:
     url: https://github.com/jlevy/metabrowser/pull/520
     title: fdu provider groundwork overview
     at: 2026-11-20T23:49:36.818Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/975
+    at: 2026-11-30T06:54:15.744Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/976
+    at: 2026-11-30T06:54:17.021Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/981
+    at: 2026-11-30T08:21:11.230Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/982
+    at: 2026-11-30T08:21:12.634Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/983
+    at: 2026-11-30T08:21:14.066Z
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -35,10 +50,11 @@ child_order_hints:
   - is-01m8n7bdv07sy0000dabvd59gv
   - is-01m8n7bf2008cajx375jcy7whr
   - is-01m8n7bg42m13t0veqd2anmskh
+  - is-01m8nq7332y21ncwk9yvwy8b89
 hold: null
 hold_until: null
 created_at: 2026-11-18T01:29:34.261Z
-updated_at: 2026-11-30T04:44:26.192Z
+updated_at: 2026-11-30T08:21:14.066Z
 started_at: 2026-11-18T01:29:34.982Z
 ---
 User request 2026-11-18: 'make sure everything is ready to merge incrementally ... the parts that are possible to merge incrementally with no real operational change (cleanups and refactors with the pure Python backend), and then make the switchover something we could delay for the next release.' Mode: merge-ready (review-and-merge-prs). The nine stack PRs (#498, #501, #502, #503, #507, #508, #518, #519, #520) add no fdu provider, flag, or extra; the switchover (mb-urh5 thin adapter + experimental flag + extra, mb-e9uw macOS preference, and any default change) stays out of this release.

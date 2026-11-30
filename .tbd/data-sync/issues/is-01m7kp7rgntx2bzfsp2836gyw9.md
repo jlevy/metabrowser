@@ -3,9 +3,9 @@ type: is
 id: is-01m7kp7rgntx2bzfsp2836gyw9
 title: Thin fdu adapter with factory entry, flag, and extra (R10, R11, R14)
 kind: feature
-status: open
+status: in_progress
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies:
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m7kp7s7mp21yntm16hx21cv6
 parent_id: is-01m0r8xt95921dabcddjjm7csf
 created_at: 2026-11-17T02:44:05.269Z
-updated_at: 2026-11-30T04:44:47.204Z
+updated_at: 2026-11-30T07:55:23.603Z
 ---
 In one change: providers/fdu_inventory.py answering natively or failing typed per unsupported kind (D12), the fdu factory entry behind the selection surface from mb-d58g (adds only the enum member, a lazy import, and the 'known but not installed' typed error), the metabrowser[fdu] extra with exact pin, environment marker, and supply-chain review, and a Linux CI job running conformance, product suites and the digest differential. Moved-version route handling is done by mb-e19z (#520). Blocked upstream (2026-11-30 review): fdu refuses Metabrowser's schema-5 registry (F1), observed open fails with EACCES on any unreadable directory, and the open-time group mb-xd56. See docs/project/research/research-2026-11-17-fdu-backend-revisited.md, The Production Adapter, and docs/project/reviews/review-2026-11-30-fdu-integration.md.
 
