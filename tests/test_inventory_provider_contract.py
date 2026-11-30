@@ -7,6 +7,7 @@ import asyncio
 import inspect
 import itertools
 import os
+import shutil
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -66,6 +67,7 @@ from metabrowser.inventory_engine.contract import (
     NavigationQuery,
     ObservationKind,
     PriorityRequest,
+    ProviderDiagnostics,
     QueryKind,
     QueryLimitProjection,
     QueryWorkLimitError,
@@ -83,6 +85,7 @@ from metabrowser.inventory_engine.contract import (
     TreeGroupFilter,
     TreeGroupProjection,
     VersionUnavailableError,
+    WatchState,
     WorkCounters,
     canonical_inventory_name,
     canonical_inventory_path,
@@ -137,6 +140,7 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
         "test_provider_close_joins_change_delivery_and_is_idempotent",
         "test_provider_lifecycle_is_monotonic_and_one_handle_keeps_one_session",
+        "test_provider_observes_entries_that_change_kind",
     }
 )
 
@@ -2284,3 +2288,194 @@ def test_grouped_tree_queries_are_validated() -> None:
             matching_bytes=0,
             next_page="token",
         )
+
+
+# How long a case waits for a provider's own change stream to deliver what it is waiting
+# for. A native observer delivers within its batching delay (the Python watcher's
+# `watchfiles.awatch` yields 50 ms after the last change it sees), so this bounds a loaded
+# runner rather than the observer; a change the stream never delivers fails at it.
+_STREAM_WAIT_S = 10.0
+
+
+def _entry_reads(*paths: str) -> tuple[EntryQuery, ...]:
+    return tuple(EntryQuery(query_id=f"/{path}", path=path) for path in paths)
+
+
+def _disk_facts(root: Path, path: str) -> tuple[object, ...] | None:
+    """What the filesystem holds at *path* below *root*, as `_read_facts` reads an entry:
+    a leaf's size, or a directory's regular files and bytes below it; ``None`` if absent.
+    """
+
+    native = root / path if path else root
+    if not os.path.lexists(native):
+        return None
+    if not native.is_dir() or native.is_symlink():
+        return ("file", native.lstat().st_size)
+    sizes = [
+        (Path(directory) / name).lstat().st_size
+        for directory, _directories, names in os.walk(native)
+        for name in names
+        if (Path(directory) / name).is_file() and not (Path(directory) / name).is_symlink()
+    ]
+    return ("dir", len(sizes), sum(sizes))
+
+
+def _read_facts(result: ReadResult, path: str) -> tuple[object, ...] | None:
+    """The same facts from an entry read of *path*; ``None`` when it is absent."""
+
+    projection = cast("EntryProjection", result.projection(f"/{path}"))
+    entry = projection.entry
+    if entry is None:
+        return None if projection.presence is EntryPresence.ABSENT else ("unknown",)
+    if entry.type is EntryType.DIRECTORY:
+        return ("dir", entry.total_files, entry.total_size)
+    return ("file", entry.size)
+
+
+async def _open_stream(handle: InventoryHandle) -> AsyncGenerator[ChangeBatch]:
+    """*handle*'s change stream after a checkpoint read's cursor.
+
+    A stream opened ``after=None`` starts wherever the provider is when its iterator
+    first runs, so a batch between a read and that first wait would be lost; a cursor
+    replays it.
+    """
+
+    cursor = (await handle.read(ReadRequest())).cursor
+    return cast("AsyncGenerator[ChangeBatch]", handle.changes(after=cursor))
+
+
+async def _read_until(
+    handle: InventoryHandle,
+    stream: AsyncIterator[ChangeBatch],
+    request: ReadRequest,
+    done: Callable[[ReadResult], bool],
+    *,
+    waiting_for: str,
+) -> ReadResult:
+    """Read *request* again after each batch *stream* delivers, until *done* holds of one.
+
+    *stream* is the handle's own change stream, opened before the change being waited
+    for, so no batch is missed between a read and the next wait: the wait is on the
+    provider's delivery, never on a fixed delay, and it is bounded by `_STREAM_WAIT_S`.
+    """
+
+    result = await handle.read(request)
+    try:
+        async with asyncio.timeout(_STREAM_WAIT_S):
+            while not done(result):
+                await anext(stream)
+                result = await handle.read(request)
+    except TimeoutError:
+        raise AssertionError(
+            f"the change stream never delivered {waiting_for}: {result.state}, {result.projections}"
+        ) from None
+    return result
+
+
+async def _observer_state(handle: InventoryHandle) -> tuple[IndexState, ProviderDiagnostics]:
+    result = await handle.read(ReadRequest(queries=(DiagnosticsQuery(query_id="diagnostics"),)))
+    diagnostics = result.projection("diagnostics")
+    assert isinstance(diagnostics, DiagnosticsProjection)
+    return result.state, diagnostics.payload
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_entries_that_change_kind(
+    provider_factory: Callable[[], InventoryBackend],
+    tmp_path: Path,
+) -> None:
+    """A directory replaced by a file of the same name, or by a symbolic link to another
+    directory, or moved out of the root with a file put in its place, and a file replaced
+    by a directory, are observed live, and observation goes on after each: a read
+    converges on the filesystem about the entry, what was below it, and the root's
+    totals, and a later change is observed too.
+
+    A change below the replaced directory is reported for a path whose parent is now a
+    file, so verifying it meets "not a directory" rather than "not found", an ordinary
+    answer that ended the Python watcher until it took it for an absent path. Below the
+    link, such a path names another directory's entry, and below the directory moved
+    away, nothing is reported at all: only the entry's own change says that what was
+    below it is gone.
+    """
+
+    root = tmp_path / "root"
+    away = tmp_path / "away"
+    for name in ("swapped", "linked", "moved"):
+        (root / name / "inner").mkdir(parents=True)
+        (root / name / "inner" / "x.txt").write_bytes(b"x")
+        (root / name / "y.txt").write_bytes(b"yy")
+    (root / "other").mkdir()
+    (root / "other" / "o.txt").write_bytes(b"o")
+    (root / "grown").write_bytes(b"a file first")
+    away.mkdir()
+
+    def swap_directory_for_file() -> None:
+        shutil.rmtree(root / "swapped")
+        (root / "swapped").write_bytes(b"a file now")
+
+    def swap_directory_for_link() -> None:
+        shutil.rmtree(root / "linked")
+        (root / "linked").symlink_to("other", target_is_directory=True)
+
+    def move_directory_away_for_file() -> None:
+        (root / "moved").rename(away / "moved")
+        (root / "moved").write_bytes(b"a file in its place")
+
+    def swap_file_for_directory() -> None:
+        (root / "grown").unlink()
+        (root / "grown" / "inner").mkdir(parents=True)
+        (root / "grown" / "inner" / "z.txt").write_bytes(b"zzz")
+
+    def replaced(name: str) -> tuple[str, ...]:
+        return (name, f"{name}/inner", f"{name}/inner/x.txt", f"{name}/y.txt", "")
+
+    steps: tuple[tuple[str, Callable[[], object], tuple[str, ...]], ...] = (
+        ("a directory replaced by a file", swap_directory_for_file, replaced("swapped")),
+        ("a directory replaced by a link", swap_directory_for_link, replaced("linked")),
+        (
+            "a directory moved away and a file put in its place",
+            move_directory_away_for_file,
+            replaced("moved"),
+        ),
+        (
+            "a file replaced by a directory",
+            swap_file_for_directory,
+            ("grown", "grown/inner", "grown/inner/z.txt", ""),
+        ),
+        (
+            "a change after all of them",
+            lambda: (root / "after.txt").write_bytes(b"after"),
+            ("after.txt", ""),
+        ),
+    )
+
+    def converged(paths: tuple[str, ...]) -> Callable[[ReadResult], bool]:
+        return lambda result: all(
+            _read_facts(result, path) == _disk_facts(root, path) for path in paths
+        )
+
+    async def run() -> tuple[IndexState, ProviderDiagnostics]:
+        handle = await _open_settled_provider(
+            provider_factory, root, config=InventoryConfig(watch_mode="native")
+        )
+        stream = await _open_stream(handle)
+        try:
+            for name, change, paths in steps:
+                change()
+                await _read_until(
+                    handle,
+                    stream,
+                    ReadRequest(queries=_entry_reads(*paths)),
+                    converged(paths),
+                    waiting_for=name,
+                )
+            return await _observer_state(handle)
+        finally:
+            await stream.aclose()
+            await handle.close()
+
+    state, diagnostics = asyncio.run(run())
+    # The observer still runs, so answers are fresh and no observation gap is reported.
+    assert (state.phase, state.freshness) == (LifecyclePhase.WATCHING, Freshness.FRESH)
+    assert diagnostics.watch_state is WatchState.RUNNING
+    assert IssueCode.OBSERVATION_GAP not in {issue.code for issue in state.issues}

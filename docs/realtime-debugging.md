@@ -349,6 +349,10 @@ For a tree row that does not update:
    for the Python engine.
 2. Read `/api/capabilities`: the watcher’s mode and state, and `events.stream`. A failed
    watch reports `failed` there and in the server log, and `events.stream` is `off`.
+   With the Python engine, one directory the server cannot read stops live updates for
+   the whole folder: the backend’s reason is `watch-refused`, and the log names the
+   directory. A tree moved into the folder later that holds an unreadable directory is
+   not reported, and part of it can go unwatched.
 3. Check `/_debug/inventory` for the provider’s state and version, then request the
    entry through its ordinary route, such as `/api/tree?path=…`.
 4. Read the `/api/events` stream for the snapshot, a change naming the path, or a

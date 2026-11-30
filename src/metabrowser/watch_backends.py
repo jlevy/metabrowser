@@ -29,6 +29,25 @@ default filter, ``watchfiles.DefaultFilter``, which drops changes under director
 as ``node_modules`` and ``__pycache__`` that the walker does index; those paths are not
 observed live.
 
+A native recursive watch is ``notify``'s (8.0.0, the version ``watchfiles`` 1.2.0 builds
+on). On inotify it walks the tree as it installs, following symbolic links to
+directories, and adds a watch to each directory it meets. A directory this process cannot
+read refuses its watch, and that refusal refuses the whole recursive watch: nothing is
+watched. :func:`run_watcher` ends observation then, announced, with a failed status that
+names the refused directory when ``notify`` names one the inventory can show
+(``WatcherStatus.unreadable``). Two limits of ``notify`` remain:
+
+* A refusal is seen only as the watch installs. A tree created or moved in later that
+  holds an unreadable directory is watched by ``notify``'s own walk, which drops the
+  refusal, and every directory after it in that walk goes unwatched without notice
+  (``mb-vw0s``). An exhausted inotify watch limit likewise ends observation only when
+  the watch installs.
+* inotify gives a symbolic link to a directory and the directory one watch, named by
+  whichever path added it last and removed with either, so a change below a directory
+  that a link also leads to can arrive under the link's name, and removing or
+  retargeting the link can stop changes in the directory from arriving (``mb-oeiz``).
+  ``watchfiles`` does not expose ``notify``'s ``follow_symlinks``.
+
 Output: each detected batch resolves to bounded, deduplicated relative paths and
 observation labels. Watch labels are hints, not truth: the owning provider must stat and
 reconcile each path before publishing a change.
@@ -43,6 +62,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Collection
@@ -109,12 +129,24 @@ WatchMode = Literal["native", "polling"]
 
 @dataclass(frozen=True, slots=True)
 class WatcherStatus:
-    """Provider-facing observation health without application wire types."""
+    """Provider-facing observation health without application wire types.
+
+    ``refused`` says the backend refused the watch for permission, as a directory this
+    process cannot read refuses a recursive native one, and ``unreadable`` names that
+    directory, as a canonical path below the root (``""`` for the root itself), where
+    the backend named one the inventory can show; otherwise it is ``None``.
+    """
 
     mode: WatchMode
     state: Literal["running", "failed"]
     reason: str
     detail: str = ""
+    refused: bool = False
+    unreadable: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.unreadable is not None and not self.refused:
+            raise ValueError("only a refused watch names an unreadable directory")
 
 
 def _longest_prefix_fs(target: str, entries: list[tuple[str, str]]) -> str:
@@ -220,14 +252,25 @@ def select_watch_mode(path: Path) -> tuple[WatchMode, str]:
 def _abs_to_rel(root: Path, abs_path: str) -> str | None:
     """Convert an absolute path emitted by watchfiles to a
     posix-style relative path under *root*. Returns None when
-    the path falls outside the root (shouldn't happen with a
-    properly-rooted watcher but defensive)."""
+    the path falls outside the root, as one reached through a
+    symbolic link to a directory elsewhere does.
 
+    Only the directories above the changed entry are resolved. The native watch follows
+    links to directories and names a change below one through the link, which resolving
+    the parent maps to where it is; but an event about a link itself names the link, and
+    resolving it too would name its target instead, so a link made or removed was never
+    observed. A link loop above the entry cannot be resolved (Python 3.12 raises
+    RuntimeError for one), and nothing below a loop exists to change.
+    """
+
+    path = Path(abs_path)
+    if path == root:
+        return ""
     try:
-        rel = Path(abs_path).resolve().relative_to(root.resolve())
-    except ValueError:
+        rel = path.parent.resolve().relative_to(root.resolve()) / path.name
+    except (ValueError, OSError, RuntimeError):
         return None
-    return rel.as_posix() if str(rel) != "." else ""
+    return rel.as_posix()
 
 
 async def _emit_for_path(
@@ -318,6 +361,48 @@ async def _emit_batch(
             LOG.debug("watcher: submitted rel=%s kind=%s", rel, observation.kind)
 
 
+# ``notify`` names the paths an error is about after " about ", in Rust's debug form of a
+# list (``error.rs``), and a refused recursive watch names the directory that refused it
+# (``inotify.rs``, ``add_single_watch``). Only one plain path is read: that form escapes a
+# quote or a backslash in a name, so such a name stays unnamed rather than guessed.
+_REFUSED_PATH = re.compile(r' about \["([^"\\]+)"\]\Z')
+
+
+def _refused_directory(
+    root: Path, error: PermissionError, hidden_allowlist: Collection[str] | None
+) -> str | None:
+    """The canonical path below *root* of the directory whose refusal *error* reports,
+    where the inventory can show it: inside the root, reached through no link, and in no
+    hidden segment; ``None`` when the refusal names no such directory."""
+
+    found = _REFUSED_PATH.search(str(error))
+    if found is None:
+        return None
+    path = Path(found[1])
+    try:
+        # notify's walk follows links, so it can name a directory through one; the
+        # inventory does not, so such a path is no entry of its own.
+        if path.resolve() != path:
+            return None
+        rel = path.relative_to(root).as_posix()
+    except (ValueError, OSError, RuntimeError):
+        return None
+    if rel == ".":
+        return ""
+    if not _is_visible_segment(rel, hidden_allowlist):
+        return None
+    return canonical_inventory_path(rel)
+
+
+def _sole_error(error: BaseException) -> BaseException:
+    """The one error inside any group that holds only it, as the group ``watchfiles``'
+    worker thread raises around a backend error, or *error* itself."""
+
+    while isinstance(error, BaseExceptionGroup) and len(error.exceptions) == 1:
+        error = error.exceptions[0]
+    return error
+
+
 async def run_watcher(
     *,
     root: Path,
@@ -330,9 +415,10 @@ async def run_watcher(
     handle; cancel and join it when the handle closes.
 
     Selects native vs polling automatically (override via *mode*
-    for tests). A watch-backend failure or an incompletely submitted
-    batch ends the watch: the backend cannot prove that later changes
-    form a lossless suffix. The gap is announced rather than left silent, because
+    for tests). A watch-backend failure, a watch refused for
+    permission, or an incompletely submitted batch ends the watch: the
+    backend cannot prove that later changes form a lossless suffix.
+    The gap is announced rather than left silent, because
     everything downstream reads a still-answering index as a
     current one. Terminating cleanly on cancellation is critical
     so the lifespan teardown completes.
@@ -410,8 +496,13 @@ async def run_watcher(
         if not consumer.cancelled():
             try:
                 consumer.result()
-            except Exception:
-                LOG.exception("watcher failed while stopping at %s mode=%s", root, mode)
+            except Exception as error:
+                if isinstance(_sole_error(error), PermissionError):
+                    # A refusal the watch met before the stop: the filesystem's
+                    # condition, which the stop makes moot, not a fault in this code.
+                    LOG.debug("watcher refused before it stopped at %s: %s", root, error)
+                else:
+                    LOG.exception("watcher failed while stopping at %s mode=%s", root, mode)
         LOG.debug("watcher cancelled")
         raise
     except Exception as error:
@@ -420,16 +511,31 @@ async def run_watcher(
         # requests keep being answered, and conditional ones keep answering
         # "not modified" — truthfully about the index, which has stopped
         # being about the filesystem. Exhausting the inotify watch limit on
-        # a large tree lands here. Say so loudly and on the event stream.
-        LOG.exception("watcher stopped at %s mode=%s; live updates have ended", root, mode)
-        on_status(
-            WatcherStatus(
+        # a large tree while the watch installs lands here, and so does a
+        # directory this process cannot read. Say so loudly and on the event stream.
+        cause = _sole_error(error)
+        if isinstance(cause, PermissionError):
+            # A condition of the filesystem the status reports, not a fault in this code.
+            LOG.warning(
+                "watcher stopped at %s mode=%s: %s; live updates have ended", root, mode, cause
+            )
+            status = WatcherStatus(
+                mode=mode,
+                state="failed",
+                reason="watch-refused",
+                detail=f"{type(cause).__name__}: {cause}",
+                refused=True,
+                unreadable=_refused_directory(root, cause, hidden_allowlist),
+            )
+        else:
+            LOG.exception("watcher stopped at %s mode=%s; live updates have ended", root, mode)
+            status = WatcherStatus(
                 mode=mode,
                 state="failed",
                 reason="watch-failed",
-                detail=f"{type(error).__name__}: {error}",
+                detail=f"{type(cause).__name__}: {cause}",
             )
-        )
+        on_status(status)
         return
 
 

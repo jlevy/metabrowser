@@ -67,16 +67,45 @@ before the walk begins, so no path is scanned before the watch boundary exists.
   and editor and bytecode files such as `*.pyc`, `*.swp`, and `*~`. The walker indexes
   `node_modules` and `__pycache__`, so changes there are not seen live; they appear when
   a rewalk of an enclosing directory reaches them, or on the next open.
-- **Normalization.** `_observations_for_batch` maps each path into the root, drops the
-  root itself and anything under a hidden segment, keeps one observation per path, and
-  escapes the path to its canonical identity.
-  `_emit_batch` submits observations in chunks of at most `MAX_COMMAND_PATHS` through
-  `refresh()`, which stats each path before applying it.
-- **Failure.** A backend error, an exhausted inotify watch limit among them, or a
-  receipt that does not accept every observation ends observation.
+- **Normalization.** `_observations_for_batch` maps each path into the root, resolving
+  the directories above it but not the entry itself, so a change to a symbolic link
+  names the link rather than its target; it drops the root itself and anything under a
+  hidden segment, keeps one observation per path, and escapes the path to its canonical
+  identity. `_emit_batch` submits observations in chunks of at most `MAX_COMMAND_PATHS`
+  through `refresh()`, which stats each path before applying it.
+  A path the stat finds gone, or below a file, a link loop, or a directory it can no
+  longer search, is absent (`_hidden_from_stat` says where a walk records it otherwise),
+  so an ordinary race no longer ends observation.
+  A directory the stat finds replaced by a file or a link is removed with everything
+  below it, since a directory moved away reports no change for its contents.
+- **Failure.** A backend error, an inotify watch limit exhausted while the watch
+  installs, or a receipt that does not accept every observation ends observation.
   The watcher reports `failed`; the store marks freshness stale with an
   `observation_gap` issue.
   Nothing retries it.
+- **An unreadable directory.** The native recursive watch is `notify`’s, which walks the
+  tree as it installs, following symbolic links to directories, and a directory the
+  process cannot read refuses the whole watch, so nothing is watched.
+  The watcher ends observation then, announced: its status says the watch was refused
+  (reason `watch-refused`) and names the directory, which the store reports as a
+  `permission` issue at its path beside the observation gap, and the log says so on one
+  line without a traceback.
+  `_refused_directory` reads the directory from `notify`’s error and names only one the
+  inventory shows: inside the root, reached through no link, and in no hidden segment;
+  any other refusal is a `permission` issue with no path.
+  Nothing watches around such a directory.
+  A polled root ends observation at an unreadable directory too, since the polling
+  backend reports it as an error on its scan, but as an ordinary failure, naming no
+  directory.
+- **What `notify` cannot report.** A refusal is seen only as the watch installs.
+  `notify` drops a refused watch of a directory created or moved in later, so a tree
+  that arrives holding an unreadable directory goes partly unwatched without notice, as
+  does a directory added after an inotify watch limit is exhausted (`mb-vw0s`). And
+  inotify gives a symbolic link to a directory and the directory one watch, named by
+  whichever path added it last and removed with either, so a change below a directory a
+  link also leads to can arrive under the link’s name, and removing or retargeting the
+  link can stop changes in the directory from arriving (`mb-oeiz`); `watchfiles` does
+  not expose `notify`’s `follow_symlinks`.
 - **What it reports.** The watcher’s own states (`WatcherStatus`, and the store’s `off`
   and `starting`) and modes (`native`, `polling`, and `auto` while it chooses) map onto
   the contract’s `WatchState` and `WatchMode` through `_WATCH_STATES` and `_WATCH_MODES`
@@ -87,6 +116,8 @@ before the walk begins, so no path is scanned before the watch boundary exists.
 - **Stopping.** Cancellation sets a cooperative stop event and joins the consumer until
   it has left `awatch`, rather than abandoning the Rust-backed iterator, which could
   race event-loop teardown on free-threaded Python.
+  A refusal the consumer met before the stop is logged at debug, not as an error, since
+  the stop makes it moot.
 
 A refreshed path that is a directory, a newly created one included, is ingested by
 `rewalk_subtree`, which walks that directory’s subtree.

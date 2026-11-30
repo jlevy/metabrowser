@@ -493,6 +493,7 @@ verifies that every row resolves to a provider-parametrized test in
 | `test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint` |
 | `test_provider_close_joins_change_delivery_and_is_idempotent` |
 | `test_provider_lifecycle_is_monotonic_and_one_handle_keeps_one_session` |
+| `test_provider_observes_entries_that_change_kind` |
 
 ## References
 
