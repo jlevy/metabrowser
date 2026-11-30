@@ -446,7 +446,7 @@ In this order. The owner’s approvals, O7, come at steps 1, 3, and 8, and O8 is
 
    ```shell
    gh release create "macos-v$V" --draft --verify-tag --latest=false \
-     --title "Metabrowser for macOS $V" --notes-file NOTES.md \
+     --title "Metabrowser for macOS $V" --notes-file "apps/macos/release-notes/$V.md" \
      "apps/macos/build/Metabrowser-$V-arm64.dmg" \
      "apps/macos/build/Metabrowser-$V-arm64.dmg.sha256"
    ```
@@ -546,30 +546,18 @@ which this one does not repeat.
 
 ### Release Notes
 
-The notes follow [Release Notes](../../docs/publishing.md#release-notes), from this
-template:
+Keep one approved note per app release under `apps/macos/release-notes/`, named by the
+app version. Use the [0.1.0 draft](release-notes/0.1.0.md) as the first-release example.
 
-````markdown
-An alpha preview of Metabrowser for macOS, the native app for browsing folders with
-Metabrowser. It runs your own installation of `metab`; [the installation
-guide](https://github.com/jlevy/metabrowser/blob/main/docs/installation.md) says which
-macOS and which `metab` it needs.
+Review the [native fragments](changelog.d/README.md) and the delta from the previous
+`macos-v` tag. State the app’s OS and hardware requirements, its minimum CLI, and any
+capabilities that need a newer CLI. Group user-facing changes as described in
+[Release Notes](../../docs/publishing.md#release-notes), then give the checksum and
+release-asset verification commands.
+Link the same-product comparison, or the tag’s source for the first release.
 
-## Changes
-
-- One line per user-visible change, compatibility note, or important fix.
-
-## Verify the Download
-
-```shell
-shasum -a 256 -c Metabrowser-X.Y.Z-arm64.dmg.sha256
-gh release verify-asset macos-vX.Y.Z Metabrowser-X.Y.Z-arm64.dmg --repo jlevy/metabrowser
-```
-
-**Full changes:** https://github.com/jlevy/metabrowser/compare/macos-vPREVIOUS...macos-vX.Y.Z
-````
-
-The first release has no previous tag, so its notes link the tag’s tree instead.
+Commit the notes in the app’s preparation PR. The draft uses that exact note file from
+`RELEASE_COMMIT`.
 
 ### The Approval Record
 
@@ -579,6 +567,8 @@ Each release keeps a record, in its tracking issue, of:
 - the tag’s SHA as `gh api` reported it after creating it;
 - the doctor’s report from the preflight, and both `notary record:` lines;
 - the image’s SHA-256, and who approved it and the notes, and when;
+- the exact published CLI versions used to check the download, including the supported
+  minimum and any newer version recommended in the notes;
 - the download check’s output on the draft and on the published release, and the launch
   record `LAUNCH=1` prints;
 - O8’s result: the Mac or VM, its macOS version, and the offline launch;

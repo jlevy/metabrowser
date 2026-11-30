@@ -145,13 +145,12 @@ this repository’s structural facts and standing answers.
   [the map](docs/project/architecture/arch-views-models-routes.md) in the same change.
 - Never add credentials, private organization or repository names, private issue IDs,
   personal absolute paths, customer data, or copied operational artifacts.
-- Write a changelog entry as a fragment, its own file `changelog.d/<bead>.md` holding
-  the bullets Unreleased would have had, and never add one to `CHANGELOG.md`; a release
-  assembles them. One file per change, because `CHANGELOG.md` conflicted on every merge
-  to `main` while each open pull request added at the top of Unreleased, and GitHub’s
-  server-side merge ignores `merge=union`. `make lint-check` fails a branch whose
-  Unreleased section gains an entry; [changelog.d/README.md](changelog.d/README.md) has
-  the rules.
+- Write each user-visible release entry as a fragment in the queue for its build
+  product. The [CLI queue](changelog.d/README.md) feeds `CHANGELOG.md`, and the
+  [native queue](apps/macos/changelog.d/README.md) feeds the macOS release notes.
+  One file per change avoids conflicts between open pull requests.
+  A release preparation PR assembles its own queue.
+  `make lint-check` checks both queues and the CLI changelog.
 
 ## Durable Storage
 

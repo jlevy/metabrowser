@@ -777,17 +777,13 @@ fix where practical, keep implementation, documentation, and public-hygiene chan
 together when they describe one contract, and review the wheel contents as well as the
 diff for unintended files or private residue.
 
-**Changelog entries are fragments.** A change that a user or plugin author can observe
-writes its entry as `changelog.d/<bead>.md`, holding the bullets the Unreleased section
-would have had, and leaves `CHANGELOG.md` alone.
-When every pull request added its entry at the top of Unreleased, each merge to `main`
-left every other open pull request with a conflict there, and so a merge-up and a full
-CI run; GitHub’s server-side merge ignores the `merge=union` attribute that resolves
-such conflicts locally.
-`make lint-check` runs `devtools/changelog.py check` against `origin/main`, which
-validates the fragments and fails a branch whose Unreleased section gains an entry, and
-the [Release Checklist](publishing.md#release-checklist) runs its `assemble`.
-[The fragments README](../changelog.d/README.md) has the rules.
+**Changelog entries are fragments.** Put user-visible changes in the
+[CLI queue](../changelog.d/README.md) or
+[native app queue](../apps/macos/changelog.d/README.md) according to the build that
+ships them. Separate files avoid merge conflicts between pull requests.
+Each release assembles its own entries.
+`make lint-check` validates both queues and checks the CLI Unreleased section against
+`origin/main`. [Release Notes](publishing.md#release-notes) describes both histories.
 
 **A reference pull request can read as merged.** GitHub marks a pull request merged, and
 deletes its branch, as soon as its head commit is reachable from `main`. A reference

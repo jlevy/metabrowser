@@ -1,6 +1,8 @@
 # Publishing
 
-The Python package and the native macOS app have separate releases.
+The Python package and the native macOS app have independent versions, tags, and release
+notes. Either product can ship on its own.
+See [Release Notes](#release-notes).
 
 - **Python package.** The [release checklist](#release-checklist) publishes the CLI from
   a `v` tag through `publish.yml` and PyPI trusted publishing.
@@ -272,9 +274,8 @@ One rule covers every app release:
    ```
 
 4. Create the draft on that tag with
-   `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false` and the
-   release’s assets. For a release built by CI, the release workflow’s `draft` job runs
-   this step.
+   `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false`, the
+   [approved app notes](../apps/macos/README.md#release-notes), and the release assets.
 
 5. After the owner checks the draft’s download and approves the image’s SHA-256 and the
    notes, publish it without making it the Latest release, so the Python package’s
@@ -318,10 +319,42 @@ checklist names in order; the runbook has the commands.
 
 ## Release Notes
 
-Describe user-visible changes, compatibility notes, and important fixes.
-Include a concrete compare link between the previous and new tags.
-Do not include private issue identifiers, private repository links, local paths, or
-unreleased consumer details.
+Write each release from the point of view of someone who already uses that product.
+Compare its candidate with the last published tag in the same series.
+For a first release, describe the capabilities it ships and link to the source at its
+tag.
+
+| Build product | Published history | Where changes are recorded |
+| --- | --- | --- |
+| CLI and server package | `v*` tags, PyPI, and [CHANGELOG.md](../CHANGELOG.md) | [CLI fragments](../changelog.d/README.md) record effects of installing the new runtime, including the web UI, plugin framework, and built-in plugins. |
+| Native macOS app | `macos-v*` tags and signed disk images | [Native fragments](../apps/macos/changelog.d/README.md) record effects of installing the new app. The release prep folds them into the [app notes](../apps/macos/README.md#release-notes). |
+
+A CLI-only release leaves the app version alone.
+A native-only release can use the same minimum CLI. For a change spanning both products,
+give each audience the part it needs to understand or act on.
+Keep runtime changes in the CLI history and link to them from the app notes when
+relevant.
+
+For the app, state the minimum supported CLI and link to installation instructions.
+Distinguish the minimum from a newer runtime that adds optional capabilities.
+A new app dependency on a CLI contract follows
+[Choosing a Version](#choosing-a-version).
+Verify that the required CLI is published before shipping an app that requires it.
+Mention dependency updates where they change compatibility, security, or something users
+can do.
+
+Use short groups for CLI and core behavior, the plugin framework, built-in plugins, and
+the native app. Include only the groups that apply.
+Describe the aggregate user-visible difference, including notable changes to shipped
+content such as the Agent Skill.
+Mention a fix as such when the previous public release had the problem.
+
+Use public links to the same product’s version comparison.
+Keep private issue identifiers, repository links, local paths, and unreleased consumer
+details out of the notes.
+If older notes need a correction or backfill, verify it against the published artifact
+and its tag. Date substantive corrections and preserve prior release identities and
+artifacts. See [Keep a Changelog](https://keepachangelog.com/en/2.0.0/#release-notes).
 
 ## Failure Handling
 
