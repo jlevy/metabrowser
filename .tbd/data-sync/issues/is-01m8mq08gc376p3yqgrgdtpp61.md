@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 delegate: codex@spud10
 labels:
@@ -17,7 +17,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-11-30T18:06:45.878Z
+updated_at: 2026-11-30T18:06:50.337Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
+
+## Notes
+
+CLI 0.15.0 is published and verified. The installed development app restarted on the released CLI with four local servers verified. The app source still has published minimum CLI 0.14.0. The first native release notes and independent product history are being prepared in mb-2qva. Read-only preflight on November 30 found Xcode and notarytool available, with the release keychain, Developer ID G2 intermediate, and notary credential profile still missing. GitHub reports immutable releases disabled, no tag rulesets, and no app release tags. A signed desktop artifact still needs those prerequisites plus the published-image and exact release approval gates.
