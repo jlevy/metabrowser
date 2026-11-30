@@ -1289,10 +1289,17 @@ class GitTreeSource:
     def directory_reader(self) -> DirectoryReader:
         return _GitDirectoryReader(self)
 
-    async def directory_entry(self, path: GitPath) -> GitTreeEntry | None:
+    async def directory_entry(
+        self, path: GitPath, *, anchor: GitTreeEntry | None = None
+    ) -> GitTreeEntry | None:
         root = GitTreeEntry(GitPath.root(), "040000", "tree", self._root_tree_oid)
-        entry = root
-        for name in path.segments:
+        entry = (
+            anchor
+            if anchor is not None
+            and path.segments[: len(anchor.path.segments)] == anchor.path.segments
+            else root
+        )
+        for name in path.segments[len(entry.path.segments) :]:
             if not entry.is_tree:
                 return None
             cached = self._trees.get(entry.oid)
@@ -1693,6 +1700,7 @@ def blob_logical_ext(path: GitPath) -> str:
 @dataclass(frozen=True, slots=True)
 class _GitDirectoryReader:
     source: GitTreeSource
+    anchor: GitTreeEntry | None = None
 
     def parse(self, identity: str) -> PathParts | None:
         try:
@@ -1704,13 +1712,13 @@ class _GitDirectoryReader:
         return GitPath(parts).to_wire()
 
     async def lookup(self, parts: PathParts) -> _DirectoryRecord | None:
-        entry = await self.source.directory_entry(GitPath(parts))
+        entry = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
         return self._record(entry) if entry is not None else None
 
     async def list_entries(
         self, parts: PathParts, max_entries: int
     ) -> tuple[tuple[_DirectoryRecord, ...], bool]:
-        parent = await self.source.directory_entry(GitPath(parts))
+        parent = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
         if parent is None or not parent.is_tree:
             raise GitObjectUnavailableError(self.identity(parts))
         children, complete = await self.source.list_tree_prefix(parent, max_entries=max_entries)
@@ -1719,7 +1727,9 @@ class _GitDirectoryReader:
     def _record(self, entry: GitTreeEntry) -> _DirectoryRecord:
         name = entry.path.segments[-1] if entry.path.segments else b""
         if entry.is_tree:
-            return _DirectoryRecord(name, "directory")
+            return _DirectoryRecord(
+                name, "directory", reader=_GitDirectoryReader(self.source, entry)
+            )
         if entry.mode in ("100644", "100755"):
             return _DirectoryRecord(name, "file", self.source._blob_ref(entry.path, entry))
         return _DirectoryRecord(name, "other")

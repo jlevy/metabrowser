@@ -18,6 +18,7 @@ class _DirectoryRecord:
     name: bytes
     kind: Literal["file", "directory", "other"]
     file: ContentRef | None = None
+    reader: DirectoryReader | None = field(default=None, repr=False, compare=False)
 
 
 class DirectoryReader(Protocol):
@@ -139,7 +140,11 @@ class DirectoryRef:
             self._reader.identity(parts),
             parts,
             file=replace(item.file, lease=self._session.lease) if item.file is not None else None,
-            directory=replace(self, parts=parts) if item.kind == "directory" else None,
+            directory=(
+                replace(self, parts=parts, _reader=item.reader or self._reader)
+                if item.kind == "directory"
+                else None
+            ),
         )
 
 
