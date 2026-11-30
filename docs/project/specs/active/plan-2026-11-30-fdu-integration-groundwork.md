@@ -226,6 +226,46 @@ None of these is in the macOS app’s contract (`arch-app-contract.md`).
   - watching around an unreadable directory (3.4);
   - reconciled gaps that retire (3.5).
 
+### Installation Cost of the fdu Backend
+
+Only installs that add the `fdu` extra pay for the fdu engine.
+A plain install resolves the same packages as today, and the Python provider never
+imports fdu: `inventory_engine/factory.py` imports the adapter only inside its fdu
+branch, after checking that the package is installed (4.5). The figures below were
+measured on 4g’s adapter and extra, which 4.5 and 4.6 reproduce in these respects.
+
+The extra adds one package with no Python dependencies: fdu’s `cp312-abi3` wheel, one
+native module and its Python surface.
+That is about an eighth more download, a tenth more installed size and a quarter more
+native code; fdu becomes the second-largest native package after pypdfium2, about the
+size of pydantic-core.
+Per-platform download sizes are the `size` fields of `uv.lock`’s `fdu` entry, installed
+sizes are each wheel’s RECORD, and the measured before-and-after figures, install times,
+startup cost (none when fdu is not selected) and the memory a selected fdu adds are in
+the
+[install-cost report](../../reviews/evidence/fdu-integration-2026-11-30/install-cost.md)
+of the 2026-11-30 measurement.
+
+Coverage matters more than size.
+fdu publishes wheels for glibc Linux (x86-64 and arm64), macOS (x86-64 and arm64) and
+Windows x86-64, and none for musl Linux, Windows ARM64 or free-threaded CPython.
+On those targets the extra falls back to compiling fdu’s Rust sdist, which with fdu
+0.6.0 fails on current stable Rust because the crates deny warnings and call a method
+the new release deprecates.
+In this repository `no-build-package = ["fdu"]` in `uv.toml`, which 4.5 adds, stops the
+fallback; installs elsewhere should name a GIL interpreter, as the documented command
+does, and refuse the build.
+PEP 508 cannot exclude musl or free-threaded targets, so fdu stays an extra until it
+publishes wheels for every target Metabrowser installs on, and a later `auto` default
+falls back to Python where fdu is absent rather than requiring it.
+
+The macOS app’s bundle does not change: it runs an external `metab`. The app passes
+neither the flag nor the variable, so choosing fdu there waits for the `config.yml`
+setting that arrives with `mb-e9uw`. Each fdu bump moves the extra’s pin, `FDU_VERSION`,
+`FDU_SOURCE_COMMIT`, `uv.lock` and `vendor/fdu` together in one commit, held equal by
+tests, and includes a review of the SBOM’s crate changes, which Metabrowser’s audits do
+not see.
+
 ## Implementation Plan
 
 Every pull request carries the changelog fragments of the beads it closes, and passes
@@ -658,6 +698,16 @@ reports truer work.
     - every projection of a read still answers at one clock;
     - an unpinned read still never raises `VersionUnavailable`.
 
+- [ ] **2.9 Packaging, as its own pull request outside the stack.** It changes no engine
+  code, so it can land at any time.
+  Both items come from the
+  [install-cost report](../../reviews/evidence/fdu-integration-2026-11-30/install-cost.md)
+  (Risks 1 and 2; Recommendations 3 and 4):
+  - [ ] The sdist builds on every stable Rust: the published manifests stop denying
+    warnings, which CI enforces instead, the two deprecated `fetch_update` calls are
+    replaced or allowed, and CI builds the sdist on the latest stable and beta.
+  - [ ] musllinux (x86-64 and arm64) and `win_arm64` wheels are published.
+
 ### Phase 3: fdu Semantics and Observation
 
 **The stack.** One formal stack on jlevy/fdu, after Phase 2. Changes are additive, or
@@ -788,6 +838,10 @@ It is planned here only in outline.
   step, one doctor line, and the `fdu` extra, whose pin the test ties to the
   `vendor/fdu` tag that 1.9 records.
   Ports #982, trimmed.
+  - [ ] An installed-wheel smoke test with `[fdu]`: install the built wheel with the
+    extra, run `metab --doctor`, and answer one `--api` request with fdu selected.
+  - [ ] `--no-build-package fdu` in the documented install command and in the provider
+    remedy, once its persistence across `uv tool upgrade` is checked.
 
 - [ ] **4.6 The native-first adapter.**
   - **Native:** `entry`, `directory`, `catalog`, `diagnostics`, `recent`,
