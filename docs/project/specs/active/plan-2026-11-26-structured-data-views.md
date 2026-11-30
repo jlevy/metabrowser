@@ -175,11 +175,12 @@ Unicode escapes that parse to the same string.
 Keep parser semantics explicit for format-specific values, multiline scalars, multiple
 documents, numeric precision and permitted JSON extensions.
 Preserve the source spelling of values that a browser number cannot represent
-faithfully. Handle duplicate or non-string keys, unresolved tags and cyclic aliases
-explicitly: preserve a distinguishable node and location where supported, or return a
-diagnostic and exact Source.
-Never silently overwrite keys, coerce distinct keys into one row or recursively expand
-an alias cycle.
+faithfully. Values shows valid YAML timestamps as text using the authored spelling.
+Source and copy preserve the timestamp token, including any explicit tag.
+Handle duplicate or non-string keys, unresolved tags and cyclic aliases explicitly:
+preserve a distinguishable node and location where supported, or return a diagnostic and
+exact Source. Never silently overwrite keys, coerce distinct keys into one row or
+recursively expand an alias cycle.
 
 ## Source Identity and Embedding
 
