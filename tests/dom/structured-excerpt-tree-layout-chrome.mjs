@@ -129,9 +129,21 @@ try {
       );
       await page.evaluate(`(() => {
         const viewport = document.querySelector('${viewport}');
-        viewport.focus();
+        document.querySelector('${frontmatter} [role="tab"][aria-selected="true"]').focus();
         window.treeScrollEnd = new Promise((resolve) => viewport.addEventListener("scrollend", resolve, {once: true}));
       })()`);
+      for (const type of ["keyDown", "keyUp"]) {
+        await page.send("Input.dispatchKeyEvent", {
+          type,
+          key: "Tab",
+          code: "Tab",
+          windowsVirtualKeyCode: 9,
+        });
+      }
+      assert.equal(
+        await page.evaluate(`document.activeElement === document.querySelector('${viewport}')`),
+        true,
+      );
       for (const type of ["keyDown", "keyUp"]) {
         await page.send("Input.dispatchKeyEvent", {
           type,
