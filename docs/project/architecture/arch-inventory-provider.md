@@ -857,6 +857,7 @@ projections (The Neutral Lane says which choices it leaves alone).
 | `test_grouped_tree_answers_each_group_as_its_filtered_tree` |
 | `test_group_filters_cut_age_bands_at_their_edges_and_keep_symlinks` |
 | `test_catalog_predicate_semantics_are_runtime_independent_and_exact` |
+| `test_provider_sizes_are_apparent_bytes_not_allocated_blocks` |
 | `test_catalog_pages_are_lossless_without_suffix_counts` |
 | `test_provider_applies_work_bounds_to_continuation_pages` |
 | `test_provider_returns_typed_query_limits_without_partial_answers` |

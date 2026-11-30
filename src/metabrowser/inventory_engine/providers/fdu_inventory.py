@@ -917,8 +917,12 @@ class FduInventoryHandle:
 
     @staticmethod
     def _catalog_selection(query: CatalogQuery) -> fdu.EntrySelection:
+        # The contract's sizes are a file's length in bytes. fdu filters by allocated
+        # blocks unless told otherwise, which keeps a sparse file below a bound its length
+        # passes, and drops a small file with preallocated blocks
+        # (`test_provider_sizes_are_apparent_bytes_not_allocated_blocks`).
         return fdu.EntrySelection(
-            query=fdu.Selection(kinds=(fdu.EntryKind.FILE,)),
+            query=fdu.Selection(kinds=(fdu.EntryKind.FILE,), size=fdu_package.SizeMetric.APPARENT),
             max_size=None if query.size_less_than is None else query.size_less_than - 1,
             exclude_ignored=not query.include_ignored,
             terminal_extensions=query.terminal_extensions,

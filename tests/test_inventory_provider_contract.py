@@ -199,6 +199,7 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_grouped_tree_answers_each_group_as_its_filtered_tree",
         "test_group_filters_cut_age_bands_at_their_edges_and_keep_symlinks",
         "test_catalog_predicate_semantics_are_runtime_independent_and_exact",
+        "test_provider_sizes_are_apparent_bytes_not_allocated_blocks",
         "test_catalog_pages_are_lossless_without_suffix_counts",
         "test_provider_applies_work_bounds_to_continuation_pages",
         "test_provider_returns_typed_query_limits_without_partial_answers",
@@ -1879,6 +1880,79 @@ def test_catalog_predicate_semantics_are_runtime_independent_and_exact(
             await handle.close()
 
     assert asyncio.run(run()) == {"..foo", "plain.foo"}
+
+
+# A sparse file's length, which it occupies almost none of.
+_SPARSE_BYTES = 4 * 1024 * 1024
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_sizes_are_apparent_bytes_not_allocated_blocks(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+) -> None:
+    """Every size a provider reports or filters by is a file's length in bytes, as
+    `os.stat().st_size` says, never the blocks it occupies: a three-byte file occupies a
+    whole block, and a sparse file almost none of its length. The entry, the directory
+    total, and the catalog's size bound all read the length."""
+
+    tiny = tmp_path / "tiny.txt"
+    tiny.write_bytes(b"abc")
+    sparse = tmp_path / "sparse.bin"
+    with sparse.open("wb") as handle:
+        handle.truncate(_SPARSE_BYTES)
+    allocated = {path.name: path.stat().st_blocks * 512 for path in (tiny, sparse)}
+    if allocated["tiny.txt"] < 4 and allocated["sparse.bin"] >= _SPARSE_BYTES:
+        pytest.skip("this filesystem allocates exactly what a file holds")
+
+    def catalog(query_id: str, size_less_than: int) -> CatalogQuery:
+        return CatalogQuery(query_id=query_id, max_rows=10, size_less_than=size_less_than)
+
+    async def run() -> ReadResult:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="off")
+        )
+        try:
+            return await handle.read(
+                ReadRequest(
+                    queries=(
+                        EntryQuery(query_id="tiny", path="tiny.txt"),
+                        EntryQuery(query_id="sparse", path="sparse.bin"),
+                        EntryQuery(query_id="root", path=""),
+                        catalog("below-tiny", 3),
+                        catalog("above-tiny", 4),
+                        catalog("below-sparse", _SPARSE_BYTES),
+                        catalog("above-sparse", _SPARSE_BYTES + 1),
+                    )
+                )
+            )
+        finally:
+            await handle.close()
+
+    result = asyncio.run(run())
+    sizes: dict[str, int | None] = {}
+    for query_id, path in (("tiny", "tiny.txt"), ("sparse", "sparse.bin")):
+        projection = result.projection(query_id)
+        assert isinstance(projection, EntryProjection)
+        assert projection.entry is not None
+        sizes[path] = projection.entry.size
+    root = result.projection("root")
+    assert isinstance(root, EntryProjection)
+    assert root.entry is not None
+    assert sizes == {"tiny.txt": 3, "sparse.bin": _SPARSE_BYTES}
+    assert root.entry.total_size == 3 + _SPARSE_BYTES
+    matched: dict[str, set[str]] = {}
+    for query_id in ("below-tiny", "above-tiny", "below-sparse", "above-sparse"):
+        projection = result.projection(query_id)
+        assert isinstance(projection, CatalogProjection)
+        matched[query_id] = {record.path for record in projection.records}
+        assert {record.size for record in projection.records} <= {3, _SPARSE_BYTES}
+    assert matched == {
+        "below-tiny": set(),
+        "above-tiny": {"tiny.txt"},
+        "below-sparse": {"tiny.txt"},
+        "above-sparse": {"tiny.txt", "sparse.bin"},
+    }
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
