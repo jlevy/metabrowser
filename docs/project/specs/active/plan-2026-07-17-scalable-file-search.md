@@ -332,10 +332,16 @@ Every ranking change updates the fixture and the spike report at
 `docs/project/research/research-2026-07-31-fuzzy-file-ranking.md` with the affected
 before-and-after examples.
 
-The provider evaluates every locally known file but retains only a bounded top result
-set. Small catalogs use a synchronous fast path.
-Larger catalogs evaluate in cancellable chunks and yield between chunks so one query
-cannot monopolize the browser event loop.
+The file provider prepares the query once and scans the resident catalog while retaining
+only the best results.
+An ordered-subsequence check rejects a basename or full path before the matcher
+allocates highlight offsets or scores an alignment.
+Eligible candidates keep the same ranking and match ranges.
+
+Small catalogs use a synchronous fast path.
+Larger catalogs scan in cancellable chunks and yield through the same posted-task
+scheduler as catalog updates.
+This avoids the browser’s nested timer delay between chunks.
 Measurements, rather than candidate count alone, decide whether a Web Worker is needed.
 
 ### Provider Selection and Fallback

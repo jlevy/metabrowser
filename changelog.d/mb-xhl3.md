@@ -1,0 +1,1 @@
+- Markdown Diagnostics uses the same Field and Value table styling as Frontmatter.

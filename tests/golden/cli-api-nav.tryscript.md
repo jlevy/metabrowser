@@ -104,8 +104,8 @@ status: 200
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 3,
-      "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704"
+      "revision": 5,
+      "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c"
     },
     "metrics": {
       "all": {
@@ -211,7 +211,7 @@ status: 200
   },
   "file_type_legend": {
     "schema": "file-type-legend-v1",
-    "limit": 5,
+    "limit": 9,
     "minimum_share_percent": 1,
     "files": {
       "all": {
@@ -318,8 +318,8 @@ status: 200
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 3,
-      "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704"
+      "revision": 5,
+      "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c"
     },
     "metrics": {
       "all": {
@@ -397,7 +397,7 @@ status: 200
   },
   "file_type_legend": {
     "schema": "file-type-legend-v1",
-    "limit": 5,
+    "limit": 9,
     "minimum_share_percent": 1,
     "files": {
       "all": {

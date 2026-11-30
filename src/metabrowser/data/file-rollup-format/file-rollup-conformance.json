@@ -28,8 +28,8 @@
           "others": null
         },
         "registry": {
-          "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704",
-          "revision": 3,
+          "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
+          "revision": 5,
           "schema_version": 5
         },
         "remaining_types": {
@@ -465,8 +465,8 @@
           }
         },
         "registry": {
-          "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704",
-          "revision": 3,
+          "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
+          "revision": 5,
           "schema_version": 5
         },
         "remaining_types": {
@@ -1767,6 +1767,34 @@
     },
     {
       "expected": {
+        "canonical_extension": ".lean",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "lean",
+        "group_id": "code",
+        "kind_id": "lean",
+        "logical_extension": ".lean"
+      },
+      "logical_extension": ".lean",
+      "name": "sample.lean"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".hlean",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "lean",
+        "group_id": "code",
+        "kind_id": "lean",
+        "logical_extension": ".hlean"
+      },
+      "logical_extension": ".hlean",
+      "name": "sample.hlean"
+    },
+    {
+      "expected": {
         "canonical_extension": ".md",
         "confidence": "exact",
         "content_family": "markup",
@@ -2156,6 +2184,62 @@
       },
       "logical_extension": ".sqlite",
       "name": "sample.sqlite"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".sqlite3",
+        "confidence": "exact",
+        "content_family": "data",
+        "detection_source": "extension",
+        "family_id": "sqlite",
+        "group_id": "data",
+        "kind_id": "sqlite",
+        "logical_extension": ".sqlite3"
+      },
+      "logical_extension": ".sqlite3",
+      "name": "sample.sqlite3"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".db",
+        "confidence": "exact",
+        "content_family": "data",
+        "detection_source": "extension",
+        "family_id": "sqlite",
+        "group_id": "data",
+        "kind_id": "sqlite",
+        "logical_extension": ".db"
+      },
+      "logical_extension": ".db",
+      "name": "sample.db"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".db3",
+        "confidence": "exact",
+        "content_family": "data",
+        "detection_source": "extension",
+        "family_id": "sqlite",
+        "group_id": "data",
+        "kind_id": "sqlite",
+        "logical_extension": ".db3"
+      },
+      "logical_extension": ".db3",
+      "name": "sample.db3"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".s3db",
+        "confidence": "exact",
+        "content_family": "data",
+        "detection_source": "extension",
+        "family_id": "sqlite",
+        "group_id": "data",
+        "kind_id": "sqlite",
+        "logical_extension": ".s3db"
+      },
+      "logical_extension": ".s3db",
+      "name": "sample.s3db"
     },
     {
       "expected": {
@@ -3125,20 +3209,6 @@
     },
     {
       "expected": {
-        "canonical_extension": ".db",
-        "confidence": "exact",
-        "content_family": "data",
-        "detection_source": "extension",
-        "family_id": null,
-        "group_id": "data",
-        "kind_id": "configuration",
-        "logical_extension": ".db"
-      },
-      "logical_extension": ".db",
-      "name": "sample.db"
-    },
-    {
-      "expected": {
         "canonical_extension": ".map",
         "confidence": "exact",
         "content_family": "data",
@@ -3265,8 +3335,8 @@
     }
   ],
   "registry": {
-    "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704",
-    "revision": 3,
+    "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
+    "revision": 5,
     "schema_version": 5
   },
   "schema": "file-type-conformance-v1"

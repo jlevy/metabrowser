@@ -5,8 +5,8 @@ server's catalog worker yields its network slot after each page, resumes durable
 and never fetches a PullRecord, comparison, blob, comment, check or review.
 
 Nothing caps how many rows the catalog holds. A reader's pages come first: the scan that
-keeps the list current, and its filter's prefix as far as the reader has scrolled. The
-backfill past that prefix, newest first to the oldest pull request, is background work,
+keeps the list current, and its filter's activity prefix as far as the reader has scrolled.
+The backfill, from newest to oldest by creation, is background work,
 which runs only while :mod:`.gh_budget` admits GraphQL work (:func:`backfill_admitted`).
 Held, the job stops at a page boundary, and a later ask resumes it from the saved cursor.
 """
@@ -22,9 +22,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
+from time import monotonic_ns
 from typing import Any, Final, Literal
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser import event_log
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhCursorError, GhError, GhServerError, gh_graphql
@@ -43,6 +45,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
 from metabrowser.builtin_plugins.github.pull_catalog import (
     CATALOG_PROJECTION,
     PAGE_SIZE,
+    CatalogRefreshTiming,
     CatalogState,
     CatalogUnusableError,
     NewerCatalogError,
@@ -51,6 +54,8 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     failure_line,
     publish_page,
     read_catalog,
+    upgrade_catalog,
+    write_catalog_refresh_timing,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_ROW_LABEL_BYTES,
@@ -63,8 +68,9 @@ from metabrowser.builtin_plugins.github.pull_list import (
     write_list_refresh,
 )
 from metabrowser.builtin_plugins.github.pull_record import MAX_LABELS, PullRefreshStamp, cut_escaped
-from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import PullListName
+from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
+from metabrowser.cache.locks import run_lock_section, source_alias_lock
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
@@ -80,12 +86,14 @@ _COMMIT_ID: Final = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 # same cost of 1 (2026-11-11).
 _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
   viewer { login }
+  rateLimit { cost }
   repository(owner:$owner,name:$name) {
     id
     all:pullRequests(first:1) { totalCount }
     open:pullRequests(first:1,states:OPEN) { totalCount }
     closed:pullRequests(first:1,states:[CLOSED,MERGED]) { totalCount }
     latest:pullRequests(first:1,orderBy:{field:UPDATED_AT,direction:DESC}) { nodes { updatedAt } }
+    PREFIX_HEAD
     page:pullRequests(first:100,after:$cursor,orderBy:{field:ORDER,direction:DESC} FILTER) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -97,6 +105,10 @@ _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
   }
 }"""
 _FILTERS = {"all": "", "open": ",states:OPEN", "closed": ",states:[CLOSED,MERGED]"}
+_PREFIX_HEAD = (
+    "prefixHead:pullRequests(first:1,orderBy:{field:UPDATED_AT,direction:DESC} FILTER)"
+    " { nodes { number updatedAt } }"
+)
 
 
 def _required_ref(value: object) -> tuple[str, bool]:
@@ -180,6 +192,7 @@ class CatalogPage:
     cursor: str | None
     done: bool
     latest: str | None
+    prefix_head: tuple[str, int] | None
     truncated: bool
 
 
@@ -216,10 +229,16 @@ async def _read_page(
     *,
     login: str,
     updated: bool = False,
+    backfill: bool = False,
 ) -> CatalogPage:
-    query = _QUERY.replace("ORDER", "UPDATED_AT" if updated else "CREATED_AT").replace(
-        "FILTER", "" if updated else _FILTERS[name]
+    foreground = not updated and not backfill
+    query = (
+        _QUERY.replace("PREFIX_HEAD", _PREFIX_HEAD if foreground else "")
+        .replace("ORDER", "CREATED_AT" if backfill else "UPDATED_AT")
+        .replace("FILTER", _FILTERS[name])
     )
+    if foreground:
+        query = query.replace("query Catalog(", "query CatalogActivity(", 1)
     try:
         data = await gh_graphql(
             query,
@@ -274,11 +293,23 @@ async def _read_page(
         latest = as_dict(latest_rows[0])["updatedAt"] if latest_rows else None
         if latest is not None:
             pull_list.parse_stamp(latest)
+        prefix_head = None
+        if foreground:
+            prefix_rows = as_dict(repo["prefixHead"])["nodes"]
+            if prefix_rows:
+                head = as_dict(prefix_rows[0])
+                number, stamp = head["number"], head["updatedAt"]
+                if type(number) is not int or not 1 <= number <= MAX_PULL_REQUEST_NUMBER:
+                    raise ValueError("invalid activity prefix head")
+                pull_list.parse_stamp(stamp)
+                prefix_head = (stamp, number)
         truncated = truncated or any(
             as_dict(as_dict(as_dict(value)["labels"])["pageInfo"])["hasNextPage"]
             for value in values
         )
-        return CatalogPage(repository_id, rows, totals, following, not more, latest, truncated)
+        return CatalogPage(
+            repository_id, rows, totals, following, not more, latest, prefix_head, truncated
+        )
     except (*READ_FAILURES, ValueError, IndexError) as exc:
         raise PullDataError(
             "gh_failed", "GitHub answered with an unreadable metadata page"
@@ -299,11 +330,26 @@ def backfill_admitted() -> bool:
     """Whether GitHub's GraphQL budget admits the backfill past every reader's prefix.
 
     That backfill is background work, which :mod:`.gh_budget` admits only above its floor
-    and outside a rate hold. A reader's own pages, its filter's prefix and the scan that
-    keeps the list current, are never asked.
+    and outside a rate hold, and speculative work, which it admits only within its share of
+    the process's ceiling. Unlike the cores walk, it reserves nothing of that share for the
+    prefetch, and the walk waits for it (``pull_cores``): it reads one
+    :data:`~.pull_catalog.PAGE_SIZE` of rows a point, once per catalog epoch, and Quick
+    Search across every state and the ref chooser's pull requests by branch are complete
+    only once it has, where reserving the prefetch's caps held a cold catalog of 800 rows
+    to 8 points an hour with the walk (review D1 of #737). A reader's own pages, its
+    filter's prefix and the scan that keeps the list current, are never asked.
+
+    So a backfill of more pages than the share has left takes it first come until it is
+    done, and the prefetch and the label set's first read get what it leaves: a record not
+    read ahead is read by its page when opened, and a page's label chips wait. In review
+    B2's model of #761, a model and not a measurement, that costs the prefetch little
+    below about 12,000 rows, and from about 15,000 leaves it about two records in each
+    whole hour the backfill runs after the first. Leaving the prefetch a scan's records
+    here too kept it at its cap but left a backfill of 20,000 rows unfinished after six
+    hours.
     """
 
-    return gh_budget.admission(("graphql",), now=pull_list.utc_now()).admitted
+    return gh_budget.admission(("graphql",), now=pull_list.utc_now(), speculative=True).admitted
 
 
 def _next_scan(
@@ -323,6 +369,13 @@ def _next_scan(
     return ("all", True) if not state.done["all"] else (None, False)
 
 
+def _confirm_missing_checkpoint(repository: ListedRepository) -> CatalogState | None:
+    # A status writer can briefly make a best-effort read look cold. Wait for
+    # its alias lock before spending a GitHub request to start the catalog.
+    with source_alias_lock(repository.home, repository.slug):
+        return read_catalog(repository.home, repository.slug)
+
+
 _LIST: Final = "the pull-request list"
 
 
@@ -332,8 +385,14 @@ async def _publish(
     proposed: CatalogState,
     rows: tuple[PullListRow, ...],
 ) -> bool:
+    return await _write_catalog(
+        repository, partial(publish_page, repository, previous, proposed, rows)
+    )
+
+
+async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]) -> T:
     try:
-        return await run_lock_section(partial(publish_page, repository, previous, proposed, rows))
+        return await run_lock_section(write)
     except NewerCatalogError as exc:
         raise newer_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
@@ -389,7 +448,7 @@ async def refresh_pull_list(
     name: PullListName,
     *,
     target: int = 500,
-    slot: asyncio.Semaphore | None = None,
+    slot: contextlib.AbstractAsyncContextManager[None] | None = None,
     demand: Callable[[], tuple[PullListName, int]] | None = None,
     retry: bool = False,
     take_retry: Callable[[], bool] | None = None,
@@ -399,6 +458,10 @@ async def refresh_pull_list(
     The backfill past the prefix stops, returning the checkpoint, while the GraphQL budget
     holds background work.
     """
+    started_ns = monotonic_ns()
+    answers, measurement = begin_counting()
+    published_epoch: str | None = None
+    published_pages = 0
     reader: str | None = None
     last_refresh: PullRefreshStamp | None = None
     source_claimed = False
@@ -406,11 +469,21 @@ async def refresh_pull_list(
         repository = await claim_source(repository)
         source_claimed = True
         await _stop_at_kept_catalog(repository)
+        await _write_catalog(repository, partial(upgrade_catalog, repository))
         login = await active_account()
         reader = f"gh:{login}"
-        restarted: set[str] = set()
+        restarted: set[tuple[str, bool]] = set()
+        activity_restarted: set[PullListName] = set()
+        activity_deferred: set[PullListName] = set()
+        # The lane the job was started in: a reader's pages serve it, and the rest serve
+        # the background (:mod:`.gh_lanes`). A delta scan serves the reader when a change
+        # or a Refresh asked for it, through all its pages, and otherwise it is due by age.
+        asked_lane = gh_lanes.current_lane()
+        delta_asked = False
         while True:
             previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
+            if previous is None:
+                previous = await run_lock_section(partial(_confirm_missing_checkpoint, repository))
             state = (
                 previous
                 if previous is not None
@@ -420,13 +493,12 @@ async def refresh_pull_list(
             )
             if state is not None and state.projection_version < CATALOG_PROJECTION:
                 # Enrich already cached rows once without discarding their offline view.
-                # Only ALL restarts: filtered progress and the mutable-data watermark
-                # remain useful. A losing writer rereads the accepted checkpoint.
+                # Only the full backfill restarts. Filtered activity progress and the
+                # mutable-data watermark remain useful. A losing writer rereads.
                 upgraded = state.model_copy(
                     update={
                         "projection_version": CATALOG_PROJECTION,
-                        "cursors": {**state.cursors, "all": None},
-                        "covered": {**state.covered, "all": 0},
+                        "backfill_cursor": None,
                         "done": {**state.done, "all": False},
                     }
                 )
@@ -434,19 +506,28 @@ async def refresh_pull_list(
                 continue
             selected, wanted = demand() if demand else (name, target)
             force = take_retry() if take_retry else False
-            scan, backfill = (
-                ("updated", False)
-                if (retry or force) and state is not None
-                else _next_scan(state, selected, wanted)
-            )
+            asked = (retry or force) and state is not None
+            scan, backfill = ("updated", False) if asked else _next_scan(state, selected, wanted)
             retry = False
             if scan is None:
-                assert state is not None
-                return state
+                break
             updated = scan == "updated"
-            cursor = (
-                state.delta_cursor if state and updated else state.cursors[scan] if state else None
+            if updated:
+                # A delta scan already under way keeps the lane its first page served.
+                delta_asked = asked or (delta_asked and state is not None and state.delta_started)
+            lane: gh_lanes.Lane = (
+                "background" if backfill or (updated and not delta_asked) else asked_lane
             )
+            cursor = None
+            if state is not None:
+                if backfill:
+                    cursor = state.backfill_cursor
+                elif scan == "updated":
+                    cursor = state.delta_cursor
+                elif scan in activity_deferred:
+                    return state
+                else:
+                    cursor = state.cursors[scan]
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
                     last_refresh = await asyncio.to_thread(
@@ -461,21 +542,31 @@ async def refresh_pull_list(
                         )
                     if backfill and not backfill_admitted():
                         # Paused, not failed: the next ask resumes from the saved cursor.
-                        assert state is not None
-                        return state
+                        break
                     # A delta scan vouches for what GitHub had when it asked for its first page.
                     asked_at = utc_stamp(pull_list.utc_now())
-                    page = await _read_page(
-                        repository, "all" if updated else scan, cursor, login=login, updated=updated
-                    )
+                    # A backfill page is one no reader asked for: speculative work, counted
+                    # toward its share (:mod:`.gh_budget`).
+                    with (
+                        gh_budget.speculative() if backfill else contextlib.nullcontext(),
+                        gh_lanes.serving(lane),
+                    ):
+                        page = await _read_page(
+                            repository,
+                            "all" if updated else scan,
+                            cursor,
+                            login=login,
+                            updated=updated,
+                            backfill=backfill,
+                        )
                     # The query's viewer identifies the reader of these rows. A settings
                     # switch after that response cannot relabel it; the next page must
                     # still match this job's reader before it can advance the checkpoint.
             except GhCursorError as exc:
-                if state is None or cursor is None or scan in restarted:
+                key = (scan, backfill)
+                if state is None or cursor is None or key in restarted:
                     raise PullDataError("gh_failed", str(exc)) from exc
-                restarted.add(scan)
-                cursors, covered = dict(state.cursors), dict(state.covered)
+                restarted.add(key)
                 if updated:
                     retry_state = state.model_copy(
                         update={
@@ -485,9 +576,15 @@ async def refresh_pull_list(
                         }
                     )
                     retry = True
+                elif backfill:
+                    retry_state = state.model_copy(update={"backfill_cursor": None})
                 else:
-                    cursors[scan], covered[scan] = None, 0
-                    retry_state = state.model_copy(update={"cursors": cursors, "covered": covered})
+                    retry_state = state.model_copy(
+                        update={
+                            "cursors": {**state.cursors, scan: None},
+                            "covered": {**state.covered, scan: 0},
+                        }
+                    )
                 await _publish(repository, previous, retry_state, ())
                 continue
             now = utc_stamp(pull_list.utc_now())
@@ -530,6 +627,21 @@ async def refresh_pull_list(
                 )
                 if reached:
                     changes.update(fetched_at=started_at, watermark=watermark or state.watermark)
+            elif backfill:
+                changes.update(
+                    backfill_cursor=None if page.done else page.cursor,
+                    done=dict.fromkeys(PULL_LIST_NAMES, True) if page.done else state.done,
+                )
+            elif cursor is not None and state.prefix_heads[scan] != page.prefix_head:
+                # The provider's activity window moved while the cursor was open.
+                # Keep its rows and restart coverage from the new head.
+                changes.update(
+                    cursors={**state.cursors, scan: None},
+                    covered={**state.covered, scan: 0},
+                )
+                if scan in activity_restarted:
+                    activity_deferred.add(scan)
+                activity_restarted.add(scan)
             else:
                 cursors, covered, done = dict(state.cursors), dict(state.covered), dict(state.done)
                 cursors[scan], covered[scan], done[scan] = (
@@ -537,10 +649,17 @@ async def refresh_pull_list(
                     covered[scan] + len(page.rows),
                     page.done,
                 )
-                changes.update(cursors=cursors, covered=covered, done=done)
+                changes.update(
+                    cursors=cursors,
+                    covered=covered,
+                    done=done,
+                    prefix_heads={**state.prefix_heads, scan: page.prefix_head},
+                )
             proposed = state.model_copy(update=changes)
             accepted = await _publish(repository, previous, proposed, page.rows)
             if accepted:
+                published_epoch = proposed.epoch
+                published_pages += 1
                 await run_lock_section(
                     partial(
                         write_list_refresh,
@@ -581,6 +700,30 @@ async def refresh_pull_list(
         if outcome != exc.state:
             raise PullDataError(outcome, message) from exc
         raise
+    finally:
+        finish_counting(measurement)
+        github = answers.snapshot()
+        if github is not None:
+            event_log.current().set(
+                provider="github_cli",
+                request_count=github.request_count,
+                response_body_bytes=github.response_body_bytes,
+            )
+        finished_at = pull_list.utc_now()
+        duration_ms = round((monotonic_ns() - started_ns) / 1_000_000)
+        event_log.current().set(
+            refresh_finished_at=finished_at.isoformat().replace("+00:00", "Z"),
+            refresh_duration_ms=duration_ms,
+            refresh_pages=published_pages,
+        )
+
+    assert state is not None
+    if state.epoch == published_epoch:
+        timing = CatalogRefreshTiming(
+            epoch=state.epoch, finished_at=finished_at, duration_ms=duration_ms, github=github
+        )
+        await run_lock_section(partial(write_catalog_refresh_timing, repository, timing))
+    return state
 
 
 __all__ = ["backfill_admitted", "prefix_wanted", "refresh_pull_list"]

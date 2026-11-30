@@ -1,11 +1,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { MessageChannel } = require("node:worker_threads");
 
 const repoRoot = path.resolve(__dirname, "../..");
 let fetchCalls = 0;
 const sandbox = {
   AbortController,
+  MessageChannel,
   clearTimeout,
   fetch() {
     fetchCalls += 1;
@@ -17,7 +19,12 @@ sandbox.window = sandbox;
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 
-for (const filename of ["known-file-catalog.js", "file-fuzzy-match.js", "search-controller.js"]) {
+for (const filename of [
+  "known-file-catalog.js",
+  "catalog-feed.js",
+  "file-fuzzy-match.js",
+  "search-controller.js",
+]) {
   vm.runInContext(
     fs.readFileSync(path.join(repoRoot, "src/metabrowser/static", filename), "utf-8"),
     sandbox,
@@ -92,6 +99,29 @@ async function main() {
   check("large local scans yield between chunks", yields === 2, String(yields));
   check("provider is DOM independent", !("document" in sandbox));
   check("local provider performs no search request", fetchCalls === 0, String(fetchCalls));
+  const postedProvider = sandbox.MetabrowserSearch.createLocalFileProvider({
+    catalog,
+    chunkSize: 2,
+    matcher: sandbox.MetabrowserFileFuzzyMatch,
+    maxResults: 2,
+    syncThreshold: 2,
+  });
+  const request = { match: "fuzzy", query: "app", target: "file" };
+  const abortScan = new AbortController();
+  const cancelled = postedProvider.search(request, { requestId: 2 }, abortScan.signal);
+  abortScan.abort();
+  const outcome = await cancelled.then(
+    () => "published",
+    (error) => error.name,
+  );
+  equal("a superseded posted-task scan never publishes", outcome, "AbortError");
+  const postedBatch = await postedProvider.search(
+    request,
+    { requestId: 3 },
+    new AbortController().signal,
+  );
+  equal("posted-task scans preserve the complete ranked batch", postedBatch, localBatch);
+
   const emptyIncompleteBatch = await localProvider.search(
     { match: "fuzzy", query: "not-present", target: "file" },
     { requestId: 2 },
@@ -119,8 +149,8 @@ async function main() {
     "a capped walk reports that indexing stopped",
     [cappedBatch.statusMessage, emptyCappedBatch.statusMessage],
     [
-      "4 matches in 5 indexed files. Indexing stopped at the file limit.",
-      "No matches in 5 indexed files. Indexing stopped at the file limit.",
+      "4 matches in 5 indexed files. Some files are not indexed.",
+      "No matches in 5 indexed files. Some files are not indexed.",
     ],
   );
   check("a capped walk keeps local coverage incomplete", cappedBatch.complete === false);
