@@ -7,6 +7,7 @@ import asyncio
 import inspect
 import itertools
 import os
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -97,6 +98,20 @@ from tests.inventory_harness import next_registry_revision
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHITECTURE_DOC = REPO_ROOT / "docs/project/architecture/arch-inventory-provider.md"
+RESEARCH_DOC = REPO_ROOT / "docs/project/research/research-2026-11-17-fdu-backend-revisited.md"
+# The statuses the architecture document's decisions table defines; an open one links
+# the proposal that asks fdu to agree.
+_FDU_PROPOSAL = "[jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)"
+_DECISION_STATUSES = frozenset(
+    {
+        "Decided",
+        "Method decided; values pending measurement",
+        f"Intent decided; profile open, pending fdu ({_FDU_PROPOSAL})",
+        f"Open, pending fdu ({_FDU_PROPOSAL})",
+    }
+)
+# A rule cell that records a decision taken after the research, with its date.
+_LATER_DECISION = re.compile(r"\bDecided on \d{4}-\d{2}-\d{2}\b")
 # Bound transient watcher churn so this conformance case cannot hang.
 _PROVIDER_PAGE_ATTEMPTS = 3
 
@@ -200,6 +215,99 @@ def test_architecture_document_registers_every_provider_conformance_case() -> No
             for mark in marks
         ), f"provider conformance test is not factory-parametrized: {test_name}"
         assert f"| `{test_name}` |" in document
+
+
+def _decision_rows(document: str, heading: str) -> list[tuple[str, ...]]:
+    """The cells of each `D<n>` row in the table under *heading*, up to the next heading."""
+
+    lines = document.splitlines()
+    rows: list[tuple[str, ...]] = []
+    for line in lines[lines.index(heading) + 1 :]:
+        if line.startswith("#"):
+            break
+        if line.startswith("| D"):
+            rows.append(tuple(cell.strip() for cell in line.strip().strip("|").split(" | ")))
+    return rows
+
+
+def _defined_tests(module: Path) -> set[str]:
+    source = module.read_text(encoding="utf-8")
+    return set(re.findall(r"^\s*(?:async )?def (test_\w+)\(", source, flags=re.MULTILINE))
+
+
+def _decision_findings(research: str, recorded: str) -> list[str]:
+    """What is wrong with the recorded decisions table against the research's table."""
+
+    research_rows = _decision_rows(research, "### Decisions Needed Before Parity Runs")
+    recorded_rows = _decision_rows(recorded, "## Decisions for a Second Provider")
+    findings: list[str] = []
+    if [row[0] for row in recorded_rows] != [row[0] for row in research_rows]:
+        findings.append("the table does not record the research's decisions once, in order")
+        return findings
+    by_module = {
+        path.relative_to(REPO_ROOT).as_posix(): _defined_tests(path)
+        for path in (REPO_ROOT / "tests").glob("*.py")
+    }
+    defined = set().union(*by_module.values())
+    for research_row, (decision, rule, status, held_by) in zip(
+        research_rows, recorded_rows, strict=True
+    ):
+        research_status = research_row[2]
+        if status not in _DECISION_STATUSES:
+            findings.append(f"{decision}: undefined status {status!r}")
+        if not status.startswith(research_status):
+            later = status == "Decided" and _LATER_DECISION.search(rule) is not None
+            if not later or research_status.startswith("Decided"):
+                findings.append(f"{decision}: {status!r} differs from the research's")
+        for name in set(re.findall(r"`(test_\w+)`", held_by)) - defined:
+            findings.append(f"{decision}: names no test {name}")
+        for module, name in re.findall(r"`(tests/[\w/.-]+\.py)::(test_\w+)`", held_by):
+            if name not in by_module.get(module, set()):
+                findings.append(f"{decision}: {module} defines no {name}")
+        for module in re.findall(r"`(tests/[\w/.-]+\.py)`", held_by):
+            if module not in by_module:
+                findings.append(f"{decision}: names no module {module}")
+    return findings
+
+
+def test_architecture_document_records_every_decision() -> None:
+    """The decisions table records each decision the research names, once and in order.
+
+    Each status is one the document defines, so every open one links the fdu proposal,
+    and agrees with the research's, unless the rule records a later decision with its
+    date; a decision the research made is never recorded as open. Every test the table
+    names exists, so renaming one cannot leave a decision held by nothing.
+    """
+
+    findings = _decision_findings(
+        RESEARCH_DOC.read_text(encoding="utf-8"), ARCHITECTURE_DOC.read_text(encoding="utf-8")
+    )
+    assert not findings, "\n".join(findings)
+
+
+def test_the_decisions_check_refuses_a_relabelled_status() -> None:
+    """The decisions check fails a row whose status drifts from the research's."""
+
+    research = RESEARCH_DOC.read_text(encoding="utf-8")
+    recorded = ARCHITECTURE_DOC.read_text(encoding="utf-8")
+    open_status = f"Open, pending fdu ({_FDU_PROPOSAL})"
+    rows = {row[0]: row for row in _decision_rows(recorded, "## Decisions for a Second Provider")}
+    # D2 is open in the research; closing it without a dated decision fails.
+    d2 = " | ".join(rows["D2"])
+    closed = recorded.replace(d2, d2.replace(open_status, "Decided"))
+    assert _decision_findings(research, closed) == ["D2: 'Decided' differs from the research's"]
+    # D1 is decided in the research; reopening it fails even with a dated note.
+    d1 = " | ".join(rows["D1"])
+    reopened = recorded.replace(
+        d1, d1.replace("| Decided |", f"Decided on 2026-11-30. | {open_status} |")
+    )
+    assert _decision_findings(research, reopened) == [
+        f"D1: {open_status!r} differs from the research's"
+    ]
+    # A named test that does not exist fails.
+    d5 = " | ".join(rows["D5"])
+    renamed = recorded.replace(d5, d5.replace("`test_python_provider_surfaces", "`test_gone"))
+    assert _decision_findings(research, renamed) == ["D5: names no test test_gone_observation_gap"]
 
 
 def test_lifecycle_transition_graph_is_explicit_and_terminal() -> None:
@@ -1991,20 +2099,21 @@ def test_provider_lifecycle_is_monotonic_and_one_handle_keeps_one_session(
             InventoryConfig(watch_mode="off"),
         )
         try:
-            phases: list[LifecyclePhase] = []
+            states: list[IndexState] = []
             sessions: set[str] = set()
             for _attempt in range(500):
                 result = await handle.read(ReadRequest())
                 sessions.add(result.version.session)
-                if not phases or result.state.phase is not phases[-1]:
-                    phases.append(result.state.phase)
+                if not states or result.state.phase is not states[-1].phase:
+                    states.append(result.state)
                 if result.state.phase in {LifecyclePhase.READY, LifecyclePhase.FAILED}:
                     break
                 await asyncio.sleep(0.005)
-            assert phases[-1] is LifecyclePhase.READY
+            assert states[-1].phase is LifecyclePhase.READY
             assert len(sessions) == 1
-            for before, after in itertools.pairwise(phases):
-                assert after in ALLOWED_PHASE_TRANSITIONS[before]
+            # The contract's own check, which nothing applies at run time.
+            for before, after in itertools.pairwise(states):
+                assert before.can_transition_to(after), (before.phase, after.phase)
         finally:
             await handle.close()
 

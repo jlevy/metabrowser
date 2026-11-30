@@ -7,8 +7,9 @@ import asyncio
 import inspect
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from threading import Event
 from typing import Any, cast
@@ -35,6 +36,7 @@ from metabrowser.inventory_engine.contract import (
     EntryQuery,
     FilteredTreeProjection,
     FilteredTreeQuery,
+    GroupedTreeQuery,
     InventoryClosedError,
     InventoryConfig,
     InventoryFilter,
@@ -44,6 +46,7 @@ from metabrowser.inventory_engine.contract import (
     NavigationProjection,
     NavigationQuery,
     PriorityRequest,
+    QueryLimitProjection,
     ReadRequest,
     RecentProjection,
     RecentQuery,
@@ -51,7 +54,9 @@ from metabrowser.inventory_engine.contract import (
     RefreshRequest,
     RollupProjection,
     RollupQuery,
+    TreeGroupFilter,
     VersionUnavailableError,
+    WorkCounters,
 )
 from metabrowser.inventory_engine.providers import python_inventory as python_provider
 from metabrowser.inventory_engine.providers.python_inventory import (
@@ -504,6 +509,68 @@ async def _expired_change_cursor_yields_reset(tmp_path: Path) -> None:
 
 def test_python_provider_answers_one_coherent_bundled_read(tmp_path: Path) -> None:
     asyncio.run(_python_provider_answers_one_coherent_bundled_read(tmp_path))
+
+
+# The `WorkCounters` fields the store fills, which "Work Charges" in
+# arch-inventory-engine-python.md names; every other field stays zero.
+_PYTHON_WORK_FIELDS = frozenset({"rows_visited", "rows_returned", "maintained_index_work"})
+
+
+def _uncounted_charges(work: WorkCounters) -> dict[str, int]:
+    return {
+        item.name: getattr(work, item.name)
+        for item in fields(work)
+        if item.name not in _PYTHON_WORK_FIELDS and getattr(work, item.name)
+    }
+
+
+async def _python_provider_charges_only_its_three_work_fields(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("alpha", encoding="utf-8")
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "b.md").write_text("bravo", encoding="utf-8")
+    handle = await _open_settled(tmp_path)
+    now = time.time_ns()
+    every_kind = (
+        EntryQuery(query_id="entry", path="a.txt"),
+        DirectoryQuery(query_id="directory"),
+        FilteredTreeQuery(query_id="filtered", filter=InventoryFilter(extensions=(".md",))),
+        GroupedTreeQuery(
+            query_id="grouped",
+            groups=(TreeGroupFilter(key="older", older_than_seconds=1.0),),
+            filter=InventoryFilter(as_of_ns=now),
+        ),
+        RollupQuery(query_id="rollup"),
+        NavigationQuery(query_id="navigation"),
+        RecentQuery(query_id="recent", max_rows=10, as_of_ns=now),
+        CatalogQuery(query_id="catalog", max_rows=10),
+        DiagnosticsQuery(query_id="diagnostics"),
+    )
+    try:
+        reads = [await handle.read(ReadRequest(queries=(query,))) for query in every_kind]
+        limited = await handle.read(
+            ReadRequest(queries=(DirectoryQuery(query_id="limited", max_work=1),))
+        )
+        assert isinstance(limited.projection("limited"), QueryLimitProjection)
+        for read in (*reads, limited):
+            assert _uncounted_charges(read.work) == {}, read.projections[0].query_id
+        # Some read charged each counted field, so the set is not merely unused.
+        charged = {
+            name for read in reads for name in _PYTHON_WORK_FIELDS if getattr(read.work, name)
+        }
+        assert charged == _PYTHON_WORK_FIELDS
+        totals = await handle.read(ReadRequest(queries=(DiagnosticsQuery(query_id="totals"),)))
+        diagnostics = totals.projection("totals")
+        assert isinstance(diagnostics, DiagnosticsProjection)
+        assert _uncounted_charges(diagnostics.payload.cumulative_work) == {}
+    finally:
+        await handle.close()
+
+
+def test_python_provider_charges_only_its_three_work_fields(tmp_path: Path) -> None:
+    """Every query kind, a limited read, and the cumulative total charge only the store's
+    three counted fields, so "Work Charges" says what the provider counts."""
+
+    asyncio.run(_python_provider_charges_only_its_three_work_fields(tmp_path))
 
 
 def test_refresh_advances_version_and_emits_provider_change(tmp_path: Path) -> None:

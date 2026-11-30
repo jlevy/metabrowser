@@ -201,6 +201,16 @@ and test fixtures use `conftest.SyntheticIndexWriter` for the same reason.
 - **Change history** is bounded by the change-queue size; a cursor older than the
   history, or from another session, gets a reset.
 
+## Work Charges
+
+The store fills three `WorkCounters` fields: `rows_visited`, `rows_returned`, and
+`maintained_index_work`. Every other field stays zero, the walk reads
+(`directories_read`, `entries_visited`, `files_visited`, `bytes_visited`) among them;
+`test_python_provider_charges_only_its_three_work_fields` holds the set.
+These charges are not comparable with another provider’s same-named fields until the
+contract defines each charge: `rows_visited` here is an index-size charge for scanning
+queries, and decision D6 records work as an observation, not a ceiling.
+
 ## Unit Costs
 
 Each operation was timed alone on Darwin 25.5.0 with CPython 3.14;
