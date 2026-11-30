@@ -76,6 +76,12 @@ const Video = z.strictObject({
     .string()
     .regex(/^[A-Za-z0-9][\w.-]*$/, "a file name: letters, digits, dot, dash, underscore")
     .optional(),
+  // A still instead of a video: the take's last moment, the window alone on a transparent
+  // background, written to this PNG, a path from the repository's root (images/...).
+  still: z
+    .string()
+    .regex(/^[\w-]+(\/[\w.-]+)*\.png$/, "a .png path from the repository's root")
+    .optional(),
 });
 
 export const Scenario = z.strictObject({
@@ -100,7 +106,13 @@ const TargetSpec = z.union([
   z.strictObject({
     selector: z.string().min(1),
     nth: z.string().optional(),
+    // Only the matches whose text, trimmed, is this, whatever its case; `nth` counts them.
+    text: z.string().min(1).optional(),
     at: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
+    // A layer drawn over the target that takes its input and finds what is under the
+    // pointer itself, as a treemap's viewport does: a press that lands on it reaches the
+    // target.
+    under: z.string().min(1).optional(),
   }),
   z.strictObject({
     role: z.string().min(1),
@@ -315,9 +327,11 @@ export function cameraBackend(name) {
 }
 
 /**
- * @typedef {{backend: "chrome" | "macos", camera: string, frame: boolean, output: string}} Video
+ * @typedef {{backend: "chrome" | "macos", camera: string, frame: boolean, output: string,
+ *   still: string | null}} Video
  *   The video a scenario makes, every default filled in. `frame` is whether the camera
- *   draws the macOS window frame, false off macOS.
+ *   draws the macOS window frame, false off macOS; `still` is the PNG a still scenario
+ *   writes, from the repository's root, or null for a video.
  */
 
 /**
@@ -349,6 +363,7 @@ export function resolveVideo(file, block = {}, overrides = {}) {
   if (!/^[A-Za-z0-9][\w.-]*$/.test(output)) {
     throw new Error(`${name}: output "${output}" is not a file name`);
   }
+  const still = block.still ?? null;
   if (camera !== undefined) {
     const owner = cameraBackend(camera);
     if (owner !== null && owner !== backend) {
@@ -365,7 +380,7 @@ export function resolveVideo(file, block = {}, overrides = {}) {
           "drop it or use the macos backend",
       );
     }
-    return { backend, camera: camera ?? DEFAULT_CAMERA.chrome, frame: false, output };
+    return { backend, camera: camera ?? DEFAULT_CAMERA.chrome, frame: false, output, still };
   }
   if (camera === undefined) {
     camera = frame === true ? "window-frame" : DEFAULT_CAMERA.macos;
@@ -380,5 +395,5 @@ export function resolveVideo(file, block = {}, overrides = {}) {
       throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
     }
   }
-  return { backend, camera, frame: camera.startsWith("window-frame"), output };
+  return { backend, camera, frame: camera.startsWith("window-frame"), output, still };
 }

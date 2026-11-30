@@ -1,6 +1,7 @@
 // Take to master to deliveries.
 //
 //   node explorations/gui-demo/render.mjs [--take DIR] [--out PATH-WITHOUT-EXTENSION] [--workers N]
+//   node explorations/gui-demo/render.mjs [--take DIR] --still FILE.png
 //
 // Borrowed from fdu: packages/cli-animate/src/render.ts at commit 9d6dba3c. `capture`,
 // `probe`, and `deliver` are ports from TypeScript to JavaScript with JSDoc types; the
@@ -488,10 +489,75 @@ export async function render(takeDir, out, log = () => {}, workers = undefined) 
   return receipts;
 }
 
+/**
+ * A still: the take's last moment drawn once, the window alone on a transparent background
+ * with room for its shadow (stage.html, `still=1`), as a PNG at the window's scale.
+ * @param {string} takeDir @param {string} file the PNG to write
+ * @returns {Promise<{file: string, width: number, height: number, bytes: number}>}
+ */
+export async function renderStill(takeDir, file) {
+  const data = composeStage(takeDir);
+  fs.writeFileSync(path.join(takeDir, "stage.json"), `${JSON.stringify(data)}\n`);
+  const size = stageSize(data, { still: true });
+  const server = await startStageServer(takeDir);
+  const closeServer = onStop(server.close);
+  /** @type {import("./backends/chrome/browser.mjs").Browser | null} */
+  let browser = null;
+  try {
+    browser = await openBrowser({
+      profiles: path.join(OUT, "profiles"),
+      window: { ...size, scale: data.window.scale, theme: "light" },
+    });
+    await browser.send("Emulation.setDefaultBackgroundColorOverride", {
+      color: { r: 0, g: 0, b: 0, a: 0 },
+    });
+    await browser.send("Page.navigate", { url: `${server.url}/stage.html?mode=capture&still=1` });
+    const loaded = Date.now() + 30000;
+    while (!(await browser.evaluate("'stageReady' in window || 'stageError' in window"))) {
+      if (Date.now() > loaded) {
+        throw new Error("the stage did not load in 30 s");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const failure = await browser.evaluate("window.stageError");
+    if (failure) {
+      throw new Error(`stage failed: ${failure}`);
+    }
+    const drawn = await browser.evaluate("window.stage.size");
+    if (drawn.width !== size.width || drawn.height !== size.height) {
+      throw new Error(
+        `the stage is ${drawn.width}x${drawn.height}, not ${size.width}x${size.height}`,
+      );
+    }
+    await browser.evaluate("window.stage.seek(window.stage.duration)");
+    const { data: png } = await browser.send("Page.captureScreenshot", { format: "png" });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from(png, "base64"));
+  } finally {
+    await browser?.close();
+    await closeServer();
+  }
+  return {
+    file,
+    width: size.width * data.window.scale,
+    height: size.height * data.window.scale,
+    bytes: fs.statSync(file).size,
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(RENDER_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
     const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
+    const stillFile = option(argv, "--still", "");
+    if (stillFile !== "") {
+      const made = await renderStill(takeDir, path.resolve(stillFile));
+      console.log(
+        `still: ${path.relative(REPO, made.file)} (${made.width}x${made.height}, ` +
+          `${(made.bytes / 1e6).toFixed(2)} MB)`,
+      );
+      return;
+    }
     const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
     console.log(`rendering ${path.relative(REPO, takeDir)}`);
     const workers = option(argv, "--workers", "");

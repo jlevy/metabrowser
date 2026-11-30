@@ -25,6 +25,9 @@ properties:
               minLength: 1
             nth:
               type: string
+            text:
+              type: string
+              minLength: 1
             at:
               type: array
               prefixItems:
@@ -37,6 +40,9 @@ properties:
               items: false
               minItems: 2
               maxItems: 2
+            under:
+              type: string
+              minLength: 1
           required:
             - selector
           additionalProperties: false

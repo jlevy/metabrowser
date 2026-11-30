@@ -2,6 +2,11 @@
 // checks of the research brief's question 8 that are cheap now.
 //
 //   node explorations/gui-demo/verify.mjs [--take DIR] [--out PATH-WITHOUT-EXTENSION]
+//   node explorations/gui-demo/verify.mjs [--take DIR] --still FILE.png
+//
+// A still runs the checks of the take (waits, input, holds, hygiene) and `still`: the PNG
+// is the size the stage draws a still and keeps its alpha, so the shadow sits on whatever
+// page shows it.
 //
 // | Check | Brief | Holds when |
 // | --- | --- | --- |
@@ -24,7 +29,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { composeStage } from "./core/composition.mjs";
 import { changedFramesByHash, expectedChangeFrames, firstFrameAtOrAfter } from "./core/frames.mjs";
-import { cursorAt, eventTimes, zoomAt } from "./core/overlays.mjs";
+import { cursorAt, eventTimes, stageSize, zoomAt } from "./core/overlays.mjs";
 import { h264Level } from "./core/profiles.mjs";
 import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
@@ -405,6 +410,60 @@ function checkDelivery(out) {
 }
 
 /**
+ * The still's PNG: its pixel size is the still stage's at the window's scale, and it has
+ * an alpha channel (colour type 6, RGBA), from its header.
+ * @param {import("./core/overlays.mjs").StageData} data @param {string} file
+ * @returns {Check}
+ */
+function checkStill(data, file) {
+  if (!fs.existsSync(file)) {
+    return { name: "still", ok: false, summary: `${path.basename(file)} is missing`, details: [] };
+  }
+  const header = fs.readFileSync(file).subarray(0, 26);
+  const width = header.readUInt32BE(16);
+  const height = header.readUInt32BE(20);
+  const size = stageSize(data, { still: true });
+  const want = { width: size.width * data.window.scale, height: size.height * data.window.scale };
+  const details = [];
+  if (header.toString("latin1", 1, 4) !== "PNG") {
+    details.push("not a PNG");
+  } else {
+    if (width !== want.width || height !== want.height) {
+      details.push(`${width}x${height}, where the still stage is ${want.width}x${want.height}`);
+    }
+    if (header[25] !== 6) {
+      details.push(`colour type ${header[25]}, not RGBA, so the shadow has no transparency`);
+    }
+  }
+  return {
+    name: "still",
+    ok: details.length === 0,
+    summary: `${path.basename(file)}: ${width}x${height}, ${(fs.statSync(file).size / 1e6).toFixed(2)} MB`,
+    details,
+  };
+}
+
+/**
+ * Run the checks that apply to a still: the take's, and the PNG's.
+ * @param {string} takeDir @param {string} file the still's PNG
+ * @returns {{ok: boolean, checks: Check[], latencies: any[]}}
+ */
+export function verifyStill(takeDir, file) {
+  const records = readTrack(path.join(takeDir, "track.jsonl"));
+  const take = records[0];
+  const data = composeStage(takeDir);
+  const { scenario } = loadScenario(path.join(REPO, take.scenario), { DEMO_CORPUS: CORPUS });
+  const checks = [
+    checkWaits(records),
+    checkInput(records),
+    checkHolds(records),
+    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkStill(data, file),
+  ];
+  return { ok: checks.every((check) => check.ok), checks, latencies: [] };
+}
+
+/**
  * Run every check on a take and the video rendered from it.
  * @param {string} takeDir @param {string} out the deliveries' path, without an extension
  * @returns {{ok: boolean, checks: Check[], latencies: any[]}}
@@ -445,14 +504,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
   const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
   const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
-  const result = verify(takeDir, out);
+  const stillFile = option(argv, "--still", "");
+  const result =
+    stillFile === "" ? verify(takeDir, out) : verifyStill(takeDir, path.resolve(stillFile));
   for (const check of result.checks) {
     console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
     for (const detail of check.details) {
       console.log(`      ${detail}`);
     }
   }
-  console.log("step latencies, input to ready (no bound yet):");
+  if (result.latencies.length > 0) {
+    console.log("step latencies, input to ready (no bound yet):");
+  }
   for (const row of result.latencies) {
     console.log(
       `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,

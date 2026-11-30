@@ -424,7 +424,7 @@ export async function runTake({
     ...(host === null ? {} : { host }),
     duration_seconds: Math.round(duration * 1000) / 1000,
     steps: stepResults,
-    corpus: { tag: corpus.tag, commit: corpus.commit },
+    corpus: { commit: corpus.commit },
     tools: {
       [backend === "macos" ? "webkit" : "chrome"]: browser.version,
       metab: server.version,

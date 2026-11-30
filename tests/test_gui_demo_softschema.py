@@ -17,8 +17,11 @@ import pytest
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "scenarios"
 SOFTSCHEMA = Path(sys.executable).parent / "softschema"
-ARTIFACTS = sorted([*SCENARIOS.glob("*.md"), SCENARIOS / "targets.yaml"])
-ARTIFACTS = [path for path in ARTIFACTS if path.name != "README.md"]
+ARTIFACTS = sorted(
+    path
+    for path in [*SCENARIOS.glob("*.md"), SCENARIOS / "targets.yaml"]
+    if path.name != "README.md"
+)
 
 
 def run(command: str, *args: str) -> subprocess.CompletedProcess[str]:

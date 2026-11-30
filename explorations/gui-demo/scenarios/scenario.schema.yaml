@@ -24,6 +24,9 @@ properties:
       output:
         type: string
         pattern: ^[A-Za-z0-9][\w.-]*$
+      still:
+        type: string
+        pattern: ^[\w-]+(\/[\w.-]+)*\.png$
     additionalProperties: false
   target:
     type: object

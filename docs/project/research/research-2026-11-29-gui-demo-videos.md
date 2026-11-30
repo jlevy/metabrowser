@@ -1,12 +1,15 @@
 # Research: Scripted Demo Videos of the Metabrowser GUI
 
-**Date:** 2026-11-29 (last updated 2026-11-29)
+**Date:** 2026-11-29 (last updated 2026-11-30)
 
 **Author:** Claude (agent), for the Metabrowser maintainer
 
-**Status:** Complete.
-Nothing is built. The [Spike Plan](#spike-plan) is the next step, and three of its
-measurements can change the recommendation.
+**Status:** Complete, and built.
+The toolkit in [explorations/gui-demo](../../../explorations/gui-demo/README.md)
+implements this design on headless Chrome and in a native macOS host.
+Its README records the spike’s measurements and what they changed: the native backend
+needs no permission, ScreenCaptureKit films the host’s own window with no grant, and
+scenarios are SoftSchema records.
 
 ## Overview
 

@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkScenario, summarize } from "./core/check.mjs";
 import { loadScenario, resolveVideo } from "./core/scenario.mjs";
-import { CORPUS, HERE, OUT } from "./corpus.mjs";
+import { CORPUS, HERE, OUT, REPO } from "./corpus.mjs";
 import { option, positional, videoOverrides } from "./take.mjs";
 
 const argv = process.argv.slice(2);
@@ -59,7 +59,7 @@ if (argv.includes("--check")) {
       (summary.chapters.length === 0 ? "" : ` (${summary.chapters.join(", ")})`),
     `backend:  ${video.backend}`,
     `camera:   ${video.camera}${video.backend === "macos" ? (video.frame ? " (macOS window frame)" : " (web content only)") : ""}`,
-    `output:   ${path.relative(process.cwd(), `${out}.mp4`)}`,
+    `output:   ${path.relative(process.cwd(), video.still === null ? `${out}.mp4` : path.join(REPO, video.still))}`,
     `length:   at least ${summary.minSeconds} s (lead-in, holds, typing, tail; waits add more)`,
     "check ok",
   ];
@@ -89,8 +89,14 @@ steps.push([
     take,
   ],
 ]);
-steps.push(["render.mjs", ["--take", take, "--out", out]]);
-steps.push(["verify.mjs", ["--take", take, "--out", out]]);
+const stillFile = video.still === null ? null : path.join(REPO, video.still);
+if (stillFile === null) {
+  steps.push(["render.mjs", ["--take", take, "--out", out]]);
+  steps.push(["verify.mjs", ["--take", take, "--out", out]]);
+} else {
+  steps.push(["render.mjs", ["--take", take, "--still", stillFile]]);
+  steps.push(["verify.mjs", ["--take", take, "--out", out, "--still", stillFile]]);
+}
 
 for (const [script, args] of steps) {
   console.log(
@@ -104,4 +110,8 @@ for (const [script, args] of steps) {
     process.exit(result.status ?? 1);
   }
 }
-console.log(`video: ${path.relative(process.cwd(), `${out}.mp4`)}`);
+console.log(
+  stillFile === null
+    ? `video: ${path.relative(process.cwd(), `${out}.mp4`)}`
+    : `still: ${path.relative(process.cwd(), stillFile)}`,
+);

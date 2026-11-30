@@ -33,9 +33,19 @@ targets:
   # (github/pull-page.js). The tabs carry a role and a label and no data attribute.
   pull.tab: { role: tab, name: "$1", within: "#preview-pane > .pull-request-host" }
   # A row of the Commits list, by its place from the newest, counting from 0 (git-panel.js,
-  # `git-graph-row`). The corpus is a fixed tag, so a place names the same commit in every
-  # take.
+  # `git-graph-row`). The corpus is this checkout's HEAD, so place 0 is its newest commit.
   commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
+  # A file type in a folder overview's legend, by its family key: python, javascript,
+  # markdown (file-type-summary.js, `data-legend-key`). Its tooltip counts its files.
+  overview.type: '#preview-pane [data-active-view="true"] .file-type-summary-legend-item[data-legend-key="family:$1"]'
+  # A cell of a folder overview's treemap, by its label: `src/`, `tests/`
+  # (folder-treemap.js, `tm-cell-label`). The point is the label: a folder's middle is
+  # covered by the cells of what is in it. The treemap's viewport lies over every cell and
+  # finds the one under the pointer itself.
+  overview.cell:
+    selector: '#preview-pane [data-active-view="true"] .tm-cell-label'
+    text: "$1"
+    under: ".tm-viewport"
   # The main pane, for a wheel gesture over what is shown.
   preview.pane: "#preview-pane"
   # Where the pointer rests while the keyboard works: the empty right of the main pane's
@@ -68,10 +78,14 @@ waits:
   view.on:
     present: ['#preview-pane[data-active-view="$1"] > [data-active-view="true"]']
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
-  # The Commits list shows commits (git-panel.js, `git-graph-list`).
+  # The Commits list shows commits (git-panel.js, `git-graph-list`), and the main pane has
+  # settled on what showing it opened.
   commits.listed:
     present: ['.nav-tab-bar .tab-btn.active[data-tab="git"]', "#tab-git .git-graph-row[data-ordinal]"]
-    absent: ['#tab-git .git-graph-list[aria-busy="true"]']
+    absent:
+      - '#tab-git .git-graph-list[aria-busy="true"]'
+      - "#preview-pane[aria-busy]"
+      - "#preview-pane[data-preview-pending-claim]"
     absent_visible: ["#tab-git .mb-delayed-loading"]
   # The main pane shows the commit at this place in the Commits list, header drawn.
   commit.shows:
@@ -80,6 +94,10 @@ waits:
       - '#preview-pane[data-preview-owner="git"] .git-commit-header'
     absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
     absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+  # A tooltip is up and says this (app.js, `custom-tooltip`).
+  tooltip.shows:
+    text:
+      - [".custom-tooltip.visible", "$1"]
   # Quick Search is open with the caret in its field.
   palette.open:
     present: [".search-palette-overlay:not([hidden]) .search-palette-input:focus"]

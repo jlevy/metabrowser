@@ -127,9 +127,10 @@ and none may hold a comma or a parenthesis.
 The map has these sections, each commented in the file:
 
 - `opened`: waits that must hold before a take starts.
-- `targets`: a CSS selector string, `{selector, nth, at}` (the nth match, pressed at a
-  fraction of its box), or `{role, name, within, at}` (an accessible role and name
-  inside a container).
+- `targets`: a CSS selector string, `{selector, nth, at, under}` (the nth match, pressed
+  at a fraction of its box; `under` names a layer drawn over it that takes its input,
+  such as a treemap’s viewport, so a press there reaches it), or
+  `{role, name, within, at}` (an accessible role and name inside a container).
 - `waits`: conditions built from `present` selectors, `absent` selectors,
   `absent_visible` selectors (no match on screen), and `text` pairs of a selector and a
   string its element must contain, whatever the case.
@@ -156,6 +157,7 @@ video:
 | `camera` | `jpeg` on chrome, `window` on macos | How frames are captured. The names and their backends are `cameraNamed` in `take.mjs`; a camera of the other backend is an error. |
 | `frame` | none | macOS only. `true` selects the window-frame camera, which draws the real macOS title bar; `false` films the web content alone. Setting it on chrome, or against a camera it contradicts, is an error. |
 | `output` | scenario file’s name and backend, such as `quick-chrome` | The video’s base name, written under `attic/gui-demo/` as `NAME.mp4`, with the take beside it in `takes/NAME`. |
+| `still` | none | A still instead of a video: the PNG, a path from the repository’s root, that the take’s last moment is written to, the window alone on a transparent background with room for its shadow and no cursor, caption, or badge. `make.mjs` then renders and checks the still and makes no video. [home.md](home.md) makes the README’s screenshot this way. |
 
 A flag of `make.mjs` or `take.mjs` overrides its field for one run.
 Overriding the backend discards the block’s camera, frame, and output, which belonged to

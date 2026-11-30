@@ -6,7 +6,8 @@ softschema:
   envelope: scenario
   status: enforced
 scenario:
-  # The quick click-through: Files, Quick Search, pull request #974 and its Changes, and Home.
+  # The quick click-through: the overview and its tooltips, the README, a few files, Quick
+  # Search, and pull request #974 and its Changes.
   # The research brief's first scenario
   # (docs/project/research/research-2026-11-29-gui-demo-videos.md, "Script Format"), with the
   # holds a 20 to 40 s video needs and the changes the spike found necessary, which
@@ -28,81 +29,101 @@ scenario:
   typing: { seed: 21 }
   captions: { min_seconds: 2.5 }
   lead_in: 0.8
-  tail: 1.5
+  tail: 1.2
   steps:
-    - chapter: Files
+    - chapter: Overview
       caption: "A folder opens on an overview of what is in it."
-      hold: 2.0
-    - click: tree.row(docs)
-      wait: tree.open(docs)
+      hold: 1.0
+    # The pointer rests on a file type's count in the legend, then on a folder of the
+    # treemap; each shows its tooltip.
+    - hover: overview.type(python)
+      wait: tooltip.shows(files)
+      caption: "Hover for counts and sizes, by type and by folder."
+      hold: 1.0
+    - hover: overview.cell(src/)
+      wait: tooltip.shows(src)
+      hold: 1.1
+    - chapter: README
+      click: tree.row(README.md)
+      wait: preview.shows(README.md)
+      caption: "Markdown reads as a document."
+      hold: 0.5
+    - scroll: { over: preview.pane, by: 700 }
       hold: 0.3
-    - click: tree.row(docs/keyboard-shortcuts.md)
-      wait: preview.shows(docs/keyboard-shortcuts.md)
-      hold: 1.4
+    - scroll: { over: preview.pane, by: 700 }
+      hold: 0.6
+    - chapter: Files
+      click: tree.row(pyproject.toml)
+      wait: preview.shows(pyproject.toml)
+      caption: "A click opens any file, with its syntax colored."
+      hold: 1.0
     # From here on the keyboard works, so the pointer moves off the tree, whose rows show a
     # tooltip under a resting pointer.
     - hover: preview.rest
-      hold: 0.4
-    - key: T # Quick Search
+      hold: 0.2
+    # The zoom stays on through Enter, so the file that opens is seen under the search
+    # that found it; it eases out on the next step.
+    - chapter: Quick Search
+      key: T
       wait: palette.open
       caption: "T finds any file by a few letters of its name."
       zoom: { to: palette.dialog, scale: 1.4 }
-      hold: 0.5
+      hold: 0.3
     - type: browsing-hist
-      wait: palette.selected(browsing-history.md)
+      wait: palette.searched(browsing-history.md)
+      hold: 0.7
     - key: Enter
       wait: preview.shows(docs/browsing-history.md)
-      zoom: out
-      hold: 2.0
+      hold: 0.9
     - chapter: Pull requests
       key: P
       wait: pulls.listed
-      caption: "P lists the repository's pull requests, beside its files."
-      hold: 1.6
+      zoom: out
+      caption: "P lists pull requests; # opens one by number."
+      hold: 0.8
     # A fixed, merged pull request, opened by number, so every take shows the same one. The
     # newest row of the list changes from day to day.
     - key: "#" # Quick Search with the pull request prefix entered
       wait: palette.ready
-      caption: "# finds a pull request by its number or title."
-      hold: 0.3
+      hold: 0.1
     - type: "974"
       wait: "palette.selected(#974)"
     - key: Enter
       wait: pull.header
-      hold: 2.2
+      hold: 1.0
     - key: G # Changes
       wait: pull.on(Changes)
       caption: "G shows what it changes."
-      hold: 2.6
-    - chapter: Home
-      key: "0"
-      wait: home
-      caption: "0 goes home."
-      hold: 1.4
+      hold: 1.8
 ---
 # Metabrowser in 30 Seconds
 
 ## Purpose
 
-The quick click-through is the first demo video of Metabrowser: a viewer with no context
-should leave knowing that it browses a folder, finds a file by a few letters, lists a
-repository’s pull requests, opens one and its changes, and does all of it from the
-keyboard. It is meant for the project’s README and for sharing as a short clip, so it
-must read at a glance with the sound off: every point is a caption, and every caption
-stays up long enough to read.
+The quick click-through is the first demo video of Metabrowser, about 30 seconds: a
+viewer with no context should leave knowing that it summarizes a folder, reads Markdown
+as a document, opens any file with a click, finds a file by a few letters, and opens a
+repository’s pull requests and their changes.
+It is meant for the project’s README and for sharing as a short clip, so it must read at
+a glance with the sound off: every point is a caption, and every caption stays up long
+enough to read.
 
 ## What Each Part Shows
 
-- **Files.** The app opens on a folder overview.
-  The script opens a folder and a Markdown file with the pointer, then moves the pointer
-  away, because from there on only the keyboard is used and a resting pointer over the
-  file tree shows a tooltip.
-  Quick Search (`T`) finds a file from a few typed letters.
+- **Overview.** The app opens on a folder overview.
+  The pointer rests on the Python count in the file-type legend, then on the src/ folder
+  in the treemap, and each shows its tooltip.
+- **README.** A click opens README.md, and two scrolls read down through it.
+- **Files.** A click opens pyproject.toml, source with its syntax colored.
+  The pointer then moves off the tree, because from there on only the keyboard is used
+  and a resting pointer over the tree shows a tooltip.
+- **Quick Search.** `T` and a few letters find a file anywhere.
+  The zoom stays on through `Enter`, so the viewer sees the file that matched open under
+  the search, and it eases out on the next step.
 - **Pull requests.** `P` lists the repository’s pull requests; `#` with a number opens
   one. Pull request 974 is fixed and merged, so every take shows the same page, whereas
   the newest row of the list changes from day to day.
   `G` shows its changes.
-- **Home.** `0` returns to the start.
 
 ## Editing the Script
 

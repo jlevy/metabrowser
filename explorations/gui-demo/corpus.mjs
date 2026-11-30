@@ -2,8 +2,10 @@
 // The toolkit drives whatever address it is handed; what is filmed, and how it is kept
 // clean, stays in this repository (the research brief's question 6).
 //
-// - The corpus is this repository at CORPUS_TAG, cloned to `src/metabrowser` under the demo
-//   home (DEMO_HOME). The shell shows the served folder's short name in the navigation
+// - The corpus is this repository at this checkout's HEAD, the code the server runs, cloned
+//   to `src/metabrowser` under the demo home (DEMO_HOME). A take shows the latest committed
+//   code and documents, so a commit changes what a take shows: a scenario names files,
+//   folders, and pull requests that stay, and a target that finds nothing fails the take. The shell shows the served folder's short name in the navigation
 //   pane and its parent's path, with the home folder as `~`, in the page header, so a
 //   take's server runs with HOME set to the demo home and the header reads `~/src`: no
 //   path of the developer's machine reaches a frame.
@@ -57,8 +59,6 @@ const STATE = path.join(DEMO_HOME, ".local", "state", "metabrowser");
 /** The cache as `setup.mjs` left it, which every take starts from. */
 const KEPT_CACHE = path.join(OUT, "kept-cache");
 
-/** The release the corpus is cloned at: the newest tag when the spike was written. */
-export const CORPUS_TAG = "v0.15.0";
 /** The corpus's `origin`, which is what gives a served checkout its Pulls tab. */
 export const CORPUS_ORIGIN = "https://github.com/jlevy/metabrowser.git";
 
@@ -78,37 +78,28 @@ function git(args, cwd) {
 }
 
 /**
- * Clone the corpus if it is not already there at CORPUS_TAG. The clone carries one
- * branch, `main`, at the tag, and no other ref: a full clone of the local repository
- * would bring every local branch name into the branch chooser.
- * @returns {{path: string, tag: string, commit: string, created: boolean}}
+ * Clone the corpus if it is not already there at this checkout's HEAD. Uncommitted changes
+ * are not in it: commit them to film them. The clone has one branch, `main`, at that
+ * commit, and no other ref: a full clone of the local repository would bring every local
+ * branch name into the branch chooser.
+ * @returns {{path: string, commit: string, created: boolean}}
  */
 export function buildCorpus() {
   const source = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], REPO);
-  const commit = git(["rev-parse", `${CORPUS_TAG}^{commit}`], REPO);
+  const commit = git(["rev-parse", "HEAD^{commit}"], REPO);
   if (fs.existsSync(path.join(CORPUS, ".git"))) {
     if (git(["rev-parse", "HEAD"], CORPUS) === commit) {
-      return { path: CORPUS, tag: CORPUS_TAG, commit, created: false };
+      return { path: CORPUS, commit, created: false };
     }
     fs.rmSync(CORPUS, { force: true, recursive: true });
   }
   fs.mkdirSync(path.dirname(CORPUS), { recursive: true });
-  git([
-    "-c",
-    "advice.detachedHead=false",
-    "clone",
-    "--quiet",
-    "--single-branch",
-    "--no-tags",
-    "--branch",
-    CORPUS_TAG,
-    source,
-    CORPUS,
-  ]);
-  git(["switch", "--quiet", "-c", "main"], CORPUS);
-  git(["remote", "set-url", "origin", CORPUS_ORIGIN], CORPUS);
+  git(["init", "--quiet", "--initial-branch=main", CORPUS]);
+  git(["fetch", "--quiet", "--no-tags", source, commit], CORPUS);
+  git(["checkout", "--quiet", "-B", "main", "FETCH_HEAD"], CORPUS);
+  git(["remote", "add", "origin", CORPUS_ORIGIN], CORPUS);
   stampCommitTimes();
-  return { path: CORPUS, tag: CORPUS_TAG, commit, created: true };
+  return { path: CORPUS, commit, created: true };
 }
 
 /**

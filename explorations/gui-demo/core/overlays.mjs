@@ -52,6 +52,10 @@ export const LOOK = {
   // The background around the window: the chapter sits in the top band, the key badges
   // and the caption in the bottom one, so neither ever covers the app.
   margin: { top: 56, side: 40, bottom: 104 },
+  // A still's margin: room for the window's shadow and nothing else. The framed window's
+  // shadow (stage.html, `#window.framed`) blurs 56 px and falls 22 px, so it reaches 34 px
+  // above the window, 56 px beside it, and 78 px below.
+  stillMargin: { top: 36, side: 56, bottom: 80 },
   // A click's ripple: a ring that grows from `from` to `to` in radius while it fades.
   ripple: { seconds: 0.5, from: 5, to: 28, opacity: 0.6 },
   // A key's badge: how long it shows in all, and its fades in and out.
@@ -258,12 +262,13 @@ export function chapterAt(stage, t) {
 
 /**
  * The stage's size in CSS pixels: the window, its title bar when the frame is drawn, and
- * the margins, rounded up to even numbers, which 4:2:0 video needs.
- * @param {StageData} stage
+ * the margins, rounded up to even numbers, which 4:2:0 video needs. A still has the still
+ * margins.
+ * @param {StageData} stage @param {{still?: boolean}} [options]
  */
-export function stageSize(stage) {
+export function stageSize(stage, options = {}) {
   const even = (/** @type {number} */ n) => 2 * Math.ceil(n / 2);
-  const { top, side, bottom } = LOOK.margin;
+  const { top, side, bottom } = options.still ? LOOK.stillMargin : LOOK.margin;
   return {
     width: even(stage.window.width + 2 * side),
     height: even(stage.window.height + (stage.windowFrame?.top ?? 0) + top + bottom),

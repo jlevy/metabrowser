@@ -281,7 +281,14 @@ export class ChromeDriver {
   async moveTo(point, width) {
     const move = pointerMove(this.pointer, point, width, this.pointerRng, DEFAULT_POINTER);
     const started = this.clock.now();
-    for (const sample of move.samples) {
+    for (const [index, sample] of move.samples.entries()) {
+      // A sample whose successor is already due is skipped, as a browser coalesces the
+      // moves a busy page has not handled: each is sent only once the last was, and on a
+      // loaded machine sending all of them stretched a 0.7 s move to 4.5 s.
+      const next = move.samples[index + 1];
+      if (next !== undefined && this.clock.now() >= started + next.dt * 1000) {
+        continue;
+      }
       await this.clock.sleepUntil(started + sample.dt * 1000);
       await this.mouse("mouseMoved", sample.x, sample.y);
     }

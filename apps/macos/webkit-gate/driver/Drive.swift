@@ -311,17 +311,24 @@ extension Driver {
         let x = message["x"] as? Double ?? 0
         let y = message["y"] as? Double ?? 0
         let deltaY = message["deltaY"] as? Double ?? 0
-        guard let window = webView.window,
+        guard webView.window != nil,
               let cg = CGEvent(
                   scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-deltaY.rounded()),
                   wheel2: 0, wheel3: 0)
         else { throw Failure(description: "could not make a wheel event") }
-        // A CGEvent's location is global, with the origin at the top left of the main screen.
+        // An NSEvent made from a CGEvent names no window, and its locationInWindow is the
+        // CGEvent's global location, flipped to a bottom-left origin. WebKit reads the point
+        // in its window from locationInWindow, so the global location is the point in the
+        // window, flipped, wherever the window is. (One that names its window, through
+        // CGEvent fields, takes its point from a window-local field no API sets.)
         let inWindow = webView.convert(NSPoint(x: x, y: y), to: nil)
-        let onScreen = window.convertPoint(toScreen: inWindow)
         let height = NSScreen.screens.first?.frame.height ?? 0
-        cg.location = CGPoint(x: onScreen.x, y: height - onScreen.y)
+        cg.location = CGPoint(x: inWindow.x, y: height - inWindow.y)
         guard let event = NSEvent(cgEvent: cg) else { throw Failure(description: "could not wrap a wheel event") }
+        let landed = webView.convert(event.locationInWindow, from: nil)
+        guard abs(landed.x - x) < 1, abs(landed.y - y) < 1 else {
+            throw Failure(description: "a wheel event meant for \(x),\(y) would land at \(landed.x),\(landed.y)")
+        }
         webView.scrollWheel(with: event)
     }
 

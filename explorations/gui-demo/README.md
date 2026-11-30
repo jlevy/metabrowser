@@ -90,7 +90,7 @@ Each step can also run alone:
 Generated files go to `attic/gui-demo/` at the repository root.
 Git ignores that directory, and Biome and codespell skip it.
 The demo home lives outside the checkout, in the user’s cache directory (`DEMO_HOME` in
-`corpus.mjs`), and holds the corpus, a clone of this repository at `CORPUS_TAG`, and the
+`corpus.mjs`), and holds the corpus, a clone of this repository at its HEAD, and the
 server’s cache, configuration, and state.
 Rerunning `setup.mjs` recreates all of it.
 Takes never touch the developer’s own cache, configuration, or recent targets.

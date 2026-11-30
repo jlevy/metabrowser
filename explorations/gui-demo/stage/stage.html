@@ -15,7 +15,8 @@
   (core/overlays.mjs). stage.js has the code.
 
   Query parameters: mode=play|capture, fps=<output frames a second> (default 60), which
-  eventTimes is computed for.
+  eventTimes is computed for, and still=1 for a still: the window alone, on a transparent
+  background with room for its shadow, and no cursor, ripple, badge, caption, or chapter.
 -->
 <style>
   :root {
@@ -70,6 +71,10 @@
     position: absolute; display: flex; align-items: center; justify-content: center;
     text-align: center; font-size: 25px; font-weight: 500; line-height: 1.25;
   }
+  /* A still: the window alone, on a transparent background. */
+  html.still, html.still body, html.still #stage { background: transparent; }
+  html.still #chapter, html.still #title, html.still #badges, html.still #caption,
+  html.still #cursor, html.still #ripples { visibility: hidden; }
 </style>
 </head>
 <body>

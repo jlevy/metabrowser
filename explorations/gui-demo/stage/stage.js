@@ -12,6 +12,8 @@ import { eventTimes, LOOK, stageSize, stateAt } from "./core/overlays.mjs";
 const query = new URLSearchParams(location.search);
 const capture = query.get("mode") === "capture";
 const fps = Number(query.get("fps") ?? 60);
+// A still: the window alone, with no overlay, on a transparent background.
+const still = query.get("still") === "1";
 /** @param {string} id */
 const element = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 
@@ -23,8 +25,9 @@ try {
   /** @type {import("../core/overlays.mjs").StageData} */
   const data = await (await fetch("take/stage.json")).json();
   const { width, height } = data.window;
-  const { top, side, bottom } = LOOK.margin;
-  const size = stageSize(data);
+  const { top, side, bottom } = still ? LOOK.stillMargin : LOOK.margin;
+  const size = stageSize(data, { still });
+  document.documentElement.classList.toggle("still", still);
   // The window's title bar, when the frame is drawn, sits above the content.
   const inset = data.windowFrame?.top ?? 0;
 

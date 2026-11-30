@@ -42,7 +42,10 @@
       return document.querySelector(fill(spec, args, quoted));
     }
     if (spec.selector !== undefined) {
-      const all = document.querySelectorAll(fill(spec.selector, args, quoted));
+      const text = spec.text === undefined ? null : fill(spec.text, args, String).toLowerCase();
+      const all = [...document.querySelectorAll(fill(spec.selector, args, quoted))].filter(
+        (element) => text === null || (element.textContent ?? "").trim().toLowerCase() === text,
+      );
       const nth = spec.nth === undefined ? 1 : Number(fill(spec.nth, args, String));
       return all[nth - 1] ?? null;
     }
@@ -110,11 +113,18 @@
     const x = Math.round(box.left + box.width * at[0]);
     const y = Math.round(box.top + box.height * at[1]);
     const top = document.elementFromPoint(x, y);
+    // A layer that takes the target's input (`under` in the map) counts as the target.
+    const under = typeof spec === "object" ? spec.under : undefined;
+    const reaches =
+      top !== null &&
+      (top === element ||
+        element.contains(top) ||
+        (under !== undefined && top.closest(under)?.contains(element) === true));
     return {
       found: true,
       rect: { x: box.left, y: box.top, w: box.width, h: box.height },
       point: { x, y },
-      hit: top !== null && (top === element || element.contains(top)),
+      hit: reaches,
       scrolled: before.top !== box.top || before.left !== box.left,
       cursor: cursorAt(x, y, top),
     };
