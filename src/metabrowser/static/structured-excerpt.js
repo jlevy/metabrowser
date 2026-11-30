@@ -16,6 +16,8 @@ let excerptId = 0;
  *   path: string,
  *   pages: () => Promise<Pages>,
  *   initialExpansion?: MetabrowserStructuredInitialExpansion,
+ *   scrollPanels?: boolean,
+ *   tree?: {initialExpansion?: MetabrowserStructuredInitialExpansion, expandRoot?: boolean, indentChars?: number},
  *   readTree?: (position: Position, signal: AbortSignal) => unknown,
  * }} options
  */
@@ -74,6 +76,24 @@ export function mountStructuredExcerpt(host, mb, options) {
     }
   }
 
+  /**
+   * Hand the panel's tab stop to its native scrollport when the host requests it.
+   * @param {ReturnType<typeof makeTab>} view
+   * @param {string} selector
+   */
+  function setScrollportTabStop(view, selector) {
+    if (!options.scrollPanels) {
+      return;
+    }
+    const scrollport = view.panel.querySelector(selector);
+    if (scrollport) {
+      scrollport.setAttribute("tabindex", "0");
+      scrollport.setAttribute("role", "region");
+      scrollport.setAttribute("aria-labelledby", view.tab.id);
+      view.panel.tabIndex = -1;
+    }
+  }
+
   /** @param {ReturnType<typeof makeTab>} view @param {boolean} [focus] */
   async function select(view, focus = false) {
     if (disposed || view === active) {
@@ -104,6 +124,7 @@ export function mountStructuredExcerpt(host, mb, options) {
     drawing = attempt;
     const position = selection;
     const { label, panel } = view;
+    panel.tabIndex = 0;
     try {
       if (view === source) {
         const page = await (await pages).source(position, attempt.signal);
@@ -124,6 +145,7 @@ export function mountStructuredExcerpt(host, mb, options) {
           { content: page.source_text, ext: page.format === "json" ? ".json" : options.ext },
           { lineStart: 1, signal: attempt.signal },
         );
+        setScrollportTabStop(view, "pre.source-excerpt > code");
         return;
       }
       const [structured, value] = await Promise.all([
@@ -141,7 +163,9 @@ export function mountStructuredExcerpt(host, mb, options) {
       treeHandle = structured.renderInlineTree(mount, value, {
         virtualize: true,
         initialExpansion: options.initialExpansion,
+        ...options.tree,
       });
+      setScrollportTabStop(view, ".tree-viewport");
     } catch (error) {
       if (!attempt.signal.aborted) {
         showStructuredNotice(

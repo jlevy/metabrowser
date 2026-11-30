@@ -144,6 +144,28 @@ $ node tests/dom/structured-initial-expansion-session.js
       "tree": 5
     }
   ],
+  "frontmatterTrees": [
+    {
+      "fields": 16,
+      "valuesRows": 16,
+      "treeRows": 17
+    },
+    {
+      "fields": 31,
+      "valuesRows": 16,
+      "treeRows": 32
+    },
+    {
+      "fields": 32,
+      "valuesRows": 16,
+      "treeRows": 33
+    },
+    {
+      "fields": 64,
+      "valuesRows": 16,
+      "treeRows": 65
+    }
+  ],
   "manualTree": {
     "logicalRows": 2001,
     "mountedRows": 26

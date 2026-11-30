@@ -35,6 +35,12 @@ class Element extends FakeElement {
     return links;
   }
   querySelector(selector) {
+    if (selector === "pre.source-excerpt > code") {
+      return this.find(
+        (node) =>
+          node.localName === "code" && node.parentElement?.classList.contains("source-excerpt"),
+      );
+    }
     if (selector.startsWith(":scope > ")) {
       const [name, classes] = selector.slice(9).split(".");
       return (
@@ -208,7 +214,12 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
       ),
     mountStructuredNodeTable: nodeTable,
     renderSourceView(el, { content }) {
-      el.textContent = content;
+      const pre = doc.createElement("pre");
+      pre.className = "source-excerpt";
+      const code = doc.createElement("code");
+      code.textContent = content;
+      pre.append(code);
+      el.replaceChildren(pre);
     },
   };
   global.window = { metabrowser: mb };
@@ -289,6 +300,39 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     }
     mounted.dispose();
   }
+  const scrollportTabStop = {};
+  for (const scrollPanels of [false, true]) {
+    response = { status: "too_large" };
+    const mounted = mount(host, mb, { ...options, scrollPanels });
+    await turn();
+    response = { status: "ready", source_text: "key: value\r\n" };
+    const sourceTab = findTab(host, "Source");
+    sourceTab.listeners.get("click")();
+    await turn();
+    const panel = visiblePanel(host);
+    const code = panel.querySelector("pre.source-excerpt > code");
+    assert.equal(panel.tabIndex, scrollPanels ? -1 : 0);
+    if (scrollPanels) {
+      assert.equal(code.getAttribute("tabindex"), "0");
+      assert.equal(code.getAttribute("role"), "region");
+      assert.equal(code.getAttribute("aria-labelledby"), sourceTab.id);
+      scrollportTabStop.focusesScrollport = true;
+    } else {
+      assert.equal(code.getAttribute("tabindex"), null);
+      scrollportTabStop.defaultPanel = true;
+    }
+    findTab(host, "Values").listeners.get("click")();
+    response = { status: "missing" };
+    sourceTab.listeners.get("click")();
+    await turn();
+    assert.equal(
+      visiblePanel(host).tabIndex,
+      0,
+      "a failed Source attempt restores the panel tab stop",
+    );
+    scrollportTabStop.unavailablePanel = true;
+    mounted.dispose();
+  }
   const failed = mount(host, mb, { ...options, pages: () => Promise.reject(new Error()) });
   await turn();
   action("View file in Source");
@@ -350,6 +394,7 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     excerpt: "Source",
     unavailableExcerpt: embeddedPath,
     staleTabReplyDiscarded: true,
+    scrollportTabStop,
   };
 }
 

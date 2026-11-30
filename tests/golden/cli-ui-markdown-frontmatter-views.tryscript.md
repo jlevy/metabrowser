@@ -95,7 +95,12 @@ $ node tests/dom/markdown-frontmatter-views-session.js
   "standalone": "@pin:notes/data.yaml",
   "excerpt": "Source",
   "unavailableExcerpt": "@pin:article.md",
-  "staleTabReplyDiscarded": true
+  "staleTabReplyDiscarded": true,
+  "scrollportTabStop": {
+    "defaultPanel": true,
+    "unavailablePanel": true,
+    "focusesScrollport": true
+  }
 }
 ? 0
 ```

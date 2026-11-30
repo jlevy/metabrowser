@@ -1529,6 +1529,8 @@ type StructuredInitialExpansion =
   | Readonly<{ maxRows: number; maxDepth?: number }>;
 type StructuredTreeOptions = {
   initialExpansion?: StructuredInitialExpansion;
+  /** Keep immediate children visible even when the initial row budget closes the root. */
+  expandRoot?: boolean;
   maxLines?: number;
   maxExpandThreshold?: number;
   indentChars?: number;
