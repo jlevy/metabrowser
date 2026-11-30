@@ -3,9 +3,12 @@
 **Status:** Built and experimental: `InventoryProvider.FDU`, in
 `inventory_engine/providers/fdu_inventory.py`, which the `fdu` extra installs and only
 an explicit choice selects (`mb-urh5`). It runs fdu’s opened index natively for the
-checkpoint, entries, directory pages, and the catalog, and composes the five kinds fdu
-has no projection for from one image at one version (D12 as amended).
-What it does not do yet is the expected-difference list in
+checkpoint, entries, directory pages, and the catalog, and composes five kinds from one
+image at one version, as the temporary bridge D12 allows.
+Composition’s premise, that fdu has no projection for those kinds, was false: fdu’s
+`ReportProjection` answers several of them natively
+([Target Architecture](#target-architecture)), and each leaves composition as its native
+mapping lands. What it does not do yet is the expected-difference list in
 `tests/provider_differences.py`, each entry with its bead;
 [the default-flip gates](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md#default-flip-gates)
 say what it takes to serve by default.
@@ -52,10 +55,11 @@ replace with allocated blocks unless told otherwise
 
 ## Composed Kinds
 
-fdu has no projection for a filtered or grouped tree, a rollup, navigation tallies, or
-Recent. A read of one materializes every retained entry of its version as one image,
-`Flat` pages of full rows, and asks `ImageProjector` (`providers/python_inventory.py`)
-for the projection, which is the Python provider’s own answer for those entries;
+The adapter composes a filtered or grouped tree, a rollup, navigation tallies, and
+Recent, the kinds whose native mappings had not landed when it was built.
+A read of one materializes every retained entry of its version as one image, `Flat`
+pages of full rows, and asks `ImageProjector` (`providers/python_inventory.py`) for the
+projection, which is the Python provider’s own answer for those entries;
 `tests/test_image_projector.py` holds the projector to that provider over its own
 entries.
 
@@ -111,6 +115,83 @@ Patching the held image forward from fdu’s change journal instead of rebuildin
 (`mb-5f6h`) lifts the limit itself; until then, choose fdu for a root that does not
 change many times a second, or one small enough that an image builds well inside the
 interval between its changes.
+
+## Target Architecture
+
+The adapter is a translation table, the design the
+[report projection audit](../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+proposed and [its review](../reviews/review-2026-11-30-fdu-report-projection-review.md)
+qualified: each contract query becomes fdu projections bundled into one `read()`, which
+fdu answers under one index guard at one version, and the adapter shapes the rows, with
+work bounded by the rows it returns.
+
+| Kind | Native mapping | Exact on fdu 0.6.0 for |
+| --- | --- | --- |
+| Entry | `Lookup` | Everything but a file-less folder’s `empty`, a second read until U8 |
+| Directory | `Tree`, `Continue` | Everything; continued pages fail on a moved version until U9 |
+| Catalog | `Flat`, `Aggregate` | Everything; chains fail on a moved version until U9 |
+| Filtered tree | One `tree` report, the filter as its selection | Filters that reject symlinks, without a type group |
+| Grouped tree | One `tree` report per group in one read | Nothing in production: age groups keep symlinks (U3), type groups need U2 |
+| Recent | A `recent` report with `ignored=exclude`, and one with `ignored=only` for ignored files | Every field; ignored rows’ ancestor flags take a follow-up read, and equal mtimes at the page boundary order a name holding a backslash or undecodable bytes by fdu’s spelling |
+| Navigation | `summary`, `types`, and windowed `summary` reports, `recent` reversed | Six of eight fields; the extension lists need U4 |
+| Rollup | A `tree` report by size, `extensions`, and `types` | Node facts; not the node budget, `dominant_ext`, or logical tallies |
+| Diagnostics | `Diagnostics` | Everything |
+
+What the adapter may hold is the native handle, the continuation ledger, and at most a
+memo of an answer; never entries, images, aggregates, or the Python engine.
+Everything incremental stays where it already is, in fdu: the per-commit rollups and
+partitions, classification tallies, recency order, child maps, and journal.
+The end state deletes the image, `ImageProjector`’s use here, and the composition
+counters, with a test that this module imports nothing from the Python provider.
+
+### Upstream Dependencies
+
+What stands between fdu 0.6.0 and that end state, in the order the work should go: first
+what makes any native kind safe to serve outside the experimental lane, then what
+completes correctness kind by kind, then what removes the adapter’s workarounds.
+U1 to U11 are the audit’s numbers, with the review’s corrections; G1 to G3 are the gaps
+the review found that the audit missed.
+Sizes are the review’s where it re-sized an item; an item sized only by its cause
+unprofiled is marked so.
+
+| Order | Item | Change | Unblocks | Size |
+| ---: | --- | --- | --- | --- |
+| 1 | G2 | Do not walk the index under the read guard every commit and lookup needs: a selection report holds it for its whole walk ([The Lock Hold](#the-lock-hold)) | Any native kind outside the experimental lane | Open design question |
+| 2 | U5 | Serve `types`, families, groups, `recent`, age counts, and `ignored=exclude\|only` from the maintained state fdu already updates per commit and no read uses (`fdu-a0cf`’s remainder; the research’s F9 to F11) | Output-bounded Recent and navigation; shrinks G2 | M |
+| 3 | U7 | A selection walk that costs what `ages` costs: select before building each row, and do not rebuild each path | Every filtered report; shrinks G2 | M; the causes are from a callgrind profile, not a prototype |
+| 4 | G1 | Charge a report what it reads, or lift `MAX_PAGE_WORK` for reports: today a report is charged two to three times its entries against a 1,000,000 ceiling | Native answers on roots past about 333,000 to 500,000 entries | Open design question |
+| 5 | U1 | One selection vocabulary (`Report` takes `EntrySelection`) and one row identity (report rows carry `portable_path` and `NameClassification`) | Exact extension matching; rows that need no name mapping | S |
+| 6 | U3 | The tree view lists symlink leaves and counts them in omissions | Filtered trees under `include_ignored=False` alone and grouped trees; changes fdu’s main view, so it needs the owner’s agreement | M |
+| 7 | U2 | Select by kind, family, and group ids | Type groups in filtered and grouped trees | S |
+| 8 | U4 | Tallies at the registry’s logical and canonical levels; a new maintained structure with unbounded keys that fdu’s plan admits only with measurement | Navigation’s extension lists, rollup tallies, the breakdown, and `dominant_ext`; the nearest thing to a substantial feature | M to L |
+| 9 | G3 | A budgeted ranked-children tree (the research’s F12, amended), or a change to the treemap’s expansion policy | The rollup’s node tree without the whole tree crossing the boundary | Open design question |
+| 10 | U6 | Subtree scope: `EntrySelection.under`, reading a directory’s own tallies | A rollup or report of a subfolder that costs its output | S to M |
+| 11 | U10 | A directory row’s dominant classifier key; required, not optional | `dominant_ext` | S, after U4 |
+| 12 | U8 | Leaf counts (`links`, `others`) in `RollUpSummary` | `empty` without the `Tree` probe and its second read | M |
+| 13 | U9 | Continuations that resume by position on a moved version, opt in; contradicts fdu’s stated stale-continuation rule | Directory and catalog chains under churn (D13) | M, a design change |
+| 14 | U11 | In its general form: share one selection walk among the report projections of one read | One pass for a grouped tree | M |
+
+Three more items, found while preparing the native Recent, belong beside U1: a report
+row that names whether each ancestor is ignored would remove Recent’s follow-up read,
+which U1’s row shape alone does not; report rows ordered by portable path would make
+ties exact for names holding a backslash or undecodable bytes (with F2); and the
+selection’s time window already takes nanoseconds through its string grammar
+(`Selection.since="@seconds.nanoseconds"`), which the audit’s U1 asked for as new API.
+
+### The Lock Hold
+
+fdu answers a read inside one `RwLock` read guard (`index.rs`), and its note on that
+lock assumes reads are field lookups rather than walks.
+A report with a selection walks the whole index under that guard, so while it runs no
+commit can land, and a writer waiting for the guard holds back every later reader.
+The adversarial review measured it with one thread looping the navigation mapping: a
+one-file commit, and a `Lookup` from another thread, waited 0.76 to 0.84 s at 51,105
+entries and 6.8 s at 301,105, against 0.2 to 0.4 ms with no report reading.
+Composition holds the guard once per 4,096-row page instead, so each native kind trades
+churn refusals for stalls of the watcher, discovery, and every other read for as long as
+its walk lasts.
+That is why the default-flip gates require U5 and U7 before a native kind
+serves outside the experimental lane.
 
 ## Entries and `empty`
 

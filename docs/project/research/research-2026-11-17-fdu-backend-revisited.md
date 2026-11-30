@@ -11,7 +11,10 @@ The findings describe Metabrowser `db08e3b8` and fdu `4450be7`. Layers 1 to 3 of
 recommended stack are implemented in #501 to #520, not yet merged, and notes mark where
 a later layer or `main` has since changed a finding.
 The [2026-11-30 integration review](../reviews/review-2026-11-30-fdu-integration.md)
-re-checks the rest against fdu `9d6dba3` and `main`.
+re-checks the rest against fdu `9d6dba3` and `main`, and the same day’s
+[report projection audit](../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+and [its review](../reviews/review-2026-11-30-fdu-report-projection-review.md) correct
+the per-kind table below (see the note under it).
 
 ## Overview
 
@@ -133,6 +136,27 @@ projection benefits yet, so the cheapest next fdu work is to serve bounded views
 structures that already exist.
 fdu’s plan routes those views through its existing report and selected-tree machinery
 rather than new projection variants (`fdu-a0cf`), and the proposal below follows it.
+
+**Correction (2026-11-30).** The
+[report projection audit](../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+and
+[its adversarial review](../reviews/review-2026-11-30-fdu-report-projection-review.md)
+tested `ReportProjection` inside an opened read for correctness, which this table never
+did. The Status column judged each kind by output-bounded cost, and by that measure it
+stands: every report with a selection walks the index.
+As a statement of what fdu can answer, it was wrong in three rows and incomplete in one:
+
+| Kind | What the table said | What holds on fdu 0.6.0 |
+| --- | --- | --- |
+| `RecentQuery` | none (`Report` sorts everything and returns native paths) | The table named the report and judged its cost. A `recent` report is identical to the Python provider on every field, the native path mapping through the total escape; with ignored files included it needs a second report and each ignored row’s ancestor flags |
+| `FilteredTreeQuery`, `GroupedTreeQuery` | none | Wrong: a selected-tree report answers both, identical for filters that reject symlinks and for age groups over files; symlink leaves (the audit’s U3), type groups (U2), and exact extension matching (U1) need fdu |
+| `NavigationQuery` | none | Wrong: `summary`, `types`, and windowed `summary` reports answer six of its eight fields identically; the two extension lists need tallies at the registry’s level (U4) |
+| `RollupQuery` | `RollUp` scalars only | Incomplete: a tree report sorted by size gives every node’s facts identically, but not the node budget the treemap expands under, `dominant_ext`, or logical-level tallies |
+
+F9 to F13 below already asked for properties of these report views, not new projection
+variants, so the correction changes what the adapter can answer now, not what fdu is
+asked for. The U-numbered items are the audit’s upstream list, kept in
+[the fdu engine document](../architecture/arch-inventory-engine-fdu.md#upstream-dependencies).
 
 ### Two Open-Time Blockers Arrived After the Last Spike
 

@@ -23,6 +23,16 @@ Python stays the default until the [default-flip gates](#default-flip-gates) pas
 The [2026-11-30 integration review](../../reviews/review-2026-11-30-fdu-integration.md)
 re-checked this plan against fdu and `main`, and
 [Path to Shipping fdu](#path-to-shipping-fdu) states the staged rollout it supports.
+The same day’s
+[report projection audit](../../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+and
+[its adversarial review](../../reviews/review-2026-11-30-fdu-report-projection-review.md)
+found composition’s premise false: fdu’s `ReportProjection` answers Recent and the
+filtered trees whose filter rejects symlinks natively on 0.6.0. D12 now states
+composition as a temporary bridge whose kinds only shrink toward the Phase 2 exit, D7 is
+decided, and the native kinds land in layers above the vendored fdu, each removing its
+kind from composition; the ordered upstream list is in
+[the fdu engine document](../../architecture/arch-inventory-engine-fdu.md#upstream-dependencies).
 
 ## Overview
 
@@ -548,7 +558,7 @@ probed against the wheel, and the registry is written as a classification profil
 
 - [x] In one change, implement `providers/fdu_inventory.py`, answering natively where
   fdu can and composing the other kinds from one image at one version, bounded and
-  counted, under D12 as amended, with the `fdu` factory entry,
+  counted, under D12 as amended (composition as a bridge), with the `fdu` factory entry,
   `metab --inventory-provider fdu` marked experimental in its changelog fragment, and
   the `metabrowser[fdu]` extra and its supply-chain review (D12, R10, R11, R14);
   [fdu Inventory Engine](../../architecture/arch-inventory-engine-fdu.md) is its engine
@@ -571,11 +581,20 @@ probed against the wheel, and the registry is written as a classification profil
   harnesses cover their measurements; keep their READMEs and evidence as the Checkpoint
   2A and 2026-11-17 records.
 
-Native projections and cost:
+Native projections and cost, in the order of the
+[upstream dependencies](../../architecture/arch-inventory-engine-fdu.md#upstream-dependencies),
+whose U1 to U11 are that list’s and not the research’s measuring steps (where U3 is the
+paired campaign):
 
+- [ ] Make each composed kind native as soon as fdu can answer it exactly, pinned by the
+  same conformance cases and digests, and remove it from composition: Recent and the
+  filtered trees whose filter rejects symlinks on fdu 0.6.0, through `ReportProjection`;
+  D7’s contract change, which needs nothing from fdu; then grouped trees (U1 to U3),
+  navigation (U4), and the rollup (U4, U6, U10, and the node budget D22 leaves open).
+  Delete the image, the projector’s use, and the composition counters when the last kind
+  leaves, with a test that the adapter imports nothing from the Python provider.
 - [ ] As fdu releases the first-answers group (F10, F12, F14, F15) and then the rest of
-  the algebra (F7 to F9, F11, F13), make each kind native in the adapter, pinned by the
-  same conformance cases, and remove it from the expected-unsupported list.
+  the algebra (F7 to F9, F11, F13), adopt each where it makes a native kind cheaper.
 - [ ] Adopt the cost, observation, and test-support group (F4, F16 to F18, F21, F25,
   F27) as it releases, and turn to retained versions (F22) only if D13’s re-reads
   dominate under churn.
@@ -607,10 +626,10 @@ Native projections and cost:
   implementation phase.
 
 **Phase 2 exit:** both providers pass the same contract and product suites; the fdu
-adapter retains no mirror state; explicit fdu operation is reliable on supported
-platforms; and the recorded end-to-end comparison is sufficient for a separate default
-decision. Routes, browser code, plugins, and wire serializers are unchanged by provider
-choice.
+adapter retains no mirror state, so composition, the bridge D12 allows meanwhile, is
+gone; explicit fdu operation is reliable on supported platforms; and the recorded
+end-to-end comparison is sufficient for a separate default decision.
+Routes, browser code, plugins, and wire serializers are unchanged by provider choice.
 
 #### Default-Flip Gates
 
@@ -626,23 +645,35 @@ not before.
    corpora and the large references included, so `DIGEST_DIFFERENCES` is empty.
 3. **Native kinds.** Every kind is native: the adapter composes nothing, and no image or
    composition count is ever nonzero.
-4. **Churn.** Reads complete under churn at the Python provider’s rate (F26, D13). Today
+   A native kind serves outside the experimental lane only once fdu no longer walks the
+   index under its read guard for it: a selection report holds the guard for the whole
+   walk, which stalls every commit and every other read for 0.8 s at 51,105 entries and
+   6.8 s at 301,105
+   ([the lock hold](../../architecture/arch-inventory-engine-fdu.md#the-lock-hold)), so
+   U5 and U7, which serve views from maintained state and make a selection walk cost
+   what `ages` costs, are prerequisites, not tuning.
+4. **Work ceiling.** A native answer covers every root the Python provider answers: fdu
+   refuses a report whose charge passes `MAX_PAGE_WORK`, two to three times its entries,
+   so native answers end between about 333,000 and 500,000 entries while the Python
+   provider answers up to the query’s own `max_work`; fdu must charge what is read or
+   lift the ceiling for reports.
+5. **Churn.** Reads complete under churn at the Python provider’s rate (F26, D13). Today
    a composed read completes only while fdu’s version outlives an image build, 1.7 s at
    50,000 files and 11 s at 300,000, and one appended-to file moves the version about
    once an append: at 50,000 files 4 of 8 composed reads answered with one append a
    second and none with five, and at 300,000 none with one, where Python’s all complete
    ([the churn envelope](../../architecture/arch-inventory-engine-fdu.md#the-churn-envelope)).
-5. **macOS.** The macOS validation list (`mb-6xfh`), D18’s spelling cases included,
+6. **macOS.** The macOS validation list (`mb-6xfh`), D18’s spelling cases included,
    passes, and a macOS CI tier runs the fdu lane.
-6. **Performance.** The paired campaign (U3, `mb-wb7e`) finds fdu no worse than Python
+7. **Performance.** The paired campaign (U3, `mb-wb7e`) finds fdu no worse than Python
    end to end; today a repeated catalog read is about seven times slower.
-7. **Memory.** Settled memory is no more than Python’s on one corpus (D16); today peak
+8. **Memory.** Settled memory is no more than Python’s on one corpus (D16); today peak
    resident memory is about 1.9 times Python’s.
-8. **Observation.** Native observation degrades as D5 says when fdu’s own observer fails
+9. **Observation.** Native observation degrades as D5 says when fdu’s own observer fails
    (F3), and a remote or unknown filesystem is observed by polling or reported as D21
    says (F20, F28).
-9. **Recovery.** D14’s recovery is exercised against a real fdu fault, not only the
-   wrapper provider’s (F18).
+10. **Recovery.** D14’s recovery is exercised against a real fdu fault, not only the
+    wrapper provider’s (F18).
 
 ## Testing Strategy
 
@@ -780,6 +811,9 @@ Two Phase 2 optimizations remain measurement-gated:
 - [fdu as the inventory backend, revisited on fdu 0.6](../../research/research-2026-11-17-fdu-backend-revisited.md)
 - [fdu backend design review, two rounds](../../reviews/review-2026-11-17-fdu-backend-design.md)
 - [fdu integration review, 2026-11-30](../../reviews/review-2026-11-30-fdu-integration.md)
+- [fdu report projection audit, 2026-11-30](../../reviews/review-2026-11-30-fdu-report-projection-audit.md)
+  and
+  [its adversarial review](../../reviews/review-2026-11-30-fdu-report-projection-review.md)
 - [Inventory provider contract](../../architecture/arch-inventory-provider.md)
 - [State and delivery](../../architecture/arch-live-delivery.md)
 - [File Rollup Format](../../architecture/file-rollup-format/file-rollup-format.md)

@@ -33,7 +33,8 @@ page. Each subsystem document below identifies the implementation and its status
 - [Python inventory engine](architecture/arch-inventory-engine-python.md): the walker,
   its concurrency, the watcher backend, and unit costs
 - [fdu inventory engine](architecture/arch-inventory-engine-fdu.md): the experimental
-  native engine, what it answers natively and what it composes, and what it measured
+  native engine, what it answers natively and what it still composes, its target
+  architecture and ordered upstream dependencies, and what it measured
 - [Live delivery](architecture/arch-live-delivery.md): from the provider’s change feed
   to the browser’s stores, with events, recovery, and invariants
 - [Git](architecture/arch-git.md): the process boundary, history sessions, graph
@@ -336,6 +337,13 @@ A research record stays here while it informs open work, and moves to
 
 ## Reviews
 
+- [fdu report projection audit](reviews/review-2026-11-30-fdu-report-projection-audit.md):
+  how fdu 0.6.0’s `ReportProjection` maps onto the five composed kinds, why composition
+  rested on a false premise, and the target architecture and upstream list it proposed
+- [Adversarial review of the report projection audit](reviews/review-2026-11-30-fdu-report-projection-review.md):
+  what held, the fields and upstream gaps the audit missed (the work ceiling, the
+  lock-held walk, the rollup’s node budget), the churn experiment redone, and what each
+  layer needs
 - [fdu integration, feature coverage and swap safety](reviews/review-2026-11-30-fdu-integration.md):
   what fdu 0.6.0 answers against Metabrowser’s inventory needs, the migration risks,
   whether the groundwork stack makes the backend safely swappable, and the proposed

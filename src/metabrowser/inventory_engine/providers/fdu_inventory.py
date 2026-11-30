@@ -11,9 +11,11 @@ What answers what, every read at one fdu version:
 - **Native**: the checkpoint (``state()``), ``EntryQuery`` (``Lookup``),
   ``DirectoryQuery`` (``Tree`` and ``Continue``), ``CatalogQuery`` (``Flat`` and
   ``Aggregate`` chained), state, changes, refresh, prioritize, and close.
-- **Composed** (decision D12 as amended): ``FilteredTreeQuery``, ``GroupedTreeQuery``,
-  ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, which fdu has no projection
-  for. A read of one materializes every entry of its exact native version as one image
+- **Composed** (decision D12, a temporary bridge): ``FilteredTreeQuery``,
+  ``GroupedTreeQuery``, ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, whose
+  native mappings through fdu's ``ReportProjection`` have not landed (the engine
+  document's "Target Architecture"). A read of one materializes every entry of its exact
+  native version as one image
   (``Flat`` pages of full rows, each read with ``expected=`` that version, so no image
   mixes versions) and asks the Python provider's projections of it
   (:class:`~metabrowser.inventory_engine.providers.python_inventory.ImageProjector`). A
