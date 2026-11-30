@@ -286,8 +286,8 @@ def _select_inventory_provider(ctx: typer.Context, flag: str | None) -> None:
 
     selection = apply_provider_selection(flag)
     ctx.call_on_close(lambda: set_provider_selection(None))
-    if selection.unread is not None:
-        typer.echo(f"Warning: {selection.unread}", err=True)
+    if selection.warning is not None:
+        typer.echo(f"Warning: {selection.warning}", err=True)
 
 
 def _explicit_params(ctx: typer.Context) -> frozenset[str]:

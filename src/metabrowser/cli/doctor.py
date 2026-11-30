@@ -445,9 +445,8 @@ def inventory_check(*, config_unreadable: bool) -> Check:
     try:
         selection = resolve_provider_selection()
     except InventoryProviderUnavailableError as exc:
-        step = exc.availability.remedy
-        remedy = Remedy("Install it:", command=step) if step else None
-        return Check("inventory", heading, "problem", str(exc), known, remedy)
+        remedy = exc.availability.remedy
+        return Check("inventory", heading, "problem", exc.summary, known, remedy)
     except InventoryProviderError as exc:
         # Without the variable, it is config.yml's setting that could not be read.
         if config_unreadable and not os.environ.get(INVENTORY_PROVIDER_ENV):

@@ -10,6 +10,7 @@ selection ends with its command.
 from __future__ import annotations
 
 import os
+import shlex
 from pathlib import Path
 from typing import Final
 
@@ -61,7 +62,7 @@ _HEADER: Final = (
 _SETTINGS: Final = "config:\n  format: f01\n  written_by: 0.13.0\n  upgrades: []\n"
 _NAMES: Final = [provider.value for provider in InventoryProvider]
 _MISSING: Final = ProviderAvailability(
-    installed=False, optional=True, remedy="uv tool install 'metabrowser[example]'"
+    installed=False, optional=True, extra="example", python="3.14+gil"
 )
 
 
@@ -109,8 +110,8 @@ def test_the_first_place_that_names_a_provider_chooses_it(
     ("flag", "variable", "complaint"),
     [
         ("fdu", "python", "--inventory-provider 'fdu' is not an inventory provider"),
-        (None, "fdu", f"{INVENTORY_PROVIDER_ENV} is not an inventory provider"),
-        (None, " ", f"{INVENTORY_PROVIDER_ENV} is not an inventory provider"),
+        (None, "fdu", f"{INVENTORY_PROVIDER_ENV} 'fdu' is not an inventory provider"),
+        (None, " ", f"{INVENTORY_PROVIDER_ENV} ' ' is not an inventory provider"),
     ],
 )
 def test_a_name_no_provider_has_is_refused_and_never_replaced(
@@ -150,13 +151,16 @@ def test_a_config_yml_that_cannot_be_read_leaves_the_default_and_says_why(
     chosen = resolve_provider_selection(None, environ={}, directory=home)
     assert (chosen.source, chosen.provider) == ("default", DEFAULT_INVENTORY_PROVIDER)
     assert chosen.unread is not None and chosen.unread.startswith(expected)
-    assert "metab --doctor" in chosen.unread
+    # The doctor reports `unread` itself, so only the warning a mode prints points there.
+    assert "metab --doctor" not in chosen.unread
+    assert chosen.warning is not None and chosen.warning.startswith(chosen.unread)
+    assert "metab --doctor" in chosen.warning
     by_flag = resolve_provider_selection("python", environ={}, directory=home)
     environ = {INVENTORY_PROVIDER_ENV: "python"}
     by_variable = resolve_provider_selection(None, environ=environ, directory=home)
-    assert [(one.source, one.unread) for one in (by_flag, by_variable)] == [
-        ("flag", None),
-        ("environment", None),
+    assert [(one.source, one.unread, one.warning) for one in (by_flag, by_variable)] == [
+        ("flag", None, None),
+        ("environment", None, None),
     ]
 
 
@@ -171,7 +175,7 @@ def test_a_mode_warns_once_of_a_config_yml_it_cannot_read_and_browses(
     assert exited.value.code in (0, None)
     captured = capsys.readouterr()
     assert captured.err.splitlines() == [
-        f"Warning: {resolve_provider_selection(None, environ={}, directory=home).unread}"
+        f"Warning: {resolve_provider_selection(None, environ={}, directory=home).warning}"
     ]
     assert '"status": "done"' in captured.out
 
@@ -202,16 +206,71 @@ def test_the_light_reader_reads_what_the_contract_writes(name: str | None) -> No
 
 
 @posix_only
-@pytest.mark.parametrize("value", ["nope", "Python", "' python'", "[python]", "1", "''"])
-def test_both_readers_refuse_a_value_that_is_not_exactly_a_name(value: str) -> None:
+@pytest.mark.parametrize(
+    ("value", "repeated"),
+    [
+        ("nope", "'nope'"),
+        ("Python", "'Python'"),
+        ("' python'", "' python'"),
+        ("[python]", None),
+        ("1", "1"),
+        ("''", "''"),
+        ("false", "false"),
+    ],
+)
+def test_both_readers_refuse_a_value_that_is_not_exactly_a_name(
+    value: str, repeated: str | None
+) -> None:
     """The record is validated, so the light reader takes its names exactly, though the
-    flag and the variable fold case."""
+    flag and the variable fold case; the refusal repeats a value it can spell short."""
 
     home = _configured(value)
     with pytest.raises(ConfigurationError):
         read_config(home, shared="keep")
-    with pytest.raises(UnknownInventoryProviderError, match=r"inventory_provider in .* is not"):
+    with pytest.raises(UnknownInventoryProviderError) as raised:
         configured_inventory_provider(home)
+    subject = "inventory_provider" if repeated is None else f"inventory_provider {repeated}"
+    assert str(raised.value).startswith(f"{subject} in {home / CONFIG_RECORD} is not")
+
+
+@posix_only
+@pytest.mark.parametrize("name", _NAMES)
+def test_a_config_yml_name_in_another_case_is_told_the_file_is_case_sensitive(
+    name: str,
+) -> None:
+    """The flag and the variable fold case, so a capitalized name that works there is
+    refused only in config.yml, and its refusal says why and how the name is spelled."""
+
+    for spelled in {name.upper(), name.capitalize()} - {name}:
+        home = _configured(spelled)
+        with pytest.raises(UnknownInventoryProviderError) as raised:
+            configured_inventory_provider(home)
+        assert "case-sensitive" in str(raised.value)
+        assert f"spell it {name} there" in str(raised.value)
+    home = _configured(f"{name}x")
+    with pytest.raises(UnknownInventoryProviderError) as raised:
+        configured_inventory_provider(home)
+    assert "case-sensitive" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("\x1b[2Jnope", r"'\x1b[2Jnope'"),
+        # A format character is escaped; a printable one a reader cannot see is replaced.
+        ("no\N{RIGHT-TO-LEFT OVERRIDE}pe", "'no\x5cu202epe'"),
+        ("no\N{HANGUL FILLER}pe", "'no\N{REPLACEMENT CHARACTER}pe'"),
+        ("x" * 1000, f"{'x' * 40!r}\N{HORIZONTAL ELLIPSIS}"),
+    ],
+)
+def test_a_refusal_repeats_the_variable_safely_and_briefly(value: str, shown: str) -> None:
+    """A value is repeated on one terminal line: escapes and characters a reader could not
+    see are not passed through, and a long one is cut."""
+
+    with pytest.raises(UnknownInventoryProviderError) as raised:
+        resolve_provider_selection(None, environ={INVENTORY_PROVIDER_ENV: value})
+    assert str(raised.value).startswith(f"{INVENTORY_PROVIDER_ENV} {shown} is not")
+    assert str(raised.value).isprintable()
 
 
 # ── A browsed repository cannot choose ───────────────────────────────
@@ -249,20 +308,53 @@ def test_a_provider_that_is_not_installed_is_refused_wherever_it_is_chosen(
         resolve_provider_selection(flag, environ=environ, directory=home)
     assert raised.value.provider is DEFAULT_INVENTORY_PROVIDER
     assert raised.value.availability is _MISSING
-    assert f"install it with `{_MISSING.remedy}`" in str(raised.value)
+    remedy = _MISSING.remedy
+    assert remedy is not None and remedy.command is not None
+    assert remedy.text in str(raised.value) and f"`{remedy.command}`" in str(raised.value)
     with pytest.raises(InventoryProviderUnavailableError):
         create_inventory_backend(DEFAULT_INVENTORY_PROVIDER)
+
+
+@pytest.mark.parametrize("python", ["3.14+gil", None])
+def test_the_step_that_installs_a_provider_adds_its_extra_however_metab_was_installed(
+    python: str | None,
+) -> None:
+    """One step, from the extra and the interpreter alone: the uv tool command to copy
+    installs Metabrowser with the extra, on the interpreter the provider needs, and the
+    sentence before it covers an install made another way and a uv tool's other extras."""
+
+    missing = ProviderAvailability(installed=False, optional=True, extra="example", python=python)
+    remedy = missing.remedy
+    assert remedy is not None and remedy.command is not None
+    interpreter = [] if python is None else ["--python", python]
+    assert shlex.split(remedy.command) == [
+        "uv",
+        "tool",
+        "install",
+        *interpreter,
+        "metabrowser[example]",
+    ]
+    assert "Add the example extra to your install" in remedy.text
+    assert "--extra example to uv sync" in remedy.text
+    assert "any other extra" in remedy.text
+    installed = ProviderAvailability(installed=True, optional=True, extra="example")
+    assert installed.remedy is None
+    assert ProviderAvailability(installed=False, optional=True).remedy is None
 
 
 def test_the_doctor_names_the_step_that_installs_a_missing_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The doctor gives the refusal's step as its fix, and states the problem without it,
+    so a report says each once."""
+
     monkeypatch.setattr(selection, "provider_availability", lambda _provider: _MISSING)
     monkeypatch.delenv(INVENTORY_PROVIDER_ENV, raising=False)
     check = doctor.inventory_check(config_unreadable=False)
     assert check.state == "problem"
     assert check.problem is not None
-    assert check.remedy is not None and check.remedy.command == _MISSING.remedy
+    assert check.remedy is not None and check.remedy == _MISSING.remedy
+    assert check.remedy.command is not None and check.remedy.command not in check.summary
     assert all(value == "not installed" for _name, value in check.details)
 
 

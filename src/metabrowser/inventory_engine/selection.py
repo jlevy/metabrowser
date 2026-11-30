@@ -10,8 +10,9 @@ none, so the command line and the cache record can read it; only the sealed fact
 
 **Installed or not.** A known provider can be missing from an install, as one that a
 package extra adds would be. :func:`provider_availability` says whether this environment
-can construct a provider without importing it, and what installs it when it cannot.
-Every provider this build knows today is part of every install.
+can construct a provider without importing it, and names the extra that adds it, from
+which :attr:`ProviderAvailability.remedy` writes the one step every refusal and the
+doctor give. Every provider this build knows today is part of every install.
 
 **The default.** :data:`DEFAULT_INVENTORY_PROVIDER` is what a process serves when nothing
 chooses, and the one place the default is spelled: making another provider the default
@@ -39,18 +40,21 @@ how a person chooses for them.
 :class:`UnknownInventoryProviderError`, from ``config.yml`` as from the variable, and a
 known one this environment cannot construct :class:`InventoryProviderUnavailableError`;
 nothing falls back to another provider for an explicit choice. Each is a
-:class:`~metabrowser.errors.CLIError` whose message names where the choice was read and
-what to do instead, which ``metab`` prints as one ``Error:`` line with status 1. An
-unknown name given to the flag is a usage error instead, which its option callback in
-``cli/main.py`` reports with status 2 before anything is read.
+:class:`~metabrowser.errors.CLIError` whose message names where the choice was read, the
+value it read there, and what to do instead, which ``metab`` prints as one ``Error:``
+line with status 1; a ``config.yml`` value that differs from a name only in case is told
+that the file's value is case-sensitive, and the name's spelling. An unknown name given
+to the flag is a usage error instead, which its option callback in ``cli/main.py``
+reports with status 2 before anything is read.
 
 **A config.yml that cannot be read** (not YAML, too large, or refused by the owner-only
 check, as a directory other users can read is) does not stop a folder from being
 browsed: before this setting, browsing never read the file, so a configuration directory
 that was imperfect but harmless must not now lock a person out. The choice then falls to
-the default, and :attr:`ProviderSelection.unread` says why, which a mode prints as one
-warning line pointing at ``metab --doctor`` and the doctor reports as a warning. The
-reader raises :class:`UnreadableInventoryConfigError` for it, and only
+the default, and :attr:`ProviderSelection.unread` says why, which the doctor reports as a
+warning and a mode prints as one warning line that also points at ``metab --doctor``
+(:attr:`ProviderSelection.warning`). The reader raises
+:class:`UnreadableInventoryConfigError` for it, and only
 :func:`resolve_provider_selection` turns that into the default.
 
 **The process's selection.** A mode that opens an inventory resolves the choice once,
@@ -71,6 +75,7 @@ from typing import Final, Literal, assert_never, get_args, override
 
 from metabrowser.errors import CLIError
 from metabrowser.invisible_chars import display_segment
+from metabrowser.tool_install import Remedy
 
 
 class InventoryProvider(StrEnum):
@@ -106,13 +111,39 @@ class ProviderAvailability:
     """Whether this environment can construct a known provider.
 
     *optional* is false for a provider every install of Metabrowser carries, and true for
-    one an install adds, such as through a package extra. *remedy* is the step that
-    installs a provider that is not *installed*, as a command to copy.
+    one an install adds. *extra* is the package extra that adds an optional provider, as
+    ``metabrowser[<extra>]`` spells it, and *python* the interpreter request a uv tool
+    install of it needs, such as ``3.14+gil`` for a provider whose builds need the GIL,
+    or ``None`` when any interpreter Metabrowser supports will do.
     """
 
     installed: bool
     optional: bool
-    remedy: str | None = None
+    extra: str | None = None
+    python: str | None = None
+
+    @property
+    def remedy(self) -> Remedy | None:
+        """The step that installs a provider that is not *installed*, or ``None`` when it
+        is or no extra adds it: the one step its refusal, the doctor's fix, and the app's
+        Check Setup give.
+
+        An extra is added to an install however it was made, so the step says that first,
+        with a source checkout's form, and gives the uv tool install that
+        ``docs/installation.md`` describes as the command to copy. Reinstalling a uv tool
+        replaces its extras, so the step says to name any others beside this one.
+        """
+
+        if self.installed or self.extra is None:
+            return None
+        extra = self.extra
+        python = "" if self.python is None else f" --python {self.python}"
+        return Remedy(
+            f"Add the {extra} extra to your install (in a source checkout, pass --extra "
+            f"{extra} to uv sync), or install metab with it as a uv tool, naming any other "
+            "extra you use beside it:",
+            command=f"uv tool install{python} 'metabrowser[{extra}]'",
+        )
 
 
 def provider_availability(provider: InventoryProvider) -> ProviderAvailability:
@@ -143,7 +174,16 @@ class ProviderSelection:
     provider: InventoryProvider
     unread: str | None = None
     """Why ``config.yml`` could not be read, when it was read and that left the default
-    serving; ``None`` otherwise."""
+    serving, as the doctor reports it; ``None`` otherwise."""
+
+    @property
+    def warning(self) -> str | None:
+        """The one warning line a mode prints for :attr:`unread`: it, and that
+        ``metab --doctor`` reports it; ``None`` when ``config.yml`` was not left unread."""
+
+        if self.unread is None:
+            return None
+        return f"{self.unread} Run metab --doctor to check the setup."
 
     @property
     def origin(self) -> str:
@@ -180,15 +220,20 @@ class InventoryProviderUnavailableError(InventoryProviderError):
 
     @override
     def __init__(self, provider: InventoryProvider, availability: ProviderAvailability) -> None:
-        step = f"install it with `{availability.remedy}`" if availability.remedy else "install it"
         others = [name.value for name in InventoryProvider if name is not provider]
-        instead = f", or choose {_listed(others)}" if others else ""
+        instead = f"choose {_listed(others)}, or install it" if others else "install it"
+        summary = (
+            f"the {provider.value} inventory provider is not installed with this metab; {instead}"
+        )
+        remedy = availability.remedy
         super().__init__(
-            f"the {provider.value} inventory provider is not installed with this metab; "
-            f"{step}{instead}"
+            summary if remedy is None else f"{summary}. {remedy.text} `{remedy.command}`"
         )
         self.provider: InventoryProvider = provider
         self.availability: ProviderAvailability = availability
+        self.summary: str = summary
+        """The refusal without the step that installs the provider, which the doctor
+        gives as its fix (:attr:`ProviderAvailability.remedy`)."""
 
 
 def _listed(names: list[str]) -> str:
@@ -243,6 +288,40 @@ def _shown(path: Path) -> str:
     return display_segment(os.fsencode(path))
 
 
+# How much of a refused value a refusal repeats: every provider name is far shorter, and
+# a variable or config.yml can hold kilobytes, all of which would land on one line.
+_QUOTED_CHARS: Final = 40
+
+
+def _quoted(value: object) -> str | None:
+    """*value*, as a refusal repeats it, or ``None`` for one that has no short spelling.
+
+    A string is quoted as the flag's refusal quotes it, cut at :data:`_QUOTED_CHARS`:
+    ``repr`` escapes the controls and the surrogates ``os.environ`` keeps for undecodable
+    bytes, and :func:`~metabrowser.invisible_chars.display_segment` replaces what a reader
+    could not see. A ``config.yml`` boolean is spelled as YAML spells it, and a number by
+    its digits; a list, a mapping, or a date is not repeated.
+    """
+
+    if isinstance(value, str):
+        cut = len(value) > _QUOTED_CHARS
+        text = repr(value[:_QUOTED_CHARS]) + ("…" if cut else "")
+        return display_segment(text.encode())
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        text = repr(value)
+        return text if len(text) <= _QUOTED_CHARS else None
+    return None
+
+
+def _naming(subject: str, value: object) -> str:
+    """*subject* followed by the value it holds, when :func:`_quoted` can repeat it."""
+
+    quoted = _quoted(value)
+    return subject if quoted is None else f"{subject} {quoted}"
+
+
 def configured_inventory_provider(directory: Path | None = None) -> InventoryProvider | None:
     """The provider ``config.yml`` sets, or ``None`` when it sets none.
 
@@ -258,26 +337,38 @@ def configured_inventory_provider(directory: Path | None = None) -> InventoryPro
     # file.
     from metabrowser.config_file import configured_setting
 
-    served = (
-        f"metab serves the default inventory provider, {DEFAULT_INVENTORY_PROVIDER.value}, "
-        "and metab --doctor reports it"
-    )
+    # Said where the doctor reports it too, so it does not point at the doctor; a mode's
+    # warning adds that (`ProviderSelection.warning`).
+    served = f"metab serves the default inventory provider, {DEFAULT_INVENTORY_PROVIDER.value}"
     path, setting = configured_setting(
         INVENTORY_PROVIDER_SETTING,
         error=UnreadableInventoryConfigError,
-        fix=f"until it is fixed, {served}",
+        fix=f"until it is fixed, {served}.",
         otherwise=f"Until then, {served}.",
         directory=directory,
     )
     if setting is None:
         return None
-    if isinstance(setting, str) and setting in frozenset(InventoryProvider):
+    names = frozenset(InventoryProvider)
+    if isinstance(setting, str) and setting in names:
         return InventoryProvider(setting)
-    raise UnknownInventoryProviderError(
-        f"{INVENTORY_PROVIDER_SETTING} in {_shown(path)} is not an inventory provider this "
-        f"build knows ({provider_choices()}); fix {INVENTORY_PROVIDER_SETTING} there, or "
-        f"choose with {INVENTORY_PROVIDER_FLAG} or {INVENTORY_PROVIDER_ENV}, which are read "
+    refused = (
+        f"{_naming(INVENTORY_PROVIDER_SETTING, setting)} in {_shown(path)} is not an inventory "
+        "provider this build knows"
+    )
+    elsewhere = (
+        f"or choose with {INVENTORY_PROVIDER_FLAG} or {INVENTORY_PROVIDER_ENV}, which are read "
         "first"
+    )
+    if isinstance(setting, str) and setting.lower() in names:
+        # The flag and the variable fold case, so a name someone types there in capitals
+        # is refused only here, where the record's contract holds the names exactly.
+        raise UnknownInventoryProviderError(
+            f"{refused}: config.yml's value is case-sensitive, so spell it "
+            f"{setting.lower()} there, {elsewhere}"
+        )
+    raise UnknownInventoryProviderError(
+        f"{refused} ({provider_choices()}); fix {INVENTORY_PROVIDER_SETTING} there, {elsewhere}"
     )
 
 
@@ -311,8 +402,8 @@ def resolve_provider_selection(
         chosen = parse_inventory_provider(named)
         if chosen is None:
             raise UnknownInventoryProviderError(
-                f"{INVENTORY_PROVIDER_ENV} is not an inventory provider this build knows; set "
-                f"it to {provider_choices()}, or unset it"
+                f"{_naming(INVENTORY_PROVIDER_ENV, named)} is not an inventory provider this "
+                f"build knows; set it to {provider_choices()}, or unset it"
             )
         return ProviderSelection(chosen.value, "environment", require_installed(chosen))
     try:
