@@ -211,11 +211,6 @@ and test fixtures use `conftest.SyntheticIndexWriter` for the same reason.
   batches, of which one refresh of one file is one
   (`test_replay_capacity_counts_the_stores_own_batches`); a cursor older than the
   history, or from another session, gets a reset.
-- **A directory’s `mtime_ns` stays at its discovered value.** A live change moves
-  `newest_mtime_ns` up the ancestors (`_update_ancestor_aggregates`) but not `mtime_ns`,
-  which the contract makes equal to it;
-  `test_a_live_change_moves_a_directory_mtime_with_its_newest_file` records the gap as
-  an expected failure.
 
 ## Work Charges
 
