@@ -30,9 +30,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import server_timing
@@ -148,6 +151,23 @@ def _make_plugin_static_handler(
 
 
 # ── /api/plugin/<plugin>/<route> data-hook dispatcher ──────────
+
+
+def _hook_response_headers(app: ASGIApp) -> ASGIApp:
+    """Set the host's MIME sniffing policy on the emitted hook response."""
+
+    async def send_response(scope: Scope, receive: Receive, send: Send) -> None:
+        async def add_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                # Work on the outgoing headers so streaming responses and reusable
+                # Response instances need no special handling.
+                message.setdefault("headers", [])
+                MutableHeaders(scope=message)["X-Content-Type-Options"] = "nosniff"
+            await send(message)
+
+        await app(scope, receive, add_headers)
+
+    return send_response
 
 
 def _resolve_sidekick(spec: str) -> Callable[[Request], Awaitable[Response] | Response]:
@@ -360,6 +380,7 @@ def build_plugin_routes(
                     endpoint=handler,
                     methods=hook.methods,
                     name=f"plugin-data-hook-{plugin.name}-{hook.route}",
+                    middleware=[Middleware(_hook_response_headers)],
                 )
             )
     return routes
