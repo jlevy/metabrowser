@@ -284,8 +284,8 @@ wheels = [
 
 [[package]]
 name = "kpress"
-version = "0.3.11"
-source = { registry = "https://pypi.org/simple" }
+version = "0.3.12.dev1+658c40b"
+source = { git = "https://github.com/jlevy/kpress?rev=658c40bcf8ca362c7366c506716b80065dea6fd8#658c40bcf8ca362c7366c506716b80065dea6fd8" }
 dependencies = [
     { name = "frontmatter-format" },
     { name = "jinja2" },
@@ -295,10 +295,6 @@ dependencies = [
     { name = "nh3" },
     { name = "pygments" },
     { name = "strif" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/95/00/fe252b91817f25a313d2e8ce97cde2b40648e0f18ea947c57beecd2c602f/kpress-0.3.11.tar.gz", hash = "sha256:1ffc254ed82aa59236910c1b983064e253c40c11e9cccd7caae31f2e62960461", size = 1816864, upload-time = "2026-11-26T19:53:49.152Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/56/8cb6fc4454d2923059b3d2826af9afd7aa5034cab8008be64dd1e8438746/kpress-0.3.11-py3-none-any.whl", hash = "sha256:65e7a972d17ac56a7a29d5afe71137cc5de82a1a39954d0762e8459a320700d9", size = 1172399, upload-time = "2026-11-26T19:53:47.497Z" },
 ]
 
 [[package]]
@@ -463,7 +459,7 @@ requires-dist = [
     { name = "funlog", specifier = ">=0.2.1" },
     { name = "json5", specifier = ">=0.15.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "kpress", specifier = "==0.3.11" },
+    { name = "kpress", git = "https://github.com/jlevy/kpress?rev=658c40bcf8ca362c7366c506716b80065dea6fd8" },
     { name = "markdown-it-py", specifier = "==4.2.0" },
     { name = "pathspec", specifier = ">=1.1.1" },
     { name = "prettyfmt", specifier = ">=0.4.1" },

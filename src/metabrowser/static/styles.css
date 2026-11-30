@@ -5898,7 +5898,7 @@ a.tab-btn {
 /* The docked TOC is a quiet navigation rail beside the document, not another
    panel. Keep it scrollable without box chrome; KPress's narrow overlay drawer
    stays bordered and retains its scrollbar for definition. */
-@container kpress-doc (min-width: 75rem) {
+@container kpress-doc (width >= 70rem) {
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;

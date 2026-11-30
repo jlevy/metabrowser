@@ -43,7 +43,7 @@ dependencies = [
     "funlog>=0.2.1",
     "json5>=0.15.0",
     "jsonschema>=4.26.0",
-    "kpress==0.3.11",
+    "kpress>=0.3.12.dev0",
     "markdown-it-py==4.2.0",
     "pathspec>=1.1.1",
     "prettyfmt>=0.4.1",
@@ -127,6 +127,11 @@ commit-length = 7
 # took 0.05 to 0.09 s, and the rebuild it does once after each commit or tag 2.4 to
 # 3.6 s; a tag added or deleted in a worktree, where .git is a file, rebuilt it.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+[tool.uv.sources]
+# KPress's 70 rem docked rail (jlevy/kpress#86) is pinned by commit until its next release.
+# The publish workflow rejects commit builds. Switch back to an exact release before publishing.
+kpress = { git = "https://github.com/jlevy/kpress", rev = "658c40bcf8ca362c7366c506716b80065dea6fd8" }
 
 [tool.hatch.build]
 exclude = [

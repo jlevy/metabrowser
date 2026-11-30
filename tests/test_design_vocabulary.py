@@ -1417,7 +1417,8 @@ def test_one_document_surface_has_one_set_of_breakpoints() -> None:
     )
     assert "@container kpress-doc (min-width: 48rem)" in folder
     for css in (folder, markdown):
-        assert "@container kpress-doc (min-width: 75rem)" in css
+        assert "@container kpress-doc (width >= 70rem)" in css
+        assert "@container kpress-doc (width < 70rem)" in css
         assert "@container (min-width:" not in css
     assert "--kpress-column-inset:" not in markdown
     assert "--kpress-prose-gutter:" not in markdown

@@ -57,7 +57,7 @@ if (!metab || !root || !port || !state || !process.env.CHROME_BIN) {
 const base = `http://127.0.0.1:${port}`;
 const started = Date.now();
 const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - started}\n`);
-// The window widths that put the preview pane in KPress's narrow band (below 75rem) and in
+// The window widths that put the preview pane in KPress's narrow band (below 70 rem) and in
 // its wide band, beside the default navigation pane.
 const NARROW = 1280;
 const WIDE = 1920;
@@ -366,9 +366,9 @@ async function checkEdges(page, label, band) {
   const edges = await page.evaluate(EDGES);
   const inBand = {
     phone: edges.paneRem < 48,
-    regular: edges.paneRem >= 48 && edges.paneRem < 75,
-    narrow: edges.paneRem < 75,
-    wide: edges.paneRem >= 75,
+    regular: edges.paneRem >= 48 && edges.paneRem < 70,
+    narrow: edges.paneRem < 70,
+    wide: edges.paneRem >= 70,
   }[band];
   check(`${label}: the pane is in the ${band} band`, inBand, edges);
   const ends = [...edges.rules, ...edges.surfaces];

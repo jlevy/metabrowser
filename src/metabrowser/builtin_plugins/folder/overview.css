@@ -150,7 +150,7 @@
      bodies end where the card does. The README's own heading is one of them; its body
      keeps the whole column, by the `width: 100%` rule for a README with a table of
      contents. */
-  @container kpress-doc (max-width: 74.99rem) {
+  @container kpress-doc (width < 70rem) {
     .folder-overview-host:has(
         .folder-overview-panel-document
           > .folder-overview-panel-body
@@ -165,7 +165,7 @@
     }
   }
 
-  @container kpress-doc (min-width: 75rem) {
+  @container kpress-doc (width >= 70rem) {
     .folder-overview-host {
       --folder-overview-column-inset: 2.5rem;
     }
