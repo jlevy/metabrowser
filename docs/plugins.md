@@ -328,7 +328,12 @@ directory’s JavaScript-only plugin cannot declare one.
   `default = true` is then the folder’s only default, so the page opens on it.
   The predicate runs for every folder page, off the event loop, and should read no more
   than a few directory entries.
-  A Git revision’s folders never offer a view.
+  Path predicates run only on a working tree.
+
+- **A directory-aware folder view** declares `directory_offer = "module:function"` in
+  place of `offer`. The async predicate receives a `DirectoryRef` from the selected
+  source. Keep discovery bounded and start indexing only when the view opens.
+  A folder view can declare `before = "view-id"` to appear before an existing tab.
 
 - **A text kind’s view’s predicate** receives the file’s leading logical bytes, at most
   `CONTENT_PREDICATE_MAX_BYTES` + 1 of them (`plugin_loader/classify.py`), and its
@@ -470,6 +475,24 @@ async def summary_handler(request):
 Reads run off the event loop on both kinds, so an `async def` handler stays responsive
 without arranging that itself.
 
+#### Reading Directories
+
+Use `await resolve_content_directory(identity)` to open a directory on the selected
+source. `await directory.list_entries(max_entries=...)` returns a bounded prefix and a
+completeness flag. Regular children carry a `ContentRef` or a `DirectoryRef` and the
+server’s canonical route identity.
+Exact names are bytes.
+Other entry types count towards the bound.
+The prefix is for discovery and has no continuation token.
+
+Resolve a sibling with `await directory.resolve(b"../schemas/model.json")`. The source
+checks containment and supplies the correct identity.
+`directory.ancestor(depth)` opens an ancestor identified by its depth from the source
+root. Use `directory.relative_identity(relative_bytes)` to encode a known name for a
+source link without an extra lookup.
+Read regular files through `read_content_window`. If the selected source changes during
+the request, directory and derived file reads fail with `source_changed`.
+
 #### Table Sources
 
 A plugin whose files are tables lets the built-in `table` plugin serve them: it claims
@@ -504,10 +527,12 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
 
 - A `[[table_source]]` names one of its plugin’s kinds or `folder`, and its plugin must
   require `table`. Operator-directory plugins run without Python adapters.
-- A folder table source declares an `offer` callable that receives a directory and
-  returns whether the source can serve it.
-  Its adapter takes a `FolderTableHandle`. The shared table routes accept the folder as
-  `path` and the contract or table ID as a separate `table` parameter.
+- A folder table source declares an async `directory_offer` that takes a `DirectoryRef`.
+  Its async adapter takes the same reference and the request’s `wait` flag.
+  The shared routes accept the folder as `path` and the contract or table ID as a
+  separate `table` parameter.
+  A filesystem-only source can declare the synchronous `offer` and `FolderTableHandle`
+  adapter instead.
 - Read through `handle.read_window(max_bytes=...)`, which answers on a folder and on a
   Git pin alike; `handle.local_path` is the real path on a served folder, or None.
 - `generation()` only stats files and reads bounded headers.

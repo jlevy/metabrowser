@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, cast, get_args
 
 from metabrowser.content_errors import ContentReadError
+from metabrowser.directory_content import DirectoryRef, resolve_content_directory
 from metabrowser.settings import SLOW_OPERATION_LOG_SECONDS
 from metabrowser.source import (
     ContentRef,
@@ -1010,6 +1011,7 @@ class TableSourceDeclaration:
     kind: str
     adapter: str
     offer: str | None = None
+    directory_offer: str | None = None
 
 
 ContentKindClassifier = Callable[[ContentRef], Awaitable[str | None]]
@@ -1106,6 +1108,31 @@ def _open_folder_table_source(
     return None
 
 
+async def _open_directory_table_source(
+    directory: DirectoryRef, table: str | None, wait: bool
+) -> OpenedTableSource | None:
+    for declaration in _REGISTRY.folder_sources:
+        if declaration.directory_offer is None:
+            continue
+        module, _, name = declaration.directory_offer.partition(":")
+        offer = cast(
+            Callable[[DirectoryRef], Awaitable[bool]],
+            getattr(importlib.import_module(module), name),
+        )
+        if not await offer(directory):
+            continue
+        module, _, name = declaration.adapter.partition(":")
+        adapter = cast(
+            Callable[[DirectoryRef, bool], Awaitable[TableSource]],
+            getattr(importlib.import_module(module), name),
+        )
+        source = await adapter(directory, wait)
+        directory.require_active()
+        return OpenedTableSource(directory.identity, "folder", source, table or "", folder=True)
+    directory.require_active()
+    return None
+
+
 async def open_table_source(
     path: str, *, selected_table: str | None = None, wait: bool = False
 ) -> OpenedTableSource:
@@ -1121,7 +1148,16 @@ async def open_table_source(
     propagate.
     """
 
-    root = get_source_session().subject.filesystem_root
+    session = get_source_session()
+    root = session.subject.filesystem_root
+    if any(item.directory_offer for item in _REGISTRY.folder_sources):
+        directory = await resolve_content_directory(path, session=session)
+        if directory is not None:
+            opened = await session.lease.read(
+                _open_directory_table_source(directory, selected_table, wait)
+            )
+            if opened is not None:
+                return opened
     if root is not None and _REGISTRY.folder_sources:
         folder = await asyncio.to_thread(
             _open_folder_table_source, path, selected_table, root, wait

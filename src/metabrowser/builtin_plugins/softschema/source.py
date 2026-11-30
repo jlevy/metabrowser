@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import os
 import threading
 from array import array
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from metabrowser.builtin_plugins.table import memory
@@ -20,9 +23,9 @@ from metabrowser.plugin_api import (
     BackrefCount,
     Budget,
     Cell,
+    DirectoryRef,
     FieldRef,
     FieldType,
-    FolderTableHandle,
     RecordNotFoundError,
     SourceUnreadableError,
     TableCard,
@@ -41,8 +44,8 @@ from metabrowser.plugin_api import (
     text_cell,
 )
 
-from .indexer import INDEX_WAIT_SECONDS, index_for
-from .offer import collection_root
+from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
+from .offer import collection_root, offers_collection
 
 if TYPE_CHECKING:
     from softschema.collection import CollectionRecord, CollectionScan
@@ -414,11 +417,20 @@ _PROJECTIONS = memory.MemoryCache[_Projection](
 
 
 class CollectionSource:
-    def __init__(self, handle: FolderTableHandle) -> None:
-        self.root = collection_root(handle.path, handle.root)
-        self.index = index_for(self.root, handle.root)
-        self.folder = handle.path
-        self.version = self.index.request(wait=INDEX_WAIT_SECONDS if handle.wait else None)
+    def __init__(
+        self,
+        version: CollectionVersion,
+        *,
+        identity: tuple[str, ...],
+        root_wire: str,
+        folder_prefix: str,
+        source_wire: Callable[[str], str],
+    ) -> None:
+        self.version = version
+        self.identity = identity
+        self.root_wire = root_wire
+        self.folder_prefix = folder_prefix
+        self.source_wire = source_wire
 
     def _projection(self, *, collection_wide: bool = False) -> _Projection:
         version = self.version
@@ -430,8 +442,7 @@ class CollectionSource:
                 else "The collection index is building."
             )
             raise SourceUnreadableError(reason)
-        folder = self.root if collection_wide else self.folder
-        prefix = folder.relative_to(self.root).as_posix()
+        prefix = "" if collection_wide else self.folder_prefix
 
         def build() -> _Projection:
             groups = _group(snapshot)
@@ -439,7 +450,7 @@ class CollectionSource:
             tables: dict[str, _Memory] = {}
             for name, all_rows in groups.items():
                 rows = tuple(
-                    row for row in all_rows if prefix == "." or row.path.startswith(prefix + "/")
+                    row for row in all_rows if not prefix or row.path.startswith(prefix + "/")
                 )
                 if rows:
                     schema = _schema(snapshot, name, all_rows, locations)
@@ -448,9 +459,7 @@ class CollectionSource:
                     )
             return _Projection(version.generation, tables)
 
-        return _PROJECTIONS.load(
-            (self.index.served_root, self.root, folder), version.generation, build
-        )
+        return _PROJECTIONS.load((self.identity, prefix), version.generation, build)
 
     def generation(self) -> str:
         return self.version.generation
@@ -544,9 +553,7 @@ class CollectionSource:
             False,
             tuple(incoming),
             label=_label(selected),
-            source_path=(self.root / selected.path).relative_to(self.index.served_root).as_posix()
-            if selected.record is not None
-            else None,
+            source_path=self.source_wire(selected.path) if selected.record is not None else None,
             diagnostics=_diagnostics(selected),
         )
 
@@ -557,8 +564,46 @@ class CollectionSource:
         return TableCard(key, _label(selected), cells, self.generation())
 
 
-def adapter(handle: FolderTableHandle) -> CollectionSource:
-    return CollectionSource(handle)
+async def offers_directory(directory: DirectoryRef) -> bool:
+    path = directory.filesystem_path
+    if path is not None:
+        return await asyncio.to_thread(offers_collection, path)
+    from .pinned_index import offers_pinned
+
+    return await offers_pinned(directory)
+
+
+async def open_directory(directory: DirectoryRef, wait: bool) -> CollectionSource:
+    path, root = directory.filesystem_path, directory.filesystem_root
+    if path is not None and root is not None:
+        return await asyncio.to_thread(_open_local, directory, path, root, wait)
+    from .pinned_index import open_pinned
+
+    return await open_pinned(directory, wait)
+
+
+def _open_local(
+    directory: DirectoryRef, folder: Path, served_root: Path, wait: bool
+) -> CollectionSource:
+    root = collection_root(folder, served_root)
+    index = index_for(root, served_root)
+    version = index.request(wait=INDEX_WAIT_SECONDS if wait else None)
+    prefix = "../" * len(directory.parts)
+    root_path = root.relative_to(served_root).as_posix()
+
+    def identity_at_root(path: str) -> str:
+        identity = directory.relative_identity(os.fsencode(prefix + path))
+        if identity is None:
+            raise ValueError("collection path leaves its source")
+        return identity
+
+    return CollectionSource(
+        version,
+        identity=("filesystem", str(served_root), str(root)),
+        root_wire=identity_at_root(root_path),
+        folder_prefix=folder.relative_to(root).as_posix() if folder != root else "",
+        source_wire=lambda path: identity_at_root(f"{root_path}/{path}"),
+    )
 
 
 def _table_label(name: str) -> str:

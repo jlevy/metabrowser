@@ -98,6 +98,25 @@ def test_collection_reports_discovery_before_the_index_is_ready(
         assert ready["tables"][0]["count"] == 1
 
 
+def test_working_tree_collection_links_encode_filename_identity(tmp_path: Path) -> None:
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(contracts, "Person", {"name": {"type": "string"}})
+    _record(tmp_path, "people", "Person", "percent%0a", {"name": "Ada"})
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    params = {"path": "people", "table": "test.collection:Person/v1", "wait": "1"}
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        page = client.get("/api/plugin/table/rows", params=params)
+        assert page.status_code == 200, page.json()
+        row = page.json()["rows"][0]
+        reply = client.get("/api/plugin/table/record", params={**params, "key": row["key"]})
+        assert reply.status_code == 200, reply.json()
+        identity = reply.json()["source_path"]
+        assert identity != "people/percent%0a.json"
+        assert server.resolve_session_identity(identity) == tmp_path / "people/percent%0a.json"
+
+
 def test_folder_tables_link_across_scopes_and_keep_current_generation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
