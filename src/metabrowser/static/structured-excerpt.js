@@ -1,6 +1,9 @@
 import { showStructuredNotice, structuredFailure } from "./structured-page-reader.js";
+
 /** @typedef {import("./structured-node-table.js").Position} Position */
 /** @typedef {ReturnType<typeof import("./structured-page-reader.js").createStructuredPageReader>} Pages */
+
+let excerptId = 0;
 
 /**
  * Mount the same views for a structured value embedded in another document.
@@ -17,18 +20,42 @@ import { showStructuredNotice, structuredFailure } from "./structured-page-reade
  * }} options
  */
 export function mountStructuredExcerpt(host, mb, options) {
-  if (!mb.filterControls) {
-    throw Error("Structured view controls are unavailable.");
-  }
-  const filterControls = mb.filterControls;
   const doc = host.ownerDocument;
-  const controls = doc.createElement("div");
-  controls.className = "structured-view-controls";
-  const table = doc.createElement("div");
-  const alternate = doc.createElement("div");
-  host.replaceChildren(controls, table, alternate);
+  const id = `structured-excerpt-${++excerptId}`;
+  const tabs = doc.createElement("div");
+  tabs.className = "tab-bar structured-excerpt-tabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", options.label);
+
+  /** @param {"Values" | "Tree" | "Source"} label */
+  function makeTab(label) {
+    const name = `${id}-${label.toLowerCase()}`;
+    const tab = doc.createElement("button");
+    tab.id = `${name}-tab`;
+    tab.className = "tab-btn";
+    tab.type = "button";
+    tab.textContent = label;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", name);
+    const panel = doc.createElement("div");
+    panel.id = name;
+    panel.className = "structured-excerpt-panel";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", tab.id);
+    panel.tabIndex = 0;
+    tabs.append(tab);
+    return { label, tab, panel };
+  }
+
+  const values = makeTab("Values");
+  const tree = makeTab("Tree");
+  const source = makeTab("Source");
+  const views = [values, tree, source];
+  host.replaceChildren(tabs, values.panel, tree.panel, source.panel);
   const pages = Promise.resolve().then(options.pages);
   let disposed = false;
+  /** @type {ReturnType<typeof makeTab> | undefined} */
+  let active;
   /** @type {Position} */
   let selection = { document: 0, path: [], offset: 0 };
   /** @type {{dispose(): void} | undefined} */
@@ -37,46 +64,55 @@ export function mountStructuredExcerpt(host, mb, options) {
   let treeHandle;
   /** @type {AbortController | undefined} */
   let drawing;
-  const views = ["Table", "Tree", "Source"].map((value) => ({
-    label: value === "Table" ? "Values" : value,
-    value,
-  }));
   const originalSource = () =>
     void mb.navigation.open({ path: options.path }, { viewId: "source" });
 
-  /** @param {string} mode */
-  async function select(mode) {
+  /** @param {ReturnType<typeof makeTab>} target */
+  function setTabStop(target) {
+    for (const view of views) {
+      view.tab.tabIndex = view === target ? 0 : -1;
+    }
+  }
+
+  /** @param {ReturnType<typeof makeTab>} view @param {boolean} [focus] */
+  async function select(view, focus = false) {
+    if (disposed || view === active) {
+      return;
+    }
+    const moveFocus = focus || active?.panel.contains(doc.activeElement);
     drawing?.abort();
     treeHandle?.dispose?.();
     treeHandle = undefined;
+    if (active && active !== values) {
+      active.panel.replaceChildren();
+    }
+    active = view;
+    for (const item of views) {
+      const selected = item === view;
+      item.tab.classList.toggle("active", selected);
+      item.tab.setAttribute("aria-selected", String(selected));
+      item.panel.hidden = !selected;
+    }
+    setTabStop(view);
+    if (moveFocus) {
+      view.tab.focus({ preventScroll: true });
+    }
+    if (view === values) {
+      return;
+    }
     const attempt = new AbortController();
     drawing = attempt;
-    const restore = filterControls.keepFocus(controls);
-    controls.innerHTML = filterControls.groupHtml({
-      key: "structured-excerpt-view",
-      label: options.label,
-      select: "one",
-      layout: "joined",
-      options: views,
-      value: mode,
-    });
-    restore();
-    table.hidden = mode !== "Table";
-    alternate.hidden = mode === "Table";
-    alternate.replaceChildren();
     const position = selection;
+    const { label, panel } = view;
     try {
-      if (mode === "Table") {
-        return;
-      }
-      if (mode === "Source") {
+      if (view === source) {
         const page = await (await pages).source(position, attempt.signal);
         if (attempt.signal.aborted) {
           return;
         }
         if (typeof page.source_text !== "string") {
           showStructuredNotice(
-            alternate,
+            panel,
             structuredFailure(page, "Source"),
             originalSource,
             "View file in Source",
@@ -84,7 +120,7 @@ export function mountStructuredExcerpt(host, mb, options) {
           return;
         }
         mb.renderSourceView(
-          alternate,
+          panel,
           { content: page.source_text, ext: page.format === "json" ? ".json" : options.ext },
           { lineStart: 1, signal: attempt.signal },
         );
@@ -101,7 +137,7 @@ export function mountStructuredExcerpt(host, mb, options) {
       }
       const mount = doc.createElement("div");
       mount.className = "structured-tree-mount";
-      alternate.append(mount);
+      panel.append(mount);
       treeHandle = structured.renderInlineTree(mount, value, {
         virtualize: true,
         initialExpansion: options.initialExpansion,
@@ -109,31 +145,58 @@ export function mountStructuredExcerpt(host, mb, options) {
     } catch (error) {
       if (!attempt.signal.aborted) {
         showStructuredNotice(
-          alternate,
-          structuredFailure(error, mode),
-          mode === "Source" ? originalSource : () => void select("Source"),
-          mode === "Source" ? "View file in Source" : "View Source",
+          panel,
+          structuredFailure(error, label),
+          view === source ? originalSource : () => void select(source),
+          view === source ? "View file in Source" : "View Source",
         );
       }
     }
   }
 
-  const unbind = filterControls.bind(controls, {
-    onChange(_key, mode) {
-      void select(mode);
-    },
+  for (const [index, view] of views.entries()) {
+    view.tab.addEventListener("click", () => void select(view, true));
+    // Tree and Source can take time to load. Arrows move focus and the native
+    // button activates the focused tab with Enter or Space.
+    view.tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      let next;
+      if (event.key === "Home") {
+        next = 0;
+      } else if (event.key === "End") {
+        next = views.length - 1;
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const rtl = doc.defaultView?.getComputedStyle?.(tabs).direction === "rtl";
+        const forward = (event.key === "ArrowRight") !== rtl;
+        next = (index + (forward ? 1 : -1) + views.length) % views.length;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const target = views[next];
+      setTabStop(target);
+      target.tab.focus({ preventScroll: true });
+    });
+  }
+  tabs.addEventListener("focusout", (event) => {
+    if (active && !(event.relatedTarget instanceof Node && tabs.contains(event.relatedTarget))) {
+      setTabStop(active);
+    }
   });
-  void select("Table");
+  void select(values);
   void pages
     .then(({ table: readTable, copyRow }) =>
       disposed
         ? undefined
-        : mb.mountStructuredNodeTable(table, readTable, {
+        : mb.mountStructuredNodeTable(values.panel, readTable, {
             copyRow,
             initialExpansion: options.initialExpansion,
             openSource(position) {
               selection = position;
-              void select("Source");
+              void select(source);
             },
             onSelect(position) {
               selection = position;
@@ -150,7 +213,7 @@ export function mountStructuredExcerpt(host, mb, options) {
     .catch((error) => {
       if (!disposed) {
         showStructuredNotice(
-          table,
+          values.panel,
           structuredFailure(error, "Values"),
           originalSource,
           "View file in Source",
@@ -160,7 +223,6 @@ export function mountStructuredExcerpt(host, mb, options) {
   return {
     dispose() {
       disposed = true;
-      unbind();
       drawing?.abort();
       treeHandle?.dispose?.();
       tableHandle?.dispose();

@@ -43,7 +43,7 @@
       ]
     },
     "pages": {
-      "15": {
+      "16": {
         "status": "ready",
         "format": "json",
         "page_limit": 100,
@@ -315,9 +315,6 @@
           }
         ],
         "next_offset": null
-      },
-      "16": {
-        "same_as": "15"
       }
     },
     "custom": {
@@ -487,141 +484,6 @@
       "field-39": 39
     },
     "pages": {
-      "15": {
-        "status": "ready",
-        "format": "json",
-        "page_limit": 100,
-        "document_count": 1,
-        "record_table": false,
-        "node": {
-          "kind": "object",
-          "child_count": 40,
-          "preview": "{\"field-0\": 0, \"field-1\": 1, \"field-2\": 2, \"field-3\": 3, \"field-4\": 4, \"field…\"}"
-        },
-        "children": [
-          {
-            "segment": "field-0",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "0"
-            }
-          },
-          {
-            "segment": "field-1",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "1"
-            }
-          },
-          {
-            "segment": "field-2",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "2"
-            }
-          },
-          {
-            "segment": "field-3",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "3"
-            }
-          },
-          {
-            "segment": "field-4",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "4"
-            }
-          },
-          {
-            "segment": "field-5",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "5"
-            }
-          },
-          {
-            "segment": "field-6",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "6"
-            }
-          },
-          {
-            "segment": "field-7",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "7"
-            }
-          },
-          {
-            "segment": "field-8",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "8"
-            }
-          },
-          {
-            "segment": "field-9",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "9"
-            }
-          },
-          {
-            "segment": "field-10",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "10"
-            }
-          },
-          {
-            "segment": "field-11",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "11"
-            }
-          },
-          {
-            "segment": "field-12",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "12"
-            }
-          },
-          {
-            "segment": "field-13",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "13"
-            }
-          },
-          {
-            "segment": "field-14",
-            "node": {
-              "kind": "number",
-              "child_count": 0,
-              "value": "14"
-            }
-          }
-        ],
-        "next_offset": 15
-      },
       "16": {
         "status": "ready",
         "format": "json",
@@ -779,22 +641,6 @@
       },
       "children": [
         {
-          "segment": "field-14",
-          "node": {
-            "kind": "number",
-            "child_count": 0,
-            "value": "14"
-          }
-        },
-        {
-          "segment": "field-15",
-          "node": {
-            "kind": "number",
-            "child_count": 0,
-            "value": "15"
-          }
-        },
-        {
           "segment": "field-16",
           "node": {
             "kind": "number",
@@ -889,9 +735,41 @@
             "child_count": 0,
             "value": "27"
           }
+        },
+        {
+          "segment": "field-28",
+          "node": {
+            "kind": "number",
+            "child_count": 0,
+            "value": "28"
+          }
+        },
+        {
+          "segment": "field-29",
+          "node": {
+            "kind": "number",
+            "child_count": 0,
+            "value": "29"
+          }
+        },
+        {
+          "segment": "field-30",
+          "node": {
+            "kind": "number",
+            "child_count": 0,
+            "value": "30"
+          }
+        },
+        {
+          "segment": "field-31",
+          "node": {
+            "kind": "number",
+            "child_count": 0,
+            "value": "31"
+          }
         }
       ],
-      "next_offset": 28
+      "next_offset": 32
     }
   },
   "incomplete": {
@@ -1052,7 +930,7 @@
       ]
     },
     "pages": {
-      "15": {
+      "16": {
         "status": "ready",
         "format": "json",
         "page_limit": 100,
@@ -1880,9 +1758,6 @@
           }
         ],
         "next_offset": null
-      },
-      "16": {
-        "same_as": "15"
       }
     }
   }

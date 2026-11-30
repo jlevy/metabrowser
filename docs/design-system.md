@@ -1874,9 +1874,12 @@ A button trigger declares `type="button"`, `aria-expanded`, and `aria-controls`;
 section uses `aria-labelledby` to preserve the visible heading as the accessible name.
 Collapsing an already mounted section hides its body without remounting or disposing its
 renderer. Overview panels start expanded on each mount.
-Markdown Frontmatter and Diagnostics disclosures start collapsed through the absence of
-the native `open` attribute.
-These defaults are not saved as user preferences.
+Markdown Frontmatter starts open in Values.
+Its tab bar sits close to the heading and leaves the same space before the content in
+Values, Tree, and Source.
+The bar uses the same divider as the Values table rows.
+Diagnostics starts collapsed and uses the same field and value table styling as
+Frontmatter. These defaults are not saved as user preferences.
 
 This pattern does not replace the navigation-tree disclosure.
 The tree keeps its leading chevron because that mark communicates hierarchy and shares

@@ -1519,7 +1519,10 @@ type StructuredMaterializeOptions = {
   shown?: ReadonlyMap<string, number>;
 };
 
-/** Optional first-draw budget. Counts logical rows, including representation chrome. */
+/**
+ * Optional first-draw budget in data rows. Tree counts its root.
+ * Values excludes the column header and paging controls.
+ */
 type StructuredInitialExpansion =
   | "standalone"
   | "embedded"

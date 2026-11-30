@@ -108,6 +108,21 @@ def _write_folder(root: Path) -> None:
     ]
     (root / "records.json").write_text(json.dumps(records), encoding="utf-8")
     (root / "mapping.json").write_text('{"name": "metabrowser"}', encoding="utf-8")
+    nested: dict[str, Any] = {"bottom": "value"}
+    for depth in range(8, 0, -1):
+        nested = {f"depth-{depth}": nested}
+    (root / "copy-fields.md").write_text(
+        "---\n"
+        + json.dumps(
+            {
+                "unbrokenkey" * 15: "A phrase long enough to wrap. " * 15,
+                "short": "value",
+                "nest": nested,
+            }
+        )
+        + "\n---\n# Copy fields\n",
+        encoding="utf-8",
+    )
     (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
     (root / "types.json").write_text(
         '{"group": {"name": "Ada", "count": 42, "enabled": true, "empty": null}}',
@@ -286,6 +301,17 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     assert measured["mappingTabs"] == ["table", "tree", "source"]
     assert measured["mappingRow"] == ["name", '"metabrowser"']
     assert measured["mappingCopy"] == ["name", "metabrowser"]
+    assert measured["copyFields"] == {
+        "longWrapped": True,
+        "shortFitsOneLine": True,
+        "shortStaysCompact": True,
+        "contained": True,
+        "reservedWidthMatchesIcon": True,
+        "upperRight": True,
+        "keyboardVisible": True,
+        "heightStable": True,
+    }
+    assert measured["deepCopyFits"] is True
     assert measured["mixed"] == [["0", '{"name": "Ada"}'], ["name", '"Ada"'], ["1", '"Grace"']]
     assert measured["branchLayout"] == {
         "usesTableTextSize": True,

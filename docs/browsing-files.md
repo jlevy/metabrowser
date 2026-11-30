@@ -194,18 +194,22 @@ in place.
 ### Markdown
 
 The Document view renders Markdown with KPress: headings with a table of contents,
-tables, footnotes, highlighted code, math, images, and YAML frontmatter, which shows as
-a closed **Frontmatter** disclosure.
-Open **Frontmatter** or choose **Explore YAML** or **Explore JSON** above an eligible
-code fence to inspect its **Values**, **Tree**, or **Source**. Expand a field in Values
-and switch to Source to read that value as written, with line numbers starting at the
-beginning of the excerpt.
+tables, footnotes, highlighted code, math, images, and YAML frontmatter.
+**Frontmatter** opens in **Values** with a short preview.
+Choose **More** at the bottom of the preview to reveal additional fields.
+Switch among the **Values**, **Tree**, and **Source** tabs.
+Use Left or Right to focus a tab, and Enter or Space to open it.
+For an eligible code fence, choose **Explore YAML** or **Explore JSON** to open the same
+views. Expand a field in Values and switch to Source to read that value as written, with
+line numbers starting at the beginning of the excerpt.
 To see it in context, choose the Markdown file’s own **Source** tab.
 Values has the same [field and subtree copy controls](#data-logs-and-code) as a
 standalone YAML or JSON file.
-When the window is wide enough to show the document as a card, a print button at the
-card’s top right prints the document without the rest of the page, and the README on a
-folder’s Overview has the same button.
+When the renderer reports issues, open **Diagnostics** to read its fields and messages
+in a table.
+When the window is wide enough to show the document as a card, a print button
+at the card’s top right prints the document without the rest of the page, and the README
+on a folder’s Overview has the same button.
 Command-P, or Control-P outside macOS, prints whichever view is shown, at any width.
 
 A fenced `mermaid` code block is drawn as a diagram, as GitHub draws it, in the page’s

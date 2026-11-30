@@ -5877,6 +5877,9 @@ a.tab-btn {
 .kpress .metabrowser-doc-meta > details > :not(summary) {
   padding: 0.25rem 0 0.5rem;
 }
+.metabrowser-kpress-host .metabrowser-doc-meta > .metabrowser-kpress-diagnostics > div {
+  padding-block-start: var(--chip-cluster-gap);
+}
 
 /* The title still needs air above it, but less than KPress's 2rem section
    gap: the preamble is chrome the title leads, not a preceding section. */
@@ -6626,12 +6629,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
     pointer-events: auto;
   }
 }
-.structured-view-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--nav-toolbar-gap);
-  padding: var(--panel-cell-padding);
+.structured-excerpt-tabs {
+  padding-block-start: var(--chip-cluster-gap);
+  padding-inline: 0;
+}
+.structured-excerpt-panel {
+  padding-block-start: var(--nav-toolbar-gap);
+}
+/* Source joins the same panel inset as Values and Tree. */
+.structured-excerpt-panel .content-copy-wrap > pre.code-block {
+  margin-block: 0;
+  padding-block: 0;
 }
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);
@@ -6718,12 +6726,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-node-grid tbody tr:hover {
   background: transparent;
 }
-.structured-node-cell {
+.structured-node-grid .structured-node-cell {
   position: relative;
   display: flex;
   align-items: center;
+  /* Keep the icon's reserved padding within the field in rendered Markdown,
+     where KPress sets box-sizing by inheritance. */
   box-sizing: border-box;
-  inline-size: max-content;
+  inline-size: fit-content;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
@@ -6733,11 +6743,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-node-cell:has(> .icon-btn) {
   padding-inline-end: calc(var(--icon-btn-size) + var(--section-disclosure-chevron-gap));
 }
-.structured-node-cell > .icon-btn {
+.structured-node-grid .structured-node-cell > .icon-btn {
+  /* Stay beside the first line of a wrapped field without sizing the row. */
   position: absolute;
+  inset-block-start: 0;
   inset-inline-end: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  box-sizing: border-box;
 }
 .structured-node-cell:is(:hover, :focus-within) > .icon-btn-reveal,
 .structured-node-cell > .icon-btn-reveal.copied {
@@ -7458,7 +7469,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   .metabrowser-doc-meta
   > details.disclosure-managed
   .managed-disclosure-content {
-  padding-inline: 0;
+  padding: 0 0 0.5rem;
 }
 
 .tree-children-collapsed {

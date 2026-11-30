@@ -27,7 +27,7 @@ def test_structured_initial_expansion_in_served_chrome(
     root = tmp_path / "served"
     root.mkdir()
     (root / "wide.json").write_text(json.dumps(list(range(2000))))
-    fields = {f"field-{index}": index for index in range(15)}
+    fields = {f"field-{index}": index for index in range(16)}
     mixed = {"wide": list(range(20)), "small": {"a": True}, "deep": {"a": {"b": {"c": 1}}}}
     (root / "doc.md").write_text(
         "---\n"
@@ -35,6 +35,12 @@ def test_structured_initial_expansion_in_served_chrome(
         + "\n---\n# Document\n\n```json\n"
         + json.dumps(mixed)
         + "\n```\n"
+    )
+    overflow = {f"entry-{index:02}": index for index in range(42)}
+    (root / "overflow.md").write_text(
+        "---\n"
+        + json.dumps(overflow)
+        + "\n---\n# Overflow\n\nSee [the missing section](#nowhere).\n"
     )
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

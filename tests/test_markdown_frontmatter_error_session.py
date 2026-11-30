@@ -47,10 +47,21 @@ def test_a_front_matter_error_is_one_notice_and_not_a_diagnostic_row() -> None:
         assert notice["role"] == ("alert" if name == "trusted" else "status"), name
         assert notice["reason"] == FRONTMATTER_ERROR_MESSAGE, name
         assert shown["detailShown"] is False, name
-        listed = [child["listed"] for child in shown["children"][1:]]
-        assert all("frontmatter_error" not in rows for rows in listed), name
-    assert session["trusted"]["children"][1]["listed"] == ["broken_anchor"]
+        for child in shown["children"][1:]:
+            assert child["startsClosed"] is True, name
+            assert ["type", "frontmatter_error"] not in child["fields"], name
+    diagnostics = session["trusted"]["children"][1]
+    assert diagnostics["headers"] == ["Field", "Value"]
+    assert diagnostics["fields"] == [
+        ["type", "broken_anchor"],
+        ["message", 'Link to #missing and text <b>anchor</b> & "quotes"'],
+        ["severity", "warning"],
+    ]
     assert len(session["inertOnlyFrontmatterError"]["children"]) == 1
     assert session["inertWithoutFrontmatterError"]["notices"] == 0
+    assert session["inertWithoutFrontmatterError"]["children"][0]["fields"][-1] == [
+        "message",
+        "The document contains extra prose.",
+    ]
     assert session["sentText"]["frontMatterAsWritten"] is True
     assert session["sentText"]["headingAnchored"] is True

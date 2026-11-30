@@ -10,7 +10,7 @@ import { attachStructuredDisclosure } from "./structured-disclosure.js";
  * @param {AbortSignal} lifetime
  */
 export function attachFrontmatter(host, path, raw, mb, lifetime) {
-  if (lifetime.aborted || !mb.filterControls) {
+  if (lifetime.aborted) {
     return;
   }
   const doc = host.ownerDocument;
@@ -34,6 +34,7 @@ export function attachFrontmatter(host, path, raw, mb, lifetime) {
     article.insertBefore(disclosure, article.querySelector(":scope > .kpress-doc-layout"));
   }
   const revision = typeof raw.mtime_hash === "string" ? raw.mtime_hash : undefined;
+  disclosure.open = true;
   attachStructuredDisclosure(
     disclosure,
     mb,
