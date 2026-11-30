@@ -2,7 +2,7 @@
 
 Every home here is temporary. The browsing tests point ``METABROWSER_CACHE_DIR`` at a missing,
 a permissive, and a symlinked directory, run ordinary local browsing both in process and
-as a real ``metab`` subprocess, and prove the application home was never resolved,
+as a real ``metab`` subprocess, and prove the cache root was never resolved,
 validated, or created.
 """
 
@@ -66,6 +66,7 @@ from tests.cache_home_fixture import (
     _stage_and_publish_source,
     _stage_and_publish_store,
 )
+from tests.golden_harness import run_metab
 from tests.held_port import listener_on
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="owner-only storage is POSIX-only")
@@ -203,7 +204,7 @@ def test_ensure_home_refuses_a_permissive_home_without_repairing_it(tmp_path: Pa
     assert list(home.iterdir()) == []
 
 
-# ── Local browsing never touches the application home ──────────────
+# ── Local browsing never touches the application cache ─────────────
 
 
 def _browsing_root(tmp_path: Path) -> Path:
@@ -231,9 +232,9 @@ def _home_variants(tmp_path: Path) -> dict[str, Path]:
 
 # Nothing a folder's server does may call these at all.
 _FORBIDDEN_CALLS = ("application_cache", "ensure_home", "validate_private_home")
-# These reach the cache and the configuration directory alike, and serving a folder uses
-# them for one thing: its entry in the recent targets list, in the configuration
-# directory. So each is refused only for the cache.
+# These reach the cache and the configuration directory alike. Serving a folder writes
+# only its recent target there; inventory construction may read its operator config.
+# Refuse every cache call and every configuration write outside the recent targets.
 # What a folder's serve may name in the configuration directory: the directory itself,
 # the list, its lock, and the temporary file an atomic write of the list renames.
 _RECENT_TARGET_ENTRY = re.compile(
@@ -291,10 +292,14 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
             if home == chosen or chosen in home.parents:
                 calls.append(name)
                 raise AssertionError(f"local browsing called metabrowser.home.{name} on the cache")
-            # In the configuration directory, only the list's own files: a read of
-            # `config.yml` fails here as it did when every such call was refused.
             entry = args[0] if args else kwargs.get("relative_path", "")
-            if home == config and not _RECENT_TARGET_ENTRY.fullmatch(entry):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags")
+            config_read = (
+                name == "open_private_file"
+                and entry == "config.yml"
+                and flags in (os.O_RDONLY, os.O_RDONLY | os.O_NONBLOCK)
+            )
+            if home == config and not _RECENT_TARGET_ENTRY.fullmatch(entry) and not config_read:
                 calls.append(f"{name}:{entry}")
                 raise AssertionError(
                     f"local browsing called metabrowser.home.{name} for {entry!r} in the "
@@ -341,7 +346,7 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
 
 @posix_only
 @pytest.mark.parametrize("variant", ["missing", "permissive", "symlinked"])
-def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
+def test_metab_browsing_a_local_directory_loads_only_the_cache_route_table(
     tmp_path: Path, variant: str
 ) -> None:
     root = _browsing_root(tmp_path)
@@ -376,13 +381,72 @@ def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
     assert result.returncode == 0, result.stderr
     assert '"tree"' in result.stdout
     loaded = json.loads(result.stderr.rpartition("loaded-modules:")[2])
-    # The server registers the /api/cache/ route table, which imports the rest of the
-    # cache and the application home only inside a cache request. A folder's serve
-    # loads nothing else of the cache: not the lender a mirror borrows through, whose
-    # reads of a checkout's files have no business on a plain folder.
-    assert "metabrowser.cache.lender" not in loaded
-    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes"]
+    # The inventory reads its optional setting through home.py. Only a cache request
+    # imports the cache beyond its route table, including contracts and the lender
+    # whose reads of checkout files have no business on a plain folder.
+    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes", "metabrowser.home"]
     assert _snapshot(tmp_path) == before
+
+
+@posix_only
+@skip_as_root
+@pytest.mark.parametrize(
+    "variant",
+    ["missing", "private", "permissive", "symlinked", "unreadable", "shared-file", "linked-file"],
+)
+def test_local_browsing_uses_only_available_private_operator_settings_without_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    from metabrowser.user_settings import INVENTORY_LIMIT, update_setting
+
+    root = _browsing_root(tmp_path)
+    # A served folder cannot supply the operator's setting, even with a matching name.
+    (root / "config.yml").write_text("config: {inventory_max_files: 1}\n")
+    (root / "another.txt").write_text("entry")
+    config = tmp_path / "operator-config"
+    if variant != "missing":
+        update_setting("inventory_max_files", "2", directory=config)
+    if variant == "permissive":
+        config.chmod(0o755)
+    elif variant == "symlinked":
+        target = tmp_path / "private-target"
+        config.rename(target)
+        config.symlink_to(target, target_is_directory=True)
+    elif variant == "shared-file":
+        (config / "config.yml").chmod(0o644)
+    elif variant == "linked-file":
+        target = tmp_path / "operator-setting.yml"
+        (config / "config.yml").rename(target)
+        (config / "config.yml").symlink_to(target)
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(config))
+    cache = tmp_path / "missing-cache"
+    monkeypatch.setenv(METABROWSER_CACHE_DIR_ENV, str(cache))
+    # Snapshot the unreadable directory's content before denying access; its mode and
+    # contents must both survive browsing and explicit inspection.
+    before = _snapshot(tmp_path)
+    if variant == "unreadable":
+        config.chmod(0o000)
+    try:
+        result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+        assert result.exit_code == 0, result.stderr
+        expected = 2 if variant == "private" else INVENTORY_LIMIT.default
+        metadata = json.loads(result.stdout)
+        assert metadata["max_files"] == expected
+        assert metadata["indexed_files"] == (2 if variant == "private" else 3)
+        assert metadata["truncated"] is (variant == "private")
+        inspection = run_metab(["--settings"])
+        if variant in ("missing", "private"):
+            assert inspection.exit_code == 0, inspection.stderr
+        else:
+            assert inspection.exit_code == 1
+            assert "Check your configuration directory" in inspection.stderr
+        if variant == "unreadable":
+            assert _mode(config) == 0o000
+    finally:
+        if variant == "unreadable":
+            config.chmod(0o700)
+    assert _snapshot(tmp_path) == before
+    assert not cache.exists()
 
 
 # ── Layout format, migration, and config ───────────────────────────

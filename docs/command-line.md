@@ -999,6 +999,12 @@ Writes take the configuration directory’s lock, read the latest record, valida
 atomically publish it, preserving unrelated settings, unknown keys, and comments.
 Existing `open_in` and `present_browser` preferences retain their own behavior.
 
+Inventory consumers read only private operator configuration, never a repository’s
+configuration. If operator storage is absent, unsafe, or unavailable, they use the
+built-in default without creating or repairing files.
+`metab --settings` reports unsafe or unavailable storage with repair guidance.
+Malformed YAML and invalid present overrides still raise errors.
+
 Changes apply to new inventories, Git revision sources, and walks.
 Restart running servers to use a changed value; in the macOS app, use **File → Restart
 Server** with the selected `metab`. The setting is global to that CLI’s configuration

@@ -288,7 +288,9 @@ def read_config_values(
     try:
         return configuration_values(document)
     except ValueError as error:
-        raise ConfigurationError(str(error), path) from error
+        raise ConfigurationError(
+            "config.yml has an invalid softschema header or config mapping", path
+        ) from error
 
 
 def serialize_config(config: ApplicationConfig) -> bytes:

@@ -32,10 +32,15 @@ user-facing order is in [Storage locations](../../command-line.md#storage-locati
   An environment override must be a nonempty absolute path without `..` components, and
   a relative flag is anchored to the working directory.
 - **No side effects:** resolution creates nothing.
-  Browsing a local folder never resolves, imports, or initializes the cache.
+  Browsing a local folder never resolves or initializes the cache.
   Its inventory setting is read through the bounded lightweight config reader, without
   importing the cache contracts: the server imports only the cache route table at
   startup (`cache/routes.py`), and each handler imports the rest when it is requested.
+  The reader uses `home.py` to refuse unsafe storage without changing it; unavailable
+  operator storage leaves the inventory on its code default, while the explicit settings
+  command reports the storage problem.
+  Malformed readable overrides remain errors.
+  `tests/test_user_settings.py` exercises these boundaries.
   Serving a folder writes one file in the configuration directory, its entry among the
   [recent targets](arch-recent-targets.md), through `home.py` alone;
   `test_local_browsing_in_process_never_calls_the_application_cache` holds both.

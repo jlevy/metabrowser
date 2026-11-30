@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
-from metabrowser.config_file import CONFIG_RECORD, ConfigSettingError, configured_value
+from metabrowser.config_file import (
+    CONFIG_RECORD,
+    ConfigSettingError,
+    ConfigStorageError,
+    configured_value,
+)
 from metabrowser.errors import CLIError
 from metabrowser.settings import INVENTORY_MAX_FILES
 
@@ -92,8 +97,16 @@ def read_setting(setting: IntegerSetting, directory: Path | None = None) -> Sett
 
 
 def inventory_max_files(directory: Path | None = None) -> int:
-    """The coverage budget for a newly opened inventory; reading writes nothing."""
-    return read_setting(INVENTORY_LIMIT, directory).value
+    """Use a private override when available, without making storage a browsing dependency.
+
+    Unavailable or unsafe operator storage leaves ordinary browsing on the code default;
+    ``read_setting`` still reports its remedy to the explicit settings CLI. Malformed
+    readable config and invalid values remain errors, never silently ignored overrides.
+    """
+    try:
+        return read_setting(INVENTORY_LIMIT, directory).value
+    except ConfigStorageError:
+        return INVENTORY_LIMIT.default
 
 
 def update_setting(name: str, value: str | None, *, directory: Path | None = None) -> SettingValue:

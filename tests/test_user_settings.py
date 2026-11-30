@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import pytest
 
 from metabrowser.cache.layout import ConfigurationError, read_config
 from metabrowser.cache.locks import application_cache_lock
-from metabrowser.config_file import CONFIG_RECORD
+from metabrowser.config_file import CONFIG_RECORD, ConfigStorageError
 from metabrowser.errors import CLIError
 from metabrowser.home import configuration_directory
 from metabrowser.inventory_engine.contract import DiagnosticsQuery, LifecyclePhase, ReadRequest
@@ -64,6 +65,51 @@ assert not any(name == 'metabrowser.cache' or name.startswith('metabrowser.cache
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_present_override_loads_no_cache_contracts(tmp_path: Path) -> None:
+    directory = tmp_path / "config"
+    update_setting("inventory_max_files", "7", directory=directory)
+    script = """
+import sys
+from pathlib import Path
+from metabrowser.user_settings import inventory_max_files
+assert inventory_max_files(Path(sys.argv[1])) == 7
+assert not any(name == 'metabrowser.cache' or name.startswith('metabrowser.cache.') for name in sys.modules)
+assert 'metabrowser.plugin_loader.artifact_contracts' not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(directory)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_unavailable_operator_storage_defaults_only_for_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser import home
+
+    def unavailable(*args: object, **kwargs: object) -> bytes:
+        raise OSError(errno.EIO, "the volume is unavailable")
+
+    monkeypatch.setattr(home, "read_private_file_bounded", unavailable)
+    assert default_inventory_config().budget.max_files == INVENTORY_LIMIT.default
+    with pytest.raises(ConfigStorageError, match="cannot be read"):
+        read_setting(INVENTORY_LIMIT)
+    explicit = run_metab(["--settings"])
+    assert explicit.exit_code == 1 and "cannot be read" in explicit.stderr
+    assert not configuration_directory().exists()
+
+    # A malformed location is likewise not a reason to break local discovery, and
+    # explicit inspection still identifies the operator environment variable to fix.
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", "relative/config")
+    assert inventory_max_files() == INVENTORY_LIMIT.default
+    explicit = run_metab(["--settings"])
+    assert explicit.exit_code == 1 and "METABROWSER_CONFIG_DIR" in explicit.stderr
 
 
 def test_persistence_is_sparse_and_preserves_other_values_and_comments() -> None:
@@ -308,6 +354,26 @@ def test_explicit_walk_bound_does_not_read_an_invalid_global_limit(tmp_path: Pat
         result = run_metab([str(root), "--walk", "--max-files", "2", "--format", fmt])
         assert result.exit_code == 0, result.stderr
     assert run_metab([str(root), "--walk", "--format", "json"]).exit_code == 1
+
+
+def test_bad_saved_limit_stops_local_browsing_without_a_write(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "note.txt").write_text("entry")
+    update_setting("inventory_max_files", "7")
+    path = configuration_directory() / CONFIG_RECORD
+    path.write_text(
+        path.read_text().replace("inventory_max_files: 7", "inventory_max_files: broken")
+    )
+    previous = path.read_bytes()
+    for arguments in ([str(root), "--api", "/api/index/meta"], ["--settings"]):
+        refused = run_metab(arguments)
+        assert refused.exit_code == 1 and "inventory_max_files" in refused.stderr
+    assert path.read_bytes() == previous
+    update_setting("inventory_max_files", None)
+    result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["max_files"] == INVENTORY_LIMIT.default
 
 
 def test_repository_dotenv_cannot_select_operator_settings(

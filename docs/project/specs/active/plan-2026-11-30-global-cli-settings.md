@@ -58,6 +58,10 @@ preferences.
 Resolve the configured budget once for a new inventory or revision source and carry the
 effective value into file discovery and the coverage it reports.
 An existing server sees a new budget after restart.
+An absent, unsafe, or unavailable operator configuration leaves inventory consumers on
+the code default without writing or repairing storage.
+Explicit settings inspection reports storage failures and their remedies; malformed YAML
+and invalid present overrides remain errors.
 Retain established explicit per-walk bounds.
 Projection page sizes and rendering safeguards have their own costs and continue to be
 governed by the owning subsystems.

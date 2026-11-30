@@ -51,6 +51,10 @@ class ConfigSettingError(CLIError):
     """A user-owned config setting cannot be read safely."""
 
 
+class ConfigStorageError(ConfigSettingError):
+    """Operator storage is unavailable or unsafe; no setting value was read."""
+
+
 def configuration_values(document: object) -> dict[str, Any]:
     """Validate the shared config envelope, leaving field validation to each consumer."""
     if not isinstance(document, dict) or set(document) != {"softschema", "config"}:
@@ -75,9 +79,12 @@ def configured_value(
     ``None``. No directory, no file, and a file without the setting all give ``None`` for
     the value. Raises :class:`ConfigSettingError` when the file cannot be read or is not YAML
     with a ``config`` mapping: one about the file ends with *fix*, and one about where
-    it is kept with the sentence *otherwise*. With *portable*, only key presence is
-    checked cheaply; a present key is decoded again by the full reader's portable
-    parser and its envelope is validated before any value is returned.
+    it is kept with the sentence *otherwise*. Storage failures raise the narrower
+    :class:`ConfigStorageError`, so an optional runtime setting can use its default
+    while explicit settings inspection still reports the remedy. With *portable*,
+    shared entries are refused without reading or repairing them, only key presence is
+    checked cheaply, and a present key is decoded again by the full reader's portable
+    parser with its envelope validated before any value is returned.
     """
 
     # Imported here: only a setting that neither the flag nor the environment gives reads
@@ -95,11 +102,11 @@ def configured_value(
     try:
         home = directory if directory is not None else configuration_directory()
     except StorageDirectoryError as exc:
-        raise ConfigSettingError(f"{exc} {otherwise}") from exc
+        raise ConfigStorageError(f"{exc} {otherwise}") from exc
     path = home / CONFIG_RECORD
     try:
         payload = read_private_file_bounded(
-            home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES, shared="keep"
+            home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES, shared="refuse" if portable else "keep"
         )
     except FileNotFoundError:
         return path, None
@@ -108,10 +115,10 @@ def configured_value(
             f"{display_segment(os.fsencode(path))} is larger than {CONFIG_MAX_BYTES} bytes, so it is not read; {fix}"
         ) from exc
     except PrivateStorageError as exc:
-        raise ConfigSettingError(f"{exc} {otherwise}") from exc
+        raise ConfigStorageError(f"{exc} {otherwise}") from exc
     except OSError as exc:
         why = exc.strerror or "it cannot be read"
-        raise ConfigSettingError(
+        raise ConfigStorageError(
             f"{display_segment(os.fsencode(path))} cannot be read ({why}); {fix}"
         ) from exc
     document: object = None
@@ -191,5 +198,6 @@ __all__ = [
     "CONFIG_MAX_BYTES",
     "CONFIG_RECORD",
     "ConfigSettingError",
+    "ConfigStorageError",
     "configured_value",
 ]
