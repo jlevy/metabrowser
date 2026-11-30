@@ -1,16 +1,21 @@
 # Publishing
 
-Metabrowser versions come from Git tags.
-Publishing is performed by the `publish.yml` workflow with PyPI trusted publishing; no
-long-lived PyPI token belongs in the repository.
+The Python package and the native macOS app have separate releases.
+
+- **Python package.** The [release checklist](#release-checklist) publishes the CLI from
+  a `v` tag through `publish.yml` and PyPI trusted publishing.
+  Keep long-lived PyPI tokens out of the repository.
+- **Native app.** The [macOS app checklist](#app-release-checklist) covers a `macos-v`
+  tag and a signed, notarized disk image.
+  The owner unlocks the signing keychain, checks the download, and approves the image
+  checksum and notes. The agent publishes the approved draft.
 
 ## Agent-Operated Releases
 
-The release process is designed to be operated end to end by a coding agent: the agent
-runs the checklist below, lands the release-preparation pull request, creates the GitHub
-release, watches the publish workflow, and runs the post-release verification.
-The human maintainer’s role is review and the platform entitlements, not manual release
-mechanics.
+For a Python package release, the coding agent runs the checklist, lands the
+release-preparation pull request, creates the approved GitHub release, watches the
+publish workflow, and runs post-release verification.
+The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
 approval. Obtain approval for that exact commit and the complete release notes.
@@ -85,10 +90,28 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    differing tallies confined to what the changelog describes is the explicit acceptance
    this step allows.
 
-4. Confirm CI is green for the exact commit to be tagged and record its full SHA as
-   `RELEASE_COMMIT`.
+4. Review changes since the previous release, choose a semantic version
+   ([Choosing a Version](#choosing-a-version)), and assemble the changelog in the
+   release-preparation pull request:
 
-5. Review changes since the previous release and choose a semantic version.
+   ```shell
+   uv --config-file uv.toml run --frozen python -m devtools.changelog assemble
+   ```
+
+   It writes every fragment in `changelog.d/` at the top of `CHANGELOG.md`’s Unreleased
+   section, the most recently landed first, and deletes the fragments.
+   Then add a `## X.Y.Z` heading right below the Unreleased section’s note, so the
+   entries fall under the version and Unreleased keeps only its note.
+   The changelog check in `make lint-check` lets this pull request through, because the
+   entries it adds come from the fragments it deletes.
+
+5. Once that lands, confirm CI is green for the exact commit to be tagged and record its
+   full SHA as `RELEASE_COMMIT`. Confirm that the commit holds no fragment, which this
+   command shows by listing only `changelog.d/README.md`:
+
+   ```shell
+   git ls-tree --name-only "$RELEASE_COMMIT" changelog.d/
+   ```
 
 6. After approval of the exact commit and notes, check the version tag as described
    above and create a GitHub release with a `vX.Y.Z` tag targeting `RELEASE_COMMIT`.
@@ -128,37 +151,38 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
 10. Verify a fresh, project-local installation of the public Agent Skill.
     Review and record an exact `skills` installer version under the
-    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md), then replace the installer
-    placeholder below. Pin the skill source separately to the approved `RELEASE_COMMIT`;
-    the installer’s
-    [command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
-    documents the `owner/repo@ref` syntax for a tag or full commit.
+    [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
+    Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
+    installer. This keeps the source pin independent of the installer’s GitHub ref
+    handling.
 
-    From the repository, save the approved skill and npm configuration path before
-    entering a fresh temporary directory.
-    Passing that configuration explicitly keeps npm’s lifecycle-script, release-age and
-    engine checks active there:
+    From the repository, save the npm configuration path before entering a fresh
+    project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
+    active.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
     skill_check_dir="$(mktemp -d)"
-    git show "${RELEASE_COMMIT}:skills/metabrowser/SKILL.md" \
-      > "$skill_check_dir/expected-SKILL.md"
+    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
+    git archive --format=tar --output="$skill_check_dir/skill.tar" \
+      "$RELEASE_COMMIT" skills/metabrowser
+    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
     (
-      cd "$skill_check_dir" || exit 1
+      cd "$skill_check_dir/project" || exit 1
+      git init -q
       npx --userconfig "$release_npmrc" \
         "skills@$SKILLS_INSTALLER_VERSION" add \
-        "jlevy/metabrowser@$RELEASE_COMMIT" --skill metabrowser
+        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )
     ```
 
     Select project-local installation in that directory when prompted.
-    Record the absolute path of its installed `SKILL.md` within that directory as
+    Record the absolute path of its installed `SKILL.md` within that project as
     `INSTALLED_SKILL`, then verify its bytes:
 
     ```shell
-    cmp "$skill_check_dir/expected-SKILL.md" "$INSTALLED_SKILL"
+    cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" "$INSTALLED_SKILL"
     ```
 
     Confirm that the installed skill retains the documented local-`metab` or
@@ -170,11 +194,53 @@ For the first release, the intended tag and package version are `v0.1.0` and `0.
 The macOS app releases on its own, under its own tags, with the
 [App Release Checklist](#app-release-checklist).
 
+## Choosing a Version
+
+Versions are semantic, `X.Y.Z`. The macOS app’s contract with `metab` is at the minor
+release, as the owner set on 2026-11-18; this section is where that rule is written.
+
+- **A change the app depends on is a new minor or major release, never a patch.** That
+  is any change to what the app reads from `metab`: a flag, route, JSON field, output
+  line, or exit status.
+  [The app’s contract](project/architecture/arch-app-contract.md) declares all of it,
+  and its checks make a branch name such a change in the changelog and fail a patch
+  release that holds one
+  ([Versioning](project/architecture/arch-app-contract.md#versioning)). The app’s
+  minimum, `MetabRequirement.minimumRelease` in
+  `apps/macos/Sources/ShellCore/Setup/MetabVersion.swift`, names that release as
+  `X.Y.0`.
+- **A bug fix that keeps what the app reads may be a patch.**
+
+The reason: a patch is then always safe for an app already in use, and a checkout’s
+development version lines up with the minimum.
+A checkout reports the next minor release as its development version (`bump` in
+`pyproject.toml`) and rebuilds that version after each commit or tag (`cache-keys` in
+its `[tool.uv]`), so after `make install` it meets a minimum raised to that release.
+
+To raise the minimum, name the next minor release after the latest one, since no
+checkout reports a newer one, and leave `MetabRequirement.isReleased` false until that
+release is on PyPI, so the app can accurately report whether its runtime is available.
+Update the [README’s preview requirement](../README.md#developer-preview) and
+[release status](installation.md#release-status) at the same time.
+`tests/test_macos_app_pins.py` checks the form, both bounds, the bump, and the cache
+keys.
+
+Proposed and not yet decided by the owner
+([Owner Decisions](project/specs/active/plan-2026-11-18-cli-dependencies-and-doctor.md#owner-decisions)):
+
+- **Before 1.0**, the minor release is the boundary in both directions: a `0.Y.0` may
+  add what the app needs and may change what an older app read, and its notes say so.
+- **From 1.0**, a change that removes or alters what a released app reads is a major
+  release, and one that only adds what a newer app needs is a minor release.
+- **A fix the app cannot work without** ships as a minor release, so the minimum stays
+  `X.Y.0`.
+
 ## macOS App Releases
 
-The native app is released on its own, under `macos-v<version>` tags, as a draft release
-that the owner publishes ([apps/macos/README.md](../apps/macos/README.md#each-release)).
-Its tag is created on GitHub before the draft, since a draft does not create its tag and
+The native app is released on its own under `macos-v<version>` tags.
+The [app release runbook](../apps/macos/README.md#each-release) describes how the owner
+approves the draft and the agent publishes it with `--latest=false`. Its tag is created
+on GitHub before the draft, since a draft does not create its tag and
 `gh release create --verify-tag` refuses a missing one.
 One rule covers every app release:
 

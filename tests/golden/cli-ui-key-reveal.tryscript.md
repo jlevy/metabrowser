@@ -61,6 +61,9 @@ and a folder below it, a Markdown file and a move to another of its kind, its Co
 with no key, an agent log, structured data, and HTML without active content, and the
 view tab letters following the committed bar through a cancelled stage.
 
+`cli-ui-modified-keys.tryscript.md` shows every chord left to the browser, and
+`cli-ui-nav-collapse.tryscript.md` hiding the navigation pane with Backslash.
+
 ```console
 $ node tests/dom/key-reveal-session.js
 {
@@ -74,12 +77,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -88,19 +92,20 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"]
     },
     {
-      "step": "3 opens the closed drawer and the file type filter, and focuses its checked row",
+      "step": "4 opens the closed drawer and the file type filter, and focuses its checked row",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -109,7 +114,7 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "drawerBefore": false,
       "pressed": {
-        "key": "3",
+        "key": "4",
         "handled": true
       },
       "drawerAfter": true,
@@ -129,12 +134,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -170,12 +176,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -213,12 +220,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -232,13 +240,14 @@ $ node tests/dom/key-reveal-session.js
       ]
     },
     {
-      "step": "1 opens Group by and focuses its checked row, whose letters are live",
+      "step": "2 opens Group by and focuses its checked row, whose letters are live",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
@@ -247,7 +256,7 @@ $ node tests/dom/key-reveal-session.js
         ["A","menu.group.a","By age row"],
         ["T","menu.group.t","By file type row"]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -270,6 +279,7 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
@@ -278,18 +288,20 @@ $ node tests/dom/key-reveal-session.js
         ["A","menu.group.a","By age row"],
         ["T","menu.group.t","By file type row"]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
+        ["2","Group by"],
         ["N","No grouping row"],
         ["A","By age row"],
         ["T","By file type row"],
-        ["2","Modified within"],
-        ["3","File type"],
+        ["3","Modified within"],
+        ["4","File type"],
         ["O","Overview tab"],
-        ["M","Treemap tab"]
+        ["M","Treemap tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -305,12 +317,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -349,19 +362,20 @@ $ node tests/dom/key-reveal-session.js
       "focus": "combobox"
     },
     {
-      "step": "1 focuses By age, the checked row, and T chooses By file type",
+      "step": "2 focuses By age, the checked row, and T chooses By file type",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -382,7 +396,7 @@ $ node tests/dom/key-reveal-session.js
       "did": ["opened the group menu","chose type in the group menu"]
     },
     {
-      "step": "with focus outside the open menu, T is Quick Search",
+      "step": "with focus outside the open menu, T is Quick Search, which closes it",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -404,7 +418,7 @@ $ node tests/dom/key-reveal-session.js
       },
       "focus": "combobox",
       "trigger": "By file type",
-      "did": ["opened the group menu"]
+      "did": ["opened the group menu","closed the group menu"]
     },
     {
       "step": "N chooses No grouping",
@@ -414,12 +428,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -441,13 +456,14 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -468,13 +484,14 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -495,13 +512,14 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -522,13 +540,14 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
-        ["U","header.parent","Open parent folder"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -544,13 +563,14 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
-        ["U","header.parent","Open parent folder"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -567,12 +587,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -592,12 +613,13 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -614,13 +636,15 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
+        ["A","view-tabs.a","Values tab"],
         ["V","view-tabs.v","Tree tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -641,13 +665,15 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
+        ["A","view-tabs.a","Values tab"],
         ["V","view-tabs.v","Tree tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -668,14 +694,16 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
+        ["E","view-tabs.e","Session tab"],
         ["V","view-tabs.v","Log tab"],
         ["C","view-tabs.c","Charts tab"],
         ["S","view-tabs.s","Raw JSON tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -691,13 +719,15 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
+        ["A","view-tabs.a","Values tab"],
         ["V","view-tabs.v","Tree tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -720,11 +750,12 @@ $ node tests/dom/key-reveal-session.js
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -758,13 +789,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -780,22 +812,25 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
-        ["U","beside, in file-header"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
+        ["U","beside, in file-header view-header"],
         ["V","Document tab"],
-        ["S","Source tab"]
+        ["S","Source tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -811,22 +846,27 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
+        ["A","view-tabs.a","Values tab"],
         ["V","view-tabs.v","Tree tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
-        ["U","beside, in file-header"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
+        ["U","beside, in file-header view-header"],
+        ["A","Values tab"],
         ["V","Tree tab"],
-        ["S","Source tab"]
+        ["S","Source tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -834,9 +874,9 @@ $ node tests/dom/key-reveal-session.js gestures
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "cost": {
-        "publications": ["batch(target,registration)"],
-        "targetReads": 8,
-        "keycapsCreated": 11
+        "publications": ["batch(registration,target)"],
+        "targetReads": 9,
+        "keycapsCreated": 12
       }
     },
     {
@@ -847,13 +887,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -869,13 +910,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -910,13 +952,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -932,13 +975,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -954,22 +998,25 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
-        ["U","beside, in file-header"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
+        ["U","beside, in file-header view-header"],
         ["V","Document tab"],
-        ["S","Source tab"]
+        ["S","Source tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -985,13 +1032,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1007,10 +1055,11 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null],
         ["↑ or K","tree.previous",null],
         ["↓ or J","tree.next",null],
@@ -1020,7 +1069,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1037,10 +1086,11 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null],
         ["↑ or K","tree.previous",null],
         ["↓ or J","tree.next",null],
@@ -1050,16 +1100,18 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
-        ["U","beside, in file-header"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
+        ["U","beside, in file-header view-header"],
         ["V","Document tab"],
-        ["S","Source tab"]
+        ["S","Source tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1086,10 +1138,11 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null],
         ["↑ or K","tree.previous",null],
         ["↓ or J","tree.next",null],
@@ -1099,16 +1152,18 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
-        ["U","beside, in file-header"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
+        ["U","beside, in file-header view-header"],
         ["V","Document tab"],
-        ["S","Source tab"]
+        ["S","Source tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1131,13 +1186,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1153,10 +1209,11 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null],
         ["↑ or K","tree.previous",null],
         ["↓ or J","tree.next",null],
@@ -1166,7 +1223,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1182,10 +1239,11 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null],
         ["↑ or K","tree.previous",null],
         ["↓ or J","tree.next",null],
@@ -1195,7 +1253,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1245,13 +1303,14 @@ $ node tests/dom/key-reveal-session.js gestures
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["V","view-tabs.v","Document tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1291,13 +1350,14 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1313,18 +1373,22 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"]
+        ["M","view-tabs.m","Treemap tab"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["H","Commits tab"],
         ["O","Overview tab"],
-        ["M","Treemap tab"]
+        ["M","Treemap tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1340,13 +1404,14 @@ $ node tests/dom/key-reveal-session.js tabs
       "did": ["address /view/"]
     },
     {
-      "step": "F during the reveal shows the filter bar, and Group by and its filters gain 1 to 3",
+      "step": "F during the reveal shows the filter bar, and Group by and its filters gain 2 to 4",
       "reveal": "revealed",
       "rootMarked": true,
       "keys": [
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
@@ -1360,16 +1425,18 @@ $ node tests/dom/key-reveal-session.js tabs
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["H","Commits tab"],
-        ["1","Group by"],
-        ["2","Modified within"],
-        ["3","File type"],
+        ["2","Group by"],
+        ["3","Modified within"],
+        ["4","File type"],
         ["O","Overview tab"],
-        ["M","Treemap tab"]
+        ["M","Treemap tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1391,6 +1458,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
@@ -1404,7 +1472,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1420,12 +1488,14 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"]
+        ["M","view-tabs.m","Treemap tab"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1442,10 +1512,12 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
-        ["H","main-tabs.git","Commits tab"]
+        ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1466,12 +1538,14 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"]
+        ["M","view-tabs.m","Treemap tab"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1500,13 +1574,14 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1527,6 +1602,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
@@ -1534,7 +1610,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1551,15 +1627,16 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["V","view-tabs.v","Preview tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"],
+        ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","Modified within","File type"],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1581,14 +1658,16 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["V","view-tabs.v","Preview tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"]
+        ["U","header.parent","Open parent folder /"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1610,14 +1689,16 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["V","view-tabs.v","Preview tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","/ crumb"]
+        ["U","header.parent","Open parent folder /"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1638,11 +1719,13 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
-        ["H","main-tabs.git","Commits tab"]
+        ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1663,18 +1746,22 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["P","Pulls tab"],
-        ["H","Commits tab"]
+        ["H","Commits tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1690,13 +1777,15 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1717,13 +1806,15 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1744,13 +1835,15 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": [],
+      "numbers": ["Refresh"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1766,20 +1859,21 @@ $ node tests/dom/key-reveal-session.js tabs
       }
     },
     {
-      "step": "a mirror's pin has W, Group by is 1, and its one filter is 2",
+      "step": "a mirror's pin has W, Group by is 2, and its one filter is 3",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","File type"],
+      "numbers": ["Refresh","Group by","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1790,7 +1884,7 @@ $ node tests/dom/key-reveal-session.js tabs
         "key": "w",
         "handled": true
       },
-      "three": false,
+      "four": false,
       "did": ["opened the branch list and focused its filter"]
     },
     {
@@ -1801,21 +1895,24 @@ $ node tests/dom/key-reveal-session.js tabs
         ["?","help.open",null],
         ["T or /","quick-file.open",null],
         ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Group by","File type"],
+      "numbers": ["Refresh","Group by","File type"],
       "badges": [
         ["0","beside, in app-header"],
+        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["1","Group by"],
-        ["2","File type"],
+        ["2","Group by"],
+        ["3","File type"],
         ["W","Branch: topic"],
         ["O","Overview tab"],
-        ["M","Treemap tab"]
+        ["M","Treemap tab"],
+        ["\\","beside, in preview-frame"]
       ],
       "strip": {
         "surface": "reveal",
@@ -1842,104 +1939,6 @@ $ node tests/dom/key-reveal-session.js tabs
   ],
   "shellKeys": ["0","1","2","3","4","5","6","7","8","9","control-n","control-p","f","h","j","k","p","t","u","w"],
   "shellCommands": ["0 shell.home: Home","control-n pulls.stack.top: Next in stack","control-p pulls.stack.base: Previous in stack","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j pulls.files.next: Next changed file","j pulls.next: Next pull request","j tree.next: Next item","k pulls.files.previous: Previous changed file","k pulls.previous: Previous pull request","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder","w source.switch-ref: Branch or tag"]
-}
-? 0
-```
-
-## Command, Control, and Option Are the Browser’s
-
-Every chord is left to the browser and the platform, so Command-R reloads wherever focus
-is: on the page, on a tree row, in Quick Search’s field, in Help, in an open filter
-menu, and in Group by’s open menu, whose rows have letters.
-The registry’s two Control chords, Control-N and Control-P, are the exception on a pull
-request in a stack on a Mac, the session’s navigator, where they walk the stack and are
-the only chords taken; Quick Search’s field keeps them there too.
-In each place the session presses every letter, digit, and named key with Command,
-Shift-Command, Control, and Option, and fails if a chord other than those is taken, runs
-a command, or moves focus.
-`presses` counts them; Option-Tab is left out, since a modal’s focus trap keeps it for
-Safari, which moves focus with it.
-
-```console
-$ node tests/dom/key-reveal-session.js modified
-{
-  "part": "modified",
-  "chords": ["Command","Shift-Command","Control","Option"],
-  "keys": 50,
-  "steps": [
-    {
-      "place": "the page",
-      "focus": "body",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "a tree row",
-      "focus": "README.md",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "Quick Search's field",
-      "focus": "Find a known file",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "Help",
-      "focus": "Close Help",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "the file type filter's open menu",
-      "focus": "Any type row",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "the Group by menu, whose rows have letters",
-      "focus": "No grouping row",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    },
-    {
-      "place": "a pull request in a stack",
-      "focus": "body",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": ["Control-n","Control-p"],
-      "did": ["moved toward the stack's top","moved toward its base"],
-      "focusMoved": null
-    },
-    {
-      "place": "Quick Search's field on a pull request in a stack",
-      "focus": "Find a known file",
-      "presses": 199,
-      "commandR": "left to the browser",
-      "taken": [],
-      "did": [],
-      "focusMoved": null
-    }
-  ]
 }
 ? 0
 ```

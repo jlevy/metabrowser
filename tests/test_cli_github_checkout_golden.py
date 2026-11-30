@@ -52,6 +52,7 @@ from tests.golden_harness import (
     check_recording,
     isolate_cli,
     label_home,
+    operational_once,
     origin_identity,
     quoted,
     run_metab,
@@ -83,7 +84,13 @@ class _Session:
 
         monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", remote_url_for)
         monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+        elapsed = count(step=300_000_000)
+        monkeypatch.setattr(
+            "metabrowser.builtin_plugins.github.pull_list_refresh.monotonic_ns", elapsed.__next__
+        )
         monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+        elapsed_pull = count(step=425_000_000)
+        monkeypatch.setattr(pulls, "monotonic_ns", elapsed_pull.__next__)
         generations = count(1)
         monkeypatch.setattr(pull_files_refresh, "uuid4", lambda: UUID(int=next(generations)))
         self.blocks: list[str] = []
@@ -173,7 +180,7 @@ def test_golden_a_checkouts_pull_requests(
     assert (_after(listed)["total"], _after(listed)["catalog_fetched"]) == (100, 102)
     source = session.home / "sources" / slug
     assert (source / "source.yml").is_file() and not (source / "store-alias.yml").exists()
-    assert not list((session.home / "repository-stores").iterdir())
+    assert not list((session.home / "repos").iterdir())
     cached = session.get(checkout, f"/api/cache/source/{slug}")
     assert _publication(cached) == "unattached"
 
@@ -282,7 +289,7 @@ def test_golden_a_checkouts_pull_requests(
     rendered = label_home(labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     assert "file://" not in rendered
-    check_golden("cli-github-checkout.txt", rendered)
+    check_golden("cli-github-checkout.txt", operational_once(rendered))
 
 
 def test_golden_idle_comparison_preparation_on_a_checkout(
@@ -306,7 +313,7 @@ def test_golden_idle_comparison_preparation_on_a_checkout(
         checkout, f"{PULL}-refresh", {"number": 10, "prepare_comparison": ten["record_revision"]}
     )
     assert idle.payload()["refresh"] == "not_due"
-    assert not list((session.home / "repository-stores").iterdir())
+    assert not list((session.home / "repos").iterdir())
 
     session.say("A reader's Changes on another pull request attaches a store")
     nine = _after(session.post(checkout, f"{PULL}-refresh", {"number": 9, "retry": True}))
@@ -348,4 +355,4 @@ def test_golden_idle_comparison_preparation_on_a_checkout(
     labels.add(query["store"][0], "<STORE_TAG>")
     rendered = label_home(labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
-    check_golden("cli-github-checkout-idle.txt", rendered)
+    check_golden("cli-github-checkout-idle.txt", operational_once(rendered))

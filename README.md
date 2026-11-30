@@ -4,10 +4,11 @@
 
 Metabrowser is where your coding agents show you their work and where you browse it
 yourself: files, Markdown, logs, data, diffs, commits, and pull requests.
-It runs locally, in your own web browser or an optional native Mac app, and unlike most
-file browsers, it watches files as they change and stays responsive on trees of
-[hundreds of thousands of files](docs/scale-benchmark.md).
-Plugins extend it to any file type, today as views and in future as editors.
+It runs locally in your web browser or in a [native macOS app](docs/macos-app.md),
+currently available as a developer preview.
+Both show the same files and follow changes as they happen, even in
+[large directory trees](docs/scale-benchmark.md).
+Plugins add views for new file types.
 
 ![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
 
@@ -31,21 +32,69 @@ folder, which opens in your web browser:
 uvx metabrowser@latest .
 ```
 
-Or install `metab` as a command, then open a folder, a file, a GitHub repository, or a
-pull request:
+To keep the command, follow [Installation](#installation).
+With `metab` on your path, you can open a folder, a file, a GitHub repository, or a pull
+request:
 
 ```shell
-uv tool install metabrowser
 metab ~/notes
 metab ~/notes/todo.md
 metab https://github.com/owner/repo
 metab https://github.com/owner/repo/pull/123
 ```
 
-Repositories need Git, and pull requests also need a signed-in GitHub CLI (`gh`).
-[Installation](docs/installation.md) covers every requirement, upgrades, the Mac app,
-and the agent skill.
-`metab --help` lists every mode and option.
+On a Mac, you can also [build the app preview](docs/installation.md#the-macos-app) and
+choose **File > Open Folder…**. To open the same folder from a terminal in the installed
+app, use `metab ~/notes --present --open-in app`.
+
+Run `metab --help` for the available modes and options.
+
+## Installation
+
+### Command line and web browser
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On macOS and on
+x86-64 or ARM64 Linux, install the CLI with the YAML accelerator and check your setup:
+
+```shell
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
+metab --version
+metab --doctor
+```
+
+See [Install metab](docs/installation.md#install-metab) for upgrades and the plain
+install for other platforms or free-threaded Python.
+If your terminal cannot find `metab`, run `uv tool update-shell` and open a new
+terminal. `uv tool dir --bin` shows where uv put it.
+
+Local file browsing needs only `metab`. To browse repositories, install Git.
+For pull requests and private GitHub repositories, install the GitHub CLI and sign in.
+[Git and GitHub setup](docs/installation.md#git-and-github-setup) gives the commands.
+
+### Native macOS app
+
+The app runs a separately installed `metab` on an Apple silicon Mac with macOS 26 or
+later. The app and the CLI have separate releases.
+Check [release status](docs/installation.md#release-status) for availability.
+
+#### Developer preview
+
+Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
+the app from source.
+The app can use the published CLI installed under [Installation](#installation).
+To use the checkout’s `.venv/bin/metab`, select it in **Settings > Runtime > Choose
+metab…**. After a CLI upgrade, choose **Refresh** and restart any servers the app offers
+to restart. **Help > Check Setup…** checks the runtime and tools the app actually uses.
+See [Choosing a metab](docs/macos-app.md#choosing-a-metab) if the app rejects an
+executable.
+
+### Plugins and agent skill
+
+Built-in plugins ship with `metab`. Inspect them with `metab --plugins` or in the app’s
+**Settings > Plugins**. For external plugins, see
+[plugin discovery and dependency checks](docs/plugins.md#trust-model-and-discovery).
+To let a coding agent open a file or review for you, install
+[the Metabrowser agent skill](docs/installation.md#the-agent-skill).
 
 ## What You Can Do
 
@@ -81,12 +130,11 @@ and the agent skill.
 
 ## The Mac App
 
-The optional macOS app opens each folder in its own window or tab, with recent items,
-session restore, and folders dropped on its Dock icon.
+The optional macOS app opens each folder in its own window, with recent items, session
+restore, and folders dropped on its Dock icon.
 It runs the `metab` you installed, so it shows the same pages.
-It is an alpha, built from source and not yet a signed release.
-See [the Mac app](docs/macos-app.md) for using it and
-[installation](docs/installation.md) for installing it.
+See [the Mac app guide](docs/macos-app.md) for using it and
+[Installation](#installation) for setup and troubleshooting.
 
 ## Scale
 
@@ -116,9 +164,8 @@ plugins load and how to add a file type.
 
 Planned work, each linked to its plan:
 
-- **The Mac app and agents:** a signed, notarized download, and a `metab --present` that
-  the app answers and that falls back to a browser when there is no app; today it hands
-  a target to the app alone
+- **The Mac app and agents:** a signed, notarized download and confirmation of which
+  window opened a target
   ([native macOS app plan](docs/project/specs/active/plan-2026-11-10-native-macos-app.md))
 - **Editing:** opt-in editing of trusted local files
   ([trusted-local editing plan](docs/project/specs/active/plan-2026-07-16-trusted-local-file-editing.md))
@@ -132,47 +179,59 @@ Planned work, each linked to its plan:
 
 ## Documentation
 
-Using Metabrowser:
+### Using Metabrowser
 
-- [Installation](docs/installation.md): `metab`, the Mac app, the skill, and
-  requirements
-- [Browsing files](docs/browsing-files.md): the Files tab, live updates, and remote
-  hosts
-- [Browsing history](docs/browsing-history.md): the Commits tab, commits, and diffs
-- [Reviewing pull requests](docs/reviewing-pull-requests.md): the Pulls tab and pages
-- [Working with agents](docs/working-with-agents.md): the skill and agent-log timelines
-- [The Mac app](docs/macos-app.md): windows, tabs, recent items, and restore
-- [Keyboard shortcuts](docs/keyboard-shortcuts.md): every shortcut
-- [Command line](docs/command-line.md): every mode, option, and environment variable
-- [Scale benchmark](docs/scale-benchmark.md): what it measures and how to run it
-- [Changelog](CHANGELOG.md) and [roadmap](TODO.md)
+- [Metabrowser concepts](docs/concepts.md) introduces the terms used in the guides.
+- [Installation](docs/installation.md) covers the CLI, the macOS preview, and GitHub
+  access.
+- [Browsing files](docs/browsing-files.md),
+  [browsing history](docs/browsing-history.md), and
+  [reviewing pull requests](docs/reviewing-pull-requests.md) cover the views shared by
+  the browser and the app.
+- [The Mac app](docs/macos-app.md) covers opening files from Finder, managing windows,
+  and restoring a session.
+- [Keyboard shortcuts](docs/keyboard-shortcuts.md) and
+  [command-line reference](docs/command-line.md) list the controls, commands, and
+  environment variables.
 
-Extending it:
+### Working with Agents and Plugins
 
-- [Plugin authoring](docs/plugins.md): the manifest, browser SDK, and data hooks
-- [Architecture](docs/architecture.md): the layers and every architecture document
-- [Design system](docs/design-system.md): tokens, components, and interaction design
-- [File Rollup Format](docs/project/architecture/file-rollup-format/file-rollup-format.md)
+- [Working with agents](docs/working-with-agents.md) explains how to hand a page to a
+  reader or browse an agent’s session log.
+- [Plugin authoring](docs/plugins.md) describes manifests, the browser SDK, and data
+  hooks. [Adding a language](docs/adding-a-language.md) covers file types and syntax
+  highlighting.
+
+### Setup, Diagnostics, and Releases
+
+- [Runtime diagnostics](docs/command-line.md#diagnostics-and-plugins) and
+  [the app’s Check Setup report](docs/macos-app.md#checking-the-setup) identify missing
+  tools, plugin errors, and problems accessing local storage.
+- [Scale benchmark](docs/scale-benchmark.md) describes how to measure a local tree.
+- [Publishing](docs/publishing.md) covers CLI and app releases.
+  [Building the Mac app](apps/macos/README.md) has the app’s build and signing commands.
+
+### Development and Project Reference
+
+- [Development](docs/development.md) and [end-to-end testing](docs/e2e-testing.md) cover
+  the contributor setup and verification gates.
+- [Architecture](docs/architecture.md) maps the layers.
+  The
+  [File Rollup Format](docs/project/architecture/file-rollup-format/file-rollup-format.md)
   and [File Diff Format](docs/project/architecture/file-diff-format/file-diff-format.md)
-  specifications
-
-Working on it:
-
-- [Contributing](CONTRIBUTING.md): how to propose and land a change
-- [Development](docs/development.md): setup, tool versions, and the `make verify` gate
-- [End-to-end testing](docs/e2e-testing.md): which test layer proves what
-- [Publishing](docs/publishing.md): the tag-driven release path
-- [Building the Mac app](apps/macos/README.md): build, test, and release the app
-- Standards: [rendering large content](docs/large-content-rendering.md),
+  specify the data for directory inventories and changes.
+- [Design system](docs/design-system.md) and
+  [reader messages](docs/design-system-messages.md) describe the interface and its
+  notices.
+- [Rendering large content](docs/large-content-rendering.md),
   [web performance](docs/web-performance-framework.md),
   [real-time debugging](docs/realtime-debugging.md), and the
-  [engine performance model](docs/engine-performance-model.md)
-- [Project records](docs/project/README.md): specs, research, and architecture
-
-Policies:
-
-- [Security policy](SECURITY.md): reporting, the served-root boundary, and trust
-- [Supply-chain security](SUPPLY-CHAIN-SECURITY.md): dependency review and cool-off
+  [engine performance model](docs/engine-performance-model.md) cover performance work.
+- [Security policy](SECURITY.md) and [supply-chain security](SUPPLY-CHAIN-SECURITY.md)
+  cover trust boundaries, reporting, and dependency review.
+- [Changelog](CHANGELOG.md), [roadmap](TODO.md), and
+  [project records](docs/project/README.md) track released changes, plans, and design
+  decisions.
 
 ## Contributing
 

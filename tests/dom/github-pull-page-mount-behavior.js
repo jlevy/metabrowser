@@ -4,15 +4,53 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { linkCardRegistration } = require("./sdk-sandbox.js");
 const root = path.resolve(__dirname, "../..");
-const recorded = JSON.parse(
-  fs.readFileSync(path.join(root, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
-);
+const recorded = {
+  ...require("../fixtures/github-pull-page-responses.json"),
+  ...require("../fixtures/github-pull-page-followed-head.json"),
+};
+// A status whose checks were listed when it was observed is recorded without the time they
+// were listed, which is its own `observed_at`, and one whose checks were never seen
+// otherwise without `moved_at`, which is none; any other value is as recorded.
+function listedWhenObserved(field, value) {
+  if (field !== "status" || value === null || typeof value !== "object" || !value.checks) {
+    return value;
+  }
+  if (value.same_as !== undefined) {
+    return value;
+  }
+  const checks = { ...value.checks };
+  if (!("listed_at" in checks)) {
+    checks.listed_at = value.observed_at;
+  }
+  if (!("moved_at" in checks)) {
+    checks.moved_at = null;
+  }
+  return { ...value, checks };
+}
 for (const answer of Object.values(recorded)) {
   for (const envelope of [answer.body, answer.body?.pull]) {
-    const holder = envelope?.record?.same_as;
-    if (holder !== undefined) {
-      envelope.record = recorded[holder].body.record;
+    for (const field of ["record", "status", "readiness", "checks"]) {
+      const holder = envelope?.[field]?.same_as;
+      if (holder !== undefined) {
+        // Anything kept beside the name, a status's own time, is this answer's; a dotted
+        // name is a part of a part, as the time its checks were listed. Checks the held
+        // status listed when it was observed are listed when this one was, unless it says.
+        const { same_as: _held, ...own } = envelope[field];
+        const held = listedWhenObserved(field, recorded[holder].body[field]);
+        const value = { ...held };
+        if (held.checks?.listed_at !== undefined && held.checks.listed_at === held.observed_at) {
+          value.checks = { ...held.checks, listed_at: own.observed_at ?? held.observed_at };
+        }
+        for (const [name, part] of Object.entries(own)) {
+          const [outer, inner] = name.split(".");
+          value[outer] = inner === undefined ? part : { ...value[outer], [inner]: part };
+        }
+        envelope[field] = value;
+      } else if (envelope?.[field] !== undefined) {
+        envelope[field] = listedWhenObserved(field, envelope[field]);
+      }
     }
   }
 }
@@ -48,6 +86,23 @@ class Element {
   }
   get ownerDocument() {
     return globalThis.document;
+  }
+  // In the page while its root is a mount's container, a `main`, which stands for the
+  // document here: a control taken out of the header is not (mb-9zp5).
+  get isConnected() {
+    let at = this;
+    while (at.parentNode) {
+      at = at.parentNode;
+    }
+    return at.tag === "main";
+  }
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
   }
   get childNodes() {
     return this.children;
@@ -128,11 +183,23 @@ class Element {
     const nodes = direct
       ? this.children.filter((node) => typeof node !== "string")
       : [...this.descendants()];
-    return nodes.filter((node) =>
-      wanted === "a[href]"
-        ? node.tag === "a" && node.attributes.has("href")
-        : wanted.startsWith(".") && node.classes.has(wanted.slice(1)),
-    );
+    // A list of compounds: a class, `a[href]`, or an attribute's value with or without its
+    // tag, as the page and the Markdown plugin probe a text for a diagram
+    // (`pre[lang="mermaid"]`, `[data-kpress-diagram="mermaid"]`).
+    const compounds = wanted.split(",").map((part) => {
+      const compound = part.trim();
+      const valued = /^([a-z]*)\[([a-z-]+)="([^"]*)"\]$/.exec(compound);
+      if (compound === "a[href]") {
+        return (node) => node.tag === "a" && node.attributes.has("href");
+      }
+      if (valued !== null) {
+        return (node) =>
+          (valued[1] === "" || node.tag === valued[1]) &&
+          node.attributes.get(valued[2]) === valued[3];
+      }
+      return (node) => compound.startsWith(".") && node.classes.has(compound.slice(1));
+    });
+    return nodes.filter((node) => compounds.some((matches) => matches(node)));
   }
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] ?? null;
@@ -141,6 +208,13 @@ class Element {
     const parent = this.parentNode;
     if (!parent) {
       return;
+    }
+    // A node already in a tree moves, as the DOM moves it, the guide's step from where it
+    // waited out of sight among them (guided-review.js).
+    for (const node of nodes) {
+      if (typeof node !== "string" && node !== this) {
+        node.remove();
+      }
     }
     const at = parent.children.indexOf(this);
     if (at < 0) {
@@ -239,8 +313,24 @@ const comparisonPrefetchUrl = pathToFileURL(
 ).href;
 
 /**
+ * The SDK's registration of a text's links for their cards (`previewLink`, `forgetPreview`,
+ * `disposePreviews` in plugin-sdk-views.js), which the view helpers give every page, for a
+ * mount whose SDK does not record its own: the SDK's own, as a page has it before a rest
+ * loads the card.
+ *
+ * @param {Record<string, unknown> | undefined} sdk
+ */
+function withLinkCards(sdk) {
+  if (sdk && typeof sdk.disposePreviews !== "function") {
+    Object.assign(sdk, linkCardRegistration());
+  }
+  return sdk;
+}
+
+/**
  * The pull page module at *url*, whose `mountPullPage` mounts a fresh load of the page, its
- * document's keep empty, and whose `revisitPullPage` mounts it again in the same document.
+ * document's keep empty, and whose `revisitPullPage` mounts it again in the same document,
+ * each with the SDK's link card registration where the mount gives none (`withLinkCards`).
  *
  * @param {string} url
  * @returns {Promise<Record<string, any>>}
@@ -250,11 +340,12 @@ async function importPage(url) {
   const { documentComparisons } = await import(comparisonPrefetchUrl);
   return {
     ...page,
-    mountPullPage(...args) {
+    mountPullPage(container, options, sdk, ...rest) {
       documentComparisons.clear();
-      return page.mountPullPage(...args);
+      return page.mountPullPage(container, options, withLinkCards(sdk), ...rest);
     },
-    revisitPullPage: page.mountPullPage,
+    revisitPullPage: (container, options, sdk, ...rest) =>
+      page.mountPullPage(container, options, withLinkCards(sdk), ...rest),
   };
 }
 
@@ -277,8 +368,13 @@ async function releasedFilesMounts(page, initial, diffView, errors) {
     let requested = 0;
     let requestSignal;
     if (phase === "comparison") {
-      window.metabrowser.fetchPluginData = (_plugin, hook, _params, options) => {
+      window.metabrowser.fetchPluginData = (_plugin, hook, params, options) => {
         assert.equal(hook, "pull-comparison");
+        if (params?.view === "types") {
+          // The page's own question whether Docs has anything (`askDocs`), apart from the
+          // diff's read this phase holds.
+          return Promise.resolve({ type_presets: [["docs", 1, 0]], truncated: false });
+        }
         requested += 1;
         requestSignal = options?.signal;
         requestSignal?.addEventListener("abort", () => fail(requestSignal.reason), { once: true });
@@ -319,7 +415,10 @@ async function releasedFilesMounts(page, initial, diffView, errors) {
                 },
               },
         ...require("./sdk-ref-fixture.js").refHelpers(document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
         formatTimestamp: () => "now",
         navigation: {
           href: () => "/view/",
@@ -490,7 +589,10 @@ async function markdownOwnership() {
             return delayed === "styles" ? waiting : Promise.resolve();
           },
           ...require("./sdk-ref-fixture.js").refHelpers(document),
-          formatAge: () => ({ label: "now", className: "age" }),
+          ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+            label: "now",
+            className: "age",
+          })),
           formatTimestamp: () => "now",
           navigation: {
             href: () => "/view/",
@@ -643,17 +745,22 @@ async function textRefusal() {
       part: "body",
     },
   });
-  // What the description's Markdown answers next.
+  // What the description's Markdown answers next. One that waits answers when the session
+  // says, with what the route answers then: the route always answers, within its deadline.
   let markdown = refusal("render_deadline", 422);
+  /** @type {(() => void) | null} */
+  let answerWaiting = null;
+  const response = (status, body) => ({
+    status,
+    headers: { get: () => null },
+    json: async () => body,
+  });
   globalThis.fetch = async (route) => {
-    const response = (status, body) => ({
-      status,
-      headers: { get: () => null },
-      json: async () => body,
-    });
     if (route.startsWith("/api/plugin/github/pull-markdown")) {
       return markdown === "waits"
-        ? new Promise(() => {})
+        ? new Promise((resolve) => {
+            answerWaiting = () => resolve(response(markdown.status, markdown.body));
+          })
         : response(markdown.status, markdown.body);
     }
     return route.startsWith("/api/plugin/github/pull?")
@@ -671,7 +778,10 @@ async function textRefusal() {
       },
       loadKpressAssets: () => Promise.resolve(),
       ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: () => ({ label: "now", className: "age" }),
+      ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+        label: "now",
+        className: "age",
+      })),
       formatTimestamp: () => "now",
       navigation: { href: () => "/view/", async open() {} },
       sourceKind: () => "git_revision",
@@ -721,6 +831,10 @@ async function textRefusal() {
   current = record("c", "plain A");
   markdown = refusal("renderer_unavailable", 503);
   await poll();
+  // The newer record's same text joined the render on its way (mb-d59o), which is refused
+  // now; the page asks again under the newer record, which refuses it too.
+  answerWaiting?.();
+  await settle();
   look("a newer record, the same text refused again as unavailable");
   current = record("d", "plain A");
   markdown = {
@@ -738,6 +852,703 @@ async function textRefusal() {
   return steps;
 }
 
+// What a text's links open on the mounted page (`inertProse`, `textReading`, `relinkTexts`),
+// with static/repository-links.js run whole beside the GitPath codec, as the
+// `repository-links` bundle carries them, and answered by the SDK's loader
+// (`loadRepositoryLinks`). The allowlist is a stand-in that
+// makes each link absolute against the pull request's page, as static/inert-html.js does
+// (tests/dom/inert-html-session.js pins that), so a path-relative reference arrives under
+// `/pull/` as github.com resolves it. At the served head, such a link opens the head's file
+// in place. Away from it, it opens github.com at the head until the comparison is read, and
+// then, for a file the comparison changes on either side, that file in Changes, in place
+// and through the page's own `open`; an unchanged file stays on github.com. Another pull
+// request opens in place through the page's own `open` too, and a commit's page and the
+// list through the shell's (`navigation.openRoute`), which is asked only for what the
+// page declined; a modified click on any of them is the browser's. The read lands while
+// Checks shows, so the description's section kept for a return to Conversation is read
+// again too, once, and its link keeps its one click listener. Returns each step's links, as
+// "text → href", and what each click did.
+async function textLinks() {
+  const page = await importPage(
+    `${pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href}?text-links`,
+  );
+  const vm = require("node:vm");
+  const sandbox = { Object, URL, TextEncoder, TextDecoder, btoa, atob, console };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  for (const name of ["git-path.js", "repository-links.js"]) {
+    const file = path.join(root, "src/metabrowser/static", name);
+    vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
+  }
+  // The link cards, which the page and the resolver register each link for through the SDK
+  // (`metabrowser.previewLink`, static/plugin-sdk-views.js): a recording stand-in, spread
+  // into the SDK the page is mounted with. A card is its link's, by identity, with its root
+  // and target; a disposal forgets its root's.
+  const cards = new Map();
+  const cardSdk = {
+    previewLink(root, anchor, target) {
+      cards.set(anchor, { root, target });
+      return true;
+    },
+    forgetPreview(anchor) {
+      cards.delete(anchor);
+    },
+    disposePreviews(root) {
+      for (const [anchor, card] of cards) {
+        if (card.root === root) {
+          cards.delete(anchor);
+        }
+      }
+    },
+  };
+  const comparison = recorded.current.body.record.comparison;
+  // Each pass of the links over a text, which the steps count.
+  let passes = 0;
+  const links = {
+    ...sandbox.MetabrowserRepositoryLinks,
+    enhance(...args) {
+      passes += 1;
+      return sandbox.MetabrowserRepositoryLinks.enhance(...args);
+    },
+  };
+  // The allowlist's stand-in: each `<a href>` of a text's HTML becomes a link made absolute
+  // against *base*, the pull request's page, an outside link as the allowlist leaves one.
+  const inert = {
+    sanitizeHtml(html, base, keepPathRelative) {
+      return [
+        ...html.matchAll(/<a href="([^"]*)"( data-metabrowser-path-relative="")?>([^<]*)<\/a>/g),
+      ].map(([, href, relative, text]) => {
+        const link = new Element("a");
+        link.setAttribute("href", new URL(href, base).href);
+        if (keepPathRelative && relative) {
+          link.setAttribute("data-metabrowser-path-relative", "");
+        }
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.textContent = text;
+        return link;
+      });
+    },
+    kpressProse(nodes) {
+      const prose = new Element("div");
+      prose.className = "kpress-prose";
+      prose.append(...nodes);
+      return prose;
+    },
+  };
+  const COMMENT = recorded.current.body.record.issue_comments[0].id;
+  const texts = {
+    body: [
+      '<a href="https://github.com/octo/demo/pull/docs/changed.md" data-metabrowser-path-relative="">the changed guide</a>',
+      '<a href="https://github.com/octo/demo/pull/docs/same.md" data-metabrowser-path-relative="">an unchanged file</a>',
+      '<a href="https://github.com/octo/demo/pull/7/files">the Changes tab</a>',
+      `<a href="https://github.com/octo/demo/commit/${"d".repeat(40)}">a commit</a>`,
+      '<a href="https://github.com/octo/demo/pulls">the pull requests</a>',
+      '<a href="https://github.com/octo/demo/pull/8">another pull request</a>',
+    ].join(""),
+    [`issue_comment/${COMMENT}`]:
+      '<a href="https://github.com/octo/demo/pull/docs/before.md" data-metabrowser-path-relative="">the renamed file</a>',
+  };
+  // The comparison's read: one file changed in place and one renamed, whose old path a link
+  // names too.
+  const raw = {
+    manifest: {
+      files: [
+        {
+          id: "1",
+          kind: "modified",
+          old: { path: "docs/changed.md" },
+          new: { path: "docs/changed.md" },
+        },
+        {
+          id: "2",
+          kind: "renamed",
+          old: { path: "docs/before.md" },
+          new: { path: "docs/after.md" },
+        },
+      ],
+      totals: { files: 2, additions: 1, deletions: 1, exact: true },
+      truncated: false,
+    },
+  };
+  const steps = [];
+  const plain = (modifiers = {}) => ({
+    altKey: false,
+    button: 0,
+    ctrlKey: false,
+    defaultPrevented: false,
+    metaKey: false,
+    shiftKey: false,
+    ...modifiers,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  });
+  // The click listeners each link was given, however many passes read it.
+  const listeners = new Map();
+  const addEventListener = Element.prototype.addEventListener;
+  Element.prototype.addEventListener = function (name, callback) {
+    if (this.tag === "a" && name === "click") {
+      listeners.set(this, (listeners.get(this) ?? 0) + 1);
+    }
+    return addEventListener.call(this, name, callback);
+  };
+
+  /** Mount the page on Conversation with the code served at *revision*. */
+  async function mount(revision) {
+    const tasks = [];
+    globalThis.document = {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: (tag) => new Element(tag),
+      importNode: () => new Element("svg"),
+    };
+    const listeners = new EventTarget();
+    globalThis.window = {
+      location: { pathname: "/pull/7" },
+      addEventListener: listeners.addEventListener.bind(listeners),
+      setTimeout(callback) {
+        tasks.push(callback);
+        return Symbol();
+      },
+      clearTimeout() {},
+    };
+    const body = structuredClone(recorded.current.body);
+    body.record_revision = "f".repeat(64);
+    body.record.pull.body = "Text links.";
+    body.record.issue_comments = [{ ...body.record.issue_comments[0], body: "A comment." }];
+    body.record.reviews = [];
+    body.record.review_comments = [];
+    globalThis.fetch = async (route) => {
+      const part = new URL(route, "http://localhost").searchParams.get("part");
+      if (route.startsWith("/api/plugin/github/pull-markdown") && part in texts) {
+        const answer = {
+          number: 7,
+          fetched_at: body.fetched_at,
+          record_revision: body.record_revision,
+          part,
+          html: texts[part],
+          assets: {},
+        };
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
+      }
+      return { status: 304, headers: { get: () => null } };
+    };
+    const opened = [];
+    const viewed = [];
+    // What the shell was asked to open in place: a route the page's own `open` declined.
+    const shell = [];
+    const diffView = {
+      prefetch: async (asked) => (asked.right === comparison.head ? raw : null),
+      summary: async () => ({ dispose() {} }),
+    };
+    const container = new Element("main");
+    const handle = page.mountPullPage(
+      container,
+      {
+        number: 7,
+        tab: "",
+        reader: { initial: { etag: null, body }, fetchAfterMs: 60_000 },
+        open(route) {
+          opened.push(route);
+          return Promise.resolve({ status: "opened" });
+        },
+      },
+      {
+        perf,
+        ensureAsset: async (name) => {
+          if (name === "inert-html") {
+            window.MetabrowserInertHtml = inert;
+          }
+        },
+        // As static/plugin-sdk-views.js answers it on a repository's page: the resolver.
+        loadRepositoryLinks: async () => links,
+        ...cardSdk,
+        loadKpressAssets: async () => {},
+        whenIdle: require("./sdk-idle-fixture.js").whenIdle,
+        ensureKindAssets: async () => {},
+        loadChangedFilesTree: async () => {},
+        getRegisteredView: () => diffView,
+        decorateExternalLink: (anchor) => anchor,
+        ...require("./sdk-ref-fixture.js").refHelpers(document),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
+        formatTimestamp: () => "now",
+        repository: {
+          host: "github.com",
+          owner: "octo",
+          name: "demo",
+          branch: null,
+          revision,
+          served_prefix: "",
+        },
+        navigation: {
+          href: (target) => `/view/${target.path}`,
+          async open(target) {
+            viewed.push(`/view/${target.path}`);
+          },
+          openRoute(href) {
+            shell.push(href);
+            return true;
+          },
+        },
+        sourceKind: () => "git_revision",
+        icons: { toggle: "" },
+      },
+    );
+    await settle();
+    const idle = async () => {
+      for (const task of tasks.splice(0)) {
+        task();
+      }
+      await settle();
+    };
+    const movePin = () => listeners.dispatchEvent(new Event("metabrowser:pin-changed"));
+    return { container, handle, opened, viewed, shell, idle, movePin };
+  }
+  const anchors = (holder) => holder.querySelectorAll("a[href]");
+  const told = (holder) =>
+    anchors(holder)
+      .map((link) => `${link.textContent} → ${link.getAttribute("href")}`)
+      .join("; ");
+  /**
+   * Click *text*'s link, plainly or with *modifiers*: what it opened in place, the shell's
+   * opens named so, or that the browser follows it.
+   */
+  const click = (holder, text, mounted, modifiers = {}) => {
+    const link = anchors(holder).find((anchor) => anchor.textContent === text);
+    const event = plain(modifiers);
+    link.events.get("click")?.(event);
+    const routes = mounted.opened.splice(0);
+    const viewed = mounted.viewed.splice(0);
+    const shell = mounted.shell.splice(0);
+    // What a plain click opens in place is the address the link holds, as pull-route.js
+    // spells a route, so a new tab and a copied link open the same.
+    const spelled = routes.map(
+      (route) =>
+        `/pull/${route.number}${route.tab ? `/${route.tab}` : ""}${route.file ? `/${route.file}` : ""}`,
+    );
+    for (const address of [...spelled, ...viewed, ...shell]) {
+      assert.equal(address, link.getAttribute("href"), "a click opens the link's own address");
+    }
+    const inPlace = routes.length + viewed.length + shell.length;
+    assert.ok(inPlace <= 1, "one click opens one thing");
+    assert.equal(inPlace > 0, event.defaultPrevented, "opened in place");
+    const opened = [
+      ...routes.map((route) => JSON.stringify(route)),
+      ...viewed,
+      ...shell.map((href) => `the shell opens ${href}`),
+    ];
+    return `${text}: ${event.defaultPrevented ? opened.join(", ") : "the browser follows it"}`;
+  };
+  const proses = (container) => container.querySelectorAll(".kpress-prose");
+  /**
+   * What each link of *holder*, a text's prose, has for its card: the kind of page it opens,
+   * at the link's own address, with the text as its root, or none; and no tooltip of its own.
+   */
+  const carded = (holder) =>
+    anchors(holder)
+      .map((link) => {
+        assert.equal(link.getAttribute("data-tip-text"), null, "a link has no tooltip of its own");
+        const card = cards.get(link);
+        if (card === undefined) {
+          return `${link.textContent} none`;
+        }
+        const { root, target } = card;
+        assert.equal(root, holder, "a link's card has its text as its root");
+        let address = target.href;
+        if (target.kind === "view") {
+          address = `/view/${target.target.path}`;
+        } else if (target.kind === "external") {
+          address = target.url;
+        }
+        assert.equal(
+          address,
+          link.getAttribute("href"),
+          "a link's card is for what its address opens",
+        );
+        return `${link.textContent} ${target.kind}${target.kind === "view" ? ` ${target.localization}` : ""}`;
+      })
+      .join(", ");
+  /** How many of the links of *holders* still have a card. */
+  const cardsLeft = (holders) =>
+    holders.flatMap((holder) => anchors(holder)).filter((link) => cards.has(link)).length;
+
+  // Served at the head the text describes: the head's file opens in place, before the
+  // comparison is read and after.
+  const atHead = await mount(comparison.head);
+  const [headBody] = proses(atHead.container);
+  steps.push(`served at the head: ${told(headBody)}`);
+  steps.push(`  cards: ${carded(headBody)}`);
+  steps.push(`  click ${click(headBody, "the changed guide", atHead)}`);
+  await atHead.idle();
+  steps.push(`  the comparison read: ${told(headBody)}`);
+  atHead.movePin();
+  assert.equal(
+    anchors(headBody)[1].getAttribute("href"),
+    `https://github.com/octo/demo/blob/${comparison.head}/docs/same.md`,
+    "a stale pin drops view links and keeps the PR head",
+  );
+  steps.push(`  after the served revision moves: ${told(headBody)}`);
+  steps.push(`  cards: ${carded(headBody)}`);
+  const headTexts = proses(atHead.container);
+  atHead.handle.dispose();
+  steps.push(`  the page ends: ${cardsLeft(headTexts)} cards left`);
+
+  // Served away from it: github.com at the head, then Changes for a changed file.
+  const away = await mount(comparison.base_commit);
+  const [description, comment] = proses(away.container);
+  steps.push(`served away from the head: ${told(description)}; ${told(comment)}`);
+  steps.push(`  click ${click(description, "the changed guide", away)}`);
+  steps.push(`  click ${click(description, "the Changes tab", away)}`);
+  passes = 0;
+  // The address moves first, as the shell's `open` moves it before the page's tab.
+  window.location.pathname = "/pull/7/checks";
+  away.handle.setTab("checks");
+  await settle();
+  assert.equal(description.isConnected, false, "Checks shows in the description's place");
+  await away.idle();
+  steps.push(
+    `  the comparison read on Checks, ${passes} texts read again: ${told(description)}; ${told(comment)}`,
+  );
+  assert.equal(passes, 2, "the read reads each drawn text again, once");
+  passes = 0;
+  window.location.pathname = "/pull/7";
+  away.handle.setTab("");
+  await settle();
+  await away.idle();
+  assert.equal(description.isConnected, true, "Conversation shows the same description again");
+  steps.push(`  back on Conversation, ${passes} texts read again: ${told(description)}`);
+  steps.push(`  cards: ${carded(description)}; ${carded(comment)}`);
+  for (const [text, holder] of [
+    ["the changed guide", description],
+    ["an unchanged file", description],
+    ["the Changes tab", description],
+    ["a commit", description],
+    ["the pull requests", description],
+    ["another pull request", description],
+    ["the renamed file", comment],
+  ]) {
+    steps.push(`  click ${click(holder, text, away)}`);
+  }
+  for (const text of ["a commit", "the pull requests", "another pull request"]) {
+    steps.push(`  Command-click ${click(description, text, away, { metaKey: true })}`);
+  }
+  assert.equal(
+    anchors(comment)[0].getAttribute("href"),
+    `https://github.com/octo/demo/blob/${comparison.head}/docs/before.md`,
+    "a renamed-away path does not select the destination diff",
+  );
+  const counted = [...anchors(description), ...anchors(comment)].map(
+    (link) => `${link.textContent} ${listeners.get(link) ?? 0}`,
+  );
+  steps.push(`  click listeners: ${counted.join(", ")}`);
+  for (const link of [...anchors(description), ...anchors(comment)]) {
+    const inApp = link.getAttribute("href").startsWith("/");
+    assert.equal(listeners.get(link) ?? 0, inApp ? 1 : 0, "an in-app link has one listener");
+  }
+  away.handle.dispose();
+  steps.push(`  the page ends: ${cardsLeft([description, comment])} cards left`);
+  Element.prototype.addEventListener = addEventListener;
+  return steps;
+}
+
+// A text's Mermaid blocks on the mounted page (A3 of the review of #597): github.com draws
+// them in a description and in comments, and so does the page, each as an image, since a
+// text is untrusted. The page loads the Markdown plugin's exported host
+// (`drawDiagrams`, through `mb.plugins.load`) once a text has a block, and a page with none asks
+// for nothing. A folder's page draws them as a pinned revision's does: on either, each
+// binding's Mermaid is the Markdown plugin's diagram frame's, whose own policy bounds what
+// Mermaid loads while it lays a diagram out, never the page's (markdown/diagram-frame.js).
+// A binding lasts as long as its text's section: a poll or a tab that keeps the section
+// keeps it, a section the conversation drops ends it, one dropped before the plugin
+// arrives never binds, and the page's end ends them all. The Markdown plugin's index.js,
+// place-rendered.js, diagrams.js, and diagram-frame.js run as production code; KPress's two
+// diagram modules are stubs that `ensureModule` returns, and record the placement each
+// binding asks for, the figures it holds, where its Mermaid comes from, and its disposal.
+// The SDK publishes no Mermaid bundle, so a frame's lease says so before any frame opens.
+// Returns what each step asked and bound.
+async function textDiagrams() {
+  const pullPage = pathToFileURL(
+    path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js"),
+  ).href;
+  const markdownPlugin = path.join(root, "src/metabrowser/builtin_plugins/markdown");
+  const page = await importPage(`${pullPage}?text-diagrams`);
+  // Loaded once up front, as the browser keeps a module: place-rendered.js imports it on the
+  // first diagram, and an import from the module cache settles within the session's turns.
+  await import(pathToFileURL(path.join(markdownPlugin, "diagrams.js")).href);
+  const timers = new Map();
+  globalThis.document = {
+    visibilityState: "visible",
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: (tag) => new Element(tag),
+    importNode: () => new Element("svg"),
+  };
+  globalThis.window = {
+    location: { pathname: "/pull/7" },
+    setTimeout(callback, delay) {
+      const id = Symbol();
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  // The allowlist is a dependency boundary here, as in markdownOwnership: a line
+  // `mermaid: <source>` of a text stands for the `<pre lang="mermaid">` both sides of the
+  // allowlist keep (tests/test_inert_html.py), and any other line for a paragraph.
+  const inert = {
+    sanitizeHtml: (html) => html,
+    kpressProse(html) {
+      const prose = document.createElement("div");
+      prose.className = "kpress-prose";
+      for (const line of String(html).split("\n")) {
+        const diagram = line.startsWith("mermaid: ");
+        const block = document.createElement(diagram ? "pre" : "p");
+        if (diagram) {
+          block.setAttribute("lang", "mermaid");
+        }
+        block.append(diagram ? line.slice("mermaid: ".length) : line);
+        prose.append(block);
+      }
+      return prose;
+    },
+  };
+  const record = (revision, description, comment) => {
+    const answer = structuredClone(recorded.current);
+    answer.body.record_revision = revision.repeat(64);
+    answer.body.record.pull.body = description;
+    answer.body.record.issue_comments[0].body = comment;
+    answer.body.record.issue_comments.splice(1);
+    answer.body.record.reviews = [];
+    answer.body.record.review_comments = [];
+    answer.body.record.comparison = null;
+    answer.body.record.unavailable.comparison = "no_store";
+    return answer;
+  };
+  let current = record("a", "No diagram here.", "Nor here.");
+  const response = (status, body) => ({
+    status,
+    headers: { get: () => null },
+    json: async () => body,
+  });
+  globalThis.fetch = async (route) => {
+    if (route.startsWith("/api/plugin/github/pull-markdown")) {
+      const part = new URL(route, "http://page").searchParams.get("part");
+      const held = current.body.record;
+      return response(200, {
+        number: 7,
+        fetched_at: current.body.fetched_at,
+        record_revision: current.body.record_revision,
+        part,
+        html: part === "body" ? held.pull.body : held.issue_comments[0].body,
+        assets: {},
+      });
+    }
+    return route.startsWith("/api/plugin/github/pull?")
+      ? response(200, current.body)
+      : { status: 304, headers: { get: () => null } };
+  };
+  /** What the page asked to load, in order, since the last step. */
+  const asked = [];
+  /** Every binding KPress's stub made, in order. */
+  const bound = [];
+  const partOf = (node) => {
+    let at = node;
+    while (at && at.getAttribute?.("data-part") === null) {
+      at = at.parentNode;
+    }
+    return at?.getAttribute?.("data-part") ?? "outside any text";
+  };
+  const modules = {
+    "kpress-diagrams": {
+      mermaidFigureFor(pre) {
+        const figure = document.createElement("figure");
+        figure.setAttribute("data-kpress-diagram", "mermaid");
+        pre.replaceWith(figure);
+        figure.append(pre);
+        return figure;
+      },
+      initKpressDiagrams(root, options) {
+        const binding = {
+          part: partOf(root),
+          placement: options.placement,
+          figures: root.querySelectorAll('[data-kpress-diagram="mermaid"]').length,
+          mermaid: "not asked",
+          disposed: false,
+        };
+        bound.push(binding);
+        // KPress asks for Mermaid once a figure needs it; the stub asks at once, to show
+        // where the binding's Mermaid comes from.
+        Promise.resolve(options.mermaid?.()).then(
+          () => {
+            binding.mermaid = "the page's";
+          },
+          (error) => {
+            binding.mermaid =
+              error.message === "The Mermaid module bundle is not published"
+                ? "the diagram frame's"
+                : error.message;
+          },
+        );
+        return {
+          figures: [],
+          ready: Promise.resolve(),
+          rerender() {},
+          dispose() {
+            binding.disposed = true;
+          },
+        };
+      },
+    },
+    "kpress-diagram-controls": { diagramControls: () => ({}) },
+  };
+  // Opened by the story to hold the Markdown plugin's arrival.
+  let arrives = Promise.resolve();
+  const loads = [];
+  // A pinned revision's page, always under the untrusted policy, unless a step serves a
+  // folder's, which may have none.
+  let served = "git_revision";
+  const sdk = {
+    perf,
+    registerView() {},
+    renderSourceView() {},
+    ensureAsset: async () => {
+      window.MetabrowserInertHtml = inert;
+    },
+    loadKpressAssets: () => Promise.resolve(),
+    plugins: {
+      load(name) {
+        asked.push(`${name} plugin`);
+        // The plugin's index.js registers its views on the SDK it finds, this one, and
+        // its exports are the module's.
+        const load = arrives.then(() => {
+          window.metabrowser = sdk;
+          return import(`${pathToFileURL(path.join(markdownPlugin, "index.js")).href}?pull-text`);
+        });
+        loads.push(load);
+        return load;
+      },
+    },
+    async ensureModule(name) {
+      asked.push(name);
+      return modules[name];
+    },
+    moduleUrl(name) {
+      asked.push(`the ${name} bundle's address`);
+      return null;
+    },
+    ...require("./sdk-ref-fixture.js").refHelpers(document),
+    ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+      label: "now",
+      className: "age",
+    })),
+    formatTimestamp: () => "now",
+    navigation: { href: () => "/view/", async open() {} },
+    sourceKind: () => served,
+    icons: { toggle: "" },
+  };
+  const settled = async () => {
+    await settle();
+    await Promise.all(loads.splice(0));
+    await settle();
+  };
+  const poll = async () => {
+    const ready = [...timers.values()];
+    timers.clear();
+    for (const timer of ready) {
+      timer.callback();
+    }
+    await settled();
+  };
+  /** The page the story looks at. */
+  let shownIn = new Element("main");
+  const mount = async () => {
+    shownIn = new Element("main");
+    const handle = page.mountPullPage(
+      shownIn,
+      { number: 7, tab: "", reader: { initial: current, fetchAfterMs: 0 } },
+      sdk,
+    );
+    await settled();
+    // The first paint's bounded hold, if the Markdown did not already end it.
+    await poll();
+    return handle;
+  };
+  const steps = [];
+  const look = (label) => {
+    // The blocks the page shows, and how many of them KPress's stub made a figure of.
+    const blocks = shownIn.querySelectorAll('pre[lang="mermaid"]');
+    const figures = blocks.filter(
+      (pre) => pre.parentNode?.getAttribute("data-kpress-diagram") === "mermaid",
+    );
+    const shown = `${blocks.length} block${blocks.length === 1 ? "" : "s"}, ${figures.length} in a figure`;
+    const loaded = asked.splice(0);
+    const bindings = bound.map(
+      (binding) =>
+        `${binding.part} as ${binding.placement}, ${binding.figures} figure, ` +
+        `Mermaid ${binding.mermaid}${binding.disposed ? ", disposed" : ""}`,
+    );
+    steps.push(
+      `${label}: ${shown}; asked ${loaded.length === 0 ? "nothing" : loaded.join(", ")}; ` +
+        `bindings ${bindings.length === 0 ? "none" : bindings.join("; ")}`,
+    );
+  };
+  const plain = await mount();
+  look("a description and a comment with no Mermaid block");
+  plain.dispose();
+
+  current = record("b", "Two boxes:\nmermaid: flowchart LR; A --> B", "mermaid: pie; a: 1");
+  served = "filesystem";
+  const folder = await mount();
+  look("the same with Mermaid blocks, on a folder's page");
+  folder.dispose();
+  served = "git_revision";
+  const handle = await mount();
+  look("a description and a comment each with a Mermaid block");
+  await poll();
+  look("a poll of the same record");
+  handle.land({ tab: "files" });
+  handle.land({ tab: "" });
+  await settled();
+  look("Changes and back to Conversation");
+  current = record(
+    "c",
+    "Two boxes, renamed:\nmermaid: flowchart LR; A --> C",
+    "mermaid: pie; a: 1",
+  );
+  await poll();
+  look("the description edited, the comment not");
+  current = record("d", "No diagram any more.", "mermaid: pie; a: 1");
+  await poll();
+  look("the description's block taken out");
+  let arrive = () => {};
+  arrives = new Promise((resolve) => {
+    arrive = resolve;
+  });
+  current = record("e", "mermaid: flowchart TD; X --> Y", "mermaid: pie; a: 1");
+  const waiting = poll();
+  await settle();
+  current = record("f", "Plain again.", "mermaid: pie; a: 1");
+  const ready = [...timers.values()];
+  timers.clear();
+  for (const timer of ready) {
+    timer.callback();
+  }
+  await settle();
+  arrive();
+  await waiting;
+  await settled();
+  look("a block whose text is replaced before the Markdown plugin arrives");
+  handle.dispose();
+  await settled();
+  look("the page ends");
+  return steps;
+}
+
 // Mount the page on a recorded answer, read nothing more from the server, and return what
 // it painted. `ageLabel` plays the age primitive's label for a time, so a test chooses
 // which ages read the same.
@@ -749,12 +1560,16 @@ async function mountOn(page, body, tab, ageLabel, more = {}) {
     createElement: (tag) => new Element(tag),
     importNode: () => new Element("svg"),
   };
+  // *fetchFirst* answers a route it knows, or null for the 304 every other route gets;
+  // *setTimeout* is the page's timer, one that never fires unless a story says otherwise.
+  const { fetchFirst, setTimeout: schedule, ...sdk } = more;
   globalThis.window = {
     location: { pathname: `/pull/${body.number}${tab ? `/${tab}` : ""}` },
-    setTimeout: () => Symbol(),
+    setTimeout: schedule ?? (() => Symbol()),
     clearTimeout() {},
   };
-  globalThis.fetch = async () => ({ status: 304, headers: { get: () => null } });
+  globalThis.fetch = async (route) =>
+    (await fetchFirst?.(route)) ?? { status: 304, headers: { get: () => null } };
   const container = new Element("main");
   const handle = page.mountPullPage(
     container,
@@ -765,7 +1580,10 @@ async function mountOn(page, body, tab, ageLabel, more = {}) {
       whenIdle: require("./sdk-idle-fixture.js").whenIdle,
       ensureKindAssets: async () => {},
       ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: (seconds) => ({ label: ageLabel(seconds), className: "age" }),
+      ...require("./sdk-ref-fixture.js").agesFrom(document, (seconds) => ({
+        label: ageLabel(seconds),
+        className: "age",
+      })),
       formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
       navigation: {
         href: () => "/view/",
@@ -775,11 +1593,140 @@ async function mountOn(page, body, tab, ageLabel, more = {}) {
       },
       sourceKind: () => "filesystem",
       icons: { toggle: "" },
-      ...more,
+      // The resolver of a text's links, which a story that serves a repository asks for: none
+      // loads here, as the SDK answers when it cannot load.
+      loadRepositoryLinks: async () => null,
+      ...sdk,
     },
   );
   await settle();
   return { container, handle };
+}
+
+// Guided Review's overview is the description, which shows with the guide's first answer
+// once its Markdown is in, so the overview's first paint is its last (mb-7bu6). A guide that
+// answers before that Markdown waits for it out of sight, and shows the moment the render
+// replaces the description's plain text, whatever the guide answered: here that the
+// description has no guide, as `/pull/10/guided` answers in Chrome
+// (tests/dom/github-guided-review-chrome.mjs). A render that replaced the plain text without
+// telling the wait left the guide out of sight for good. With *bounded*, the Markdown never
+// comes: past `GUIDE_INTRODUCTION_HOLD_MS` the guide shows all the same, the description
+// with its placeholder, so no render that never ends keeps the guide out of sight.
+async function guideIntroduction(page, bounded = false) {
+  const { GUIDE_INTRODUCTION_HOLD_MS } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guide-reads.js")).href
+  );
+  /** The page's timers that run out at the introduction's bound. */
+  const bounds = [];
+  const body = structuredClone(recorded.current.body);
+  body.record_revision = "c".repeat(64);
+  // A text of its own for each, since the page keeps the renders it has inserted.
+  const said = bounded ? "Counts to three." : "Counts to two.";
+  body.record.pull.body = `${said}\n\n\`\`\`guided-review\nsoftschema: {}\n\`\`\`\n`;
+  body.record.issue_comments = [];
+  body.record.reviews = [];
+  body.record.review_comments = [];
+  let releaseMarkdown = () => {};
+  const markdown = new Promise((resolve) => {
+    releaseMarkdown = resolve;
+  });
+  const answer = (value) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => value,
+    text: async () => JSON.stringify(value),
+  });
+  const asked = [];
+  const warned = [];
+  const consoleWarn = console.warn;
+  console.warn = (message) => warned.push(String(message));
+  const { container, handle } = await mountOn(page, body, "guided", () => "now", {
+    ensureAsset: async () => {
+      window.MetabrowserInertHtml = {
+        sanitizeHtml: (html) => html,
+        kpressProse(html) {
+          const node = document.createElement("p");
+          node.textContent = html;
+          return node;
+        },
+      };
+    },
+    loadKpressAssets: async () => {},
+    plugins: {
+      load: async () => {
+        throw new Error("no diff plugin here");
+      },
+    },
+    fetchFirst: (route) => {
+      asked.push(route.split("?")[0].split("/").at(-1));
+      if (route.startsWith("/api/plugin/github/pull-markdown")) {
+        return markdown.then(() =>
+          answer({
+            number: 7,
+            fetched_at: body.fetched_at,
+            record_revision: body.record_revision,
+            part: "body",
+            html: `${said.slice(0, -1)}, rendered.`,
+            assets: {},
+          }),
+        );
+      }
+      if (route.startsWith("/api/plugin/github/guided-review")) {
+        return Promise.resolve(answer({ state: "absent", record_revision: body.record_revision }));
+      }
+      return null;
+    },
+    setTimeout(callback, delay) {
+      if (delay === GUIDE_INTRODUCTION_HOLD_MS) {
+        bounds.push(callback);
+      }
+      return Symbol();
+    },
+  });
+  const guide = () =>
+    [...container.descendants()].find((node) => node.classes.has("github-pull-guided-review"));
+  const shownState = () => {
+    const host = guide();
+    const notice = host?.children.find(
+      (child) =>
+        typeof child !== "string" && child.tag === "p" && child.classes.has("github-pull-quiet"),
+    );
+    const introduction = host?.children.find(
+      (child) =>
+        typeof child !== "string" &&
+        child.tag === "div" &&
+        child.querySelector?.(".github-pull-guide-introduction") !== null,
+    );
+    const waiting = host?.children.some(
+      (child) => typeof child !== "string" && child.classes.has("github-pull-guide-incoming"),
+    );
+    const text = introduction?.querySelector(".github-pull-guide-introduction");
+    // A placeholder keeps the source's box out of sight (`showPending`), so it says nothing.
+    const shows = text?.querySelector(".github-pull-plain-pending")
+      ? "its placeholder"
+      : (text?.textContent ?? "");
+    return `the notice ${notice === undefined || notice.hidden ? "hidden" : `says ${notice.textContent}`}; the description ${introduction === undefined || introduction.hidden ? "hidden" : `shows ${shows}`}; a step waits out of sight ${waiting === true}`;
+  };
+  const steps = [];
+  await settle();
+  steps.push(`asked: ${[...new Set(asked)].join(", ")}`);
+  steps.push(`the guide answered, its description's Markdown not yet: ${shownState()}`);
+  if (bounded) {
+    for (const bound of bounds.splice(0)) {
+      bound();
+    }
+    await settle();
+    steps.push(`its Markdown never comes, and the bound runs out: ${shownState()}`);
+  } else {
+    releaseMarkdown();
+    await settle();
+    steps.push(`the Markdown is inserted: ${shownState()}`);
+  }
+  console.warn = consoleWarn;
+  handle.dispose();
+  steps.push(`warned: ${warned.length}`);
+  return steps;
 }
 
 // Browse code switches the pin through the diff plugin's view, whose switch is in a module
@@ -833,7 +1780,10 @@ async function switchUnavailable(page) {
           },
         }),
         ...require("./sdk-ref-fixture.js").refHelpers(document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
         formatTimestamp: () => "now",
         navigation: { href: () => "/view/" },
         sourceKind: () => "git_revision",
@@ -858,7 +1808,7 @@ async function switchUnavailable(page) {
   return said;
 }
 
-// The page's tabs answer to C, G, and E through the SDK's shortcut surface, and its header's
+// The page's tabs answer to C, G, D, and E through the SDK's shortcut surface, and its header's
 // links and actions to the numbers of their places, through the same surface. The production
 // shortcut registry and plugin shortcut facade (static/keyboard-shortcuts.js and
 // static/plugin-shortcuts.js) load whole into a realm of their own, as `shell-tools` loads
@@ -932,6 +1882,9 @@ async function tabKeys(page) {
   /** What a header number asked for: a request the page sent, a tab it opened, a page it
    * navigated to. Read and emptied by `numberResult`. */
   const asked = [];
+  // Served with no `probe_every_s`, a current page asks for nothing by itself, so what a
+  // number asked for is the number's alone; the session pins the probe asks (`probing`).
+  const unprobed = () => ({ ...answer, probe_every_s: null });
   globalThis.fetch = async (route, init = {}) => {
     if (init.method === "POST") {
       asked.push(`POST ${route.split("?")[0]} ${init.body}`);
@@ -941,7 +1894,7 @@ async function tabKeys(page) {
       return {
         status: 202,
         headers: { get: () => null },
-        json: async () => ({ refresh: "started", pull: answer }),
+        json: async () => ({ refresh: "started", pull: unprobed() }),
       };
     }
     if (!route.startsWith("/api/plugin/github/pull?")) {
@@ -949,7 +1902,7 @@ async function tabKeys(page) {
     }
     return failing
       ? { status: 503, headers: { get: () => null } }
-      : { status: 200, headers: { get: () => null }, json: async () => answer };
+      : { status: 200, headers: { get: () => null }, json: async () => unprobed() };
   };
   globalThis.window.open = (url, target, features) => {
     asked.push(`window.open ${url} ${target} ${features}`);
@@ -1011,7 +1964,10 @@ async function tabKeys(page) {
         ensureKindAssets: async () => {},
         getRegisteredView: () => ({ switchPin: pinSwitch.switchTo }),
         ...require("./sdk-ref-fixture.js").refHelpers(globalThis.document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...require("./sdk-ref-fixture.js").agesFrom(globalThis.document, () => ({
+          label: "now",
+          className: "age",
+        })),
         formatTimestamp: () => "now",
         navigation: {
           href: () => "/view/",
@@ -1084,7 +2040,7 @@ async function tabKeys(page) {
       .map((command) => command.bindings.visible.join(""))
       .join(" ");
   const live = () =>
-    ["conversation", "files", "checks"].filter((id) =>
+    ["conversation", "docs", "files", "guided", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   /** Press `key`, and say what the page did: the route it opened, or the tab now shown. */
@@ -1145,70 +2101,95 @@ async function tabKeys(page) {
   assert.ok(container.querySelector(".tab-bar"), "the record kept the tab column in");
   steps.push(`the record arrives and paintHeader keeps the column: ${keyed().join(", ")}`);
   steps.push(`live: ${live().join(" ")}`);
-  // The header's links and actions are situational: numbered by their place, 1 to 9.
+  // The header's links and actions are situational: numbered by their place, 1 to 9. View
+  // on GitHub is the header's corner's button, which is not numbered (mb-4wqh), so Browse
+  // code is 1.
   steps.push(`numbered: ${numbered()}`);
   steps.push(await numberResult("1"));
-  steps.push(await numberResult("2"));
   steps.push(result("c"));
   steps.push(result("g"));
   arrive("files");
   steps.push(`the route arrives: ${shown()}`);
-  // Changes offers Refresh, which takes the next number.
+  // Changes numbers Browse code alone: the page has no Refresh of its own, and the
+  // navigation's Refresh runs the page's `refresh` as its part (static/refresh-plan.js),
+  // which names the comparison on screen.
   steps.push(`numbered on Changes: ${numbered()}`);
+  /** Press the navigation's Refresh as it runs the page's, and say what the page asked for. */
+  const pullsRefresh = async () => {
+    asked.length = 0;
+    const offered = handle.canRefresh();
+    void handle.refresh();
+    for (const callback of [...timers.values()]) {
+      callback();
+    }
+    timers.clear();
+    await settle();
+    return `the navigation's Refresh, the page ${offered ? "offering" : "not offering"} one: ${asked.join("; ") || "nothing asked"}`;
+  };
   // A refresh whose answer serves the pull request's head repaints Browse code as a link:
-  // 2 now opens the code in the page, the action of this paint, where it asked the server
+  // 1 now opens the code in the page, the action of this paint, where it asked the server
   // to serve the head before.
   const atHead = structuredClone(recorded.current.body);
   atHead.pin = atHead.record.pull.head.sha;
   atHead.pin_ref = "refs/pull/7/head";
   answer = atHead;
-  steps.push(await numberResult("3"));
+  steps.push(await pullsRefresh());
   steps.push(`numbered after a refresh serves the head: ${numbered()}`);
-  steps.push(await numberResult("2"));
-  // A refresh whose answer has no pin repaints the header without Browse code: Refresh
-  // moves up to 2, and 2 runs it, and 3 reaches nothing.
+  steps.push(await numberResult("1"));
+  // A refresh whose answer has no pin repaints the header without Browse code, and 1 then
+  // reaches nothing.
   const unpinned = structuredClone(recorded.current.body);
   unpinned.pin = null;
   unpinned.pin_ref = null;
   answer = unpinned;
-  steps.push(await numberResult("3"));
+  steps.push(await pullsRefresh());
   steps.push(`numbered after a refresh with no pin: ${numbered()}`);
-  steps.push(await numberResult("2"));
-  steps.push(await numberResult("3"));
-  // Served code behind the pull request's head offers to switch to it, on the status line,
-  // after the row of ages: its number follows Refresh's. While the refresh 3 asks for runs,
-  // Refresh waits, shown and disabled, and keeps 3, so the offer keeps 4, and a second 3
-  // asks nothing (B2 of review B on #506): hidden as it waited, it gave 3 to the offer.
-  const behind = structuredClone(recorded.current.body);
-  behind.pin = "1".repeat(40);
-  behind.pin_ref = "refs/pull/7/head";
-  answer = behind;
-  steps.push(await numberResult("2"));
-  steps.push(`numbered with the code behind the head: ${numbered()}`);
-  answer = { ...structuredClone(behind), refreshing: true };
-  steps.push(await numberResult("3"));
-  steps.push(`numbered while that refresh runs: ${numbered()}`);
-  steps.push(await numberResult("3"));
-  // The refresh ends. On Changes Refresh is offered again, and the offer keeps 4; on
-  // Conversation nothing is left to refresh, so Refresh is not shown, and the offer takes 3
-  // (C2 of review C on #506, accepted: a Refresh waits only while its refresh runs).
-  answer = behind;
+  steps.push(await numberResult("1"));
+  // While a refresh runs the page offers none, so the navigation's Refresh asks it for
+  // nothing. Code on the pull request's own head offers nothing more: the server follows
+  // that head, so no switch to it is numbered.
+  answer = atHead;
+  steps.push(await pullsRefresh());
+  steps.push(`numbered with the code on the head: ${numbered()}`);
+  answer = { ...structuredClone(atHead), refreshing: true };
+  steps.push(await pullsRefresh());
+  steps.push(`while that refresh runs, the page can refresh: ${handle.canRefresh()}`);
+  steps.push(await pullsRefresh());
+  // A healthy record remains eligible for an explicit press on every tab.
+  answer = atHead;
   for (const callback of [...timers.values()]) {
     callback();
   }
   timers.clear();
   await settle();
-  steps.push(`numbered once the refresh ends: ${numbered()}`);
+  steps.push(`once the refresh ends, the page can refresh: ${handle.canRefresh()}`);
   arrive("");
   await settle();
+  steps.push(`on Conversation once the refresh ends, the page can refresh: ${handle.canRefresh()}`);
   steps.push(`numbered on Conversation once the refresh ends: ${numbered()}`);
+  const receipt = {
+    finished_at: atHead.fetched_at,
+    provider: "github_cli",
+    duration_ms: 562,
+    request_count: 3,
+    response_body_bytes: 988,
+  };
+  const changes = [];
+  const stopWatching = handle.onRefreshDetail(() => changes.push(handle.refreshDetail()));
+  answer = { ...atHead, refresh_timing: receipt };
+  assert.match(await pullsRefresh(), /pull-refresh \{"number":7,"retry":true\}$/);
+  assert.deepEqual(changes, [receipt], "the new measurement is published exactly once");
+  assert.deepEqual(handle.refreshDetail(), receipt);
   arrive("files");
   await settle();
-  steps.push(await numberResult("4"));
+  steps.push(await numberResult("2"));
   // H is the Commits tab's, so Checks is E.
   steps.push(result("h", { shiftKey: true }));
   steps.push(result("e", { shiftKey: true }));
   arrive("checks");
+  assert.match(await pullsRefresh(), /pull-refresh \{"number":7,"retry":true\}$/);
+  assert.deepEqual(changes, [receipt], "another read of the same receipt stays quiet");
+  stopWatching();
   steps.push(result("C", { shiftKey: true }));
   arrive("");
   steps.push(result("g", { ctrlKey: true }));
@@ -1244,6 +2225,57 @@ async function tabKeys(page) {
   steps.push(`the next read answers and paintHeader puts the column back: ${keyed().join(", ")}`);
   steps.push(`live: ${live().join(" ")}`);
   steps.push(result("g"));
+  // Guided Review is a tab only where the description opens a `guided-review` fence, and R is its
+  // key (Docs holds D): the link leads the bar when a record brings the fence,
+  // and leaves it when a record no longer has one, unless it is the tab shown. The key
+  // waits while the link is out of the page, and the link's return retargets it, which is
+  // what badges it at once while Shift is held. The page cannot tell a block from an example
+  // of one inside another fence (the server's parse can), so the example shows the tab too.
+  const described = (generation, description) => {
+    const next = structuredClone(recorded.current.body);
+    next.record_revision = String(generation).padStart(64, "0");
+    next.record.pull.body = description;
+    return next;
+  };
+  const GUIDE = "Counts to two.\n\n```guided-review\nsoftschema: {}\n```\n";
+  const EXAMPLE =
+    "How to write one:\n\n````markdown\n```guided-review\nsoftschema: {}\n```\n````\n";
+  // The guide asks for what draws its steps as it mounts, which this SDK lacks: what it
+  // says of each is kept, so it does not read as a fault.
+  const warned = [];
+  const consoleWarn = console.warn;
+  console.warn = (message) => warned.push(String(message));
+  arrive("");
+  answer = described(1, "Counts to two.");
+  await elapse();
+  steps.push(`no block in the description: ${keyed().join(", ")}; live ${live().join(" ")}`);
+  steps.push(result("r"));
+  answer = described(2, GUIDE);
+  await elapse();
+  steps.push(`a block in the description: ${keyed().join(", ")}; live ${live().join(" ")}`);
+  steps.push(result("r"));
+  arrive("guided");
+  steps.push(`the route arrives: ${shown()}`);
+  answer = described(3, "Counts to two.");
+  await elapse();
+  steps.push(`the block leaves while its tab is shown: ${keyed().join(", ")}; ${shown()}`);
+  arrive("");
+  await settle();
+  steps.push(`back on Conversation: ${keyed().join(", ")}; ${result("r")}`);
+  registry.setRevealed(true);
+  answer = described(4, GUIDE);
+  await elapse();
+  steps.push(`the block returns while Shift is held: badges ${badged().join(", ")}`);
+  registry.setRevealed(false);
+  steps.push(result("r"));
+  arrive("");
+  answer = described(5, EXAMPLE);
+  await elapse();
+  steps.push(`an example of the block inside another fence: ${keyed().join(", ")}`);
+  console.warn = consoleWarn;
+  steps.push(
+    `the guide, with no diff plugin or allowlist here, said: ${[...new Set(warned)].join("; ")}`,
+  );
   handle.dispose();
   steps.push(`disposed: keys ${attached() || "none"}`);
   assert.equal(
@@ -1262,54 +2294,37 @@ async function tabKeys(page) {
 // may not follow. Only an Actions link stands in for the "GitHub Actions" app.
 async function checkRows(page) {
   const body = structuredClone(recorded.current.body);
-  body.record.check_runs.push(
+  const passed = { kind: "run", bucket: "pass", status: "COMPLETED", conclusion: "SUCCESS" };
+  body.checks.items.push(
     {
-      id: 1,
+      ...passed,
       name: "coverage",
-      status: "completed",
-      conclusion: "success",
       details_url: "https://github.com/octo/demo/runs/123",
       app: "Codecov",
     },
+    { ...passed, name: "lint", details_url: "https://ci.example/runs/2", app: "GitHub Actions" },
+    { ...passed, name: "gist", details_url: "https://gist.github.com/octo/abc", app: "Gist bot" },
     {
-      id: 2,
-      name: "lint",
-      status: "completed",
-      conclusion: "success",
-      details_url: "https://ci.example/runs/2",
-      app: "GitHub Actions",
-    },
-    {
-      id: 3,
-      name: "gist",
-      status: "completed",
-      conclusion: "success",
-      details_url: "https://gist.github.com/octo/abc",
-      app: "Gist bot",
-    },
-    {
-      id: 4,
+      ...passed,
       name: "proxied",
-      status: "completed",
-      conclusion: "success",
       details_url: "https://github.com:8443/octo/demo/actions/runs/9",
       app: "Proxy",
     },
     {
-      id: 5,
+      ...passed,
       name: "credentialed",
-      status: "completed",
-      conclusion: "success",
       details_url: "https://bot@github.com/octo/demo/runs/5",
       app: "Bot",
     },
+    {
+      kind: "status",
+      bucket: "pass",
+      conclusion: "SUCCESS",
+      name: "legacy-ci",
+      description: "Passed",
+      details_url: "ftp://ci.example/7",
+    },
   );
-  body.record.status.statuses.push({
-    context: "legacy-ci",
-    state: "success",
-    description: "Passed",
-    target_url: "ftp://ci.example/7",
-  });
   const { container, handle } = await mountOn(page, body, "checks", () => "now");
   const list = container.querySelector(".github-pull-checks");
   assert.ok(list, "the Checks tab lists its checks");
@@ -1321,7 +2336,16 @@ async function checkRows(page) {
     assert.equal(name.getAttribute("class"), null, "the name is plain text, not a link");
     const link = rest.find((node) => node.tag === "a") ?? null;
     const detail = rest.find((node) => node.classes.has("github-pull-quiet")) ?? null;
-    assert.equal(rest.length, Number(link !== null) + Number(detail !== null));
+    // A check a rule requires carries the compact Required tag right after its name.
+    const required = rest.find((node) => node.classes.has("github-pull-required")) ?? null;
+    assert.equal(
+      rest.length,
+      Number(link !== null) + Number(detail !== null) + Number(required !== null),
+    );
+    if (required !== null) {
+      assert.equal(rest.indexOf(required), 0, "the tag follows the name it qualifies");
+      assert.equal(required.textContent, "Required");
+    }
     if (link !== null && detail !== null) {
       assert.equal(rest.indexOf(link), 0, "the action comes before the description");
     }
@@ -1330,6 +2354,7 @@ async function checkRows(page) {
     );
     return {
       name: name.textContent,
+      required: required !== null,
       action:
         link === null
           ? null
@@ -1355,17 +2380,12 @@ async function checkRows(page) {
     mark: kind === "external" ? null : "github before",
   });
   const job = "https://github.com/octo/demo/actions/runs/18062895276/job/";
+  // `gh pr checks`'s order: the pending docs build first, then the rest as the server kept
+  // them, its runs and then its commit status, then the ones added here.
   assert.deepEqual(rows, [
     {
-      name: "tests (3.13)",
-      action: {
-        ...actions("actions", `${job}51401654787`),
-        accessibleName: "View action on GitHub: tests (3.13)",
-      },
-      detail: null,
-    },
-    {
       name: "docs",
+      required: true,
       action: {
         ...actions("actions", `${job}51401654788`),
         accessibleName: "View action on GitHub: docs",
@@ -1373,7 +2393,26 @@ async function checkRows(page) {
       detail: null,
     },
     {
+      name: "tests (3.13)",
+      required: true,
+      action: {
+        ...actions("actions", `${job}51401654787`),
+        accessibleName: "View action on GitHub: tests (3.13)",
+      },
+      detail: null,
+    },
+    {
+      name: "docs/readthedocs.org:demo",
+      required: false,
+      action: {
+        ...actions("external", "https://demo--7.org.readthedocs.build/en/7/"),
+        accessibleName: "View details: docs/readthedocs.org:demo",
+      },
+      detail: "Read the Docs build succeeded!",
+    },
+    {
       name: "coverage",
+      required: false,
       action: {
         ...actions("github", "https://github.com/octo/demo/runs/123"),
         accessibleName: "View on GitHub: coverage",
@@ -1382,6 +2421,7 @@ async function checkRows(page) {
     },
     {
       name: "lint",
+      required: false,
       action: {
         ...actions("external", "https://ci.example/runs/2"),
         accessibleName: "View details: lint",
@@ -1390,6 +2430,7 @@ async function checkRows(page) {
     },
     {
       name: "gist",
+      required: false,
       action: {
         ...actions("github", "https://gist.github.com/octo/abc"),
         accessibleName: "View on GitHub: gist",
@@ -1398,6 +2439,7 @@ async function checkRows(page) {
     },
     {
       name: "proxied",
+      required: false,
       action: {
         ...actions("external", "https://github.com:8443/octo/demo/actions/runs/9"),
         accessibleName: "View details: proxied",
@@ -1406,25 +2448,246 @@ async function checkRows(page) {
     },
     {
       name: "credentialed",
+      required: false,
       action: {
         ...actions("external", "https://bot@github.com/octo/demo/runs/5"),
         accessibleName: "View details: credentialed",
       },
       detail: "Bot",
     },
-    {
-      name: "docs/readthedocs.org:demo",
-      action: {
-        ...actions("external", "https://demo--7.org.readthedocs.build/en/7/"),
-        accessibleName: "View details: docs/readthedocs.org:demo",
-      },
-      detail: "Read the Docs build succeeded!",
-    },
-    { name: "legacy-ci", action: null, detail: "Passed" },
+    { name: "legacy-ci", required: false, action: null, detail: "Passed" },
   ]);
   const names = rows.flatMap((row) => (row.action === null ? [] : [row.action.accessibleName]));
   assert.equal(new Set(names).size, names.length, "every action has its own accessible name");
   handle.dispose();
+}
+
+// The Merge status section opens the Checks tab (mb-io36): the verdict's badge and the
+// requirement that heads it, then a row for each requirement, its status's badge in the tone
+// its status gives a verdict, the server's sentence, and its link, then auto-merge's. The
+// Checks row's link brings the first running check into view and focuses it, and only while
+// the page is mounted; a merged pull request, which has no readiness, has no section. The
+// section is built only when the tab shows, and kept while what it says is the same.
+async function mergeStatusSection(page) {
+  const body = structuredClone(recorded.current.body);
+  const { container, handle } = await mountOn(page, body, "", () => "now");
+  assert.equal(
+    container.querySelector(".github-pull-merge-status"),
+    null,
+    "Conversation builds no Merge status",
+  );
+  handle.dispose();
+  const checks = await mountOn(page, body, "checks", () => "now");
+  const pane = checks.container.querySelector(".github-pull-body");
+  const section = pane.children[0];
+  assert.ok(section.classes.has("github-pull-merge-status"), "Merge status opens the tab");
+  assert.equal(section.children[0].textContent, "Merge status");
+  const verdict = section.querySelector(".github-pull-verdict");
+  const [badge, sentence] = verdict.children;
+  const readiness = body.readiness;
+  assert.deepEqual(
+    [badge.dataset.verdict, badge.dataset.tone, badge.textContent],
+    [readiness.verdict, readiness.tone, readiness.label],
+  );
+  // The worst status among the requirements, and the first requirement at it.
+  const order = ["unmet", "waiting", "unknown", "met"];
+  const worst = order.find((status) =>
+    readiness.requirements.some((requirement) => requirement.status === status),
+  );
+  assert.equal(
+    sentence.textContent,
+    readiness.requirements.find((requirement) => requirement.status === worst).summary,
+  );
+  const rows = section.querySelector(".github-pull-requirements").children;
+  assert.equal(rows.length, readiness.requirements.length + 1, "and auto-merge's row");
+  readiness.requirements.forEach((requirement, at) => {
+    const [status, said] = rows[at].children;
+    assert.equal(rows[at].getAttribute("data-kind"), requirement.kind);
+    assert.equal(status.dataset.status, requirement.status);
+    // The tone the server gave the requirement, its kind's and its status's.
+    assert.equal(status.dataset.tone, requirement.tone);
+    assert.ok(said.classes.has("github-pull-requirement-said"));
+    assert.equal(said.children[0].textContent, requirement.summary);
+  });
+  assert.equal(rows.at(-1).textContent, readiness.auto_merge_summary);
+  const checksRow = rows.find((row) => row.getAttribute("data-kind") === "checks");
+  const toCheck = checksRow.children[1].children.find((node) => node.tag === "a");
+  assert.equal(toCheck.getAttribute("aria-label"), "View check: docs");
+  const listed = pane.querySelector(".github-pull-checks").children;
+  const running = listed.find((row) => row.children[2].textContent === "docs");
+  assert.equal(running.getAttribute("tabindex"), "-1", "the row the link names takes focus");
+  const moves = [];
+  running.scrollIntoView = (options) => moves.push(`scrolled ${options.block}`);
+  running.focus = (options) => moves.push(`focused, preventScroll ${options.preventScroll}`);
+  let prevented = 0;
+  // A plain click, as isPlainClick reads one in a browser.
+  globalThis.MouseEvent = class MouseEvent {};
+  const click = { button: 0, preventDefault: () => (prevented += 1) };
+  toCheck.events.get("click")(click);
+  assert.deepEqual(moves, ["scrolled nearest", "focused, preventScroll true"]);
+  assert.equal(prevented, 1);
+  // Landing on the tab again with the same readiness keeps the section it built.
+  checks.handle.land({ tab: "checks" });
+  assert.equal(pane.children[0], section, "the same readiness keeps its section");
+  checks.handle.dispose();
+  toCheck.events.get("click")(click);
+  assert.equal(prevented, 1, "a link of a page that is gone does nothing");
+  assert.equal(moves.length, 2);
+  delete globalThis.MouseEvent;
+  const merged = await mountOn(page, structuredClone(recorded.merged.body), "checks", () => "now");
+  assert.equal(merged.container.querySelector(".github-pull-merge-status"), null);
+  assert.equal(merged.container.querySelector(".github-pull-readiness-slot"), null);
+  merged.handle.dispose();
+  await checkLinkByPlace(page);
+  await listedStateReadiness(page);
+  await pageReadReachesRows(page);
+}
+
+// The page's own read of its pull request's status reaches every row in the document that
+// draws its readiness (row-readiness.js, `heard`; mb-3n21): a Pulls row that read #7 before
+// the page's read observed it reads it again, once, when the page shows a newer status, so it
+// says what the header says without waiting for the next scan; and the page's polls of the
+// same status read nothing more.
+async function pageReadReachesRows(page) {
+  const rows = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/row-readiness.js")).href
+  );
+  const body = structuredClone(recorded.current.body);
+  const older = new Date(Date.parse(body.status.observed_at) - 60_000)
+    .toISOString()
+    .replace(".000Z", "Z");
+  const idle = [];
+  const reads = [];
+  const lane = rows.createRowReadiness({
+    keep: { quiet: async () => {} },
+    async read(numbers) {
+      reads.push(numbers.join(","));
+      return {
+        status: 200,
+        body: {
+          source: body.source,
+          scanning: false,
+          scan: null,
+          rows: numbers.map((number) => ({
+            number,
+            state: "status",
+            reason: null,
+            lifecycle: "open",
+            head: body.record.pull.head.sha,
+            status: { ...body.status, observed_at: older },
+            readiness: { verdict: "checks_pending", tone: "attention", label: "Checks pending" },
+          })),
+        },
+      };
+    },
+    schedule(callback) {
+      idle.push(callback);
+      return callback;
+    },
+    cancel() {},
+    isVisible: () => true,
+    now: () => Date.now(),
+    changed() {},
+  });
+  const runIdle = async () => {
+    while (idle.length > 0) {
+      idle.shift()();
+      await settle();
+    }
+  };
+  const row = { number: 7, head: body.record.pull.head.sha, state: "open" };
+  lane.want([row], body.source);
+  await runIdle();
+  assert.deepEqual(reads, ["7"], "the Pulls row reads #7 once");
+  const { handle } = await mountOn(page, body, "", () => "now");
+  lane.want([row], body.source);
+  await runIdle();
+  assert.deepEqual(reads, ["7", "7"], "the page's newer status reads #7 again, once");
+  handle.land({ tab: "checks" });
+  await settle();
+  lane.want([row], body.source);
+  await runIdle();
+  assert.deepEqual(reads, ["7", "7"], "the page's same status again reads nothing");
+  handle.dispose();
+  lane.dispose();
+  rows.documentReadiness.clear();
+}
+
+// A requirement's link to a check focuses the row of the check it names, whatever the others
+// are called: two checks can share a name, as a failing "docs" of another app's does the
+// running "docs" the verdict waits for, which `gh pr checks`'s order lists after it.
+async function checkLinkByPlace(page) {
+  const body = structuredClone(recorded.current.body);
+  const running = body.checks.items.find((item) => item.name === "docs");
+  body.checks.items.unshift({
+    ...running,
+    kind: "status",
+    bucket: "fail",
+    status: null,
+    conclusion: "FAILURE",
+    required: false,
+    details_url: "https://ci.example.com/octo/demo/docs/1",
+    app: null,
+    description: "Another app's docs build failed",
+  });
+  const { container, handle } = await mountOn(page, body, "checks", () => "now");
+  const listed = container.querySelector(".github-pull-checks").children;
+  const named = listed.filter((row) => row.children[2].textContent === "docs");
+  assert.equal(named.length, 2, "two checks named docs, the failing one first");
+  const [failing, waitedFor] = named;
+  assert.ok(listed.indexOf(failing) < listed.indexOf(waitedFor));
+  const link = container
+    .querySelector(".github-pull-requirements")
+    .children.find((row) => row.getAttribute("data-kind") === "checks")
+    .children[1].children.find((node) => node.tag === "a");
+  const focused = [];
+  for (const row of named) {
+    row.scrollIntoView = () => {};
+    row.focus = () => focused.push(row);
+  }
+  globalThis.MouseEvent = class MouseEvent {};
+  link.events.get("click")({ button: 0, preventDefault() {} });
+  delete globalThis.MouseEvent;
+  assert.deepEqual(focused, [waitedFor], "the link focuses the running check it names");
+  assert.equal(waitedFor.getAttribute("tabindex"), "-1");
+  assert.equal(failing.getAttribute("tabindex"), null, "and leaves the failing one alone");
+  handle.dispose();
+}
+
+// The server judged the verdict with the pull request in its record's state. A page that shows
+// the list's state instead, fresher than the record (`withListedState`), shows no verdict for
+// it: once the list says the pull request merged or is a draft, the header has no readiness
+// slot and the Checks tab no Merge status section, until a read judges the state shown.
+async function listedStateReadiness(page) {
+  const states = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
+  );
+  const later = new Date(Date.parse(recorded.current.body.record.pull.updated_at) + 1000)
+    .toISOString()
+    .replace(".000Z", "Z");
+  // A repository of its own, so what the list says here is said of no other story's, and its
+  // row taken back at the end, so no later story finds two repositories' rows for #7.
+  const source = "https://github.com/octo/listed-state";
+  for (const state of ["merged", "draft", "open"]) {
+    const body = structuredClone(recorded.current.body);
+    body.source = source;
+    states.noteListed(source, "all", [{ number: 7, state, updatedAt: later }]);
+    const { container, handle } = await mountOn(page, body, "checks", () => "now");
+    const shown = container.querySelector(".github-pull-state-slot").children[0].textContent;
+    const drawn = {
+      slot: container.querySelector(".github-pull-readiness-slot") !== null,
+      section: container.querySelector(".github-pull-merge-status") !== null,
+    };
+    assert.equal(shown, states.PULL_STATES[state].label, `the header shows the list's ${state}`);
+    assert.deepEqual(
+      drawn,
+      state === "open" ? { slot: true, section: true } : { slot: false, section: false },
+      `the list says ${state}`,
+    );
+    handle.dispose();
+  }
+  states.noteListed(source, "open", []);
+  assert.equal(states.listedState(source, 7), null);
 }
 
 // The header leaves out an updated age that reads the same as the merged or closed age
@@ -1436,18 +2699,17 @@ async function headerAges(page) {
     const line = container
       .querySelector(".github-pull-opened")
       .children.find((node) => node.classes?.has("github-pull-quiet"));
-    // The ages, cut short before the links after them (B4 of review B on #506).
+    // The ages, cut short before the link after them, Browse code where there is code to
+    // browse (B4 of review B on #506). View on GitHub is not among them: it is the header's
+    // corner's (mb-4wqh).
     const [agesText, links] = line.children;
-    assert.ok(
-      agesText.classes.has("github-pull-ages") && links.classes.has("github-pull-ages-links"),
-    );
+    assert.ok(agesText.classes.has("github-pull-ages"));
+    assert.ok(links === undefined || links.classes.has("github-pull-ages-links"));
+    assert.ok(!line.textContent.includes("View on GitHub"), "no View on GitHub in the ages");
     const ages = agesText.children.filter((node) => node.classes?.has("github-pull-age"));
-    const link = links.children.find((node) => node.tag === "a");
-    assert.ok(link.classes.has("github-pull-external-action"), "View on GitHub is quiet");
-    assert.equal(link.children[0].getAttribute("data-external-kind"), "github");
     handle.dispose();
     return {
-      text: line.textContent.split(" · View on GitHub")[0],
+      text: agesText.textContent,
       tips: ages.map((node) => node.getAttribute("data-tip-text")),
     };
   };
@@ -1491,15 +2753,18 @@ async function headerAges(page) {
 // line is there only for a failure, a message, or an offer, and a rate limit's hold is
 // said in the freshness note's place, so it adds none (mb-ne91). Each row's height is its
 // stylesheet's (tests/test_reserved_chrome.py); here, that every row it shows is there, a
-// hidden row left out. A stack's chip has its slot at the author's row's end (mb-cf0l),
-// held by a strut until one arrives, which holds that row at a chip's height; and Refresh
-// has its slot at the row of ages' end on every tab. tests/dom/github-pull-header-chrome.mjs
-// measures that a late chip moves nothing.
+// hidden row left out. A stack's chip has its slot at the row of ages' end, which it ends on
+// every tab (mb-646g, mb-ablv); the slot is held by a strut until a chip arrives, which holds
+// the row at a chip's height, and the author's row is its lead alone. The page has no Refresh
+// of its own: a status line that says what to retry or fetch ends in its remedy (mb-ablv).
+// tests/dom/github-pull-header-chrome.mjs measures that a late chip moves nothing.
 async function headerShape(page) {
+  // The header's corner, the View on GitHub button's, is no row: it is placed in the page's
+  // upper right, out of the rows' flow (mb-4wqh).
   const rows = (container) =>
     container
       .querySelector(".github-pull-header")
-      .children.filter((node) => node.hidden !== true)
+      .children.filter((node) => node.hidden !== true && !node.classes.has("view-header-end"))
       .map((node) =>
         node.tag === "h1"
           ? "title"
@@ -1540,10 +2805,13 @@ async function headerShape(page) {
     merged: recorded.merged.body,
     stale: recorded.stale.body,
     "on its way": recorded.absent.body,
-    // Something to say: the last refresh failed, the code served is behind the pull
-    // request's head, or the checkout is at it. A rate limit's hold, and a server with no
+    // Something to say: the last refresh failed, or the checkout is at the pull request's
+    // head. Code served on that head followed it there, and says nothing. A rate limit's hold, and a server with no
     // GitHub repository, are said in the note's place.
     failed: recorded.failed.body,
+    // A record still current whose last refresh failed: nothing will ask again by itself, so
+    // the failure ends in Retry (mb-ablv). A stale one is asked for again, and offers none.
+    "failed, still current": { ...structuredClone(recorded.failed.body), state: "current" },
     "held by a rate limit": (() => {
       const body = structuredClone(recorded.current.body);
       body.state = "stale";
@@ -1555,7 +2823,7 @@ async function headerShape(page) {
       };
       return body;
     })(),
-    "behind the head": recorded.behind_head.body,
+    "followed to the head": recorded.followed_head.body,
     "a checkout at the head": (() => {
       const body = structuredClone(recorded.on_head.body);
       body.pin = null;
@@ -1576,19 +2844,23 @@ async function headerShape(page) {
     },
   };
   /** What each variant's status line says, on every tab, or null where it is not there. */
+  // A failure ends in its Details, the event log's records for it (mb-9zp5).
   const STATUS = {
-    failed: "The last refresh failed: gh could not reach api.github.com",
-    "behind the head":
-      "This page's code is f7c5a9918657, not the pull request's head 85fcb2fa9e77. Switch to the head",
+    failed: "Could not reach GitHub.Details",
+    "failed, still current": "Could not reach GitHub.DetailsRetry",
     "a checkout at the head":
-      "This checkout's HEAD is this pull request's head. Browse the checkout",
+      "This checkout’s HEAD is this pull request’s head. Browse the checkout",
     "on its way, its last refresh failed":
-      "Fetching the pull request…The last refresh failed: gh could not reach api.github.com",
+      "Fetching the pull request…Could not reach GitHub.Details",
   };
-  /** What each variant's note says where it is not the record's fetch, null where none. */
+  /** What each variant's status line offers as its remedy, or none (mb-ablv). */
+  const REMEDY = {
+    "failed, still current": "Retry",
+  };
+  /** What each variant's note says when there is progress or an issue. */
   const NOTE = {
-    "on its way, its last refresh failed": null,
-    "held by a rate limit": /^GitHub rate limit · next check at /,
+    stale: /^Refreshing…$/,
+    "held by a rate limit": /^GitHub rate limit reached\. Next attempt after /,
     "on its way": /^(Fetching the pull request…|This pull request has not been fetched yet\.)$/,
     "no GitHub repository": /^This server serves no GitHub repository\.$/,
   };
@@ -1607,12 +2879,23 @@ async function headerShape(page) {
       const stacks = container.querySelector(".github-pull-stacks");
       const status = container.querySelector(".github-pull-status");
       const end = status.children.at(-1);
-      const refresh = container.querySelector(".github-pull-refresh");
+      const remedy = container.querySelector(".github-pull-remedy");
       assert.ok(end.classes.has("github-pull-status-end"), `${name} ${tab}: offers end the row`);
+      const opened = container.querySelector(".github-pull-opened");
       assert.equal(
-        meta.children.at(-1),
+        opened.children.at(-1),
         stacks,
-        `${name} ${tab}: the stack slot ends the author's row`,
+        `${name} ${tab}: the stack slot ends the row of ages, with no Refresh after it`,
+      );
+      assert.equal(
+        container.querySelector(".github-pull-refresh"),
+        null,
+        `${name} ${tab}: the page has no Refresh of its own`,
+      );
+      assert.deepEqual(
+        meta.children.map((node) => node.getAttribute("class")),
+        ["github-pull-meta-lead"],
+        `${name} ${tab}: the author's row is its lead alone`,
       );
       if (!labelled) {
         assert.equal(labels, null, `${name} ${tab}: no labels, no labels row`);
@@ -1669,18 +2952,13 @@ async function headerShape(page) {
       }
       assert.ok(
         stacks.children.length !== 1 || stacks.children[0].classes.has("github-pull-stack-strut"),
-        `${name} ${tab}: a strut holds the author's row at a chip's height`,
+        `${name} ${tab}: a strut holds the row of ages at a chip's height`,
       );
       assert.ok(
         stacks.children.length > 0 && !stacks.hidden,
         `${name} ${tab}: the stack slot is held while no stack is known`,
       );
-      // Refresh's slot ends the row of ages, after View on GitHub and Browse code, whatever
-      // the record's state (A1 of review A on #506).
-      const opened = container.querySelector(".github-pull-opened");
-      assert.equal(opened.children.at(-1), refresh, `${name} ${tab}: Refresh ends the row of ages`);
-      // The note ends the author's row's lead: the record's one time, or what is said in its
-      // place (mb-ne91).
+      // A notice ends the author's row when there is progress or an issue.
       const note = container.querySelector(".github-pull-note");
       const noteText = container.querySelector(".github-pull-freshness").textContent;
       assert.equal(
@@ -1688,15 +2966,11 @@ async function headerShape(page) {
         meta,
         `${name} ${tab}: the note is on the author's row`,
       );
-      if (NOTE[name] === null) {
+      if (NOTE[name] === undefined) {
         assert.equal(note.hidden, true, `${name} ${tab}: no note`);
       } else {
         assert.ok(note.hidden !== true, `${name} ${tab}: the note says something`);
-        assert.match(
-          noteText,
-          NOTE[name] ?? /^Fetched .+ via GitHub CLI$/,
-          `${name} ${tab}: the note`,
-        );
+        assert.match(noteText, NOTE[name], `${name} ${tab}: the note`);
       }
       // The status line is there exactly while it has something to say, and says it.
       assert.equal(
@@ -1704,11 +2978,23 @@ async function headerShape(page) {
         STATUS[name] ?? null,
         `${name} ${tab}: the status line`,
       );
-      // A text action, a line tall, so the status line is a metadata line (mb-2u08).
-      assert.ok(
-        refresh.classes.has("github-pull-text-action") && !refresh.classes.has("btn"),
-        `${name} ${tab}: Refresh is a text action`,
+      // A status line that says what to retry or fetch ends in its remedy, first among the
+      // offers at its end (mb-ablv): a text action, a line tall, so the status line is a
+      // metadata line (mb-2u08).
+      assert.equal(
+        remedy === null ? null : remedy.textContent,
+        REMEDY[name] ?? null,
+        `${name} ${tab}: the status line's remedy`,
       );
+      if (remedy !== null) {
+        assert.ok(
+          remedy.classes.has("github-pull-text-action") &&
+            !remedy.classes.has("btn") &&
+            remedy.parentNode === end &&
+            end.children[0] === remedy,
+          `${name} ${tab}: the remedy is a text action, first at the status line's end`,
+        );
+      }
       assert.ok(
         container.querySelector(".tab-bar"),
         `${name} ${tab}: the tab bar is under the header from first paint`,
@@ -1718,9 +3004,12 @@ async function headerShape(page) {
       assert.equal(
         rows(container).join(" "),
         [
-          "title meta branches opened",
+          "title opened meta branches",
           ...(labelled ? ["labels"] : []),
           ...(name in STATUS ? ["status"] : []),
+          // The size line, then the Diff summary under it (docs/design-system.md, "Change
+          // Size Line").
+          "size",
           "summary",
         ].join(" "),
         `${name} ${tab}: the header's rows`,
@@ -1731,10 +3020,10 @@ async function headerShape(page) {
   assert.deepEqual(
     new Set(Object.values(shapes)),
     new Set([
-      "title meta branches opened labels summary",
-      "title meta branches opened summary",
-      "title meta branches opened labels status summary",
-      "title meta branches opened status summary",
+      "title opened meta branches labels size summary",
+      "title opened meta branches size summary",
+      "title opened meta branches labels status size summary",
+      "title opened meta branches status size summary",
     ]),
     JSON.stringify(shapes, null, 2),
   );
@@ -1938,13 +3227,24 @@ async function mountScripted(page, tab, options = {}) {
       loadChangedFilesTree: async () => {},
       getRegisteredView: () => diffView,
       ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: () => ({ label: "now", className: "age" }),
+      ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+        label: "now",
+        className: "age",
+      })),
       formatTimestamp: () => "now",
       navigation: { href: () => "/view/", async open() {} },
       sourceKind: () => "filesystem",
       icons: { toggle: "" },
-      // With *brief*, the change line's painters, as text, and the tree's breakdown, so the
-      // page draws the cached list's brief line (mb-z8ea).
+      // With *mountCounterpart*, the SDK's View on GitHub button (plugin-sdk-views.js);
+      // without, an SDK that has none.
+      ...(options.mountCounterpart === undefined
+        ? {}
+        : { mountCounterpart: options.mountCounterpart }),
+      // With *sdk*, more of the SDK, or a part of it replaced: the event log's reporter.
+      ...(options.sdk ?? {}),
+      // With *brief*, the change line's builder, the shell's own, so the line says what the
+      // page's does (mb-ox6a), its painter, as text, and the tree's breakdown, so the page
+      // draws the cached list's brief line (mb-z8ea).
       ...(options.brief === undefined && options.briefPainters !== true
         ? {}
         : {
@@ -1957,10 +3257,7 @@ async function mountScripted(page, tab, options = {}) {
                     ? part.number
                     : ` ${part.separator} `,
               ),
-            changeLine: (input) => ({
-              text: `${input.statuses.map(({ count, letter }) => `${count} ${letter}`).join(", ")} · +${input.additions} −${input.deletions}`,
-              label: "",
-            }),
+            changeLine: require("./changed-files-tree-fixture.js").shellPainters().changeLine,
             changeLineNodes: (line) => [line.text],
             loadChangedFilesTree: async () => ({
               statusBreakdown: (statuses) => {
@@ -1969,7 +3266,9 @@ async function mountScripted(page, tab, options = {}) {
                   counts.set(status, (counts.get(status) ?? 0) + 1);
                 }
                 return [...counts].map(([status, count]) => ({
+                  status,
                   count,
+                  word: status,
                   letter: status[0].toUpperCase(),
                 }));
               },
@@ -2006,6 +3305,267 @@ async function mountScripted(page, tab, options = {}) {
     await idle();
   };
   return { handle, row, steps, idle, serve, poll, show, refused, container };
+}
+
+// The page has no Refresh of its own (mb-ablv): a status line that says what to retry or
+// fetch ends in its remedy, Retry or Fetch, which runs what the navigation's Refresh runs of
+// the page. A pressed Retry waits, muted, until the refresh it asked for runs, and its failure
+// and it then go. Each step says the status line, its remedy, whether the note shows, what
+// the page asked the server, and whether the page offers the navigation's Refresh one.
+async function statusRemedies(page) {
+  const steps = [];
+  const posts = [];
+  /** @type {((answer: unknown) => void) | null} */
+  let reply = null;
+  const mount = async (body, reader) => {
+    globalThis.document = {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: (tag) => new Element(tag),
+      importNode: () => new Element("svg"),
+    };
+    globalThis.window = {
+      location: { pathname: `/pull/${body.number}` },
+      setTimeout: () => Symbol(),
+      clearTimeout() {},
+    };
+    globalThis.fetch = async (route, options = {}) => {
+      if (options.method === "POST") {
+        posts.push(`POST ${route} ${options.body}`);
+        return new Promise((resolve) => {
+          reply = resolve;
+        });
+      }
+      return route.startsWith("/api/plugin/github/pull?")
+        ? { status: 200, headers: { get: () => null }, json: async () => body }
+        : { status: 304, headers: { get: () => null } };
+    };
+    const container = new Element("main");
+    const handle = page.mountPullPage(
+      container,
+      {
+        number: body.number,
+        tab: "",
+        ...(reader ? { reader: { initial: { etag: null, body }, fetchAfterMs: 60_000 } } : {}),
+      },
+      {
+        perf,
+        ensureAsset: async () => {},
+        whenIdle: require("./sdk-idle-fixture.js").whenIdle,
+        ensureKindAssets: async () => {},
+        ...require("./sdk-ref-fixture.js").refHelpers(document),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
+        formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
+        navigation: { href: () => "/view/", async open() {} },
+        sourceKind: () => "filesystem",
+        icons: { toggle: "" },
+      },
+    );
+    await settle();
+    return { container, handle };
+  };
+  const say = ({ container, handle }, what) => {
+    const status = container.querySelector(".github-pull-status");
+    const remedy = container.querySelector(".github-pull-remedy");
+    const note = container.querySelector(".github-pull-note");
+    const waiting = remedy?.getAttribute("aria-disabled") === "true" ? " (waiting)" : "";
+    steps.push(
+      `${what}: status ${status.hidden ? "none" : `"${status.textContent}"`}; ` +
+        `remedy ${remedy === null ? "none" : `${remedy.textContent}${waiting}`}; ` +
+        `note ${note.hidden ? "none" : "shown"}; ` +
+        `asked ${posts.splice(0).join(", ") || "nothing"}; ` +
+        `Refresh ${handle.canRefresh() ? "may refresh it" : "has nothing to refresh"}`,
+    );
+  };
+  // A record still current whose last refresh failed: nothing will ask again by itself, so
+  // the failure ends in Retry.
+  const failed = { ...structuredClone(recorded.failed.body), state: "current" };
+  const current = await mount(failed, true);
+  say(current, "a current record whose last refresh failed");
+  const retry = current.container.querySelector(".github-pull-remedy");
+  retry.events.get("click")();
+  await settle();
+  say(current, "Retry pressed, its refresh not yet started");
+  retry.events.get("click")();
+  await settle();
+  say(current, "Retry pressed again while it waits");
+  reply({
+    status: 202,
+    headers: { get: () => null },
+    json: async () => ({ pull: { ...structuredClone(failed), refreshing: true } }),
+  });
+  await settle();
+  say(current, "the refresh runs");
+  current.handle.dispose();
+  // A pull request not fetched yet, opened by a direct link after its last fetch failed: the
+  // page's word goes to the status line with the failure, and ends in Fetch.
+  const unfetched = {
+    ...structuredClone(recorded.absent.body),
+    last_refresh: {
+      outcome: "network_error",
+      message: "gh could not reach api.github.com",
+      reset_at: null,
+      at: "2026-09-17T12:30:00Z",
+    },
+  };
+  const direct = await mount(unfetched, false);
+  say(direct, "a direct link to a pull request whose fetch failed");
+  direct.container.querySelector(".github-pull-remedy").events.get("click")();
+  await settle();
+  say(direct, "Fetch pressed");
+  direct.handle.dispose();
+  // A saved copy from another version: nothing fails, and the page's word ends in Fetch.
+  const other = {
+    ...structuredClone(recorded.absent.body),
+    reason: "schema_mismatch",
+  };
+  const otherVersion = await mount(other, false);
+  say(otherVersion, "a direct link to a copy saved by another version");
+  otherVersion.handle.dispose();
+  return steps;
+}
+
+// A Diff summary that has not arrived at the event log's late threshold, and a refresh that
+// failed, each offer the event log's Details (mb-9zp5): the owner saw a summary still loading
+// after many seconds and had no way to tell slow from stuck, nor a record of it. The reporter
+// (static/event-reports.js, run by tests/dom/event-reports-session.js) is stood in for: the
+// waits the page names, how each ends, and the records it asks the Details for are told, in
+// order, for the golden.
+async function eventLogDetails(page) {
+  const told = [];
+  const waits = [];
+  const assets = [];
+  const reports = {
+    page: "k3v9q2zx",
+    lateMs: 10_000,
+    failureWindowS: 3600,
+    wait(name, options) {
+      const wait = { name, options, ended: [] };
+      waits.push(wait);
+      return { end: (outcome) => wait.ended.push(outcome) };
+    },
+    async showDetails(panel, query, options) {
+      told.push(
+        `Details asked for ${JSON.stringify(query)}, abortable ${options.signal !== undefined}`,
+      );
+      panel.replaceChildren("Still running: checkout._pull_job for 61.0 s");
+    },
+  };
+  const sdk = {
+    eventReports: reports,
+    ensureAsset: async (name) => {
+      assets.push(name);
+    },
+  };
+  const waited = () =>
+    waits
+      .map(({ name, options, ended }) =>
+        [
+          name,
+          JSON.stringify(options.detail),
+          typeof options.startedAt === "number" ? "timed from its start" : "untimed",
+          ended.length === 0 ? "running" : `ended ${ended.join(", ")}`,
+        ].join(" "),
+      )
+      .join("; ");
+  const holds = (row) =>
+    row.children.length === 1
+      ? row.children[0].classes.has("github-pull-summary-pending")
+        ? "the pending placeholder"
+        : row.children[0].classes.has("github-pull-summary-late")
+          ? `the late line "${row.children[0].textContent}"`
+          : row.children[0].classes.has("diff-summary")
+            ? "the summary"
+            : "another node"
+      : `${row.children.length} nodes`;
+  const tell = (step, mounted) => told.push(`${step}: ${holds(mounted.row())}; ${waited()}`);
+
+  // A wait that runs late, its Details opened and closed, and the page left before it ends.
+  const stuck = await mountScripted(page, "", { sdk });
+  const header = stuck.row().parentNode;
+  tell("mounted, the comparison not yet read", stuck);
+  assert.deepEqual(
+    assets.filter((name) => name === "event-reports"),
+    ["event-reports"],
+    "the reporter is asked for once, on demand",
+  );
+  waits[0].options.onLate(10_000);
+  tell("still waiting at the late threshold", stuck);
+  const late = stuck.row().children[0];
+  assert.equal(late.getAttribute("role"), "status", "the late line is announced");
+  const toggle = late.querySelector(".github-pull-details-toggle");
+  assert.equal(toggle.tag, "button", "Details is a button, so it takes focus and Enter");
+  assert.equal(toggle.getAttribute("type"), "button");
+  assert.equal(toggle.getAttribute("aria-controls"), "github-pull-details-7");
+  const expanded = () => toggle.getAttribute("aria-expanded");
+  assert.equal(expanded(), "false");
+  toggle.events.get("click")();
+  await settle();
+  const panel = header.querySelector(".event-log-details");
+  assert.equal(header.children.at(-1), panel, "the panel is the header's last row while open");
+  assert.equal(panel.getAttribute("role"), "region");
+  assert.equal(panel.getAttribute("id"), "github-pull-details-7");
+  told.push(`Details opened: expanded ${expanded()}; the panel says "${panel.textContent}"`);
+  toggle.events.get("click")();
+  told.push(
+    `Details closed: expanded ${expanded()}; panel in the header ${panel.parentNode === header}`,
+  );
+  toggle.events.get("click")();
+  await settle();
+  stuck.handle.dispose();
+  told.push(
+    `the page left: panel in the header ${panel.parentNode === header}; expanded ${expanded()}; ${waited()}`,
+  );
+
+  // A wait that runs late and then ends: the summary takes the late line's place, and the
+  // Details it offered close with it.
+  waits.length = 0;
+  const slow = await mountScripted(page, "", { sdk });
+  waits[0].options.onLate(10_000);
+  tell("another page, late", slow);
+  const slowToggle = slow.row().querySelector(".github-pull-details-toggle");
+  slowToggle.events.get("click")();
+  await settle();
+  const slowPanel = slow.container.querySelector(".event-log-details");
+  await slow.idle();
+  tell("its comparison read, its Details open", slow);
+  told.push(
+    `the late line's Details: expanded ${slowToggle.getAttribute("aria-expanded")}; panel in the header ${slowPanel.parentNode !== null}`,
+  );
+  slow.handle.dispose();
+
+  // A wait that ends before its threshold is ended, and never late.
+  waits.length = 0;
+  const quick = await mountScripted(page, "", { sdk });
+  await quick.idle();
+  tell("a page whose comparison is read at once", quick);
+  quick.handle.dispose();
+
+  // A failed refresh's Details read the window before it ended, to a minute after.
+  const failed = await mountOn(page, recorded.failed.body, "", () => "now", sdk);
+  const status = failed.container.querySelector(".github-pull-status");
+  const failureToggle = status.querySelector(".github-pull-details-toggle");
+  assert.equal(failureToggle.getAttribute("data-details"), "failure");
+  told.push(
+    `a failed refresh, ended ${recorded.failed.body.last_refresh.at}: "${status.textContent}"`,
+  );
+  failureToggle.events.get("click")();
+  await settle();
+  assert.equal(failureToggle.getAttribute("aria-expanded"), "true");
+  failed.handle.dispose();
+
+  // With no reporter, as on a page that cannot load it, Details says so.
+  const bare = await mountOn(page, recorded.failed.body, "", () => "now");
+  const bareToggle = bare.container.querySelector(".github-pull-details-toggle");
+  bareToggle.events.get("click")();
+  await settle();
+  told.push(`no reporter: "${bare.container.querySelector(".event-log-details").textContent}"`);
+  bare.handle.dispose();
+  return told;
 }
 
 // The pull request's Diff summary is the header's last row, on every tab (mb-pb35). Its row
@@ -2394,8 +3954,9 @@ async function headerSummary(page) {
   unasked.handle.dispose();
 
   // On Changes the row waits on the mounted diff's read, not the record's comparison: a
-  // diff that read nothing leaves it empty while the record names a newer comparison no one
-  // reads yet, and the reader taking it starts that read.
+  // diff that read nothing leaves it empty, and a record that names a newer comparison is
+  // followed, which starts that one's read. The way back shows the earlier diff again, and
+  // offers the newer one.
   const moved = structuredClone(full);
   const newer = "9".repeat(40);
   moved.record.comparison.head = newer;
@@ -2408,12 +3969,24 @@ async function headerSummary(page) {
   offered.serve(moved);
   offered.idle();
   await settle();
-  const offer = offered.container.querySelector(".github-pull-newer");
-  assert.ok(offer, "a record with a moved head offers the newer changes");
-  tell("a record with a moved head lands, offering the newer changes", offered.row());
-  offer.events.get("click")();
-  tell("the reader takes them, their diff not yet read", offered.row());
+  assert.equal(offered.container.querySelector(".github-pull-newer"), null);
+  const followedNote = offered.container.querySelector(".github-pull-followed");
+  assert.ok(followedNote, "a record with a moved head is followed, and Changes says so");
+  assert.equal(
+    followedNote.textContent,
+    "Changes now show this pull request’s newer commits. Show the earlier changes",
+  );
+  tell("a record with a moved head is followed: its diff reads the comparison", offered.row());
+  offered.container.querySelector(".github-pull-earlier").events.get("click")();
   await settle();
+  assert.equal(offered.container.querySelector(".github-pull-followed"), null);
+  const offer = offered.container.querySelector(".github-pull-newer");
+  assert.ok(offer, "the earlier diff offers the newer changes");
+  tell("the reader goes back: the earlier diff reads none again", offered.row());
+  offer.events.get("click")();
+  tell("the reader takes the newer changes, their diff not yet read", offered.row());
+  await settle();
+  assert.ok(offered.container.querySelector(".github-pull-followed"));
   tell("their diff reads the comparison", offered.row());
   offered.handle.dispose();
 
@@ -2567,6 +4140,14 @@ async function summaryBrief(page) {
   tell("no list cached", absent);
   absent.handle.dispose();
 
+  // A list that only adds lines leaves its zero total out, as every lines summary does
+  // (mb-ox6a): "+3,893", never "+3,893 −0".
+  const addsOnly = await mountScripted(page, "", {
+    brief: { ...listed(head), additions: 3893, deletions: 0 },
+  });
+  tell("a record of a list that only adds lines", addsOnly);
+  addsOnly.handle.dispose();
+
   // A page opened from a Pulls row: the row's line is in the document's memory.
   const remember = (due) =>
     rowLines.documentRowLines.set(rowLines.rowLineKey(full.source, 7), {
@@ -2650,6 +4231,99 @@ async function coldHold(page) {
   const opened = await mountScripted(page, "");
   tell("mounted with its record in hand", opened.container);
   opened.handle.dispose();
+  // The cold header's title: "Pull request #7", held at two lines, or, with the Pulls tab's
+  // row for it in hand as the list notes it, the record's shape with the row's state and
+  // title, so the record lands on the same lines (review A on #608). A page does not know its
+  // repository before its record, so a number two repositories' lists both name titles no
+  // cold header. The rows are older than any record, so no later step's state is the list's.
+  const states = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
+  );
+  const titled = (step, container) => {
+    const title = container.querySelector(".github-pull-title");
+    const shape = title.classes.has("github-pull-title-with-state")
+      ? "the record's shape"
+      : "plain";
+    told.push(`${step}: title "${title.textContent}", ${shape}`);
+  };
+  const plain = await mountScripted(page, "", { cold: true });
+  titled("no Pulls row in hand, mounted with no record in hand", plain.container);
+  plain.handle.dispose();
+  const listedAt = "2000-01-01T00:00:00Z";
+  states.noteListed("https://github.com/octo/listed", "open", [
+    { number: 7, state: "open", updatedAt: listedAt, title: "Count to two in the app" },
+  ]);
+  const seeded = await mountScripted(page, "", { cold: true });
+  titled("its Pulls row in hand, mounted with no record in hand", seeded.container);
+  tell("its Pulls row in hand, mounted with no record in hand", seeded.container);
+  seeded.handle.dispose();
+  states.noteListed("https://github.com/octo/also-listed", "closed", [
+    { number: 7, state: "merged", updatedAt: listedAt, title: "Another seven" },
+  ]);
+  const ambiguous = await mountScripted(page, "", { cold: true });
+  titled(
+    "two repositories' rows for its number, mounted with no record in hand",
+    ambiguous.container,
+  );
+  ambiguous.handle.dispose();
+  return told;
+}
+
+// The View on GitHub button on a pull request's page (mb-4wqh): the header's corner, a
+// `.view-header-end` marked `data-counterpart`, right after the title, so the reading order is
+// the title and then the button, from the cold header on. The page asks the SDK's
+// `mountCounterpart` for the button of the address it is at after each header paint, the SDK
+// asking the server once per address (plugin-sdk-views.js): the tab's own address, and the
+// changed file's once the shell moves the address to it. It is one corner for the page's
+// life, so a repaint moves nothing. An SDK with no button leaves the corner empty. Where the
+// corner is drawn is paint, measured by tests/dom/github-pull-header-chrome.mjs (`corner`).
+// Told in order for the golden.
+async function counterpartSteps(page) {
+  const told = [];
+  const asked = [];
+  let corner = null;
+  const mountCounterpart = async (_element, address) => {
+    asked.push(address);
+    return null;
+  };
+  const tell = (step, container) => {
+    const header = container.querySelector(".github-pull-header");
+    const corners = header === null ? [] : header.querySelectorAll(":scope > .view-header-end");
+    const asks = `asked ${asked.length === 0 ? "for none" : asked.join(", ")}`;
+    asked.length = 0;
+    if (corners.length === 0) {
+      told.push(`${step}: no corner; ${asks}`);
+      return;
+    }
+    assert.equal(corners.length, 1, "the header has one corner");
+    const [shown] = corners;
+    assert.equal(shown.getAttribute("data-counterpart"), "", "the corner leaves the button room");
+    const before = header.children[header.children.indexOf(shown) - 1];
+    const after = before.classes.has("github-pull-title")
+      ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
+      : before.className;
+    const kept = corner === null ? "" : shown === corner ? ", the same corner" : ", a new corner";
+    corner = shown;
+    told.push(`${step}: the corner after ${after}${kept}; ${asks}`);
+  };
+  const cold = await mountScripted(page, "", { cold: true, mountCounterpart, routes: true });
+  tell("mounted with no record in hand", cold.container);
+  await cold.poll(recorded.current.body);
+  tell("its record lands", cold.container);
+  const retitled = structuredClone(recorded.current.body);
+  retitled.record.pull.title = "Count to three in the app";
+  await cold.poll(retitled);
+  tell("a poll brings a new title", cold.container);
+  window.location.pathname = "/pull/7/checks";
+  cold.handle.setTab("checks");
+  await settle();
+  tell("the route shows Checks", cold.container);
+  cold.handle.dispose();
+  corner = null;
+  const none = await mountScripted(page, "");
+  tell("an SDK with no button", none.container);
+  assert.equal(corner.children.length, 0, "an SDK with no button leaves the corner empty");
+  none.handle.dispose();
   return told;
 }
 
@@ -2754,7 +4428,10 @@ async function run() {
           },
         }),
         ...require("./sdk-ref-fixture.js").refHelpers(document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
         formatTimestamp: () => "now",
         navigation: {
           href: () => "/view/",
@@ -2785,37 +4462,76 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    assert.equal(
-      title.parentNode.children.indexOf(meta),
-      title.parentNode.children.indexOf(title) + 1,
-    );
-    // The author's row is its lead, the details then the freshness note (mb-ne91), then the
-    // stack's slot at its end (mb-cf0l), which holds a strut while no stack is known: a late
-    // chip lands in the row's empty end.
-    const [lead, stackSlot] = meta.children;
+    // The corner stays out of the rows' flow. State and ages lead the metadata.
+    const opened = container.querySelector(".github-pull-opened");
+    const titleIndex = title.parentNode.children.indexOf(title);
+    const corner = title.parentNode.children[titleIndex + 1];
+    assert.ok(corner.classes.has("view-header-end"));
+    assert.equal(title.parentNode.children[titleIndex + 2], opened);
+    assert.equal(title.parentNode.children[titleIndex + 3], meta);
+    // The author's row is its lead alone, the details then the freshness note (mb-ne91).
+    const [lead] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
     const [details, note] = lead.children;
     assert.ok(details.classes.has("github-pull-meta-details"));
     assert.ok(note.classes.has("github-pull-note"));
     assert.equal(lead.children.length, 2);
+    assert.equal(meta.children.length, 1);
+    // The state's badge leads the first metadata row, and the stack's slot ends it (mb-646g):
+    // the slot holds a strut while no stack is known, so a late chip lands in the row's empty
+    // end. Nothing follows it: the page has no Refresh of its own (mb-ablv).
+    // The readiness's slot follows the state's (mb-io36): a link to the Checks tab, its badge
+    // the server's label in the server's tone, named with auto-merge's sentence while it is
+    // on, its tooltip the requirements not met, then a sizer of every label the slot is as
+    // wide as, hidden from assistive technology.
+    const [stateBadgeSlot, readinessSlot, ages, stackSlot] = opened.children;
+    assert.ok(stateBadgeSlot.classes.has("github-pull-state-slot"));
+    assert.ok(readinessSlot.classes.has("github-pull-readiness-slot"));
+    const [readinessLink, ...readinessSizers] = readinessSlot.children;
+    const shownReadiness = recorded.current.body.readiness;
+    assert.equal(readinessLink.tag, "a");
+    assert.equal(readinessLink.getAttribute("href"), "/pull/7/checks");
+    assert.equal(
+      readinessLink.getAttribute("aria-label"),
+      `${shownReadiness.label}. ${shownReadiness.auto_merge_summary}`,
+    );
+    const notMet = shownReadiness.requirements
+      .filter((requirement) => requirement.status !== "met")
+      .map((requirement) => requirement.summary)
+      .join(" ");
+    assert.equal(readinessLink.dataset.tipText, notMet);
+    assert.equal(readinessLink.getAttribute("aria-description"), notMet);
+    // The badge, and the verdict's glyph a narrow row draws in its place (github/styles.css,
+    // `@container github-pull-opened`), hidden from assistive technology: the link's own name
+    // says the label in either form.
+    const [verdictBadge, verdictGlyph] = readinessLink.children;
+    assert.equal(readinessLink.children.length, 2);
+    assert.deepEqual(
+      [verdictBadge.dataset.verdict, verdictBadge.dataset.tone, verdictBadge.textContent],
+      [shownReadiness.verdict, shownReadiness.tone, shownReadiness.label],
+    );
+    assert.ok(verdictGlyph.classes.has("github-pull-readiness-icon"));
+    assert.deepEqual(
+      [verdictGlyph.dataset.verdict, verdictGlyph.dataset.tone],
+      [shownReadiness.verdict, shownReadiness.tone],
+    );
+    assert.equal(verdictGlyph.getAttribute("aria-hidden"), "true");
+    assert.equal(verdictGlyph.getAttribute("aria-label"), null);
+    assert.ok(readinessSizers.length > 0);
+    assert.ok(
+      readinessSizers.every(
+        (sizer) =>
+          sizer.classes.has("github-pull-badge-sizer") &&
+          sizer.getAttribute("aria-hidden") === "true",
+      ),
+    );
+    assert.ok(readinessSizers.some((sizer) => sizer.textContent === shownReadiness.label));
+    assert.ok(ages.classes.has("github-pull-quiet") && ages.textContent.startsWith("Opened "));
     assert.ok(stackSlot.classes.has("github-pull-stacks"));
     assert.ok(stackSlot.children[0].classes.has("github-pull-stack-strut"));
-    assert.equal(meta.children.length, 2);
-    // The state's badge leads the row of ages, under the branches (mb-4ydo).
-    const opened = container.querySelector(".github-pull-opened");
-    assert.equal(
-      title.parentNode.children.indexOf(opened),
-      title.parentNode.children.indexOf(meta) + 2,
-    );
-    const [stateBadgeSlot, ages, refreshSlot] = opened.children;
-    assert.ok(stateBadgeSlot.classes.has("github-pull-state-slot"));
-    assert.ok(ages.classes.has("github-pull-quiet") && ages.textContent.startsWith("Opened "));
-    // Refresh's slot ends the row of ages, after View on GitHub and Browse code (A1 of review A
-    // on #506).
-    assert.ok(refreshSlot.classes.has("github-pull-refresh"));
-    assert.equal(opened.children.length, 3);
+    assert.equal(opened.children.length, 4);
     const stateBadge = stateBadgeSlot.children[0];
-    assert.equal(meta.children.at(-1), container.querySelector(".github-pull-stacks"));
+    assert.equal(opened.children.at(-1), container.querySelector(".github-pull-stacks"));
     assert.equal(stateBadge.getAttribute("data-state"), "open");
     assert.deepEqual(stateBadge.children, ["Open"]);
     // The author's sentence is the row; the branches have the line below to themselves.
@@ -2835,12 +4551,13 @@ async function run() {
     assert.equal(source.dataset.tipText, "forker:count-to-two");
     assert.equal(target.dataset.tipText, "octo:topic");
     assert.equal(arrow.getAttribute("aria-label"), "merges into");
-    const githubAction = [...container.descendants()].find(
-      (node) => node.tag === "a" && node.textContent === "View on GitHub",
+    // View on GitHub is the corner's button, which this SDK does not draw, and no link in
+    // the header's rows (mb-4wqh).
+    assert.ok(
+      ![...container.descendants()].some(
+        (node) => node.tag === "a" && node.textContent === "View on GitHub",
+      ),
     );
-    assert(githubAction);
-    assert.equal(githubAction.firstChild.getAttribute("data-external-kind"), "github");
-    assert.equal(githubAction.lastChild, "View on GitHub");
 
     assert.equal(stateBadge.getAttribute("aria-hidden"), null);
     assert.deepEqual(
@@ -2850,6 +4567,7 @@ async function run() {
         .map((tab) => [tab.textContent, tab.getAttribute("href")]),
       [
         ["Conversation", "/pull/7"],
+        ["Docs", "/pull/7/docs"],
         ["Changes", "/pull/7/files"],
         ["Checks", "/pull/7/checks"],
       ],
@@ -2921,7 +4639,9 @@ async function run() {
     assert.equal(mounted, 3, "a stale Retry cannot remount a disposed page");
   }
   for (const outcome of ["same", "moved", "failed"]) {
-    let current = structuredClone(initial.body);
+    // Without `probe_every_s` the current page asks nothing, so each `tick` fires the poll.
+    const unprobed = { ...initial, body: { ...initial.body, probe_every_s: null } };
+    let current = structuredClone(unprobed.body);
     let reply;
     const requests = [];
     const mounted = [];
@@ -2941,7 +4661,7 @@ async function run() {
       {
         number: 7,
         tab: "files",
-        reader: { initial, fetchAfterMs: 0 },
+        reader: { initial: unprobed, fetchAfterMs: 0 },
       },
       {
         perf,
@@ -2960,7 +4680,10 @@ async function run() {
           },
         }),
         ...require("./sdk-ref-fixture.js").refHelpers(document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
         formatTimestamp: () => "now",
         navigation: {
           href: () => "/view/",
@@ -2981,29 +4704,37 @@ async function run() {
     await settle();
     await handle.whenFilesReady();
     assert.equal(mounted.length, 1);
-    const displayed = { base: mounted[0].left, head: mounted[0].right };
+    const moved = /Changes now show this pull request’s newer commits\. Show the earlier changes/;
     if (outcome === "moved") {
       current = structuredClone(current);
       current.record.comparison.head = "e".repeat(40);
       current.record.pull.head.sha = "e".repeat(40);
+      // Timers fire in the order they were set: the stacks reader's, then the poll.
       await tick();
-      assert.equal(mounted.length, 1, "a metadata-only head advance retains displayed changes");
+      assert.equal(mounted.length, 1, "nothing but a read of the record moves Changes");
+      await tick();
+      await handle.whenFilesReady();
+      assert.equal(mounted.length, 2, "Changes follows a head that advanced");
+      assert.equal(mounted[1].right, "e".repeat(40));
+      assert.match(container.textContent, moved);
     }
-    const refresh = [...container.descendants()].find(
-      (element) => element.tag === "button" && element.textContent === "Refresh",
-    );
-    assert.ok(refresh, "fresh Files offers explicit repair");
-    refresh.events.get("click")();
+    const opened = mounted.length;
+    const onScreen = mounted.at(-1);
+    const displayed = { base: onScreen.left, head: onScreen.right };
+    // The page has no Refresh of its own: the navigation's Refresh runs the page's `refresh`,
+    // which names the comparison on screen (mb-ablv).
+    assert.ok(handle.canRefresh(), "fresh Files offers explicit repair");
+    handle.refresh();
     await settle();
-    refresh.events.get("click")();
+    handle.refresh();
     await settle();
     assert.deepEqual(requests, [{ number: 7, retry: true, recovery: displayed }]);
-    assert.equal(mounted.length, 1, "a pending POST cannot remount");
+    assert.equal(mounted.length, opened, "a pending POST cannot remount");
     current = { ...current, refreshing: true };
     reply({ status: 202, headers: { get: () => null }, json: async () => ({ pull: current }) });
     await settle();
     await tick();
-    assert.equal(mounted.length, 1, "waiting for a job cannot remount");
+    assert.equal(mounted.length, opened, "waiting for a job cannot remount");
     current = {
       ...current,
       refreshing: false,
@@ -3016,18 +4747,20 @@ async function run() {
     };
     await tick();
     await handle.whenFilesReady();
-    assert.equal(mounted.length, outcome === "failed" ? 1 : 2);
-    assert.equal(disposed, outcome === "failed" ? 0 : 1);
-    assert.deepEqual(mounted.at(-1), mounted[0], "repair never selects a newer head");
+    const repaired = outcome === "failed" ? opened : opened + 1;
+    assert.equal(mounted.length, repaired);
+    assert.equal(disposed, repaired - 1);
+    assert.deepEqual(mounted.at(-1), onScreen, "repair remounts the comparison on screen");
     if (outcome === "moved") {
-      assert.match(container.textContent, /Show the newer changes/);
+      assert.match(container.textContent, moved, "a repaired diff keeps its note");
     }
     await tick();
-    assert.equal(mounted.length, outcome === "failed" ? 1 : 2, "only one remount per repair");
+    assert.equal(mounted.length, repaired, "only one remount per repair");
     handle.dispose();
-    refresh.events.get("click")();
+    handle.refresh();
     await settle();
-    assert.equal(requests.length, 1, "disposed Refresh is inert");
+    assert.equal(requests.length, 1, "a disposed page's refresh is inert");
+    assert.equal(handle.canRefresh(), false, "a disposed page has nothing to refresh");
   }
   const checkout = JSON.parse(
     fs.readFileSync(
@@ -3068,7 +4801,10 @@ async function run() {
         throw new Error("no comparison exists before acquisition");
       },
       ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: () => ({ label: "now", className: "age" }),
+      ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+        label: "now",
+        className: "age",
+      })),
       formatTimestamp: () => "now",
       navigation: {
         href: () => "/view/",
@@ -3087,7 +4823,7 @@ async function run() {
   assert.equal(stagedBody.querySelector(".spinner"), null, "nothing is on its way to spin for");
   assert.equal(
     stagedBody.querySelector(".github-pull-fetch-changes")?.textContent,
-    "Fetch changes",
+    "Fetch",
     "the reader can still fetch what the address does not ask for",
   );
   window.location.pathname = "/pull/10/files/src/app.txt";
@@ -3103,7 +4839,7 @@ async function run() {
   resolveComparison({
     status: 429,
     headers: { get: () => null },
-    json: async () => ({ error: "server busy" }),
+    json: async () => ({ error: "server busy", code: "too_many" }),
   });
   await settle();
   const [checkoutPollId, checkoutPoll] = timers.entries().next().value;
@@ -3116,9 +4852,10 @@ async function run() {
   // line, so the header has the same rows on every tab (B5 of review B on #506).
   assert.match(
     checkoutBody.textContent,
-    /server busy/,
+    /The refresh could not start while other pull requests are being fetched\./,
     "the refusal's reason outlasts the read that cleared its error",
   );
+  assert.doesNotMatch(checkoutBody.textContent, /server busy/, "said by its code, not its text");
   assert.equal(checkoutContainer.querySelector(".github-pull-message"), null);
   const shownRows = () =>
     checkoutContainer
@@ -3143,10 +4880,14 @@ async function run() {
     1,
     `a refused comparison leaves the header's rows the same on every tab: ${JSON.stringify(refusedRows)}`,
   );
-  assert.match(checkoutBody.textContent, /server busy/, "the body says it again back on Changes");
+  assert.match(
+    checkoutBody.textContent,
+    /other pull requests are being fetched/,
+    "the body says it again back on Changes",
+  );
   assert.equal(checkoutBody.querySelector(".spinner"), null);
   const retryChanges = checkoutBody.querySelector(".github-pull-retry-changes");
-  assert.equal(retryChanges?.textContent, "Retry changes");
+  assert.equal(retryChanges?.textContent, "Retry");
   retryChanges.events.get("click")();
   retryChanges.events.get("click")();
   await settle();
@@ -3194,7 +4935,10 @@ async function run() {
           ensureKindAssets: async () => {},
           getRegisteredView: () => diffView,
           ...require("./sdk-ref-fixture.js").refHelpers(document),
-          formatAge: () => ({ label: "now", className: "age" }),
+          ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+            label: "now",
+            className: "age",
+          })),
           formatTimestamp: () => "now",
           navigation: {
             href: () => "/view/",
@@ -3260,7 +5004,10 @@ async function run() {
       }),
     }),
     ...require("./sdk-ref-fixture.js").refHelpers(document),
-    formatAge: () => ({ label: "now", className: "age" }),
+    ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+      label: "now",
+      className: "age",
+    })),
     formatTimestamp: () => "now",
     navigation: { href: () => "/view/" },
     sourceKind: () => "git_revision",
@@ -3297,18 +5044,17 @@ async function run() {
   );
   await markdownOwnership();
   await checkRows(page);
+  await mergeStatusSection(page);
   await headerAges(page);
   await headerShape(page);
-  // The freshness note's slot is as wide as its widest age: each age the page says is put at
-  // "59 min ago", the widest `relativeAge` says, for the hidden copy that sizes the slot, and
-  // a note wider still, as an unknown age is, sizes its own (mb-ne91).
+  // An offline note holds the width of its widest age. Other notices use their own width.
   const widestNotes = Object.fromEntries(
     [
-      "Fetched just now via GitHub CLI",
-      "Fetched 3 h ago via GitHub CLI",
+      "Refreshing…",
+      "Offline · fetched just now via GitHub CLI",
       "Offline · fetched 12 d ago via GitHub CLI",
-      "Description fetched 7 min ago via GitHub CLI",
-      "Fetched at an unknown time via GitHub CLI",
+      "Offline · description fetched 7 min ago via GitHub CLI",
+      "Offline · fetched at an unknown time via GitHub CLI",
     ].map((note) => [note, page.widestNote(note)]),
   );
   // A rate limit's hold says when it lifts in the reader's short form: a time of day when it
@@ -3325,9 +5071,16 @@ async function run() {
   const headerSummarySteps = await headerSummary(page);
   const summaryBriefSteps = await summaryBrief(page);
   const coldHoldSteps = await coldHold(page);
+  const counterpartStepsTold = await counterpartSteps(page);
   const tabKeySteps = await tabKeys(page);
+  const guideIntroductionSteps = await guideIntroduction(page);
+  const guideIntroductionBoundSteps = await guideIntroduction(page, true);
   const textRefusalSteps = await textRefusal();
+  const textLinkSteps = await textLinks();
+  const textDiagramSteps = await textDiagrams();
   const switchUnavailableSteps = await switchUnavailable(page);
+  const eventLogDetailsSteps = await eventLogDetails(page);
+  const statusRemedySteps = await statusRemedies(page);
   for (const label of [
     "githubPull:decode",
     "githubPull:render",
@@ -3348,6 +5101,7 @@ async function run() {
     hiddenReadiness: true,
     markdownOwnership: true,
     checkRows: true,
+    mergeStatus: true,
     headerAges: true,
     headerShape: true,
     widestNotes,
@@ -3355,9 +5109,16 @@ async function run() {
     headerSummary: headerSummarySteps,
     summaryBrief: summaryBriefSteps,
     coldHold: coldHoldSteps,
+    counterpart: counterpartStepsTold,
     tabKeys: tabKeySteps,
+    guideIntroduction: guideIntroductionSteps,
+    guideIntroductionBound: guideIntroductionBoundSteps,
     textRefusal: textRefusalSteps,
+    textLinks: textLinkSteps,
+    textDiagrams: textDiagramSteps,
     switchUnavailable: switchUnavailableSteps,
+    eventLogDetails: eventLogDetailsSteps,
+    statusRemedies: statusRemedySteps,
   };
 }
 module.exports = { Element, recorded, root, settle, perf };
