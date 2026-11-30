@@ -1,0 +1,204 @@
+// Load and validate a scenario and its target map: cli-animate's conventions (YAML, zod
+// `strictObject`, errors that name the field, `$NAME` expansion; fdu
+// packages/cli-animate/src/scenario.ts) with GUI verbs in place of terminal ones. The
+// shape is followed; no code is borrowed.
+//
+// A scenario names targets and waits; the target map, one file per application, turns the
+// names into selectors and readiness conditions, so a UI change is fixed in one place and a
+// name the map lacks fails here, before anything is filmed.
+import fs from "node:fs";
+import path from "node:path";
+import YAML from "yaml";
+import { z } from "zod";
+
+/** The verbs that send input. A step has at most one. */
+const ACTIONS = /** @type {const} */ (["click", "hover", "type", "key", "scroll"]);
+
+const Window = z.strictObject({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scale: z.number().positive(),
+  theme: z.enum(["light", "dark"]),
+});
+
+const Zoom = z.union([
+  z.literal("out"),
+  z.strictObject({ to: z.string().min(1), scale: z.number().min(1).max(4) }),
+]);
+
+const Step = z
+  .strictObject({
+    label: z.string().optional(),
+    chapter: z.string().optional(),
+    caption: z.string().optional(),
+    click: z.string().optional(),
+    hover: z.string().optional(),
+    type: z.string().min(1).optional(),
+    key: z.string().min(1).optional(),
+    scroll: z.strictObject({ over: z.string().min(1), by: z.number() }).optional(),
+    wait: z.string().optional(),
+    hold: z.number().nonnegative().optional(),
+    zoom: Zoom.optional(),
+    only: z.string().optional(),
+  })
+  .refine((step) => ACTIONS.filter((verb) => step[verb] !== undefined).length <= 1, {
+    message: `a step has at most one of ${ACTIONS.join(", ")}`,
+  });
+
+const Scenario = z.strictObject({
+  title: z.string().min(1),
+  target: z.strictObject({
+    backend: z.enum(["chrome", "macos-webkit", "macos-app"]),
+    open: z.string().min(1),
+    window: Window,
+  }),
+  targets: z.string().min(1),
+  pointer: z.strictObject({ seed: z.number().int() }),
+  typing: z.strictObject({ seed: z.number().int(), wpm: z.number().positive().optional() }),
+  captions: z.strictObject({ min_seconds: z.number().positive() }).optional(),
+  hygiene: z.strictObject({ deny: z.array(z.string().min(1)) }).optional(),
+  lead_in: z.number().nonnegative().optional(),
+  tail: z.number().nonnegative().optional(),
+  steps: z.array(Step).min(1),
+});
+
+const TargetSpec = z.union([
+  z.string().min(1),
+  z.strictObject({
+    selector: z.string().min(1),
+    nth: z.string().optional(),
+    at: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
+  }),
+  z.strictObject({
+    role: z.string().min(1),
+    name: z.string().min(1),
+    within: z.string().min(1),
+    at: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
+  }),
+]);
+
+// A wait holds when every `present` selector matches, no `absent` selector does, no
+// `absent_visible` selector matches anything on screen, and each `text` pair's selector
+// matches an element whose text contains the pair's string, whatever its case.
+const WaitSpec = z.strictObject({
+  present: z.array(z.string().min(1)).optional(),
+  absent: z.array(z.string().min(1)).optional(),
+  absent_visible: z.array(z.string().min(1)).optional(),
+  text: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
+});
+
+const TargetMap = z.strictObject({
+  opened: z.array(z.string().min(1)),
+  targets: z.record(z.string(), TargetSpec),
+  waits: z.record(z.string(), WaitSpec),
+  regions: z.record(z.string(), z.string().min(1)),
+  busy: z.array(z.string().min(1)),
+});
+
+/**
+ * @typedef {z.infer<typeof Scenario>} ScenarioData
+ * @typedef {z.infer<typeof Step>} StepData
+ * @typedef {z.infer<typeof TargetMap>} TargetMapData
+ * @typedef {{name: string, args: string[]}} Reference a target or wait as a step names it:
+ *   `tree.row(docs)` is the name `tree.row` with one argument.
+ * @typedef {{file: string, scenario: ScenarioData, map: TargetMapData, mapFile: string}} Loaded
+ */
+
+/**
+ * @param {string} file @param {z.ZodType} schema
+ * @returns {any}
+ */
+function loadYaml(file, schema) {
+  /** @type {unknown} */
+  let raw;
+  try {
+    raw = YAML.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`${file}: ${/** @type {Error} */ (error).message}`);
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map(
+      (issue) => `  ${issue.path.join(".") || "(top level)"}: ${issue.message}`,
+    );
+    throw new Error(`${file} is not valid:\n${issues.join("\n")}`);
+  }
+  return parsed.data;
+}
+
+/**
+ * Split `name(arg, arg)` into its name and arguments. An argument is taken as written,
+ * with the spaces around it trimmed; none may hold a comma or a parenthesis.
+ * @param {string} reference
+ * @returns {Reference}
+ */
+export function parseReference(reference) {
+  const match = /^([\w.-]+)(?:\((.*)\))?$/.exec(reference.trim());
+  if (!match) {
+    throw new Error(`"${reference}" is not a name or name(argument)`);
+  }
+  const args = match[2] === undefined ? [] : match[2].split(",").map((arg) => arg.trim());
+  return { name: match[1], args };
+}
+
+/**
+ * Replace `$NAME` with its value from `variables`; an unset name is an error, never an
+ * empty string.
+ * @param {string} text @param {Record<string, string>} variables @param {string} where
+ */
+function expand(text, variables, where) {
+  return text.replace(/\$([A-Z][A-Z0-9_]*)/g, (_whole, name) => {
+    if (variables[name] === undefined) {
+      throw new Error(`${where}: $${name} is not set`);
+    }
+    return variables[name];
+  });
+}
+
+/**
+ * Load a scenario and the target map it names, and check that every target and wait a
+ * step names is in the map.
+ * @param {string} file @param {Record<string, string>} variables
+ * @returns {Loaded}
+ */
+export function loadScenario(file, variables) {
+  /** @type {ScenarioData} */
+  const scenario = loadYaml(file, Scenario);
+  scenario.target.open = expand(scenario.target.open, variables, `${file} target.open`);
+  const mapFile = path.resolve(path.dirname(file), scenario.targets);
+  /** @type {TargetMapData} */
+  const map = loadYaml(mapFile, TargetMap);
+  scenario.steps.forEach((step, index) => {
+    const where = `${file} steps.${index}`;
+    /** @type {[string, string | undefined][]} */
+    const named = [
+      ["click", step.click],
+      ["hover", step.hover],
+      ["scroll.over", step.scroll?.over],
+      ["zoom.to", typeof step.zoom === "object" ? step.zoom.to : undefined],
+    ];
+    for (const [field, reference] of named) {
+      if (reference !== undefined && map.targets[parseReference(reference).name] === undefined) {
+        throw new Error(`${where}.${field}: no target "${reference}" in ${mapFile}`);
+      }
+    }
+    if (step.wait !== undefined && map.waits[parseReference(step.wait).name] === undefined) {
+      throw new Error(`${where}.wait: no wait "${step.wait}" in ${mapFile}`);
+    }
+  });
+  for (const reference of map.opened) {
+    if (map.waits[parseReference(reference).name] === undefined) {
+      throw new Error(`${mapFile} opened: no wait "${reference}"`);
+    }
+  }
+  return { file, scenario, map, mapFile };
+}
+
+/**
+ * The steps a backend runs: those with no `only`, and those whose `only` names it.
+ * @param {ScenarioData} scenario @param {string} backend
+ * @returns {StepData[]}
+ */
+export function stepsFor(scenario, backend) {
+  return scenario.steps.filter((step) => step.only === undefined || step.only === backend);
+}

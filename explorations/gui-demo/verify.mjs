@@ -1,0 +1,464 @@
+// The checks a video must pass: the frame-exact check on the lossless master, and the take
+// checks of the research brief's question 8 that are cheap now.
+//
+//   node explorations/gui-demo/verify.mjs [--take DIR] [--out PATH-WITHOUT-EXTENSION]
+//
+// | Check | Brief | Holds when |
+// | --- | --- | --- |
+// | `waits` | 1 | every wait resolved before its bound |
+// | `input` | 2 | every event the driver sent reached the page, trusted, and nothing untrusted did |
+// | `holds` | 4 | no hold shows a busy state (targets.yaml, `busy`) |
+// | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
+// | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
+// | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read |
+// | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths |
+// | `delivery` | 10 | the web MP4 has the level, pixel format, and color tags its profile sets |
+//
+// Checks 3 and 9, promptness and camera weight, need bounds that come from measurements;
+// the README's results table has the measurements. The step latencies are printed here
+// without a verdict.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { composeStage } from "./core/composition.mjs";
+import { changedFramesByHash, expectedChangeFrames, firstFrameAtOrAfter } from "./core/frames.mjs";
+import { cursorAt, eventTimes, zoomAt } from "./core/overlays.mjs";
+import { h264Level } from "./core/profiles.mjs";
+import { loadScenario } from "./core/scenario.mjs";
+import { ofKind, readTrack } from "./core/track.mjs";
+import { CORPUS, OUT, REPO } from "./corpus.mjs";
+import { probe } from "./render.mjs";
+import { option } from "./take.mjs";
+
+/**
+ * @typedef {{name: string, ok: boolean, summary: string, details: string[]}} Check
+ * @typedef {{x: number, y: number, w: number, h: number}} Rect
+ */
+
+// How far outside a rectangle a point may be and still count as on it: half a device
+// pixel at scale 2, which is how finely the cursor and a rectangle's edges are placed.
+const EDGE_PX = 0.5;
+/** The driver's name for each event and the page's. */
+const SEEN_AS = /** @type {Record<string, string>} */ ({
+  mousePressed: "mousedown",
+  mouseReleased: "mouseup",
+  mouseMoved: "mousemove",
+  mouseWheel: "wheel",
+  keyDown: "keydown",
+  keyUp: "keyup",
+});
+
+/** @param {Rect} a @param {Rect} b */
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** @param {{x: number, y: number}} point @param {Rect} rect @param {number} slack */
+const inside = (point, rect, slack) =>
+  point.x >= rect.x - slack &&
+  point.x <= rect.x + rect.w + slack &&
+  point.y >= rect.y - slack &&
+  point.y <= rect.y + rect.h + slack;
+/** @param {number} value */
+const ms = (value) => `${Math.round(value * 10) / 10} ms`;
+/** @param {string} text */
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check} */
+function checkWaits(records) {
+  const waits = ofKind(records, "wait");
+  const failed = waits.filter((wait) => !wait.ok);
+  return {
+    name: "waits",
+    ok: failed.length === 0 && ofKind(records, "end")[0]?.ok === true,
+    summary: `${waits.length - failed.length} of ${waits.length} waits resolved before their bound`,
+    details: failed.map(
+      (wait) => `step ${wait.step + 1} ${wait.wait}: ${wait.failing?.join("; ")}`,
+    ),
+  };
+}
+
+/** @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check} */
+function checkInput(records) {
+  const inputs = ofKind(records, "input");
+  const untrusted = inputs.filter((input) => !input.trusted);
+  /** @type {string[]} */
+  const details = untrusted.map((input) => `untrusted ${input.type} at ${input.t} s`);
+  /** @type {number[]} */
+  const delays = [];
+  let matched = 0;
+  let sentCount = 0;
+  for (const [sentType, seenType] of Object.entries(SEEN_AS)) {
+    const sent = ofKind(records, "sent").filter((event) => event.type === sentType);
+    const seen = inputs.filter((input) => input.type === seenType);
+    sentCount += sent.length;
+    if (seenType === "mousemove" || seenType === "wheel") {
+      // A browser may hand a page several moves or wheel turns as one event.
+      if (seen.length > sent.length || (sent.length > 0 && seen.length === 0)) {
+        details.push(`${sent.length} ${sentType} sent, ${seen.length} ${seenType} seen`);
+      } else {
+        matched += sent.length;
+      }
+      continue;
+    }
+    if (sent.length !== seen.length) {
+      details.push(`${sent.length} ${sentType} sent, ${seen.length} ${seenType} seen`);
+      continue;
+    }
+    sent.forEach((event, index) => {
+      const arrived = seen[index];
+      if (event.key !== undefined && event.key !== arrived.key) {
+        details.push(`sent key ${event.key}, the page saw ${arrived.key}`);
+      } else {
+        matched += 1;
+        delays.push((arrived.t - event.t) * 1000);
+      }
+    });
+  }
+  const sorted = delays.toSorted((a, b) => a - b);
+  const spread =
+    sorted.length === 0
+      ? ""
+      : `; the page's event time minus the driver's send time: ${ms(sorted[0])} to ${ms(/** @type {number} */ (sorted.at(-1)))}, median ${ms(sorted[sorted.length >> 1])}`;
+  return {
+    name: "input",
+    ok: details.length === 0 && sentCount > 0,
+    summary: `${matched} of ${sentCount} events sent arrived, ${inputs.length - untrusted.length} of ${inputs.length} seen were trusted${spread}`,
+    details,
+  };
+}
+
+/** @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check} */
+function checkHolds(records) {
+  const steps = ofKind(records, "step");
+  const busy = ofKind(records, "busy");
+  /** @type {string[]} */
+  const details = [];
+  let holds = 0;
+  for (const begin of steps.filter((step) => step.phase === "begin" && step.hold > 0)) {
+    const end = steps.find((step) => step.phase === "end" && step.step === begin.step);
+    if (end === undefined) {
+      continue;
+    }
+    holds += 1;
+    // The hold is the step's last `hold` seconds: whatever came before it was the wait.
+    const from = end.t - begin.hold;
+    busy.forEach((state, index) => {
+      const until = busy[index + 1]?.t ?? Number.POSITIVE_INFINITY;
+      const shown = Math.min(until, end.t) - Math.max(state.t, from);
+      if (state.busy.length > 0 && shown > 0) {
+        details.push(
+          `step ${begin.step + 1} (${begin.verb} ${begin.argument}): ${state.busy.join(", ")} ` +
+            `shown for ${Math.round(shown * 1000)} ms of its ${begin.hold} s hold`,
+        );
+      }
+    });
+  }
+  return {
+    name: "holds",
+    ok: details.length === 0,
+    summary: `${holds} holds, ${details.length} busy states shown in them`,
+    details,
+  };
+}
+
+/**
+ * @param {import("./core/overlays.mjs").StageData} data @param {string} master
+ * @param {number} fps @param {number} frames
+ * @returns {Check}
+ */
+function checkFrames(data, master, fps, frames) {
+  const expected = expectedChangeFrames(eventTimes(data, fps), fps);
+  const result = spawnSync(
+    "ffmpeg",
+    ["-loglevel", "error", "-i", master, "-map", "0:v:0", "-f", "framehash", "-"],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  if (result.status !== 0) {
+    return {
+      name: "frames",
+      ok: false,
+      summary: `ffmpeg could not read ${master}`,
+      details: [result.stderr.trim()],
+    };
+  }
+  const observed = changedFramesByHash(result.stdout);
+  const missing = [...expected].filter((f) => !observed.changed.has(f)).sort((a, b) => a - b);
+  const unexpected = [...observed.changed].filter((f) => !expected.has(f)).sort((a, b) => a - b);
+  /** @type {string[]} */
+  const details = [];
+  if (observed.frames !== frames) {
+    details.push(`the master has ${observed.frames} frames, the render wrote ${frames}`);
+  }
+  if (missing.length > 0) {
+    details.push(`expected a change and saw none at frames ${missing.slice(0, 20).join(", ")}`);
+  }
+  if (unexpected.length > 0) {
+    details.push(`saw a change none was expected at frames ${unexpected.slice(0, 20).join(", ")}`);
+  }
+  return {
+    name: "frames",
+    ok: details.length === 0,
+    summary:
+      `${expected.size} frames expected to change, ${observed.changed.size} changed, ` +
+      `${missing.length} missing, ${unexpected.length} unexpected, of ${observed.frames}`,
+    details,
+  };
+}
+
+/**
+ * A point of the stage as a point of the window's contents: out of the stage's margin,
+ * then back through the zoom.
+ * @param {{x: number, y: number}} point @param {Rect} frame
+ * @param {{scale: number, x: number, y: number}} zoom
+ */
+const toWindow = (point, frame, zoom) => ({
+  x: (point.x - frame.x - zoom.x) / zoom.scale,
+  y: (point.y - frame.y - zoom.y) / zoom.scale,
+});
+/**
+ * A rectangle of the window's contents as one of the stage.
+ * @param {Rect} rect @param {Rect} frame @param {{scale: number, x: number, y: number}} zoom
+ * @returns {Rect}
+ */
+const toStage = (rect, frame, zoom) => ({
+  x: frame.x + zoom.x + rect.x * zoom.scale,
+  y: frame.y + zoom.y + rect.y * zoom.scale,
+  w: rect.w * zoom.scale,
+  h: rect.h * zoom.scale,
+});
+
+/**
+ * @param {import("./core/track.mjs").TrackRecord[]} records
+ * @param {import("./core/overlays.mjs").StageData} data @param {any[]} composite
+ * @param {number} fps
+ * @returns {Check}
+ */
+function checkCursor(records, data, composite, fps) {
+  const presses = ofKind(records, "input").filter((input) => input.type === "mousedown");
+  /** @type {string[]} */
+  const details = [];
+  for (const press of presses) {
+    const target = data.targets.findLast((candidate) => candidate.t <= press.t);
+    if (target === undefined) {
+      details.push(`a press at ${press.t} s has no target before it`);
+      continue;
+    }
+    const frame = firstFrameAtOrAfter(press.t, fps);
+    const t = Math.min(frame / fps, data.duration);
+    // The cursor the model places, and the one the stage page measured in the picture
+    // that frame shows: the last screenshot at or before it.
+    const modelled = cursorAt(data, t);
+    const drawn = composite.findLast((entry) => entry.frame <= frame);
+    const measured =
+      drawn?.tip == null ? null : toWindow(drawn.tip, drawn.window, zoomAt(data, drawn.t));
+    for (const [what, tip] of /** @type {[string, {x: number, y: number} | null][]} */ ([
+      ["modelled", modelled],
+      ["drawn", measured],
+    ])) {
+      if (tip === null || !inside(tip, target.rect, EDGE_PX)) {
+        details.push(
+          `frame ${frame}, ${target.name}: the ${what} cursor is at ` +
+            `${tip === null ? "nowhere" : `${tip.x.toFixed(1)},${tip.y.toFixed(1)}`}, outside ` +
+            `${JSON.stringify(target.rect)}`,
+        );
+      }
+    }
+  }
+  return {
+    name: "cursor",
+    ok: details.length === 0 && presses.length > 0,
+    summary: `${presses.length} clicks, the cursor on its target at ${presses.length - new Set(details.map((line) => line.split(",")[0])).size}`,
+    details,
+  };
+}
+
+/**
+ * @param {import("./core/overlays.mjs").StageData} data @param {any[]} composite
+ * @param {number} minSeconds
+ * @returns {Check}
+ */
+function checkCaptions(data, composite, minSeconds) {
+  /** @type {Set<string>} */
+  const details = new Set();
+  let frames = 0;
+  for (const entry of composite) {
+    if (entry.caption === null) {
+      continue;
+    }
+    frames += 1;
+    const zoom = zoomAt(data, entry.t);
+    if (entry.tip !== null && inside(entry.tip, entry.caption, 0)) {
+      details.add(`a caption covers the cursor at frame ${entry.frame}`);
+    }
+    // The target in play: located at or before this frame, by a step not yet over.
+    const target = data.targets.findLast(
+      (candidate) => candidate.t <= entry.t && entry.t < candidate.t1,
+    );
+    if (target !== undefined && overlap(entry.caption, toStage(target.rect, entry.window, zoom))) {
+      details.add(`a caption covers ${target.name}, first at frame ${entry.frame}`);
+    }
+  }
+  for (const caption of data.captions) {
+    // A caption may be cut short only by the next one or by the end of the take.
+    const cut =
+      data.captions.some((other) => other.t0 === caption.t1) || caption.t1 === data.duration;
+    if (caption.t1 - caption.t0 < minSeconds - 1e-6 && !cut) {
+      details.add(`"${caption.text}" shows for ${(caption.t1 - caption.t0).toFixed(2)} s`);
+    }
+  }
+  const shortest = Math.min(...data.captions.map((caption) => caption.t1 - caption.t0));
+  return {
+    name: "captions",
+    ok: details.size === 0 && data.captions.length > 0,
+    summary:
+      `${data.captions.length} captions over ${frames} drawn frames, the shortest ` +
+      `${shortest.toFixed(2)} s; none covers the cursor or a target`,
+    details: [...details],
+  };
+}
+
+/**
+ * @param {import("./core/track.mjs").TrackRecord[]} records
+ * @param {import("./core/overlays.mjs").StageData} data @param {string[]} deny
+ * @returns {Check}
+ */
+function checkHygiene(records, data, deny) {
+  const home = os.homedir();
+  const host = os.hostname().split(".")[0];
+  /** @type {[string, RegExp][]} */
+  const rules = [
+    ["the home directory", new RegExp(literal(home))],
+    ["a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/],
+    // The name as a word of its own: `jlevy` on a public pull request is not the user `levy`.
+    ["the user name", new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`)],
+    ["the host name", new RegExp(literal(host), "i")],
+    ["the checkout's path", new RegExp(literal(path.relative(home, REPO)))],
+    ["the demo corpus's real path", new RegExp(literal(path.relative(REPO, CORPUS)))],
+    ["an agent's worktree", /\.claude\/worktrees/],
+    ...deny.map(
+      (word) => /** @type {[string, RegExp]} */ ([`"${word}"`, new RegExp(literal(word), "i")]),
+    ),
+  ];
+  const texts = [
+    ...ofKind(records, "text").map((text) => ({
+      where: `step ${text.step + 1} ${text.when}`,
+      text: `${text.title}\n${text.text}`,
+    })),
+    {
+      where: "the stage's own words",
+      text: [
+        data.title,
+        ...data.captions.map((c) => c.text),
+        ...data.chapters.map((c) => c.title),
+      ].join("\n"),
+    },
+  ];
+  /** @type {string[]} */
+  const details = [];
+  let characters = 0;
+  for (const { where, text } of texts) {
+    characters += text.length;
+    for (const [what, pattern] of rules) {
+      const found = pattern.exec(text);
+      if (found) {
+        details.push(
+          `${where}: ${what} (${JSON.stringify(text.slice(Math.max(found.index - 20, 0), found.index + 40))})`,
+        );
+      }
+    }
+  }
+  return {
+    name: "hygiene",
+    ok: details.length === 0 && texts.length > 1,
+    summary: `${texts.length} dumps of visible text, ${characters} characters, against ${rules.length} rules`,
+    details: details.slice(0, 12),
+  };
+}
+
+/** @param {string} out @returns {Check} */
+function checkDelivery(out) {
+  const web = `${out}.mp4`;
+  const receipt = JSON.parse(fs.readFileSync(`${web}.json`, "utf8"));
+  const { width, height, fps } = receipt.capture;
+  const stream = probe(web);
+  const wanted = {
+    codec: "h264",
+    profile: "High",
+    level: h264Level(width, height, fps),
+    pix_fmt: "yuv420p",
+    color_space: "bt709",
+    color_transfer: "bt709",
+    color_primaries: "bt709",
+  };
+  const details = Object.entries(wanted)
+    .filter(([key, value]) => /** @type {Record<string, string>} */ (stream)[key] !== value)
+    .map(
+      ([key, value]) =>
+        `${key} is ${/** @type {Record<string, string>} */ (stream)[key]}, the web profile sets ${value}`,
+    );
+  return {
+    name: "delivery",
+    ok: details.length === 0,
+    summary: `${path.basename(web)}: ${Object.values(stream).join(", ")}`,
+    details,
+  };
+}
+
+/**
+ * Run every check on a take and the video rendered from it.
+ * @param {string} takeDir @param {string} out the deliveries' path, without an extension
+ * @returns {{ok: boolean, checks: Check[], latencies: any[]}}
+ */
+export function verify(takeDir, out) {
+  const records = readTrack(path.join(takeDir, "track.jsonl"));
+  const take = records[0];
+  const data = composeStage(takeDir);
+  const master = `${out}.master.mp4`;
+  const captured = JSON.parse(fs.readFileSync(`${master}.json`, "utf8")).capture;
+  const composite = fs
+    .readFileSync(`${out}.composite.jsonl`, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+  const { scenario } = loadScenario(path.join(REPO, take.scenario), { DEMO_CORPUS: CORPUS });
+  const checks = [
+    checkWaits(records),
+    checkInput(records),
+    checkHolds(records),
+    checkFrames(data, master, captured.fps, captured.frames),
+    checkCursor(records, data, composite, captured.fps),
+    checkCaptions(data, composite, take.captions?.min_seconds ?? 0),
+    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkDelivery(out),
+  ];
+  const latencies = ofKind(records, "wait").map((wait) => ({
+    step: wait.step + 1,
+    action: `${wait.verb} ${wait.argument}`.trim(),
+    wait: wait.wait,
+    first_change_ms: wait.first_change_ms,
+    ready_ms: wait.ready_ms,
+  }));
+  return { ok: checks.every((check) => check.ok), checks, latencies };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
+  const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
+  const result = verify(takeDir, out);
+  for (const check of result.checks) {
+    console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
+    for (const detail of check.details) {
+      console.log(`      ${detail}`);
+    }
+  }
+  console.log("step latencies, input to ready (no bound yet):");
+  for (const row of result.latencies) {
+    console.log(
+      `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,
+    );
+  }
+  fs.writeFileSync(`${out}.verify.json`, `${JSON.stringify(result, null, 2)}\n`);
+  console.log(result.ok ? "verify ok" : "VERIFY FAILED");
+  process.exitCode = result.ok ? 0 : 1;
+}

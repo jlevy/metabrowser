@@ -1,0 +1,413 @@
+// Scenario to take: drive the real app with trusted input in real time, film it without a
+// cursor, and keep an event track on the camera's clock. The take is never time-scaled.
+//
+//   node explorations/gui-demo/take.mjs [--scenario FILE] [--out DIR] [--camera NAME]
+//                                       [--github live|cache]
+//
+// `--camera` is `none` (the default: experiment 1), `jpeg` or `png` (Chrome's screencast),
+// or `stepped` or `stepped-main-thread` (virtual time and a screenshot a frame; experiment 2 only). A take writes
+// `track.jsonl`, `frames/`, and `receipt.json` into its directory (core/track.mjs), and
+// exits nonzero if a target was missing or a wait fell back to its bound.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { openBrowser } from "./backends/chrome/browser.mjs";
+import { screencastCamera } from "./backends/chrome/camera-screencast.mjs";
+import { steppedCamera } from "./backends/chrome/camera-virtual-time.mjs";
+import { ChromeDriver } from "./backends/chrome/driver.mjs";
+import { loadScenario, stepsFor } from "./core/scenario.mjs";
+import { TRACK_VERSION, Track } from "./core/track.mjs";
+import {
+  buildCorpus,
+  CORPUS,
+  HERE,
+  OUT,
+  REPO,
+  restoreCache,
+  startServer,
+  stopServer,
+} from "./corpus.mjs";
+import { onStop, runBounded } from "./lifecycle.mjs";
+
+// The bound on one whole take: its server's start, Chrome's, the steps, and the writes. A
+// take of the quick scenario ran 40 to 55 s here in real time.
+const TAKE_BOUND_MS = 240000;
+// In `cache` mode, cut the take's Chrome off from every host but this machine, so nothing
+// in a frame depends on the network that day. The page is not told it is offline: with
+// `navigator.onLine` false the Pulls tab says "Offline." and lists nothing, cache or not.
+const ISOLATE = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
+// Where the pointer rests when a take starts, as fractions of the window: over the main
+// pane, clear of the navigation pane.
+const POINTER_START = [0.6, 0.45];
+
+/** @param {number} ms */
+const round = (ms) => Math.round(ms * 1000) / 1000;
+
+/**
+ * @param {string} name
+ * @returns {import("./backends/chrome/camera-screencast.mjs").Camera | null}
+ */
+export function cameraNamed(name) {
+  if (name === "none") {
+    return null;
+  }
+  if (name === "png") {
+    return screencastCamera({ format: "png" });
+  }
+  if (name === "stepped" || name === "stepped-main-thread") {
+    return steppedCamera({ mainThreadAnimations: name === "stepped-main-thread" });
+  }
+  const jpeg = /^jpeg(?:-q(\d+))?$/.exec(name);
+  if (jpeg) {
+    return screencastCamera({ format: "jpeg", quality: Number(jpeg[1] ?? 90) });
+  }
+  throw new Error(
+    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread`,
+  );
+}
+
+/** @param {import("./core/scenario.mjs").StepData} step */
+function describe(step) {
+  for (const verb of /** @type {const} */ (["click", "hover", "type", "key"])) {
+    if (step[verb] !== undefined) {
+      return { verb, argument: step[verb] };
+    }
+  }
+  if (step.scroll !== undefined) {
+    return { verb: "scroll", argument: `${step.scroll.over} by ${step.scroll.by}` };
+  }
+  return { verb: "wait", argument: "" };
+}
+
+/**
+ * Run one take.
+ * @param {{
+ *   scenario: string,
+ *   out: string,
+ *   camera: import("./backends/chrome/camera-screencast.mjs").Camera | null,
+ *   github?: import("./corpus.mjs").GithubMode,
+ *   fresh?: boolean,
+ *   log?: (line: string) => void,
+ * }} options `fresh` starts from an empty cache and is the setup's; a take starts from the
+ *   cache the setup kept.
+ * @returns {Promise<{ok: boolean, receipt: any}>}
+ */
+export async function runTake({
+  scenario: file,
+  out,
+  camera,
+  github = "live",
+  fresh = false,
+  log = () => {},
+}) {
+  const loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
+  const { scenario, map } = loaded;
+  if (path.resolve(scenario.target.open) !== CORPUS) {
+    throw new Error(`${file}: target.open must be $DEMO_CORPUS, the folder corpus.mjs serves`);
+  }
+  const corpus = buildCorpus();
+  if (!fresh && !restoreCache()) {
+    throw new Error("no kept cache: run `node explorations/gui-demo/setup.mjs` once, online");
+  }
+  fs.rmSync(out, { force: true, recursive: true });
+  fs.mkdirSync(out, { recursive: true });
+
+  const server = await startServer({ github });
+  const stopTheServer = onStop(() => stopServer(server));
+  const browser = await openBrowser({
+    profiles: path.join(OUT, "profiles"),
+    window: scenario.target.window,
+    args: [...(github === "cache" ? [ISOLATE] : []), ...(camera?.chromeArgs ?? [])],
+    emulateScale: camera?.emulateScale === true,
+  });
+  const closeBrowser = onStop(() => browser.close());
+  const driver = new ChromeDriver(browser, {
+    map,
+    pointerSeed: scenario.pointer.seed,
+    typingSeed: scenario.typing.seed,
+    wpm: scenario.typing.wpm,
+  });
+  /** @type {string[]} */
+  const failures = [];
+  /** @type {any[]} */
+  const stepResults = [];
+  /** @type {Track | null} */
+  let track = null;
+  /** @type {any} */
+  let capture = null;
+  /** @type {any} */
+  let clock = null;
+  try {
+    await driver.install();
+    await driver.open(`${server.base}/`);
+    for (const reference of map.opened) {
+      const opened = await driver.wait(reference, null);
+      if (!opened.ok) {
+        throw new Error(`open: ${reference} did not hold: ${opened.failing?.join("; ")}`);
+      }
+    }
+    const { width, height } = scenario.target.window;
+    await driver.park({
+      x: Math.round(width * POINTER_START[0]),
+      y: Math.round(height * POINTER_START[1]),
+    });
+    await driver.wait("still", null);
+    clock = await driver.syncClock();
+    if (camera !== null) {
+      await camera.start(browser, path.join(out, "frames"), driver);
+    }
+    const startMs = driver.clock.pageNow();
+    track = new Track(startMs);
+    const steps = stepsFor(scenario, "chrome");
+    /** Move everything logged so far, by the page and by the driver, onto the track. */
+    const drain = async () => {
+      const logged = await driver.drain();
+      for (const { at, ...sent } of logged.sent) {
+        track?.add(at, "sent", sent);
+      }
+      for (const { t, seen, ...input } of logged.inputs) {
+        track?.add(t, "input", { ...input, seen_ms: round(seen - t) });
+      }
+      for (const { t, read, ...frame } of logged.frames) {
+        track?.add(t, "page", { ...frame, read_ms: round(read - t) });
+      }
+      for (const { t, ...region } of logged.regions) {
+        track?.add(t, "region", region);
+      }
+      for (const { t, ...busy } of logged.busy) {
+        track?.add(t, "busy", busy);
+      }
+    };
+    /** @param {number} step @param {string} when */
+    const noteText = async (step, when) => {
+      track?.add(driver.clock.pageNow(), "text", { step, when, ...(await driver.visibleText()) });
+    };
+    await drain();
+    await noteText(-1, "start");
+    await driver.clock.sleepUntil(driver.clock.now() + (scenario.lead_in ?? 0) * 1000);
+
+    for (const [index, step] of steps.entries()) {
+      const { verb, argument } = describe(step);
+      const label = `step ${index + 1}/${steps.length} ${verb} ${argument}`.trim();
+      track.add(driver.clock.pageNow(), "step", {
+        step: index,
+        phase: "begin",
+        verb,
+        argument,
+        ...(step.label === undefined ? {} : { label: step.label }),
+        ...(step.wait === undefined ? {} : { wait: step.wait }),
+        ...(step.hold === undefined ? {} : { hold: step.hold }),
+      });
+      if (step.chapter !== undefined) {
+        track.add(driver.clock.pageNow(), "chapter", { step: index, title: step.chapter });
+      }
+      if (step.caption !== undefined) {
+        track.add(driver.clock.pageNow(), "caption", { step: index, text: step.caption });
+      }
+      if (step.zoom === "out") {
+        track.add(driver.clock.pageNow(), "zoom", { step: index, out: true });
+      }
+      /** @type {number | null} */
+      let mark = null;
+      if (step.click !== undefined || step.hover !== undefined) {
+        const reference = /** @type {string} */ (step.click ?? step.hover);
+        const target = await driver.locate(reference);
+        track.add(driver.clock.pageNow(), "target", { step: index, name: reference, ...target });
+        await driver.hover(target);
+        if (step.click !== undefined) {
+          mark = await driver.mark();
+          await driver.press();
+        }
+      } else if (step.key !== undefined) {
+        if (step.key === "Enter" && steps[index - 1]?.type !== undefined) {
+          await driver.pauseBeforeEnter();
+        }
+        mark = await driver.mark();
+        await driver.key(step.key);
+      } else if (step.type !== undefined) {
+        mark = await driver.type(step.type);
+      } else if (step.scroll !== undefined) {
+        const target = await driver.locate(step.scroll.over);
+        track.add(driver.clock.pageNow(), "target", {
+          step: index,
+          name: step.scroll.over,
+          ...target,
+        });
+        await driver.hover(target);
+        mark = await driver.mark();
+        await driver.scroll(target.point, step.scroll.by);
+      }
+      // Every action is followed by a wait: the one the step names, or `settled`.
+      const waitName = step.wait ?? (mark === null ? null : "settled");
+      /** @type {any} */
+      let result = {
+        step: index,
+        ...(step.label === undefined ? {} : { label: step.label }),
+        verb,
+        argument,
+        wait: waitName,
+        ok: true,
+      };
+      if (waitName !== null) {
+        const waited = await driver.wait(waitName, mark);
+        const from = waited.input;
+        const since = (/** @type {number | null | undefined} */ at) =>
+          from === null || at === null || at === undefined ? null : round(at - from);
+        result = {
+          ...result,
+          ok: waited.ok,
+          first_change_ms: since(waited.first_change),
+          ready_ms: since(waited.ready),
+          still_ms: since(waited.resolved),
+          frames: waited.frames,
+          ...(waited.ok ? {} : { failing: waited.failing }),
+        };
+        track.add(waited.resolved, "wait", result);
+        if (!waited.ok) {
+          failures.push(`${label}: wait ${waitName} fell back to its bound`);
+        }
+      }
+      stepResults.push(result);
+      log(`${label}${result.ready_ms == null ? "" : `  ${result.ready_ms} ms`}`);
+      if (failures.length > 0) {
+        break;
+      }
+      if (typeof step.zoom === "object") {
+        const target = await driver.locate(step.zoom.to);
+        track.add(driver.clock.pageNow(), "zoom", {
+          step: index,
+          to: step.zoom.to,
+          scale: step.zoom.scale,
+          rect: target.rect,
+        });
+      }
+      await noteText(index, "after-wait");
+      if (step.hold !== undefined) {
+        await driver.clock.sleepUntil(driver.clock.now() + step.hold * 1000);
+        await noteText(index, "after-hold");
+      }
+      await drain();
+      track.add(driver.clock.pageNow(), "step", { step: index, phase: "end" });
+    }
+    if (failures.length === 0) {
+      await driver.clock.sleepUntil(driver.clock.now() + (scenario.tail ?? 0) * 1000);
+    }
+    await drain();
+    track.add(driver.clock.pageNow(), "end", { ok: failures.length === 0 });
+  } catch (error) {
+    failures.push(/** @type {Error} */ (error).message);
+  } finally {
+    if (failures.length > 0) {
+      // What the page looked like when the take failed, for whoever fixes the scenario.
+      try {
+        const { data } = await browser.send("Page.captureScreenshot", { format: "png" });
+        fs.writeFileSync(path.join(out, "failure.png"), Buffer.from(data, "base64"));
+      } catch {
+        // A browser that cannot answer has nothing to show.
+      }
+    }
+    if (camera !== null) {
+      try {
+        capture = await camera.stop();
+      } catch (error) {
+        failures.push(`camera: ${/** @type {Error} */ (error).message}`);
+      }
+    }
+    await closeBrowser();
+    await stopTheServer();
+  }
+
+  const relative = (/** @type {string} */ p) => path.relative(REPO, p);
+  if (track !== null && capture !== null) {
+    // A camera's frame times are on the wall clock, or already on the page's.
+    const wallAhead = capture.clock === "page" ? 0 : (clock?.wall_ahead_ms ?? 0);
+    for (const frame of capture.frames) {
+      track.add(frame.wall_ms - wallAhead, "frame", {
+        index: frame.index,
+        file: frame.file,
+        bytes: frame.bytes,
+        ...(frame.sha256 === undefined ? {} : { sha256: frame.sha256 }),
+      });
+    }
+  }
+  const duration = track === null ? 0 : (track.sorted().at(-1)?.t ?? 0);
+  const receipt = {
+    kind: "gui-demo.take",
+    track_version: TRACK_VERSION,
+    ok: failures.length === 0,
+    failures,
+    title: scenario.title,
+    scenario: relative(loaded.file),
+    targets: relative(loaded.mapFile),
+    backend: "chrome",
+    window: scenario.target.window,
+    seeds: { pointer: scenario.pointer.seed, typing: scenario.typing.seed },
+    ...(scenario.captions === undefined ? {} : { captions: scenario.captions }),
+    github,
+    camera:
+      camera === null
+        ? { name: "none", frames: 0 }
+        : {
+            name: camera.name,
+            real_time: camera.realTime,
+            frames: capture?.frames.length ?? 0,
+            width: capture?.width ?? 0,
+            height: capture?.height ?? 0,
+            ...(capture?.stats ?? {}),
+          },
+    clock:
+      clock === null
+        ? null
+        : {
+            epoch_ms: track?.epochMs ?? null,
+            page_ahead_of_driver_ms: round(clock.page_ahead_ms),
+            round_trip_ms: round(clock.round_trip_ms),
+            wall_ahead_of_page_ms: round(clock.wall_ahead_ms),
+          },
+    duration_seconds: Math.round(duration * 1000) / 1000,
+    steps: stepResults,
+    corpus: { tag: corpus.tag, commit: corpus.commit },
+    tools: { chrome: browser.version, metab: server.version, node: process.version },
+    machine: {
+      platform: `${os.platform()} ${os.arch()}`,
+      cpus: os.cpus().length,
+      loadavg: os.loadavg().map((load) => Math.round(load * 100) / 100),
+    },
+  };
+  if (track !== null) {
+    const { steps: _steps, ...about } = receipt;
+    track.write(path.join(out, "track.jsonl"), { ...about, t: 0, kind: "take" });
+  }
+  fs.writeFileSync(path.join(out, "receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`);
+  return { ok: receipt.ok, receipt };
+}
+
+/** @param {string[]} argv @param {string} name @param {string} fallback */
+export function option(argv, name, fallback) {
+  const at = argv.indexOf(name);
+  return at >= 0 && argv[at + 1] !== undefined ? argv[at + 1] : fallback;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await runBounded(TAKE_BOUND_MS, async () => {
+    const argv = process.argv.slice(2);
+    const { ok, receipt } = await runTake({
+      scenario: path.resolve(option(argv, "--scenario", path.join(HERE, "scenarios/quick.yaml"))),
+      out: path.resolve(option(argv, "--out", path.join(OUT, "takes", "quick"))),
+      camera: cameraNamed(option(argv, "--camera", "none")),
+      github: option(argv, "--github", "live") === "cache" ? "cache" : "live",
+      log: (line) => console.log(line),
+    });
+    console.log(
+      `${ok ? "take ok" : "TAKE FAILED"}: ${receipt.steps.length} steps, ` +
+        `${receipt.duration_seconds} s, ${receipt.camera.frames} frames (${receipt.camera.name})`,
+    );
+    for (const failure of receipt.failures) {
+      console.error(`  ${failure}`);
+    }
+    if (!ok) {
+      process.exitCode = 1;
+    }
+  });
+}
