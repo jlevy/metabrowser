@@ -5,7 +5,7 @@ title: "gui-demo: window camera and optional window frame (ScreenCaptureKit, no 
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 delegate: claude-code@spud10
 labels: []
 dependencies:
@@ -17,7 +17,11 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:07:45.563Z
-updated_at: 2026-11-30T21:08:29.021Z
+updated_at: 2026-11-30T21:13:26.805Z
 started_at: 2026-11-30T21:08:29.015Z
 ---
 ScreenCaptureKit films the host's own window via SCShareableContent.currentProcess with no Screen Recording grant. Cameras window and window-frame; the frame is AppKit's own title bar rendered in-process (whole-window capture shows macOS's sharing indicator in place of the traffic lights), accent pinned per process. Stage frame mode draws the title bar, 17pt corners, and a macOS shadow. Done when a framed and an unframed native video pass all 8 verify checks.
+
+## Notes
+
+Committed a34d3a01b on claude/gui-demo-native (PR #989). Window camera (window, window-frame) films the host window with no grant. Frame = AppKit title bar still rendered in-process with NSWindowSharingSessionRecipientIndicator hidden (macOS lays it over the traffic lights while SCK films); accent pinned via argument-domain defaults; stage draws 17pt corners (measured from SCK alpha, 35 px at 2x) and shadow. First framed video passed all 8 verify checks (before the indicator fix). Remaining: re-render framed and unframed after the fix and confirm verify ok.
