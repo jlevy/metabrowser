@@ -1,0 +1,65 @@
+{
+  "status": "Frozen exp-140 diagnostic; separate from the release judgment.",
+  "purpose": "Discriminate direct /view/ first-navigation middleware wall remainder using both exact exp-137 wheel artifacts.",
+  "control": {
+    "version": "0.14.0",
+    "source": "b0c894fe71f927827b0a30ea9f366e3ad04f24d3",
+    "sha256": "b1906784ae60fd6de276af6d03c40399a2dc86f27c093225df9135471f1a18fb"
+  },
+  "candidate": {
+    "version": "0.15.0.dev86+996b8c1",
+    "source": "996b8c10b0627d6f9c9e6a03e1800900bec079c4",
+    "sha256": "eb4e01ef0a25ac604c00cc330a5d76cb0e541fc6b7f188fcd7a3621c773abf00"
+  },
+  "startup": "Set METABROWSER_TTFB_PHASES=1 and PYTHONPATH=$WORK/probe only for the isolated server and its startup verification. sitecustomize waits for normal metabrowser.server import, then installs in-memory wrappers. No wheel files or console launcher are modified.",
+  "target": "Only HTTP /view/ with a valid existing measurement_run_id nonce. Keep the browser capture and navigation unchanged. No injected browser observer or additional pre-navigation request.",
+  "timing": {
+    "workers": "perf_counter_ns dispatch, worker entry, worker exit and awaiting-task resume; thread_time_ns only inside worker execution. Known metadata and inventory functions are identified by function identity; unexpected to_thread targets receive explicit other labels.",
+    "inventory": "Outer InventoryCoordinator.read and inner _PythonInventoryStore.read wall intervals expose child-task handoff, provider wait and coordinator completion. Nested intervals are not additive.",
+    "task_cpu": "Meter coroutine send/throw/close steps for the request and descendant tasks; never take one event-loop thread CPU delta across an await. This excludes unrelated task/callback CPU, and does not attribute callback-only work. Reject custom/eager task factories.",
+    "encode": "Preserve existing Server-Timing encode and also record gzip wall/thread CPU around the existing compression method.",
+    "boundary": "Freeze at entry to existing header_value, receiving the exact srv_ms computed immediately before it. Probe entry/clock overhead means task CPU starts slightly before the original srv interval; retain both clocks and do not force an exact residual sum. The extra snapshot work happens after srv is computed but before network response start and can affect browser TTFB."
+  },
+  "capture": "Keep at most eight requests in process memory, at most128 task segments and32 spans per kind; mark overflow explicitly. Export /__metab_ttfb_diagnostic__?run=$NONCE only after browser measurement closes. Serialize to disk only in the external driver after retrieval, never on the observed shell request.",
+  "identity": "Re-run standard installed-wheel attestation before and after synthetic verification for each exact artifact, and retain probe hashes separately. Passing file attestation does not imply uninstrumented runtime execution: every trace is explicitly diagnostic.",
+  "synthetic_verification": "16 synthetic checks per exact wheel passed before this campaign with identical installed-wheel attestations before and after.",
+  "analysis_limits": [
+    "dispatch-to-worker includes enqueue/context overhead as well as worker scheduling; it is not pure executor queue time",
+    "worker wall minus worker CPU distinguishes an off-CPU remainder, not filesystem versus lock/GIL/scheduler cause",
+    "worker-exit to resume is completion delivery plus event-loop scheduling",
+    "coordinator/provider spans overlap worker spans; compare timelines rather than summing all totals",
+    "task CPU includes instrumentation overhead and excludes callback-only CPU",
+    "no release-gate acceptance or regression waiver",
+    "instrumentation can perturb scheduling; both conditions must use the same finalized probe and a fresh preregistration before any timed campaign"
+  ],
+  "verification": {
+    "status": "prepared; both exact wheels passed16 synthetic checks; no timed run or socket launched",
+    "script_sha256": {
+      "probe/sitecustomize.py": "7b9696cba01a11b29ae1333b7ae920e7d2767847b6543e53ea3d8aeb549935d0",
+      "probe/ttfb_probe.py": "32b6cfdd9a9033a2fa9ef2f565eef408bd0af48c6b2c56cfff57cad6c09cfd30",
+      "verify_probe.py": "8059a439d3794a7701b0c04a7ac27b75f7ffcac527473aa88de71dfa6fa342db",
+      "verify_both.py": "0fa6b02453043f2c5c5682c2063188abf08b4be6f18ef80d6226e7f98a9d3384",
+      "attest.py": "e9f433f931c152091f646c5792c6e17add9c8697585f55e15aa8d71fdb143ec3",
+      "capture_after.py": "bca9dc3f38781f632bdaafefbadf6ac33fabacef983991c24f0dbc0af7dd4f4a",
+      "derive_trace.py": "46d38ecb0154961ac0c24be682af2047b2924e373a3c6e21b7f378301000fecd"
+    },
+    "hooked_module_hashes_identical_between_wheels": {
+      "metabrowser/server.py": "4e79836da8992e1cc7b025276d797218131c006797bfe32ca957f464eae4209a",
+      "metabrowser/server_timing.py": "515ce2fb6a111af737e068fa78ecfa70e4c79af69169a703da8a5d840e3f5eb0",
+      "metabrowser/inventory_engine/coordinator.py": "48492d7199d44ae1c4c11ffc5cfacf5ea2f08f22aa85210d4b89ec4dd8a1ecea",
+      "metabrowser/inventory_engine/providers/python_inventory.py": "4167220ec6e87ba05640e44dca104114fb2b5986bb4274376576eaf473b89227"
+    },
+    "shared_environment_identity": "1e499d2b8eb3f169d58018356bc70177100c692379101f7f1ea25c84ee8f465f",
+    "next_step": "Archive finalized instrumentation and protocol durably and obtain coordinator timed GO before any actual campaign; keep this directory intact until then."
+  },
+  "hosted_pairs": {
+    "host": "Ubuntu 24.04, four vCPUs, pinned Chrome 158.0.8127.36 with Xvfb, CPython 3.13",
+    "runs_per_condition": 5,
+    "max_pair_attempts": 8,
+    "order": "Alternate condition order by attempt and retain refused attempts.",
+    "warmup": "Inherit corpus and backend setup, then fingerprint one unmeasured control server.",
+    "isolation": "Both browser arms share the same interpreter and dependencies and switch only Metabrowser wheel bytes. Sidecar is retrieved only after the captured Chrome process closes.",
+    "admission": "Require matching identity, nonce, worker and task phases, gzip coverage, and agreement with the browser srv header within its one-decimal precision.",
+    "verdict": "Analyze complete paired traces. Infer only the measured phase; hard metrics are retained for context."
+  }
+}
