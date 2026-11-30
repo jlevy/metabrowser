@@ -577,6 +577,27 @@ try {
     await frame();
     assert(handle.familyMotion === null && !handle.root.isConnected, "disposal retained family motion");
     probe.host.remove();
+    // Hold Details at one point in its close while a closing family's rows retire.
+    // Releasing their animation must not put their full height back into the parent.
+    const overlap = mount(8);
+    overlap.button().click();
+    await overlap.finish();
+    overlap.button().click();
+    view.toggleDetails(overlap.handle);
+    const parentClose = overlap.handle.detailsBody.getAnimations()
+      .find((animation) => animation.transitionProperty === "grid-template-rows");
+    assert(parentClose && overlap.handle.familyMotion, "the nested close did not animate both levels");
+    parentClose.pause();
+    parentClose.currentTime = parentClose.effect.getTiming().duration / 2;
+    for (const animation of overlap.handle.familyMotion.animations) animation.finish();
+    const bodyHeight = () => overlap.handle.detailsBody.getBoundingClientRect().height;
+    const beforeCleanup = bodyHeight();
+    await frame();
+    const afterCleanup = bodyHeight();
+    assert(beforeCleanup > 0 && Math.abs(afterCleanup - beforeCleanup) <= 1 &&
+      overlap.rows().length === 0, "family cleanup jumped the closing Details body: " + beforeCleanup + " to " + afterCleanup);
+    view.disposeDistributionView(overlap.handle);
+    overlap.host.remove();
     const large = mount(view.FAMILY_MOTION_MAX_ROWS + 1);
     large.button().click();
     assert(large.handle.familyMotion === null && large.rows().length === large.children.length,

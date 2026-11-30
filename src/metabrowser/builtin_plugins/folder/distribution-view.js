@@ -239,7 +239,11 @@ export function updateDistributionView(handle, model) {
   // The tally row the legend's shares are of, Total while Show ignored is on and Files
   // while it is off: the row whose segment of a family gives an entry's tooltip.
   handle.legendView?.update(model.legend ?? [], model.showIgnored ? "all" : "files");
-  updateRows(handle);
+  // Rollups behind closed Details update its model only. A family already closing
+  // still finishes removing its rows so their full height never returns mid-transition.
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   if (!handle.status) {
     return;
   }
@@ -548,9 +552,7 @@ function ensureGroup(handle, descriptor) {
 
 /** @param {DistributionHandle} handle @param {FamilyMotion | null} [motion] */
 function updateRows(handle, motion = null) {
-  // A rollup can refresh many times behind the closed disclosure. Keep its last
-  // painted rows for the closing transition and draw the latest model on open.
-  if (!handle.table || !handle.detailsExpanded) {
+  if (!handle.table) {
     return;
   }
   if (handle.familyMotion !== motion) {
