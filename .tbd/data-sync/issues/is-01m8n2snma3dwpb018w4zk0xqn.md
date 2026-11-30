@@ -3,14 +3,18 @@ type: is
 id: is-01m8n2snma3dwpb018w4zk0xqn
 title: Attribute the repeated CLI navigation first-byte timing regression
 kind: bug
-status: open
+status: in_progress
 priority: 1
-version: 1
+version: 2
+delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m8men4j995t96p5m3f8n64y3
+hold: null
+hold_until: null
 created_at: 2026-11-30T01:58:31.305Z
-updated_at: 2026-11-30T01:58:31.305Z
+updated_at: 2026-11-30T02:11:21.765Z
+started_at: 2026-11-30T02:11:21.762Z
 ---
 The merged CLI 0.14.1 candidate and v0.14.0 match ordered rows and tallies and pass all absolute budgets. Browser first-byte time exceeded the 1.3× relative threshold in two of five pairs in experiment 130 and three of five pairs in experiment 131. Interaction p95 also exceeded the threshold in two of five pairs in the repeat. Exact candidate febffde168a52582ddf418e707f86e3200b0465e, control b0c894fe71f927827b0a30ea9f366e3ad04f24d3.
 
