@@ -89,7 +89,7 @@
   /**
    * @typedef {object} MetabrowserFileFuzzyMatchRuntime
    * @property {(left: MetabrowserFuzzyMatch, right: MetabrowserFuzzyMatch) => number} compareMatches
-   * @property {(query: string, path: string) => MetabrowserFuzzyMatch | null} matchPath
+   * @property {(query: string) => (path: string) => MetabrowserFuzzyMatch | null} prepareQuery
    */
 
   /**
@@ -269,7 +269,6 @@
       LOCAL_SEARCH_DEFAULTS.syncThreshold,
     );
     const chunkSize = positiveInteger(options.chunkSize, LOCAL_SEARCH_DEFAULTS.chunkSize);
-    const yieldControl = options.yieldControl || defaultYieldControl;
 
     /** @param {MetabrowserSearchRequest} request */
     function supports(request) {
@@ -297,25 +296,44 @@
       if (query) {
         const scanChunkSize =
           snapshot.files.length <= syncThreshold ? snapshot.files.length || 1 : chunkSize;
-        for (let chunkStart = 0; chunkStart < snapshot.files.length; chunkStart += scanChunkSize) {
-          const chunkEnd = Math.min(snapshot.files.length, chunkStart + scanChunkSize);
-          for (let index = chunkStart; index < chunkEnd; index += 1) {
-            throwIfAborted(signal);
-            const file = snapshot.files[index];
-            const match = matcher.matchPath(query, knownFileDisplayPath(file.path));
-            if (!match) {
-              continue;
+        const matchPath = matcher.prepareQuery(query);
+        const taskYielder =
+          !options.yieldControl && scanChunkSize < snapshot.files.length
+            ? window.MetabrowserCatalogFeed.createTaskYielder()
+            : null;
+        if (taskYielder) {
+          signal.addEventListener("abort", taskYielder.dispose, { once: true });
+        }
+        try {
+          for (
+            let chunkStart = 0;
+            chunkStart < snapshot.files.length;
+            chunkStart += scanChunkSize
+          ) {
+            const chunkEnd = Math.min(snapshot.files.length, chunkStart + scanChunkSize);
+            for (let index = chunkStart; index < chunkEnd; index += 1) {
+              throwIfAborted(signal);
+              const file = snapshot.files[index];
+              const match = matchPath(knownFileDisplayPath(file.path));
+              if (!match) {
+                continue;
+              }
+              matchCount += 1;
+              retained.push({ file, match });
+              if (retained.length >= maxResults * RETAINED_RESULT_MULTIPLIER) {
+                retained.sort((left, right) => matcher.compareMatches(left.match, right.match));
+                retained = retained.slice(0, maxResults);
+              }
             }
-            matchCount += 1;
-            retained.push({ file, match });
-            if (retained.length >= maxResults * RETAINED_RESULT_MULTIPLIER) {
-              retained.sort((left, right) => matcher.compareMatches(left.match, right.match));
-              retained = retained.slice(0, maxResults);
+            if (chunkEnd < snapshot.files.length) {
+              await (options.yieldControl?.(signal) || taskYielder?.yieldControl());
+              throwIfAborted(signal);
             }
           }
-          if (chunkEnd < snapshot.files.length) {
-            await yieldControl(signal);
-            throwIfAborted(signal);
+        } finally {
+          if (taskYielder) {
+            signal.removeEventListener("abort", taskYielder.dispose);
+            taskYielder.dispose();
           }
         }
       }
