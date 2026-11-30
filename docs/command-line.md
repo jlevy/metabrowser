@@ -571,7 +571,8 @@ sentence, the details it read, and the step that fixes it:
   A server whose folder is the events directory or inside it writes none, whatever the
   environment says, and its Details name that reason.
 - **`inventory`:** the [inventory engine](#the-inventory-engine) a server walks a folder
-  with, where it was chosen, and whether each engine this build knows is installed.
+  with, where it was chosen, and whether each engine this build knows is installed, with
+  the release of fdu an installed fdu engine runs.
   A name no engine has, or one that is not installed, is a problem, with the step that
   installs a missing one.
   A `config.yml` that cannot be read is a warning that says why and that the default
@@ -1015,8 +1016,12 @@ layout, and the repair for each refusal that concerns it.
 
 One engine, the inventory provider, walks a served folder, keeps its list of files, and
 watches it for changes.
-This build knows `python` alone, the default.
-The first of these that names one chooses it:
+This build knows `python`, the default, and `fdu`, which is experimental.
+`fdu` is [fdu](https://github.com/jlevy/fdu)’s native index, which the `fdu` extra
+installs ([Installation](installation.md#the-experimental-fdu-engine)); it is chosen
+only by name, and
+[its engine document](project/architecture/arch-inventory-engine-fdu.md) says what it
+does differently. The first of these that names one chooses it:
 
 1. `--inventory-provider NAME`, which serving, `--walk`, `--api`, `--show`, and
    `--check-api` accept;
@@ -1034,13 +1039,18 @@ for the variable or `config.yml`; nothing falls back to another engine.
 An engine this build knows that a package extra adds, and that is not installed, stops
 the command the same way, with the step that adds the extra to the install: passing
 `--extra NAME` to `uv sync` in a source checkout, or a `uv tool install` that names it
-beside any other extra you use.
+beside any other extra you use. So does `fdu` on a free-threaded Python, for which fdu
+publishes no build, and the line says so.
 A `config.yml` that cannot be read, such as one that is not YAML or one in a
 configuration directory other users can read, does not stop the command: when neither
 the flag nor the variable chooses, the default serves, `provider_source` says `default`,
 and one `Warning:` line names the problem and points at `metab --doctor`. A `.env` file
 cannot choose the engine, and the macOS app passes its servers neither the flag nor the
 variable, so `config.yml` is how to choose one for the app.
+Every `metab` that reads the same configuration directory reads that choice, the macOS
+app’s servers among them, so `inventory_provider: fdu` stops each of them that was
+installed without the extra; choose fdu there only where every such `metab` has it, and
+otherwise with the flag or the variable.
 
 `metab --doctor` reports the engine and where it was chosen.
 `/api/index/meta`, and the `index` of `/api/capabilities`, carry `provider_requested`

@@ -351,6 +351,11 @@ boundary:
   and the event log with it.
   `test_present_dry_run_loads_little_beyond_version` in
   `tests/test_plugin_public_api.py` holds it.
+- **The experimental fdu provider**, in its branch of `create_inventory_backend`
+  (`inventory_engine/factory.py`): it imports fdu, which only the `fdu` extra installs,
+  so a process serving Python, or asking whether fdu is installed, must not load it.
+  `test_asking_whether_fdu_is_installed_and_serving_python_import_none_of_it` in
+  `tests/test_inventory_selection.py` holds it.
 
 **Why KPress is deferred.** A CLI’s startup cost is paid on every invocation, by people
 waiting and by agents making many calls.

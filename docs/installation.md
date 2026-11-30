@@ -103,6 +103,30 @@ make install
 uv --config-file uv.toml run --frozen metab ./path/to/directory
 ```
 
+### The Experimental fdu Engine
+
+The `fdu` extra adds a second, experimental
+[inventory engine](command-line.md#the-inventory-engine), the native index of
+[fdu](https://github.com/jlevy/fdu), at the one fdu release this Metabrowser runs.
+Python stays the engine unless a command or `config.yml` names `fdu`. fdu publishes
+builds for standard, GIL-enabled CPython on macOS, Linux, and Windows, and none for a
+free-threaded Python, so install it with the same interpreter selector as the
+accelerator, and both extras together if you use both:
+
+```shell
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator,fdu]'
+metab --inventory-provider fdu ./path/to/directory
+```
+
+`metab --doctor` lists fdu as installed, with its release, or not installed.
+Choosing fdu where it is not installed stops the command with the step that installs it,
+and never serves with Python instead.
+[Its engine document](project/architecture/arch-inventory-engine-fdu.md) says what it
+does differently while it is experimental.
+In a source checkout, `make test-fdu` installs the extra and runs the tests with fdu
+selected; a plain `uv run --frozen` removes the extra again, so pass `--extra fdu` to
+each `uv run` that should keep it.
+
 ## Git and GitHub Setup
 
 Git and the GitHub CLI (`gh`) are separate tools; installing Metabrowser installs

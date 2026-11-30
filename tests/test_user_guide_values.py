@@ -336,7 +336,7 @@ def stated_values() -> list[Stated]:
         Stated(
             "docs/command-line.md",
             "the inventory engines",
-            r"^This build knows `(\w+)` alone, the default\.$",
+            r"^This build knows `(\w+)`, the default, and `(\w+)`, which is experimental\.$",
             tuple(provider.value for provider in InventoryProvider),
         ),
         Stated(

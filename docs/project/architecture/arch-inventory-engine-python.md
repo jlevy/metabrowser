@@ -1,16 +1,18 @@
 # Python Inventory Engine
 
-**Status:** Built. The only provider this build registers (`InventoryProvider.PYTHON`),
-in `inventory_engine/providers/python_inventory.py`, `walker.py`, and
-`watch_backends.py`. The unit costs below were measured on CPython; a native provider
-documents its own in a sibling document.
+**Status:** Built. The default provider (`InventoryProvider.PYTHON`), and the reference
+every other is held to, in `inventory_engine/providers/python_inventory.py`,
+`walker.py`, and `watch_backends.py`. The unit costs below were measured on CPython; the
+experimental native provider documents its own in
+[fdu Inventory Engine](arch-inventory-engine-fdu.md).
 
-This is the only engine-specific architecture document.
 What every provider guarantees is in the
 [Inventory Provider Contract](arch-inventory-provider.md), and nothing above that
 contract depends on what is written here.
-When another provider ships, its engine document joins this one and the contract’s
-status line names it.
+`ImageProjector`, in the same module, is this engine’s projections of the five
+whole-index kinds over entries another provider supplies, which the fdu provider
+composes those kinds with; `tests/test_image_projector.py` holds it to this engine’s own
+answers.
 
 `PythonInventoryBackend.open` returns a `_PythonInventoryStore`, which implements
 `InventoryHandle` directly.

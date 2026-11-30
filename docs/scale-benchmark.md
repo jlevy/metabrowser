@@ -1,8 +1,13 @@
 # Scale Benchmark
 
 **Status:** Built: `make benchmark` measures the Python inventory provider, and the
-Python baseline below was recorded on 2026-11-15. Planned: results for another provider
-once one is registered.
+Python baseline below was recorded on 2026-11-15. The experimental fdu provider is
+registered and `BENCHMARK_PROVIDER=fdu` runs it where the `fdu` extra is installed; its
+engine-layer comparison with Python is in
+[fdu Inventory Engine](project/architecture/arch-inventory-engine-fdu.md#measured).
+Planned: its rows here, from the paired campaign that the
+[default-flip gates](project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md#default-flip-gates)
+call for, on the machine that holds the Python baseline.
 
 A few figures anyone can reproduce on their own machine, published as evidence for the
 README’s claim about large trees.

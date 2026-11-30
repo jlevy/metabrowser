@@ -11,10 +11,15 @@ Checkpoints 2C and 2D (`mb-hej8`) were revised on 2026-11-17 against fdu 0.6.0 b
 after two review rounds.
 Layers 1 to 3 of Checkpoint 2C are implemented in #501 to #520, a stack not yet merged
 (`mb-r75q`), and follow-ups 4a to 4e are implemented on top of it, not yet merged
-either; layers 4 to 7, the thin adapter, and Checkpoint 2D have not started, and Python
-is the only provider the factory builds.
+either; layers 4 to 7 and Checkpoint 2D have not started.
 The first seven layers need no fdu release; items that depend on a decision open pending
 fdu wait for fdu’s answer.
+On 2026-11-30 the thin adapter landed in the same unmerged stack, ahead of fdu’s
+open-time group, as an experimental provider that only an explicit choice selects
+(`mb-urh5`): it composes the kinds fdu cannot answer under D12 as amended, and works
+around the open-time findings in the adapter rather than waiting for them, so Checkpoint
+2C’s adapter item no longer blocks on F1 or on an observed open that fails.
+Python stays the default until the [default-flip gates](#default-flip-gates) pass.
 The [2026-11-30 integration review](../../reviews/review-2026-11-30-fdu-integration.md)
 re-checked this plan against fdu and `main`, and
 [Path to Shipping fdu](#path-to-shipping-fdu) states the staged rollout it supports.
@@ -536,27 +541,31 @@ Every layer item that changes observable behavior or a wire field updates its pa
 and the views-models-routes map, and writes a changelog fragment
 (`changelog.d/<bead>.md`), in the same change.
 
-The thin fdu adapter, after fdu’s open-time group (F1, F3, F5, F6, F19, F24, and F26)
-releases:
+The thin fdu adapter, which landed on 2026-11-30 ahead of fdu’s open-time group (F1, F3,
+F5, F6, F19, F24, and F26), working around each in the adapter: an observed open that
+fails is reopened unobserved with D5’s degraded state, fdu’s bounds are restated and
+probed against the wheel, and the registry is written as a classification profile:
 
-- [ ] In one change, implement `providers/fdu_inventory.py` as described in the
-  research’s production adapter section, answering natively or with a per-projection
-  typed unsupported result, with the `fdu` factory entry, `fdu` as a value of
-  `metab --inventory-provider` (which 4d adds with `python` its only value) marked
-  experimental in its changelog fragment, and the `metabrowser[fdu]` extra and its
-  supply-chain review (D12, R10, R11, R14).
-- [ ] Keep the fallback composite as a maintained harness outside `src/` (R29), and
-  register fdu in the serving benchmark with wheel attestation (R17), running
-  `devtools/inventory_digest.py`, the semantic-equality precheck, before timing.
-- [ ] Run the conformance registry, File Rollup packet, and route and SSE suites against
-  both providers in a Linux CI job with the extra installed, reporting per query kind
-  whether fdu answered natively against a checked-in expected-unsupported list that may
-  only shrink and fails CI on drift either way.
-  No fdu goldens are recorded until every kind is native.
-  Follow-up 4d (`mb-d58g`) reworked the pin-golden check into
-  `test_each_installed_provider_has_the_one_golden_that_pins_its_name`, which asks for
-  an optional provider’s pin golden only where that provider is installed, so listing
-  fdu in the factory demands none from the default install.
+- [x] In one change, implement `providers/fdu_inventory.py`, answering natively where
+  fdu can and composing the other kinds from one image at one version, bounded and
+  counted, under D12 as amended, with the `fdu` factory entry,
+  `metab --inventory-provider fdu` marked experimental in its changelog fragment, and
+  the `metabrowser[fdu]` extra and its supply-chain review (D12, R10, R11, R14);
+  [fdu Inventory Engine](../../architecture/arch-inventory-engine-fdu.md) is its engine
+  document.
+- [x] Compose in `src/` instead of keeping a fallback harness outside it (R29,
+  superseded by D12 as amended): the Python provider’s `ImageProjector` answers the
+  composed kinds.
+- [ ] Register fdu in the serving benchmark with wheel attestation and the
+  semantic-equality precheck (R17); `devtools/inventory_digest.py` and
+  `devtools/bench_engine.py` already take it.
+- [x] Run the conformance registry, the product suites, every golden, and a digest
+  differential against fdu in the Linux CI job `inventory-fdu` (`make test-fdu`), with
+  the expected differences, each naming its bead, as strict expected failures that can
+  only shrink (`tests/provider_differences.py`). One golden pins fdu’s name, under the
+  rule for optional providers
+  (`test_each_installed_provider_has_the_one_golden_that_pins_its_name`, follow-up 4d,
+  `mb-d58g`), and runs only where fdu is installed.
 - [ ] Delete the spike adapters in `explorations/fdu-inventory-adapter/` and
   `explorations/fdu-provider-spike/` once the production adapter and maintained
   harnesses cover their measurements; keep their READMEs and evidence as the Checkpoint
@@ -602,6 +611,35 @@ adapter retains no mirror state; explicit fdu operation is reliable on supported
 platforms; and the recorded end-to-end comparison is sufficient for a separate default
 decision. Routes, browser code, plugins, and wire serializers are unchanged by provider
 choice.
+
+#### Default-Flip Gates
+
+fdu serves by default only when every gate holds, each measured the way its row says.
+An `auto` choice, fdu where it is installed and Python otherwise with the reason
+reported, while an explicit `fdu` stays a typed failure, is warranted at the flip and
+not before.
+
+1. **Conformance.** Every provider conformance case passes against fdu unwrapped and in
+   both perturbed wrappings, on Linux and macOS, and the expected-difference list in
+   `tests/provider_differences.py` is empty.
+2. **Digests.** The digest differential finds every corpus equal, the D2 and backslash
+   corpora and the large references included, so `DIGEST_DIFFERENCES` is empty.
+3. **Native kinds.** Every kind is native: the adapter composes nothing, and no image or
+   composition count is ever nonzero.
+4. **Churn.** Reads complete under churn at the Python provider’s rate (F26, D13); today
+   composed reads fail past their retry budget while a file is appended to every 50 ms,
+   where Python’s all complete.
+5. **macOS.** The macOS validation list (`mb-6xfh`), D18’s spelling cases included,
+   passes, and a macOS CI tier runs the fdu lane.
+6. **Performance.** The paired campaign (U3, `mb-wb7e`) finds fdu no worse than Python
+   end to end; today a repeated catalog read is about seven times slower.
+7. **Memory.** Settled memory is no more than Python’s on one corpus (D16); today peak
+   resident memory is about 1.9 times Python’s.
+8. **Observation.** Native observation degrades as D5 says when fdu’s own observer fails
+   (F3), and a remote or unknown filesystem is observed by polling or reported as D21
+   says (F20, F28).
+9. **Recovery.** D14’s recovery is exercised against a real fdu fault, not only the
+   wrapper provider’s (F18).
 
 ## Testing Strategy
 
@@ -701,20 +739,22 @@ gives the evidence and the full sequence.
    these documents current (`mb-g2md`). Nothing here adds fdu code, an extra, or a
    default change.
 2. **Default-off experimental fdu** (`mb-urh5`): the thin adapter, used only when
-   selected explicitly.
-   It is blocked upstream on F1, fdu’s refusal of registry schema 5; on fdu’s observed
-   open failing with `EACCES` when any directory under the root is unreadable; and on
-   the rest of the open-time group (`mb-xd56`). A selected fdu that cannot open fails
-   loudly with a typed error; it never falls back to Python silently.
-3. **Default-on through `auto`,** only after the paired measurement (U3, `mb-wb7e`) and
-   macOS validation (`mb-6xfh`), with every kind native and the adoption gates passed.
+   selected explicitly, implemented on 2026-11-30 on top of the groundwork and not yet
+   merged. Rather than wait upstream on F1, fdu’s refusal of registry schema 5, on fdu’s
+   observed open failing with `EACCES` when any directory under the root is unreadable,
+   and on the rest of the open-time group (`mb-xd56`), it works around each in the
+   adapter. A selected fdu that cannot open fails loudly with a typed error; it never
+   falls back to Python silently.
+3. **Default-on through `auto`,** only after the
+   [default-flip gates](#default-flip-gates) pass, the paired measurement (U3,
+   `mb-wb7e`), macOS validation (`mb-6xfh`), and every kind native among them.
    `auto` serves fdu where it is available and Python otherwise, and reports the
    fallback and its reason wherever it reports the provider; the flip is a minor
    release, and selecting `python` stays the rollback.
 
 Upstream fdu has had no engine changes since 0.6.0 (2026-11-12), and Metabrowser’s
 proposal in [jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215) has no response, so
-upstream work, not Metabrowser’s, sets the schedule for stages 2 and 3.
+upstream work, not Metabrowser’s, sets the schedule for stage 3.
 
 ## Open Questions
 

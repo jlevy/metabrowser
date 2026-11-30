@@ -32,6 +32,8 @@ page. Each subsystem document below identifies the implementation and its status
   seams, the decisions a second provider needs, and the conformance registry
 - [Python inventory engine](architecture/arch-inventory-engine-python.md): the walker,
   its concurrency, the watcher backend, and unit costs
+- [fdu inventory engine](architecture/arch-inventory-engine-fdu.md): the experimental
+  native engine, what it answers natively and what it composes, and what it measured
 - [Live delivery](architecture/arch-live-delivery.md): from the provider’s change feed
   to the browser’s stores, with events, recovery, and invariants
 - [Git](architecture/arch-git.md): the process boundary, history sessions, graph
