@@ -4305,11 +4305,13 @@ def test_key_reveal_fades_in_hides_at_once_and_respects_reduced_motion() -> None
     assert hold is not None and duration < int(hold[1]), "the fade fits inside the hold"
     rules = _first_rules()
     assert rules[".kbd-badge"]["animation"] == "key-reveal-in var(--motion-reveal)"
-    assert rules[".nav-shortcut-reveal"]["animation"] == "key-reveal-fade-in var(--motion-reveal)"
+    assert (
+        rules[".nav-shortcut-reveal"]["animation"] == "chrome-reveal-fade-in var(--motion-reveal)"
+    )
     assert "--transition-fast" not in rules[".kbd-badge"]["animation"]
     for name, properties in (
         ("key-reveal-in", {"opacity", "scale"}),
-        ("key-reveal-fade-in", {"opacity"}),
+        ("chrome-reveal-fade-in", {"opacity"}),
     ):
         keyframes = re.search(rf"@keyframes {name} \{{(.*?)\n\}}", styles, re.DOTALL)
         assert keyframes is not None, name

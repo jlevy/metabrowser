@@ -1118,8 +1118,10 @@ Metabrowser requests KPress’s normalized TOC collapse depth `1`, which keeps t
 top-level section spine visible and lets scroll-follow open the active deeper branch.
 At KPress’s wide document band, the docked TOC is a borderless rail with a hidden but
 scrollable scrollbar.
+The docked rail fades in with the shared reveal motion.
 The narrow overlay drawer keeps its border and visible scrollbar so it remains distinct
 from the document it covers.
+The drawer and its backdrop open and close with the shared disclosure timing.
 
 The overlay’s toggle belongs to its document.
 It fades in once the pane has scrolled past KPress’s threshold and the reader has
