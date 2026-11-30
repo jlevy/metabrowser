@@ -3,9 +3,9 @@ type: is
 id: is-01m8q4hzs19st0rv13ysnxmj86
 title: "gui-demo: window camera and optional window frame (ScreenCaptureKit, no grant)"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 delegate: claude-code@spud10
 labels: []
 dependencies:
@@ -17,8 +17,12 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:07:45.563Z
-updated_at: 2026-11-30T21:13:26.805Z
+updated_at: 2026-11-30T22:13:17.573Z
 started_at: 2026-11-30T21:08:29.015Z
+closed_at: 2026-11-30T22:13:17.559Z
+close_reason: Window camera and optional frame done (a34d3a01b, 9a48814ac). Framed and unframed native quick videos pass all 8 verify checks; frames compared by decoded picture.
+resolution: null
+duplicate_of: null
 ---
 ScreenCaptureKit films the host's own window via SCShareableContent.currentProcess with no Screen Recording grant. Cameras window and window-frame; the frame is AppKit's own title bar rendered in-process (whole-window capture shows macOS's sharing indicator in place of the traffic lights), accent pinned per process. Stage frame mode draws the title bar, 17pt corners, and a macOS shadow. Done when a framed and an unframed native video pass all 8 verify checks.
 
