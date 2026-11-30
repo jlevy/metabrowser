@@ -5,7 +5,7 @@ title: Attribute repeated relative interaction timing in CLI 0.15.0
 kind: bug
 status: in_progress
 priority: 2
-version: 7
+version: 8
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46376113377
@@ -31,11 +31,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:03:29.505Z
-updated_at: 2026-11-30T08:17:40.202Z
+updated_at: 2026-11-30T08:41:45.222Z
 started_at: 2026-11-30T08:03:30.159Z
 ---
 Exp-133 passed hard budgets, exact row and tally comparison, and the relative first-byte checks. Synthetic sentinel interaction p95 crossed 1.3x twice at 16 to 32 ms. Use the independent exp-134 repeat, a same-wheel control, and an event-phase trace to distinguish product scheduling or rendering work from quantization and browser-phase variability before release.
 
 ## Notes
 
-Independent exp-134 reproduced four 16 to 32 ms interaction p95 crossings, making six crossings across ten original matched pairs. App correctness and hard budgets passed. The measurement clicks a 3px sentinel during indexing; retained raw traces in these two releases lack processing timestamps. The same-wheel control is exp-135 and the traced two-build repeat is exp-136. An isolated Folder Overview candidate defers hidden Details row writes; first-open feel and an exact relative comparison must be confirmed before attributing the issue or proceeding with publication.
+Exp-133 and exp-134 admitted the exact prior candidate and preserved rows/tallies and hard browser budgets, but interaction p95 crossed 1.3× in 2/5 and 4/5 original pairs. Exp-135 matched identical wheel bytes and produced four reverse-order latency swings. Exp-136 reconstructed all 11 event profiles, with measured excess after the sentinel click handler and additional first-byte crossings inside shell middleware. Diagnostic records are committed locally in c77669ad1 for #972. PR #980 eliminates repeated closed Details writes. Exact post-merge installed-wheel comparisons are still required; no acceptance has been recorded.
