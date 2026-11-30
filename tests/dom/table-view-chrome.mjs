@@ -830,8 +830,12 @@ async function main() {
     );
     await chooseExcerptTab(yamlFence, "Source");
     const hasSourceColor = (fence, language) => `(() => {
-      const token = ${fence}.querySelector(".language-${language}.hljs .hljs-attr");
-      return token && getComputedStyle(token).color !== getComputedStyle(token.closest("code")).color;
+      const code = ${fence}?.querySelector("pre.source-excerpt > code.language-${language}.hljs");
+      const key = code?.querySelector(".hljs-attr");
+      const value = code?.querySelector(".hljs-string");
+      if (!key || !value) return false;
+      const plainColor = getComputedStyle(code).color;
+      return getComputedStyle(key).color === plainColor && getComputedStyle(value).color !== plainColor;
     })()`;
     await chrome.waitFor(hasSourceColor(yamlFence, "yaml"));
     await chooseExcerptTab(yamlFence, "Values");

@@ -5711,6 +5711,14 @@ a.tab-btn {
     --kpress-doc-link: var(--link);
     --kpress-code-border: var(--code-border);
   }
+
+  /* Pygments emits a tag token for JSON keys and for YAML keys and directives.
+     YAML mapping colons immediately follow the key in the token stream. */
+  .kpress .kpress-code > code.language-json .kpress-token-nt,
+  .kpress .kpress-code > code.language-yaml .kpress-token-nt:has(+ .kpress-token-p) {
+    --kpress-syntax-tag: var(--text);
+    font-weight: var(--weight-normal);
+  }
 }
 
 /* Corner radius is a host decision, unlike the size ramp KPress owns.
@@ -6238,6 +6246,13 @@ pre.code-block code.hljs {
 .hljs .hljs-variable {
   color: var(--color-syntax-key);
 }
+/* Mapping keys in Source, excerpts, and diffs share the Tree and Values paint.
+   The same Highlight.js token is an accent in other grammars, including HTML. */
+.tok-key,
+.hljs:is(.language-json, .language-yaml, .language-yml) .hljs-attr {
+  color: var(--text);
+  font-weight: var(--weight-normal);
+}
 .hljs .hljs-literal {
   color: var(--color-syntax-bool);
 }
@@ -6644,11 +6659,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);
 }
-/* Shared syntax colors and weights for the structured Tree and Values views. */
-.tok-key {
-  color: var(--text);
-  font-weight: var(--weight-normal);
-}
+/* Shared value colors and weights for the structured Tree and Values views. */
 .tok-string,
 .tok-number,
 .tok-bool,

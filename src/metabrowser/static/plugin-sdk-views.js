@@ -1620,9 +1620,84 @@
   });
   /** @type {TextEncoder | null} */
   let syntaxTextEncoder = null;
-  // Whether the prefetched optional assets have all settled. The event says so once;
-  // this module loads with the first view, which can be after it, so the shell's
-  // prefetch chain also leaves METABROWSER_OPTIONAL_ASSETS_SETTLED behind it.
+  /** @param {boolean} flow */
+  function yamlKeyVariants(flow) {
+    const flowPunctuation = flow ? String.raw`,\[\]{}` : "";
+    const separation = String.raw`[ \t${flowPunctuation}]|$`;
+    const nonSeparator = String.raw`[^\s${flowPunctuation}]`;
+    const plainFirst = String.raw`[^\s,\[\]{}#&*!|>'"%@\x60?:-]`;
+    const plainPart = String.raw`[^\s:#${flowPunctuation}]`;
+    const plainStart = `(?:${plainFirst}|[?:-](?=${nonSeparator}))`;
+    const plain = String.raw`${plainStart}(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
+
+    // A flow entry can follow comments or an explicit-key marker, and a
+    // key can carry a tag and an anchor in either order.
+    const flowGap = String.raw`(?:\s|#[^\r\n]*[\r\n])*`;
+    const flowProperty = String.raw`(?:!<[^>\r\n]+>|!(?!<)[^\s${flowPunctuation}]*|&[^\s${flowPunctuation}]+)(?=\s)`;
+    const entry = flow
+      ? String.raw`(?<=[{[,]${flowGap}(?:\?(?=\s)${flowGap})?(?:${flowProperty}${flowGap}){0,2})`
+      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
+
+    // Check the key's first character before looking back at indentation.
+    // A quoted flow key can touch its value. Plain keys still need a
+    // separator so a scalar such as foo:true keeps its meaning.
+    const quotedSeparator = flow ? "" : `(?=${separation})`;
+    return [
+      { begin: String.raw`(?=${plainStart})${entry}${plain}[ \t]*:(?=${separation})` },
+      { begin: String.raw`(?=")${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`(?=')${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
+    ];
+  }
+
+  // Highlight.js 11.9 shares its ASCII key mode between block and flow
+  // collections. Extend the two contexts separately before they compile.
+  function registerYamlKeys() {
+    const highlighter = global.hljs;
+    if (
+      typeof highlighter?.getLanguage !== "function" ||
+      typeof highlighter.registerLanguage !== "function"
+    ) {
+      return;
+    }
+    /** @typedef {{
+     *   className?: string, scope?: string, variants?: Array<{begin: string}>, contains?: YamlMode[]
+     * }} YamlMode */
+    /** @typedef {Record<string, unknown> & {contains: YamlMode[]}} YamlGrammar */
+    const yaml = /** @type {{rawDefinition?: () => YamlGrammar} | undefined} */ (
+      highlighter.getLanguage("yaml")
+    );
+    if (typeof yaml?.rawDefinition !== "function") {
+      return;
+    }
+    // Autodetection may have compiled the previous definition already.
+    const yamlDefinition = yaml.rawDefinition;
+    highlighter.registerLanguage("yaml", () => {
+      const grammar = yamlDefinition();
+      const block = grammar.contains.find(
+        (mode) => mode.className === "attr" || mode.scope === "attr",
+      );
+      if (block) {
+        const flow = { ...block, variants: yamlKeyVariants(true) };
+        // The two flow collections use one entry mode. Swap its key mode
+        // without changing the surrounding quoting and value rules.
+        for (const collection of grammar.contains) {
+          for (const entry of collection.contains ?? []) {
+            const index = entry.contains?.indexOf(block) ?? -1;
+            if (entry.contains && index >= 0) {
+              entry.contains[index] = flow;
+            }
+          }
+        }
+        block.variants = yamlKeyVariants(false);
+      }
+      return grammar;
+    });
+    global.removeEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  }
+  global.addEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  registerYamlKeys();
+
+  // The shell leaves the terminal flag behind for view helpers that arrive later.
   let syntaxAssetsSettled = global.METABROWSER_OPTIONAL_ASSETS_SETTLED === true;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:optional-assets-loaded", () => {

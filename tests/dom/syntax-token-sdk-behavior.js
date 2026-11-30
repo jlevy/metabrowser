@@ -123,6 +123,8 @@ async function main() {
       load(ready, `${syntaxDir}/${name}`);
     }
   }
+  // An earlier auto-detected block can compile YAML before the view helpers arrive.
+  ready.hljs.highlightAuto("one line of generic text");
   loadSdk(ready);
   const readySyntaxFallbacks = [];
   ready.metabrowser.perf = {
@@ -401,6 +403,64 @@ async function main() {
   const trailing = await ready.metabrowser.highlightSyntax("const value = 1;\n", "javascript");
   check(trailing?.length === 2, "a trailing newline must retain its empty final token line");
 
+  const yaml = String.raw`$schema: "$value"
+café: "café"
+"@context": true
+"say \"Hi\"": "say \"Hi\""
+'can''t': 'can''t'
+config: {"$schema":true,"space key":4,inner:[foo:true,"quoted: scalar"]}
+commented: { # comment before the first key
+  first: true, # comment before the second key
+  &anchor !!str second: false,
+  !<tag:yaml.org,2002:str> &other third: https://example.org
+}
+link: https://example.org
+nested:
+  - café: 12
+ordinary: "$schema"
+`;
+  for (const alias of ["yaml", "yml"]) {
+    const yamlTokens = await ready.metabrowser.highlightSyntax(yaml, alias);
+    assert.equal(yamlTokens?.map((runs) => runs.map((run) => run.text).join("")).join("\n"), yaml);
+    const runs = yamlTokens.flat();
+    const withClass = (kind) =>
+      Array.from(
+        runs.filter((run) => run.classes.includes(kind)),
+        (run) => run.text,
+      );
+    assert.deepEqual(withClass("hljs-attr"), [
+      "$schema:",
+      "café:",
+      '"@context":',
+      String.raw`"say \"Hi\"":`,
+      "'can''t':",
+      "config:",
+      '"$schema":',
+      '"space key":',
+      "inner:",
+      "commented:",
+      "first:",
+      "second:",
+      "third:",
+      "link:",
+      "nested:",
+      "café:",
+      "ordinary:",
+    ]);
+    for (const value of [
+      '"$schema"',
+      '"café"',
+      String.raw`"say \"Hi\""`,
+      "foo:true",
+      '"quoted: scalar"',
+      "https://example.org",
+    ]) {
+      assert.ok(withClass("hljs-string").includes(value), `${alias} keeps ${value} a string`);
+    }
+    assert.deepEqual(withClass("hljs-literal"), ["true", "true", "true", "false"]);
+    assert.deepEqual(withClass("hljs-number"), ["4", "12"]);
+  }
+
   const vendoredEntities = ready.hljs.highlight("&<>\"'", {
     language: "plaintext",
     ignoreIllegals: true,
@@ -522,18 +582,20 @@ async function main() {
   const delayed = createSandbox();
   loadSdk(delayed);
   let settled = false;
-  const pending = delayed.metabrowser
-    .highlightSyntax("const value = 1;", "javascript")
-    .then((value) => {
-      settled = true;
-      return value;
-    });
+  const pending = delayed.metabrowser.highlightSyntax("$schema: one", "yaml").then((value) => {
+    settled = true;
+    return value;
+  });
   await new Promise((resolve) => setTimeout(resolve, 0));
   check(!settled, "syntax request should wait while prefetched assets are pending");
   load(delayed, "src/metabrowser/static/vendor/highlight.min.js");
   delayed.dispatchEvent({ type: "metabrowser:optional-asset-loaded" });
   const delayedLines = await pending;
-  check(Array.isArray(delayedLines), "an individual asset event should settle a ready grammar");
+  assert.equal(
+    delayedLines?.[0]?.find((run) => run.text === "$schema:")?.classes.includes("hljs-attr"),
+    true,
+    "a pending token request uses the extended grammar when the library arrives",
+  );
 
   const unavailable = createSandbox();
   loadSdk(unavailable);
