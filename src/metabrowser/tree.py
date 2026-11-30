@@ -628,8 +628,16 @@ def _build_inventory_subtree(
             # by itself prove that a directory has no visible leaf entries.
             # At a lazy boundary, leave emptiness unknown until its children
             # are loaded instead of dimming a link-only directory as empty.
+            # A directory with its totals but an unknown `empty` is one whose listing the
+            # provider could not complete, as an unreadable one (D1): its loaded children
+            # are not all it holds, so it is neither empty nor known to be childless, at a
+            # lazy boundary or below it.
+            listing_incomplete = entry.total_files is not None and entry.empty is None
             is_empty = (
-                entry.total_files == 0 and children is not None and _subtree_is_empty(children)
+                not listing_incomplete
+                and entry.total_files == 0
+                and children is not None
+                and _subtree_is_empty(children)
             )
             if children is not None and not ignored and _subtree_is_all_gitignored(children):
                 ignored = True
@@ -659,7 +667,7 @@ def _build_inventory_subtree(
                 "has_children": (
                     (inv_child_count > 0 or entry.empty is not True)
                     if children is None
-                    else bool(children)
+                    else bool(children) or listing_incomplete
                 ),
                 "children": children,
             }

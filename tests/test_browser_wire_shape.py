@@ -27,6 +27,8 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from metabrowser import paths_safe
 from metabrowser.events import (
     EventEnvelope,
@@ -37,7 +39,13 @@ from metabrowser.events import (
     _event_to_dict,
     encode_sse,
 )
-from metabrowser.inventory_engine.contract import DirectoryProjection, DirectoryQuery, ReadRequest
+from metabrowser.inventory_engine.contract import (
+    DirectoryProjection,
+    DirectoryQuery,
+    EntryType,
+    InventoryEntry,
+    ReadRequest,
+)
 from metabrowser.tree import (
     _build_inventory_subtree,
     _dir_tree,
@@ -226,7 +234,9 @@ def test_build_inventory_subtree_pending_total_files_is_not_empty() -> None:
     ``empty: True`` — that was painting every dir gray during
     inventory startup, and a later ``fs.change`` patch couldn't
     clear the class because the SPA's cell patcher doesn't touch
-    classList. Only a finalized ``total_files == 0`` is empty."""
+    classList. Only a finalized ``total_files == 0`` is empty, and a finalized record
+    says whether it is (``FsEntry.empty``); one that does not is a directory whose
+    listing did not complete."""
 
     pending = FsEntry(
         path="pending_dir",
@@ -253,6 +263,7 @@ def test_build_inventory_subtree_pending_total_files_is_not_empty() -> None:
         mtime_hash="",
         active=False,
         total_files=0,
+        empty=True,
     )
     finalized_nonempty = FsEntry(
         path="full_dir",
@@ -266,6 +277,7 @@ def test_build_inventory_subtree_pending_total_files_is_not_empty() -> None:
         mtime_hash="",
         active=False,
         total_files=3,
+        empty=False,
     )
     by_parent: dict[str, list[Any]] = {
         "": [pending, finalized_empty, finalized_nonempty],
@@ -368,3 +380,58 @@ def test_fs_change_wire_payload_omits_write_token() -> None:
         frame = encode_sse(EventEnvelope(id=1, event=change)).decode()
         assert "write_token" not in frame
         assert "generation" not in frame
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_a_directory_whose_listing_did_not_complete_is_unknown_at_every_depth(
+    depth: int,
+) -> None:
+    """A directory reported with its totals but an unknown `empty` is one its provider
+    could not list completely, as an unreadable one (D1). Whether the tree loads below
+    it or stops at it, it is never marked empty and always offers its children, so the
+    same folder does not read as unknown at one depth and empty at the next (end-to-end
+    B7)."""
+
+    entries = [
+        InventoryEntry(
+            path="locked",
+            parent="",
+            name="locked",
+            type=EntryType.DIRECTORY,
+            ext="",
+            size=0,
+            mtime_ns=0,
+            total_files=0,
+            total_size=0,
+            unignored_files=0,
+            unignored_size=0,
+            newest_mtime_ns=0,
+            empty=None,
+        ),
+        InventoryEntry(
+            path="hollow",
+            parent="",
+            name="hollow",
+            type=EntryType.DIRECTORY,
+            ext="",
+            size=0,
+            mtime_ns=0,
+            total_files=0,
+            total_size=0,
+            unignored_files=0,
+            unignored_size=0,
+            newest_mtime_ns=0,
+            empty=True,
+        ),
+    ]
+    nodes = {
+        node["name"]: node
+        for node in build_inventory_tree_from_entries(
+            entries=entries, parent_rel="", max_depth=depth
+        )
+    }
+    assert (nodes["locked"]["has_children"], "empty" in nodes["locked"]) == (True, False)
+    assert (nodes["hollow"]["has_children"], nodes.get("hollow", {}).get("empty")) == (
+        False,
+        None if depth == 1 else True,
+    )

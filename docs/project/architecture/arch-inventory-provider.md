@@ -373,7 +373,8 @@ holds a provider to each rule below with the discovery gate.
   `empty` is `None` while they are pending too, but is a fact of its own once they are
   set: `True` or `False` where the provider knows whether the directory holds anything,
   and `None`, unknown, where it cannot tell, as fdu reports a directory that holds no
-  file and whose listing it could not complete.
+  file and whose listing it could not complete; the host shows such a directory neither
+  empty nor childless at any depth.
   So `total_files is None`, never `empty is None`, is what marks a directory pending.
   A pending directory’s `mtime_ns` is not its newest file’s yet either.
   Every ancestor of a pending directory is pending, so the root is pending until
