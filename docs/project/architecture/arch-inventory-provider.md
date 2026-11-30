@@ -287,9 +287,7 @@ Symlinks are visible leaves but do not contribute to regular-file totals.
 A directory’s `mtime_ns` and `newest_mtime_ns` are the newest modification time of any
 regular file below it, and 0 when it holds none: neither a symlink’s time nor the
 directory’s own counts (`test_provider_directory_times_are_their_newest_regular_file`).
-That case pins `mtime_ns` at discovery only, because the Python store keeps a
-directory’s discovered `mtime_ns` through a live change while `newest_mtime_ns` moves;
-an expected failure in `tests/test_python_inventory_provider.py` records the gap.
+That case pins both at discovery and after a live change.
 The contract does not expose special filesystem objects because the browser wire cannot
 represent them; every provider excludes them rather than reclassifying them as regular
 files. Hidden components outside the exact-name allowlist are pruned from scope.
