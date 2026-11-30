@@ -3,10 +3,11 @@ type: is
 id: is-01kxnx985gd2k5epmcswersqdk
 title: Post-v0.1 MetaBrowser core roadmap
 kind: epic
-status: open
+status: in_progress
 priority: 2
-version: 34
+version: 35
 spec_path: TODO.md
+delegate: codex@spud10.local
 labels:
   - roadmap
   - linear
@@ -41,8 +42,11 @@ child_order_hints:
   - is-01m03tsgc3m7e530qfhpdj92tb
   - is-01m7ckp6950rtaehpvzv0cg2wd
   - is-01m7p9mbrvcda53samf39e6xq0
+hold: null
+hold_until: null
 created_at: 2026-07-16T16:48:44.719Z
-updated_at: 2026-11-20T19:15:00.604Z
+updated_at: 2026-11-30T02:35:20.546Z
+started_at: 2026-11-30T02:35:20.544Z
 extensions:
   linear:
     id: 4bf23327-faca-40ed-b28b-0b3870993e50
