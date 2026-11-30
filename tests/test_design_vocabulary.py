@@ -1598,7 +1598,7 @@ _TYPE_SCALE_TOKENS = frozenset(
     }
 )
 _TYPE_SCALE_VALUE = re.compile(
-    r"var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\)"
+    r"(?:inherit|var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\))"
 )
 
 
@@ -1611,8 +1611,8 @@ def _sheet_name(sheet: Path) -> str:
 def test_font_sizes_come_from_the_type_scale() -> None:
     """No literal font size at a use site, as "Type Scale" says, or a reason named above.
 
-    And no size outside the ramp: a `var()` names one of its tokens, never a variable of its
-    own that a stylesheet sets to whatever it likes.
+    Named sizes take a ramp token. Inherited sizes take the containing text role, as
+    inline code does in a rendered document.
 
     A plugin's stylesheet is held to it too: it consumes the host's tokens, so a change to
     the ramp reaches it. `font` shorthands count, since they set a size just the same.

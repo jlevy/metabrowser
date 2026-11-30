@@ -341,6 +341,7 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
+| Inline code | Inherits the containing text’s size | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
 | Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -360,26 +361,30 @@ Document (rendered prose) sizes are a single token:
   Anything a reader reads as prose takes it, a pull request’s description and comments
   as much as a README, so the same text is the same size wherever it appears.
 
-Everything else inside a rendered document, such as secondary text, table cells,
-captions, footnotes, and code at every tier, belongs to KPress’s ramp, which it derives
-from this one value through `--kpress-host-font-size-base` on `:root`. Chrome-context
-monospace is a separate concern and uses `--mono-block-font-size`. Diff row reservation
-uses the same token and line-height as the rendered rows, so deferred mounting reserves
-the height the code occupies.
-Browser zoom scales the whole interface; changing the browser’s root font preference
-does not selectively enlarge diff code.
+KPress derives the sizes of secondary text, table cells, captions, footnotes, and code
+blocks from `--kpress-host-font-size-base` on `:root`. Its graded families preserve the
+size differences among these contexts.
+The Contents label uses `--label-font-size` to match app labels.
 
-Do not add a host token that restates a ratio KPress already owns.
-KPress ships *graded families*, secondary text at `small`, `smaller`, and `tiny` and
-code at `mono`, `mono-small`, and `mono-tiny`, and steps each by context, because the
-smaller tiers land where the surrounding text is already reduced.
-A host token collapses the whole family onto one size: a flat mono ratio sets inline
-code in a table cell larger than the cell’s prose, and a flat secondary ratio shrinks
-table text well under the size KPress intends.
+Inline code inherits the computed size of the text around it and uses the shared
+monospace face. A heading keeps its scale even when an identifier is nested in a link,
+and code in a table cell follows the cell’s text.
+The same rule applies to rendered Markdown in comparisons, commit bodies, and plugin
+prose.
 
-The bridge keeps one size override, because it is a real design difference: the CONTENTS
-label uses `--label-font-size` so it matches app labels.
-When adding a size, extend the ramp and its comment; do not create a one-off.
+Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
+same token and line-height as the rendered rows, so deferred mounting reserves the
+height the code occupies.
+Browser zoom scales the whole interface.
+Diff code uses the app’s type scale even when the browser’s root font preference
+changes.
+
+Use the ramp for new size roles.
+Keep KPress’s graded sizes on its existing base-size hook.
+
+`test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
+`tests/test_prose_faces_chrome.py` checks the inline size and face against the
+surrounding text and checks that code blocks keep their size roles.
 
 `test_font_sizes_come_from_the_type_scale` in `tests/test_design_vocabulary.py` holds
 every stylesheet the app ships to this, plugins included.

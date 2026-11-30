@@ -87,7 +87,9 @@ _METAB = Path(sys.executable).with_name("metab")
 # which is all 8 under the sans reading font and the 4 chrome probes under the serif one;
 # and in each set, under the sans reading font, that each of the 6 h2s keeps its size,
 # weight and margins: 4 * (3 + 8 + 6 + 1) + 8 + 4 + 2 * 6.
-CHECKS = 96
+# Each pass also compares 16 inline and block code runs with their containing text
+# or block-size role, and compares their computed family with the shared mono face.
+CHECKS = 96 + 4 * 16
 # The rendered diff session's checks: in each of its four passes, on each of its 2 pages,
 # that KPress's document.css loaded from the local version's address and that the diff
 # warned of nothing, and the face of the added paragraph, which in the clean set under the
@@ -99,12 +101,15 @@ def _repository(root: Path) -> str:
     """A repository with a document, a README, and a commit with a body; its commit ID."""
 
     (root / "doc.md").write_text(
-        "# Document\n\nA paragraph of document prose, in the Document view.\n\n"
-        "## A document section\n\nMore of the document.\n",
+        "# Document (`settings`)\n\nA paragraph of document prose, in the Document view.\n\n"
+        "## A document section [`reload`](doc.md)\n\n"
+        "Read the *`output`* value.\n\n"
+        "| Name `key` |\n| --- |\n| Sample `value` |\n\n"
+        "```text\nexample --version\n```\n",
         encoding="utf-8",
     )
     (root / "README.md").write_text(
-        "# Faces\n\nA paragraph of README prose, on the Overview.\n\n"
+        "# Faces (`guide`)\n\nA paragraph of README prose, on the Overview. Use `help`.\n\n"
         "## A README section\n\nMore of the README.\n",
         encoding="utf-8",
     )
@@ -129,7 +134,7 @@ def _repository(root: Path) -> str:
             "-m",
             "Add the documents",
             "-m",
-            "A commit body paragraph, under the subject.",
+            "A commit body paragraph, under the subject. Use `check`.",
         ],
         check=True,
     )
