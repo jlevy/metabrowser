@@ -11,7 +11,10 @@ mismatch stops the comparison, and the route it names is where to look.
 
 What is left out of a digest is what names the provider rather than the files: the
 fields in `PROVIDER_FIELDS`, each with its reason. Anything else that differs is a
-finding, timestamps included, because both providers stat the same files.
+finding, timestamps included, because both providers stat the same files. Every process
+of one comparison reads the wall clock as one instant, taken once (`--as-of-ns`), so a
+route that cuts its answer at the request's clock, as the root tallies' recency bands
+do, cuts it at the same place for every provider, whenever each process runs.
 
 Usage::
 
@@ -30,16 +33,19 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, cast
+from unittest import mock
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parent.parent
 
 # The inventory-backed answers a browser builds a folder view from: root tallies, rows to
 # a depth the tree shows, a grouped tree, the Overview rollup, Recent, the Quick File
-# catalog, and the index metadata. Age groups are left out on purpose: their bands cut
-# at the request's clock, which moves between one provider's process and the next.
+# catalog, and the index metadata. Age groups are left out: a grouped tree by age is the
+# grouped tree by type's machinery cut at a clock, which the root tallies' recency bands
+# already hold to one instant.
 ROUTES: tuple[str, ...] = (
     "/api/tree?depth=0",
     "/api/tree?depth=3",
@@ -118,9 +124,11 @@ async def digest_routes(
 
 
 def digest_in_fresh_process(
-    root: Path, provider: str, routes: tuple[str, ...], index_timeout_s: float
+    root: Path, provider: str, routes: tuple[str, ...], index_timeout_s: float, *, as_of_ns: int
 ) -> dict[str, Any]:
-    """Run :func:`digest_routes` for *provider* in its own interpreter and read it back."""
+    """Run :func:`digest_routes` for *provider* in its own interpreter, reading the wall
+    clock as *as_of_ns* throughout, and read it back. Every provider a comparison digests
+    is given the same instant."""
 
     environment = os.environ.copy()
     environment["METABROWSER_INVENTORY_PROVIDER"] = provider
@@ -133,6 +141,8 @@ def digest_in_fresh_process(
         provider,
         "--index-timeout",
         str(index_timeout_s),
+        "--as-of-ns",
+        str(as_of_ns),
         *(argument for route in routes for argument in ("--route", route)),
     ]
     completed = subprocess.run(
@@ -173,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--index-timeout", type=float, default=INDEX_TIMEOUT_S)
     parser.add_argument("--json", type=Path, help="also write the digests here")
     parser.add_argument("--one", help=argparse.SUPPRESS)
+    parser.add_argument("--as-of-ns", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     root = cast("Path", args.root).expanduser().resolve()
     if not root.is_dir():
@@ -181,7 +192,12 @@ def main(argv: list[str] | None = None) -> int:
     timeout = cast("float", args.index_timeout)
     one = cast("str | None", args.one)
     if one is not None:
-        result = asyncio.run(digest_routes(root, routes, provider=one, index_timeout_s=timeout))
+        as_of_ns = cast("int | None", args.as_of_ns)
+        if as_of_ns is None:
+            raise SystemExit("--one runs only with the --as-of-ns its comparison chose")
+        # The routes read `time.time_ns()` for the instant their recency bands cut at.
+        with mock.patch("time.time_ns", return_value=as_of_ns):
+            result = asyncio.run(digest_routes(root, routes, provider=one, index_timeout_s=timeout))
         print(json.dumps(result))
         return 0
 
@@ -193,7 +209,11 @@ def main(argv: list[str] | None = None) -> int:
     providers = [
         resolve_inventory_provider(name).value for name in cast("list[str]", args.provider)
     ] or [DEFAULT_INVENTORY_PROVIDER.value]
-    results = [digest_in_fresh_process(root, name, routes, timeout) for name in providers]
+    as_of_ns = time.time_ns()
+    results = [
+        digest_in_fresh_process(root, name, routes, timeout, as_of_ns=as_of_ns)
+        for name in providers
+    ]
     mismatched = mismatched_routes(results)
     report = {"root": str(root), "results": results, "mismatched_routes": mismatched}
     output = cast("Path | None", args.json)

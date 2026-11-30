@@ -10,6 +10,7 @@ installed (``tests/fdu_lane.py``); ``make test-fdu`` runs it.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -33,9 +34,10 @@ def test_fdu_digests_each_corpus_as_python_does_but_for_its_listed_differences(
     tmp_path: Path, corpus: str
 ) -> None:
     root = CORPORA[corpus](tmp_path)
+    as_of_ns = time.time_ns()
     results = [
         inventory_digest.digest_in_fresh_process(
-            root, provider.value, inventory_digest.ROUTES, _INDEX_TIMEOUT_S
+            root, provider.value, inventory_digest.ROUTES, _INDEX_TIMEOUT_S, as_of_ns=as_of_ns
         )
         for provider in (InventoryProvider.PYTHON, InventoryProvider.FDU)
     ]
