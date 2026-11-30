@@ -81,7 +81,7 @@ Once a server has written a log, `metab --event-log --walk` lists its segments.
 | `--check-api` | Run the navigation scenario as a pass or fail check |
 | `--no-serve` | Clone or reuse a Git source in the cache, and serve nothing |
 | `--remote HOST` | Serve a directory on another machine through an SSH tunnel |
-| `--plugins`, `--plugin NAME`, `--doctor` | List, show, or validate plugins |
+| `--plugins`, `--plugin NAME`, `--doctor` | Inspect plugins or diagnose the installation |
 | `--present` | Open a folder, a file, or a GitHub URL in the [macOS app](macos-app.md) or a browser |
 | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | List or change the [recent targets](#recent-targets) |
 | `--cache-list`, `--cache-clean` | Inspect, preview, or apply [repository cache cleanup](#repository-cache-cleanup) |
@@ -513,7 +513,8 @@ metab ./repo --diff <revision> --diff-check               # rebuild and verify
 metab ./notes --check-api    # pass or fail for the navigation requests
 metab --plugins              # list accepted plugins and discovery errors
 metab --plugin agents        # show Agent Session Browser's resolved manifest
-metab --doctor               # validate plugins and check the rest of the setup
+metab --doctor               # health, capability limits, and remedies
+metab --doctor --json        # the same report for scripts and agents
 ```
 
 `--check-api` runs the browser’s navigation sequence against `ROOT`, prints each step,
@@ -523,6 +524,8 @@ All three plugin modes accept `--plugins-dir` and `--json`. The JSON inventory i
 both `plugins` and `errors`. Discovery errors leave the accepted plugins in the output
 and set a nonzero exit status.
 See [inspecting plugins](plugins.md#inspecting-plugins).
+[Diagnose Your Setup](installation.md#diagnose-your-setup) explains how to choose the
+right runtime, use the remedies, and share a report with an agent.
 
 After its verdict, `--doctor` reports what GitHub work needs from `gh`: the `gh` on
 `PATH` and its version, the account it is signed in to, that account’s token scopes, and
@@ -579,13 +582,15 @@ what the app was launched with.
 Run from the app’s Check Setup…, a `METABROWSER_CONFIG_DIR` the app was launched with is
 the one its servers use, and no warning.
 
-A `problem` stops `metab` from serving a folder, so it is also listed with the plugin
-problems and makes the exit status 1; a `warning` never changes it.
+A `problem` makes Doctor exit 1. The corresponding check explains which operation is
+affected. A `warning` leaves the exit status unchanged.
 A configuration directory with a problem is listed once, though `--present` reads its
-settings there too. None of these opens a network connection, and none checks uv, which
-`metab` never runs. With `--json`, the plugins, `open_in`, and these checks are the
-`checks` list, whose shape [`cli/doctor.py`](../src/metabrowser/cli/doctor.py)
-documents, and `github` has its step as a `remedy` of the same shape; the
+settings there too. The setup checks are local.
+GitHub CLI may contact GitHub during its sign-in check.
+Doctor reports what it observes and leaves the configuration and tools untouched.
+With `--json`, the plugins, `open_in`, and these checks are the `checks` list, whose
+shape [`cli/doctor.py`](../src/metabrowser/cli/doctor.py) documents, and `github` has
+its step as a `remedy` of the same shape; the
 [macOS app’s Check Setup…](macos-app.md#checking-the-setup) reads them.
 
 ## Presenting a Target: `--present`

@@ -62,6 +62,7 @@ import SwiftUI
 struct PluginsView: View {
     let runtime: RuntimeModel
     let model: PluginListModel
+    let openBuiltinPlugins: (URL) -> Void
 
     /// The list's height: about ten plugins, and the rest scroll.
     static let listHeight: CGFloat = 340
@@ -78,12 +79,16 @@ struct PluginsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                 HStack {
                     Button("Refresh") { model.refresh() }.disabled(model.isDiscovering)
+                    Button("Open Built-in Plugins Folder") {
+                        if let directory = builtinPluginsDirectory { openBuiltinPlugins(directory) }
+                    }
+                    .disabled(builtinPluginsDirectory == nil)
                     if case .inventory(let inventory) = model.answer {
                         Text(Self.count(inventory)).foregroundStyle(.secondary)
                     }
                 }
             } else {
-                Text("No metab is selected, so no plugins are listed. Settings > Runtime finds or chooses one.")
+                Text("No metab is selected, so no plugins are listed. Settings > Setup finds or chooses one.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -92,6 +97,11 @@ struct PluginsView: View {
         .frame(width: SettingsTab.width, alignment: .topLeading)
         .onAppear { model.show(runtime.setup) }
         .onChange(of: runtime.setup) { _, setup in model.show(setup) }
+    }
+
+    private var builtinPluginsDirectory: URL? {
+        guard model.setup == runtime.setup, case .inventory(let inventory) = model.answer else { return nil }
+        return inventory.builtinPluginsDirectory
     }
 
     @ViewBuilder private var list: some View {

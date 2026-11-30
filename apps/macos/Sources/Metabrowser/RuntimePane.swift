@@ -2,7 +2,7 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// What Settings > Runtime shows: the `metab` in use, the tools handed to it, and what
+/// What Settings > Setup shows: the `metab` in use, the tools handed to it, and what
 /// discovery looked at. The Plugins pane reads `setup` too.
 @Observable final class RuntimeModel {
     var setup: RuntimeSetup?
@@ -21,10 +21,10 @@ struct RuntimeActions {
     /// Refresh: runtime discovery again.
     var refresh: () -> Void
     var choose: () -> Void
-    var revealLogsFolder: () -> Void
+    var openLogsFolder: () -> Void
 }
 
-/// Settings > Runtime.
+/// Settings > Setup.
 struct RuntimeView: View {
     let model: RuntimeModel
     let actions: RuntimeActions
@@ -33,9 +33,9 @@ struct RuntimeView: View {
     /// finds no `metab` lists each directory of the login shell's `PATH`
     /// (`RuntimeDiscovery`), dozens on some Macs, under the setup guide's notices, and the
     /// pane outgrew the height the window is placed for (`CheckSetupView.height`), which put
-    /// Reveal Logs Folder and the help link below a small screen's edge. Measured on
-    /// 2026-11-24 with 40 places and three notices (`SettingsWindowTests`): the pane is
-    /// 431 pt with this cap and 861 pt without it.
+    /// Open Logs Folder and the help link below a small screen's edge. Measured on
+    /// 2026-11-24 with 40 places and three notices (`SettingsWindowTests`): the runtime pane was
+    /// 431 pt with this cap and 861 pt without it, before the restore preference joined Setup.
     static let placesLookedHeight: CGFloat = 130
 
     var body: some View {
@@ -64,7 +64,7 @@ struct RuntimeView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Places looked").foregroundStyle(.secondary)
                     ScrollView(.vertical) {
-                        Text(model.tried.map { "\($0.path) — \(Self.describe($0.result))" }.joined(separator: "\n"))
+                        Text(Self.placesLooked(model.tried))
                             .font(.system(size: 11, design: .monospaced))
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -76,9 +76,11 @@ struct RuntimeView: View {
             }
             Divider()
             HStack {
-                Button("Reveal Logs Folder", action: actions.revealLogsFolder)
+                Button("Open Logs Folder", action: actions.openLogsFolder)
                 Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
             }
+            Divider()
+            WindowPreferencesView()
         }
         .padding(20)
         .frame(width: SettingsTab.width, alignment: .leading)
@@ -124,6 +126,11 @@ struct RuntimeView: View {
             ProgressView().controlSize(.small)
             Text(text)
         }
+    }
+
+    /// Setup and the no-runtime diagnostic report describe the same discovery outcomes.
+    static func placesLooked(_ tried: [CandidateOutcome]) -> String {
+        tried.map { "\($0.path) — \(describe($0.result))" }.joined(separator: "\n")
     }
 
     static func describe(_ result: CandidateResult) -> String {

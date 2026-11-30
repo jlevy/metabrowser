@@ -103,6 +103,37 @@ make install
 uv --config-file uv.toml run --frozen metab ./path/to/directory
 ```
 
+## Diagnose Your Setup
+
+Run Doctor with the same `metab` and environment that encountered the issue:
+
+```shell
+metab --doctor
+metab --doctor --json
+```
+
+The first command gives a readable report.
+The second gives the same checks as JSON for scripts and agents.
+The report identifies the installation, how it found relevant settings and tools, which
+capabilities are affected, and any commands or documentation that can help.
+An exit status of zero can include warnings.
+Use the row for the operation that failed to choose a remedy.
+[Diagnostics](command-line.md#diagnostics-and-plugins) describes what the checks cover.
+
+If the problem is in the desktop app, run
+[Check Setup](macos-app.md#checking-the-setup).
+The app may select a different executable or environment from your terminal.
+If `metab` itself cannot run, use
+[Setup](macos-app.md#what-the-app-shows-without-a-usable-metab) or
+[repair the installation](#install-metab).
+
+When asking an agent for help, give it the operation that failed, the selected
+executable and version, and the Doctor report or command shown by Check Setup.
+Review the report for private paths, account names, or sensitive text from a tool or
+plugin before sharing it.
+After applying the relevant remedy, rerun Doctor with the same setup and retry the
+original operation.
+
 ## Git and GitHub Setup
 
 Git and the GitHub CLI (`gh`) are separate tools; installing Metabrowser installs
@@ -143,13 +174,9 @@ gh --version
 gh auth status --active --hostname github.com
 ```
 
-`metab --doctor` runs the same check Metabrowser runs before GitHub work and prints
-`gh`’s path and version, the account, its token scopes, and the step that fixes a
-problem. It also checks Git against both floors, `metab` itself, and the configuration
-and cache directories ([Diagnostics](command-line.md#diagnostics-and-plugins)), so it is
-the first thing to run when something does not work.
-A private repository needs a token with the `repo` scope, which `gh auth login` grants
-by default.
+[Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by
+`metab`. A private repository needs a token with the `repo` scope, which `gh auth login`
+grants by default.
 
 If `gh` says you are not signed in, run `gh auth login --hostname github.com` and check
 again. A saved login is enough; for headless use `gh` also reads an

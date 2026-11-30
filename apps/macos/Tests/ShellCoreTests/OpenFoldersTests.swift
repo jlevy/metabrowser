@@ -194,9 +194,9 @@ import Testing
     }
 
     @Test func backgroundFoldersSurviveASaveAndALoad() throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "metabrowser-\(UUID().uuidString)")
+        let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = SessionStore(directory: directory)
+        let store = SessionStore(directory: directory.appending(path: "session", directoryHint: .isDirectory))
         let session = SavedSession(
             windows: [window(["/a"])],
             background: [SavedPage(root: "/b", page: .view(of: "notes.md")), savedPage("/c")])

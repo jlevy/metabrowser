@@ -275,7 +275,7 @@ and the server, which resolves the link against its mirror, announces the right 
   A network failure can come minutes into a first clone’s fetch (`timed_out`), which a
   retry would start again from zero while holding the repository launch gate; a rate
   limit asks for fewer requests; a server error is GitHub’s to fix; and without `gh`
-  nothing changes until Refresh in Settings > Runtime, which restarts nothing.
+  nothing changes until Refresh in Settings > Setup, which restarts nothing.
   The recheck runs the start again, since no route reports the sign-in yet, so each
   switch back to the app while a not-found failure stands costs GitHub that failure’s
   requests: the provider’s size check, when `gh` is found, and the probe of the origin,
@@ -392,7 +392,7 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Runtime >
+`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
 Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
 `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
 shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
@@ -455,11 +455,11 @@ running servers’ environment before the app notices.
 
 ### First Run
 
-When a search finds no usable `metab`, Settings > Runtime shows the required version,
-any discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The
-app asks a uv that passes `ExecutableTrust` where `metab` will appear
-(`uv tool dir --bin`), watches there and every place discovery looks, and when `metab`
-appears searches again and opens the folders that were waiting.
+When a search finds no usable `metab`, Settings > Setup shows the required version, any
+discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The app
+asks a uv that passes `ExecutableTrust` where `metab` will appear (`uv tool dir --bin`),
+watches there and every place discovery looks, and when `metab` appears searches again
+and opens the folders that were waiting.
 
 ### Check Setup…
 
@@ -469,15 +469,11 @@ environment (`DoctorRun`, `ChildEnvironment`), bounded by
 `RuntimeDiscovery.doctorTimeout`. It reads the report as rows (`DoctorReport`): each
 entry of `checks`, the plugins and `open_in` among them, then the `github` object, whose
 shapes `cli/doctor.py` documents.
-The app decodes these objects and their `remedy` fields using `CodingKeys`. The runtime
-row uses the README link for setup.
-The tab also offers that link when a check cannot run or an older runtime provides no
-checks. It shows the rows as one block of plain text (`DoctorReport.text(after:)`, the
-text Copy Report copies), each row as `metab --doctor` prints a check, in a read-only,
-selectable `NSTextView` (`ReportTextView`), so the text wraps and scrolls as text does
-and any part of it copies as plain text.
-It was a grid of rows, in which a detail that wrapped drew taller than the space the
-grid gave it and ran over the next check; a text view lays out and draws the same lines.
+The app decodes these objects and their `remedy` fields using `CodingKeys`. The view
+shows the selected runtime and exact command and formats each row with its status,
+summary, details, and remedy.
+The user can copy the report for investigation, and the pane shows available process
+output when there is no usable report.
 `DoctorRun.spec` names the app’s own bundle in `METABROWSER_DOCTOR_APP`, so the `metab`
 row compares with this build’s floor rather than the app LaunchServices finds first.
 The doctor reads only that bundle’s `Info.plist`; the `open_in` row keeps a terminal’s

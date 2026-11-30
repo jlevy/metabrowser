@@ -46,7 +46,7 @@ folder="$(mktemp -d)"
 1. **Which build.** `dev_open -a "$app" "$folder"`, then Metabrowser > About
    Metabrowser. Below the version is “Development build · VERSION (BUILD) · COMMIT”, the
    commit with `-dirty` for uncommitted changes.
-   The Dock shows the canary icon, and Help > Reveal Logs Folder opens `$logs`.
+   The Dock shows the canary icon, and Help > Open Logs Folder opens `$logs`.
 2. **Health check.** With the folder open, find its server (`pgrep -f -- "--no-open"`)
    and stop it without ending it: `kill -STOP PID`. Bring the folder back (Command-click
    a link in it, or open the folder again).
@@ -71,7 +71,7 @@ folder="$(mktemp -d)"
 6. **A `metab` the app does not run.** Quit, forget the saved runtime
    (`defaults delete io.github.jlevy.metabrowser.dev`),
    `printf '#!/bin/sh\necho metab 9.9.9\n' > /tmp/metab; chmod +x /tmp/metab`, and
-   `dev_open --env METABROWSER_METAB=/tmp/metab -a "$app"`. Settings > Runtime > Places
+   `dev_open --env METABROWSER_METAB=/tmp/metab -a "$app"`. Settings > Setup > Places
    looked lists `/tmp/metab` as not run because `/private/tmp` can be changed by every
    account, the log says “not running /tmp/metab”, and the runtime is not 9.9.9. Choose
    metab… and `/tmp/metab` then uses it, saying it runs because you chose it.
@@ -253,7 +253,7 @@ LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 
    Terminal clone ends, Retry opens it from the cache.
 9. **Launched by a link.** Quit the app, then `dev_open -b "$APP_ID" "$REPO"`: the app
    starts and opens the repository’s window, and no Open panel appears over it.
-10. **No runtime yet.** In Settings > Runtime, choose a file that is not a `metab`, then
+10. **No runtime yet.** In Settings > Setup, choose a file that is not a `metab`, then
     send a link: Settings says no `metab` is usable and no window opens; choose this
     checkout’s `.venv/bin/metab`, and the link opens.
 11. **A `metab` without `--present`.** Choose a `metab` built before `--present`, such
@@ -399,7 +399,7 @@ What the panel decides is unit-tested in `OpenURLPanelTests`, and against the re
 8. **A repository the cache does not hold.** A small public repository you have never
    opened: the panel closes, and the confirmation of GitHub Links check 4 appears.
 9. **No runtime yet.** As in GitHub Links check 10, choose a file that is not a `metab`
-   in Settings > Runtime, then Open URL… `$REPO`: the panel closes and no window opens;
+   in Settings > Setup, then Open URL… `$REPO`: the panel closes and no window opens;
    choose this checkout’s `.venv/bin/metab`, and the repository opens.
 10. **Editing.** Command-V and Edit > Paste paste into the field, and Command-A selects
     its text.
@@ -687,7 +687,7 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
    highlights it, and Command-G moves to the next match.
    Zoom In (Command-=) and Zoom Out (Command-Minus) zoom the page, and Actual Size
    (Command-0) restores it.
-3. **The server’s items.** File > Reveal Server Log shows `a`’s log in Finder, File >
+3. **The server’s items.** File > Open Server Log shows `a`’s log in Metabrowser, File >
    Open in Default Browser opens the page in the default browser, and File > Restart
    Server (Option-Command-R) starts `a`’s server again, after which the window shows
    `deep.md`.
@@ -798,7 +798,7 @@ How the app reads `metab --doctor --json` is unit tested (`DoctorReportTests`, w
 reads the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
 `SettingsWindowTests` presses the tabs through accessibility and copies part of the
 report; these check the window as a person uses it, in light and dark appearance.
-Choose the checkout’s `.venv/bin/metab` in Settings > Runtime first.
+Choose the checkout’s `.venv/bin/metab` in Settings > Setup first.
 
 ```shell
 real="$PWD/.venv/bin/metab"
@@ -806,8 +806,9 @@ stand_in="$HOME/.metab-check-setup"
 mkdir -p "$stand_in"
 ```
 
-1. **The tabs.** Metabrowser > Settings… opens at General, with General, Runtime,
-   Plugins, and Check Setup along the toolbar.
+1. **The tabs.** Metabrowser > Settings… opens at Setup, with Setup, Plugins, and Check
+   Setup along the toolbar.
+   Setup includes runtime discovery and the session restore preference.
    Click each: the window takes the tab’s size with its top edge still, and nothing in a
    tab overlaps. With Full Keyboard Access on, Tab reaches the tabs and the controls in
    order and Space presses them.
@@ -818,19 +819,19 @@ mkdir -p "$stand_in"
    and counts them below.
    Switch tabs and back: the list shows at once, without discovering again.
    Refresh discovers them again.
+   **Open Built-in Plugins Folder** opens the installed folder for the selected runtime
+   in Metabrowser.
 
 3. **A clean report.** Help > Check Setup…. Settings comes forward at Check Setup, and
-   within seconds it says there are no problems, then shows the report as text: the
-   development build, the oldest `metab` it runs, and the checkout’s `metab`, then
-   `plugins`, `open_in`, `metab`, `git`, `config`, `cache`, `event_log`, and `github`,
-   each `ok`, with nothing overlapping at any window width.
-   The `metab` check’s app detail names this development build and the `metab` it runs,
-   even with a release app installed too.
-   Drag across a few lines in the middle of the report, Command-C, then `pbpaste` prints
-   exactly those lines.
-   Scroll down a little and Refresh while they are selected: when the new report
-   arrives, the same lines are still selected and the report has not moved.
-   Copy Report, then `pbpaste` prints the whole report.
+   within seconds it shows the selected executable, version, and copyable command.
+   The report has labeled status rows for `plugins`, `open_in`, `metab`, `git`,
+   `config`, `cache`, `event_log`, and `github`, each `ok`, with nothing overlapping at
+   any window width. The `metab` check’s app detail names this development build and the
+   `metab` it runs, even with a release app installed too.
+   **Copy Command** gives the selected executable and `--doctor --json`. **Raw Report**
+   gives selectable text.
+   **Copy Report** includes the invocation and the visible diagnostics for an agent.
+   **Run Doctor Again** refreshes the result.
 
 4. **A problem with its check.** Choose a stand-in that points the cache somewhere
    `metab` refuses:
@@ -840,9 +841,9 @@ mkdir -p "$stand_in"
    chmod 755 "$stand_in/metab"
    ```
 
-   then Settings > Runtime > Choose metab… and `$stand_in/metab`. Settings > Check
-   Setup: the heading says `metab` found problems, `cache` is a problem with the
-   override’s message, and `plugins` stays ok.
+   then Settings > Setup > Choose metab… and `$stand_in/metab`. Settings > Check Setup:
+   the heading says `metab` found problems, `cache` is a problem with the override’s
+   message, and `plugins` stays ok.
 
 5. **No report.** Replace the stand-in with one whose doctor fails:
 
@@ -850,13 +851,15 @@ mkdir -p "$stand_in"
    printf '#!/bin/sh\ncase "$*" in\n*--doctor*) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$real" > "$stand_in/metab"
    ```
 
-   and Refresh. The tab says `metab --doctor --json` printed no answer (exit status 3\)
-   and shows `boom`; Copy Report includes both.
+   and run Doctor again.
+   The tab reports the command’s exit status and shows `boom`. **Copy Report** includes
+   both.
 
-6. **No metab, then one.** In Settings > Runtime, forget the chosen `metab` so none is
-   selected, and in Check Setup, Refresh: the tab says none is selected, Refresh stays
-   enabled, and Plugins says no plugins are listed.
-   Choose `$real` in Settings > Runtime, then Check Setup: it shows the clean report
+6. **No metab, then one.** In Settings > Setup, forget the chosen `metab` so none is
+   selected, and run Doctor again in Check Setup.
+   The tab says none is selected, the action stays enabled, and Plugins says no plugins
+   are listed. **Open Logs Folder** offers Setup and Finder when no runtime can serve
+   logs. Choose `$real` in Settings > Setup, then Check Setup: it shows the clean report
    without the Help menu.
    Then `rm -r "$stand_in"`.
 
@@ -895,8 +898,8 @@ segment() { ls -t "$state"/events-*.jsonl | head -1; }
    Help > Open Event Log says there is no event log yet and names the directory.
 6. **A `metab` that cannot say.** Choose a stand-in that fails for `--api`
    (`printf '#!/bin/sh\ncase "$*" in\n*--api*) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$PWD/.venv/bin/metab" > /tmp/metab-stand-in; chmod 755 /tmp/metab-stand-in`,
-   then Settings > Runtime > Choose metab…): Help > Open Event Log says it could not
-   open the log, shows `boom`, and points to Check Setup…. Choose the checkout’s `metab`
+   then Settings > Setup > Choose metab…): Help > Open Event Log says it could not open
+   the log, shows `boom`, and points to Check Setup…. Choose the checkout’s `metab`
    again and `rm /tmp/metab-stand-in`.
 7. **Turned off.** Quit, then
    `dev_open --env METABROWSER_EVENT_LOG=0 -a "$APP" "$HOME"`. Help > Check Setup… marks
@@ -937,12 +940,12 @@ exits nonzero. `scripts/test-scripts.sh` checks that accounting on stand-in proc
 
 | Case | What it checks |
 | --- | --- |
-| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. Places looked lists the places searched, scrolling within the Runtime tab when it is long, and Reveal Logs Folder stays in the window. With only uv installed, Refresh still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
+| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. Places looked lists the places searched, scrolling within the Setup tab when it is long, and Open Logs Folder stays in the window. With only uv installed, Refresh still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
 | `old-metab` | Settings explains why the stand-in (`scripts/setup-check/metab-0.12.0`) is incompatible. The script checks that no server starts. Replacing the stand-in opens the waiting folder by itself. A wrapper reporting a newer version under the running server brings the restart offer, and Restart Servers reloads the window on a new port |
 | `disk-image` | The copy on a read-only image of its own shows “Move Metabrowser to Applications”, naming the image |
 
 A choice rejected during the first search is checked by hand within `no-metab`, whose
-search waits on the login shell: as soon as the copy opens, Settings > Runtime > Choose
+search waits on the login shell: as soon as the copy opens, Settings > Setup > Choose
 metab… and `/bin/ls`. Settings names the rejection and goes on looking, then shows the
 minimum, and the waiting folder still opens by itself once `metab` appears.
 

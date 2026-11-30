@@ -84,7 +84,7 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         }
     }
 
-    /// No problem: `metab` serves a folder with this setup. Warnings may remain.
+    /// Doctor found no problem. Individual warnings and provider limitations may remain.
     public var ok: Bool
     public var rows: [Row]
     /// False for a `metab` whose doctor reports no setup checks: one built before them.
@@ -156,6 +156,20 @@ public nonisolated enum DoctorRun {
             "\(app.name): \(app.buildLine); runs metab \(MetabRequirement.minimum) or later",
             metab ?? "metab: none selected",
         ]
+    }
+
+    /// Enough launch context to reproduce a diagnosis without dumping the child's
+    /// environment: proxy URLs and other forwarded values can contain credentials.
+    public static func context(spec: LaunchSpec) -> [String] {
+        let names = [
+            "PATH", appVariable, "HOME", "METABROWSER_CONFIG_DIR", "METABROWSER_STATE_DIR",
+            "XDG_STATE_HOME", "METABROWSER_EVENT_LOG", RecentTargets.recordVariable,
+            "PYTHONNOUSERSITE", "PYTHONUNBUFFERED",
+        ]
+        return [
+            "command: \(spec.commandLine)",
+            "Doctor uses the app's filtered environment; a terminal rerun may use different tools or configuration.",
+        ] + names.compactMap { name in spec.environment[name].map { "\(name): \($0)" } }
     }
 
     /// Copy Report's text: `header`, then the report, or why there is none and all that

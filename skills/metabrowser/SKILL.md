@@ -77,6 +77,7 @@ front end over the same server, and this skill hands it pages with `--present`. 
 
 - Show the user a folder, file, commit, diff, or pull request in the Metabrowser app or
   a browser: see [Hand the User a Page](#hand-the-user-a-page)
+
 - Read the data behind any view without a browser:
   `<invocation> <root> --api <route> --format json` issues one API route and prints its
   answer as one JSON document, and `<invocation> <root> --show <path>` reports the
@@ -84,24 +85,52 @@ front end over the same server, and this skill hands it pages with `--present`. 
   `<invocation> <root> --api /api/routes --format json` lists the routes this build
   serves. Each of these runs a server of its own inside the command, so a POST through
   `--api` changes nothing on a server that is already running
+
 - Produce a text, JSON, YAML, or streaming inventory: use `<path> --walk` with
   `--format` and `--stream` as needed
+
 - Read a log, including one still being written: see [Read Logs](#read-logs)
+
 - Read commits and diffs: see [Read Commits and Diffs](#read-commits-and-diffs)
+
 - Read or review a GitHub pull request: see [Read a Pull Request](#read-a-pull-request)
+
 - Open or update a pull request: write or refresh its guided review, as
   [Write a Guided Review](#write-a-guided-review) says
+
 - Write or refresh the guided review of a whole stack: see
   [Write a Stack Guide](#write-a-stack-guide)
+
 - Benchmark Metabrowser from a development checkout: see
   [Measure Performance](#measure-performance)
+
 - Browse a remote directory through SSH: see
   [Browse a Remote Directory](#browse-a-remote-directory)
+
 - Inspect or validate plugins: use `--plugins --json` for structured discovery,
   `--plugin <name> --json` for one resolved plugin, and `--doctor --json` for
   machine-readable validation
+
+- Diagnose a failing Metabrowser setup: see [Diagnose the Setup](#diagnose-the-setup)
+
 - Investigate low disk space or clean the repository cache: see
   [Inspect and Clean the Cache](#inspect-and-clean-the-cache)
+
+## Diagnose the Setup
+
+Use the same `metab` installation that failed.
+For the desktop app, start with the selected executable, version, and output from
+Settings → Check Setup.
+A fallback `uvx` run diagnoses its own environment.
+Run `metab --doctor` for the human report or `metab --doctor --json` to read `checks`
+and the separate `github` status.
+A zero exit can include warnings.
+Find the affected capability, follow the relevant remedy for that installation, rerun
+Doctor in the same environment, then retry the failed action.
+Review local paths and account names before sharing a report.
+
+If the CLI cannot start or the next step is unclear, see
+[Diagnose Your Setup](https://github.com/jlevy/metabrowser/blob/main/docs/installation.md#diagnose-your-setup).
 
 ## Inspect and Clean the Cache
 

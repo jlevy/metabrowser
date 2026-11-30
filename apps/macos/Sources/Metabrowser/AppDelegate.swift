@@ -307,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// directory, which the user did not choose and Open Recent does not list (`showOpened`).
     func request(
         _ url: URL, into window: BrowserWindowController? = nil, inOwnFolder: Bool = false,
-        as showing: RecentTargets.Showing
+        as showing: RecentTargets.Showing, finderRecovery: URL? = nil
     ) {
         guard url.isFileURL else { return requestLink(url) }
         let path = FileChecks.canonicalPath(url.path(percentEncoded: false))
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return refuse("Metabrowser cannot open this folder", "\(root.lastPathComponent) cannot be served: \(reason).")
         }
         if let session = sessions[SessionRoot.folder(root).key] as? FolderSession {
-            showOpened(session, in: .front(page: target.page), as: showing)
+            showOpened(session, in: .front(page: target.page), as: showing, finderRecovery: finderRecovery)
             return
         }
         recheckChangedRuntime()
@@ -335,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         showOpened(
             session, in: window.map { .window($0, page: target.page) } ?? .front(page: target.page),
-            as: showing)
+            as: showing, finderRecovery: finderRecovery)
         Task { await session.startServer() }
     }
 
@@ -372,15 +372,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// records nothing. A page's link that opens a new window
     /// (`FolderSession.openWindow(at:)`) opens another window of its own folder.
     private func showOpened(
-        _ session: FolderSession, in window: WindowForOpen, as showing: RecentTargets.Showing
+        _ session: FolderSession, in window: WindowForOpen, as showing: RecentTargets.Showing,
+        finderRecovery: URL? = nil
     ) {
         recentFolders.shown(session.root, showing)
         switch window {
         case .front(let page):
             if session.pages.isEmpty {
-                folderWindows.place(session.makeWindow(page: page))
+                folderWindows.place(session.makeWindow(page: page, finderRecovery: finderRecovery))
             } else {
-                session.showFrontWindow(page: page)
+                session.showFrontWindow(page: page, finderRecovery: finderRecovery)
             }
         case .link(let link, let showingProgress):
             if session.pages.isEmpty {
@@ -746,6 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
             if self?.selection.isBusy == false { self?.showRuntimeSettings() }
         }
+        session.onOpenLog = { [weak self] in self?.openAppFile($0) }
         session.onRootRefused = { [weak self] refused in self?.folderWindows.rootRefused(refused) }
         session.onLinkNotFound = { [weak self] missing, link, outcome in
             let name = missing.served.identity().fullName
@@ -924,7 +926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Runtime
 
-    /// A search the launch, Refresh in Settings > Runtime, or the watch starts
+    /// A search the launch, Refresh in Settings > Setup, or the watch starts
     /// (`RuntimeOperations`). It counts as running before this returns, so a folder
     /// requested in the same run-loop turn waits for it.
     private func beginDiscovery() {
@@ -1029,10 +1031,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: nil)
     }
 
-    /// Settings > Runtime, where a missing or rejected `metab` is explained and another
+    /// Settings > Setup, where a missing or rejected `metab` is explained and another
     /// found or chosen: what every start, link, and menu item that needs a runtime opens.
     func showRuntimeSettings() {
-        showSettings(tab: .runtime)
+        showSettings(tab: .setup)
     }
 
     private func showSettings(tab: SettingsTab?) {
@@ -1042,10 +1044,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 runtimeActions: RuntimeActions(
                     refresh: { [weak self] in self?.beginDiscovery() },
                     choose: { [weak self] in self?.chooseRuntime() },
-                    revealLogsFolder: { [weak self] in self?.revealLogsFolder(nil) }),
+                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,
-                checkSetupActions: CheckSetupActions(refresh: { [weak self] in self?.runCheckSetup() }))
+                checkSetupActions: CheckSetupActions(refresh: { [weak self] in self?.runCheckSetup() }),
+                openBuiltinPlugins: { [weak self] in self?.openAppFile($0) })
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
             window.onShow = { [weak self] shown in
                 if shown == .checkSetup { self?.runCheckSetup() }
@@ -1088,17 +1091,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard checkSetupRun == nil else { return }
         let setup = selection.setup
         let model = checkSetupModel
-        model.header = DoctorRun.header(app: appIdentity, setup: setup)
-        model.hasRuntime = setup != nil
-        guard let setup else {
-            model.answer = nil
-            return
+        let command = setup.map {
+            DoctorRun.spec(setup: $0, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath)
         }
+        // A same-context rerun keeps the raw report's text selection and scroll; an old
+        // result must never be shown under a different runtime or command.
+        if model.setup != setup || model.launchSpec != command { model.answer = nil }
+        model.header = DoctorRun.header(app: appIdentity, setup: setup)
+        model.setup = setup
+        model.launchSpec = command
+        guard let command else { return }
         model.isRunning = true
         checkSetupRun = Task { [weak self] in
             let result = await CommandRunner.run(
-                DoctorRun.spec(
-                    setup: setup, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath),
+                command,
                 timeout: DoctorRun.timeout)
             let answer = DoctorRun.answer(result)
             if case .unreadable(let reason, _) = answer {
@@ -1281,7 +1287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Creates the folder first, since it holds nothing until a folder has been served.
-    @objc func revealLogsFolder(_ sender: Any?) {
+    @objc func openLogsFolder(_ sender: Any?) {
         let directory = appIdentity.logsDirectory()
         do {
             try FileManager.default.createDirectory(
@@ -1293,7 +1299,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "\(directory.path(percentEncoded: false)) could not be created: \(error.localizedDescription) "
                     + "Check that ~/Library/Logs is a folder you can write to.")
         }
-        NSWorkspace.shared.open(directory)
+        openAppFile(directory)
+    }
+
+    /// App-owned diagnostics open in their own folder, outside Open Recent. If no
+    /// runtime can serve them, keep Finder recovery explicit so logs remain reachable.
+    private func openAppFile(_ url: URL) {
+        let path = FileChecks.canonicalPath(url.path(percentEncoded: false))
+        guard let target = OpenTarget.resolve(path, kind: OpenTarget.Kind(of: path), openRoots: [String]()) else {
+            return request(url, inOwnFolder: true, as: .openedForTheApp)
+        }
+        let existing = sessions[SessionRoot.folder(URL(filePath: target.root)).key] as? FolderSession
+        recheckChangedRuntime()
+        if existing?.isServing == true || operations.launchableSetup() != nil {
+            request(url, inOwnFolder: true, as: .openedForTheApp, finderRecovery: url)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Metabrowser needs metab to open this location"
+        alert.informativeText = "Choose a working metab in Settings > Setup to browse \(url.lastPathComponent). "
+            + "You can also reveal it in Finder while repairing the runtime.\n\n\(path)"
+        alert.addButton(withTitle: "Open Setup…")
+        alert.addButton(withTitle: "Reveal in Finder")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: showRuntimeSettings()
+        case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([url])
+        default: break
+        }
     }
 
     /// Help > Open Event Log: Metabrowser's own log of what its servers did, in a Metabrowser

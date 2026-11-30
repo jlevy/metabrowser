@@ -4,10 +4,8 @@ import SwiftUI
 
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
 enum SettingsTab: Int, CaseIterable {
-    /// Last-session restoration and external link previews.
-    case general
-    /// The `metab` in use, how it was found, and the search for another.
-    case runtime
+    /// Runtime selection, discovery, logs, and window preferences.
+    case setup
     /// The plugins a new server discovers with that `metab`.
     case plugins
     /// The report of `metab --doctor --json`, which Help > Check Setup… also shows.
@@ -15,8 +13,7 @@ enum SettingsTab: Int, CaseIterable {
 
     var label: String {
         switch self {
-        case .general: "General"
-        case .runtime: "Runtime"
+        case .setup: "Setup"
         case .plugins: "Plugins"
         case .checkSetup: "Check Setup"
         }
@@ -26,8 +23,7 @@ enum SettingsTab: Int, CaseIterable {
     /// decorative and says nothing to assistive apps.
     var image: NSImage? {
         switch self {
-        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        case .runtime: NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        case .setup: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         case .plugins: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
         case .checkSetup: NSImage(systemSymbolName: "stethoscope", accessibilityDescription: nil)
         }
@@ -51,16 +47,20 @@ final class SettingsWindowController: NSWindowController {
 
     init(
         runtime: RuntimeModel, runtimeActions: RuntimeActions, plugins: PluginListModel,
-        checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions
+        checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions,
+        openBuiltinPlugins: @escaping (URL) -> Void
     ) {
         tabs.tabStyle = .toolbar
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
-                case .general: Self.pane(GeneralSettingsView())
-                case .runtime: Self.pane(RuntimeView(model: runtime, actions: runtimeActions))
-                case .plugins: Self.pane(PluginsView(runtime: runtime, model: plugins))
-                case .checkSetup: Self.pane(CheckSetupView(model: checkSetup, actions: checkSetupActions))
+                case .setup: Self.pane(RuntimeView(model: runtime, actions: runtimeActions))
+                case .plugins:
+                    Self.pane(PluginsView(runtime: runtime, model: plugins, openBuiltinPlugins: openBuiltinPlugins))
+                case .checkSetup:
+                    Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
+                        tabs?.selectedTabViewItemIndex = SettingsTab.setup.rawValue
+                    }))
                 }
             // The window's title names the pane shown, as in the system's settings windows.
             pane.title = tab.label
@@ -84,7 +84,7 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError("unused") }
 
     /// The pane on screen, or the one the window shows when it next opens.
-    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .general }
+    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .setup }
 
     private var placed = false
 
@@ -133,14 +133,5 @@ private final class SettingsTabsController: NSTabViewController {
         super.tabView(tabView, didSelect: tabViewItem)
         guard let tabViewItem else { return }
         didSelect(tabView.indexOfTabViewItem(tabViewItem))
-    }
-}
-
-/// Settings > General.
-struct GeneralSettingsView: View {
-    var body: some View {
-        WindowPreferencesView()
-            .padding(20)
-            .frame(width: SettingsTab.width, alignment: .leading)
     }
 }

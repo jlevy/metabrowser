@@ -1,7 +1,7 @@
 import ShellCore
 import SwiftUI
 
-/// Settings > General: the window preferences, in the user defaults `WindowPreferences` reads.
+/// Settings > Setup: the window preferences, in the user defaults `WindowPreferences` reads.
 struct WindowPreferencesView: View {
     @AppStorage(WindowPreferences.restoreKey) private var restoresLastSession =
         WindowPreferences.defaultRestoresLastSession

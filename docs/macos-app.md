@@ -18,7 +18,7 @@ Once the app is open:
 - To show a file or review from a terminal, see
   [Opening From a Terminal or an Agent](#opening-from-a-terminal-or-an-agent).
 - If a folder fails to start, use [Help > Check Setup…](#checking-the-setup) to inspect
-  the runtime and **Help > Reveal Logs Folder** to read that folder’s server output.
+  the runtime and **Help > Open Logs Folder** to read that folder’s server output.
 - If a running server is slow or a request fails, **Help > Open Event Log** shows
   request timings and errors.
   See [Browsing the Log](realtime-debugging.md#browsing-the-log).
@@ -46,8 +46,8 @@ Closing a folder’s last window stops it, so reopening the folder starts a new 
 shows it; each of those windows shows the folder open in the background that you looked
 at last, or closes if there is none.
 While a dialog or panel is open on one of those windows, it does nothing.
-If a server stops answering or fails to start, the window says so and offers Retry,
-Reveal Server Log, and Runtime Settings….
+If a server stops answering or fails to start, the window says so and offers Retry, Open
+Server Log, and **Setup…**.
 
 Opening a folder in Desktop, Documents, Downloads, iCloud Drive, or on another volume
 asks once for access, in Metabrowser’s name, because the app starts the server that
@@ -168,7 +168,7 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   The window says it is starting meanwhile, with the clone’s progress under it, as
   `metab` reports it in Terminal: how far the clone has got, how fast, and for how long,
   then that it is done, and then that it is reading the pull request the link names.
-  File > Reveal Server Log shows the whole account.
+  File > Open Server Log shows the whole account.
   The app waits for as long as the clone keeps reporting progress, up to `metab`’s own
   bound on a clone, and gives up on one that stops; the window then offers Retry.
   Folders you open meanwhile start at once; another repository waits for the clone, and
@@ -187,7 +187,7 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   switch back: Metabrowser tries again by itself, as Retry does, and the window says so.
   Any other failure waits for Retry, since trying again on every switch could restart a
   long clone from the beginning or ask GitHub again while it asks for fewer requests.
-  After installing GitHub CLI, choose Refresh in Settings > Runtime first, so that
+  After installing GitHub CLI, choose Refresh in Settings > Setup first, so that
   Metabrowser finds it, then Retry.
 - **A link `metab` refuses**, such as an issues page, shows `metab`’s message, which
   says what to do. A link to another site, an `http` link, and a link with a user name, a
@@ -259,13 +259,13 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   it when a window shows it again, at the top of the page and without its Back and
   Forward history.
 
-The menus add what a browser would: File > Restart Server, Open in Default Browser,
-Reveal Server Log (each folder has its own log), and Print; View > Back, Forward, Reload
-Page, and zoom, which the app remembers; Edit > Find; and Help > Metabrowser
-Documentation, Check Setup…, Reveal Logs Folder, and Open Event Log, which opens
-Metabrowser’s own [event log](realtime-debugging.md#browsing-the-log), the record of
-what the servers it runs did and how long each took, at its newest segment in a window
-on the log’s own folder, which Open Recent does not list.
+The menus add what a browser would: File > Restart Server, Open in Default Browser, Open
+Server Log (each folder has its own log), and Print; View > Back, Forward, Reload Page,
+and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Documentation,
+Check Setup…, Open Logs Folder, and Open Event Log, which opens Metabrowser’s own
+[event log](realtime-debugging.md#browsing-the-log), the record of what the servers it
+runs did and how long each took, at its newest segment in a window on the log’s own
+folder, which Open Recent does not list.
 The mark at the title bar’s trailing end opens the project on GitHub.
 
 Edit > Find (Command-F) opens a find bar above the page.
@@ -395,22 +395,22 @@ windows, or each window’s Back and Forward history.
 
 ## Settings
 
-**Metabrowser → Settings…** has four tabs along its toolbar, and opens at the one it
-showed last, General at first.
-Each tab sizes the window to fit, keeping its top edge in place.
+**Metabrowser → Settings…** opens at the last selected tab, or **Setup** on first
+launch. Each tab sizes the window to fit, keeping its top edge in place.
 
-- **General:** whether the [last session](#the-last-session) reopens.
-- **Runtime:** the selected `metab`, its path, how the app found it, and the `git` and
-  `gh` it hands each server, with **Refresh** and **Choose metab…**
-  ([Choosing a metab](#choosing-a-metab)). **Places looked** lists the last runtime
-  search, scrolling within the tab when it is long, and **Reveal Logs Folder** shows the
-  app’s logs in Finder, as Help > Reveal Logs Folder does.
+- **Setup:** the selected `metab`, its path and discovery results, the `git` and `gh` it
+  hands each server, and whether the [last session](#the-last-session) reopens.
+  **Refresh** reruns discovery and **Choose metab…** selects an executable.
+  **Open Logs Folder** opens the app’s logs in Metabrowser.
+  The app offers Finder when it cannot serve logs, including when the CLI is unavailable
+  or the log window’s server fails to start.
 - **Plugins:** the plugins a new server started with this runtime discovers, each with
   its name, ID, version, source, and the plugins it requires, then any discovery errors.
   The app runs [the CLI’s plugin inventory](plugins.md#inspecting-plugins) with the same
   environment it uses to start its servers, the first time the tab shows a runtime and
   again on **Refresh**, so the list is the inventory `metab --plugins` reports for that
-  runtime.
+  runtime. **Open Built-in Plugins Folder** opens its installed plugin directory in
+  Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup).
 
 **Metabrowser → About Metabrowser** shows the app build and links to the
@@ -418,7 +418,7 @@ Each tab sizes the window to fit, keeping its top edge in place.
 
 ## Choosing a metab
 
-At first launch, and again on Settings > Runtime > Refresh, the app looks for `metab` in
+At first launch, and again on Settings > Setup > Refresh, the app looks for `metab` in
 several places, among them the one it used last, `METABROWSER_METAB`, and where uv and
 Homebrew install commands; Places looked lists them in the order tried.
 Your login shell’s `PATH` comes last: the login shell runs only when the other places
@@ -444,40 +444,23 @@ which can take seconds.
 
 ## Checking the Setup
 
-Help > Check Setup… opens Settings at its Check Setup tab, which runs
-`metab --doctor --json` with the `metab`, `git`, and `gh` the app hands its servers each
-time it comes on screen.
-A line at the top says whether `metab` can serve a folder with this setup, and names
-each check that needs a look.
-Below it is the whole report as plain text, headed by the app’s build and the `metab` it
-ran: one block each for the plugins, opening from a terminal, `metab`, Git, the
-configuration directory, the cache directory, the event log, and GitHub CLI, in the form
-`metab --doctor` prints, a line with the check’s name, state, and summary, then what it
-found, indented. A long line wraps under its own indent, and the report scrolls.
-Select any part of it and copy it with Command-C. **Setup Help** opens the
-[README’s installation and troubleshooting section](https://github.com/jlevy/metabrowser#installation).
-[Diagnostics](command-line.md#diagnostics-and-plugins) says what each check covers.
-The `metab` check compares with the oldest `metab` this build of the app runs.
-The Git check names that `git`, its version, and whether it reads file ages on a Git
-revision; a Git too old for them is a warning that says which release it needs.
+**Help > Check Setup…** runs `metab --doctor --json` with the executable and tools the
+app uses for its servers.
+The tab shows the selected `metab` path, version, and command.
+Use the results to see which capabilities are available, which need attention, and what
+to do next. **Run Doctor Again** repeats the checks after a fix or a runtime change.
 
-- **Refresh** runs it again, as after following a step or choosing a `metab` in the
-  Runtime tab. A selection in the report stays on its text, and the report stays where it
-  was scrolled.
-- **Copy Report** copies the whole report, for a bug report.
-- **A `metab` built before the setup checks** shows its problems as it words them, and
-  says the checks are missing.
-  Use **Setup Help** to choose a newer runtime.
-- **A check this app cannot read,** such as one from a later `metab`, says so, and the
-  other checks still show.
-- **No report:** when `metab` cannot run, does not finish within a minute, or prints
-  something other than a report, the tab says so and shows what it printed.
-
-The check changes nothing, and only GitHub CLI’s sign-in check reaches the network.
+If you want help from an agent, use **Copy Report** and include the action that failed.
+The report identifies the app and runtime and shows the command and results.
+A shell outside the app can select different tools or configuration.
+Review the report for private paths or account names before you share it.
+If the command fails to return a report, the tab shows the reason and available process
+output. Without a selected CLI, **Copy Report** includes runtime discovery results.
+[Diagnose Your Setup](installation.md#diagnose-your-setup) gives the CLI workflow.
 
 ## What the App Shows Without a Usable metab
 
-If discovery finds no usable `metab`, Settings > Runtime shows the required version and
+If discovery finds no usable `metab`, Settings > Setup shows the required version and
 why it skipped or rejected any runtimes it found.
 **Installation and troubleshooting on GitHub** opens the
 [README](https://github.com/jlevy/metabrowser#installation) for installing or updating

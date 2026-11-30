@@ -16,7 +16,7 @@ You need a Mac on the macOS release that `Package.swift` declares in `platforms`
 an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app accepts:
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
 oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
-Select it in Settings > Runtime > Choose metab… or launch the app with
+Select it in Settings > Setup > Choose metab… or launch the app with
 `open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
 minimum. [Installation](../../docs/installation.md) covers both routes.
 
@@ -167,11 +167,12 @@ decide, is checked by hand against a built development app with the
 - **Server log:** `~/Library/Logs/Metabrowser/<folder>-<hash>.log`, for a development
   build and a release alike, mode 0600. It holds the server’s output, with the app’s
   lifecycle events interleaved: start command, pid, announced URL, readiness time, stop,
-  and exit status. File > Reveal Server Log opens it, and Help > Reveal Logs Folder opens
-  the folder. Help > Open Event Log opens `metab`’s own event log (`EventLogLocation`), a
-  separate record of its requests and work that `metab` writes to its state directory;
-  it opens in a window on the log’s own directory, not inside an open folder that holds
-  it, and stays out of Open Recent.
+  and exit status. File > Open Server Log opens it in Metabrowser, and Help > Open Logs
+  Folder opens the folder.
+  Help > Open Event Log opens `metab`’s own event log (`EventLogLocation`), a separate
+  record of its requests and work that `metab` writes to its state directory; it opens
+  in a window on the log’s own directory, not inside an open folder that holds it, and
+  stays out of Open Recent.
   A second running copy, or a folder opened again while its last server is still
   stopping, writes a log named for its own process beside it (`ServerLogLease`).
 - **App log:** `log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"'`

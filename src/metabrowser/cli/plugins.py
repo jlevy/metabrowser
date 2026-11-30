@@ -470,7 +470,10 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
     from metabrowser.cli.doctor import doctor_checks
 
     checks = doctor_checks(
-        plugin_count=len(result.plugins), plugin_problems=plugin_problems, open_in=open_in
+        plugin_count=len(result.plugins),
+        plugin_problems=plugin_problems,
+        open_in=open_in,
+        plugin_dirs=extra,
     )
     # The text report's; `--plugins --json` carries each plugin's `requires`, and the
     # JSON report's checks are the macOS app's contract (`tests/golden/app-contract.txt`).
