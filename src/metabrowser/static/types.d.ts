@@ -2893,6 +2893,10 @@ type MetabrowserCatalogFeedApi = Readonly<{
 }>;
 
 type MetabrowserCatalogFeedRuntime = Readonly<{
+  createTaskYielder(): Readonly<{
+    dispose(): void;
+    yieldControl(): Promise<void>;
+  }>;
   BULK_APPLY_SLICE_ITEMS: number;
   create(options: {
     catalog: Pick<
@@ -2935,6 +2939,7 @@ type MetabrowserFuzzyMatch = Readonly<{
 type MetabrowserFileFuzzyMatchRuntime = Readonly<{
   compareMatches(left: MetabrowserFuzzyMatch, right: MetabrowserFuzzyMatch): number;
   matchPath(query: string, path: string): MetabrowserFuzzyMatch | null;
+  prepareQuery(query: string): (path: string) => MetabrowserFuzzyMatch | null;
   rankPaths(query: string, paths: string[], limit?: number): ReadonlyArray<MetabrowserFuzzyMatch>;
 }>;
 

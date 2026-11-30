@@ -337,6 +337,7 @@ for (const filename of [
   "navigation.js",
   "file-fuzzy-match.js",
   "known-file-catalog.js",
+  "catalog-feed.js",
   "search-controller.js",
   "keyboard-shortcuts.js",
   "overlay-layer.js",
