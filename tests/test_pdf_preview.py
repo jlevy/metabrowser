@@ -8,7 +8,9 @@ confinement ``tests/test_pdf_preview_sandbox.py``'s.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import signal
 import struct
 import sys
 import zlib
@@ -20,8 +22,10 @@ from metabrowser.builtin_plugins.pdf import render_child
 from metabrowser.builtin_plugins.pdf.preview import (
     PREVIEW_BOX,
     REASON_MESSAGES,
+    PreviewRefusedError,
     png_facts,
     preview_key,
+    render,
     renderer_version,
 )
 from metabrowser.builtin_plugins.pdf.preview_isolation import (
@@ -31,8 +35,11 @@ from metabrowser.builtin_plugins.pdf.preview_isolation import (
     child_environment,
     isolation_for,
     macos_profile,
+    start_child,
 )
 from metabrowser.builtin_plugins.pdf.preview_store import AREA, PreviewStore
+from metabrowser.isolation.child import stop_pipe_session
+from tests.test_pdf_surfaces_session import _PDF
 
 # A sandbox that confines nothing, for the rule's table: only whether there is one counts.
 _SOME_SANDBOX = Sandbox(name="any", prefix=("/usr/bin/true",))
@@ -180,6 +187,42 @@ def test_the_child_runs_isolated_by_path_with_a_minimal_environment() -> None:
     env = child_environment()
     assert env["PYTHONDONTWRITEBYTECODE"] == "1"
     assert set(env) <= {"PATH", "LC_ALL", "PYTHONDONTWRITEBYTECODE", "MIMALLOC_ARENA_RESERVE"}
+
+
+def test_the_pdf_child_leads_a_private_session_and_is_reaped_on_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("METABROWSER_TEST_PDF_PARENT", "test")
+    code = """
+import os, sys
+print(os.getcwd(), os.getsid(0) == os.getpgrp() == os.getpid(),
+      "METABROWSER_TEST_PDF_PARENT" in os.environ, flush=True)
+sys.stdin.read()
+"""
+    stand_in = Sandbox("stand-in", (sys.executable, "-I", "-B", "-c", code))
+
+    async def check() -> None:
+        async with asyncio.timeout(10):
+            process = await start_child(Isolation(stand_in), [], pipe_input=True)
+            try:
+                assert process.stdout is not None
+                assert await process.stdout.readline() == b"/ True False\n"
+            finally:
+                await stop_pipe_session(process)
+            assert process.returncode == -signal.SIGKILL
+
+    asyncio.run(check())
+
+
+def test_a_failed_sandbox_launch_does_not_retry_a_bare_render(tmp_path: Path) -> None:
+    missing = Sandbox("missing", (str(tmp_path / "no-backend"),))
+    isolation = isolation_for(trusted=False, sandbox=missing)
+    assert isinstance(isolation, Isolation)
+
+    with pytest.raises(PreviewRefusedError) as exc:
+        asyncio.run(render(_PDF, isolation))
+
+    assert exc.value.reason == "failed"
 
 
 def test_the_macos_profile_denies_what_it_does_not_name() -> None:

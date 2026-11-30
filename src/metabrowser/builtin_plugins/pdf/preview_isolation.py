@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from metabrowser.builtin_plugins.pdf import render_child
+from metabrowser.isolation.child import start_pipe_session, stop_pipe_session
 
 # macOS's sandbox front end. Deprecated by Apple since 10.8 and still how its own tools
 # confine a process; the probe finds out whether it works on this machine and version.
@@ -196,6 +197,16 @@ def child_environment() -> dict[str, str]:
     return env
 
 
+async def start_child(
+    isolation: Isolation, arguments: Iterable[str], *, pipe_input: bool
+) -> asyncio.subprocess.Process:
+    """Start the selected PDF command with its fixed working directory and environment."""
+
+    return await start_pipe_session(
+        child_command(isolation, arguments), cwd="/", env=child_environment(), pipe_input=pipe_input
+    )
+
+
 async def probe_sandbox() -> Sandbox | None:
     """The sandbox this process can start the render child under, or None.
 
@@ -208,16 +219,9 @@ async def probe_sandbox() -> Sandbox | None:
     if sys.platform != "darwin" or not os.access(SANDBOX_EXEC, os.X_OK):
         return None
     candidate = macos_sandbox()
-    command = child_command(Isolation(sandbox=candidate), [render_child.PROBE_ARGUMENT])
     try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            cwd="/",
-            env=child_environment(),
-            start_new_session=True,
+        process = await start_child(
+            Isolation(sandbox=candidate), [render_child.PROBE_ARGUMENT], pipe_input=False
         )
     except OSError:
         return None
@@ -228,21 +232,8 @@ async def probe_sandbox() -> Sandbox | None:
     except TimeoutError:
         return None
     finally:
-        if process.returncode is None:
-            kill_group(process.pid)
-            await process.wait()
+        await stop_pipe_session(process)
     return candidate if code == 0 and out == render_child.PROBE_ANSWER else None
-
-
-def kill_group(pid: int) -> None:
-    """Kill the session *pid* leads, so nothing it started outlives it."""
-
-    import signal
-
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        return
 
 
 type SandboxProbe = Callable[[], Coroutine[object, object, Sandbox | None]]
@@ -284,9 +275,9 @@ __all__ = [
     "child_command",
     "child_environment",
     "isolation_for",
-    "kill_group",
     "macos_profile",
     "probe_sandbox",
     "sandbox",
     "set_sandbox_probe",
+    "start_child",
 ]
