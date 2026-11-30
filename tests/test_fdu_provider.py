@@ -526,6 +526,67 @@ async def _until(handle: InventoryHandle, done: Callable[[ReadResult], bool]) ->
     raise AssertionError("fdu did not reach the state in time")
 
 
+# ── `.gitignore`, which fdu bounds and the Python provider does not ──────────────────────
+
+
+def _repository_with_a_long_ignore_line(root: Path) -> None:
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (root / "sub").mkdir()
+    (root / "sub" / "keep.txt").write_text("k", encoding="utf-8")
+    (root / "sub" / "other.txt").write_text("o", encoding="utf-8")
+    # One line past fdu's default 16 KiB line limit.
+    (root / "sub" / ".gitignore").write_text("# " + "x" * 20_000 + "\nkeep.txt\n", encoding="utf-8")
+
+
+def test_fdu_applies_a_gitignore_past_its_own_default_limits(tmp_path: Path) -> None:
+    """fdu refuses, by default, a `.gitignore` with a line over 16 KiB or past 4 MiB of
+    rules in all; the Python provider applies every one whole. The adapter lifts both
+    bounds, so a root's ignored files are the same whichever provider serves it."""
+
+    _repository_with_a_long_ignore_line(tmp_path)
+
+    async def ignored(provider: InventoryProvider) -> dict[str, bool | None]:
+        handle = await _open(provider, tmp_path)
+        try:
+            paths = ("sub/keep.txt", "sub/other.txt")
+            result = await handle.read(
+                ReadRequest(queries=tuple(EntryQuery(query_id=path, path=path) for path in paths))
+            )
+            assert not result.state.issues
+            answers: dict[str, bool | None] = {}
+            for path, projection in zip(paths, result.projections, strict=True):
+                assert isinstance(projection, EntryProjection)
+                answers[path] = None if projection.entry is None else projection.entry.gitignored
+            return answers
+        finally:
+            await handle.close()
+
+    python = asyncio.run(ignored(InventoryProvider.PYTHON))
+    assert python == {"sub/keep.txt": True, "sub/other.txt": False}
+    assert asyncio.run(ignored(InventoryProvider.FDU)) == python
+
+
+def test_a_gitignore_fdu_refuses_is_an_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `.gitignore` fdu still refuses is never dropped silently: the state names it."""
+
+    _repository_with_a_long_ignore_line(tmp_path)
+    monkeypatch.setattr(fdu_inventory, "CONTROL_LINE_LIMIT", 1024)
+
+    async def run() -> IndexState:
+        handle = await _open(InventoryProvider.FDU, tmp_path)
+        try:
+            return (await handle.read(ReadRequest())).state
+        finally:
+            await handle.close()
+
+    (issue,) = asyncio.run(run()).issues
+    assert (issue.code.value, issue.path) == ("invalid_metadata", "sub/.gitignore")
+    assert "line limit" in issue.detail
+
+
 # ── Composed reads ───────────────────────────────────────────────────────────────────────
 
 

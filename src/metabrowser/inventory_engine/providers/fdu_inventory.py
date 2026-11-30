@@ -189,6 +189,15 @@ EMPTY_PROBE_ROWS: Final = NATIVE_MAX_PAGE_ROWS
 EMPTY_PROBE_PAGES: Final = 4
 # Attempts to read a moving state and its issues at one version before a reset.
 ISSUE_READ_ATTEMPTS: Final = 8
+# How much `.gitignore` fdu applies: by default it refuses a file holding a line over
+# 16 KiB, and files past 4 MiB of rules in all, keeping their entries but not their
+# rules. The Python provider reads every `.gitignore` whole and applies it, so both
+# bounds are lifted and one root has one set of ignored files whichever provider serves
+# it (`test_fdu_applies_a_gitignore_past_its_own_default_limits`). A file fdu still
+# refuses is an `invalid_metadata` issue naming it (`_control_issue`), never dropped
+# silently.
+CONTROL_BUDGET: Final = fdu.Bound.ALL
+CONTROL_LINE_LIMIT: Final = fdu.Bound.ALL
 # Where a query's first page is in a read's first native call: not there, because it
 # needs no native projection (`_UNASKED`), or because it reads its own (`_OWN_READ`).
 _UNASKED: Final = -1
@@ -511,6 +520,10 @@ class FduInventoryHandle:
         self._gap_reason = "watch-failed"
         self._counts_lock = threading.Lock()
         self._counts: dict[str, int] = {}
+        # The `.gitignore` files fdu refused, as of the last diagnostics read: they stand
+        # until a change to them is read, so a change batch, which reads diagnostics only
+        # when fdu retains issues, carries the last known.
+        self._refused_controls: InventoryIssue | None = None
 
     def compositions(self) -> dict[str, int]:
         """How many times this handle composed or worked around each thing, by name:
@@ -541,6 +554,8 @@ class FduInventoryHandle:
                 NATIVE_MIN_JOURNAL_BYTES, config.change_queue_size * JOURNAL_BYTES_PER_QUEUE_SLOT
             ),
             type_rules=classification_profile(self._registry),
+            control_budget=CONTROL_BUDGET,
+            control_line_limit=CONTROL_LINE_LIMIT,
         )
 
     def _open_native_sync(self) -> None:
@@ -758,8 +773,35 @@ class FduInventoryHandle:
             )
         return issues
 
+    def _control_issue(self, diagnostics: fdu.ReadDiagnostics | None) -> InventoryIssue | None:
+        """An issue for the `.gitignore` files fdu refused to apply, or `None`."""
+
+        if diagnostics is not None:
+            controls = diagnostics.controls
+            issue: InventoryIssue | None = None
+            if controls.refused:
+                first = controls.refusals[0] if controls.refusals else None
+                named = (
+                    f", first {first.path} past its {first.reason.value.replace('_', ' ')}"
+                    if first is not None
+                    else ""
+                )
+                issue = InventoryIssue(
+                    code=IssueCode.INVALID_METADATA,
+                    detail=bounded_issue_detail(
+                        f"fdu refused {controls.refused} .gitignore file(s){named}; their "
+                        "rules are not applied"
+                    ),
+                    path=None if first is None else self._canonical(first.path),
+                )
+            self._refused_controls = issue
+        return self._refused_controls
+
     def _state(self, state: fdu.OpenedState, diagnostics: fdu.ReadDiagnostics | None) -> IndexState:
         issues = self._current_issues(state, diagnostics)
+        refused = self._control_issue(diagnostics)
+        if refused is not None:
+            issues = (*issues[: MAX_INVENTORY_ISSUES - 1], refused)
         phase = _PHASES[state.phase.value]
         freshness = Freshness(state.freshness.value)
         complete = state.coverage.kind is fdu.CoverageKind.COMPLETE
