@@ -104,6 +104,8 @@ from metabrowser.inventory_engine.contract import (
     SourceKind,
     TreeGroupProjection,
     VersionUnavailableError,
+    WatchMode,
+    WatchState,
     WorkCounters,
     ascii_casefold,
     catalog_terminal_suffix,
@@ -135,7 +137,8 @@ from metabrowser.walker import (
 from metabrowser.walker import (
     depth_of as _depth_of,
 )
-from metabrowser.watch_backends import WatcherStatus, WatchMode, run_watcher
+from metabrowser.watch_backends import WatcherStatus, run_watcher
+from metabrowser.watch_backends import WatchMode as WatcherMode
 from metabrowser.wire_models import (
     FileTypeRegistryIdentity,
     NavigationTallies,
@@ -198,6 +201,21 @@ _PAGE_MEMO_CAPACITY = 64
 _EVICTED_PAGE_TOKEN_MEMORY = 256
 # The provider contract this store implements, as diagnostics report it.
 _CONTRACT_ID = "inventory-provider-v1"
+# The watcher's own words (`watch_backends.WatcherStatus`, and this store's "off" and
+# "starting"), as the contract's typed state; the words stay only in `watch_reason`.
+_WATCH_STATES: Mapping[str, WatchState] = {
+    "off": WatchState.OFF,
+    "starting": WatchState.STARTING,
+    "running": WatchState.RUNNING,
+    "failed": WatchState.FAILED,
+}
+# And its modes. "auto" is a watcher still choosing, and "off" none at all.
+_WATCH_MODES: Mapping[str, WatchMode] = {
+    "native": WatchMode.NATIVE,
+    "polling": WatchMode.POLLING,
+    "auto": WatchMode.NONE,
+    "off": WatchMode.NONE,
+}
 
 
 def _bounded_issue_detail(detail: str) -> str:
@@ -1059,7 +1077,7 @@ class _PythonInventoryStore:
         if self._watcher_task is not None and not self._watcher_task.done():
             return self._watcher_task
         self._root = root
-        mode: WatchMode | None = None
+        mode: WatcherMode | None = None
         if self._config.watch_mode == "native":
             mode = "native"
         elif self._config.watch_mode == "poll":
@@ -1480,8 +1498,12 @@ class _PythonInventoryStore:
             contract=_CONTRACT_ID,
             files_indexed=files_indexed,
             directories_indexed=directory_count,
-            watch_mode=self._watcher_mode,
-            watch_state=self._watcher_state,
+            # A watcher that is off has no mode, whatever it last ran with, as after a
+            # budget stop.
+            watch_mode=(
+                WatchMode.NONE if self._watcher_state == "off" else _WATCH_MODES[self._watcher_mode]
+            ),
+            watch_state=_WATCH_STATES[self._watcher_state],
             watch_reason=self._watcher_reason,
             read_requests=read_requests,
             cumulative_work=cumulative_work,

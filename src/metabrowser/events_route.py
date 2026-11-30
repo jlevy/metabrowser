@@ -113,6 +113,8 @@ from metabrowser.inventory_engine.contract import (
     QueryWorkLimitError,
     ReadRequest,
     VersionUnavailableError,
+    WatchMode,
+    WatchState,
     parse_inventory_path,
 )
 from metabrowser.inventory_engine.coordinator import (
@@ -578,8 +580,8 @@ class _EventBus:
                 backends=(
                     {
                         "kind": "fs-watch",
-                        "mode": diagnostics.watch_mode,
-                        "state": diagnostics.watch_state,
+                        "mode": diagnostics.watch_mode.value,
+                        "state": diagnostics.watch_state.value,
                         "reason": diagnostics.watch_reason,
                     },
                 ),
@@ -1006,8 +1008,10 @@ class IndexMeta:
     suffixes: list[dict[str, int | str]]
     provider: str
     contract: str
-    watch_mode: str
-    watch_state: str
+    # The contract's typed observer state, and the provider's own words for it, which
+    # are display detail (`ProviderDiagnostics`).
+    watch_mode: WatchMode
+    watch_state: WatchState
     watch_reason: str
 
 
@@ -1621,6 +1625,36 @@ async def api_index_meta(request: Request) -> Response:
 # ── /api/capabilities ────────────────────────────────────────
 
 
+EventStreamStatus = Literal["live", "polling", "off"]
+
+
+def _event_stream_status(
+    *, complete: bool, watch_state: WatchState, watch_mode: WatchMode
+) -> tuple[EventStreamStatus, str]:
+    """What ``events.stream`` reports, and why, from the contract's typed observer state.
+
+    It is ``off`` whenever nothing observes the served root, so no filesystem change
+    reaches the stream on its own: the observer is off (configured off, or ended by the
+    discovery budget) or has failed. It is ``live`` once discovery is complete and the
+    observer runs natively, and ``polling`` otherwise: the observer polls, so a change
+    arrives as late as one scan; or discovery is still running, which a client follows
+    by polling the index's progress; or the observer is still being installed. The
+    provider's own words (`watch_reason`) are never read here.
+    """
+
+    if watch_state is WatchState.FAILED:
+        return "off", "inventory-watch-failed"
+    if watch_state is WatchState.OFF:
+        return "off", "inventory-watch-off"
+    if not complete:
+        return "polling", "inventory-walker-active"
+    if watch_state is WatchState.RUNNING and watch_mode is WatchMode.NATIVE:
+        return "live", "inventory-done+watch-native"
+    if watch_mode is WatchMode.POLLING:
+        return "polling", "inventory-done+watch-polling"
+    return "polling", "inventory-watch-starting"
+
+
 async def api_capabilities(request: Request) -> JSONResponse:
     """Return watcher status, index summary, and the content-trust block."""
 
@@ -1634,27 +1668,19 @@ async def api_capabilities(request: Request) -> JSONResponse:
     runtime = _runtime_for(request)
     meta, _etag = await _read_index_meta(runtime, suffix_limit=0)
 
-    reported_mode = meta.watch_mode
-    mode = reported_mode if reported_mode in {"native", "polling"} else "polling"
+    # The contract's typed observer state (`WatchState`, `WatchMode`), never the
+    # provider's own words, which `reason` only displays.
     backends_payload = [
         {
             "prefix": ".",
-            "mode": mode,
-            "reason": meta.watch_reason or "provider-did-not-report-observation-mode",
-            "state": meta.watch_state or "unknown",
+            "mode": meta.watch_mode.value,
+            "reason": meta.watch_reason,
+            "state": meta.watch_state.value,
         }
     ]
-
-    has_native = any(b["mode"] == "native" for b in backends_payload)
-    watch_running = meta.watch_state == "running"
-    if meta.complete and has_native and watch_running:
-        stream_status, stream_reason = "live", "inventory-done+watchfiles-native"
-    elif meta.watch_state == "failed":
-        stream_status, stream_reason = "polling", "inventory-watch-failed"
-    elif not meta.complete:
-        stream_status, stream_reason = "polling", "inventory-walker-active"
-    else:
-        stream_status, stream_reason = "polling", "inventory-done+polling-fallback"
+    stream_status, stream_reason = _event_stream_status(
+        complete=meta.complete, watch_state=meta.watch_state, watch_mode=meta.watch_mode
+    )
 
     payload = {
         "backends": backends_payload,

@@ -360,7 +360,9 @@ It means the filesystem has not changed only while the provider is observing it:
 - **The cap** stops observation; see [The Cap](arch-inventory-provider.md#the-cap).
 
 `/api/capabilities` reports the watcher’s mode and state, the index’s completeness, and
-`events.stream` as `live` or `polling` with a reason.
+`events.stream` as `live`, `polling`, or `off` with a reason: `off` whenever the
+observer is off or has failed, since then no change reaches the stream on its own
+([The Observer in the Contract’s Words](arch-inventory-provider.md#the-observer-in-the-contracts-words)).
 None of these limits comes from the validators: a request that recomputed its body from
 scratch would return the same answer from the same index.
 What validators change is that a stale index is visible: a client that keeps receiving

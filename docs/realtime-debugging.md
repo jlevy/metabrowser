@@ -348,7 +348,7 @@ For a tree row that does not update:
    [The Watcher](project/architecture/arch-inventory-engine-python.md#the-watcher) does
    for the Python engine.
 2. Read `/api/capabilities`: the watcher’s mode and state, and `events.stream`. A failed
-   watch reports `failed` there and in the server log.
+   watch reports `failed` there and in the server log, and `events.stream` is `off`.
 3. Check `/_debug/inventory` for the provider’s state and version, then request the
    entry through its ordinary route, such as `/api/tree?path=…`.
 4. Read the `/api/events` stream for the snapshot, a change naming the path, or a

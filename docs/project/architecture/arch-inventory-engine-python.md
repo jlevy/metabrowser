@@ -77,6 +77,13 @@ before the walk begins, so no path is scanned before the watch boundary exists.
   The watcher reports `failed`; the store marks freshness stale with an
   `observation_gap` issue.
   Nothing retries it.
+- **What it reports.** The watcher’s own states (`WatcherStatus`, and the store’s `off`
+  and `starting`) and modes (`native`, `polling`, and `auto` while it chooses) map onto
+  the contract’s `WatchState` and `WatchMode` through `_WATCH_STATES` and `_WATCH_MODES`
+  in `python_inventory.py`, and a watcher that is off reports no mode, as after the
+  budget stop. Its reason, such as `fs=ext4` or `env=WATCHFILES_FORCE_POLLING`, is
+  `watch_reason`, the only place its own words reach
+  ([The Observer in the Contract’s Words](arch-inventory-provider.md#the-observer-in-the-contracts-words)).
 - **Stopping.** Cancellation sets a cooperative stop event and joins the consumer until
   it has left `awatch`, rather than abandoning the Rust-backed iterator, which could
   race event-loop teardown on free-threaded Python.

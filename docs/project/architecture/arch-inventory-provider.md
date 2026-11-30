@@ -316,6 +316,30 @@ failure sets before constructing the state record.
 Zero progress is honest for a provider that does not expose progressive state; a
 provider never invents progress.
 
+### The Observer in the Contract’s Words
+
+A provider reports its observer in `ProviderDiagnostics` in two typed fields the
+contract owns, and the host reads only those:
+
+- `WatchState` says whether it is live: `off` (configured off, or ended on purpose, as a
+  budget stop ends it), `starting`, `running`, or `failed` (ended unasked, with
+  freshness `stale` and an `observation_gap` issue).
+- `WatchMode` says how it sees changes: `native`, `polling`, or `none` while no observer
+  runs or one has not chosen yet.
+
+A running observer has a mode and one that is off has none; `ProviderDiagnostics`
+refuses either other combination, and refuses a string in place of a member, so a
+provider cannot hand the host its own word to compare.
+Each provider maps its observer’s own states onto these, as `_WATCH_STATES` and
+`_WATCH_MODES` in the Python provider do, and keeps its own words only in
+`watch_reason`, which the host displays and never compares.
+`/api/capabilities` derives `events.stream` from the typed fields alone
+(`_event_stream_status` in `events_route.py`): `off` whenever the observer is off or has
+failed, `live` once coverage is complete and the observer runs natively, and `polling`
+otherwise. `tests/test_inventory_watch_words.py` holds the record’s refusals, that
+mapping, and a structural check that no host module compares an observer field with a
+string.
+
 ## Change Delivery
 
 `changes()` yields `ChangeBatch`, not entry replicas or browser events.
@@ -382,7 +406,9 @@ meaning in every provider.
 `BoundaryMetrics` separately records binding bytes, lock wait, wall time, and exact CPU
 time when available; unavailable CPU time remains `None` rather than becoming zero.
 Diagnostics use the fixed `ProviderDiagnostics` record rather than a provider-defined
-mapping, and `/_debug/inventory` reports it when `METABROWSER_DEBUG` is set.
+mapping, and `/_debug/inventory` reports it when `METABROWSER_DEBUG` is set; its
+`watch_state` and `watch_mode` are the contract’s
+[typed account of the observer](#the-observer-in-the-contracts-words).
 
 The serving benchmark records the same identities, so runs on two providers differ by a
 declared provider axis rather than by separate harnesses;
