@@ -6516,18 +6516,18 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* The markdown plugin's container carries md-body (for prose-styling
-   compatibility) alongside metabrowser-kpress-host, so these legacy chrome
-   rules would otherwise reach inside an embedded KPress document and clamp
-   its code to the chrome mono token. Excluding the KPress host here — rather
-   than restating a size in a counter-rule — is what keeps KPress's own
-   cascade intact: a counter-rule on `.kpress code` outranks KPress's
-   context rules (`.kpress-table code` and friends), which silently flattened
-   the mono ramp back to one size everywhere. Inside an embedded document,
-   code styling belongs to KPress. */
+/* Inline code reads at the size of its containing text, including headings
+   and smaller table cells. Rendered diff blocks use the same prose container.
+   Code under pre keeps the code block's typography. */
+.kpress-prose code:not(pre *),
+.md-body:not(.metabrowser-kpress-host) code:not(pre *) {
+  font-size: inherit;
+}
+
+/* A KPress document carries md-body as well as the host class. Scope the
+   fallback away from those documents so KPress owns the code block styles. */
 .md-body:not(.metabrowser-kpress-host) code {
   font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
   background: var(--code-bg);
   padding: 2px 4px;
   border-radius: var(--radius-document);
@@ -6541,6 +6541,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   --scrollbar-bg: var(--code-bg);
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
+  font-size: var(--mono-block-font-size);
   background: none;
   padding: 0;
 }
