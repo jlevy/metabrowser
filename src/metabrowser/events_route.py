@@ -109,11 +109,11 @@ from metabrowser.inventory_engine.contract import (
     EntryType,
     IndexState,
     InventoryConfig,
+    InventoryContractError,
     IssueCode,
     LifecyclePhase,
     NavigationProjection,
     NavigationQuery,
-    ProviderFailureError,
     QueryKind,
     QueryLimitProjection,
     QueryWorkLimitError,
@@ -137,7 +137,7 @@ from metabrowser.inventory_engine.runtime import (
     inventory_provider_from_environment,
 )
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
-from metabrowser.inventory_moved import inventory_retry_code
+from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.settings import (
     DEFAULT_EXECUTOR_WORKERS,
     INDEX_PROGRESS_UPDATE_FILES,
@@ -315,6 +315,14 @@ def _catalog_change(
     )
 
 
+# How long the event bus waits before it resubscribes after its relay crashed, doubling
+# with each crash in a row up to the maximum: a short pause, so a transient fault costs
+# little, and a bounded one, so a fault that recurs cannot spin the loop. Not measured;
+# a crash is a defect, and these bound its cost.
+RELAY_RESTART_BACKOFF_S = 0.5
+RELAY_RESTART_BACKOFF_MAX_S = 30.0
+
+
 class _EventBus:
     """Project coordinator invalidations into the stable browser event wire."""
 
@@ -459,20 +467,41 @@ class _EventBus:
     async def _relay_loop(self) -> None:
         # A relay exception must not stop application-wide SSE delivery. Resume
         # from the last successfully projected host cursor after a short backoff.
-        backoff = 0.5
+        # A change whose rereads the inventory cannot answer is not one: its
+        # connections resync, and the loop goes on (`_resync_unprojected`).
+        backoff = RELAY_RESTART_BACKOFF_S
         while True:
             try:
                 async for change in self._coordinator.changes(after=self._after):
                     async with self._lock:
-                        await self._project_change(change)
+                        try:
+                            await self._project_change(change)
+                        except QueryWorkLimitError:
+                            raise
+                        except InventoryContractError as error:
+                            self._resync_unprojected(change, error)
                     self._after = change.cursor
-                    backoff = 0.5
+                    backoff = RELAY_RESTART_BACKOFF_S
             except asyncio.CancelledError:
                 raise
             except Exception:
                 LOG.exception("events bus relay crashed; restarting in %.1fs", backoff)
                 await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
+                backoff = min(backoff * 2, RELAY_RESTART_BACKOFF_MAX_S)
+
+    def _resync_unprojected(self, change: HostChange, error: InventoryContractError) -> None:
+        """Ask the connections *change* reaches for a fresh snapshot: its rereads failed.
+
+        The inventory could not answer the rereads a change needs, because its version
+        moved past an unpinned read, its provider failed, or no handle serves the root.
+        None of these is the relay's own failure, and the connections cannot be brought
+        level without those reads, so they resync now, with the outcome's code as the
+        reason (inventory_moved.py), and the relay carries on with the next change.
+        """
+
+        reason = inventory_outcome(error).code.value
+        LOG.info("events bus: could not project a change; resync reason=%s: %s", reason, error)
+        self._forward_event(FsResyncRequired(reason=reason), change=change)
 
     async def _project_change(self, change: HostChange) -> None:
         # A fresh SSE connection always starts with a coherent snapshot. Until
@@ -760,14 +789,17 @@ async def _stream_events(
     client_str = f"{client.host}:{client.port}" if client else "?"
     try:
         snap, queue = await bus.snapshot_and_attach(scope)
-    except (VersionUnavailableError, ProviderFailureError) as error:
-        # The snapshot assembly ran out of attempts while the version moved, or the
-        # provider failed, so this connection has no coherent starting point. The
-        # response has already started, so instead of failing it, ask for a fresh
-        # snapshot the way every other gap does: the browser reconnects with its own
-        # backoff (inventory_moved.py).
+    except QueryWorkLimitError:
+        raise
+    except InventoryContractError as error:
+        # The snapshot assembly ran out of attempts while the version moved, the
+        # provider failed, or no handle serves the root, so this connection has no
+        # coherent starting point. The response has already started, so instead of
+        # failing it, ask for a fresh snapshot the way every other gap does, with the
+        # outcome's code as the reason: the browser reconnects with its own backoff
+        # (inventory_moved.py).
         LOG.info("sse: snapshot unavailable client=%s; requesting resync: %s", client_str, error)
-        reason = inventory_retry_code(error)
+        reason = inventory_outcome(error).code.value
         yield encode_sse(EventEnvelope(id=0, event=FsResyncRequired(reason=reason)))
         return
 

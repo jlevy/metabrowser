@@ -1,11 +1,14 @@
-"""Every multi-page inventory consumer answers a moved version with one retryable outcome.
+"""Every inventory consumer answers a read it cannot serve now with one typed outcome.
 
-`metabrowser/inventory_moved.py` defines it: a route answers 503 with ``Retry-After``
-and a stable body, ``/api/events`` asks for a resync instead of failing its stream, and
-``metab --walk`` stops with a typed error. The provider here is the one the environment
-selects behind `tests/perturbed_provider.py`, whose ``unavailable`` perturbation makes
-chosen reads raise `VersionUnavailableError` on every attempt, so each consumer
-exhausts its bounded retries deterministically instead of racing real changes.
+`metabrowser/inventory_moved.py` defines the three: a moved version and a provider
+failure are transient, and a root left unserved is not. A route answers 503 with a
+stable body and, where there is one, ``Retry-After``; ``/api/events`` asks for a resync
+instead of failing its stream, and so does the event bus for a change it cannot
+project; and ``metab --walk`` stops with a typed error. The provider here is the one the
+environment selects behind `tests/perturbed_provider.py`, whose ``unavailable``
+perturbation makes chosen reads raise `VersionUnavailableError` on every attempt, so
+each consumer exhausts its bounded retries deterministically instead of racing real
+changes, and whose fault seams fail a read or a root.
 
 The routes run through the real application, its exception handlers included, with
 `InProcessClient`, the transport ``metab --api`` uses; the golden that pins the same
@@ -24,33 +27,52 @@ import pytest
 
 from metabrowser import server
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
-from metabrowser.events_route import _stream_events, parse_sse_frames
+from metabrowser.events import FsResyncRequired
+from metabrowser.events_route import RELAY_RESTART_BACKOFF_S, _stream_events, parse_sse_frames
 from metabrowser.inventory_engine import runtime as runtime_module
 from metabrowser.inventory_engine.contract import (
     CatalogQuery,
     InventoryBackend,
+    InventoryClosedError,
     InventoryConfig,
+    InventoryContractError,
+    LifecyclePhase,
+    ObservationKind,
     ProviderFailureError,
     QueryKind,
     ReadQuery,
     ReadRequest,
+    RefreshObservation,
+    RefreshRequest,
+    VersionUnavailableError,
+)
+from metabrowser.inventory_engine.coordinator import (
+    InventoryConsistencyError,
+    InventoryNotOpenError,
+    InventoryPublicationError,
 )
 from metabrowser.inventory_engine.factory import InventoryProvider
 from metabrowser.inventory_engine.seams import ProviderSeams
 from metabrowser.inventory_moved import (
-    INVENTORY_MOVED_CODE,
-    INVENTORY_PROVIDER_FAILED_CODE,
     INVENTORY_RETRY_AFTER_S,
-    inventory_moved_message,
-    inventory_moved_payload,
+    InventoryOutcome,
+    InventoryOutcomeCode,
+    inventory_outcome,
 )
 from tests.golden_harness import run_metab
-from tests.inventory_harness import inventory_harness
+from tests.inventory_harness import inventory_harness, wait_until_settled
 from tests.perturbed_provider import (
     Perturbation,
     PerturbedBackend,
     PerturbedHandle,
     reads_asking_for,
+)
+from tests.test_inventory_recovery import (
+    FAILED_ROOT_REPROBE_S,
+    FailingRootBackend,
+    failed_root_seams,
+    hold_failed_root_schedule,
+    serve_failed_root,
 )
 
 type ReadSelector = Callable[[ReadRequest], bool]
@@ -116,15 +138,28 @@ def request_settled(root: Path, route: str) -> ApiResponse:
     return asyncio.run(run())
 
 
-def assert_moved(response: ApiResponse) -> None:
+_MOVED = InventoryOutcome(InventoryOutcomeCode.VERSION_MOVED, INVENTORY_RETRY_AFTER_S)
+_PROVIDER_FAILED = InventoryOutcome(InventoryOutcomeCode.PROVIDER_FAILED, INVENTORY_RETRY_AFTER_S)
+
+
+def assert_outcome(response: ApiResponse, code: InventoryOutcomeCode) -> int | None:
+    """*response* is the typed 503 for *code*, its header and body agreeing on the hint."""
+
     assert response.status_code == 503, response.text()
-    assert response.headers.get("retry-after") == str(INVENTORY_RETRY_AFTER_S)
-    assert response.json() == inventory_moved_payload()
-    assert response.json()["code"] == INVENTORY_MOVED_CODE
+    body = response.json()
+    assert body["code"] == code.value
+    assert body["error"] == InventoryOutcome(code, body["retry_after_s"]).payload()["error"]
+    hint = body["retry_after_s"]
+    assert response.headers.get("retry-after") == (None if hint is None else str(hint))
+    return hint
+
+
+def assert_moved(response: ApiResponse) -> None:
+    assert assert_outcome(response, InventoryOutcomeCode.VERSION_MOVED) == INVENTORY_RETRY_AFTER_S
 
 
 @pytest.mark.parametrize(("route", "unavailable"), MOVED_ROUTES, ids=[r for r, _ in MOVED_ROUTES])
-def test_a_route_answers_an_exhausted_or_failed_read_with_a_retryable_503(
+def test_a_route_answers_an_exhausted_read_with_a_retryable_503(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str, unavailable: ReadSelector
 ) -> None:
     root = build_moved_fixture(tmp_path / "root")
@@ -213,7 +248,7 @@ def test_an_unassemblable_snapshot_asks_the_stream_to_resync(tmp_path: Path) -> 
     frames, connections = asyncio.run(run())
     assert [frame["event"] for frame in frames] == ["fs.resync_required"]
     assert json.loads(frames[0]["data"]) == {
-        "reason": INVENTORY_MOVED_CODE,
+        "reason": InventoryOutcomeCode.VERSION_MOVED.value,
         "type": "fs.resync_required",
     }
     assert connections == 0
@@ -228,48 +263,57 @@ def test_walk_reports_the_outcome_as_a_typed_error(
     result = run_metab([str(root), "--walk", "--format", "json"])
     assert result.exit_code == 1, result.stdout + result.stderr
     assert result.stdout == ""
-    assert result.stderr == f"Error: {inventory_moved_message()}\n"
+    assert result.stderr == f"Error: {_MOVED.message()}\n"
 
 
-def _failing_once(kind: QueryKind) -> Callable[[InventoryBackend], InventoryBackend]:
-    """Wrap the backend so the first read of *kind* reports a provider failure (D14)."""
+class FailingOnceBackend(PerturbedBackend):
+    """The first handle's first read of *kind* reports a provider failure (D14)."""
 
-    def wrap(backend: InventoryBackend) -> InventoryBackend:
-        perturbed = PerturbedBackend(backend, Perturbation())
-        real_open = perturbed.open
+    def __init__(self, inner: InventoryBackend, kind: QueryKind) -> None:
+        super().__init__(inner, Perturbation())
+        self._kind = kind
 
-        async def open_failing(root: Path, config: InventoryConfig) -> PerturbedHandle:
-            handle = await real_open(root, config)
-            if len(perturbed.handles) == 1:
-                handle.fail_next_read(
-                    ProviderFailureError("poisoned root"), matching=reads_asking_for(kind)
-                )
-            return handle
-
-        perturbed.open = open_failing  # type: ignore[method-assign]
-        return perturbed
-
-    return wrap
+    async def open(self, root: Path, config: InventoryConfig) -> PerturbedHandle:
+        handle = await super().open(root, config)
+        if len(self.handles) == 1:
+            handle.fail_next_read(
+                ProviderFailureError("poisoned root"), matching=reads_asking_for(self._kind)
+            )
+        return handle
 
 
-def test_a_provider_failure_answers_a_retryable_503_under_its_own_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A read the provider fails is the same outcome, and once the supervisor has
-    reopened the root the same request answers."""
+def serve_provider_failure(
+    monkeypatch: pytest.MonkeyPatch, kind: QueryKind
+) -> list[FailingOnceBackend]:
+    """Make every runtime the process opens fail its first read of *kind* once.
 
-    root = build_moved_fixture(tmp_path / "root")
+    The list fills with each backend served, so a case can see the handles it opened.
+    """
+
     real = runtime_module.create_inventory_backend
-    wrap = _failing_once(QueryKind.DIRECTORY)
+    served: list[FailingOnceBackend] = []
 
     def failing(
         provider: InventoryProvider | str = InventoryProvider.PYTHON,
         *,
         seams: ProviderSeams | None = None,
     ) -> InventoryBackend:
-        return wrap(real(provider, seams=seams))
+        backend = FailingOnceBackend(real(provider, seams=seams), kind)
+        served.append(backend)
+        return backend
 
     monkeypatch.setattr(runtime_module, "create_inventory_backend", failing)
+    return served
+
+
+def test_a_provider_failure_answers_a_retryable_503_and_a_reopened_root_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read the provider fails is a transient outcome under its own code. The failed
+    handle is detached at once, so only the reopened handle can answer the retry."""
+
+    root = build_moved_fixture(tmp_path / "root")
+    served = serve_provider_failure(monkeypatch, QueryKind.DIRECTORY)
 
     async def run() -> tuple[ApiResponse, ApiResponse]:
         async with InProcessClient(server.app, label="failed") as client:
@@ -282,10 +326,9 @@ def test_a_provider_failure_answers_a_retryable_503_under_its_own_code(
 
     server._set_root_dir(root)
     failed, retried = asyncio.run(run())
-    assert failed.status_code == 503, failed.text()
-    assert failed.headers.get("retry-after") == str(INVENTORY_RETRY_AFTER_S)
-    assert failed.json() == inventory_moved_payload(INVENTORY_PROVIDER_FAILED_CODE)
+    assert assert_outcome(failed, InventoryOutcomeCode.PROVIDER_FAILED) == INVENTORY_RETRY_AFTER_S
     assert retried.status_code == 200, retried.text()
+    assert len(served[-1].handles) == 2
 
 
 def test_a_provider_failure_during_the_snapshot_asks_the_stream_to_resync(
@@ -293,10 +336,153 @@ def test_a_provider_failure_during_the_snapshot_asks_the_stream_to_resync(
 ) -> None:
     root = build_moved_fixture(tmp_path / "root")
 
+    def wrap(backend: InventoryBackend) -> InventoryBackend:
+        return FailingOnceBackend(backend, QueryKind.DIRECTORY)
+
     async def run() -> list[dict[str, str]]:
-        async with inventory_harness(root, wrap=_failing_once(QueryKind.DIRECTORY)) as harness:
+        async with inventory_harness(root, wrap=wrap) as harness:
             return await _frames(_stream_events(cast(Any, _StreamRequest(harness.app))))
 
     frames = asyncio.run(run())
     assert [frame["event"] for frame in frames] == ["fs.resync_required"]
-    assert json.loads(frames[0]["data"])["reason"] == INVENTORY_PROVIDER_FAILED_CODE
+    assert json.loads(frames[0]["data"])["reason"] == InventoryOutcomeCode.PROVIDER_FAILED.value
+
+
+def request_failed_root(root: Path, monkeypatch: pytest.MonkeyPatch, route: str) -> ApiResponse:
+    """Issue *route* through the real application once its root is left failed."""
+
+    serve_failed_root(monkeypatch)
+
+    async def run() -> ApiResponse:
+        async with InProcessClient(server.app, label="failed-root") as client:
+            settled = await wait_for_index(client)
+            assert settled.detail == "failed", settled.detail
+            return await client.get(route)
+
+    server._set_root_dir(root)
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/api/tree?depth=2",
+        "/api/tree?group_by=type&depth=2",
+        "/api/catalog",
+        "/api/rollup?path=&depth=0",
+        "/api/recent?window=all",
+        "/api/file?path=docs",
+    ],
+)
+def test_a_root_left_failed_answers_unavailable_until_its_reprobe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """Not a 1 s retry forever: the hint is when the failed root next tries to reopen,
+    and a folder's file envelope answers the same rather than a degraded render."""
+
+    root = build_moved_fixture(tmp_path / "root")
+    response = request_failed_root(root, monkeypatch, route)
+    assert assert_outcome(response, InventoryOutcomeCode.UNAVAILABLE) == FAILED_ROOT_REPROBE_S
+
+
+def test_a_root_left_failed_asks_the_stream_to_resync_as_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = build_moved_fixture(tmp_path / "root")
+    hold_failed_root_schedule(monkeypatch)
+
+    async def run() -> list[dict[str, str]]:
+        async with inventory_harness(
+            root, settle=False, seams=failed_root_seams(), wrap=FailingRootBackend
+        ) as harness:
+            await wait_until_settled(harness.runtime)
+            assert (await harness.runtime.coordinator.checkpoint())[2].phase is (
+                LifecyclePhase.FAILED
+            )
+            return await _frames(_stream_events(cast(Any, _StreamRequest(harness.app))))
+
+    frames = asyncio.run(run())
+    assert [frame["event"] for frame in frames] == ["fs.resync_required"]
+    assert json.loads(frames[0]["data"])["reason"] == InventoryOutcomeCode.UNAVAILABLE.value
+
+
+def test_a_change_the_bus_cannot_reread_resyncs_its_connections_at_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unpinned entry read that finds its version gone is not a relay crash: the
+    connections the change reaches resync now, rather than after a relay backoff."""
+
+    root = build_moved_fixture(tmp_path / "root")
+    holder: list[PerturbedBackend] = []
+
+    def wrap(backend: InventoryBackend) -> InventoryBackend:
+        holder.append(PerturbedBackend(backend, Perturbation()))
+        return holder[-1]
+
+    async def run() -> FsResyncRequired:
+        async with inventory_harness(
+            root, config=InventoryConfig(watch_mode="off"), wrap=wrap
+        ) as harness:
+            queue = harness.bus.attach_connection()
+            holder[-1].handles[0].fail_next_read(
+                VersionUnavailableError("moved during an unpinned read"),
+                matching=reads_asking_for(QueryKind.ENTRY),
+            )
+            (root / "new.md").write_text("new\n")
+            await harness.runtime.coordinator.refresh(
+                RefreshRequest(
+                    observations=(RefreshObservation(path="new.md", kind=ObservationKind.CREATED),)
+                )
+            )
+            # Before the relay's first backoff, which a crash would have waited out.
+            async with asyncio.timeout(RELAY_RESTART_BACKOFF_S):
+                while True:
+                    event = (await queue.get()).event
+                    if isinstance(event, FsResyncRequired):
+                        return event
+
+    with caplog.at_level("INFO", logger="metabrowser.events_route"):
+        event = asyncio.run(run())
+    assert event.reason == InventoryOutcomeCode.VERSION_MOVED.value
+    assert "relay crashed" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (VersionUnavailableError("moved"), _MOVED),
+        (ProviderFailureError("failed"), _PROVIDER_FAILED),
+        (InventoryPublicationError("not published"), _PROVIDER_FAILED),
+        (InventoryConsistencyError("inconsistent"), _PROVIDER_FAILED),
+        (InventoryClosedError("closed"), InventoryOutcome(InventoryOutcomeCode.UNAVAILABLE, None)),
+        (
+            InventoryNotOpenError("not open"),
+            InventoryOutcome(InventoryOutcomeCode.UNAVAILABLE, None),
+        ),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_each_inventory_error_has_one_outcome(
+    error: InventoryContractError, expected: InventoryOutcome
+) -> None:
+    """Transient outcomes carry the short hint; an inventory nothing will reopen carries
+    none, so its answer has no ``Retry-After`` at all."""
+
+    outcome = inventory_outcome(error)
+    assert outcome == expected
+    assert ("Retry-After" in outcome.headers()) is (outcome.retry_after_s is not None)
+
+
+def test_every_inventory_error_reaches_a_typed_handler() -> None:
+    """The handler is registered for the base class, so no inventory error, one added
+    later included, reaches a route as an untyped 500."""
+
+    def subclasses(cls: type[InventoryContractError]) -> set[type[InventoryContractError]]:
+        found = set(cls.__subclasses__())
+        for subclass in tuple(found):
+            found |= subclasses(subclass)
+        return found
+
+    handled = server.app.exception_handlers
+    for error_type in subclasses(InventoryContractError):
+        assert any(cls in handled for cls in error_type.__mro__), error_type

@@ -671,7 +671,7 @@ class InventoryCoordinator:
                 if handle is not self._handle:
                     self._raise_detached_locked()
                 current = self._require_engine_version_locked()
-                _require_same_provider_identity(current, receipt.version)
+                self._require_served_identity_locked(current, receipt.version)
             await self._await_publication(handle, receipt.version)
             return receipt
         finally:
@@ -1646,10 +1646,29 @@ class InventoryCoordinator:
             except Exception:
                 LOG.exception("inventory invalidation listener failed")
 
+    def _require_served_identity_locked(
+        self, current: EngineVersion, observed: EngineVersion
+    ) -> None:
+        """Reject identity drift in an answer of the served handle, and replace the handle.
+
+        A handle whose session or fingerprints moved has broken the contract for every
+        later answer too, which is why the relay treats the same violation in a batch
+        as a provider failure; a read or a refresh that sees it fails, and starts the
+        same recovery (D14), so a provider that keeps drifting ends in the failed root
+        rather than failing every request alike.
+        """
+
+        try:
+            _require_same_provider_identity(current, observed)
+        except InventoryConsistencyError as error:
+            if self._handle is not None:
+                self._request_recovery(self._handle, error)
+            raise
+
     def _observe_read_locked(self, result: ReadResult) -> None:
         current = self._engine_version
         if current is not None:
-            _require_same_provider_identity(current, result.version)
+            self._require_served_identity_locked(current, result.version)
         if current is None or result.version.sequence >= current.sequence:
             self._engine_version = result.version
             self._engine_cursor = result.cursor

@@ -824,6 +824,28 @@ def test_provider_fingerprint_drift_reopens_the_root_and_resets_stream_consumers
     asyncio.run(_run())
 
 
+def test_a_read_that_sees_provider_identity_drift_fails_and_reopens_the_root(
+    tmp_path: Path,
+) -> None:
+    """A read meets the violation the relay treats as a provider failure, and recovers
+    from it the same way, rather than failing every later read alike."""
+
+    async def _run() -> None:
+        backend = _FakeBackend()
+        coordinator = _coordinator(backend)
+        await coordinator.open(tmp_path)
+        cursor, _version, _state_value = await coordinator.checkpoint()
+        changes = coordinator.changes(after=cursor)
+        backend.handles[0].session = "illegal-replacement-session"
+        with pytest.raises(InventoryConsistencyError, match="provider session"):
+            await coordinator.read(ReadRequest(queries=(DirectoryQuery(query_id="tree"),)))
+        await _assert_reopened(coordinator, backend, cursor, await _next_change(changes))
+        await changes.aclose()
+        await coordinator.close()
+
+    asyncio.run(_run())
+
+
 def test_nonmonotonic_provider_batches_reset_stream_consumers(tmp_path: Path) -> None:
     async def _run() -> None:
         backend = _FakeBackend()

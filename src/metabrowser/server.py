@@ -164,13 +164,13 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeProjection,
     FilteredTreeQuery,
     GroupedTreeQuery,
+    InventoryContractError,
     InventoryEntry,
     InventoryFilter,
     LifecyclePhase,
     NavigationProjection,
     NavigationQuery,
     PriorityRequest,
-    ProviderFailureError,
     QueryWorkLimitError,
     ReadQuery,
     ReadRequest,
@@ -196,11 +196,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
-from metabrowser.inventory_moved import (
-    inventory_moved_headers,
-    inventory_moved_payload,
-    inventory_retry_code,
-)
+from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -3703,7 +3699,7 @@ async def api_rollup(request: Request) -> Response:
         # Discovery can advance between the checkpoint and the pinned read.
         # Fall back to one unpinned coherent result rather than starving a
         # request behind a continuously moving scan. A provider that cannot answer
-        # that read either raises the same error, which `_inventory_moved_response`
+        # that read either raises the same error, which `_inventory_outcome_response`
         # answers as a retryable 503.
         etag, body = await encode()
         _remember_rollup_body(etag, body)
@@ -4063,6 +4059,10 @@ async def api_file(request: Request) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     try:
         return await _api_file_impl(request)
+    except InventoryContractError:
+        # A folder's envelope reads the inventory; what it cannot read now is the typed
+        # 503 every route answers (`inventory_moved.py`), not a degraded render.
+        raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
         return _api_file_internal_error_response(subpath, exc)
@@ -6250,27 +6250,29 @@ async def _query_work_limit_response(
     )
 
 
-async def _inventory_moved_response(
+async def _inventory_outcome_response(
     request: Request,
     error: Exception,
 ) -> JSONResponse:
-    """Answer an inventory read no single version could give as a retryable 503.
+    """Answer an inventory read that cannot be served now as a typed 503.
 
-    Every route reaches it the same way: a tree, grouped-tree, or catalog assembly that
-    ran out of bounded attempts, and a rollup whose unpinned fallback the provider could
-    not answer either, all raise `VersionUnavailableError` (`inventory_moved.py`). A
-    read the provider failed with `ProviderFailureError` answers the same, under its own
-    code.
+    Registered for `InventoryContractError`, so every inventory error a route meets has
+    a typed answer, and one added later has one too: a moved version, a provider
+    failure, and a root left unserved each answer their own code, with the retry hint
+    `inventory_moved.py` gives it. `QueryWorkLimitError` has its own handler, which the
+    application finds first because its class is the more specific.
     """
 
-    if not isinstance(error, (VersionUnavailableError, ProviderFailureError)):  # pragma: no cover
+    if not isinstance(error, InventoryContractError):  # pragma: no cover
         raise error
-    LOG.info("inventory read failed during %s; answering 503: %s", request.url.path, error)
-    return JSONResponse(
-        inventory_moved_payload(inventory_retry_code(error)),
-        status_code=503,
-        headers=inventory_moved_headers(),
+    outcome = inventory_outcome(error)
+    LOG.info(
+        "inventory read failed during %s; answering 503 %s: %s",
+        request.url.path,
+        outcome.code.value,
+        error,
     )
+    return JSONResponse(outcome.payload(), status_code=503, headers=outcome.headers())
 
 
 async def _unsupported_source_response(
@@ -6288,8 +6290,7 @@ app = Starlette(
     lifespan=_lifespan,
     exception_handlers={
         QueryWorkLimitError: _query_work_limit_response,
-        VersionUnavailableError: _inventory_moved_response,
-        ProviderFailureError: _inventory_moved_response,
+        InventoryContractError: _inventory_outcome_response,
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )

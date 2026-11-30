@@ -1,14 +1,16 @@
-"""Golden transcript: the inventory's unanswerable reads through ``metab --api`` and ``--walk``.
+"""Golden transcript: the inventory's three typed outcomes through ``metab --api`` and ``--walk``.
 
 A version that keeps moving past every bounded assembly attempt cannot be produced from
 a tryscript subprocess: nothing a fixture writes holds the inventory moving for exactly
 the length of one request, and the application has no switch that would, nor should
-it. Nor can a provider failure that outlasts the recovery budget. So this transcript
-runs ``metab`` in process, as the other ``.txt`` goldens do, with the selected provider
-behind `tests/perturbed_provider.py`: its ``unavailable`` perturbation fails the reads
-each consumer assembles from, and its fault seams fail a root past its recovery budget
-(`serve_failed_root`). What it pins is everything a caller sees: each route's status and
-body, and the command-line error and exit status. `tests/test_inventory_moved.py`
+it. Nor can a provider failure, or one that outlasts the recovery budget. So this
+transcript runs ``metab`` in process, as the other ``.txt`` goldens do, with the selected
+provider behind `tests/perturbed_provider.py`: its ``unavailable`` perturbation fails the
+reads each consumer assembles from (``inventory_version_moved``), a fault seam fails one
+read (``inventory_provider_failed``, `serve_provider_failure`), and others fail a root
+past its recovery budget (``inventory_unavailable``, `serve_failed_root`), whose index
+routes still report it. What it pins is everything a caller sees: each route's status
+and body, and the command-line error and exit status. `tests/test_inventory_moved.py`
 asserts the ``Retry-After`` header, which ``--api`` does not print, and the event
 stream's resync.
 """
@@ -25,7 +27,12 @@ import pytest
 from metabrowser.inventory_engine.contract import QueryKind, ReadRequest
 from tests.golden_harness import block, check_golden, normalize_console, run_metab
 from tests.perturbed_provider import reads_asking_for
-from tests.test_inventory_moved import build_moved_fixture, route_catalog, serve_unavailable
+from tests.test_inventory_moved import (
+    build_moved_fixture,
+    route_catalog,
+    serve_provider_failure,
+    serve_unavailable,
+)
 from tests.test_inventory_recovery import serve_failed_root
 
 _ROUTES = (
@@ -98,10 +105,20 @@ def test_golden_inventory_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             [*(("--api", route) for route in _ROUTES), ("--walk", "--format", "json")],
             exit_code=1,
         )
+    with monkeypatch.context() as failing, _quiet_logs():
+        root = build_moved_fixture(tmp_path / "failingroot")
+        serve_provider_failure(failing, QueryKind.DIRECTORY)
+        blocks += _blocks(
+            root,
+            tmp_path,
+            [("--api", "/api/tree?depth=2"), ("--walk", "--format", "json")],
+            exit_code=1,
+        )
     with monkeypatch.context() as failed, _quiet_logs():
         root = build_moved_fixture(tmp_path / "failedroot")
         serve_failed_root(failed)
         blocks += _blocks(
             root, tmp_path, [("--api", route) for route in _FAILED_ROOT_ROUTES], exit_code=0
         )
+        blocks += _blocks(root, tmp_path, [("--api", "/api/tree?depth=2")], exit_code=1)
     check_golden("cli-api-inventory-moved.txt", "\n".join(blocks))

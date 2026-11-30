@@ -18,11 +18,11 @@ from metabrowser.cli.common import apply_log_level, cli_logging, validate_contai
 from metabrowser.dotenv import load_dotenv_chain as _load_dotenv_chain
 from metabrowser.errors import CLIError
 from metabrowser.inventory_engine.contract import (
-    ProviderFailureError,
-    VersionUnavailableError,
+    InventoryContractError,
+    QueryWorkLimitError,
     parse_inventory_path,
 )
-from metabrowser.inventory_moved import inventory_moved_message, inventory_retry_code
+from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.settings import RECENT_WINDOW_SECONDS
 from metabrowser.tree_filter import TreeFilter, parse_recency, parse_types
 from metabrowser.walk import (
@@ -119,9 +119,12 @@ def run_walk(
     with cli_logging():
         try:
             _run_walk(root, fmt, stream, subpath, detail, max_depth, max_files, tree_filter)
-        except (VersionUnavailableError, ProviderFailureError) as error:
-            # The route's retryable 503, as this command says it (inventory_moved.py).
-            raise CLIError(inventory_moved_message(inventory_retry_code(error))) from error
+        except QueryWorkLimitError:
+            # Not a failure to serve, and not this outcome (`inventory_outcome`).
+            raise
+        except InventoryContractError as error:
+            # The route's typed 503, as this command says it (inventory_moved.py).
+            raise CLIError(inventory_outcome(error).message()) from error
 
 
 def _run_walk(

@@ -624,8 +624,15 @@ def test_the_index_routes_report_a_root_no_handle_serves(
     asyncio.run(run())
 
 
-class _FailingRootBackend(PerturbedBackend):
+FAILED_ROOT_REPROBE_S = 3600.0
+"""How far away a failed root's re-probe is in `serve_failed_root`: past any case."""
+
+
+class FailingRootBackend(PerturbedBackend):
     """Fail the first handle's change stream as soon as it serves, and every reopen."""
+
+    def __init__(self, inner: InventoryBackend) -> None:
+        super().__init__(inner, Perturbation(provider_name="perturbed"))
 
     async def open(self, root: Path, config: InventoryConfig) -> PerturbedHandle:
         handle = await super().open(root, config)
@@ -636,19 +643,49 @@ class _FailingRootBackend(PerturbedBackend):
         return handle
 
 
-def serve_failed_root(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make every runtime the process opens leave its root failed, deterministically.
+def failed_root_seams() -> ProviderSeams:
+    """Hold the first handle in discovery, so until the root fails it reads as a scan."""
 
-    The first handle is held in discovery (`DiscoveryGate`), so until the root fails a
-    progress poll reads an active scan, as ``metab --api`` waits on; its change stream
-    fails at once, and every reopen of the episode fails, so the root is left failed. The
-    re-probe is an hour away, and the provider is renamed, so what a transcript pins is
-    the same for any provider.
+    return ProviderSeams(discovery_gate=DiscoveryGate())
+
+
+class _HeldClock:
+    """`time` for the coordinator, with the clock it schedules re-probes by held still.
+
+    A failed root reports the whole seconds until its re-probe, which a transcript would
+    otherwise pin at whatever the run's own latency left of them.
     """
+
+    @staticmethod
+    def monotonic() -> float:
+        return 0.0
+
+    @staticmethod
+    def monotonic_ns() -> int:
+        return time.monotonic_ns()
+
+
+def hold_failed_root_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spend the recovery budget at once, re-probe only after an hour, and report it whole."""
 
     attempts = len(coordinator_module.RECOVERY_ATTEMPT_DELAYS_S)
     monkeypatch.setattr(coordinator_module, "RECOVERY_ATTEMPT_DELAYS_S", (0.0,) * attempts)
-    monkeypatch.setattr(coordinator_module, "RECOVERY_REPROBE_DELAYS_S", (3600.0,))
+    monkeypatch.setattr(coordinator_module, "RECOVERY_REPROBE_DELAYS_S", (FAILED_ROOT_REPROBE_S,))
+    monkeypatch.setattr(coordinator_module, "time", _HeldClock)
+
+
+def serve_failed_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every runtime the process opens leave its root failed, deterministically.
+
+    The first handle is held in discovery (`failed_root_seams`), so until the root fails
+    a progress poll reads an active scan, as ``metab --api`` waits on; its change stream
+    fails at once, and every reopen of the episode fails, so the root is left failed
+    (`FailingRootBackend`). The re-probe is `FAILED_ROOT_REPROBE_S` away on a held clock
+    (`hold_failed_root_schedule`), and the provider is renamed, so what a transcript pins
+    is the same for any provider and any run.
+    """
+
+    hold_failed_root_schedule(monkeypatch)
     real = runtime_module.create_inventory_backend
 
     def failing(
@@ -658,9 +695,6 @@ def serve_failed_root(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> InventoryBackend:
         if seams is not None:
             raise ValueError("a failed root serves its own seams")
-        held = ProviderSeams(discovery_gate=DiscoveryGate())
-        return _FailingRootBackend(
-            real(provider, seams=held), Perturbation(provider_name="perturbed")
-        )
+        return FailingRootBackend(real(provider, seams=failed_root_seams()))
 
     monkeypatch.setattr(runtime_module, "create_inventory_backend", failing)

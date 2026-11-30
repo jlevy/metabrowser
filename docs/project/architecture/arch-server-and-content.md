@@ -53,9 +53,16 @@ Routes come from `routes` in `server.py`, `add_inventory_routes` in `events_rout
 the Git, cache, source, and identity route tables, and each plugin’s routes.
 `GET /api/routes` lists what this build serves, and
 [Views, Models, and Routes](arch-views-models-routes.md) indexes them.
-Two typed failures have application-wide handlers: an exhausted provider work bound is
-`503 inventory_query_limit`, and a capability the active subject lacks is
-`409 unsupported_for_subject`.
+Three kinds of typed failure have application-wide handlers: an exhausted provider work
+bound is `503 inventory_query_limit`; every other inventory error is a `503` with one of
+the outcome codes `inventory_moved.py` defines, `inventory_version_moved` and
+`inventory_provider_failed` with a short `Retry-After`, and `inventory_unavailable` with
+the time until a failed root’s next re-probe, or no `Retry-After` when nothing will
+reopen it; and a capability the active subject lacks is `409 unsupported_for_subject`.
+The inventory handler is registered for `InventoryContractError`, so an inventory error
+added later is typed too (`test_every_inventory_error_reaches_a_typed_handler`), and a
+folder’s `/api/file` envelope answers through it rather than through its degraded
+render.
 
 Every route reads the active subject from the source session (`get_source_session()`). A
 route that needs a folder calls `require_filesystem_hooks` or
