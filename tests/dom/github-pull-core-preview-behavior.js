@@ -120,9 +120,8 @@ async function heldPostCadence(page, full) {
     await settle();
     if (!waitCore) {
       // A stale cached record is already refreshing itself, so it offers no Refresh and
-      // the reader's press sends nothing; the automatic ask, held below, is the POST. The
-      // record keeps its plain age meanwhile.
-      assert.match(shown.freshness, /^Fetched .+ via GitHub CLI$/);
+      // the reader's press sends nothing; the automatic ask, held below, is the POST.
+      assert.equal(shown.freshness, "Refreshing…");
       assert.equal(shown.revalidating, true);
       assert.equal(shown.canRefresh, false);
     }
@@ -223,6 +222,159 @@ async function heldPostCadence(page, full) {
   await check({ heldMs: 1700, waitCore: true, settlement: 4100 });
   await check({ heldMs: 1700, waitCore: true, noCore: true });
   await check({ peek: true });
+}
+
+// The record that follows a core preview, at the controller (mb-d59o, review A on #589). Its
+// description is the core's, so it is rendered once: a render on its way when the record
+// lands serves it, one that fails is asked again under the record, and one the route answers
+// from a record the page has not read yet waits for the page's read of it. In each, the text
+// stays pending, a placeholder and never its source, until its render serves it.
+async function coreRecordHandoff(page, full, preview) {
+  const answer = (revision, extra = {}) => ({
+    status: 200,
+    body: {
+      number: 7,
+      part: "body",
+      fetched_at: null,
+      record_revision: null,
+      core_revision: null,
+      ...revision,
+      html: "rendered description",
+      assets: {},
+      ...extra,
+    },
+  });
+  // Each case its own text: a render kept by an earlier case would answer at once.
+  async function session(label) {
+    const text = `${preview.core_preview.pull.body} (${label})`;
+    const core = structuredClone(preview);
+    core.core_preview.pull.body = text;
+    const record = structuredClone(full);
+    record.record.pull.body = text;
+    let now = 0;
+    const box = { current: core };
+    const tasks = new Map();
+    const asked = [];
+    const told = [];
+    const controller = page.createPullController(
+      {
+        request: async (method, route) => {
+          if (route.includes("pull-markdown")) {
+            return new Promise((resolve) => asked.push(resolve));
+          }
+          if (method === "POST") {
+            return { status: 202, etag: null, body: { pull: box.current } };
+          }
+          return { status: 200, etag: null, body: box.current };
+        },
+        schedule(callback, delay) {
+          const token = Symbol();
+          tasks.set(token, { callback, at: now + delay });
+          return token;
+        },
+        cancel: (token) => tasks.delete(token),
+        now: () => now,
+        isVisible: () => true,
+        render() {},
+        renderMarkdown(part, _rendered, shown) {
+          told.push(["rendered", part, shown === text]);
+        },
+        textUnavailable(part, shown) {
+          told.push(["unavailable", part, shown === text]);
+        },
+        reload() {},
+        navigate() {},
+      },
+      { number: 7, tab: "", reader: null },
+    );
+    async function advance(target) {
+      for (;;) {
+        const next = [...tasks]
+          .filter(([, task]) => task.at <= target)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) {
+          break;
+        }
+        now = next[1].at;
+        tasks.delete(next[0]);
+        next[1].callback();
+        await settle();
+      }
+      now = target;
+    }
+    await controller.start();
+    await settle();
+    controller.requestMarkdown("body", text);
+    await settle();
+    assert.equal(asked.length, 1, "the core's description is asked for");
+    assert.equal(controller.pending("body", text), true);
+    return {
+      controller,
+      asked,
+      told,
+      box,
+      record,
+      text,
+      advance,
+      now: () => now,
+    };
+  }
+  const core = { core_revision: preview.core_preview.revision };
+  const record = { record_revision: full.record_revision };
+
+  // The record lands while the core's render is on its way; the page asks again for its
+  // description, the same text, and that joins the core's render.
+  {
+    const s = await session("joined");
+    s.box.current = s.record;
+    await s.advance(1000);
+    s.controller.requestMarkdown("body", s.text);
+    await settle();
+    assert.equal(s.asked.length, 1, "the record's description joins the core's render");
+    assert.equal(s.controller.pending("body", s.text), true, "and stays a placeholder");
+    s.asked[0](answer(core));
+    await settle();
+    assert.deepEqual(s.told, [["rendered", "body", true]], "the core's render serves the record");
+    assert.equal(s.controller.pending("body", s.text), false);
+    s.controller.dispose();
+  }
+  // The core's render fails after the record joined it: the record's is asked for, and the
+  // text stays a placeholder until it renders, saying nothing of the failure.
+  {
+    const s = await session("joined, failed");
+    s.box.current = s.record;
+    await s.advance(1000);
+    s.controller.requestMarkdown("body", s.text);
+    await settle();
+    s.asked[0]({ status: 503, body: { code: "renderer_busy" } });
+    await settle();
+    assert.equal(s.asked.length, 2, "the record's description is asked for in its own right");
+    assert.deepEqual(s.told, [], "the failed render shows no source");
+    assert.equal(s.controller.pending("body", s.text), true);
+    s.asked[1](answer(record));
+    await settle();
+    assert.deepEqual(s.told, [["rendered", "body", true]]);
+    assert.equal(s.controller.pending("body", s.text), false);
+    s.controller.dispose();
+  }
+  // The record lands between the page's read and the route's: the render comes from a
+  // revision the page has not read. The text stays a placeholder, the page reads at once,
+  // and the render serves the record it reads, asking nothing again.
+  {
+    const s = await session("unread record");
+    s.asked[0](answer(record));
+    await settle();
+    assert.deepEqual(s.told, [], "a render from an unread record shows no source");
+    assert.equal(s.controller.pending("body", s.text), true, "the text stays a placeholder");
+    s.box.current = s.record;
+    await s.advance(s.now());
+    s.controller.requestMarkdown("body", s.text);
+    await settle();
+    assert.deepEqual(s.told, [["rendered", "body", true]], "read at once, the record renders");
+    assert.equal(s.asked.length, 1, "from the render already answered");
+    assert.equal(s.controller.pending("body", s.text), false);
+    s.controller.dispose();
+  }
 }
 
 async function retentionCapability(routes) {
@@ -331,8 +483,7 @@ async function run() {
   full.record.issue_comments = [];
   full.record.reviews = [];
   full.record.review_comments = [];
-  full.record.check_runs = [];
-  full.record.status = null;
+  full.checks = { ...full.checks, items: [] };
   full.record.comparison = null;
   full.record.unavailable = { comparison: "no_store" };
   full.record_revision = "f".repeat(64);
@@ -356,6 +507,7 @@ async function run() {
       comparison_state: "no_store",
     },
   };
+  await coreRecordHandoff(page, full, preview);
   const absent = {
     ...preview,
     state: "absent",
@@ -363,7 +515,15 @@ async function run() {
     refreshing: false,
     core_preview: null,
   };
-  let current = absent,
+  const pendingPrefetch = { ...absent, state: "pending", reason: null, refreshing: true };
+  const promotable = { ...pendingPrefetch, promotable_prefetch: true };
+  const latePrefetch = process.argv.includes("late-prefetch");
+  const initial = latePrefetch
+    ? pendingPrefetch
+    : process.argv.includes("prefetch")
+      ? promotable
+      : absent;
+  let current = initial,
     releasePost,
     settlementSignal,
     markdownRequests = 0;
@@ -386,20 +546,51 @@ async function run() {
     }
     if (route.includes("pull-markdown")) {
       markdownRequests++;
-      return { status: 404, headers: { get: () => null }, json: async () => ({}) };
+      // The route renders the description of what the pull route serves: the record's, or
+      // with none the core preview's (pull_markdown.render_part).
+      const answer =
+        current.record === null
+          ? { record_revision: null, core_revision: current.core_preview?.revision ?? null }
+          : { record_revision: current.record_revision };
+      return {
+        status: current.record === null && current.core_preview === null ? 404 : 200,
+        headers: { get: () => null },
+        json: async () => ({
+          number: 7,
+          part: "body",
+          fetched_at: null,
+          ...answer,
+          html: "rendered description",
+          assets: {},
+        }),
+      };
     }
     if (route.includes("wait_full_after=")) {
       settlementSignal = options.signal;
     }
     return { status: 200, headers: { get: () => null }, json: async () => current };
   };
+  const inert = {
+    sanitizeHtml: (html) => html,
+    kpressProse(html) {
+      const node = document.createElement("p");
+      node.textContent = html;
+      return node;
+    },
+  };
   const mb = {
     perf,
-    ensureAsset: async () => {},
+    ensureAsset: async () => {
+      window.MetabrowserInertHtml = inert;
+    },
+    loadKpressAssets: () => Promise.resolve(),
     whenIdle: require("./sdk-idle-fixture.js").whenIdle,
     ensureKindAssets: async () => {},
     ...require("./sdk-ref-fixture.js").refHelpers(document),
-    formatAge: () => ({ label: "now", className: "age" }),
+    ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+      label: "now",
+      className: "age",
+    })),
     formatTimestamp: () => "now",
     navigation: { href: () => "/view/" },
     sourceKind: () => "filesystem",
@@ -416,11 +607,20 @@ async function run() {
     ready = true;
   });
   await settle();
-  assert.equal(
-    ready,
-    false,
-    "initial absence does not replace useful content before selected fetch",
-  );
+  assert.equal(ready, false, "an unresolved selection holds the previous useful content");
+  if (latePrefetch) {
+    assert.deepEqual(posts, [], "an ordinary pending refresh does not ask to promote");
+    assert.equal(
+      [...timers].some(([, task]) => task.delay === 0),
+      false,
+    );
+    current = promotable;
+    const poll = [...timers].find(([, task]) => task.delay > 0 && task.delay <= 1000);
+    assert.ok(poll, "the page keeps polling while the ordinary refresh is pending");
+    timers.delete(poll[0]);
+    poll[1].callback();
+    await settle();
+  }
   const ask = [...timers].find(([, task]) => task.delay === 0);
   assert.ok(ask);
   timers.delete(ask[0]);
@@ -438,7 +638,14 @@ async function run() {
   await settle();
   await handle.ready;
   assert.equal(container.dataset.corePreview, "true");
-  assert.equal(container.querySelector(".github-pull-plain").textContent, full.record.pull.body);
+  // The preview's description is held for its Markdown, rendered from the core, so its source
+  // never shows (mb-d59o).
+  assert.equal(container.querySelector(".github-pull-plain"), null, "no source shows");
+  assert.equal(
+    container.querySelector(".github-pull-text").textContent,
+    "rendered description",
+    "the preview's description shows rendered at its first paint",
+  );
   const body = container.querySelector(".github-pull-body");
   assert.doesNotMatch(body.textContent, /Checks and statuses|No checks or statuses reported/);
   assert.doesNotMatch(container.textContent, /still loading|Loading details/);
@@ -451,13 +658,12 @@ async function run() {
   assert.equal(pendingReveal.length, 1, "revealed after the quiet period");
   assert.equal(pendingReveal[0].getAttribute("role"), "status");
   assert.equal(pendingReveal[0].getAttribute("aria-label"), "Loading comments and reviews");
-  // The header keeps the description's plain age, breathing while its details are fetched,
-  // in the note that ends the author's row (mb-ne91).
+  // The header shows progress while the full record is fetched.
   const statusLine = container.querySelector(".github-pull-note");
   const age = statusLine.querySelector(".github-pull-freshness");
-  assert.match(age.textContent, /^Description fetched .+ via GitHub CLI$/);
+  assert.equal(age.textContent, "Refreshing…");
   assert.ok(age.classes.has("mb-refreshing") && age.classes.has("mb-refreshing-muted"));
-  // Busy is the age's, never the note's or the header's, whose controls stay usable.
+  // Busy belongs to the progress text; the header controls stay usable.
   assert.equal(age.getAttribute("aria-busy"), "true");
   assert.equal(statusLine.getAttribute("aria-busy"), null);
   function land(tab) {
@@ -482,7 +688,7 @@ async function run() {
   assert.ok(body.querySelector(".github-pull-section-loading"));
   assert.ok(body.classes.has("page-reading-column"), "Checks uses the reading column");
   land("");
-  assert.equal(markdownRequests, 0, "preview stays plain and never asks for full-record Markdown");
+  assert.equal(markdownRequests, 1, "the preview asks once, for its own description's Markdown");
   const model = page.describePull(preview, { number: 7, tab: "", nowMs: Date.now() });
   assert.equal(model.browse, null);
   assert.equal(model.canRetryComparison, false);
@@ -601,13 +807,14 @@ async function run() {
   timers.delete(poll[0]);
   poll[1].callback();
   await settle();
-  // The full record's first paint waits for its description's Markdown, which this server
-  // answers with a 404: plain then, at once, and in place of the preview it replaces.
+  // The full record's description is the preview's text, rendered already: it shows at once,
+  // in place of the preview it replaces, with no wait and no request.
   assert.equal(
     [...timers].some(([, task]) => task.delay === page.DESCRIPTION_HOLD_MS),
     false,
-    "a description whose Markdown cannot come does not wait out the bound",
+    "the full record's description, rendered with the preview, does not wait",
   );
+  assert.equal(container.querySelector(".github-pull-plain"), null, "and never shows source");
   assert.equal(
     body.querySelector(".github-pull-card"),
     previewDescription,
@@ -616,12 +823,17 @@ async function run() {
   assert.equal(container.dataset.corePreview, "false");
   assert.equal(container.querySelector(".github-pull-section-loading"), null);
   assert.equal(container.querySelector(".spinner"), null, "full arrival clears progress");
+  assert.equal(statusLine.hidden, true, "the settled record has no routine header note");
   const settledAge = container.querySelector(".github-pull-freshness");
   assert.ok(!settledAge.classes.has("mb-refreshing"), "and the age stops breathing");
   assert.equal(settledAge.getAttribute("aria-busy"), null, "with no busy attribute left behind");
   assert.doesNotMatch(body.textContent, /No checks or statuses reported/);
   const fullMarkdownRequests = markdownRequests;
-  assert.equal(fullMarkdownRequests, 1, "full-record arrival enables the normal Markdown path");
+  assert.equal(
+    fullMarkdownRequests,
+    1,
+    "the full record's unchanged description is not asked again",
+  );
   land("checks");
   assert.match(body.textContent, /No checks or statuses reported/);
   assert.equal(body.querySelector(".spinner"), null, "an empty complete Checks pane is settled");
@@ -645,13 +857,13 @@ async function run() {
   await cancelled.ready;
 
   current = structuredClone(recorded.current.body);
-  current.record.truncated = {
-    ...current.record.truncated,
-    check_runs: true,
-    issue_comments: true,
+  current.record.truncated = { ...current.record.truncated, issue_comments: true };
+  // The status's checks, its runs alone, cut at the list's bound.
+  current.checks = {
+    ...current.checks,
+    items: current.checks.items.filter((item) => item.kind === "run"),
+    truncated: true,
   };
-  current.record.status = null;
-  current.record.unavailable = { status: "fetch_failed" };
   window.location.pathname = checksRoute;
   const directChecks = new Element("main");
   const checksView = page.mountPullPage(directChecks, { number: 7, tab: "checks" }, mb);
@@ -662,9 +874,13 @@ async function run() {
     .find((tab) => tab.getAttribute("aria-selected") === "true");
   assert.equal(selectedChecks?.textContent, "Checks");
   assert.equal(selectedChecks?.getAttribute("href"), checksRoute);
-  // "1 success · 1 pending": its dot held to the count before it by a no-break space, and a
-  // comma said in the hidden dot's place, as the paragraph has no name in words (mb-vb51).
-  assert.match(checksBody.textContent, /1 success\u00a0·, {2}1 pending/);
+  // gh's headline, then "1 successful · 1 pending": its dot held to the count before it by a
+  // no-break space, and a comma said in the hidden dot's place, as the paragraph has no name
+  // in words (mb-vb51).
+  assert.match(
+    checksBody.textContent,
+    /Some checks are still pending: 1 successful\u00a0·, {2}1 pending/,
+  );
   const checksLine = checksBody
     .querySelectorAll(".github-pull-quiet")
     .find((line) => line.querySelectorAll(".summary-number").length > 0);
@@ -686,11 +902,27 @@ async function run() {
     ["1", "1"],
   );
   assert.match(checksBody.textContent, /tests \(3\.13\)/);
-  assert.match(checksBody.textContent, /Only some check runs are shown/);
-  assert.match(checksBody.textContent, /Commit statuses could not be read/);
-  assert.match(checksBody.textContent, /No conflicts with the base branch/);
+  // The pending check leads, as `gh pr checks` lists it, in the pending tone, its chip the
+  // checks' circle for its bucket (pull-readiness.js, `checkBadge`).
+  assert.deepEqual(
+    checksBody
+      .querySelector(".github-pull-checks")
+      .querySelectorAll(".github-pull-badge")
+      .map((badge) => [badge.dataset.bucket, badge.dataset.tone, badge.textContent]),
+    [
+      ["pending", "attention", "In progress"],
+      ["pass", "success", "Success"],
+    ],
+  );
+  // One note for the checks: the list was cut short, and still shows what it holds.
+  assert.match(checksBody.textContent, /Only some checks are shown\./);
+  // The Merge status section says the server's conflicts requirement, in its words.
+  assert.match(
+    checksBody.querySelector(".github-pull-merge-status").textContent,
+    /No merge conflicts with topic\./,
+  );
   assert.doesNotMatch(checksBody.textContent, /Only some comments are shown|It no longer does/);
-  const checkLinks = checksBody.querySelectorAll("a[href]");
+  const checkLinks = checksBody.querySelector(".github-pull-checks").querySelectorAll("a[href]");
   assert.equal(checkLinks.length, 2);
   for (const link of checkLinks) {
     assert.equal(link.getAttribute("target"), "_blank");
@@ -700,15 +932,27 @@ async function run() {
     page.conversationKey(page.describePull(current, { number: 7, tab: "", nowMs: Date.now() })),
     page.conversationKey(
       page.describePull(
-        {
-          ...current,
-          record: { ...current.record, check_runs: [], status: null, unavailable: {} },
-        },
+        { ...current, status: null, readiness: null, checks: null },
         { number: 7, tab: "", nowMs: Date.now() },
       ),
     ),
-    "only check data changed, so Conversation can keep its rendered discussion",
+    "only the status changed, so Conversation can keep its rendered discussion",
   );
+  // A status read that failed, with nothing of this head kept, says so over the checks.
+  const unread = page.describePull(
+    { ...current, checks: null, readiness: null, status_unavailable: "gh_failed" },
+    { number: 7, tab: "checks", nowMs: Date.now() },
+  );
+  assert.deepEqual(
+    [unread.checks, unread.checkNotes, unread.readiness],
+    [null, ["Checks could not be loaded."], null],
+  );
+  // Checks of another head are none of this one's.
+  const other = page.describePull(
+    { ...current, checks: { ...current.checks, head: "f".repeat(40) } },
+    { number: 7, tab: "checks", nowMs: Date.now() },
+  );
+  assert.equal(other.checks, null);
   const checkResults = { route: checksRoute, links: checkLinks.length, empty: true, pending: true };
   checksView.dispose();
   window.location.pathname = "/pull/7";
@@ -1074,11 +1318,11 @@ async function run() {
   assert.equal(pane.textContent, "new file");
 
   return {
-    description: "plain preview before full conversation",
+    description: "rendered preview before full conversation",
     pendingParts: ["discussion", "checks"],
     checkResults,
     waitCorePost,
-    previewMarkdownRequests: 0,
+    previewMarkdownRequests: 1,
     fullMarkdownRequests,
     fullRecordWins: true,
     crossOwnerRetirement: true,

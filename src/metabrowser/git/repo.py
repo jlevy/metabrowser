@@ -64,6 +64,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from metabrowser import event_log
 from metabrowser.git.process import (
     GitCommandError,
     GitError,
@@ -138,6 +139,17 @@ def clear_repo_cache() -> None:
     for task in _REFRESHING.values():
         task.cancel()
     _REFRESHING.clear()
+
+
+def forget_repo_info(root: Path | GitLocation) -> None:
+    """Drop what is kept for *root*, so the next :func:`repo_info` discovers it again.
+
+    For a caller that has read the checkout's ``HEAD`` itself and found it elsewhere than
+    the identity kept for the TTL says: a listing of the checkout's refs, which marks the
+    branch checked out (``api_source_refs``).
+    """
+
+    _REPO_CACHE.pop(as_location(root).identity, None)
 
 
 def _negative(reason: str) -> GitRepoInfo:
@@ -354,7 +366,7 @@ def _rediscover_in_background(location: GitLocation) -> None:
     async def run() -> None:
         await _discover_and_keep(location, entry)
 
-    task = asyncio.get_running_loop().create_task(run())
+    task = asyncio.get_running_loop().create_task(event_log.job(run(), "repo.rediscover"))
     _REFRESHING[key] = task
 
     def done(finished: asyncio.Task[None]) -> None:
@@ -377,5 +389,6 @@ register_root_callback(clear_repo_cache)
 __all__ = [
     "RepoContext",
     "clear_repo_cache",
+    "forget_repo_info",
     "repo_info",
 ]

@@ -8,8 +8,10 @@ The production SDK helper preserves authored links and marks only recognized Git
 hosts.
 Canonical issue and pull request links have neutral entity marks until the calling
 view has a matching record.
-The PR page supplies actual state only for its own entity, after conversation HTML has
-passed through the production inert sanitizer.
+Each mark precedes its label by default, and callers can explicitly place it after the
+label.
+The PR page supplies actual state only for its own entity, after conversation HTML
+has passed through the production inert sanitizer.
 No lookup or remote image is needed.
 
 ```console
@@ -121,6 +123,48 @@ $ node tests/dom/external-links-session.js
       "icon": null
     }
   ],
+  "imageOnlyLinks": [
+    {
+      "content": "an image",
+      "icon": null
+    },
+    {
+      "content": "an image between spaces",
+      "icon": null
+    },
+    {
+      "content": "two images",
+      "icon": null
+    },
+    {
+      "content": "the fallback",
+      "icon": null
+    },
+    {
+      "content": "an image and the fallback",
+      "icon": null
+    },
+    {
+      "content": "an image and a word",
+      "icon": "github"
+    },
+    {
+      "content": "a word",
+      "icon": "github"
+    },
+    {
+      "content": "a span that is not the fallback",
+      "icon": "github"
+    },
+    {
+      "content": "an image inside a span",
+      "icon": "github"
+    },
+    {
+      "content": "nothing",
+      "icon": "github"
+    }
+  ],
   "preserved": [
     "href",
     "target",
@@ -140,6 +184,14 @@ $ node tests/dom/external-links-session.js
     "destination": "github",
     "label": "View on GitHub"
   },
+  "defaultOrder": [
+    "pull",
+    "View on GitHub"
+  ],
+  "trailingOrder": [
+    "View on GitHub",
+    "pull"
+  ],
   "providerCalls": 0,
   "sanitizedConversation": [
     {

@@ -1,0 +1,714 @@
+{
+  "pending": {
+    "state": "pending",
+    "reason": null,
+    "number": 70,
+    "base_ref": "topic",
+    "head_ref": null,
+    "open": true,
+    "members": [
+      {
+        "number": 8,
+        "place": 1,
+        "title": null,
+        "state": null,
+        "author": null,
+        "avatar": null,
+        "base": null,
+        "head": null,
+        "in_top": null,
+        "pending": true,
+        "fetching": false
+      },
+      {
+        "number": 10,
+        "place": 2,
+        "title": null,
+        "state": null,
+        "author": null,
+        "avatar": null,
+        "base": null,
+        "head": null,
+        "in_top": null,
+        "pending": true,
+        "fetching": false
+      }
+    ],
+    "pending": [
+      8,
+      10
+    ],
+    "lacking": [],
+    "states": {
+      "open": 0,
+      "draft": 0,
+      "merged": 0,
+      "closed": 0
+    },
+    "opened_at": null,
+    "updated_at": null,
+    "authors": [],
+    "mergers": [],
+    "fetched_at": null,
+    "labels": null,
+    "commits": null,
+    "size": null,
+    "comparison": null,
+    "totals": null,
+    "truncated": false,
+    "files": [],
+    "guide": null,
+    "github_url": "https://github.com/octo/demo/pull/10",
+    "probe": null,
+    "moved": null
+  },
+  "current": {
+    "state": "current",
+    "reason": null,
+    "number": 70,
+    "base_ref": "topic",
+    "head_ref": "wip",
+    "open": true,
+    "members": [
+      {
+        "number": 8,
+        "place": 1,
+        "title": "Say more in the guide",
+        "state": "merged",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<merged_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      },
+      {
+        "number": 10,
+        "place": 2,
+        "title": "WIP: draft the next page",
+        "state": "draft",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<topic>",
+        "head": "<draft_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [],
+    "states": {
+      "open": 0,
+      "draft": 1,
+      "merged": 1,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "maintainer",
+        "avatar": null
+      }
+    ],
+    "mergers": [
+      {
+        "login": "octo",
+        "avatar": null
+      }
+    ],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "bugfix",
+        "color": "d73a4a",
+        "description": null
+      },
+      {
+        "name": "shared design",
+        "color": "0e8a16",
+        "description": null
+      },
+      {
+        "name": "earnings analysis",
+        "color": "5319e7",
+        "description": null
+      }
+    ],
+    "commits": 2,
+    "size": null,
+    "comparison": {
+      "left": "<base>",
+      "right": "<draft_head>",
+      "key": "ebfe45cd812c6d00f8d4a921576b31d7",
+      "route": "/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>",
+      "image_route": "/api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>",
+      "rendered_route": "/api/plugin/github/pull-rendered-diff?stack=70&left=<base>&right=<draft_head>&store=<STORE>"
+    },
+    "totals": {
+      "files": 1,
+      "additions": 1,
+      "deletions": 0,
+      "exact": true
+    },
+    "truncated": false,
+    "files": [
+      {
+        "path": "docs/draft.md",
+        "layers": [
+          {
+            "number": 10,
+            "place": 2,
+            "path": "docs/draft.md"
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "number": 10,
+      "revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+    },
+    "github_url": "https://github.com/octo/demo/pull/10",
+    "probe": {
+      "number": 10,
+      "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+      "every_s": 5.0
+    },
+    "moved": null
+  },
+  "lacking": {
+    "state": "current",
+    "reason": null,
+    "number": 71,
+    "base_ref": "topic",
+    "head_ref": "wip",
+    "open": true,
+    "members": [
+      {
+        "number": 8,
+        "place": 1,
+        "title": "Say more in the guide",
+        "state": "merged",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<merged_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      },
+      {
+        "number": 7,
+        "place": 2,
+        "title": "Count to two in the app",
+        "state": "open",
+        "author": "forker",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<fork_head>",
+        "in_top": false,
+        "pending": false,
+        "fetching": false
+      },
+      {
+        "number": 10,
+        "place": 3,
+        "title": "WIP: draft the next page",
+        "state": "draft",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<topic>",
+        "head": "<draft_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [
+      7
+    ],
+    "states": {
+      "open": 1,
+      "draft": 1,
+      "merged": 1,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "maintainer",
+        "avatar": null
+      },
+      {
+        "login": "forker",
+        "avatar": null
+      }
+    ],
+    "mergers": [
+      {
+        "login": "octo",
+        "avatar": null
+      }
+    ],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "bugfix",
+        "color": "d73a4a",
+        "description": null
+      },
+      {
+        "name": "shared design",
+        "color": "0e8a16",
+        "description": null
+      },
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "earnings analysis",
+        "color": "5319e7",
+        "description": null
+      }
+    ],
+    "commits": 2,
+    "size": null,
+    "comparison": {
+      "left": "<base>",
+      "right": "<draft_head>",
+      "key": "4477f6ee951f57617055456af12caf4e",
+      "route": "/api/plugin/github/stack-comparison?number=71&left=<base>&right=<draft_head>&base_policy=direct&key=4477f6ee951f57617055456af12caf4e&build=<BUILD>&store=<STORE>",
+      "image_route": "/api/plugin/github/pull-image?stack=71&left=<base>&right=<draft_head>&store=<STORE>",
+      "rendered_route": "/api/plugin/github/pull-rendered-diff?stack=71&left=<base>&right=<draft_head>&store=<STORE>"
+    },
+    "totals": {
+      "files": 1,
+      "additions": 1,
+      "deletions": 0,
+      "exact": true
+    },
+    "truncated": false,
+    "files": [
+      {
+        "path": "docs/draft.md",
+        "layers": [
+          {
+            "number": 10,
+            "place": 3,
+            "path": "docs/draft.md"
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "number": 10,
+      "revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+    },
+    "github_url": "https://github.com/octo/demo/pull/10",
+    "probe": {
+      "number": 10,
+      "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+      "every_s": 5.0
+    },
+    "moved": null
+  },
+  "not_linear": {
+    "state": "absent",
+    "reason": "not_linear",
+    "number": 72,
+    "base_ref": "topic",
+    "head_ref": "guide-more",
+    "open": true,
+    "members": [
+      {
+        "number": 10,
+        "place": 1,
+        "title": "WIP: draft the next page",
+        "state": "draft",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<topic>",
+        "head": "<draft_head>",
+        "in_top": null,
+        "pending": false,
+        "fetching": false
+      },
+      {
+        "number": 8,
+        "place": 2,
+        "title": "Say more in the guide",
+        "state": "merged",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<merged_head>",
+        "in_top": null,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [],
+    "states": {
+      "open": 0,
+      "draft": 1,
+      "merged": 1,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "maintainer",
+        "avatar": null
+      }
+    ],
+    "mergers": [
+      {
+        "login": "octo",
+        "avatar": null
+      }
+    ],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "shared design",
+        "color": "0e8a16",
+        "description": null
+      },
+      {
+        "name": "earnings analysis",
+        "color": "5319e7",
+        "description": null
+      },
+      {
+        "name": "bugfix",
+        "color": "d73a4a",
+        "description": null
+      }
+    ],
+    "commits": 2,
+    "size": null,
+    "comparison": null,
+    "totals": null,
+    "truncated": false,
+    "files": [],
+    "guide": null,
+    "github_url": null,
+    "probe": null,
+    "moved": null
+  },
+  "left": {
+    "state": "current",
+    "reason": null,
+    "number": 70,
+    "base_ref": "topic",
+    "head_ref": "wip",
+    "open": true,
+    "members": [
+      {
+        "number": 10,
+        "place": 1,
+        "title": "WIP: draft the next page",
+        "state": "draft",
+        "author": "maintainer",
+        "avatar": null,
+        "base": "<topic>",
+        "head": "<draft_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [],
+    "states": {
+      "open": 0,
+      "draft": 1,
+      "merged": 0,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "maintainer",
+        "avatar": null
+      }
+    ],
+    "mergers": [],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "bugfix",
+        "color": "d73a4a",
+        "description": null
+      },
+      {
+        "name": "shared design",
+        "color": "0e8a16",
+        "description": null
+      }
+    ],
+    "commits": 1,
+    "size": {
+      "pushed_bytes": 4096,
+      "diff_bytes": 144
+    },
+    "comparison": {
+      "left": "<topic>",
+      "right": "<draft_head>",
+      "key": "e61d32617b4ee2599eb969c3a0d201b0",
+      "route": "/api/plugin/github/stack-comparison?number=70&left=<topic>&right=<draft_head>&base_policy=direct&key=e61d32617b4ee2599eb969c3a0d201b0&build=<BUILD>&store=<STORE>",
+      "image_route": "/api/plugin/github/pull-image?stack=70&left=<topic>&right=<draft_head>&store=<STORE>",
+      "rendered_route": "/api/plugin/github/pull-rendered-diff?stack=70&left=<topic>&right=<draft_head>&store=<STORE>"
+    },
+    "totals": {
+      "files": 1,
+      "additions": 1,
+      "deletions": 0,
+      "exact": true
+    },
+    "truncated": false,
+    "files": [
+      {
+        "path": "docs/draft.md",
+        "layers": [
+          {
+            "number": 10,
+            "place": 1,
+            "path": "docs/draft.md"
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "number": 10,
+      "revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+    },
+    "github_url": "https://github.com/octo/demo/pull/10",
+    "probe": {
+      "number": 10,
+      "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+      "every_s": 5.0
+    },
+    "moved": {
+      "since": "ebfe45cd812c6d00f8d4a921576b31d7",
+      "members": []
+    }
+  },
+  "rewritten": {
+    "state": "current",
+    "reason": null,
+    "number": 74,
+    "base_ref": "topic",
+    "head_ref": "count-to-two",
+    "open": true,
+    "members": [
+      {
+        "number": 7,
+        "place": 1,
+        "title": "Count to two in the app",
+        "state": "open",
+        "author": "forker",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<fork_earlier>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [],
+    "states": {
+      "open": 1,
+      "draft": 0,
+      "merged": 0,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "forker",
+        "avatar": null
+      }
+    ],
+    "mergers": [],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      }
+    ],
+    "commits": 2,
+    "size": {
+      "pushed_bytes": 4096,
+      "diff_bytes": 131
+    },
+    "comparison": {
+      "left": "<base>",
+      "right": "<fork_earlier>",
+      "key": "73c1f9a36a46947990971c95114eac2a",
+      "route": "/api/plugin/github/stack-comparison?number=74&left=<base>&right=<fork_earlier>&base_policy=direct&key=73c1f9a36a46947990971c95114eac2a&build=<BUILD>&store=<STORE>",
+      "image_route": "/api/plugin/github/pull-image?stack=74&left=<base>&right=<fork_earlier>&store=<STORE>",
+      "rendered_route": "/api/plugin/github/pull-rendered-diff?stack=74&left=<base>&right=<fork_earlier>&store=<STORE>"
+    },
+    "totals": {
+      "files": 1,
+      "additions": 1,
+      "deletions": 0,
+      "exact": true
+    },
+    "truncated": false,
+    "files": [
+      {
+        "path": "src/app.txt",
+        "layers": [
+          {
+            "number": 7,
+            "place": 1,
+            "path": "src/app.txt"
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "number": 7,
+      "revision": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40"
+    },
+    "github_url": "https://github.com/octo/demo/pull/7",
+    "probe": {
+      "number": 7,
+      "held": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40",
+      "every_s": 5.0
+    },
+    "moved": {
+      "since": "8a0199690873e1666b6e4c3dc484f79c",
+      "members": [
+        {
+          "number": 7,
+          "commits": null
+        }
+      ]
+    }
+  },
+  "grown": {
+    "state": "current",
+    "reason": null,
+    "number": 74,
+    "base_ref": "topic",
+    "head_ref": "count-to-two",
+    "open": true,
+    "members": [
+      {
+        "number": 7,
+        "place": 1,
+        "title": "Count to two in the app",
+        "state": "open",
+        "author": "forker",
+        "avatar": null,
+        "base": "<base>",
+        "head": "<fork_head>",
+        "in_top": true,
+        "pending": false,
+        "fetching": false
+      }
+    ],
+    "pending": [],
+    "lacking": [],
+    "states": {
+      "open": 1,
+      "draft": 0,
+      "merged": 0,
+      "closed": 0
+    },
+    "opened_at": "2026-09-16T10:57:23Z",
+    "updated_at": "2026-09-16T17:39:01Z",
+    "authors": [
+      {
+        "login": "forker",
+        "avatar": null
+      }
+    ],
+    "mergers": [],
+    "fetched_at": "2026-09-17T12:00:00Z",
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      }
+    ],
+    "commits": 2,
+    "size": {
+      "pushed_bytes": 4096,
+      "diff_bytes": 265
+    },
+    "comparison": {
+      "left": "<base>",
+      "right": "<fork_head>",
+      "key": "8a0199690873e1666b6e4c3dc484f79c",
+      "route": "/api/plugin/github/stack-comparison?number=74&left=<base>&right=<fork_head>&base_policy=direct&key=8a0199690873e1666b6e4c3dc484f79c&build=<BUILD>&store=<STORE>",
+      "image_route": "/api/plugin/github/pull-image?stack=74&left=<base>&right=<fork_head>&store=<STORE>",
+      "rendered_route": "/api/plugin/github/pull-rendered-diff?stack=74&left=<base>&right=<fork_head>&store=<STORE>"
+    },
+    "totals": {
+      "files": 2,
+      "additions": 2,
+      "deletions": 0,
+      "exact": true
+    },
+    "truncated": false,
+    "files": [
+      {
+        "path": "docs/new.md",
+        "layers": [
+          {
+            "number": 7,
+            "place": 1,
+            "path": "docs/new.md"
+          }
+        ]
+      },
+      {
+        "path": "src/app.txt",
+        "layers": [
+          {
+            "number": 7,
+            "place": 1,
+            "path": "src/app.txt"
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "number": 7,
+      "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    },
+    "github_url": "https://github.com/octo/demo/pull/7",
+    "probe": {
+      "number": 7,
+      "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+      "every_s": 5.0
+    },
+    "moved": {
+      "since": "73c1f9a36a46947990971c95114eac2a",
+      "members": [
+        {
+          "number": 7,
+          "commits": 1
+        }
+      ]
+    }
+  }
+}

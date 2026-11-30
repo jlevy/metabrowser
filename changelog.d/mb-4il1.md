@@ -1,0 +1,1 @@
+- Use regular-weight keys and bold scalar values in structured Tree and Values views.

@@ -19,16 +19,16 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from metabrowser.builtin_plugins.github import pulls
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_prefetch, pulls
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
-from metabrowser.builtin_plugins.github.gh_lists import READ_FAILURES, as_dict
+from metabrowser.builtin_plugins.github.gh_lists import READ_FAILURES, as_dict, asked_repository
 from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_CATALOG_MEMBERS,
     CatalogMember,
@@ -48,6 +48,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     rate_limit_holds,
     read_list_refresh,
 )
+from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRecord,
     PullRefreshStamp,
@@ -76,7 +77,8 @@ type CoreAttempt = tuple[str, str, str, str, int, CatalogMember]
 type Preparation = Literal[
     "started", "joined", "ready", "released", "not_owner", "busy", "failed", "held", "partial"
 ]
-# Whose batch it is: the rows a reader is looking at, or the panel's walk through the rest.
+# Whose batch it is: the rows a reader is looking at, or the panel's walk through the rest,
+# two of the lanes every gh call records (:mod:`.gh_lanes`), which its job serves.
 # A visible batch preempts a background one reading other rows (`request_preparation`).
 type CoreLane = Literal["visible", "background"]
 CORE_LANES: Final[tuple[CoreLane, ...]] = ("visible", "background")
@@ -136,6 +138,7 @@ def _batch_query(count: int) -> str:
     return (
         f"query VisiblePullCores($owner:String!,$name:String!,{variables}) {{\n"
         "  viewer { login }\n"
+        "  rateLimit { cost }\n"
         "  repository(owner:$owner,name:$name) {\n"
         "    id nameWithOwner\n"
         f"{aliases}\n  }}\n}}"
@@ -310,7 +313,10 @@ def _cached_previews(
     }
 
 
-def _failure_held(pulls_set: ServedPulls) -> bool:
+def failure_held(pulls_set: ServedPulls) -> bool:
+    """Whether the set's last core failure still holds its walk: a rate limit until its
+    reset, any other failure for :data:`~metabrowser.mirror_refresh.FRESHNESS_WINDOW_S`."""
+
     failure = pulls_set.core_failure
     if failure is None:
         return False
@@ -318,6 +324,36 @@ def _failure_held(pulls_set: ServedPulls) -> bool:
     if failure.outcome == "rate_limited" and failure.reset_at is not None:
         return now < parse_stamp(failure.reset_at)
     return now < parse_stamp(failure.at) + timedelta(seconds=FRESHNESS_WINDOW_S)
+
+
+def _backfill_first(
+    catalog: CatalogState | None,
+    listed: PullRefreshStamp | None,
+    coordinator: RefreshCoordinator,
+    source: str,
+) -> bool:
+    """Whether the cores walk waits for the catalog's backfill, which is running or due.
+
+    The backfill reads :data:`~.pull_catalog.PAGE_SIZE` rows a point and the walk
+    :data:`~.pull_catalog.MAX_CATALOG_MEMBERS`, and Quick Search across every state and the
+    ref chooser's pull requests by branch are complete only once the backfill is
+    (``done["all"]``). With the two first come in speculative work's share, a cold catalog
+    of 5,000 rows read its backfill in about an hour in review A2's model of #761, and in
+    73 s with the walk held. So while the backfill has pages, the walk waits. A budget
+    that refuses the backfill (:func:`.pull_list_refresh.backfill_admitted`) refuses the
+    walk too, which asks the same with part of the share reserved, so it is not asked
+    here. A backfill whose last refresh failed is due again only after its retry window,
+    so unless its job is running it does not hold the walk: one that keeps failing holds
+    it no longer than the failure itself does (:func:`failure_held`).
+    """
+
+    if catalog is None or catalog.done["all"]:
+        return False
+    return (
+        listed is None
+        or listed.outcome == "succeeded"
+        or coordinator.running(catalog_job_key(source))
+    )
 
 
 def _attemptable(
@@ -401,15 +437,13 @@ async def _prepare(
         observed_at = pulls.utc_now()
         repository = as_dict(data["repository"])
         login = as_dict(data["viewer"])["login"]
-        name = repository["nameWithOwner"]
         if isinstance(login, str):
             pulls_set.observe_reader(publication, f"gh:{login}")
+        # The catalog's repository, by GitHub's id, under whatever name GitHub has it now.
         if (
             not isinstance(login, str)
             or catalog.reader != f"gh:{login}"
-            or repository["id"] != catalog.repository_id
-            or not isinstance(name, str)
-            or name.casefold() != f"{owner}/{repo}".casefold()
+            or not asked_repository(repository, catalog.repository_id)
         ):
             return
         models = {
@@ -591,12 +625,31 @@ async def request_preparation(
             )
         ):
             pulls_set.core_failure = failure
-    if _failure_held(pulls_set):
+    if failure_held(pulls_set):
         return (
             "failed"
             if current is not None and current.ask == ask and current.failure is not None
             else "held"
         )
+    now = pulls.utc_now()
+    if ask.lane == "visible":
+        # Rows on screen: the floor is a reserve for the reader, and these are what the
+        # reader is looking at, so only a rate-limit hold and the process's own ceiling
+        # hold them (the owner's rule of 2026-11-22, in :mod:`.gh_budget`'s docstring).
+        held = gh_budget.held_until(now) is not None or gh_budget.over_ceiling(now)
+    else:
+        # The walk past them prepares rows a reader may open: speculative work, held by the
+        # floor and by speculative work's share of the ceiling less what the prefetch keeps
+        # (:func:`.pull_prefetch.reserved`), so the prefetch goes first (:mod:`.gh_budget`),
+        # and behind the catalog's backfill, which Quick Search waits for.
+        held = _backfill_first(catalog, listed, coordinator, pulls_set.source) or (
+            not gh_budget.admission(
+                ("graphql",), now=now, speculative=True, reserved=pull_prefetch.reserved(now)
+            ).admitted
+        )
+    if held:
+        # What is cached was answered above, with no request.
+        return "held"
     current = pulls_set.core_window
     if current is not None and current.failure is not None:
         pulls_set.core_window = None
@@ -642,7 +695,7 @@ async def request_preparation(
             return "busy"
         # The background job may have failed during that check. Its window stays owned, so
         # its failure holds the source here as it would have before the check.
-        if _failure_held(pulls_set):
+        if failure_held(pulls_set):
             return "held"
         if catalog is None:
             return "not_owner"
@@ -665,7 +718,7 @@ async def request_preparation(
             return "busy"
         # The revoked job records no failure, but another request may have read one that
         # another process persisted while this one waited.
-        if _failure_held(pulls_set):
+        if failure_held(pulls_set):
             return "held"
         eligible = (catalog, admitted)
     elif current is not None:
@@ -715,6 +768,12 @@ async def request_preparation(
             return "partial"
         eligible = (catalog, admitted)
     pulls_set.core_window = window
-    return coordinator.start(
-        key, partial(_prepare, pulls_set, window, running, eligible, carried), network=False
-    )
+    # The walk's batch is speculative work, counted as the walk's, and its job copies the
+    # context it starts in, the lane its batch serves among it.
+    with (
+        gh_budget.speculative(walk=True) if ask.lane != "visible" else nullcontext(),
+        gh_lanes.serving(ask.lane),
+    ):
+        return coordinator.start(
+            key, partial(_prepare, pulls_set, window, running, eligible, carried), network=False
+        )

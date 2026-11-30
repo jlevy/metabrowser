@@ -58,6 +58,9 @@ pytestmark = [
     needs_git,
 ]
 
+# A visible page's own ask, as ``--api`` posts it.
+_PAGE_ASK = ("--api", "/api/source/refresh", "--data", "page-ask.json")
+
 # Each section's words, then its commands: the arguments after ``metab`` and the exit
 # status each must have.
 _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
@@ -67,15 +70,28 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
     ),
     (
         "The selector lists the working tree and the checkout's own branches. working_tree says "
-        "the working tree is served and which branch is checked out; kinds names the three "
-        "lists. The checked-out branch lists first and is checked_out, not current: chosen as "
-        "a ref it shows its commit, which the working tree is not.",
+        "the working tree is served and where HEAD is, its branch and its commit, read from "
+        "the checkout as the listing is made; kinds names the four lists in the order of the "
+        "selector's tabs. The origin's default branch lists with the primary branches. "
+        "The checked_out field names the branch the working tree is on. The current field marks "
+        "a served ref.",
         ((("checkout", "--api", "/api/source/refs"), 0),),
     ),
     (
+        "The working tree's own list has no refs and answers working_tree alone, with no Git "
+        "process: what the selector's Working tree tab shows, and what a page asks each time "
+        "its watch says the checkout's HEAD moved. That watch is on the path .git/HEAD of "
+        "the page's event stream, whose generation is what HEAD names, so it is the same for "
+        "a linked worktree, whose HEAD is not under that path.",
+        (
+            (("checkout", "--api", "/api/source/refs?kind=working_tree"), 0),
+            (("checkout", "--api", "/api/events/watch", "--data", "watch-head.json"), 0),
+        ),
+    ),
+    (
         "Remote-tracking branches are a third list, each with its remote's name. The symbolic "
-        "origin/HEAD a clone writes is not a row. Tags list newest first, peeled to the commit "
-        "they name.",
+        "origin/HEAD a clone writes puts its target among the primary branches. Tags list newest "
+        "first, peeled to the commit they name.",
         (
             (("checkout", "--api", "/api/source/refs?kind=remote"), 0),
             (("checkout", "--api", "/api/source/refs?kind=tag"), 0),
@@ -123,6 +139,19 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         ((("checkout", "--ref", "feature", "--api", "/api/source/status"), 0),),
     ),
     (
+        "A revision of one of the checkout's own branches follows that branch: follows is "
+        "true, latest is the branch's commit as last read in the checkout, and "
+        "probe_every_s is how often a visible page asks where the branch is. That ask is "
+        "the page's own; for it the server reads the checkout's refs, fetches nothing, and "
+        "answers probed. A commit opened by its ID and the working tree never move, so the "
+        "ask is refused there as a folder's refresh is.",
+        (
+            (("checkout", "--ref", "feature", *_PAGE_ASK), 0),
+            (("checkout", "--ref", "fcb9d63c3c85", *_PAGE_ASK), 1),
+            (("checkout", *_PAGE_ASK), 1),
+        ),
+    ),
+    (
         "A revision's files are read by the routes a page reads them by. feature has "
         "FEATURE.md and the committed README.md, and none of the working tree's edited, "
         "staged, or untracked files. The catalog is every file of the revision, each named by "
@@ -130,6 +159,15 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         (
             (("checkout", "--ref", "feature", "--api", "/api/catalog"), 0),
             (("checkout", "--ref", "feature", "--show", "FEATURE.md"), 0),
+        ),
+    ),
+    (
+        "The Commits tab shows the revision the Files tab shows: on feature, HEAD is "
+        "feature's commit, detached, and the history is that commit's, from feature "
+        "back to first, where the working tree's starts at the checked-out topic.",
+        (
+            (("checkout", "--ref", "feature", "--api", "/api/git/repo"), 0),
+            (("checkout", "--ref", "feature", "--api", "/api/git/log?limit=2"), 0),
         ),
     ),
     (

@@ -35,21 +35,51 @@ already belong to the active Python environment.
 When Metabrowser runs through uvx or as a uv tool, install the plugin distribution into
 that same isolated environment with uv’s `--with` option.
 
-Inspect discovery without starting the server:
+## Inspecting Plugins
+
+Use the plugin modes without starting a server.
 
 ```shell
-metab --plugins
-metab --plugin markdown
-metab --doctor
+metab --plugins                   # plugins accepted by discovery and any refusals
+metab --plugin agents             # resolved manifest for Agent Session Browser
+metab --doctor                    # check plugins and the rest of the setup
+metab --plugins --json            # inventory and discovery errors for scripts
 metab --doctor --plugins-dir ./examples
 ```
 
 `--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
 operator-directory JavaScript-only boundaries, view keys, and high-priority kind
 conflicts, and checks that the packaged repository-cache record schemas are intact.
-All three modes take `--json`, write data to standard output and errors to standard
-error, and exit nonzero on any problem, including a discovery error beside plugins that
-loaded, so a script cannot mistake a partial registry for a complete one.
+After the verdict it reports GitHub CLI’s state, which never changes the exit status
+([diagnostics](command-line.md#diagnostics-and-plugins)). All three modes take `--json`,
+write data to standard output and errors to standard error, and exit nonzero on any
+problem, including a discovery error beside plugins that loaded, so a script cannot
+mistake a partial registry for a complete one.
+
+The Mac app shows the same discovery inventory for its selected runtime under **Settings
+→ Plugins**. This is what a new app server discovers.
+Browser renderers load as their views are needed.
+See [Mac app settings](macos-app.md#settings).
+
+## Built-in Agent Support
+
+**Agent Session Browser** is the built-in plugin with the ID `agents`. It owns Claude
+Code and Codex home detection, log adapters, session readers, the catalog, and the
+browsing views. Each reader interprets its provider’s on-disk formats and passes
+normalized session records and events to the shared views.
+The host supplies the plugin loader, scoped file access, and a generic JSONL parser
+registry. The same registry lets installed plugins register their own
+[JSONL adapters](#plugin-owned-jsonl-adapters).
+
+The manifest’s `requires = ["structured"]` declares the plugin used to render event
+payloads. The Codex provider reads known tables using Python’s SQLite library.
+The `sqlite` plugin separately provides general-purpose database browsing and requires
+`table`. The bundled `fsqlite` plugin adds store-specific views and requires both
+`sqlite` and `table`. `metab --plugins` lists these edges in its `REQUIRES` column.
+The Mac app shows them in Settings → Plugins alongside each plugin.
+
+The [agent browsing guide](working-with-agents.md#browsing-agent-history) explains what
+Agents reads and how the session lists work.
 
 ## Path Identity
 
@@ -68,23 +98,20 @@ specifies the encoding and scope.
 
 ## Minimal Plugin
 
-Create this structure:
+This plugin gives a Markdown file with a `hello` frontmatter field a **Hello** view.
+In an empty working directory, create a folder for plugins and another for the files you
+want to browse. The shell example uses `jq` to read the SDK version from the installed
+Markdown plugin.
 
-```text
-examples/
-└── hello/
-    ├── index.js
-    └── manifest.toml
-```
-
-`manifest.toml`:
-
-```toml
+```shell
+mkdir -p plugins/hello notes
+sdk_version=$(metab --plugin markdown --json | jq -er '.plugin.sdk_version')
+cat > plugins/hello/manifest.toml <<EOF
 [plugin]
 name = "hello"
 display_name = "Hello"
 version = "0.1.0"
-sdk_version = "X.Y" # this Metabrowser's PLUGIN_SDK_VERSION
+sdk_version = "$sdk_version"
 
 [[kind]]
 id = "hello-document"
@@ -96,14 +123,10 @@ kind = "hello-document"
 id = "card"
 label = "Hello"
 default = true
+EOF
 ```
 
-Set `sdk_version` to the host’s `PLUGIN_SDK_VERSION`, from
-`src/metabrowser/plugin_loader/manifest.py`: `metab --plugin markdown` prints it as the
-built-in plugin’s `sdk_version`, and `metab --doctor` names it when a plugin declares
-another.
-
-`index.js`:
+Save this renderer as `plugins/hello/index.js`.
 
 ```javascript
 (function () {
@@ -120,11 +143,20 @@ another.
 })();
 ```
 
-Run it explicitly:
+Create a matching file and check which view the host selected.
 
 ```shell
-metab ./examples --plugins-dir ./examples
+cat > notes/greeting.md <<'EOF'
+---
+hello: Ada
+---
+EOF
+metab notes --plugins-dir plugins --show greeting.md
 ```
+
+The report names the kind `hello-document` and the default view `card`. Open the same
+file with `metab notes/greeting.md --plugins-dir plugins` to see “Hello, Ada!”
+in the **Hello** tab.
 
 Plugin discovery happens at startup, so restart the server after changing a manifest or
 entry point.
@@ -143,14 +175,18 @@ The `[plugin]` table supports:
 | `sdk_version` | no | Strongly recommended. It must equal `PLUGIN_SDK_VERSION`; an omitted value targets the original SDK, not the host’s current one, and is refused. |
 | `extra_scripts` | no | Plain JavaScript filenames loaded before `index.js`. |
 | `extra_styles` | no | Plain CSS filenames loaded before the plugin’s selected-kind renderer mounts. |
+| `requires` | no | Names of the plugins whose exports this plugin loads with `mb.plugins.load`, and `table` for a plugin with a `[[table_source]]`; see [Declared Dependencies](#declared-dependencies). |
+| `python_requires` | no | The third-party Python distributions the plugin’s Python code imports, by distribution name (`pyyaml`, not `yaml`); see [Python Dependencies](#python-dependencies). |
+| `register` | no | A dotted Python module imported once when the plugin is discovered, to register Python-side extensions; see [Python Registration Module](#python-registration-module). |
 
 Extra asset entries may not contain slashes, traversal segments, or a leading dot.
 
 ### Plugin Asset Lifecycle
 
 The SDK loads a plugin when the browser first selects any kind declared by its
-`[[kind]]` or `[[view]]` entries, or when another plugin calls `ensureKindAssets(kind)`.
-Plugin CSS and module side effects therefore do not exist on an unrelated page.
+`[[kind]]` or `[[view]]` entries, when another plugin calls `ensureKindAssets(kind)`, or
+when a plugin that requires it calls `mb.plugins.load(name)`. Plugin CSS and module side
+effects therefore do not exist on an unrelated page.
 
 For one plugin, the host loads its automatically detected `styles.css` and every
 `extra_styles` entry in parallel and waits for them to settle.
@@ -171,8 +207,9 @@ stamp. An absolute `/plugin-static/<name>/<file>` URL is revalidated on every us
 module reached both ways is two instances with separate module state, so use one form.
 From a stamped module, `../other/x.js` stays inside your own plugin and is not found,
 while `../../other/x.js` reaches another plugin at its unstamped address; reach another
-plugin through `ensureKindAssets` instead, since plugins are not isolated from each
-other. A top-level directory whose name has a stamp’s form cannot be addressed.
+plugin through its exports ([Declared Dependencies](#declared-dependencies)) or
+`ensureKindAssets` instead, since plugins are not isolated from each other.
+A top-level directory whose name has a stamp’s form cannot be addressed.
 `src/metabrowser/asset_stamps.py` documents the policy.
 
 ### Kind Rules
@@ -194,6 +231,7 @@ Multiple rules may share an ID; they act as alternatives for the same kind.
 | `yaml_value_prefix` | Prefix required in the selected YAML value. |
 | `folder_marker` | Exact marker filename that also decorates its parent directory. |
 | `path_glob` | Gitignore-style pattern for the served-root-relative path. |
+| `magic` | `{offset, hex}`: bytes a binary format holds at an offset, in hexadecimal. |
 
 Fields within one rule combine with AND. Rules with the same kind ID combine with OR. At
 least one match field is required, and `ext` and `exts` are exclusive.
@@ -201,8 +239,33 @@ Built-ins normally use priority `0`; a specialized plugin can use a higher prior
 claim a narrower format.
 
 Kind rules apply to files Metabrowser reads as text and to JSONL streams.
-A file whose bytes sniff as binary, or whose extension is an image extension, keeps the
-built-in `binary` or `image` kind; a plugin can add a view to that kind instead.
+A file whose extension is an image extension keeps the built-in `image` kind, and one
+whose bytes sniff as binary keeps the built-in `binary` kind unless a `magic` rule or a
+`binary = true` rule claims it; a plugin can add a view to either instead.
+
+A `magic` rule claims a binary format by the bytes it starts with, whatever the file is
+called: every file that would otherwise be `binary` is checked against every magic rule,
+so a SQLite database named `History` is SQLite.
+It takes only `ext` or `exts` beside it, which decide the tree’s container chevron and
+do not narrow the match for a binary file, and its bytes must end within the sniff
+prefix (`MAGIC_MAX_END` in `src/metabrowser/plugin_loader/manifest.py`). It is checked
+on the bytes on disk, so a compressed file keeps its kind.
+A file with one of those extensions that sniffs as text is claimed too, but only when
+its leading bytes hold the magic: an ASCII PDF named `.pdf` is a PDF, and a text file
+named `.pdf` is text.
+A magic rule with no extension never claims a text file.
+
+```toml
+[[kind]]
+id = "sqlite"
+match = { magic = { offset = 0, hex = "53514c69746520666f726d6174203300" }, exts = [".db"] }
+```
+
+A rule with `binary = true` is asked about a served file found to be binary that no
+magic rule claimed, and claims it by path, so a compressed format Metabrowser cannot
+read reaches the plugin’s views.
+It may use only `ext`, `exts`, `basename`, `folder_marker`, and `path_glob`, cannot be a
+container, and never matches a text file or a Git blob.
 A format whose reader needs a native library belongs in an installed plugin, so the
 dependency is never Metabrowser’s.
 
@@ -251,8 +314,33 @@ render_runtime = "client"
 View order in the manifest is tab order.
 At most one view per kind may set `default = true`. A plugin may register a view for a
 kind declared by another plugin, which is useful for composing generic renderers.
-`render_runtime` documents whether the client or KPress renders the view, and a
-printable view declares a `print_profile` suited to documents or source code.
+`render_runtime` documents what renders the view; it is descriptive only, since the
+view’s registration still dispatches.
+A printable view declares a `print_profile`. The values each field accepts are its
+`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`.
+
+A view may set `offer = "module:function"`, a Python predicate that decides where the
+view is served; one that raises is logged and its view left out, and an operator
+directory’s JavaScript-only plugin cannot declare one.
+
+- **A `folder` view’s predicate** receives the folder’s path.
+  The view is served only on folders where it returns true, and an offered view with
+  `default = true` is then the folder’s only default, so the page opens on it.
+  The predicate runs for every folder page, off the event loop, and should read no more
+  than a few directory entries.
+  A Git revision’s folders never offer a view.
+
+- **A text kind’s view’s predicate** receives the file’s leading logical bytes, at most
+  `CONTENT_PREDICATE_MAX_BYTES` + 1 of them (`plugin_loader/classify.py`), and its
+  logical extension, and the view is served only on files where it returns true.
+  It runs for every response that lists a text file’s views, the hover prefetch
+  included, for a pinned revision’s blobs as for a folder’s files, so it decides from
+  those bytes and never parses the whole file.
+  Only a file served as text is asked: an image, a binary, a JSONL log, or a container’s
+  entry reads no leading bytes for it, so a view of such a kind that declares `offer` is
+  never served, and the server logs a warning the first time it leaves one out.
+  Its Values view covers YAML and JSON. The structured kind’s record-grid offer uses
+  this predicate to recognize lists of records (`structured/offer.py`).
 
 `key` is an optional one-letter key for the view’s tab.
 A kind with more than one view should give each view one: `v` for a rendered view, `s`
@@ -372,6 +460,8 @@ async def summary_handler(request):
 - `resolve_content_container(identity, suffixes=(".patch",))` resolves a
   `<content>/<inner>` address for a container kind, scoped to the suffixes the hook
   claims, with the server’s own depth bound, `MAX_CONTAINER_INNER_DEPTH`.
+  `suffixes=None` claims any name, for a kind matched by its bytes whose hook checks the
+  content itself, as the SQLite plugin does.
 - Every failure is a `ContentReadError` with a stable `code` and the `http_status`
   Metabrowser’s own routes answer with, so one `except` covers a missing object, an
   oversized blob, an unreadable compressed stream, a timeout, and a subject that cannot
@@ -379,6 +469,141 @@ async def summary_handler(request):
 
 Reads run off the event loop on both kinds, so an `async def` handler stays responsive
 without arranging that itself.
+
+#### Table Sources
+
+A plugin whose files are tables lets the built-in `table` plugin serve them: it claims
+the kind, requires `table`, and names a Python adapter for the kind.
+
+```toml
+[plugin]
+name = "example-tables"
+requires = ["table"]
+
+[[kind]]
+id = "example-table"
+match = { ext = ".extable" }
+priority = 100
+
+[[table_source]]
+kind = "example-table"
+adapter = "example_plugin.tables:adapter"
+```
+
+The adapter takes a `TableHandle` and returns an object with the `TableSource` methods:
+`generation()`, `tables()`, `schema(table)`, `rows(table, query, budget)`,
+`record(table, key, budget)`, and `card(table, key, budget)`. They are synchronous and
+run on the route threadpool, and every file of the kind is then served by
+`/api/plugin/table/{tables,schema,rows,record,card}?path=` with no route of your own.
+`metabrowser.plugin_api` exports the types, the cell and token helpers, and the bounds;
+[Table Sources](project/architecture/arch-plugin-system.md#table-sources) describes the
+routes, and `builtin_plugins/delimited/source.py` is a complete source.
+`builtin_plugins/structured/records.py` is another, a Table view of a kind that has
+other views: it reads the plugin’s own parse of a JSON or YAML file and refuses, with
+`SourceUnreadableError` and its reason, any document that holds no table.
+
+- A `[[table_source]]` names one of its plugin’s kinds or `folder`, and its plugin must
+  require `table`. Operator-directory plugins run without Python adapters.
+- A folder table source declares an `offer` callable that receives a directory and
+  returns whether the source can serve it.
+  Its adapter takes a `FolderTableHandle`. The shared table routes accept the folder as
+  `path` and the contract or table ID as a separate `table` parameter.
+- Read through `handle.read_window(max_bytes=...)`, which answers on a folder and on a
+  Git pin alike; `handle.local_path` is the real path on a served folder, or None.
+- `generation()` only stats files and reads bounded headers.
+  `content_generation(handle)` is the file’s identity, size, and modification time, or a
+  pinned blob’s object id.
+  Key anything you cache by it.
+- A cell is a scalar or one of the envelopes `integer_cell`, `real_cell`, `text_cell`,
+  `blob_cell`, and `stored_cell` build, so a large integer keeps its digits, a long
+  value says its length, bytes are hex with their size, and a value whose stored type
+  differs from its field’s says so.
+  A text the source read only in part, whose length in characters it cannot know, is
+  `{text, bytes}`, the whole value’s size in bytes; one it could not preview is
+  `{length, preview: false}`. A reference is `{ref: {table, key, label}}`, and a value
+  naming a record that is not there is
+  `{ref: {table, key: null, label, missing: true}}`, drawn as its value marked missing.
+- A record can supply a short human-readable `TableRecord.label` for its heading.
+  It still has the same stable key or row position.
+  A back-reference count links to a `RefFilter` whose optional `via` pair selects the
+  referencing and referenced fields.
+  Match the filter to a declared `FieldRef` with `RefFilter.matches()`.
+- A file of several tables is a navigation container whose children are its tables:
+  `<file>/<table>` reaches the source with `table` set to the inner path, so a source’s
+  table ids are its address segments, and its kind declares a `children` hook that lists
+  them
+  ([Navigation Containers](project/architecture/arch-plugin-system.md#navigation-containers)).
+  The SQLite source (`builtin_plugins/sqlite/`) is one, and the fsqlite store’s
+  (`builtin_plugins/fsqlite/`), whose file is a marker naming the database it reads.
+- Name a keyless row by its position with `position_key(n)`, counting from 1, and a
+  keyed one with `encode_key(values)`; mint cursors with `encode_cursor`, falling back
+  to `positional_cursor` past `TABLE_TOKEN_MAX_CHARS`. Every token is deterministic.
+  Put the query’s sort and order in a cursor and refuse one minted for another, and
+  check every part of a token before using it: a client can send any text.
+- Raise a `TableSourceError` subclass, such as `RecordNotFoundError`, to refuse; the
+  route answers its `code` and status.
+  A `TableQueryError` refuses a malformed parameter or token with `bad_query`.
+- Answer rows in the order the query asked for.
+  Stop a scan when `budget.expired()` and answer `complete=False` with the reason
+  `budget` and the rows found so far; a sort cannot be returned in part, so a sort the
+  budget cannot finish answers no rows, the reason `sort_budget`, and `sort_refused`
+  naming the field.
+- Carry at most `page_row_limit(query.limit, cells_per_row)` rows in a page, so a page
+  of wide rows stays within `TABLE_PAGE_CELLS_MAX` cells, and return that number as the
+  page’s `limit`.
+
+The table plugin also draws the table: its exports are
+`mountTable(container, {path, renderJson})`, which mounts the table view for the table
+at `path` and returns a handle with `ready`, `dispose()`, and `refresh()`. `refresh()`
+asks the current question again and draws the new answer in place, keeping the focused
+row, the row at the top of the view, and the selection by row key, for a source whose
+content changes while it is shown.
+For a source with several tables, load the same plugin export
+`renderTableCatalog(container, groups)` for the linked overview.
+Each group supplies a title and rows with a label, formatted estimate, address and
+navigation callback.
+Use `catalogAddress` with `mountTable` to expose the catalog in the shared toolbar.
+
+`renderJson(element, value)`, optional, draws a JSON value (a `{json}` cell) into a
+record’s element and returns a handle with `dispose()`, which the view calls when the
+record goes; without it the value is its JSON text.
+The structured kind’s Table view passes the structured plugin’s inline tree (in
+`builtin_plugins/structured/index.js`). Give your kind a Table view that mounts it:
+
+```toml
+[[view]]
+kind = "example-table"
+id = "table"
+label = "Table"
+key = "v"
+default = true
+container_class = "content-body table-view-host"
+printable = true
+print_profile = "table"
+```
+
+```javascript
+const tables = mb.plugins.load("table"); // start the load as the plugin is evaluated
+mb.registerView("example-table", "table", {
+  async render(container, ctx) {
+    const { mountTable } = await tables;
+    return mountTable(container, { path: ctx.path });
+  },
+});
+```
+
+The view keeps its sort, filters, search, columns, and open record in the address’s
+query, in the rows route’s own names (`cols` repeated, one field each), so a link
+reproduces it. It takes the table’s id from the schema answer’s `table`, and builds a
+reference’s address from it.
+It draws what a source answers as the route defines it: a page shorter than asked is
+read on from `next_after`, a `sort_budget` page is a notice naming the field rather than
+an empty table, and `budget`, `source_truncated`, and `truncated` are notices above the
+rows. A `source_unreadable` refusal is the source’s own words in place of the table, so
+say there why the file holds no table, as the record lists say a document is not one.
+A plugin whose files always open in the Table view starts the load when its own module
+is evaluated, as above, so the table plugin’s module is on its way while the shell
+prepares the pane; one that shows it only sometimes asks for it in `render`.
 
 ## Browser SDK
 
@@ -445,20 +670,117 @@ size, frontmatter, body text where applicable, and the raw `/api/file` envelope.
 Use `mb.getRegisteredView` and `mb.listViewsForKind` for diagnostics, not the registry’s
 private storage.
 
-### Render-Time-Only Namespace Rule
+### Declared Dependencies
 
-A built-in plugin may publish helpers for others on `mb.builtins.<name>`, as Markdown
-publishes `mb.builtins.markdown` and structured data `mb.builtins.structured`. Read
-another plugin’s namespace only at render time, inside `render` or a handler, never
-while your `index.js` evaluates: plugins load on demand, so the other plugin may not
-have run yet. Await `ensureKindAssets(kind)` for that plugin’s kind first.
-`tests/test_plugin_e2e_render.py` fails when a plugin reads a missing namespace at load
-time.
+A plugin offers helpers to others by exporting them from its `index.js`, which is an ES
+module, as Markdown exports `mountRendered`, `renderSource`, and `drawDiagrams`,
+structured data exports `renderInlineTree` and the tree’s helpers, diff exports
+`mountFilePatch`, which draws one file’s hunks as Changes does and which GitHub’s Guided
+Review draws its excerpts with, and `guidePatchDrawer`, whose
+`disclose(section, folded, changed)` makes the bar and chevron that fold a file’s card
+in Changes for a card the guide draws itself, its optional `changed` hearing each fold
+and opening with whether the card is now open, GitHub exports `pullStateIcon`, which the
+shell’s ref selector draws a branch’s pull request with, and PDF exports `mountPdfCard`,
+which draws a PDF’s first page, name, and page count where a viewer does not belong, as
+a diff’s binary `.pdf` change and a Markdown document’s embedded `.pdf` do.
+`mountPdfCard(host, {path | oid, name, links?})` asks the PDF plugin’s
+`/api/plugin/pdf/preview` route when the card nears the viewport and shows the image it
+names, or the route’s reason when there is none; it never starts a viewer, and its
+`dispose()` stops the request and removes the card.
+The server draws the image with PDFium in a bounded child process, and for an untrusted
+source only inside an operating-system sandbox
+([T7](project/architecture/arch-threat-model.md#t7-parsing-browsed-bytes-exhausts-or-takes-over-the-server)).
+A plugin that uses them names the provider in its manifest and asks for its exports:
+
+```toml
+[plugin]
+name = "readme-cards"
+requires = ["markdown"]
+```
+
+```javascript
+const markdown = await mb.plugins.load("markdown");
+markdown.mountRendered(container, ctx, { signal });
+```
+
+`mb.plugins.load(name)` resolves to the provider’s module namespace once its
+stylesheets, extra scripts, and `index.js` have run.
+It loads the provider on demand, the first time anything asks for it or selects one of
+its kinds, and once: every caller shares that load, so ask for it where you need it,
+usually in `render` or a handler, and the cost lands only on pages that use it.
+It rejects for a name that is not loaded, and when the provider’s stylesheets, scripts,
+or module failed; that failure is the answer to every later call until the page is
+reloaded, so a view shows its own error rather than asking again.
+The namespace is what `import()` answers, so a provider must not export a function named
+`then`: the promise would treat the namespace as a thenable and call it.
+A provider whose helpers are costly to fetch can export a function that loads them, so
+that its `index.js`, which every page showing one of its kinds loads, stays small: the
+agents plugin exports `loadLogRenderers`, which answers its agent-log renderers, and the
+diff plugin `mountRenderedFile`, which draws one file of a comparison as the diff view
+draws it, rendered layer included, and loads that layer only when it is called; GitHub’s
+Guided Review draws a document a step cites whole with it.
+
+Discovery refuses a plugin whose `requires` names a plugin that was not discovered or
+was itself refused, and every plugin on a cycle of requirements, since two modules that
+each wait for the other’s exports never finish.
+An operator plugin that replaces another by name and is refused for its requirements
+does not take the name away: like a replacement whose manifest is invalid, it is
+reported and the plugin it would have replaced is kept, so a typo in one manifest cannot
+refuse the built-ins that require the plugin it shadows.
+`metab --doctor` lists each refusal as a problem, causes before the refusals that follow
+from them, and reports the graph it kept, and `metab --plugins` and `--plugin NAME` show
+each plugin’s `requires`.
+
+Declare every provider you load and load every provider you declare, except `table`,
+which a plugin with a `[[table_source]]` requires because the table plugin’s routes
+serve it ([Table Sources](#table-sources)). `tests/test_plugin_requirements.py` holds
+the built-in plugins to that; nothing checks it for another plugin, because
+`mb.plugins.load` cannot tell which plugin called it, so an undeclared load works until
+the provider is missing and then fails at render instead of at discovery.
+`ensureKindAssets(kind)` and `getRegisteredView(kind, view)` reach a different thing: a
+kind’s view, from whichever plugin serves that kind, as the pull-request page draws the
+`diff` kind. That needs no declaration, and discovery and the doctor do not see it.
+To use one named plugin’s renderers, load its exports, as the generic JSONL and
+event-log views draw with the agents plugin’s `renderLog` and `renderRaw`.
+
+### Python Dependencies
+
+`python_requires` names the third-party distributions a plugin’s own Python files
+import, whether or not core imports them too.
+It installs nothing and pins no version: a built-in plugin ships inside the
+`metabrowser` package, so `pyproject.toml` pins every package it imports.
+The list says which of Metabrowser’s dependencies a plugin would need if it were moved
+out of the package, and which ones core would no longer need.
+`devtools/check_plugin_deps.py`, run by `make lint-check`, holds each built-in plugin’s
+list to its imports, and every runtime dependency to some import, and prints the
+plugin-only packages.
+Nothing checks the list for another plugin yet.
+`metab --plugins --json` and `--plugin NAME` show each plugin’s list.
 
 ### Rendering and Formatting
 
 Useful helpers include:
 
+- `renderIndexProgress(element, message)` for an index status element.
+  It shares the Files scan’s spinner and type and preserves them as the message changes.
+- `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
+  table. Provide a reader that accepts a document index, typed path, page offset,
+  requested depth and abort signal.
+  The table previews nested rows and expands branches in place.
+  Use `options.onSelect` to update a companion view and `options.copyRow` to read a
+  complete row on demand.
+  Pass `options.initialExpansion` to apply the shared initial row and depth policy
+  described below. Dispose the returned handle when the host unmounts.
+- `createStructuredPageReader(path, options)` builds revision-pinned Table, Tree, Source
+  excerpt and row-copy readers.
+  Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
+  original opening line.
+  A collection or excerpt can supply its own readers using the same ordered node model.
+- `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
+  controls inside an existing view.
+  Pass a reader factory, a Source extension and an accessible label.
+  Its optional `initialExpansion` applies to both Values and Tree.
+  Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
 - `wrapWithCopy(html)` for a standard copy-button frame, and `ownDelegate(element)` with
@@ -467,15 +789,19 @@ Useful helpers include:
   write the same markup;
 - `decorateExternalLink(anchor, {icon, position})` for the shared external GitHub
   treatment: the GitHub mark, or neutral entity glyphs for an issue or pull-request
-  address whose state is unknown; `icon: "github"` and `position: "before"` mark an
-  explicit GitHub action.
+  address whose state is unknown.
+  The icon precedes the label by default.
+  An explicit GitHub action can pass `icon: "github"` to use the brand mark.
+  Pass `position: "after"` for a trailing icon.
   Decorate after localization and sanitization;
 - `refChipHtml(name, options)` and `refChip(name, options)` for the shared Git ref chip,
   where `name` is the copy value, `label` the display, and `kind` is `local`, `remote`,
   or `tag`; pass `trunk` and `head` only from a Git ref’s `is_trunk` and `is_head`, and
   never restyle the chip ([Branch Chips](design-system.md#branch-chips)). Inside a link
-  or button, use `copy: "sibling"` with `mountRefCopies(primary, host)` and call its
-  disposer on unmount; `copy: false` is passive;
+  or button, use `menu: "sibling"` with `mountRefMenus(primary, host)` and call its
+  disposer on unmount.
+  Pass the full Git ref as `ref` to support browsing its source.
+  Use `menu: false` for passive chips;
 - `mergeRefs(source, target, options)` for a merge between two branches, the design
   system’s one notation ([Merge Direction](design-system.md#merge-direction));
 - `actorIdentity(name, options)` and `actorIdentityHtml(name, options)` for a person: an
@@ -484,12 +810,23 @@ Useful helpers include:
   address you vouch for, and the host’s person glyph without one or when the image
   fails, so nothing moves.
   The image is requested in anonymous CORS mode with no referrer, so its host must send
-  `Access-Control-Allow-Origin`, and a folder served untrusted loads images only from
-  GitHub’s avatar host; any other image shows the glyph.
-  `loading` is lazy unless the placement is built again on a repaint; `className` and
-  `nameClass` add classes; `placeholder: false` draws no box for a person with no
-  avatar, for a dense list row.
+  `Access-Control-Allow-Origin`, and a folder served untrusted whose reader has turned
+  on Block remote images loads images only from GitHub’s avatar host; any other image
+  shows the glyph. `loading` is lazy unless the placement is built again on a repaint;
+  `className` and `nameClass` add classes; `placeholder: false` draws no box for a
+  person with no avatar, for a dense list row.
   `actorIdentityHtml` writes the same markup, its box holding the glyph;
+- `mountCounterpart(corner, page)` and `counterpartButton(counterpart)` for a page’s
+  [View on GitHub](design-system.md#view-on-github) button.
+  `mountCounterpart` asks the server for the counterpart of `page`, an address as
+  `location.pathname` spells it, once per address, and puts the button in `corner`, a
+  header’s `.view-header-end`, or leaves it empty.
+  A page answered before is drawn at once with its last answer, which a new one replaces
+  only when it differs; `prefetchCounterpart(page)` starts the request before the header
+  exists, and `mountCounterpart` waits for it.
+  `counterpartButton` draws one from the server’s answer, `{provider, label, url}`. Mark
+  the corner `data-counterpart` from first paint, so the header leaves it its room, and
+  never build a github.com address yourself;
 - `renderSourceView(container, data, options)` for the standard bounded, copyable Source
   surface, with truncation controls, the shared language mapping, a line-number gutter,
   and `#L10`-style line anchors; `options.parts`, a list of `{text, language}` that
@@ -502,11 +839,25 @@ Useful helpers include:
   renderer, such as a diff, projects tokens itself;
 - `formatSize`, `formatInteger`, `formatFileCount`, `formatAge`, `formatTimestamp`, and
   `sizeHtml`; `formatAge(epochSeconds, {style: "relative"})` returns labels such as
-  `2h ago`, while its default compact style suits dense navigation;
+  `2h ago`, while its default compact style suits dense navigation, and its label is for
+  words, such as an accessible name; `{now}` tells an age as of a time in epoch seconds
+  rather than the clock’s;
+- `ageLabel(epochSeconds, options)` and `ageLabelHtml(epochSeconds, options)` for an age
+  a view shows, the host’s one age builder: a span of its label in its freshness class,
+  which alone sets its color, weight, and numerals, after `options.className`, your own
+  class, which places it and sets none of those; `options.tip` is its `data-tip-text`,
+  and `style` and `now` are `formatAge`’s; an unknown time is an empty span, or “” as
+  markup. `retellAge(element, epochSeconds, options)` tells a drawn age again as time
+  passes and returns its label ([Age](design-system.md#age));
 - `titleNodes(title)` for a commit’s or a pull request’s title, as the nodes its element
   holds: a conventional-commit prefix such as `feat(ledger):` in a `span.title-prefix`,
   which the host draws at regular weight, then the rest, which keeps the element’s
   weight; a title with no prefix is its text alone ([Titles](design-system.md#titles));
+- `shortCommit(commit)` for a commit’s ID as every line names one, cut from its full ID
+  to the host’s one length; put it in an element of class `git-commit-sha`, which sets
+  it in the commit-ID face and gray at the size of the text around it, so give the
+  element no size of its own, and keep the full ID for copying and links
+  ([Short Commit IDs](design-system.md#short-commit-ids));
 - `countPartsNodes(parts)` for a count summary, such as “3 success · 1 failure”, as the
   nodes its element holds, painted as the host paints every count summary: the parts are
   words as strings, `{number}`, drawn bold, `{punctuation}` for a list’s comma and
@@ -520,9 +871,17 @@ Useful helpers include:
   line totals: `changeLine` builds it from `{statuses, additions, deletions}`, each
   status `{status, letter, word, count}` in the order shown and a count `null` where it
   is not known, in the host’s number format, and returns its parts, its `text`, and its
-  `label` in words; `changeLineNodes` paints it as the nodes of one `span.change-line`,
-  with `{spoken: ", "}` on a line whose name does not say it in words
-  ([Brief Change Line](design-system.md#brief-change-line));
+  `label` in words, a total of zero left out, “+1,234” for a change that only adds
+  lines, and a change of none “0 lines”; `changeLineNodes` paints it as the nodes of one
+  `span.change-line`, with `{spoken: ", "}` on a line whose name does not say it in
+  words ([Brief Change Line](design-system.md#brief-change-line));
+- `changeSizeLine(change)` and `changeSizeLineNodes(line)` for a change set’s size line,
+  “77 commits · 83 files changed · 2.3 MB compressed (14.0 MB raw diff)”:
+  `changeSizeLine` builds it from `{commits?, files, pushedBytes?, diffBytes?}`, a count
+  `null` where it is not known and left out where `undefined`, and the size group there
+  once `pushedBytes` is known, and returns its parts, `text`, `label`, and the size’s
+  `tooltip`; `changeSizeLineNodes` paints it as the nodes of one `span.change-size-line`
+  ([Change Size Line](design-system.md#change-size-line));
 - `countClass(value)` and `sizeClass(value)` for the magnitude-driven emphasis classes
   of core numeric readouts;
 - `fileTypeClass(pathOrName)` for the shared `ft-*` subtype and
@@ -538,12 +897,25 @@ Useful helpers include:
 - `filterControls` for the host’s accessible filter chips and menus, and for any
   exclusive choice among labelled values;
 - `shortcuts.attach(element, spec)`; see [Keyboard Shortcuts](#keyboard-shortcuts);
-- `chart(container, type, data, options)`, `ensureAsset(name)`, and
-  `ensureKindAssets(kind)`, below;
+- `menus.dismissible(menu)`, how every menu closes; see [Menus](#menus);
+- `chart(container, type, data, options)`, `ensureAsset(name)`, `ensureModule(name)`,
+  `moduleUrl(name)`, and `ensureKindAssets(kind)`, below;
 - `whenIdle(callback, {timeout})`, which runs `callback` when the page is free, no later
   than `timeout` milliseconds, and returns a canceller
   ([Idle Work](project/architecture/arch-browser-shell.md#idle-work));
 - `sourceKind()` for the served source (`filesystem` or `git_revision`).
+- `capabilities()` for the trust profile the page was served under,
+  `{activeContent, mutations}`; a pinned revision’s page is always inert, and an inert
+  page’s policy blocks frames and `<embed>` (`untrusted_shell_csp` in
+  `capabilities.py`);
+- `host.supports(action)` and `host.actions()` for what the page’s host does beyond a
+  browser, by action name, from the `window.metabrowserHost` the host defines.
+  A browser defines none.
+  The macOS app defines `open-file`: it opens an `<a data-metabrowser-open-file>` link’s
+  file in the app the system assigns to its type (`builtin_plugins/pdf/index.js` draws
+  one). Ask about an action, never about which host the page is in.
+  The view compositor installs `capabilities()` and `host`, so a view reads them from
+  its render on, not at load.
 
 A view that draws tabs of its own uses the host’s `.tab-btn` in a `.tab-bar`, with
 `<a class="tab-btn" href>` for a tab that is an address, and positions but does not
@@ -568,6 +940,8 @@ checked row, or else the first.
 Escape, a second click on the trigger, or a choice that closes the menu gives focus back
 to the trigger. An Escape that a surface above has already handled, as Quick Search and
 Help do, leaves the menu open.
+A bound dropdown closes as every menu does ([Menus](#menus)): a press elsewhere in the
+bound container closes it too, once the control it landed on has acted.
 A view that opens a menu from its own state focuses it with
 `filterControls.focusMenu(root, key)`. A view that rebuilds the markup it bound calls
 `filterControls.keepFocus(root)` before the rebuild and the function it returns after,
@@ -597,6 +971,44 @@ headings, paragraphs, lists, and quotes only, so anything else it draws, such as
 toolbar or an empty state, keeps the chrome face without a face of its own
 ([Serif Is for Documents](design-system.md#serif-is-for-documents)).
 
+`await mb.loadStructuredTree()` loads the shared structured Tree renderer and its
+stylesheet. Call `renderInlineTree(container, value, options)` on the returned object,
+and dispose its handle when replacing the view.
+Pass `initialExpansion: {maxRows, maxDepth}` to apply the same shallow expansion policy
+to Tree, `mountStructuredNodeTable` and `mountStructuredExcerpt`. The planner opens
+complete available pages by depth, with smaller sibling pages first and source order
+breaking ties. The root is depth zero; Values always shows its root page.
+`maxRows` counts data rows, including the Tree root.
+Column headers, paging controls, and wrapped lines within a data row are outside the
+budget.
+`maxDepth` defaults to `DEFAULT_MAX_DEPTH`. `normalize` validates both parameters
+in [structured-expansion.js](../src/metabrowser/static/structured-expansion.js).
+The public presets `initialExpansion: "standalone"` and `initialExpansion: "embedded"`
+select the same defaults.
+Values requests the selected depth within the projection route’s bounds and opens only
+descendants present in that response.
+
+The file views use `STANDALONE` in that module.
+Markdown frontmatter and structured fences use its shorter `EMBEDDED` policy because
+they sit within an article.
+Automatic Values expansion uses only complete pages already present in its bounded
+projection. A partial child page stays closed; opening it manually reads its first page.
+Tree has the parsed value available, so it can open a complete branch that Values has
+not received yet. A wide Tree root may stay closed where Values can show a bounded page.
+Both stay within their row budget, and explicit expansion and pagination can continue
+beyond it.
+Closing an ancestor can discard its descendant pages; those descendants return
+collapsed when the ancestor reopens, with pending replies ignored.
+
+Tree disclosures are native buttons.
+Large parsed values keep a virtual viewport even when their initial expansion is small,
+so opening a wide branch does not mount every row.
+Focus stays on the disclosure after expansion and collapse.
+
+Without `initialExpansion`, reusable callers keep their existing renderer limits.
+The Tree’s `maxLines` and `maxExpandThreshold` options, and its `expansion` preset,
+remain available to callers such as rendered diffs and log payloads.
+
 `ensureAsset(name)` loads a vendored library the shell does not put on every page, and
 resolves once its globals are present.
 Await it before touching the library: a loaded bundle resolves immediately, simultaneous
@@ -604,6 +1016,14 @@ callers share one load, and it rejects for an unknown name or a failed script, s
 can say so.
 The bundles are named in `on_demand_script_bundles` in `server.py`; `"chart"`
 is Chart.js with its annotation plugin and date adapter.
+`ensureModule(name)` is its counterpart for a bundle that is one ES module, declared
+there as `{"module": url}`, such as `"mermaid"`: it imports the module once and resolves
+to its namespace, so read the library from what it returns rather than from a global.
+Simultaneous callers share one import, a failed import rejects and the next call imports
+again, and a name that is not a module bundle, a script bundle’s among them, rejects.
+`moduleUrl(name)` is the same bundle’s absolute URL, or `null` for a name that is not a
+module bundle: what a frame of the plugin’s own imports to run the module in that
+frame’s realm, where the namespace `ensureModule` returns cannot reach.
 [Asset Loading Tiers](project/architecture/arch-browser-shell.md#asset-loading-tiers)
 says which tier an asset belongs in.
 
@@ -637,6 +1057,8 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
 
 - `fetchPluginData(plugin, route, params, options?)` calls a declared data hook with
   `GET`; pass `{ signal }` so a disposed view aborts its request.
+  A parameter whose value is an array is repeated, one value each, as the table rows
+  route takes `cols`; a `null` or `undefined` value is left out.
   A non-ok response rejects with an `Error` carrying `status` and the parsed `payload`.
   Call a `POST` hook with `fetch`.
 - `fetchJsonl(path, options)` requests a normalized JSONL envelope.
@@ -650,13 +1072,84 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
   which folders are open, a change set’s header text, and `displayPath`. A diff’s Diff
   summary and the Pulls tab’s changed files both draw with it;
   `static/changed-files-tree.js` documents each function.
+- `loadRepositoryLinks()` loads what a link in authored text opens on a page with a
+  GitHub repository’s identity.
+  It returns null if the identity or asset is unavailable at the shared deadline.
+  A late load can serve future views.
+  A view that shows Markdown or other authored text passes each rendered element to the
+  runtime’s `enhance`, which makes a link into the served repository open its page in
+  Metabrowser, in place on a plain click; `static/repository-links.js` documents which
+  GitHub URLs open which pages.
+  Each link `enhance` reads also has its link card, registered through the SDK it is
+  given (`previewLink`, below) with the element it was given, so pass the text’s own
+  element: the one whose links the view puts away together.
+- `previewLink(root, anchor, target, { authorTitle })` gives one link in authored text
+  its link card, the tooltip that says what it opens
+  ([Tooltips on Links](design-system.md#tooltips-on-links)), on any page, with or
+  without a repository identity or the resolver.
+  A view that opens a link in the app itself, or draws links to other sites, registers
+  each this way, never through a window global.
+  `target` is the resolver’s answer of kind `view` or `route`, a file’s or folder’s
+  `{ kind: "view", target, localization: "revision" }` by its navigation target, a
+  rendered diff’s link to a file of its head, `{ kind: "view-head", href }` by its
+  `/view/` address in the GitPath wire, or a link to another site,
+  `{ kind: "external", url }` by its address as the link spells it, whose card says the
+  host it goes to, read against the page’s address as the browser follows the link, and
+  whether it opens a new tab; an address the browser reads as one on the page’s own
+  origin, or one with another scheme than `http` or `https`, has no card.
+  *root* is the element whose links the view puts away together.
+  When `previewLink` answers `true`, the link has a card, and the view calls
+  `takeAuthorTitles(anchor, authorTitle)`, which takes off the link and what it holds
+  every `title` its author wrote, so the reader sees one tooltip, and keeps
+  `authorTitle` for assistive technology, which read the title there
+  ([Tooltips on Links](design-system.md#tooltips-on-links)); it answers `false` for a
+  target the card says nothing of, such as a mail link’s, which keeps its title.
+  The card’s code loads at the page’s first rest on a link registered this way
+  (`static/plugin-sdk-views.js`); where it cannot load, each link shows no card.
+  `forgetPreview(anchor)` takes a card from a link that no longer has one, and
+  `disposePreviews(root)` forgets every card of *root*’s links, and puts away the one it
+  shows, when the view replaces that text or is disposed.
+  However a link’s card ends, by either of those, by a later `previewLink` that gives it
+  none, or by a card that cannot load, the SDK gives the link back what
+  `takeAuthorTitles` took and takes off what it added (`giveAuthorTitlesBack(anchor)`),
+  so a view never does.
 - `renderTextTruncationWarning(data)` preserves visible truncation warnings.
+- `eventReports`, once `await mb.ensureAsset("event-reports")` has loaded it, tells the
+  event log what the page waits for
+  ([What the Page Reports](realtime-debugging.md#what-the-page-reports)).
+  `eventReports.wait(name, { startedAt, detail, onLate })` names a wait that reports
+  nothing unless it has run `eventReports.lateMs` while the page was shown; then it is
+  reported, `onLate(ms)` lets the view say so, and the handle’s `end(outcome)` reports
+  how it ended. Pass the `performance.now()` at which the wait began as `startedAt`,
+  since the bundle may arrive later, and end every wait from `dispose`, as
+  `never_completed` when the reader leaves first.
+  `eventReports.showDetails(panel, query, { signal })` paints into *panel* what the
+  event log holds for `{ client, since, until }`: `client` is `eventReports.page` for
+  this page’s own records, and a failure’s window can be `eventReports.failureWindowS`
+  seconds before it ended, the window the failure’s recent count covers.
 - `navigation.href(target)` returns the canonical `/view/` URL for a
   `{ path, query?, fragment? }` target, whose path is served-root-relative with `/`
   separators and no leading slash; the empty path selects the served root.
 - `navigation.open(target, options?)` performs normal user navigation and returns a
   promise. `{ viewId }` prefers a view the destination declares, falling back to its
-  default, without changing the URL.
+  default, without changing the URL. When the destination is the file already shown, it
+  selects that view of it, as its tab does, which is how a view takes a person to
+  another view of the same file.
+  `{ replace: true }` replaces the current history entry instead of pushing one, for a
+  step Back should not stop at, such as the text typed into a search field.
+- `navigation.openRoute(href)` opens an in-app page other than a file’s in place, by the
+  address a link to it carries: a pull request’s page, one of its tabs or changed files,
+  a stack’s page, the list of pull requests, or a commit (`/pull/…`, `/stack/…`,
+  `/pulls`, `/commit/…`). The shell pushes a history entry, brings the tab that holds
+  the page to the front, and shows the page, and the call returns `true`; for the
+  address already shown it pushes nothing and keeps the page where it is.
+  It returns `false` for an address the shell cannot show in place, or cannot show yet:
+  any other address, a file’s among them; any address before the shell’s tabs have
+  loaded; a pull request’s, a stack’s, or the list’s before the Pulls tab’s routes
+  (`static/pull-route.js`) have loaded, or on a page with no Pulls tab; and a commit’s
+  before Git discovery has registered the Commits tab.
+  Leave the click to the browser then, which follows the link’s `href`. The links
+  `loadRepositoryLinks()`’s `enhance` makes already open this way.
 - `navigation.current()` returns the current target, or `null` on the landing URL.
 - `fileCatalog.snapshot()` returns an immutable view of the files the shell knows, as
   canonical logical-file paths ordered by UTF-16 code units, with no global path-length
@@ -674,7 +1167,8 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
 
 Use `navigation.href()` for real anchor `href` values so status previews, copy-link,
 modifier clicks, new tabs, and reloads keep native behavior, and call
-`navigation.open()` only for an unmodified in-app activation:
+`navigation.open()` only for an unmodified in-app activation that nothing has handled
+yet:
 
 ```javascript
 const target = { path: "docs/guide.md", fragment: "setup" };
@@ -682,11 +1176,35 @@ const link = document.createElement("a");
 link.href = mb.navigation.href(target);
 link.textContent = "Setup guide";
 link.addEventListener("click", (event) => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
     return;
   }
   event.preventDefault();
   void mb.navigation.open(target);
+});
+```
+
+A link to another in-app page is the same, with the page’s address as its `href`, and
+cancels the click only when the shell opened it:
+
+```javascript
+const revision = "8f3c2a9d1b7e4f6a0c5d2e8b9a1f3c7d6e4b2a90"; // a full commit ID
+const commit = document.createElement("a");
+commit.href = `/commit/${revision}`;
+commit.addEventListener("click", (event) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return;
+  }
+  if (mb.navigation.openRoute(commit.getAttribute("href"))) {
+    event.preventDefault();
+  }
 });
 ```
 
@@ -696,9 +1214,52 @@ Folder aggregate views can use these bounded inventory helpers:
   `depth`, `top`, `ext_top`, `filename_top`, `remaining_top`, and `ext_rank` map to
   `/api/rollup`; `depth: 0`, `top: 0`, and `ext_rank: "dual"` give a tally-only
   count-and-byte summary.
+  `depth: "max"` and `top: "max"` ask for the deepest and widest tree the route serves
+  (`ROLLUP_MAX_DEPTH` and `ROLLUP_MAX_TOP` in `src/metabrowser/settings.py`), which the
+  route resolves and its node budget bounds, as the Treemap does.
   `filename_top` and `remaining_top` default to, and cannot exceed,
   `ROLLUP_FILE_TYPE_FILENAME_LIMIT` and `ROLLUP_FILE_TYPE_REMAINING_LIMIT` in
-  `src/metabrowser/settings.py`.
+  `src/metabrowser/settings.py`. None of `nodes`, `ignored`, and `encoding` is sent
+  unless named; the route clamps `nodes` as it does `depth` and `top`, and answers 400
+  for an unknown `ignored` or `encoding`:
+  - `nodes` is the node budget, a positive integer or `"max"`: `ROLLUP_DEFAULT_NODES`
+    unless named, and at most `ROLLUP_MAX_NODES`. The route expands the heaviest folders
+    first, and each may spend a share of the budget left in proportion to the files and
+    folders beneath it (`_emit_limit` in `src/metabrowser/inventory_rollup.py`), so a
+    budget that covers the tree emits all of it.
+    A folder the budget did not reach has `children: null`; one whose children ran past
+    `top` or its share keeps those it emitted and a `rest` bucket for the others.
+
+  - `ignored: "exclude"` leaves gitignored entries out of `children` and `rest`, and
+    they spend none of the budget; a folder that is ignored is not a child at all.
+    Everything else is as with `"include"`, the default: every total, tally, breakdown,
+    and `dominant_ext` still counts the ignored files.
+
+  - `encoding: "compact"` keeps only folders in an expanded folder’s `children` and
+    writes its files as `files` entries, `[name, size, mtime, ext, gitignored]`, with
+    `mtime` null where it is omitted and `gitignored` 0 or 1; the envelope says
+    `"encoding": "compact"`. A folder with `children: null` has no `files`. A file’s
+    path is `dir.path ? dir.path + "/" + name : name`. A pinned Git revision’s paths are
+    not, so a pin answers the default encoding, with no `encoding` key: read the key,
+    not the request. The SDK returns the body as served, and the folder plugin decodes
+    it. `cli-api-rollup-dense.tryscript.md` pins each of these on a real folder:
+
+    ```json
+    {
+      "path": "src",
+      "encoding": "compact",
+      "node": {
+        "name": "src", "path": "src", "type": "dir", "total_files": 10,
+        "children": [
+          {"name": "lib", "path": "src/lib", "type": "dir", "children": null}
+        ],
+        "files": [
+          ["main.py", 200, 1700000000.0, ".py", 0],
+          ["run.log", 60, 1700000000.0, ".log", 1]
+        ]
+      }
+    }
+    ```
 - `watchRollup(path, options, onUpdate)` fetches and then refreshes after relevant
   inventory changes. Supply `active` to gate hidden views and `onError` for a local
   failure state; always call the handle’s `dispose()`, and call `refresh()` when
@@ -711,6 +1272,19 @@ Folder aggregate views can use these bounded inventory helpers:
   It passes `null` when anything may have changed: the stream reconnected or
   resynchronized, or the first crawl finished.
   A host with no inventory stream never calls it.
+- `watchFile(path, {generation, onChange, onState})` watches one file through the page’s
+  event stream, whether or not the inventory reports it (an ignored file, a deep one, a
+  database whose owner writes through its log), and returns a disposer.
+  Pass the `generation` your read answered, such as a table page’s, so a change before
+  the watch is registered still reaches you; `onChange({path, generation})` is called
+  once for each change the server polls, with `generation` null when the file is gone.
+  `onState(state, reason)` says whether the watch is `waiting` for a connection, `live`,
+  or `refused`, as past the per-page bound `FILE_WATCH_MAX_PATHS`
+  (`src/metabrowser/file_watches.py`). A page with no stream, such as a pinned
+  revision’s, never calls either.
+  Call the disposer when the view goes; the shell registers every watch again on each
+  new connection
+  ([File Watches](project/architecture/arch-live-delivery.md#file-watches)).
 - Each `ext_tallies` row is
   `[extension, all_files, all_bytes, unignored_files, unignored_bytes]`. The empty
   extension is the aggregate **Other** tail; `(none)` is the extensionless category.
@@ -785,6 +1359,61 @@ A numbered spec takes only `id`, `numbered`, `activate`, and `signal`.
   by calling its renderer directly, as three hosts mount the diff view, has only its own
   `dispose()`.
 
+### Menus
+
+Every menu closes alike, as
+[Every Menu Closes Alike](design-system.md#every-menu-closes-alike) says: a press or a
+tap outside it and its trigger, focus arriving outside them, the window losing focus (to
+a preview’s frame or another application), and Escape close it, and opening one menu
+closes any other. The press that closes a menu still acts on what it lands on.
+A dropdown that `filterControls.bind` draws closes so already.
+`bind` answers for every dropdown inside the element it is given, so bind each control’s
+own element, never a region that holds another bound control: the outer binding would
+take that control’s open dropdown for its own and close it.
+A view that draws a menu of its own gives it that closing with `menus.dismissible`, and
+feature-detects it with `mb.menus?.dismissible`:
+
+```javascript
+const closing = mb.menus?.dismissible({
+  name: "example-menu", // the surface's own class beside `menu`
+  trigger: button, // or a function that finds it after a rebuild
+  inside: (node) => panel.contains(node), // the panel, and anything it places elsewhere
+  isOpen: () => !panel.hidden,
+  close: (how) => setOpen(false), // "outside", "away", "escape", or "other"
+});
+button.addEventListener("click", () => {
+  setOpen(panel.hidden); // the trigger's own click toggles, so a second press closes
+  if (!panel.hidden) closing?.opened();
+  else closing?.closed();
+});
+closing?.dispose(); // from dispose(), when the menu goes for good
+```
+
+- Call `opened()` from every path that opens the menu, a key as well as a click, and
+  `closed()` when the view’s own code closes it.
+  `opened()` closes any other open menu, whichever handle holds it, so one menu has one
+  handle. The listeners are held only while a menu is open.
+- `opened()` moves focus to the trigger when focus is outside the menu and its trigger,
+  as a press in Safari leaves it; a view that puts focus into the menu does so after the
+  call.
+- `close(how)` closes the menu as the view’s own code does.
+  For `"escape"` the helper then gives focus back to the trigger, unless `close` already
+  moved it there; for the other reasons focus stays where the press or the key put it.
+- Escape closes the menu opened last, and is prevented when it does.
+  An Escape a surface above the menu already prevented, or one held with Alt, Ctrl, or
+  Meta, leaves it open.
+  The view keeps its own keys inside the menu: its arrows, letters, and Tab.
+- The helper arrives with the shell’s tools, after the first tree.
+  A menu opened sooner asks for them and closes alike once they land.
+- The trigger is part of the menu, so its own click decides what a press on it does;
+  `inside` names the rest.
+  A press anywhere else closes it, but a drag that starts inside the menu, as in
+  selecting a field’s text, does not, wherever it lets go.
+- Focus that a press inside the menu moves does not close it, until that press is over:
+  at its click, the next press, or a key, and, for a press that brings no click, a task
+  after a mouse’s or a pen’s button comes up, or at once on `pointercancel` or
+  `contextmenu`. A touch that brings none of those ends at the next press or key.
+
 ### Folder Overview Contributions
 
 The built-in folder plugin publishes `mb.folderOverview` before installed plugins load.
@@ -841,12 +1470,13 @@ unsubscribe on disposal.
 view defer hidden work, and a composite renderer calls
 `mb.setViewPrintState(container, state)` when its printability changes.
 
-`mb.builtins.markdown.mountRendered(container, ctx, {signal, pagePath, printIndicator})`
-mounts a Markdown document panel with the ordinary KPress presentation, its table of
-contents included.
-`pagePath` names the page that shows the document as its own when that
-is not the document’s path, as a folder’s Overview shows its README: the document’s
-fragment links and table-of-contents entries are then places on that page.
+The Markdown plugin’s
+`mountRendered(container, ctx, {signal, pagePath, printIndicator})`, from
+`await mb.plugins.load("markdown")` with `requires = ["markdown"]`, mounts a Markdown
+document panel with the ordinary KPress presentation, its table of contents included.
+`pagePath` names the page that shows the document as its own when that is not the
+document’s path, as a folder’s Overview shows its README: the document’s fragment links
+and table-of-contents entries are then places on that page.
 `printIndicator: true` puts a print button in the corner of the document’s card, for a
 view whose print is the document itself; it is off unless the host asks
 ([Print](design-system.md#print)). Its handle aborts its request and disposes its table
@@ -855,6 +1485,20 @@ Obsidian transclusions.
 Transclusions share depth, document, source-byte, cycle, abort, and disposal limits
 across the mounted document, and each embed’s time limit starts when that embed begins
 loading. Do not copy Markdown DOM or table-of-contents behavior into a contribution.
+
+Its `drawDiagrams(root, {inert, isolated})` draws the Mermaid diagrams of a KPress
+render your plugin placed under `root`, as the Markdown view draws its own: an inert
+render’s `<pre lang="mermaid">` blocks become images, and only `inert: false`, for a
+render the reader trusts, puts the SVG in the page.
+It returns null, and loads nothing, when `root` holds no diagram; otherwise its
+`dispose()` stops drawing and leaves the figures as drawn, so call it when you replace
+`root`. Mermaid lays an image out in a document before it becomes one, and there a
+diagram’s own CSS can load an image, so a plain image is laid out in the page and
+bounded only by the page’s policy.
+For untrusted text on a page that may have none, such as a folder’s page served trusted,
+pass `isolated: true`, as a pull request’s page does: the images are laid out in a frame
+whose own policy loads nothing (`builtin_plugins/markdown/diagram-frame.js`;
+[Inert Markdown](project/architecture/arch-server-and-content.md#inert-markdown)).
 
 ### The SDK Version
 
@@ -865,7 +1509,8 @@ refused when it loads, with a message naming the required version, and `metab --
 reports the same problem first.
 There is no negotiation and no shim for an older surface: update the plugin against the
 release it targets and set `sdk_version` to match.
-A break is recorded in `CHANGELOG.md`;
+A break is recorded in `CHANGELOG.md`, and until its release in
+[`changelog.d/`](../changelog.d/README.md);
 [Compatibility and Legacy Code](development.md#compatibility-and-legacy-code) explains
 the policy.
 
@@ -892,10 +1537,32 @@ Ensure the wheel includes the manifest, JavaScript, CSS, and any extra assets, a
 the built wheel in an isolated environment, since an editable checkout can conceal
 missing package data.
 
+### Python Registration Module
+
+A built-in or installed entry-point plugin that registers Python-side extensions, such
+as a JSONL adapter, names the module that does it in its manifest:
+
+```toml
+[plugin]
+name = "example-plugin"
+register = "example_plugin.adapters"
+```
+
+Discovery imports that module once, when it finds the plugin, so the module’s top-level
+calls (`register_log_adapter` and the like) run before the server mounts anything.
+A module that fails to import is a plugin load error, reported as the others are: the
+plugin is skipped and `metab --doctor` exits nonzero.
+An operator-directory plugin is JavaScript-only, so its `register` is ignored with a
+warning, and `metab --doctor` reports it.
+The module should import from `metabrowser.plugin_api` and do nothing but register.
+
 ### Plugin-Owned JSONL Adapters
 
 Plugins that recognize an additional JSONL event format can register a detector and
-parser factory when their entry-point module loads:
+parser factory when their `register` module loads
+([Python Registration Module](#python-registration-module)). The built-in `agents`
+plugin registers its Claude Code, Codex, Pi, and Gemini adapters the same way, so
+`registered_log_adapters()` lists every name in detection order:
 
 ```python
 from typing import Any
@@ -926,11 +1593,18 @@ register_log_adapter(
 
 The detector receives parsed objects from the beginning of the stream; keep it fast,
 deterministic, and free of filesystem or network work.
+A format whose stream opens with plain text can also pass `line_detector`, which
+receives each opening line that is not a JSON object.
+Detection asks each line’s detectors in registration order, the built-in `agents`
+plugin’s first, so a detector should recognize only its own format.
 A detector failure is logged and skipped, so one adapter cannot break detection for
-every JSONL file.
-Registering the same detector and factory again is idempotent; claiming
-another plugin’s adapter name raises an error, and built-in names cannot be replaced.
-The factory returns a fresh parser for each file or live stream.
+every JSONL file. Registering the same callables again is idempotent; claiming a name
+already registered, the built-in plugin’s or another plugin’s, raises an error.
+Adapters register when plugins are discovered, which the server does at startup, so a
+script that calls `detect_adapter` without starting the server sees only the adapters it
+registered itself. A log that no registered adapter recognizes gets the `unknown`
+adapter, whose parser turns each JSON object into an event of its `type`. The factory
+returns a fresh parser for each file or live stream.
 A `[[kind]]` rule with `match = { ext = ".jsonl", adapter = "example" }` then claims the
 files the detector recognizes.
 
@@ -958,15 +1632,29 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   transparently, within decompression limits, and raises `ArtifactCompressionError`,
   `ArtifactDecompressionLimitError`, or `ArtifactDecompressionTimeoutError` to separate
   malformed data from size and time limits.
-- **JSONL:** `LogEvent`, `LogParser`, `detect_adapter(lines)`, and
-  `register_log_adapter` are the adapter contract above.
+- **JSONL:** `LogEvent`, `LogParser`, `detect_adapter(lines)`, `create_parser(adapter)`,
+  `register_log_adapter`, and `registered_log_adapters()` are the adapter contract
+  above. Use `create_parser` to instantiate a registered adapter for each stream.
+  Built-in `agents` imports these from `metabrowser.plugin_api`, and
+  `tests/test_agents_import_boundary.py` holds it to that.
+  `jsonl_parse_max_bytes()` is the parser’s decompressed input limit, so a hook reads at
+  most that many bytes of a log.
   `extract_agent_charts_cached(path)` reuses the agent-log chart projection, returning
   `None` for an absent file and raising `JsonlParseLimitError` past the parser’s input
-  limit.
+  limit. `extract_agent_charts_bytes(data)` projects bytes already read, and
+  `lookup_agent_charts` and `remember_agent_charts` memoize a projection by a content
+  reference’s identity and fingerprint.
+- **Cache:** `plugin_cache_directory(name)` creates or verifies the plugin’s owner-only
+  directory under the application cache root and returns it.
+  It is a cache: a user may delete it at any time, so key what it holds by what it was
+  computed from. It raises `PluginCacheUnavailableError` when no private cache root can
+  be made.
 - **Lifecycle:** `register_root_callback(callback)` invalidates plugin caches when the
   served root changes.
-  Do not cache the resolved root, or import underscored helpers from
-  `metabrowser.paths_safe`.
+- **Table sources:** `TableSource`, `TableHandle`, and the types, errors, cell and token
+  helpers, and bounds a source implements, under [Table Sources](#table-sources).
+  The table routes’ own wiring stays in `metabrowser.table_source`. Do not cache the
+  resolved root, or import underscored helpers from `metabrowser.paths_safe`.
 
 The sidekick surface is provisional during the 0.x series, and release notes identify
 its changes. Plugin-loader and manifest types are available from their defining modules
