@@ -385,6 +385,48 @@ Resource-budget refusal remains readable but shuts down observation and reports
 but rejects unknown paths and retained directories because either could expand the
 stopped scope. Priority hints are inert after this stop.
 
+### The Observer in the Contract’s Words
+
+A provider reports its observer in `ProviderDiagnostics` in two typed fields the
+contract owns, and the host reads only those: `/api/capabilities` calls the event stream
+`live` when coverage is complete and the observer is `running` with mode `native`, and
+`polling` or `off` otherwise, from them alone.
+
+- `WatchState` says whether it is live: `off` (configured off, or ended on purpose, as a
+  budget stop ends it), `starting`, `running`, or `failed` (ended unasked, with
+  freshness `stale` and an `observation_gap` issue, D5).
+- `WatchMode` says how it sees changes: `native`, `polling`, or `none` while no observer
+  runs or one has not chosen yet.
+
+A running observer has a mode and one that is off has none; `ProviderDiagnostics`
+refuses either other combination, and refuses a string in place of a member, so a
+provider cannot hand the host its own word to compare.
+Each provider maps its observer’s own states onto these, as `_WATCH_STATES` and
+`_WATCH_MODES` in the Python provider do, and keeps its own words only in
+`watch_reason`, which the host displays and never compares: the routes report it as
+`reason`, and the [perturbed provider](#test-and-measurement-seams) renames it so a
+comparison would fail.
+Phase and observer agree in one read: `watching` reports `running`, and `ready` reports
+anything else.
+
+Coverage is either complete with no reason or partial with a `CoverageReason`, and
+`Freshness` says whether answers are current.
+An observation gap makes freshness stale and adds a typed `observation_gap` issue;
+coverage changes only if reconciliation discovers or cannot resolve an enumeration hole.
+`IssueCode` also distinguishes permission failures, disappearance, invalid metadata,
+resource stops, and provider failures.
+Providers preserve the original path and cause when the current layer can handle them.
+A provider that can no longer serve its root, after a native panic, a poisoned root, or
+a broken internal invariant, raises `ProviderFailureError` from the command or its
+change stream; the coordinator replaces the handle rather than the provider recovering
+in place (D14). The coordinator treats a failure that is not an `Exception`, as an
+untranslated panic is, the same way, and never a cancellation or an interpreter exit.
+`IndexState` contains at most `MAX_INVENTORY_ISSUES` records, and each issue detail is
+at most `MAX_ISSUE_DETAIL_BYTES` UTF-8 bytes; a provider coalesces or summarizes larger
+failure sets before constructing the state record.
+Zero progress is honest for a provider that does not expose progressive state; a
+provider never invents progress.
+
 Coverage is either complete with no reason or partial with a `CoverageReason`, and
 `Freshness` says whether answers are current.
 An observation gap makes freshness stale and adds a typed `observation_gap` issue;
@@ -483,8 +525,10 @@ Diagnostics use the fixed `ProviderDiagnostics` record rather than a provider-de
 mapping, and `/_debug/inventory` reports it when `METABROWSER_DEBUG` is set.
 Its `directories_indexed` counts every retained directory, the served root included, and
 `files_indexed` regular files only
-(`test_provider_counts_the_root_among_indexed_directories`); its `watch_*` fields are
-the provider’s own words.
+(`test_provider_counts_the_root_among_indexed_directories`); its `watch_state` and
+`watch_mode` are the contract’s
+[typed account of the observer](#the-observer-in-the-contracts-words), and its
+`watch_reason` the provider’s own words for it.
 
 The host also records when the served root’s first discovery ended,
 `InventoryCoordinator.discovery()`: the first provider state outside `DISCOVERY_PHASES`
@@ -568,7 +612,8 @@ A new provider:
    `create_inventory_backend` (`inventory_engine/factory.py`), in its own branch;
 2. passes the registry below with `METABROWSER_INVENTORY_PROVIDER` naming it, which is
    how `PROVIDER_FACTORIES` in `tests/test_inventory_provider_contract.py` selects it,
-   and the product suites and goldens the same way;
+   and the product suites and goldens the same way, its own observer included, which it
+   reports in [the contract’s words](#the-observer-in-the-contracts-words);
 3. adds `cli-api-provider-<name>.tryscript.md`, which selects it and pins its name.
    `test_each_installed_provider_has_the_one_golden_that_pins_its_name` requires one for
    every provider in the default install, and for an optional provider only where it is
@@ -682,9 +727,9 @@ with every data batch split into a state-only batch and the data at versions of 
 own, so a case that fails only wrapped pins an identity or granularity the contract
 leaves to a provider.
 Where the contract leaves a choice open, such as which files a budget stop admits, the
-unit of replay capacity, work charges, or watch strings, the Python provider’s choice is
-pinned in `tests/test_python_inventory_provider.py`, each case there naming the
-conformance case it complements.
+unit of replay capacity, work charges, or the provider’s own words for its observer, the
+Python provider’s choice is pinned in `tests/test_python_inventory_provider.py`, each
+case there naming the conformance case it complements.
 
 | Test |
 | --- |

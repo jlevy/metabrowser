@@ -70,6 +70,7 @@ from metabrowser.inventory_engine.contract import (
     ObservationKind,
     PriorityRequest,
     ProjectionResult,
+    ProviderDiagnostics,
     QueryKind,
     QueryLimitProjection,
     QueryWorkLimitError,
@@ -87,6 +88,8 @@ from metabrowser.inventory_engine.contract import (
     TreeGroupFilter,
     TreeGroupProjection,
     VersionUnavailableError,
+    WatchMode,
+    WatchState,
     WorkCounters,
     canonical_inventory_name,
     canonical_inventory_path,
@@ -872,6 +875,83 @@ def test_lifecycle_diagnostics_are_bounded_before_crossing_provider_boundaries()
             code=IssueCode.PROVIDER_FAILURE,
             detail="x" * (MAX_ISSUE_DETAIL_BYTES + 1),
         )
+
+
+def _diagnostics(watch_mode: object, watch_state: object) -> ProviderDiagnostics:
+    return ProviderDiagnostics(
+        provider="any",
+        contract="inventory-provider-v1",
+        files_indexed=0,
+        directories_indexed=1,
+        watch_mode=cast(Any, watch_mode),
+        watch_state=cast(Any, watch_state),
+        watch_reason="the provider's own words",
+        read_requests=0,
+        cumulative_work=WorkCounters(),
+        cumulative_metrics=BoundaryMetrics(),
+    )
+
+
+def test_diagnostics_report_the_observer_only_in_the_contract_vocabulary() -> None:
+    """A provider's own word is refused even where it spells a member, and the two
+    combinations a host could misread, running with no mode and off with one, cannot be
+    built; every other combination can."""
+
+    with pytest.raises(TypeError, match="WatchMode"):
+        _diagnostics("native", WatchState.RUNNING)
+    with pytest.raises(TypeError, match="WatchState"):
+        _diagnostics(WatchMode.NATIVE, "running")
+    refused = {(WatchState.RUNNING, WatchMode.NONE)} | {
+        (WatchState.OFF, mode) for mode in WatchMode if mode is not WatchMode.NONE
+    }
+    for state, mode in itertools.product(WatchState, WatchMode):
+        if (state, mode) in refused:
+            with pytest.raises(ValueError, match="observer"):
+                _diagnostics(mode, state)
+        else:
+            assert _diagnostics(mode, state).watch_state is state
+
+
+# Attributes that carry a provider's observer; outside a provider, a comparison of one with
+# a string literal reads a provider's own word, and `watch_reason` is never compared.
+_WATCH_ATTRIBUTES = frozenset({"watch_mode", "watch_state", "watch_reason"})
+# The providers and their watcher, which speak their own words, and the contract, whose
+# `InventoryConfig.watch_mode` is a configured choice rather than a report.
+_PROVIDER_SOURCES = (
+    REPO_ROOT / "src/metabrowser/inventory_engine/providers",
+    REPO_ROOT / "src/metabrowser/watch_backends.py",
+    REPO_ROOT / "src/metabrowser/inventory_engine/contract.py",
+)
+
+
+def _compares_provider_words(node: ast.Compare) -> bool:
+    operands = (node.left, *node.comparators)
+    reads = [
+        operand.attr
+        for operand in operands
+        if isinstance(operand, ast.Attribute) and operand.attr in _WATCH_ATTRIBUTES
+    ]
+    literal = any(
+        isinstance(operand, ast.Constant | ast.Set | ast.Tuple | ast.List) for operand in operands
+    )
+    return bool(reads) and ("watch_reason" in reads or literal)
+
+
+def test_the_host_reads_the_observer_through_the_contract_vocabulary_alone() -> None:
+    """Outside the providers, nothing compares an observer field with a provider's words:
+    the typed fields are compared with their members, and `watch_reason` is only shown."""
+
+    offenders = []
+    for path in sorted((REPO_ROOT / "src/metabrowser").rglob("*.py")):
+        if any(path == source or source in path.parents for source in _PROVIDER_SOURCES):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        offenders += [
+            f"{path.relative_to(REPO_ROOT)}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Compare) and _compares_provider_words(node)
+        ]
+    assert offenders == []
 
 
 def test_the_canonical_path_is_total_and_injective() -> None:

@@ -110,7 +110,7 @@ status: 200
   "backends": [
     {
       "prefix": ".",
-      "mode": "polling",
+      "mode": "none",
       "reason": "provider_failure",
       "state": "off"
     }
@@ -191,7 +191,7 @@ status: 200
   "provider_requested": "[PROVIDER]",
   "provider_source": "[..]",
   "contract": "inventory-provider-v1",
-  "watch_mode": "off",
+  "watch_mode": "none",
   "watch_state": "off",
   "watch_reason": "provider_failure",
   "issues": [
@@ -215,7 +215,7 @@ status: 200
   "backends": [
     {
       "prefix": ".",
-      "mode": "polling",
+      "mode": "none",
       "reason": "provider_failure",
       "state": "off"
     }

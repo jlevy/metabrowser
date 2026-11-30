@@ -50,6 +50,8 @@ from metabrowser.inventory_engine.contract import (
     RefreshRequest,
     SourceKind,
     TreeGroupFilter,
+    WatchMode,
+    WatchState,
     WorkCounters,
 )
 from metabrowser.inventory_engine.coordinator import (
@@ -143,8 +145,8 @@ class _FakeHandle:
                                 contract="inventory-provider-v1",
                                 files_indexed=0,
                                 directories_indexed=0,
-                                watch_mode="off",
-                                watch_state="off",
+                                watch_mode=WatchMode.NONE,
+                                watch_state=WatchState.OFF,
                                 watch_reason="disabled",
                                 read_requests=0,
                                 cumulative_work=WorkCounters(),

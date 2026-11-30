@@ -168,6 +168,13 @@ def _require_scope_flags(values: tuple[object, ...]) -> None:
         raise ValueError("scope flags must be boolean")
 
 
+def _require_member(value: object, vocabulary: type[StrEnum], name: str) -> None:
+    # A string that spells a member's value is still not the member: it is a provider's
+    # own word, which the host would then compare.
+    if not isinstance(value, vocabulary):
+        raise TypeError(f"{name} must be a {vocabulary.__name__}")
+
+
 def _require_hidden_allowlist(value: object) -> None:
     if not isinstance(value, tuple) or any(not isinstance(name, str) for name in value):
         raise ValueError("hidden_allowlist must be a tuple of names")
@@ -834,31 +841,70 @@ class BoundaryMetrics:
             _require_nonnegative(self.cpu_time_ns, "cpu_time_ns")
 
 
+class WatchState(StrEnum):
+    """Whether the provider's own filesystem observer is live, in the contract's words.
+
+    Each provider maps its observer's states onto these, and the host reads only these:
+    `/api/capabilities` calls the event stream live from them, never from a provider's
+    own words, which `ProviderDiagnostics.watch_reason` carries for display.
+    """
+
+    # No observer: observation is configured off, or it ended on purpose, as a budget
+    # stop ends it.
+    OFF = "off"
+    # Being installed: a change made now may not be observed yet.
+    STARTING = "starting"
+    # Live: a change is observed and reaches the change stream without a refresh hint.
+    RUNNING = "running"
+    # Ended without being asked to: answers are stale, with an `observation_gap` issue.
+    FAILED = "failed"
+
+
+class WatchMode(StrEnum):
+    """How the provider's observer sees changes, in the contract's words."""
+
+    # The platform's change notifications, so a change arrives promptly.
+    NATIVE = "native"
+    # Periodic rescans, so a change arrives as late as one scan interval.
+    POLLING = "polling"
+    # No observer runs, or one is starting and has not chosen how yet.
+    NONE = "none"
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderDiagnostics:
     """Constant-size provider facts consumed by the host and performance tools.
 
     `files_indexed` counts retained regular files, and `directories_indexed` every
-    retained directory, the served root included. The `watch_*` fields are the
-    provider's own words, which nothing provider-neutral may compare.
+    retained directory, the served root included. `watch_state` and `watch_mode` are
+    the contract's typed account of the provider's observer, which the host reads;
+    `watch_reason` is the provider's own words for it, which the host only displays and
+    nothing provider-neutral may compare. A running observer has a mode and one that is
+    off has none, so neither misreading can be constructed.
     """
 
     provider: str
     contract: str
     files_indexed: int
     directories_indexed: int
-    watch_mode: str
-    watch_state: str
+    watch_mode: WatchMode
+    watch_state: WatchState
     watch_reason: str
     read_requests: int
     cumulative_work: WorkCounters
     cumulative_metrics: BoundaryMetrics
 
     def __post_init__(self) -> None:
-        for name in ("provider", "contract", "watch_mode", "watch_state", "watch_reason"):
+        for name in ("provider", "contract", "watch_reason"):
             _require_nonempty(getattr(self, name), name)
         for name in ("files_indexed", "directories_indexed", "read_requests"):
             _require_nonnegative(getattr(self, name), name)
+        _require_member(self.watch_mode, WatchMode, "watch_mode")
+        _require_member(self.watch_state, WatchState, "watch_state")
+        if self.watch_state is WatchState.RUNNING and self.watch_mode is WatchMode.NONE:
+            raise ValueError("a running observer has a watch mode")
+        if self.watch_state is WatchState.OFF and self.watch_mode is not WatchMode.NONE:
+            raise ValueError("an observer that is off has no watch mode")
 
 
 class EntryType(StrEnum):

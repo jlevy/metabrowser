@@ -15,7 +15,8 @@ the Python one included, so a host fix can be tested without fdu:
   the state-only batch before it is ``2N - 1``) and maps a pinned read or a resume
   cursor back with ``sequence // 2``, so a pin at a state-only version reads the
   provider version before the data, as a provider that commits state first would.
-- ``provider_name`` renames the provider in diagnostics, so identity is not pinned.
+- ``provider_name`` renames the provider in diagnostics, and its observer's own words
+  with it, so neither identity nor a provider's vocabulary is pinned.
 - ``replay_capacity`` shrinks the provider's change history, in its own batches.
 - ``delivery_delay_s`` delays every batch the change iterator delivers.
 - ``unavailable`` names the reads that raise `VersionUnavailableError`, as a provider
@@ -395,7 +396,15 @@ class PerturbedHandle:
         name = self._perturbation.provider_name
         if name is None or not isinstance(projection, DiagnosticsProjection):
             return projection
-        return replace(projection, payload=replace(projection.payload, provider=name))
+        payload = projection.payload
+        # The provider's own words for its observer change with its name, so a host that
+        # compared them rather than the typed `watch_state` and `watch_mode` fails here.
+        return replace(
+            projection,
+            payload=replace(
+                payload, provider=name, watch_reason=f"{name} observer: {payload.watch_reason}"
+            ),
+        )
 
 
 PerturbedBackend.handle_type = PerturbedHandle

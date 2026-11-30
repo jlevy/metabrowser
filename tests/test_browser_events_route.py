@@ -74,6 +74,8 @@ from metabrowser.inventory_engine.contract import (
     RefreshObservation,
     RefreshRequest,
     SourceKind,
+    WatchMode,
+    WatchState,
 )
 from metabrowser.inventory_engine.coordinator import HostChange, HostVersion, RootOutage
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
@@ -688,8 +690,8 @@ def _failed_index(*, outage: bool) -> tuple[IndexMeta, RootOutage | None]:
         provider_requested="provider",
         provider_source="default",
         contract="contract",
-        watch_mode="native",
-        watch_state="running",
+        watch_mode=WatchMode.NATIVE,
+        watch_state=WatchState.RUNNING,
         watch_reason="watching",
         issues=[],
     )
@@ -712,12 +714,12 @@ def test_only_a_root_left_failed_after_its_provider_failed_turns_the_event_strea
     its watcher observes, and is judged by that watcher as any served root is."""
 
     meta, outage = _failed_index(outage=True)
-    assert _event_stream_status(meta, has_native=True, outage=outage) == (
+    assert _event_stream_status(meta, outage=outage) == (
         "off",
         "inventory-provider-failed",
     )
     meta, outage = _failed_index(outage=False)
-    stream, _reason = _event_stream_status(meta, has_native=True, outage=outage)
+    stream, _reason = _event_stream_status(meta, outage=outage)
     assert stream != "off"
 
 

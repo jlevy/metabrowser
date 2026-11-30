@@ -119,6 +119,8 @@ from metabrowser.inventory_engine.contract import (
     QueryWorkLimitError,
     ReadRequest,
     VersionUnavailableError,
+    WatchMode,
+    WatchState,
     parse_inventory_path,
 )
 from metabrowser.inventory_engine.coordinator import (
@@ -583,8 +585,8 @@ class _EventBus:
                 backends=(
                     {
                         "kind": "fs-watch",
-                        "mode": diagnostics.watch_mode,
-                        "state": diagnostics.watch_state,
+                        "mode": diagnostics.watch_mode.value,
+                        "state": diagnostics.watch_state.value,
                         "reason": diagnostics.watch_reason,
                     },
                 ),
@@ -1018,8 +1020,10 @@ class IndexMeta:
     provider_requested: str
     provider_source: ProviderSelectionSource
     contract: str
-    watch_mode: str
-    watch_state: str
+    # The contract's typed observer state, and the provider's own words for it, which
+    # are display detail (`ProviderDiagnostics`).
+    watch_mode: WatchMode
+    watch_state: WatchState
     watch_reason: str
     issues: list[dict[str, object]]
 
@@ -1276,8 +1280,8 @@ def _unserved_meta(
         provider_requested=runtime.selection.requested,
         provider_source=runtime.selection.source,
         contract=outage.contract,
-        watch_mode="off",
-        watch_state="off",
+        watch_mode=WatchMode.NONE,
+        watch_state=WatchState.OFF,
         watch_reason=IssueCode.PROVIDER_FAILURE.value,
         issues=progress.issues,
     ), _index_meta_etag(outage.version.engine, suffix_limit)
@@ -1743,22 +1747,25 @@ async def api_index_meta(request: Request) -> Response:
 # ── /api/capabilities ────────────────────────────────────────
 
 
-def _event_stream_status(
-    meta: IndexMeta, *, has_native: bool, outage: RootOutage | None
-) -> tuple[str, str]:
+def _event_stream_status(meta: IndexMeta, *, outage: RootOutage | None) -> tuple[str, str]:
     """What ``events.stream`` reports, and why.
 
     It is ``off`` only for a root the coordinator left failed after its provider failed
     (D14): no handle serves it, so nothing observes it until a re-probe reopens it. A
     served handle whose own walk failed still streams what it observes, so its watcher
-    decides, as it does for any served root.
+    decides, as it does for any served root. The watcher is read through the contract's
+    typed observer state (`WatchState`, `WatchMode`), never the provider's own words.
     """
 
     if outage is not None and outage.state.phase is LifecyclePhase.FAILED:
         return "off", "inventory-provider-failed"
-    if meta.complete and has_native and meta.watch_state == "running":
-        return "live", "inventory-done+watchfiles-native"
-    if meta.watch_state == "failed":
+    if (
+        meta.complete
+        and meta.watch_mode is WatchMode.NATIVE
+        and meta.watch_state is WatchState.RUNNING
+    ):
+        return "live", "inventory-done+watch-native"
+    if meta.watch_state is WatchState.FAILED:
         return "polling", "inventory-watch-failed"
     if not meta.complete:
         return "polling", "inventory-walker-active"
@@ -1778,20 +1785,18 @@ async def api_capabilities(request: Request) -> JSONResponse:
     runtime = _runtime_for(request)
     meta, _etag, outage = await _read_index_meta_or_outage(runtime, suffix_limit=0)
 
-    reported_mode = meta.watch_mode
-    mode = reported_mode if reported_mode in {"native", "polling"} else "polling"
+    # The contract's typed observer state (`WatchState`, `WatchMode`), never the
+    # provider's own words, which `reason` only displays.
     backends_payload = [
         {
             "prefix": ".",
-            "mode": mode,
-            "reason": meta.watch_reason or "provider-did-not-report-observation-mode",
-            "state": meta.watch_state or "unknown",
+            "mode": meta.watch_mode.value,
+            "reason": meta.watch_reason,
+            "state": meta.watch_state.value,
         }
     ]
 
-    stream_status, stream_reason = _event_stream_status(
-        meta, has_native=any(b["mode"] == "native" for b in backends_payload), outage=outage
-    )
+    stream_status, stream_reason = _event_stream_status(meta, outage=outage)
 
     payload = {
         "backends": backends_payload,
