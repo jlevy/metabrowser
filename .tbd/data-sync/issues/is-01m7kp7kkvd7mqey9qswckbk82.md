@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m7kp7kkvd7mqey9qswckbk82
-title: Record inventory backend decisions D1-D19 in the provider architecture
+title: Record inventory backend decisions D1-D22 in the provider architecture
 kind: task
-status: closed
+status: open
 priority: 1
-version: 9
+version: 11
 spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 delegate: claude-code@vm
 labels: []
@@ -26,11 +26,15 @@ parent_id: is-01m0r8xt95921dabcddjjm7csf
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:44:00.251Z
-updated_at: 2026-11-17T08:36:25.373Z
+updated_at: 2026-11-30T04:44:27.168Z
 started_at: 2026-11-17T07:16:25.842Z
-closed_at: 2026-11-17T08:36:25.373Z
-close_reason: "Delivered in jlevy/metabrowser#507 (decisions record) and #508 (conformance neutrality); #508, which contains both, is CI green. #507's one red test is the pre-existing storage race mb-532r."
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
 Write decisions D1-D19 from docs/project/research/research-2026-11-17-fdu-backend-revisited.md into docs/project/architecture/arch-inventory-provider.md, with D13 (paging under version movement) and D14 (native failure isolation) pinned by new conformance cases.
+
+## Notes
+
+Reopened: Delivered on an open stack PR that has not merged; reopened 2026-11-30 until it lands (docs audit).
