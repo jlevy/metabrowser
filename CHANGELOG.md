@@ -66,18 +66,13 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Give nested rows in the YAML and JSON Values view consistent indentation and align
   continuation controls with the rows they extend.
 
-- Keep visible Values rows in place and double their number when you select More.
+- Click a YAML or JSON Values preview, count, or chevron to expand it in place.
+  Small branches show all their rows.
+  Larger branches start with up to 16 rows.
+  More keeps those rows and adds up to their current number on each press.
+  Collapsed previews use the source format and share the Tree’s syntax colors.
 
-- Use the Tree’s syntax colors for keys and typed values in YAML and JSON Values rows
-  and abbreviated previews.
-
-- Make YAML and JSON Values previews clickable, show short nested contents in the
-  original format, and place source and loading actions beside their notices.
-
-- Values shows the full first page when opening a branch.
-  Larger collections page in groups of up to 16 rows, with an indented **More…** control
-  beneath the current rows.
-  The value preview and muted key or item count sit separately from the disclosure.
+- Place source and loading actions beside their notices.
 
 - The macOS app now requires `metab` 0.14.0 or later.
   Its PDF preview can open files in their default Mac app with this runtime.
