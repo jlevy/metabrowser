@@ -551,12 +551,12 @@ Applications.
 - **Size.** `NewWindowFrame` sizes new windows to 92% of the screen’s visible height and
   cascades the next window from the window placed last.
 - **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
-  shows General, Runtime, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each
-  a SwiftUI pane in its own hosting controller.
+  shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
+  pane in its own hosting controller.
   A pane’s size sets the window’s, which AppKit changes from a fixed top edge; the
   window is first placed for the tallest pane, Check Setup.
-  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s
-  Runtime Settings… name theirs.
+  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
+  open their corresponding tabs.
   The Plugins pane runs `metab --plugins --json` (`PluginInventory`) when it first shows
   a runtime and on Refresh, and keeps the answer while other tabs show
   (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through

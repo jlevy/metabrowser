@@ -244,8 +244,9 @@ revision. A commit URL keeps that exact revision selected.
   requires interacting with the rendered page.
 
 - A folder target opens its default view.
-  For a specific view already served by a running local Metabrowser instance, use the
-  exact view URL. `--path` takes a relative path within the root.
+  Share the exact URL of a specific view on an already running Metabrowser server.
+  Pass a local path or a GitHub target to `--present`. `--path` takes a relative path
+  within the root.
 
 - Browser delivery starts the installed interpreter in isolated mode.
   For a preview build, install its required dependencies in that interpreter’s
@@ -362,7 +363,7 @@ its code included, such as one `uv tool install` made, which keeps the command i
 `metab` in a folder you can write: a source checkout’s `.venv/bin/metab` runs the
 checkout’s own code, so in a checkout you work in, a rule naming it runs code you can
 change, unsandboxed.
-For a source build, the rule, and the app’s Settings > Runtime > Choose metab…, name a
+For a source build, the rule, and the app’s Settings > Setup > Choose metab…, name a
 separate checkout you never work in.
 Otherwise, rerun with `--open-in app` and the user’s approval each time, or serve the
 page. The

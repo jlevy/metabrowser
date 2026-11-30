@@ -232,14 +232,13 @@ See
 
 If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
 install or upgrade it where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime >
-Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
-to open a folder. The app starts its server and displays its files in a window.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > Setup > Choose
+metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…** to
+open a folder. The app starts its server and displays its files in a window.
 
 If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
-the app uses. If you installed or updated `metab` while the app was running, click
-**Refresh** in the Runtime tab.
-Restart any folder servers the app offers to restart.
+the app uses. If you installed or updated `metab` while the app was running, use
+**Settings > Setup > Refresh**. Restart any folder servers the app offers to restart.
 See [Choosing a metab](macos-app.md#choosing-a-metab) for discovery and trust checks and
 [Checking the Setup](macos-app.md#checking-the-setup) for the report.
 

@@ -387,7 +387,7 @@ The servers start one at a time, the front window’s first.
   If no window was open, the one you looked at last opens in a window of its own.
 - **The budget:** a launch rebuilds at most the front 20 windows and 50 pages, a folder
   in the background counting as one.
-- **Turning it off:** clear Settings > General > “Reopen the last session’s folders when
+- **Turning it off:** clear Settings > Setup > “Reopen the last session’s folders when
   Metabrowser opens”. The session is still saved.
 
 A restore brings back windows, frames, and pages, but not full screen, Spaces, minimized
@@ -430,8 +430,8 @@ which can take seconds.
   The app checks each candidate with `metab --exit-on-eof --present --recent --version`
   and prompts you to upgrade an older installation.
 - **Trust:** the app runs a `metab` it found only if no other account can change it.
-  A standard Homebrew prefix, writable by the `admin` group, fails that rule; Settings >
-  Runtime names each file it would not run, and why.
+  A standard Homebrew prefix, writable by the `admin` group, fails that rule.
+  **Settings > Setup** lists each file the app skips and explains why.
 - **Choose metab…** runs the file you pick even so, such as a source checkout’s
   `.venv/bin/metab`. `open --env METABROWSER_METAB=/path/to/metab -a Metabrowser`
   instead names a `metab` for the search to try, under the same trust rule.

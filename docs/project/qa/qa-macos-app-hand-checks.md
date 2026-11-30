@@ -121,7 +121,7 @@ log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"' &  # the
    With System Settings > Desktop & Dock > “Prefer tabs when opening documents” at
    Always, opening `e` gives it a window of its own too.
    The Window menu has no Merge All Windows, Show All Tabs, or Move Tab to New Window,
-   the View menu no Show Tab Bar, and Settings > General no Open folders in.
+   the View menu no Show Tab Bar, and Settings > Setup no Open folders in.
    After `defaults write io.github.jlevy.metabrowser.dev newFolderPlacement tabs`, as an
    earlier build saved it, a relaunch and opening `f` still give `f` a window of its
    own. Run `defaults delete io.github.jlevy.metabrowser.dev newFolderPlacement`
@@ -164,7 +164,7 @@ log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"' &  # the
    `dev_open -a "$APP" /tmp/mb-check/d` bring that window forward, while
    `pgrep -fl 'metab /private/tmp/mb-check/[de]'` lists one server, for `e`. Put `d`
    back with `rm /tmp/mb-check/d; mv /tmp/mb-check/d-old /tmp/mb-check/d`.
-8. **Off, and empty.** With Settings > General > “Reopen the last session’s folders when
+8. **Off, and empty.** With Settings > Setup > “Reopen the last session’s folders when
    Metabrowser opens” off, a launch restores nothing.
    With it on, closing every window before quitting restores nothing.
    After each quit, `pgrep -fl 'metab /private/tmp/mb-check'` finds nothing.
@@ -327,7 +327,7 @@ LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 
     lists one start again after `not_found_or_private`.
 22. **No GitHub CLI.** Move `gh` aside
     (`mv "$(command -v gh)" "$(command -v gh).aside"`), choose Refresh in Settings >
-    Runtime, whose gh row then says not found, and send the link of a private repository
+    Setup, whose gh row then says not found, and send the link of a private repository
     the cache does not hold.
     The window says “Not found, or private, and Metabrowser did not find GitHub CLI”,
     tells you to check the link or, for a private repository, to install GitHub CLI and
