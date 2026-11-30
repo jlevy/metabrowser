@@ -93,6 +93,15 @@ EXPECTED_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[ExpectedDifference,
             "there (F18)",
         ),
         ExpectedDifference(
+            "tests/test_perturbed_provider.py::"
+            "test_replay_capacity_turns_an_older_resume_into_a_reset",
+            "mb-urh5",
+            "the wrapper shrinks replay by shrinking the provider's change queue to one slot, "
+            "and fdu's journal cannot be smaller than its 64 KiB floor "
+            "(NATIVE_MIN_JOURNAL_BYTES), which keeps both refreshes, so the older resume "
+            "replays instead of resetting; replay capacity is the provider's budget (D8)",
+        ),
+        ExpectedDifference(
             "tests/test_browser_lifespan_e2e.py::"
             "test_watcher_detects_new_file_after_walker_completes",
             "mb-2pkb",
