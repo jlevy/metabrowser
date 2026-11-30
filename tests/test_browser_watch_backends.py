@@ -580,15 +580,35 @@ def test_polling_opt_in_reaches_serving_inventory(
     asyncio.run(run())
 
 
+def _reached(expected: set[str], submitted: set[str], made: frozenset[str]) -> set[str]:
+    """The *expected* paths a refresh of *submitted* reaches: each submitted itself, or
+    below a directory in *made* that was submitted.
+
+    A directory made after a watch began is watched only once the backend sees it made,
+    so a file written into it at once can precede that watch, on any native backend. The
+    directory's own refresh rewalks its subtree (the Python provider's ``_refresh_path``),
+    which reaches the file all the same.
+    """
+
+    return {
+        path
+        for path in expected
+        if path in submitted
+        or any(path.startswith(f"{directory}/") and directory in submitted for directory in made)
+    }
+
+
 async def _watch_until(
     root: Path,
     expected: set[str],
     change: Callable[[], object],
     *,
     statuses: list[WatcherStatus],
+    made: frozenset[str] = frozenset(),
 ) -> set[str]:
     """Run a native watcher on *root*, make *change* once it reports a status, and
-    return the paths it submits, as soon as they include *expected* or after a bound."""
+    return the paths it submits, as soon as they reach *expected* (`_reached`) or after
+    a bound."""
 
     submitted: set[str] = set()
     reported = asyncio.Event()
@@ -600,7 +620,7 @@ async def _watch_until(
 
     async def refresh(request: RefreshRequest) -> RefreshReceipt:
         submitted.update(request.paths)
-        if expected <= submitted:
+        if _reached(expected, submitted, made) == expected:
             arrived.set()
         return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
 
@@ -656,11 +676,13 @@ def test_a_watch_refused_for_an_unreadable_directory_observes_every_readable_one
 
     statuses: list[WatcherStatus] = []
     try:
-        submitted = asyncio.run(_watch_until(tmp_path, changed, change, statuses=statuses))
+        submitted = asyncio.run(
+            _watch_until(tmp_path, changed, change, statuses=statuses, made=frozenset({"later"}))
+        )
     finally:
         (tmp_path / "locked").chmod(0o755)
         (tmp_path / ".cache" / "secret").chmod(0o755)
-    assert changed <= submitted
+    assert _reached(changed, submitted, frozenset({"later"})) == changed
     assert [(status.state, status.unobserved) for status in statuses] == [("running", ("locked",))]
 
 

@@ -27,6 +27,9 @@ TESTS = REPO_ROOT / "tests"
 _HARNESS_IMPORT = re.compile(
     r"^from tests\.inventory_harness import|^import tests\.inventory_harness", re.M
 )
+# A module that tests one provider's own behaviour, and skips where it is not installed,
+# rather than a host suite the lane can serve another provider (`tests/fdu_lane.py`).
+_ONE_PROVIDER = re.compile(r"^from tests\.fdu_lane import require_fdu", re.M)
 
 
 def _neutral_tests() -> frozenset[str]:
@@ -41,7 +44,8 @@ def test_the_lane_runs_every_suite_that_opens_an_inventory_through_the_harness()
     harness_users = {
         f"tests/{path.name}"
         for path in TESTS.glob("test_*.py")
-        if _HARNESS_IMPORT.search(path.read_text(encoding="utf-8"))
+        if _HARNESS_IMPORT.search(text := path.read_text(encoding="utf-8"))
+        and not _ONE_PROVIDER.search(text)
     }
     assert sorted(harness_users - listed) == [], "add these to NEUTRAL_TESTS in the Makefile"
     assert sorted(module for module in listed if not (REPO_ROOT / module).is_file()) == []
