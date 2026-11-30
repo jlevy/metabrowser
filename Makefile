@@ -220,14 +220,16 @@ shard-weights:
 # Another registered inventory provider runs as `make benchmark BENCHMARK_PROVIDER=name`.
 BENCHMARK_SIZES := 100000 300000
 BENCHMARK_PROVIDER ?= python
+# The fdu provider runs with the `fdu` extra, which a plain `uv run --frozen` uninstalls.
+BENCHMARK_UV_RUN = $(UV_RUN)$(if $(filter fdu,$(BENCHMARK_PROVIDER)), --extra fdu)
 .PHONY: benchmark
 benchmark: | install
 	@for files in $(BENCHMARK_SIZES); do \
-		$(UV_RUN) python -m devtools.bench_serving --files $$files \
+		$(BENCHMARK_UV_RUN) python -m devtools.bench_serving --files $$files \
 			--provider $(BENCHMARK_PROVIDER) --skip-cold-scan --label benchmark-$$files \
 			--json .bench/benchmark-$(BENCHMARK_PROVIDER)-$$files.json || exit 1; \
 	done
-	@$(UV_RUN) python -m devtools.bench_serving --markdown \
+	@$(BENCHMARK_UV_RUN) python -m devtools.bench_serving --markdown \
 		$(foreach files,$(BENCHMARK_SIZES),.bench/benchmark-$(BENCHMARK_PROVIDER)-$(files).json)
 
 # Acquisition and store-read tests on a real Git the acquisition floor admits,
@@ -393,6 +395,161 @@ NEUTRAL_TESTS := \
 test-neutral:
 	$(PYTEST) -p tests.neutral_provider -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile \
 		$(NEUTRAL_TESTS)
+
+# The fdu lane: the experimental fdu inventory provider, which the `fdu` extra installs,
+# run where the conformance registry, the product suites, and the goldens all select it
+# (METABROWSER_INVENTORY_PROVIDER=fdu). The CI inventory-fdu job runs it.
+# METABROWSER_REQUIRE_FDU turns the fdu tests' skip without the extra into a failure
+# (tests/fdu_lane.py), and each provider's expected differences are strict expected
+# failures there (tests/provider_differences.py). Every uv run passes --extra fdu: a
+# plain `uv run --frozen` syncs the environment to the lock without extras, which
+# uninstalls fdu. In order: the type check of what imports fdu, which the default check
+# leaves out (devtools/check_fdu_types.py); FDU_CONFORMANCE, the registry and fdu's own
+# tests; FDU_TESTS, the product suites' parallel tier, every module that opens inventory
+# through tests/inventory_harness.py among them (tests/test_fdu_lane.py checks the list);
+# every golden; and the digest differential against python (tests/test_fdu_digest.py).
+FDU_UV_RUN := $(UV) run --frozen --extra fdu
+FDU_ENV := METABROWSER_INVENTORY_PROVIDER=fdu METABROWSER_REQUIRE_FDU=1
+FDU_PYTEST := $(STRICT_SKIPS) $(FDU_ENV) $(FDU_UV_RUN) pytest -rs --durations=25 \
+	--file-durations=0 -n $(PYTEST_WORKERS) --dist loadfile
+FDU_CONFORMANCE := \
+	tests/test_inventory_provider_contract.py \
+	tests/test_inventory_seams.py \
+	tests/test_fdu_provider.py \
+	tests/test_image_projector.py \
+	tests/test_provider_differences.py
+FDU_TESTS := \
+	tests/test_active_tracker_event_loop_stall.py \
+	tests/test_api_folder_envelope.py \
+	tests/test_api_logical_fields.py \
+	tests/test_bench_engine.py \
+	tests/test_bench_serving.py \
+	tests/test_browser_active_tracker.py \
+	tests/test_browser_assets.py \
+	tests/test_browser_client_filestore.py \
+	tests/test_browser_events.py \
+	tests/test_browser_events_route.py \
+	tests/test_browser_filter_ui.py \
+	tests/test_browser_inventory.py \
+	tests/test_browser_inventory_api.py \
+	tests/test_browser_lifespan_e2e.py \
+	tests/test_browser_performance_capture.py \
+	tests/test_browser_recent.py \
+	tests/test_browser_recent_ui.py \
+	tests/test_browser_rollup.py \
+	tests/test_browser_v2.py \
+	tests/test_browser_walk.py \
+	tests/test_browser_watch_backends.py \
+	tests/test_browser_wire_shape.py \
+	tests/test_cache_layout.py \
+	tests/test_catalog_feed_server.py \
+	tests/test_check_app_contract.py \
+	tests/test_check_goldens.py \
+	tests/test_check_parity.py \
+	tests/test_check_startup_scripts.py \
+	tests/test_checkout_overlay.py \
+	tests/test_checkout_revisions.py \
+	tests/test_checkout_store.py \
+	tests/test_chrome_typography.py \
+	tests/test_cli_acquire.py \
+	tests/test_cli_api_mode.py \
+	tests/test_cli_asgi_client.py \
+	tests/test_cli_git_pin_golden.py \
+	tests/test_cli_github_url_golden.py \
+	tests/test_cli_golden.py \
+	tests/test_cli_inventory_moved_golden.py \
+	tests/test_cli_main.py \
+	tests/test_cli_no_serve_surface.py \
+	tests/test_cli_source_checkout_golden.py \
+	tests/test_content_trust.py \
+	tests/test_diff_browser_js.py \
+	tests/test_e2e_filesystem_to_sse.py \
+	tests/test_event_log.py \
+	tests/test_event_log_reports.py \
+	tests/test_file_watches.py \
+	tests/test_file_watches_session.py \
+	tests/test_git_api.py \
+	tests/test_git_pin_failures.py \
+	tests/test_git_pin_scaling.py \
+	tests/test_git_revision_ages_routes.py \
+	tests/test_git_revision_content_routes.py \
+	tests/test_github_checkout.py \
+	tests/test_github_comparison_recovery.py \
+	tests/test_github_serve.py \
+	tests/test_gitignore_hierarchical.py \
+	tests/test_host_validation.py \
+	tests/test_hover_prefetch_js.py \
+	tests/test_html_kind.py \
+	tests/test_inert_html.py \
+	tests/test_initial_tree_inline.py \
+	tests/test_inventory_coordinator.py \
+	tests/test_inventory_debug_route.py \
+	tests/test_inventory_digest.py \
+	tests/test_inventory_discovery_ended.py \
+	tests/test_inventory_moved.py \
+	tests/test_inventory_overlay.py \
+	tests/test_inventory_path_boundary.py \
+	tests/test_inventory_percent_names.py \
+	tests/test_inventory_provider_ownership.py \
+	tests/test_inventory_recovery.py \
+	tests/test_inventory_rollup.py \
+	tests/test_inventory_root_summary.py \
+	tests/test_inventory_runtime.py \
+	tests/test_inventory_selection.py \
+	tests/test_inventory_walk_work.py \
+	tests/test_markdown_backslash_links.py \
+	tests/test_menu_dismissal.py \
+	tests/test_navigation_tally_staleness.py \
+	tests/test_neutral_provider.py \
+	tests/test_page_connections_session.py \
+	tests/test_perf_instrumentation.py \
+	tests/test_performance_loop_gate.py \
+	tests/test_perturbed_provider.py \
+	tests/test_plugin_content_reader.py \
+	tests/test_plugin_public_api.py \
+	tests/test_preview_pane_state_js.py \
+	tests/test_proc_browser_tree.py \
+	tests/test_pulls_nav.py \
+	tests/test_python_inventory_provider.py \
+	tests/test_raw_path_route.py \
+	tests/test_rollup_route.py \
+	tests/test_root_summary_refresh_session.py \
+	tests/test_serve_holds_port.py \
+	tests/test_serve_ipv6_host.py \
+	tests/test_serve_pin.py \
+	tests/test_shell_status.py \
+	tests/test_skill_commands.py \
+	tests/test_source_freshness_session.py \
+	tests/test_source_kind_session.py \
+	tests/test_source_ref_selector_session.py \
+	tests/test_source_refresh.py \
+	tests/test_source_refs.py \
+	tests/test_source_session.py \
+	tests/test_sse_and_activity_gz.py \
+	tests/test_startup_nonblocking.py \
+	tests/test_stdin_lifeline.py \
+	tests/test_subtree_prefetch_viewport_js.py \
+	tests/test_transitions_instrument.py \
+	tests/test_tree_filter.py \
+	tests/test_tree_folder_markers.py \
+	tests/test_tree_groups.py \
+	tests/test_tree_row_attributes_js.py \
+	tests/test_treemap_rollup_decode.py \
+	tests/test_tryscript_blocks.py \
+	tests/test_user_guide_values.py \
+	tests/test_views_models_routes.py \
+	tests/test_web_performance.py \
+	tests/test_zlib_transparency.py
+
+.PHONY: test-fdu
+test-fdu: | install
+	$(UV) sync --all-groups --locked --extra fdu
+	$(FDU_UV_RUN) python -m devtools.check_fdu_types
+	$(FDU_PYTEST) $(FDU_CONFORMANCE)
+	$(FDU_PYTEST) -m "$(PARALLEL_TIER)" $(FDU_TESTS)
+	$(FDU_ENV) $(FDU_UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS) \
+		$(QUOTED_GOLDENS) -- $(TRYSCRIPT) run
+	$(FDU_PYTEST) tests/test_fdu_digest.py
 
 # The outer tiers nothing in CI runs. docs/e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.

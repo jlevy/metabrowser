@@ -571,6 +571,60 @@ jobs:
       - name: Run the neutral lane
         run: make test-neutral
 
+  inventory-fdu:
+    # The experimental fdu inventory provider, which the `fdu` extra installs and no other
+    # job does: the conformance registry, the product suites, every golden, and the digest
+    # differential, each with fdu selected (make test-fdu, whose Makefile comment lists
+    # the steps). Its expected differences are strict expected failures there
+    # (tests/provider_differences.py), so a fixed one fails until its entry goes. On one
+    # interpreter with the GIL, since fdu has no free-threaded build; every push and pull
+    # request runs it, so a change to the host cannot break the provider unseen.
+    runs-on: ubuntu-latest
+    # Not yet measured in CI. Two runs on a shared four-processor machine took 13 and 18
+    # minutes without setup (2026-11-30): the registry 14 to 17 s, the suites 4.5 and 7.3
+    # minutes, the goldens 7.9 and 10.0 minutes four at a time, and the digests 20 s. The
+    # limit is 1.5 times the slower; retake it with `make ci-report` once runs exist.
+    timeout-minutes: 27
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
+      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
+      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
+      - name: Install uv
+        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          enable-cache: true
+          python-version: "3.13"
+
+      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
+      # file by file, and each has stalled for over a minute; it does neither when the
+      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
+      # download fetched with retries (devtools/install_node.sh).
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+          cache: "npm"
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Run the fdu lane
+        run: make test-fdu
+
   stack-integration:
     # A pull request in an informal chain, its base another branch and no GitHub stack,
     # is tested against the branch below it, never against main. That is the wrong
@@ -672,7 +726,7 @@ jobs:
     # (devtools/ci_verdict.sh). always() runs it when a job it needs failed or was
     # skipped, so that a missing job reads as a failure, not as a skipped check.
     if: always()
-    needs: [plan, lint, distribution, neutral, unit, goldens, chrome, admitted-git, stack-integration]
+    needs: [plan, lint, distribution, neutral, unit, goldens, chrome, admitted-git, inventory-fdu, stack-integration]
     runs-on: ubuntu-latest
     # 0.1 minutes on runs 44037230262 and 44038762653.
     timeout-minutes: 2

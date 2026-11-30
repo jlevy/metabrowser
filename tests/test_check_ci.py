@@ -343,11 +343,11 @@ def test_a_permission_beyond_the_plan_jobs_read_fails(
 
 
 def test_the_verdict_must_need_every_job(tmp_path: Path) -> None:
-    errors = _errors(tmp_path, "chrome, admitted-git, stack-integration]", "chrome]")
+    errors = _errors(tmp_path, "chrome, admitted-git, inventory-fdu, stack-integration]", "chrome]")
 
     assert (
-        "ci-ok must need every other job; it leaves out ['admitted-git', 'stack-integration']"
-        in (errors)
+        "ci-ok must need every other job; it leaves out "
+        "['admitted-git', 'inventory-fdu', 'stack-integration']" in (errors)
     )
 
 

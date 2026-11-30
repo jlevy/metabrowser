@@ -267,7 +267,7 @@ CRX files there (`tests/dom/chrome-session.mjs`).
 ## Test Tiers
 
 `make test` is the default tier.
-Four outer tiers hold evidence that the default tier cannot produce on every machine.
+Five outer tiers hold evidence that the default tier cannot produce on every machine.
 Each has one command, one way its tests are selected, and a stated time when it runs.
 
 | Tier | Command | Selected by | When it runs |
@@ -275,6 +275,7 @@ Each has one command, one way its tests are selected, and a stated time when it 
 | Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; the pre-push hook |
 | Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Every pull request in CI, on the lowest admitted Git release, the newest patched one, and the release that reads file ages |
 | Neutral provider | `make test-neutral` | `NEUTRAL_TESTS` in the `Makefile` | Every pull request in CI, on one interpreter |
+| fdu | `make test-fdu` | `FDU_CONFORMANCE` and `FDU_TESTS` in the `Makefile`, every golden, and the digest differential | Every pull request in CI, as the `inventory-fdu` job, on one interpreter with the GIL |
 | macOS | `make test-macos` | the `macos_tier` marker | Never in CI. Part of `make test` on a Mac; run it there before a release |
 | Live GitHub | `make test-live-github` | the `live_github` marker | Never in CI. By hand, before a release and after a change to GitHub URL or pull request reading |
 
@@ -299,6 +300,18 @@ A test that reaches the Python provider’s internals carries the `python_provid
 marker, which serves it that provider in this tier too rather than skipping it.
 `tests/test_neutral_provider.py` holds the list to every module that opens an inventory
 through `tests/inventory_harness.py`.
+
+**fdu** runs the experimental fdu inventory provider, which the `fdu` extra installs and
+no other tier has: the conformance registry, the product suites’ parallel tier, every
+golden, and the digest differential, with `METABROWSER_INVENTORY_PROVIDER=fdu`. Every
+`uv run` there passes `--extra fdu`, since a plain `uv run --frozen` uninstalls it.
+A case fdu does not meet yet is a strict expected failure there, with its bead
+(`tests/provider_differences.py`). The tests of fdu alone skip elsewhere with the fdu
+lane’s reason, which strict mode lets stand, and `METABROWSER_REQUIRE_FDU`, which the
+target sets, turns that skip into a failure (`tests/fdu_lane.py`).
+`tests/test_fdu_lane.py` fails when a module that opens inventory is on neither list,
+and `devtools/run_goldens.py` leaves out the golden that pins fdu’s name, and says so,
+where fdu is not installed.
 
 **macOS** covers what only that platform has: extended ACLs on the application home
 (`tests/test_cache_permissions.py`), ref names that fold together on a case-insensitive
@@ -398,6 +411,7 @@ says why each check runs where it does.
 | `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
 | `neutral` | `make test-neutral` | every run, on Python 3.13 |
+| `inventory-fdu` | `make test-fdu`: the [fdu tier](#test-tiers), whole | Python 3.13, on every run |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
 | `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
 
