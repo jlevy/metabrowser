@@ -17,7 +17,9 @@
 // camera is `WKWebView.takeSnapshot`, which needs no Screen Recording grant and sees the
 // web content alone: no title bar, no system cursor.
 import AppKit
+import CoreMedia
 import ImageIO
+import ScreenCaptureKit
 import ShellViews
 import UniformTypeIdentifiers
 import WebKit
@@ -107,6 +109,11 @@ final class DriveWindow: NSWindow {
 
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+    /// AppKit draws a window's frame, its traffic lights coloured, as active only while its
+    /// app is active, which the host never asks to be. This private hook is what the frame
+    /// reads (titleBarImage), so the frame looks as the app's window does in use.
+    @objc func _hasActiveAppearance() -> Bool { true }
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
         let input: Set<NSEvent.EventType> = [
@@ -147,6 +154,16 @@ extension Driver {
         }
         guard webView.responds(to: simulateMouseMove) else {
             fail("this WebKit has no _simulateMouseMove:, which the drive host's pointer moves need")
+        }
+        // The title bar shows the page's title, which the window camera films with the
+        // window's frame. The app's own title accessory is the app's (TitleAccessory.swift).
+        window.title = "Metabrowser"
+        titleWatch = webView.observe(\.title, options: [.new]) { [weak self] _, change in
+            let title = (change.newValue ?? nil) ?? ""
+            Task { @MainActor in
+                self?.window?.title = title.isEmpty ? "Metabrowser" : title
+                self?.recordTitleBar()
+            }
         }
         emit([
             "event": "ready", "engine": engineFacts(), "scale": window.backingScaleFactor,
@@ -245,6 +262,10 @@ extension Driver {
             ]
         case "film":
             return try startFilm(message, webView: webView)
+        case "capture":
+            return try await startCapture(message)
+        case "stopCapture":
+            return try await stopCapture()
         case "stopFilm":
             return await stopFilm()
         default:
@@ -395,5 +416,194 @@ extension Driver {
                 "max": sorted.last ?? 0,
             ],
         ]
+    }
+}
+
+// MARK: The window camera
+
+/// ScreenCaptureKit filming the host's own window: what the window server composited, at
+/// the display's cadence, as the person would see it. A frame arrives only when the window
+/// changed, with the time it was presented, and is written on a background queue, so the
+/// camera costs the page nothing it draws. The window is the host process's own, which
+/// ScreenCaptureKit lets a process film with no Screen Recording grant
+/// (`SCShareableContent.currentProcess`).
+nonisolated final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    let directory: URL
+    let type: UTType
+    let quality: Double
+    let writer = FrameWriter()
+    /// The wall clock minus the host-time clock a sample's presentation time is on, seconds.
+    let wallAhead: Double
+    let queue = DispatchQueue(label: "gui-demo.capture", qos: .userInteractive)
+    private let lock = NSLock()
+    private var frames: [[String: Any]] = []
+    private var idle = 0
+    private var stopError: String?
+    private var titleBars: [[String: Any]] = []
+    var stream: SCStream?
+    /// Whether the take wants the window's frame, so title-bar stills are written.
+    var framed = false
+
+    func addTitleBar(_ entry: [String: Any]) { lock.withLock { titleBars.append(entry) } }
+    var titleBarCount: Int { lock.withLock { titleBars.count } }
+
+    init(directory: URL, type: UTType, quality: Double) {
+        self.directory = directory
+        self.type = type
+        self.quality = quality
+        wallAhead = Date().timeIntervalSince1970 - CMClockGetTime(CMClockGetHostTimeClock()).seconds
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of outputType: SCStreamOutputType) {
+        guard outputType == .screen, sample.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
+        else { return }
+        guard status == .complete, let pixels = sample.imageBuffer, let image = copyImage(pixels) else {
+            lock.withLock { idle += 1 }
+            return
+        }
+        let presented = (CMSampleBufferGetPresentationTimeStamp(sample).seconds + wallAhead) * 1000
+        let suffix = type == .png ? "png" : "jpg"
+        let index = lock.withLock { frames.count }
+        let name = String(format: "%06d.%@", index, suffix)
+        writer.write(FrameImage(image: image), to: directory.appendingPathComponent(name), type: type, quality: quality)
+        lock.withLock {
+            frames.append([
+                "index": index, "wall_ms": presented, "file": name, "width": image.width, "height": image.height,
+            ])
+        }
+    }
+
+    /// A copy of a frame's pixels, so ScreenCaptureKit gets its buffer back at once and never
+    /// waits on an encoder for one.
+    private func copyImage(_ pixels: CVPixelBuffer) -> CGImage? {
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+        let width = CVPixelBufferGetWidth(pixels)
+        let height = CVPixelBufferGetHeight(pixels)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixels)
+        let data = Data(bytes: base, count: bytesPerRow * height)
+        guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB)
+        else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue)
+            .union(.byteOrder32Little)
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+            space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        lock.withLock { stopError = error.localizedDescription }
+    }
+
+    func result(errors: [String]) -> [String: Any] {
+        lock.withLock {
+            [
+                "frames": frames, "idle": idle, "title_bars": titleBars,
+                "errors": errors + (stopError.map { [$0] } ?? []),
+            ]
+        }
+    }
+}
+
+extension Driver {
+    /// Starts filming the window's content below the title bar at its backing scale, so a
+    /// frame has the same size and origin as the snapshot camera's and Chrome's. With
+    /// `frame`, it also writes a still of the title bar (titleBarImage) now and each time the
+    /// title changes, for the stage to draw the window's frame from.
+    ///
+    /// The window is not filmed whole: while ScreenCaptureKit films a window, macOS draws its
+    /// sharing indicator where the traffic lights are, which no real window shows.
+    func startCapture(_ message: [String: Any]) async throws -> Any? {
+        guard capture == nil, let window else { throw Failure(description: "already capturing, or no window") }
+        let directory = URL(fileURLWithPath: message["dir"] as? String ?? "frames")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let content = try await SCShareableContent.currentProcess
+        guard let shared = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw Failure(description: "ScreenCaptureKit does not offer the host's window")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: shared)
+        let configuration = SCStreamConfiguration()
+        let frame = window.frame
+        let contentSize = window.contentRect(forFrameRect: frame).size
+        let titleBar = frame.height - contentSize.height
+        let scale = Double(filter.pointPixelScale)
+        configuration.sourceRect = CGRect(x: 0, y: titleBar, width: contentSize.width, height: contentSize.height)
+        configuration.width = Int(contentSize.width * scale)
+        configuration.height = Int(contentSize.height * scale)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(message["fps"] as? Int ?? 60))
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.queueDepth = 8
+        let png = message["format"] as? String == "png"
+        let capture = WindowCapture(
+            directory: directory, type: png ? .png : .jpeg, quality: (message["quality"] as? Double ?? 90) / 100)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: capture)
+        try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
+        try await stream.startCapture()
+        capture.stream = stream
+        capture.framed = message["frame"] as? Bool ?? false
+        self.capture = capture
+        recordTitleBar()
+        return ["width": configuration.width, "height": configuration.height, "title_bar_points": titleBar]
+    }
+
+    func stopCapture() async throws -> Any? {
+        guard let capture else { return nil }
+        try await capture.stream?.stopCapture()
+        // Let the sample queue hand over anything already delivered before reading.
+        await withCheckedContinuation { continuation in capture.queue.async { continuation.resume() } }
+        let errors = await capture.writer.finish()
+        self.capture = nil
+        return capture.result(errors: errors)
+    }
+}
+
+extension Driver {
+    /// The window's title bar as AppKit draws it, traffic lights and title, rendered in this
+    /// process at the backing scale, PNG-encoded with its pixel size. AppKit draws it active
+    /// (DriveWindow's `_hasActiveAppearance`) although the host's app never is.
+    func titleBarImage() -> (png: Data, width: Int, height: Int)? {
+        guard let window, let frameView = window.contentView?.superview else { return nil }
+        let titleBar = window.frame.height - window.contentRect(forFrameRect: window.frame).height
+        let bounds = frameView.bounds
+        let strip = NSRect(x: 0, y: frameView.isFlipped ? 0 : bounds.height - titleBar, width: bounds.width, height: titleBar)
+        guard let bitmap = frameView.bitmapImageRepForCachingDisplay(in: strip) else { return nil }
+        // While ScreenCaptureKit films the window, AppKit lays its sharing indicator over the
+        // traffic lights (NSWindowSharingSessionRecipientIndicator, on macOS 26). No window
+        // a person uses shows it, so it is hidden for the still and shown again after.
+        let indicators = sharingIndicators(in: frameView).filter { !$0.isHidden }
+        for indicator in indicators { indicator.isHidden = true }
+        defer { for indicator in indicators { indicator.isHidden = false } }
+        frameView.cacheDisplay(in: strip, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        return (png, bitmap.pixelsWide, bitmap.pixelsHigh)
+    }
+
+    /// The views in a window's frame whose class names it as the window-sharing indicator.
+    private func sharingIndicators(in view: NSView) -> [NSView] {
+        view.subviews.flatMap { child in
+            String(describing: type(of: child)).hasPrefix("NSWindowSharing")
+                ? [child] : sharingIndicators(in: child)
+        }
+    }
+
+    /// Writes a title-bar still into a framed capture's directory, stamped with the wall
+    /// clock, for the stage to show from that time on.
+    func recordTitleBar() {
+        guard let capture, capture.framed, let image = titleBarImage() else { return }
+        let name = String(format: "title-%03d.png", capture.titleBarCount)
+        do {
+            try image.png.write(to: capture.directory.appendingPathComponent(name))
+            capture.addTitleBar(["wall_ms": wallMs(), "file": name, "width": image.width, "height": image.height])
+        } catch {
+            capture.addTitleBar(["error": error.localizedDescription])
+        }
     }
 }

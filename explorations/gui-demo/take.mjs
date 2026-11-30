@@ -17,6 +17,7 @@ import { screencastCamera } from "./backends/chrome/camera-screencast.mjs";
 import { steppedCamera } from "./backends/chrome/camera-virtual-time.mjs";
 import { ChromeDriver } from "./backends/chrome/driver.mjs";
 import { snapshotCamera } from "./backends/macos/camera-snapshot.mjs";
+import { windowCamera } from "./backends/macos/camera-window.mjs";
 import { openHost } from "./backends/macos/host.mjs";
 import { loadScenario, stepsFor } from "./core/scenario.mjs";
 import { TRACK_VERSION, Track } from "./core/track.mjs";
@@ -56,6 +57,15 @@ export function cameraNamed(name) {
   if (name === "none") {
     return null;
   }
+  const windowed = /^window(-frame)?(?:-(png)|-q(\d+))?$/.exec(name);
+  if (windowed) {
+    const frame = windowed[1] !== undefined;
+    return windowCamera(
+      windowed[2] === "png"
+        ? { frame, format: "png" }
+        : { frame, format: "jpeg", quality: Number(windowed[3] ?? 90) },
+    );
+  }
   const snapshot = /^snapshot(?:-(png)|-q(\d+))?$/.exec(name);
   if (snapshot) {
     return snapshotCamera(
@@ -75,7 +85,7 @@ export function cameraNamed(name) {
     return screencastCamera({ format: "jpeg", quality: Number(jpeg[1] ?? 90) });
   }
   throw new Error(
-    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread for Chrome, or snapshot, snapshot-qN, or snapshot-png for macOS`,
+    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread for Chrome, or window, window-frame (each with -qN or -png), snapshot, snapshot-qN, or snapshot-png for macOS`,
   );
 }
 
@@ -365,6 +375,12 @@ export async function runTake({
         file: frame.file,
         bytes: frame.bytes,
         ...(frame.sha256 === undefined ? {} : { sha256: frame.sha256 }),
+      });
+    }
+    for (const bar of capture.windowFrame?.titleBars ?? []) {
+      track.add(bar.wall_ms - wallAhead, "title_bar", {
+        file: bar.file,
+        top: capture.windowFrame?.top,
       });
     }
   }

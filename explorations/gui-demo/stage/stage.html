@@ -32,6 +32,19 @@
     position: absolute; overflow: hidden; border-radius: 12px; background: #fff;
     box-shadow: 0 18px 48px rgba(24, 34, 54, 0.22), 0 0 0 1px rgba(24, 34, 54, 0.12);
   }
+  /*
+    The window's own frame: its title bar as AppKit drew it, over the content, with the
+    corners and shadow of a macOS window. The radius is a circle through a macOS 26 titled
+    window's corner at 45 degrees, from the alpha of a ScreenCaptureKit frame of the whole
+    window: its continuous corner leaves the edge 35 device pixels from the corner at 2x.
+  */
+  #window.framed {
+    border-radius: 17px; background: transparent;
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.28), 0 22px 56px rgba(0, 0, 0, 0.32);
+  }
+  #title-bar { position: absolute; left: 0; top: 0; display: none; }
+  #window.framed #title-bar { display: block; }
+  #content { position: absolute; left: 0; overflow: hidden; }
   #zoom { position: absolute; inset: 0; transform-origin: 0 0; }
   #footage { position: absolute; left: 0; top: 0; display: block; }
   .ripple {
@@ -64,6 +77,8 @@
   <div id="chapter"></div>
   <div id="title"></div>
   <div id="window">
+    <img id="title-bar" alt="">
+    <div id="content">
     <div id="zoom">
       <img id="footage" alt="">
       <div id="ripples"></div>
@@ -84,6 +99,7 @@
         </svg>
         <div id="tip"></div>
       </div>
+    </div>
     </div>
   </div>
   <div id="badges"></div>

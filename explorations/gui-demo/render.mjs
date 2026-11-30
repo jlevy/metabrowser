@@ -27,7 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openBrowser } from "./backends/chrome/browser.mjs";
 import { composeStage } from "./core/composition.mjs";
-import { LOOK } from "./core/overlays.mjs";
+import { stageSize } from "./core/overlays.mjs";
 import { profile as getProfile, masterArgs } from "./core/profiles.mjs";
 import { HERE, OUT, REPO } from "./corpus.mjs";
 import { onStop, runBounded } from "./lifecycle.mjs";
@@ -121,10 +121,7 @@ export async function capture(takeDir, masterPath, options = {}) {
   fs.writeFileSync(path.join(takeDir, "stage.json"), `${JSON.stringify(data)}\n`);
   const fps = options.fps ?? 60;
   const { scale } = data.window;
-  const size = {
-    width: 2 * Math.ceil((data.window.width + 2 * LOOK.margin.side) / 2),
-    height: 2 * Math.ceil((data.window.height + LOOK.margin.top + LOOK.margin.bottom) / 2),
-  };
+  const size = stageSize(data);
 
   const server = await startStageServer(takeDir);
   const closeServer = onStop(server.close);

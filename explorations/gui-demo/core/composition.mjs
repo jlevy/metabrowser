@@ -195,7 +195,24 @@ export function composeStage(takeDir) {
     decoded = { index, pixels: after };
   }
 
+  // The window's frame, when the camera filmed it: its title-bar stills, each from when it
+  // was drawn, the first from the take's start.
+  const bars = ofKind(records, "title_bar");
+  const windowFrame =
+    bars.length === 0
+      ? {}
+      : {
+          windowFrame: {
+            top: Number(bars[0].top),
+            bars: bars.map((bar, index) => ({
+              t: index === 0 ? 0 : Math.max(bar.t, 0),
+              file: path.join("frames", bar.file),
+            })),
+          },
+        };
+
   return {
+    ...windowFrame,
     title: String(take.title),
     window: take.window,
     duration,

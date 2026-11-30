@@ -15,7 +15,10 @@ import { performance } from "node:perf_hooks";
  *   `wall_ms` is when Chrome drew the frame and `received_ms` when it reached this process,
  *   both in epoch milliseconds, on the wall clock unless the capture says `clock: "page"`.
  * @typedef {{frames: CapturedFrame[], width: number, height: number, clock?: "page",
- *   stats?: Record<string, number>}} Capture
+ *   stats?: Record<string, number>,
+ *   windowFrame?: {top: number, titleBars: {wall_ms: number, file: string}[]}}} Capture
+ *   `windowFrame` is the window's title bar, from a camera that films it: its height in
+ *   CSS pixels and its stills on the same clock as the frames
  * @typedef {{
  *   name: string,
  *   realTime: boolean,

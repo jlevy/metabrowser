@@ -28,7 +28,10 @@
  *   zooms: {t0: number, t1: number, rect: Rect, scale: number}[],
  *   chapters: {t: number, title: string}[],
  *   targets: {t: number, t1: number, step: number, name: string, rect: Rect}[],
- * }} StageData times in seconds on the take clock
+ *   windowFrame?: {top: number, bars: {t: number, file: string}[]},
+ * }} StageData times in seconds on the take clock; `windowFrame`, when the camera filmed
+ *   the window's frame, is the title bar's height in CSS pixels and its stills, each shown
+ *   from `t`, and the stage then draws them above the content in place of a card
  * @typedef {{
  *   frame: number,
  *   seen: number,
@@ -38,7 +41,8 @@
  *   caption: {text: string, opacity: number} | null,
  *   chapter: string,
  *   zoom: {scale: number, x: number, y: number},
- * }} StageState `frame` is the captured frame to draw, and `seen` the picture that shows:
+ *   titleBar: number,
+ * }} StageState `titleBar` is the title-bar still to draw, or -1 for none; `frame` is the captured frame to draw, and `seen` the picture that shows:
  *   the `content` of the newest frame whose change is in view, which is `frame`'s own
  *   except under a zoom (`seenFrame`).
  */
@@ -252,6 +256,20 @@ export function chapterAt(stage, t) {
   return title;
 }
 
+/**
+ * The stage's size in CSS pixels: the window, its title bar when the frame is drawn, and
+ * the margins, rounded up to even numbers, which 4:2:0 video needs.
+ * @param {StageData} stage
+ */
+export function stageSize(stage) {
+  const even = (/** @type {number} */ n) => 2 * Math.ceil(n / 2);
+  const { top, side, bottom } = LOOK.margin;
+  return {
+    width: even(stage.window.width + 2 * side),
+    height: even(stage.window.height + (stage.windowFrame?.top ?? 0) + top + bottom),
+  };
+}
+
 /** @param {StageData} stage @param {number} t @returns {StageState} */
 export function stateAt(stage, t) {
   const frame = frameAt(stage.frames, t);
@@ -266,6 +284,7 @@ export function stateAt(stage, t) {
     caption: captionAt(stage, t),
     chapter: chapterAt(stage, t),
     zoom,
+    titleBar: stage.windowFrame === undefined ? -1 : frameAt(stage.windowFrame.bars, t),
   };
 }
 

@@ -7,7 +7,7 @@
 // decoded and laid out, so a screenshot taken after it is that picture and nothing depends
 // on how fast this machine draws. `describe` is an addition: what the last seek drew, as
 // the page measures it, for the checks that ask where the cursor and the caption are.
-import { eventTimes, LOOK, stateAt } from "./core/overlays.mjs";
+import { eventTimes, LOOK, stageSize, stateAt } from "./core/overlays.mjs";
 
 const query = new URLSearchParams(location.search);
 const capture = query.get("mode") === "capture";
@@ -24,12 +24,14 @@ try {
   const data = await (await fetch("take/stage.json")).json();
   const { width, height } = data.window;
   const { top, side, bottom } = LOOK.margin;
-  // Even sizes, which 4:2:0 video needs.
-  const even = (/** @type {number} */ n) => 2 * Math.ceil(n / 2);
-  const size = { width: even(width + 2 * side), height: even(height + top + bottom) };
+  const size = stageSize(data);
+  // The window's title bar, when the frame is drawn, sits above the content.
+  const inset = data.windowFrame?.top ?? 0;
 
   const stage = element("stage");
   const frame = element("window");
+  const content = element("content");
+  const titleBar = /** @type {HTMLImageElement} */ (element("title-bar"));
   const zoom = element("zoom");
   const footage = /** @type {HTMLImageElement} */ (element("footage"));
   const ripples = element("ripples");
@@ -45,7 +47,10 @@ try {
     }
   };
   place(stage, size);
-  place(frame, { left: side, top, width, height });
+  place(frame, { left: side, top, width, height: height + inset });
+  place(content, { top: inset, width, height });
+  place(titleBar, { width, height: inset });
+  frame.classList.toggle("framed", data.windowFrame !== undefined);
   place(footage, { width, height });
   place(chapter, { left: side + 4, height: top });
   place(title, { right: side + 4, height: top });
@@ -60,6 +65,7 @@ try {
   }
 
   let shownFrame = -2;
+  let shownBar = -2;
   /**
    * Draw one state. Everything but the footage is set at once; a new captured frame is
    * awaited until it is decoded.
@@ -74,6 +80,11 @@ try {
         footage.src = `take/${data.frames[state.frame].file}`;
         await footage.decode();
       }
+    }
+    if (state.titleBar !== shownBar && data.windowFrame !== undefined) {
+      shownBar = state.titleBar;
+      titleBar.src = `take/${data.windowFrame.bars[Math.max(state.titleBar, 0)].file}`;
+      await titleBar.decode();
     }
     zoom.style.transform = `translate(${state.zoom.x}px, ${state.zoom.y}px) scale(${state.zoom.scale})`;
     cursor.style.display = state.cursor === null ? "none" : "block";
@@ -133,7 +144,8 @@ try {
     const words = document.createRange();
     words.selectNodeContents(caption);
     return {
-      window: box(frame),
+      // The content's box: the window CSS pixels the cursor and targets are measured in.
+      window: box(content),
       tip: tip === null ? null : { x: tip.x, y: tip.y },
       // The caption's words, not the band they are centered in.
       caption: caption.textContent === "" ? null : box(words),

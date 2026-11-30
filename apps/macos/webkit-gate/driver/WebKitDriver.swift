@@ -149,11 +149,13 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var printRecord: [String: Any]?
     var printing = false
     // The drive host's state (Drive.swift): the left button, the number of the last
-    // event made, the snapshot camera while it films, and the navigation a command waits
+    // event made, the snapshot or window camera while it films, and the navigation a command waits
     // on.
     var buttonDown = false
     var eventNumber = 0
     var film: Film?
+    var capture: WindowCapture?
+    var titleWatch: NSKeyValueObservation?
     var navigated: CheckedContinuation<Void, Never>?
     /// UI-delegate selectors naming printing that WebKit asked this delegate about. The
     /// app's delegate implements the same public methods as this one, so it answers the
@@ -222,7 +224,10 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let windowClass = mode == "drive" ? DriveWindow.self : NSWindow.self
         let window = windowClass.init(
             contentRect: NSRect(origin: .zero, size: mode == "drive" ? driveSize : contentSize),
-            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            // A drive host's window has the buttons the app's windows have, since the window
+            // camera can film them (BrowserWindowController).
+            styleMask: mode == "drive" ? [.titled, .closable, .miniaturizable, .resizable] : [.titled, .closable],
+            backing: .buffered, defer: false)
         window.contentView = container
         // Above other windows, so the page is never occluded and WebKit never throttles it.
         window.level = .floating

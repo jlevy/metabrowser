@@ -95,18 +95,26 @@ export function buildHost() {
   return path.join(bin.stdout.trim(), "WebKitDriver");
 }
 
+// System settings the host's frames would otherwise take from whichever Mac films them,
+// pinned for this process alone as argument-domain defaults, so a video comes out the same
+// on any machine: the blue accent and the coloured traffic lights macOS ships with, where a
+// Mac set to Graphite draws them grey.
+const PINNED_DEFAULTS = ["-AppleAccentColor", "4", "-AppleAquaColorVariant", "1"];
+
 /**
  * Start the host with a window of the scenario's size and theme.
  * @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
  * @returns {Promise<import("../chrome/browser.mjs").Browser & {
  *   ready: any, film: (options: Record<string, unknown>) => Promise<void>,
- *   stopFilm: () => Promise<any>, state: () => Promise<any>}>}
+ *   stopFilm: () => Promise<any>, state: () => Promise<any>,
+ *   capture: (options: Record<string, unknown>) => Promise<any>,
+ *   stopCapture: () => Promise<any>}>}
  */
 export async function openHost({ window }) {
   const binary = buildHost();
   const child = spawn(
     binary,
-    ["drive", "about:blank", `${window.width}x${window.height}`, window.theme],
+    ["drive", "about:blank", `${window.width}x${window.height}`, window.theme, ...PINNED_DEFAULTS],
     { stdio: ["pipe", "pipe", "inherit"] },
   );
   let nextId = 0;
@@ -251,6 +259,8 @@ export async function openHost({ window }) {
       film: (options) => command({ op: "film", ...options }),
       stopFilm: () => command({ op: "stopFilm" }, 60000),
       state: () => command({ op: "state" }),
+      capture: (options) => command({ op: "capture", ...options }),
+      stopCapture: () => command({ op: "stopCapture" }, 60000),
     };
   } catch (error) {
     child.kill("SIGKILL");
