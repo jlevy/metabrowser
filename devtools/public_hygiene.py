@@ -9,6 +9,8 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
+from devtools.changelog import FRAGMENT_QUEUES, is_fragment
+
 ROOT = Path(__file__).resolve().parents[1]
 GIT_CHECK_IGNORE_TIMEOUT_SECONDS = 30
 SKIP_PARTS = {".git", ".venv", "dist", "node_modules", "__pycache__"}
@@ -31,9 +33,6 @@ COMMON_DOC_EXEMPT_FILES = {
     # Generated index for forked tbd docs; `tbd docs` commands rewrite it.
     ROOT / "docs" / "tbd" / "README.md",
 }
-# Changelog fragments hold only the bullets a release folds into CHANGELOG.md, which
-# carries the footer for them (devtools/changelog.py); their README is a document.
-CHANGELOG_FRAGMENTS = ROOT / "changelog.d"
 BANNED_TOKEN_HASHES: dict[str, str] = {
     "31523fdddcd5294e2bc6cc775fba79e2597e6d45bc0a995c548493038ebea33f": "private name",
     "431c8f4eb977db1139192b703a0dbb36e9e3d89352c6983851ead2faf62a40a8": "private name",
@@ -260,10 +259,12 @@ def find_documentation_findings(path: Path, text: str) -> list[str]:
         return []
     if any(path.is_relative_to(root) for root in COMMON_DOC_EXEMPT_ROOTS):
         return []
-    if path.parent == CHANGELOG_FRAGMENTS and path.name != "README.md":
+    relative = path.relative_to(ROOT).as_posix()
+    # Fragments supply bullets for the release document, which carries the footer.
+    if any(is_fragment(relative, queue) for queue in FRAGMENT_QUEUES):
         return []
     if COMMON_DOC_FOOTER not in text:
-        return [f"{path.relative_to(ROOT)}: missing common-doc-guidelines footer"]
+        return [f"{relative}: missing common-doc-guidelines footer"]
     return []
 
 

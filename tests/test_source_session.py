@@ -8,6 +8,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
+from metabrowser.directory_content import DirectoryReader
 from metabrowser.inventory_engine.coordinator import InventoryConsistencyError
 from metabrowser.paths_safe import _set_root_dir
 from metabrowser.plugin_api import (
@@ -34,6 +35,9 @@ from tests.test_inventory_coordinator import _coordinator, _FakeBackend
 @dataclass(frozen=True, slots=True)
 class _EmptyContent:
     """A source that resolves nothing and cannot read content at all."""
+
+    def directory_reader(self) -> DirectoryReader:
+        raise UnsupportedSourceCapabilityError("content")
 
     def resolve(self, identity: str) -> ContentHandle | None:
         return None

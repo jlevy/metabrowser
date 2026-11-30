@@ -695,29 +695,10 @@ work per page and efficient changes to individual rows.
 
 ### Phase 5: Tables over Cached Git Revisions
 
-Add a bounded collection reader that enumerates regular blobs from the selected Git tree
-and opens their content through the existing blob window reader.
-SoftSchema’s reader contract supplies paths and bytes to its existing discovery,
-binding, and validation steps.
-A missing blob or an exhausted budget makes the scan incomplete.
-Keep the existing deferred-binding behavior for incomplete scans.
-Symlinks and submodules remain outside the collection.
-
-Give the folder offer, collection route, and table routes one pinned-folder handle.
-The offer probes bounded prefixes.
-Opening Table starts the index.
-Key the published index by repository identity, pinned revision and root tree, and the
-collection policy. Reuse it for the immutable pin.
-Scope each table to the opened folder while retaining the collection-wide identities
-needed for references.
-Carry encoded Git paths through table and source links so navigation stays in the
-selected revision.
-
-Exercise the same Universe People table in a filesystem checkout and in a cached Git
-repository at its exact revision.
-Verify sibling-schema discovery, a cross-folder reference and backlink, a source
-permalink, a second revision, and a missing blob.
-[Git architecture](../../architecture/arch-git.md).
+The
+[Directory Content for Plugins plan](plan-2026-11-30-directory-content-for-plugins.md)
+defines the shared directory provider, folder view selection, and SoftSchema integration
+for this phase.
 
 ## Testing Strategy
 

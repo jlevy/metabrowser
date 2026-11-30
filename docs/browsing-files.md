@@ -61,9 +61,8 @@ preference. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key.
 ### Folders: Overview and Treemap
 
 A folder opens on **Overview** (`O`). Choose **Treemap** (`M`) to compare sizes.
-A [SoftSchema collection](#softschema-collections) also offers **Table**. The folder
-tables and the **Values** view below are in the source checkout.
-If your installed CLI shows different tabs, check
+A [SoftSchema collection](#softschema-collections) on disk also offers **Table**. If
+your installed CLI shows different tabs, check
 [Release Status](installation.md#release-status).
 
 **Overview** has a **File Overview** section and, when the folder has one, its

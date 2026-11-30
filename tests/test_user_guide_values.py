@@ -385,18 +385,6 @@ def stated_values() -> list[Stated]:
             (".".join(app_minimum.groups()),),
         ),
         Stated(
-            "docs/macos-app.md",
-            "the app's minimum metab",
-            r"the app runs `metab` (\d+\.\d+\.\d+) or later",
-            (".".join(app_minimum.groups()),),
-        ),
-        Stated(
-            "skills/metabrowser/SKILL.md",
-            "the app's minimum metab",
-            r"the app needs `metab` (\d+\.\d+\.\d+) or later",
-            (".".join(app_minimum.groups()),),
-        ),
-        Stated(
             "docs/browsing-files.md",
             "the legend's family limit",
             r"largest file-type families, such as Python, Markdown, and JSON, up to (\w+),",

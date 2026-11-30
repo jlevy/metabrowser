@@ -73,11 +73,13 @@ this repository’s structural facts and standing answers.
   `window.metabrowser`, `METABROWSER_SETTINGS`, and the plugin manifest are internal
   contracts. Change one everywhere in one commit, and write a changelog fragment when a
   user or plugin author can observe the change.
-- The macOS app is internal too: change a `metab` flag or route it uses and the app in
-  the same commit, and raise `MetabRequirement.minimumRelease` when the app needs the
-  newer `metab`. Release that `metab` as a minor or major version, never a patch, so a
-  patch is always safe for an app in use; how to raise the minimum is in
-  [Choosing a Version](docs/publishing.md#choosing-a-version).
+- The macOS app and `metab` develop together.
+  Change the app and the `metab` contract it uses in the same commit and ship the
+  contract change in a CLI minor or major release.
+  During alpha, qualify each desktop release against the latest published CLI and set
+  that version as the app’s minimum.
+  [Choosing a Version](docs/publishing.md#choosing-a-version) describes the release
+  order.
 - `PLUGIN_SDK_VERSION` is a hard gate, not a compatibility layer: bump it on a break and
   update every built-in manifest in the same commit.
 
@@ -145,13 +147,12 @@ this repository’s structural facts and standing answers.
   [the map](docs/project/architecture/arch-views-models-routes.md) in the same change.
 - Never add credentials, private organization or repository names, private issue IDs,
   personal absolute paths, customer data, or copied operational artifacts.
-- Write a changelog entry as a fragment, its own file `changelog.d/<bead>.md` holding
-  the bullets Unreleased would have had, and never add one to `CHANGELOG.md`; a release
-  assembles them. One file per change, because `CHANGELOG.md` conflicted on every merge
-  to `main` while each open pull request added at the top of Unreleased, and GitHub’s
-  server-side merge ignores `merge=union`. `make lint-check` fails a branch whose
-  Unreleased section gains an entry; [changelog.d/README.md](changelog.d/README.md) has
-  the rules.
+- Write each user-visible release entry as a fragment in the queue for its build
+  product. The [CLI queue](changelog.d/README.md) feeds `CHANGELOG.md`, and the
+  [native queue](apps/macos/changelog.d/README.md) feeds the macOS release notes.
+  One file per change avoids conflicts between open pull requests.
+  A release preparation PR assembles its own queue.
+  `make lint-check` checks both queues and the CLI changelog.
 
 ## Durable Storage
 

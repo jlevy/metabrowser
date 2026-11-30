@@ -10,7 +10,8 @@ python_requires = ["softschema", "starlette"]
 kind = "folder"
 id = "table"
 label = "Table"
-offer = "metabrowser.builtin_plugins.softschema.offer:offers_collection"
+directory_offer = "metabrowser.builtin_plugins.softschema.source:offers_directory"
+before = "treemap"
 container_class = "content-body table-view-host"
 printable = true
 print_profile = "table"
@@ -18,8 +19,8 @@ render_runtime = "client"
 
 [[table_source]]
 kind = "folder"
-offer = "metabrowser.builtin_plugins.softschema.offer:offers_collection"
-adapter = "metabrowser.builtin_plugins.softschema.source:adapter"
+directory_offer = "metabrowser.builtin_plugins.softschema.source:offers_directory"
+adapter = "metabrowser.builtin_plugins.softschema.source:open_directory"
 
 [[data_hook]]
 route = "collection"

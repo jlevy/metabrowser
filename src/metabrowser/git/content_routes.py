@@ -93,6 +93,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from metabrowser import kpress_adapter
 from metabrowser.capabilities import UNTRUSTED_CAPABILITIES
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
+from metabrowser.content_errors import SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     SNIFF_PREFIX_BYTES,
     ContentClass,
@@ -148,7 +149,6 @@ from metabrowser.gz_io import ArtifactPath
 from metabrowser.inventory_engine.contract import ascii_casefold
 from metabrowser.inventory_rollup import RollupOptions, build_rollup, group_rollup_children
 from metabrowser.invisible_chars import display_segment
-from metabrowser.keymap import live_view_keys
 from metabrowser.kpress_fences import read_fence_origin
 from metabrowser.plugin_loader.classify import CONTENT_PREDICATE_MAX_BYTES
 from metabrowser.settings import (
@@ -158,7 +158,11 @@ from metabrowser.settings import (
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
 )
-from metabrowser.source import MAX_CONTAINER_INNER_DEPTH, UnsupportedSourceCapabilityError
+from metabrowser.source import (
+    MAX_CONTAINER_INNER_DEPTH,
+    SourceSession,
+    UnsupportedSourceCapabilityError,
+)
 from metabrowser.tree import _tree_depth_from_query
 from metabrowser.tree_filter import TreeFilter
 from metabrowser.tree_groups import (
@@ -1164,6 +1168,8 @@ def _typed_git_failures[**P, R: Response](
         except GitError as exc:
             log.warning("git pin %s failed: %s", handler.__name__, failure_detail(exc))
             return git_content_failure_response(exc)
+        except SourceChangedError as exc:
+            return _json(content_error_wire(exc), status_code=exc.http_status)
 
     return guarded
 
@@ -1964,19 +1970,18 @@ def _git_readme_child(
     return by_name.get(chosen), truncated
 
 
-def _folder_views(*, readme: bool, tally: GitTreeTally | None) -> list[dict[str, Any]]:
-    """Overview when a README or complete tally exists; treemap needs sizes.
-
-    Overview alone has no other tab to switch to, so it is served without its key.
-    """
+async def _folder_views(
+    session: SourceSession, identity: str, *, readme: bool, tally: GitTreeTally | None
+) -> list[dict[str, Any]]:
+    from metabrowser.server import _views_for_directory
 
     complete = tally is not None and tally.total_size is not None
-    wanted: set[str] = set()
-    if readme or complete:
-        wanted.add("overview")
-    if complete:
-        wanted.add("treemap")
-    return live_view_keys([view for view in _views_for_kind("folder") if view.get("id") in wanted])
+    unavailable = set()
+    if not (readme or complete):
+        unavailable.add("overview")
+    if not complete:
+        unavailable.add("treemap")
+    return await _views_for_directory(session, identity, unavailable=frozenset(unavailable))
 
 
 def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
@@ -1988,10 +1993,12 @@ def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
     return {"dir": payload}
 
 
-def _tree_file_payload(
+async def _tree_file_payload(
+    session: SourceSession,
     entry: GitTreeEntry,
     children: tuple[GitTreeEntry, ...],
     *,
+    request_path: GitPath,
     tally: GitTreeTally | None,
 ) -> dict[str, Any]:
     """SPA folder chrome. Keep Git ``tree`` identity; omit mtime and ignore."""
@@ -2002,7 +2009,9 @@ def _tree_file_payload(
         "type": "folder",
         "kind": "folder",
         "name": _display_basename(entry.path),
-        "views": _folder_views(readme=readme is not None, tally=tally),
+        "views": await _folder_views(
+            session, request_path.to_wire(), readme=readme is not None, tally=tally
+        ),
         "readme_path": readme.path.to_wire() if readme else "",
         "readme_search_truncated": truncated,
         **_dir_tally_payload(tally),
@@ -2247,7 +2256,23 @@ def _container_child_payload(
 
 
 @_typed_git_failures
-async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JSONResponse:
+async def git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
+    """Publish a file envelope only while the requesting pin remains active."""
+    try:
+        response = await _git_revision_file(request, session, subject)
+    except GitError:
+        # Switching sources may close the old Git reader while a request is waiting.
+        session.lease.require_held()
+        raise
+    session.lease.require_held()
+    return response
+
+
+async def _git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
     """File or folder envelope for one GitPath. No ignore state; the time
     of its last commit when the answer for the revision has it (`_with_requested_path`)."""
 
@@ -2288,8 +2313,12 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
-            payload = _tree_file_payload(
-                entry, children, tally=None if index is None else index.tally()
+            payload = await _tree_file_payload(
+                session,
+                entry,
+                children,
+                request_path=path,
+                tally=None if index is None else index.tally(),
             )
             return _json(_with_requested_path(payload, entry, path, ages))
         if entry.is_gitlink:
