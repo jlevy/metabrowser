@@ -5,7 +5,7 @@ title: "End-to-end load time: assets, time to first row, server and CLI"
 kind: epic
 status: in_progress
 priority: 0
-version: 90
+version: 91
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 labels:
   - linear
@@ -94,8 +94,9 @@ child_order_hints:
   - is-01m0gfpa3nt74hvrnqbyqhn0ya
   - is-01m2hs64m7nfagfxyf7b0hxrhr
   - is-01m8q07z8rm3md5t8avwznqgjr
+  - is-01m8q9sz6hpkmr4nz6px5m68zg
 created_at: 2026-08-21T22:08:27.377Z
-updated_at: 2026-11-30T20:20:56.413Z
+updated_at: 2026-11-30T22:39:29.997Z
 duplicate_of: null
 extensions:
   linear:
