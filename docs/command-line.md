@@ -574,8 +574,8 @@ sentence, the details it read, and the step that fixes it:
   with, where it was chosen, and whether each engine this build knows is installed.
   A name no engine has, or one that is not installed, is a problem, with the step that
   installs a missing one.
-  A `config.yml` the `config` check cannot read leaves it a warning that says the
-  setting there could not be read.
+  A `config.yml` that cannot be read is a warning that says why and that the default
+  serves meanwhile; the `config` check reports the file.
 
 The macOS app runs its servers without `METABROWSER_CACHE_DIR`, `XDG_CONFIG_HOME`, or
 `XDG_CACHE_HOME`, and with a `METABROWSER_CONFIG_DIR` only when the app was itself
@@ -1030,10 +1030,12 @@ The flag and the variable ignore case; `config.yml` takes the name exactly.
 A name no engine has stops the command before anything is served or read, with
 [status](#exit-status) 2 for the flag and 1, one `Error:` line, for the variable or
 `config.yml`; nothing falls back to another engine.
-So does a `config.yml` that cannot be read when neither the flag nor the variable
-chooses, since the file is read only then.
-A `.env` file cannot choose the engine, and the macOS app passes its servers neither the
-flag nor the variable, so `config.yml` is how to choose one for the app.
+A `config.yml` that cannot be read, such as one that is not YAML or one in a
+configuration directory other users can read, does not stop the command: when neither
+the flag nor the variable chooses, the default serves, `provider_source` says `default`,
+and one `Warning:` line names the problem and points at `metab --doctor`. A `.env` file
+cannot choose the engine, and the macOS app passes its servers neither the flag nor the
+variable, so `config.yml` is how to choose one for the app.
 
 `metab --doctor` reports the engine and where it was chosen.
 `/api/index/meta`, and the `index` of `/api/capabilities`, carry `provider_requested`

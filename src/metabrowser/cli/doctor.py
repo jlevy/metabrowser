@@ -31,7 +31,8 @@ changes nothing.
                cannot hold it, is a warning
 ``inventory``  The inventory provider a server walks a folder with, where it was   problem
                chosen, and whether each provider this build knows is installed; a
-               name no provider has, or one not installed, is a problem
+               name no provider has, or one not installed, is a problem, and a
+               ``config.yml`` that cannot be read, which leaves the default, a warning
 =============  ==================================================================  =========
 
 A ``problem`` is one ``metab`` cannot serve a folder with: it makes the doctor exit 1, and
@@ -422,8 +423,9 @@ def inventory_check(*, config_unreadable: bool) -> Check:
     Each provider this build knows is a detail saying whether it is installed. A choice
     that names no provider, or one this environment cannot construct, stops every mode
     that opens an inventory, so it is a problem, with the step that installs a missing
-    provider. With *config_unreadable*, a choice ``config.yml`` could not give is a
-    warning that notes it: the ``config`` check reports the file.
+    provider. A ``config.yml`` that cannot be read leaves the default serving, so it is a
+    warning that notes why; so is a name the file gives with *config_unreadable*, since
+    the ``config`` check reports the file.
     """
 
     from metabrowser.inventory_engine.selection import (
@@ -453,12 +455,25 @@ def inventory_check(*, config_unreadable: bool) -> Check:
             return Check("inventory", heading, "warning", summary, (("not read", str(exc)), *known))
         return Check("inventory", heading, "problem", str(exc), known)
     name = selection.provider.value
+    chosen = ("provider", f"{name} ({selection.source})")
+    if selection.unread is not None:
+        summary = (
+            f"config.yml could not be read, so a server walks a folder with the {name} "
+            f"provider, {selection.origin}"
+        )
+        return Check(
+            "inventory",
+            heading,
+            "warning",
+            summary,
+            (chosen, ("not read", selection.unread), *known),
+        )
     return Check(
         "inventory",
         heading,
         "ok",
         f"a server walks a folder with the {name} provider, {selection.origin}",
-        (("provider", f"{name} ({selection.source})"), *known),
+        (chosen, *known),
     )
 
 

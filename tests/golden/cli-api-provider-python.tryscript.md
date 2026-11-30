@@ -18,7 +18,10 @@ before: >-
   mkdir -m 700 conf badconf &&
   printf 'config:\n  inventory_provider: python\n' > conf/config.yml &&
   printf 'config:\n  inventory_provider: nope\n' > badconf/config.yml &&
-  chmod 600 conf/config.yml badconf/config.yml
+  mkdir -m 700 brokenconf &&
+  printf 'not: [yaml\n' > brokenconf/config.yml &&
+  chmod 600 conf/config.yml badconf/config.yml brokenconf/config.yml &&
+  mkdir -m 755 sharedconf
 ---
 # Golden tests: the Python provider names itself, and how it was chosen
 
@@ -30,7 +33,9 @@ report for it; each provider in the default install has a transcript like it.
 
 The frontmatter selects it with the variable and names a configuration directory that
 does not exist, so no `config.yml` is read unless a command names one: `conf` sets
-`inventory_provider: python`, and `badconf` sets a name no provider has.
+`inventory_provider: python`, `badconf` sets a name no provider has, `brokenconf` holds
+a file that is not YAML, and `sharedconf` is a directory other users can read, which the
+owner-only check refuses.
 Only the `config` mapping is read for the choice, so these files hold nothing else.
 An empty variable counts as unset.
 
@@ -308,6 +313,87 @@ Try 'metab --help' for help.
 │ this build knows; choose python                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ? 2
+```
+
+## Test: a config.yml that cannot be read leaves the default, with one warning
+
+Browsing read no `config.yml` before this setting, so a file that cannot be read does
+not stop a folder from being browsed: the default serves, `provider_source` is
+`default`, and one `Warning:` line names the problem and points at `metab --doctor`. A
+name the file gives that no provider has is still refused, as above.
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER= METABROWSER_CONFIG_DIR=$PWD/brokenconf metab root --api /api/capabilities 2>&1
+Warning: [CWD]/brokenconf/config.yml is not YAML; until it is fixed, metab serves the default inventory provider, python, and metab --doctor reports it
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "default",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
+```
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER= METABROWSER_CONFIG_DIR=$PWD/sharedconf metab root --api /api/capabilities --format json 2>&1
+Warning: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Until then, metab serves the default inventory provider, python, and metab --doctor reports it.
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "default",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
 ```
 
 ## Test: the flag and the variable are read before config.yml

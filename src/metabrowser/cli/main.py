@@ -280,10 +280,14 @@ def _select_inventory_provider(ctx: typer.Context, flag: str | None) -> None:
     Before any server starts, so a name that no provider has, or one this environment
     cannot construct, stops the command with one ``Error:`` line
     (``inventory_engine/selection.py``) rather than a traceback from the server's startup.
+    A ``config.yml`` that cannot be read leaves the default serving, and says so in one
+    ``Warning:`` line that points at ``metab --doctor``.
     """
 
-    apply_provider_selection(flag)
+    selection = apply_provider_selection(flag)
     ctx.call_on_close(lambda: set_provider_selection(None))
+    if selection.unread is not None:
+        typer.echo(f"Warning: {selection.unread}", err=True)
 
 
 def _explicit_params(ctx: typer.Context) -> frozenset[str]:

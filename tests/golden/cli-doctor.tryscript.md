@@ -496,8 +496,9 @@ event_log: ok: no event log is written yet; the first server creates its directo
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
   not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
-inventory: warning: config.yml could not be read, so its inventory_provider is unknown
-  not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER.
+inventory: warning: config.yml could not be read, so a server walks a folder with the python provider, the default
+  provider: python (default)
+  not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Until then, metab serves the default inventory provider, python, and metab --doctor reports it.
   python: part of every install
 ? 1
 ```
@@ -519,13 +520,15 @@ cache: ok: the cache directory is private and writable
 ## Test: an inventory provider config.yml cannot give is noted once
 
 The `config` check reports the file; the inventory check, which reads its
-`inventory_provider` there, notes that it could not, as `open_in` does.
+`inventory_provider` there, notes that it could not, as `open_in` does, and that the
+default serves meanwhile: a folder is still browsed, so it is a warning.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A2 '^inventory:' doctor.txt
+$ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A3 '^inventory:' doctor.txt
 exit: 1
-inventory: warning: config.yml could not be read, so its inventory_provider is unknown
-  not read: [SANDBOX]/badconfig/config.yml is not YAML; fix inventory_provider there, or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER, which are read first
+inventory: warning: config.yml could not be read, so a server walks a folder with the python provider, the default
+  provider: python (default)
+  not read: [SANDBOX]/badconfig/config.yml is not YAML; until it is fixed, metab serves the default inventory provider, python, and metab --doctor reports it
   python: part of every install
 ? 0
 ```

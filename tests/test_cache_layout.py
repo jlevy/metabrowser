@@ -278,6 +278,7 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
     monkeypatch.setenv(recent_targets.RECORD_ENV, "1")
     before = _snapshot(tmp_path)
     calls: list[str] = []
+    config_reads: list[int] = []
 
     def forbid(name: str) -> Any:
         def refuse(*_args: object, **_kwargs: object) -> Any:
@@ -302,6 +303,8 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
                 and entry == CONFIG_RECORD
                 and not flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR | os.O_TRUNC)
             )
+            if home == config and reads_config:
+                config_reads.append(flags)
             if home == config and not (_RECENT_TARGET_ENTRY.fullmatch(entry) or reads_config):
                 calls.append(f"{name}:{entry}")
                 raise AssertionError(
@@ -334,6 +337,9 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
     assert api.exit_code == 0, api.output
     assert shown.exit_code == 0, shown.output
     assert calls == []
+    # Each command reads `config.yml` once, for its inventory provider, and the server it
+    # starts serves that choice without reading the file again.
+    assert len(config_reads) == 3
     assert _snapshot(tmp_path) == before
     # The serve recorded its folder, and the two data modes recorded nothing.
     assert [(target.mode, target.root) for target in recorded] == [

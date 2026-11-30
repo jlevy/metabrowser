@@ -24,7 +24,7 @@ from metabrowser.cache.layout import (
 from metabrowser.cache.records import ApplicationConfig
 from metabrowser.cli import doctor
 from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
-from metabrowser.config_file import CONFIG_RECORD
+from metabrowser.config_file import CONFIG_MAX_BYTES, CONFIG_RECORD
 from metabrowser.dotenv import ALLOWED_KEYS, load_dotenv_chain
 from metabrowser.home import (
     configuration_directory,
@@ -37,11 +37,11 @@ from metabrowser.inventory_engine.selection import (
     DEFAULT_INVENTORY_PROVIDER,
     INVENTORY_PROVIDER_ENV,
     InventoryProvider,
-    InventoryProviderError,
     InventoryProviderUnavailableError,
     ProviderAvailability,
     ProviderSelection,
     UnknownInventoryProviderError,
+    UnreadableInventoryConfigError,
     apply_provider_selection,
     configured_inventory_provider,
     provider_selection,
@@ -126,18 +126,54 @@ def test_a_name_no_provider_has_is_refused_and_never_replaced(
 
 
 @posix_only
-def test_a_config_yml_that_cannot_be_read_still_lets_the_flag_and_the_variable_choose() -> None:
-    home = _write("not: [yaml\n")
-    path = home / CONFIG_RECORD
-    with pytest.raises(InventoryProviderError) as raised:
-        resolve_provider_selection(None, environ={}, directory=home)
-    assert not isinstance(raised.value, UnknownInventoryProviderError)
-    assert str(raised.value).startswith(f"{path} is not YAML; fix inventory_provider there")
-    assert resolve_provider_selection("python", environ={}, directory=home).source == "flag"
+@pytest.mark.parametrize("broken", ["not yaml", "shared directory", "too large"])
+def test_a_config_yml_that_cannot_be_read_leaves_the_default_and_says_why(
+    broken: str, tmp_path: Path
+) -> None:
+    """Browsing read no config.yml before the setting existed, so an imperfect file or
+    directory leaves the default serving rather than stopping the command; the flag and
+    the variable, read first, still choose, and then nothing reports the file."""
+
+    if broken == "shared directory":
+        home = tmp_path / "shared"
+        home.mkdir(mode=0o755)
+        home.chmod(0o755)
+        expected = "The Metabrowser storage directory is accessible to other users"
+    elif broken == "too large":
+        home = _configured("python" + " " * CONFIG_MAX_BYTES)
+        expected = f"{home / CONFIG_RECORD} is larger than {CONFIG_MAX_BYTES} bytes"
+    else:
+        home = _write("not: [yaml\n")
+        expected = f"{home / CONFIG_RECORD} is not YAML"
+    with pytest.raises(UnreadableInventoryConfigError):
+        configured_inventory_provider(home)
+    chosen = resolve_provider_selection(None, environ={}, directory=home)
+    assert (chosen.source, chosen.provider) == ("default", DEFAULT_INVENTORY_PROVIDER)
+    assert chosen.unread is not None and chosen.unread.startswith(expected)
+    assert "metab --doctor" in chosen.unread
+    by_flag = resolve_provider_selection("python", environ={}, directory=home)
     environ = {INVENTORY_PROVIDER_ENV: "python"}
-    assert resolve_provider_selection(None, environ=environ, directory=home).source == (
-        "environment"
-    )
+    by_variable = resolve_provider_selection(None, environ=environ, directory=home)
+    assert [(one.source, one.unread) for one in (by_flag, by_variable)] == [
+        ("flag", None),
+        ("environment", None),
+    ]
+
+
+@posix_only
+def test_a_mode_warns_once_of_a_config_yml_it_cannot_read_and_browses(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    home = _write("not: [yaml\n")
+    monkeypatch.delenv(INVENTORY_PROVIDER_ENV, raising=False)
+    with pytest.raises(SystemExit) as exited:
+        _run_cli([str(tmp_path), "--api", "/api/index/progress", "--format", "json"])
+    assert exited.value.code in (0, None)
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        f"Warning: {resolve_provider_selection(None, environ={}, directory=home).unread}"
+    ]
+    assert '"status": "done"' in captured.out
 
 
 # ── The light reader answers as the record's reader does ─────────────

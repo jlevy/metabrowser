@@ -36,14 +36,22 @@ The macOS app passes its servers neither the flag nor the variable, so ``config.
 how a person chooses for them.
 
 **Failures.** A name that is no known provider raises
-:class:`UnknownInventoryProviderError`, and a known one this environment cannot construct
-:class:`InventoryProviderUnavailableError`; nothing falls back to another provider. A
-``config.yml`` that cannot be read raises :class:`InventoryProviderError` naming the file;
-the flag and the variable are read first, so either still chooses while it is broken.
-Each is a :class:`~metabrowser.errors.CLIError` whose message names where the choice was
-read and what to do instead, which ``metab`` prints as one ``Error:`` line with status 1.
-An unknown name given to the flag is a usage error instead, which its option callback in
+:class:`UnknownInventoryProviderError`, from ``config.yml`` as from the variable, and a
+known one this environment cannot construct :class:`InventoryProviderUnavailableError`;
+nothing falls back to another provider for an explicit choice. Each is a
+:class:`~metabrowser.errors.CLIError` whose message names where the choice was read and
+what to do instead, which ``metab`` prints as one ``Error:`` line with status 1. An
+unknown name given to the flag is a usage error instead, which its option callback in
 ``cli/main.py`` reports with status 2 before anything is read.
+
+**A config.yml that cannot be read** (not YAML, too large, or refused by the owner-only
+check, as a directory other users can read is) does not stop a folder from being
+browsed: before this setting, browsing never read the file, so a configuration directory
+that was imperfect but harmless must not now lock a person out. The choice then falls to
+the default, and :attr:`ProviderSelection.unread` says why, which a mode prints as one
+warning line pointing at ``metab --doctor`` and the doctor reports as a warning. The
+reader raises :class:`UnreadableInventoryConfigError` for it, and only
+:func:`resolve_provider_selection` turns that into the default.
 
 **The process's selection.** A mode that opens an inventory resolves the choice once,
 before its server starts, and installs it (:func:`apply_provider_selection`), so a bad
@@ -133,6 +141,9 @@ class ProviderSelection:
     requested: str
     source: ProviderSelectionSource
     provider: InventoryProvider
+    unread: str | None = None
+    """Why ``config.yml`` could not be read, when it was read and that left the default
+    serving; ``None`` otherwise."""
 
     @property
     def origin(self) -> str:
@@ -157,6 +168,11 @@ class InventoryProviderError(CLIError):
 
 class UnknownInventoryProviderError(InventoryProviderError):
     """A name that is no provider this build knows."""
+
+
+class UnreadableInventoryConfigError(InventoryProviderError):
+    """A ``config.yml`` whose setting cannot be read: ``str()`` names the problem, and
+    that the default serves until it is fixed."""
 
 
 class InventoryProviderUnavailableError(InventoryProviderError):
@@ -232,25 +248,25 @@ def configured_inventory_provider(directory: Path | None = None) -> InventoryPro
 
     *directory* is the configuration directory, ``configuration_directory()`` when
     ``None``. No directory, no file, and a file without the setting or with a null one
-    are all ``None``. Raises :class:`InventoryProviderError` when the file cannot be read
-    or is not YAML with a ``config`` mapping, and :class:`UnknownInventoryProviderError`
-    when it sets a value that is not exactly a known name.
+    are all ``None``. Raises :class:`UnreadableInventoryConfigError` when the file cannot
+    be read or is not YAML with a ``config`` mapping, and
+    :class:`UnknownInventoryProviderError` when it sets a value that is not exactly a
+    known name.
     """
 
     # Imported here: only a choice that neither the flag nor the variable gives reads the
     # file.
     from metabrowser.config_file import configured_setting
 
-    fix = (
-        f"fix {INVENTORY_PROVIDER_SETTING} there, or choose with {INVENTORY_PROVIDER_FLAG} "
-        f"or {INVENTORY_PROVIDER_ENV}, which are read first"
+    served = (
+        f"metab serves the default inventory provider, {DEFAULT_INVENTORY_PROVIDER.value}, "
+        "and metab --doctor reports it"
     )
-    otherwise = f"Or choose with {INVENTORY_PROVIDER_FLAG} or {INVENTORY_PROVIDER_ENV}."
     path, setting = configured_setting(
         INVENTORY_PROVIDER_SETTING,
-        error=InventoryProviderError,
-        fix=fix,
-        otherwise=otherwise,
+        error=UnreadableInventoryConfigError,
+        fix=f"until it is fixed, {served}",
+        otherwise=f"Until then, {served}.",
         directory=directory,
     )
     if setting is None:
@@ -259,7 +275,9 @@ def configured_inventory_provider(directory: Path | None = None) -> InventoryPro
         return InventoryProvider(setting)
     raise UnknownInventoryProviderError(
         f"{INVENTORY_PROVIDER_SETTING} in {_shown(path)} is not an inventory provider this "
-        f"build knows ({provider_choices()}); {fix}"
+        f"build knows ({provider_choices()}); fix {INVENTORY_PROVIDER_SETTING} there, or "
+        f"choose with {INVENTORY_PROVIDER_FLAG} or {INVENTORY_PROVIDER_ENV}, which are read "
+        "first"
     )
 
 
@@ -273,9 +291,10 @@ def resolve_provider_selection(
     ``config.yml``, then :data:`DEFAULT_INVENTORY_PROVIDER`.
 
     *flag* is :data:`INVENTORY_PROVIDER_FLAG` as given, or ``None`` when it was not.
-    Raises :class:`UnknownInventoryProviderError` for a name no provider has,
-    :class:`InventoryProviderUnavailableError` for a provider this environment cannot
-    construct, and what :func:`configured_inventory_provider` raises.
+    Raises :class:`UnknownInventoryProviderError` for a name no provider has, in
+    ``config.yml`` as anywhere, and :class:`InventoryProviderUnavailableError` for a
+    provider this environment cannot construct. A ``config.yml`` that cannot be read
+    leaves the default, with :attr:`ProviderSelection.unread` saying why.
     """
 
     if flag is not None:
@@ -296,17 +315,21 @@ def resolve_provider_selection(
                 f"it to {provider_choices()}, or unset it"
             )
         return ProviderSelection(chosen.value, "environment", require_installed(chosen))
-    configured = configured_inventory_provider(directory)
+    try:
+        configured = configured_inventory_provider(directory)
+    except UnreadableInventoryConfigError as unreadable:
+        return default_provider_selection(unread=str(unreadable))
     if configured is not None:
         return ProviderSelection(configured.value, "config", require_installed(configured))
     return default_provider_selection()
 
 
-def default_provider_selection() -> ProviderSelection:
-    """The selection when nothing chooses: :data:`DEFAULT_INVENTORY_PROVIDER`."""
+def default_provider_selection(*, unread: str | None = None) -> ProviderSelection:
+    """The selection when nothing chooses: :data:`DEFAULT_INVENTORY_PROVIDER`, with
+    *unread* saying why ``config.yml`` gave no choice when it could not be read."""
 
     provider = require_installed(DEFAULT_INVENTORY_PROVIDER)
-    return ProviderSelection(provider.value, "default", provider)
+    return ProviderSelection(provider.value, "default", provider, unread)
 
 
 # The selection a mode installed for this process; `None` until one does, and again once
@@ -351,6 +374,7 @@ __all__ = [
     "ProviderSelection",
     "ProviderSelectionSource",
     "UnknownInventoryProviderError",
+    "UnreadableInventoryConfigError",
     "apply_provider_selection",
     "configured_inventory_provider",
     "default_provider_selection",

@@ -78,8 +78,14 @@ A known provider can be missing from an install, as one a package extra adds wou
 `provider_availability` says whether this environment can construct a provider, without
 importing it, and gives the command that installs one that is not installed.
 Choosing such a provider raises `InventoryProviderUnavailableError`, as a name no
-provider has raises `UnknownInventoryProviderError`; each stops the command with one
-`Error:` line, and nothing falls back to another provider.
+provider has raises `UnknownInventoryProviderError`, from `config.yml` as from the flag
+or the variable; each stops the command with one `Error:` line, and nothing falls back
+to another provider.
+A `config.yml` that cannot be read is different: folder browsing read no `config.yml`
+before this setting, so a file that is not YAML, or a configuration directory the
+owner-only check refuses, leaves the default serving rather than locking a person out.
+`ProviderSelection.unread` says why, the command prints it as one `Warning:` line that
+points at `metab --doctor`, and the doctor’s `inventory` check is a warning.
 
 The host reports the choice beside the name the provider gives itself: `/api/index/meta`
 and the `index` of `/api/capabilities` carry `provider_requested` and `provider_source`

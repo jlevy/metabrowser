@@ -67,7 +67,8 @@ starts anything, from `--inventory-provider`, `METABROWSER_INVENTORY_PROVIDER`, 
 `config.yml` (`_select_inventory_provider`, over `inventory_engine/selection.py`), and
 installs it for the command; serving does so once its stdin is watched.
 A name no provider has, or one not installed, is then one `Error:` line, and never a
-traceback from the lifespan;
+traceback from the lifespan, and a `config.yml` that cannot be read one `Warning:` line,
+with the default serving;
 [Selecting a Provider](arch-inventory-provider.md#selecting-a-provider) has the rules.
 
 `--present` is a client mode, and reads ROOT without `_classified_root`, because a
