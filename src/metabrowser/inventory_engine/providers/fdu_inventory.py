@@ -13,14 +13,16 @@ What answers what, every read at one fdu version:
   ``Aggregate`` chained), state, changes, refresh, prioritize, and close.
 - **Composed** (decision D12 as amended): ``FilteredTreeQuery``, ``GroupedTreeQuery``,
   ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, which fdu has no projection
-  for. A read of one materializes every entry of its exact native version as one image
-  (``Flat`` pages of full rows, each read with ``expected=`` that version, so no image
-  mixes versions) and asks the Python provider's projections of it
-  (:class:`~metabrowser.inventory_engine.providers.python_inventory.ImageProjector`). A
-  query whose ``max_work`` is below the entry count answers the typed limit before
-  anything is read, which bounds the image; one image is kept, while its version is
-  fdu's current one; and :meth:`FduInventoryHandle.compositions` counts each. The list
-  of composed kinds may only shrink.
+  for. A read of one asks the Python provider's projections
+  (:class:`~metabrowser.inventory_engine.providers.python_inventory.ImageProjector`) of
+  one image of every retained entry at the read's exact native version. A query whose
+  ``max_work`` is below the entry count answers the typed limit before anything is read,
+  which bounds the image. One image is kept, and moved forward to the next read's
+  version from fdu's change journal rather than read again (``_patch_image``); it is
+  built in pieces no version needs to outlive (``_build_image``), and answers only once
+  every entry in it is of the read's version (``_HeldImage``).
+  :meth:`FduInventoryHandle.compositions` counts each. The list of composed kinds may
+  only shrink.
 - **Derived**: ``DiagnosticsQuery`` (state and the root's rollup), and a file-less
   directory's ``empty`` fact, from bounded ``Tree`` probes bundled into reads of
   ``NATIVE_MAX_PROJECTIONS``, since fdu's rollup counts files and not symlinks.
@@ -41,10 +43,10 @@ import os
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import AsyncGenerator, Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Final, cast
@@ -76,6 +78,7 @@ from metabrowser.inventory_engine.contract import (
     EntryProjection,
     EntryQuery,
     EntryType,
+    FilteredTreeQuery,
     Freshness,
     IndexProgress,
     IndexState,
@@ -151,7 +154,12 @@ NATIVE_MAX_CONTINUATIONS: Final = 128
 # 1,651 (median 1,371, at most 2,247), over 100 commits each from `changes()`
 # (2026-11-30). A 4 KiB slot holds three such commits, so the default queue of 1,024
 # slots, 4 MiB, keeps about three times the history of the Python provider's 1,024
-# batches of one refresh each.
+# batches of one refresh each. It is also how far back the held composed image can be
+# patched from (`_patch_image`); past it the next composed read builds the image once.
+# Measured on a 3,000-file root by polling from its first version every 200 appends
+# (2026-11-30): observed, one file appended to 20 times a second, the default journal
+# kept 5,141 to 5,267 commits, 8 minutes of appends, before that poll reset; unobserved,
+# with each append refreshed, 4,200 to 4,500 commits, three to an append.
 JOURNAL_BYTES_PER_QUEUE_SLOT: Final = 4_096
 # How long one poll of fdu's journal blocks. `close()` and an iterator's cancellation
 # join an in-flight poll, which fdu cannot cancel (F25), so this bounds both.
@@ -164,29 +172,62 @@ CHANGE_POLL_S: Final = 0.25
 # to on a 20,000-file synthetic corpus (2026-11-30): at 2 versions a second every
 # composed read completed, the slowest in 2.1 s, building one image in about 0.5 s; at 15
 # a second none did, since an image takes longer than a version lives, and no budget
-# would help (mb-5f6h patches the image from the journal instead). The budget is past
-# the slow case that succeeds. The envelope this leaves is in the engine document.
+# would help, which is why the held image is patched from the journal instead
+# (`_patch_image`): the budget now covers a first image, and one read again after a
+# change too large to patch. The envelope this leaves is in the engine document.
 RETRY_FIRST_S: Final = 0.005
 RETRY_MAX_S: Final = 0.2
 RETRY_BUDGET_S: Final = 5.0
 # Reads run on pools that `close()` joins, so none touches the native handle after it
 # closes, and a read waiting to retry waits on the event loop, holding no worker. Reads
 # take a pool by what one attempt can cost: one native call or a few takes the read
-# pool; a catalog, or a directory page larger than fdu's, chains native pages and takes
-# the chain pool; a composed kind builds an image and takes the compose pool, where
-# composed reads serialize on that one image anyway. A plain read so never waits behind
-# a chained or composed one: with four full-catalog reads retrying under churn, an entry
-# read waited up to 5.2 s on the shared pool (50,000 files, 5 appends a second,
-# 2026-11-30).
+# pool, the continuation of a composed tree among them, which is the projector's
+# retained rows; a catalog, or a directory page larger than fdu's, chains native pages
+# and takes the chain pool; a composed kind takes the compose pool. A plain read so
+# never waits behind a chained or composed one: with four full-catalog reads retrying
+# under churn, an entry read waited up to 5.2 s on the shared pool (50,000 files, 5
+# appends a second, 2026-11-30).
+#
+# The compose pool has one worker, because composed reads share the one image. An
+# attempt reads fdu's version in its first native call and patches the image to it in
+# its next few, and must do both before fdu moves; on one worker nothing of another
+# read's comes between them. With two, an attempt read its version and then waited for
+# the image behind another's projection, 250 ms for a filtered tree of 50,000 files
+# while a version lived 50 ms: 30 of 167 reads started over, four readers at 20 appends
+# a second (2026-11-30). Projection holds the interpreter lock, so a second worker
+# added no throughput to lose.
 READ_WORKERS: Final = 4
 CHAIN_WORKERS: Final = 2
-COMPOSE_WORKERS: Final = 2
+COMPOSE_WORKERS: Final = 1
 # The probe that decides `empty` for a directory holding no file: `Tree` pages of its
 # whole subtree, as large as fdu allows, so that one page nearly always ends the probe
 # and a probe a leaf stops early rarely leaves a continuation record behind to evict
 # one a reader holds; past this many pages `empty` is unknown (`None`), never guessed.
 EMPTY_PROBE_ROWS: Final = NATIVE_MAX_PAGE_ROWS
 EMPTY_PROBE_PAGES: Final = 4
+# The most paths one patch of the held image reads again, changed entries and their
+# ancestors together: as many as one native page of an image holds, so a patch never
+# reads more than a page of a build would, and past it the image is built again. Each
+# path is one `Lookup`, `NATIVE_MAX_PROJECTIONS` to a native read pinned to the read's
+# version, so the bound is also how long a patch needs fdu to hold that version.
+# Measured on 50,000 files (CPython 3.13, fdu 0.6.0, a shared four-processor Linux
+# machine, 2026-11-30): a `Lookup` costs 21 to 24 microseconds a path, so 86 ms pinned
+# at the bound, and a whole patch about 50 a path with conversion and storing, 0.23 s
+# at 4,506 paths, against 1.1 s to build the image at 22 microseconds an entry. A patch
+# so costs less than a build while it reads under about two fifths of the entries,
+# which the bound keeps it to for any root past some 10,000. A patch also reads no more
+# paths than the smallest `max_work` among the queries it answers, as the entry count,
+# which a build reads, is held below it.
+PATCH_MAX_PATHS: Final = NATIVE_MAX_PAGE_ROWS
+# A directory with more direct children than one native page holds is the one piece of
+# an image that needs fdu to hold a version, for the pages of its listing; this many
+# tries at it before the read starts over and builds again. A judgment from two
+# measurements on the same machine (2026-11-30): a listing of 4,200 children, two native
+# pages, took 38 ms (median of 20, at most 50), and one file appended to 20 times a
+# second moved fdu's version about 11 times a second, about 90 ms apart, so a try fails
+# about two times in five and four in a row about one time in forty
+# (`test_a_wide_folder_is_listed_again_when_fdu_moves_between_its_pages`).
+WIDE_LISTING_ATTEMPTS: Final = 4
 # Attempts to read a moving state and its issues at one version before a reset.
 ISSUE_READ_ATTEMPTS: Final = 8
 # How much `.gitignore` fdu applies: by default it refuses a file holding a line over
@@ -231,6 +272,7 @@ _SETTLED = frozenset(
 _UNFINISHED = frozenset({fdu.CoverageReason.BUILDING, fdu.CoverageReason.BUDGET})
 # What a read answers before a gated root has opened its native index.
 _EMPTY_IMAGE: Final = ProjectorImage(sequence=0, entries=(), files=0, directories=0)
+_NO_WORK: Final = WorkCounters()
 
 
 class _VersionMovedError(Exception):
@@ -445,6 +487,105 @@ def _ancestors(path: str) -> Iterable[str]:
         yield path
 
 
+def _without_frames[E: BaseException](error: E) -> E:
+    """*error* and the errors it was raised from, without their tracebacks.
+
+    A read that found its version moved waits before it starts over, and the move is
+    kept for that wait as the cause of the refusal a last attempt raises. Its frames
+    would keep alive everything the attempt held when it ended, a build's rows among
+    them, through the wait and the next attempt.
+    """
+
+    pending: list[BaseException | None] = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        current.__traceback__ = None
+        pending += [current.__cause__, current.__context__]
+    return error
+
+
+def _adjust(counts: dict[str, int], path: str, delta: int) -> None:
+    value = counts.get(path, 0) + delta
+    if value:
+        counts[path] = value
+    else:
+        counts.pop(path, None)
+
+
+@dataclass(slots=True)
+class _HeldImage:
+    """What the adapter keeps of the one image the projector holds: the fdu versions its
+    entries were read at, and the two facts about them that decide a file-less
+    directory's `empty` and that no retained entry carries.
+
+    Every entry was read at a version from `since` to `sequence`, so the image is one
+    version's exactly when the two are equal (:attr:`exact`). An image built while fdu
+    moved spans several, and the patch that reads again every path fdu's journal names
+    after `since` makes it the later version's (`_patch_image`).
+
+    fdu's rollup counts files, so only a symlink can make a file-less directory hold a
+    leaf, and only a directory whose listing fdu could not complete can make it unknown.
+    Both are kept as sets, with a count for each directory above one, so that a whole
+    image and a patched one decide `empty` by the one rule (:meth:`empty`).
+
+    `uncharged` is the native work spent on the image that no read has been charged
+    yet: a build that fdu moved during is kept for the next attempt's patch, and the
+    first read answered from the image is charged for both (:meth:`charge`).
+    """
+
+    since: int
+    sequence: int
+    final: bool
+    uncharged: WorkCounters = field(default_factory=WorkCounters)
+    symlinks: set[str] = field(default_factory=set)
+    incomplete: set[str] = field(default_factory=set)
+    # For each directory: the symlinks below it, and the incomplete directories at or
+    # below it. A directory with neither has no key.
+    symlinks_below: dict[str, int] = field(default_factory=dict)
+    incomplete_below: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def exact(self) -> bool:
+        return self.since == self.sequence
+
+    def charge(self, work: WorkCounters = _NO_WORK) -> WorkCounters:
+        """*work* with the work no read has been charged yet, which this takes."""
+
+        charged, self.uncharged = _sum_work(self.uncharged, work), WorkCounters()
+        return charged
+
+    def note(self, path: str, *, symlink: bool, incomplete: bool) -> None:
+        """Record what the entry at *path* is now: a symlink, a directory whose listing
+        is incomplete, or neither (any other entry, or none)."""
+
+        if symlink != (path in self.symlinks):
+            delta = 1 if symlink else -1
+            (self.symlinks.add if symlink else self.symlinks.discard)(path)
+            for ancestor in _ancestors(path):
+                _adjust(self.symlinks_below, ancestor, delta)
+        if incomplete != (path in self.incomplete):
+            delta = 1 if incomplete else -1
+            (self.incomplete.add if incomplete else self.incomplete.discard)(path)
+            _adjust(self.incomplete_below, path, delta)
+            for ancestor in _ancestors(path):
+                _adjust(self.incomplete_below, ancestor, delta)
+
+    def empty(self, path: str) -> bool | None:
+        """Whether the file-less directory at *path* holds nothing: not when a symlink
+        is below it, unknown when a listing at or below it is incomplete, and so
+        otherwise."""
+
+        if path in self.symlinks_below:
+            return False
+        if path in self.incomplete_below:
+            return None
+        return True
+
+
 @dataclass(frozen=True, slots=True)
 class _LedgerEntry:
     identity: tuple[object, ...]
@@ -505,10 +646,13 @@ class FduInventoryHandle:
         self._projector = ImageProjector(
             config=config, version_for=self._version, max_retained_rows=seams.max_retained_rows
         )
-        # Held across building an image, loading it, and projecting from it, so one image
-        # is loaded at a time and the projector has one caller.
+        # Held across building or patching an image and projecting from it, so one
+        # image is loaded at a time and the projector has one caller: the one compose
+        # worker, a read before the gated open, or `close()`.
         self._projector_lock = threading.Lock()
-        self._image: ProjectorImage | None = None
+        # The image the projector holds, or `None` when it holds none. Written only by
+        # `_materialize` and `close()`, under `_projector_lock`.
+        self._image: _HeldImage | None = None
         self._directories_indexed = 0
         # Why native observation is not running although the config asked for it, or
         # `None`. Set once at open and never cleared: the handle is degraded for life (D5).
@@ -530,9 +674,10 @@ class FduInventoryHandle:
 
     def compositions(self) -> dict[str, int]:
         """How many times this handle composed or worked around each thing, by name:
-        images built and reused, their pages and rows, each composed kind, retries,
-        chained pages, chunked reads, and `empty` probes. Logged at debug level when the
-        handle closes."""
+        images built, patched, and reused, their native reads, rows, and patched paths,
+        the builds fdu moved during (`images_across_versions`), why a patch gave way to
+        a build (`image_rebuild_*`), each composed kind, retries, chained pages, chunked
+        reads, and `empty` probes. Logged at debug level when the handle closes."""
 
         with self._counts_lock:
             return dict(self._counts)
@@ -1109,7 +1254,7 @@ class FduInventoryHandle:
         return replace(result, metrics=metrics)
 
     def _executor_for(self, request: ReadRequest) -> ThreadPoolExecutor:
-        if any(isinstance(query, COMPOSED_QUERY_TYPES) for query in request.queries):
+        if self._uses_image(request):
             return self._compose_executor
         if any(
             isinstance(query, CatalogQuery)
@@ -1132,8 +1277,21 @@ class FduInventoryHandle:
         try:
             result = self._read_once(request)
         except _VersionMovedError as moved:
-            return _Attempt(result=None, moved=moved, cpu_ns=time.thread_time_ns() - started)
+            return _Attempt(
+                result=None, moved=_without_frames(moved), cpu_ns=time.thread_time_ns() - started
+            )
         return _Attempt(result=result, moved=None, cpu_ns=time.thread_time_ns() - started)
+
+    @staticmethod
+    def _uses_image(request: ReadRequest) -> bool:
+        """Whether *request* is answered from the image: it asks a composed kind, and is
+        not the continuation of one, which is the projector's retained rows."""
+
+        return any(
+            isinstance(query, COMPOSED_QUERY_TYPES)
+            and not (isinstance(query, FilteredTreeQuery) and query.after is not None)
+            for query in request.queries
+        )
 
     def _read_held(self, request: ReadRequest) -> ReadResult:
         """A read before the gated native open: the empty index at sequence 0."""
@@ -1803,29 +1961,251 @@ class FduInventoryHandle:
         *,
         final: bool,
         root_entry: fdu.Entry | None,
+        total_entries: int,
+        max_paths: int,
         state: IndexState,
         diagnostics: ProviderDiagnostics,
-    ) -> None:
-        """Make the projector's image the one of *version*, at *state* and *diagnostics*:
-        the one held, when it is that version's, or a new one.
+    ) -> WorkCounters:
+        """Make the projector's image the one of exactly *version*, or raise
+        `_VersionMovedError`, and return the native work that took, which the read is
+        charged. Called with `_projector_lock` held.
 
-        The image held before, of another version, is released first, so at most one is in
-        memory. Called with `_projector_lock` held. Rebuilding is what makes churn this
-        provider's limit; patching the held image forward from fdu's change journal
-        (mb-5f6h) replaces `_build_image` here, and nothing else reads an image's rows.
+        The invariant, which `_HeldImage` names: each of the projector's entries is
+        fdu's retained entry at some version from `since` to `sequence`, converted by
+        `_contract_entry` and `_image_entry`, so with the two equal the image is that
+        version's. Three steps keep it and nothing else writes the image. The image
+        exactly at *version* is used as it is. An older one, or one built across several
+        versions, is patched to *version* from fdu's journal (`_patch_image`), which
+        reads again at *version* every path changed after `since`, at most *max_paths*
+        of them, or changes nothing; and fdu's own counts at *version* are the check
+        that the patch kept the image whole. Otherwise the held image is released, so
+        at most one is in memory, and one is built (`_build_image`); built while fdu
+        moved, it is kept for the patch of the next attempt and this one starts over.
+        An image never moves backward: one already past *version* means fdu has moved
+        on from this read's version, and the read starts over, or, pinned, is refused.
         """
 
-        cached = self._image
-        if cached is not None:
-            if cached.sequence == version.sequence:
+        held = self._image
+        work = WorkCounters()
+        if held is not None:
+            if held.exact and held.sequence == version.sequence:
                 self._count("image_reuses")
                 self._projector.restate(state=state, diagnostics=diagnostics)
-                return
+                return held.charge()
+            if held.sequence > version.sequence:
+                raise _VersionMovedError()
+            reason, work = self._patch_image(
+                index, held, version, final=final, root_entry=root_entry, max_paths=max_paths
+            )
+            if reason is None and not self._counts_agree(total_entries, root_entry):
+                # An image that kept an entry fdu dropped, or missed one, is built again
+                # rather than served.
+                reason = "count_mismatch"
+                LOG.warning("a patched fdu image disagreed with fdu's counts; building it again")
+            if reason is None:
+                self._projector.restate(state=state, diagnostics=diagnostics)
+                return held.charge(work)
+            self._count(f"image_rebuild_{reason}")
+            work = held.charge(work)
             self._image = None
             self._projector.release()
-        image = self._build_image(index, version, final=final, root_entry=root_entry)
+            del held
+        image, built, build_work = self._build_image(
+            index, version, final=final, root_entry=root_entry
+        )
+        self._count("images")
+        self._count("image_rows", len(image.entries))
         self._projector.load(image, state=state, diagnostics=diagnostics)
-        self._image = image
+        del image  # The projector holds the entries now, and nothing else does.
+        built.uncharged = _sum_work(work, build_work)
+        piecewise = final and root_entry is not None
+        if piecewise and built.exact and not self._counts_agree(total_entries, root_entry):
+            # A build read in pieces that disagrees with fdu's counts at the version it
+            # was read at is a fault in the pieces, not in fdu: the pinned whole read
+            # is the definition of fdu's image at a version, so it answers instead.
+            self._count("image_rebuild_build_count_mismatch")
+            LOG.warning("an fdu image read in pieces disagreed with fdu's counts; reading it whole")
+            self._projector.release()
+            rows, flat_work = self._flat_rows(index, version, root_entry=root_entry)
+            image, built = self._image_of(
+                rows, since=version.sequence, sequence=version.sequence, final=final
+            )
+            del rows
+            self._projector.load(image, state=state, diagnostics=diagnostics)
+            del image
+            built.uncharged = _sum_work(_sum_work(work, build_work), flat_work)
+        self._image = built
+        if not built.exact:
+            # fdu moved while the image was read. It is kept, and the next attempt's
+            # patch makes it that attempt's version.
+            self._count("images_across_versions")
+            raise _VersionMovedError()
+        return built.charge()
+
+    def _counts_agree(self, total_entries: int, root_entry: fdu.Entry | None) -> bool:
+        """Whether the projector's image counts what fdu counts at the read's version:
+        its retained entries (`Diagnostics.entries`), and the root rollup's files and
+        directories, the root among the directories as `_read_once` counts them."""
+
+        if root_entry is None or root_entry.rollup is None:
+            return False
+        return self._projector.counts() == (
+            total_entries,
+            root_entry.rollup.all.files,
+            self._directories_indexed,
+        )
+
+    def _patch_image(
+        self,
+        index: fdu.OpenedIndex,
+        held: _HeldImage,
+        version: fdu.EngineVersion,
+        *,
+        final: bool,
+        root_entry: fdu.Entry | None,
+        max_paths: int,
+    ) -> tuple[str | None, WorkCounters]:
+        """Make the held image, read at versions from `held.since` on, exactly
+        *version*'s, and return the native work that took.
+
+        The reason is `None` when the image is now *version*'s, or why it cannot be
+        patched and must be built again, in which case nothing was changed; raises
+        `_VersionMovedError` when fdu has moved past *version*, again with nothing
+        changed.
+
+        fdu's journal holds every commit after `held.since`, each with its exact
+        changes (`Commit.changes`: one for every entry inserted, updated, removed, or
+        moved across the ignore partition, a removed subtree entry by entry) and its
+        state transitions. A poll whose terminal version is *version* therefore names
+        every path whose entry differs between any two versions the image was read at
+        or *version*, and the directories above them are the only others whose totals
+        or `empty` can. An entry the journal does not name is the same at every one of
+        those versions. Each named path is read at *version* itself (`Lookup` with
+        `expected=`), so what is stored is that version's entry and never a value
+        carried from a change record: a path changed twice is read once, as it ended.
+        A patch reads at most `PATCH_MAX_PATHS` paths and at most *max_paths*, the
+        smallest `max_work` among the queries it answers, so the work it is charged
+        stays within what they allow, as a build's does.
+        """
+
+        work = WorkCounters()
+        if not (held.final and final):
+            # Before discovery ends an image carries no aggregates, and it moves at
+            # every batch discovered.
+            return "discovering", work
+        if root_entry is None:
+            return "no_root", work
+        limit = min(PATCH_MAX_PATHS, max_paths)
+        paths: set[str] = set()
+        commits = 0
+        after = replace(version, sequence=held.since)
+        while after.sequence < version.sequence:
+            try:
+                poll = _translate(index.changes, after, timeout=0)
+            except VersionUnavailableError:
+                return "cursor_unknown", work
+            work = _sum_work(work, _work(poll.work))
+            if poll.outcome.kind is not fdu.ChangeOutcomeKind.CHANGES:
+                # A reset: the journal no longer reaches back to the held image.
+                return "journal_reset", work
+            if poll.version.sequence != version.sequence or poll.cursor.sequence <= after.sequence:
+                # fdu is past this read's version, which it no longer holds to be read at.
+                raise _VersionMovedError()
+            for commit in poll.outcome.commits:
+                natives = [change.path for change in commit.changes]
+                natives += [
+                    transition.path for transition in commit.state if transition.path is not None
+                ]
+                for native in natives:
+                    canonical = self._canonical(native)
+                    if canonical is None:
+                        return "unrepresentable_path", work
+                    if canonical not in paths:
+                        paths.add(canonical)
+                        paths.update(_ancestors(canonical))
+                if len(paths) > limit:
+                    return "too_many_paths", work
+            commits += len(poll.outcome.commits)
+            # One poll has so far delivered every commit up to fdu's version; a poll
+            # that stops short is followed from its cursor.
+            after = poll.cursor
+        # The root was read at *version* by the read's own first call.
+        paths.discard("")
+        ordered = sorted(paths)
+        lookups: list[fdu.Projection] = []
+        for canonical in ordered:
+            native_path = native_inventory_path(canonical)
+            if native_path is None:
+                return "unrepresentable_path", work
+            lookups.append(fdu.Lookup(native_path))
+        found: list[fdu.Entry | None] = []
+        for offset in range(0, len(lookups), NATIVE_MAX_PROJECTIONS):
+            # Close waits for at most one read of `NATIVE_MAX_PROJECTIONS` lookups.
+            self._ensure_open()
+            try:
+                response = _translate(
+                    index.read,
+                    *lookups[offset : offset + NATIVE_MAX_PROJECTIONS],
+                    expected=version,
+                )
+            except VersionUnavailableError as error:
+                raise _VersionMovedError() from error
+            work = _sum_work(work, _work(response.work))
+            for result in response.results:
+                if not isinstance(result, fdu.LookupResult):
+                    return "lookup_refused", work
+                knowledge = result.value
+                if knowledge.kind is fdu.KnowledgeKind.PRESENT and knowledge.value is not None:
+                    found.append(knowledge.value)
+                elif knowledge.kind is fdu.KnowledgeKind.ABSENT:
+                    found.append(None)
+                else:
+                    # Unknown is neither retained nor known gone; only a whole read
+                    # says which entries fdu holds there.
+                    return "lookup_unknown", work
+        present: list[fdu.Entry] = [root_entry]
+        removals: list[str] = []
+        for canonical, entry in zip(ordered, found, strict=True):
+            if entry is None:
+                removals.append(canonical)
+            elif _canonical_portable(entry.portable_path) != canonical:
+                # The journal and the entry spell this path differently, so the image
+                # cannot be keyed by what the journal names.
+                return "path_spelling", work
+            else:
+                present.append(entry)
+        converted = [self._contract_entry(entry, final=True) for entry in present]
+        # Everything that can refuse or raise has happened: from here the held facts
+        # and the projector's entries move together, in memory, to *version*.
+        for canonical in removals:
+            held.note(canonical, symlink=False, incomplete=False)
+        for entry, contract in zip(present, converted, strict=True):
+            held.note(
+                contract.path,
+                symlink=contract.type is EntryType.SYMLINK,
+                incomplete=contract.type is EntryType.DIRECTORY
+                and entry.children_complete is False,
+            )
+        self._projector.patch(
+            sequence=version.sequence,
+            upserts=[self._image_entry(contract, held) for contract in converted],
+            removals=removals,
+        )
+        held.since = held.sequence = version.sequence
+        self._count("image_patches")
+        self._count("image_patch_commits", commits)
+        self._count("image_patch_paths", len(present) + len(removals))
+        return None, work
+
+    @staticmethod
+    def _image_entry(entry: InventoryEntry, held: _HeldImage) -> InventoryEntry:
+        """*entry* as an image holds it: a file-less directory's `empty` decided from
+        the whole image, which holds every entry and so needs no probe."""
+
+        if entry.type is not EntryType.DIRECTORY or entry.total_files:
+            return entry
+        empty = held.empty(entry.path)
+        return entry if entry.empty is empty else replace(entry, empty=empty)
 
     def _build_image(
         self,
@@ -1834,25 +2214,165 @@ class FduInventoryHandle:
         *,
         final: bool,
         root_entry: fdu.Entry | None,
-    ) -> ProjectorImage:
-        """Every retained entry at exactly *version*, or `_VersionMovedError`.
+    ) -> tuple[ProjectorImage, _HeldImage, WorkCounters]:
+        """Every retained entry, and the native work reading them took.
 
-        `ceil(entries / 4096)` native reads, each pinned to *version*: a read that finds
-        the version gone ends the image, so no image mixes versions. A handle that starts
-        closing ends the build at its next page, so `close()` never waits out an image.
+        Once discovery has ended, a subtree at a time, each native read at whatever
+        version fdu holds then: an image of the versions from *version* to the last
+        read's, which `_patch_image` makes one version's. No read is pinned, so a build
+        needs no version to outlive it, which under churn none does. A directory's
+        rollup says how many entries are below it: one that fits a native page is read
+        whole (`Tree` to any depth), and a larger one is listed one level, alone in its
+        native read, and its directories planned the same way. Subtrees are packed to
+        about a page of rows a read, `NATIVE_MAX_PROJECTIONS` at most, and each read
+        checks for `close()` first, so close waits for at most one page. A directory
+        that is gone or no longer one when its read comes changed after *version*, so
+        the journal names it and the patch reads it; the same holds for anything that
+        changes under a piece already read.
+
+        Before discovery ends an image has no aggregates to patch, and fdu moves at
+        every batch it discovers, so it is read in `Flat` pages pinned to *version*
+        (`_flat_rows`), as one would be read whole, and a moved version ends it at its
+        next page.
         """
+
+        if not final or root_entry is None:
+            rows, work = self._flat_rows(index, version, root_entry=root_entry)
+            image, held = self._image_of(
+                rows, since=version.sequence, sequence=version.sequence, final=final
+            )
+            return image, held, work
+        page = fdu.Page(limit=NATIVE_MAX_PAGE_ROWS, max_work=NATIVE_MAX_PAGE_WORK)
+        held = _HeldImage(since=version.sequence, sequence=version.sequence, final=True)
+        entries: dict[str, InventoryEntry] = {}
+        work = WorkCounters()
+        # Directories to list one level, and (directory, rows expected) to read whole.
+        listings: deque[Path] = deque()
+        subtrees: deque[tuple[Path, int]] = deque()
+
+        def plan(directory: fdu.Entry) -> None:
+            rollup = directory.rollup
+            below = None if rollup is None else rollup.all.files + rollup.all.dirs
+            if below is None or below > NATIVE_MAX_PAGE_ROWS:
+                listings.append(directory.path)
+            else:
+                subtrees.append((directory.path, max(below, 1)))
+
+        self._collect(entries, held, (root_entry,))
+        plan(root_entry)
+        while listings or subtrees:
+            self._ensure_open()
+            batch: list[tuple[Path, bool]] = []
+            if listings:
+                batch.append((listings.popleft(), False))
+            else:
+                expected_rows = 0
+                while (
+                    subtrees
+                    and len(batch) < NATIVE_MAX_PROJECTIONS
+                    and (not batch or expected_rows + subtrees[0][1] <= NATIVE_MAX_PAGE_ROWS)
+                ):
+                    path, below = subtrees.popleft()
+                    batch.append((path, True))
+                    expected_rows += below
+            response = _translate(
+                index.read,
+                *(
+                    fdu.Tree(path=path, page=page, depth=fdu.Bound.ALL if whole else 1)
+                    for path, whole in batch
+                ),
+            )
+            self._remember(response.version)
+            self._count("image_reads")
+            work = _sum_work(work, _work(response.work))
+            held.sequence = max(held.sequence, response.version.sequence)
+            for (path, whole), result in zip(batch, response.results, strict=True):
+                if isinstance(result, fdu.RefusedResult) and (
+                    result.reason is fdu.RefusalReason.NOT_A_DIRECTORY
+                ):
+                    continue  # No longer a directory: changed after *version*.
+                if not isinstance(result, fdu.TreeResult):
+                    raise InventoryContractError(
+                        "fdu answered an image piece with another projection"
+                    )
+                tree = result.value.value
+                if tree is None:
+                    continue  # Gone: changed after *version*.
+                found = tree.rows
+                if tree.next is not None:
+                    if whole:
+                        # More below it than its rollup counts, which leaves out symlinks.
+                        listings.append(path)
+                        continue
+                    found, read_at, listed = self._wide_listing(index, path, page)
+                    work = _sum_work(work, listed)
+                    held.sequence = max(held.sequence, read_at)
+                self._collect(entries, held, found)
+                if not whole:
+                    for row in found:
+                        if row.kind is fdu.EntryKind.DIR:
+                            plan(row)
+        return self._finish(entries, held), held, work
+
+    def _wide_listing(
+        self, index: fdu.OpenedIndex, path: Path, page: fdu.Page
+    ) -> tuple[list[fdu.Entry], int, WorkCounters]:
+        """The children of a directory with more than a native page of them, the version
+        they were read at, and the native work that took: the one piece of an image
+        whose pages need one version, tried `WIDE_LISTING_ATTEMPTS` times before the
+        read starts over."""
+
+        work = WorkCounters()
+        for _attempt in range(WIDE_LISTING_ATTEMPTS):
+            self._ensure_open()
+            self._count("image_wide_listings")
+            response = _translate(index.read, fdu.Tree(path=path, page=page, depth=1))
+            work = _sum_work(work, _work(response.work))
+            rows: list[fdu.Entry] = []
+            result = response.results[0]
+            while True:
+                if not isinstance(result, fdu.TreeResult) or result.value.value is None:
+                    if not rows:
+                        # Gone, or no longer a directory, since it was planned.
+                        return [], response.version.sequence, work
+                    break  # Its continuation went with its version.
+                tree = result.value.value
+                rows.extend(tree.rows)
+                if tree.next is None:
+                    return rows, response.version.sequence, work
+                self._ensure_open()
+                try:
+                    following = _translate(
+                        index.read,
+                        fdu.Continue(continuation=tree.next, page=page),
+                        expected=response.version,
+                    )
+                except VersionUnavailableError:
+                    break
+                work = _sum_work(work, _work(following.work))
+                result = following.results[0]
+        raise _VersionMovedError()
+
+    def _flat_rows(
+        self, index: fdu.OpenedIndex, version: fdu.EngineVersion, *, root_entry: fdu.Entry | None
+    ) -> tuple[list[fdu.Entry], WorkCounters]:
+        """Every retained entry at exactly *version*, or `_VersionMovedError`, and the
+        native work reading them took: `Flat` pages, each pinned to *version*, which
+        needs fdu to hold one version for as long as the pages take. A handle that
+        starts closing ends the read at its next page."""
 
         page = fdu.Page(limit=NATIVE_MAX_PAGE_ROWS, max_work=NATIVE_MAX_PAGE_WORK)
         projection: fdu.Projection = fdu.Flat(shape=fdu.RowShape.FULL, page=page)
         rows: list[fdu.Entry] = [] if root_entry is None else [root_entry]
-        pages = 0
+        work = WorkCounters()
         while True:
             self._ensure_open()
-            pages += 1
+            self._count("image_pages")
             try:
                 response = _translate(index.read, projection, expected=version)
             except VersionUnavailableError as error:
                 raise _VersionMovedError() from error
+            work = _sum_work(work, _work(response.work))
             result = response.results[0]
             if isinstance(result, fdu.LimitResult):
                 raise InventoryContractError("fdu refused an image page within its own bound")
@@ -1862,66 +2382,55 @@ class FduInventoryHandle:
                 raise InventoryContractError("fdu answered the image page with another projection")
             rows.extend(result.value.rows)
             if result.value.next is None:
-                break
+                return rows, work
             projection = fdu.Continue(continuation=result.value.next, page=page)
-        image = self._image_of(rows, version=version, final=final)
-        self._count("images")
-        self._count("image_pages", pages)
-        self._count("image_rows", len(image.entries))
-        return image
 
-    def _image_of(
-        self, rows: Sequence[fdu.Entry], *, version: fdu.EngineVersion, final: bool
-    ) -> ProjectorImage:
-        """*rows* as an image, every file-less directory's `empty` decided from it.
+    def _collect(
+        self, entries: dict[str, InventoryEntry], held: _HeldImage, rows: Iterable[fdu.Entry]
+    ) -> None:
+        """Add *rows* to an image being made, converted as they arrive so that no native
+        row outlives its read, with the facts `_HeldImage` keeps of each."""
 
-        The image holds the whole index, so no probe is needed: a directory with a leaf
-        below it is not empty, one whose listing, or a listing below which, fdu could not
-        complete is unknown, and any other file-less directory is empty.
-        """
+        for row in rows:
+            entry = self._contract_entry(row, final=held.final)
+            entries[entry.path] = entry
+            if held.final:
+                held.note(
+                    entry.path,
+                    symlink=entry.type is EntryType.SYMLINK,
+                    incomplete=entry.type is EntryType.DIRECTORY and row.children_complete is False,
+                )
 
-        entries: list[InventoryEntry] = []
-        for position, row in enumerate(rows):
-            if position % NATIVE_MAX_PAGE_ROWS == 0:
-                self._ensure_open()
-            entries.append(self._contract_entry(row, final=final))
-        if not final:
-            return ProjectorImage(
-                sequence=version.sequence,
-                entries=entries,
-                files=sum(entry.type is EntryType.FILE for entry in entries),
-                directories=sum(entry.type is EntryType.DIRECTORY for entry in entries),
-            )
-        leaf_above: set[str] = set()
-        unknown_above: set[str] = set()
+    def _finish(self, entries: dict[str, InventoryEntry], held: _HeldImage) -> ProjectorImage:
+        """The image of *entries*, at `held.sequence`: every file-less directory's
+        `empty` decided by `_HeldImage.empty`, as a patch decides it."""
+
         files = directories = 0
-        for row, entry in zip(rows, entries, strict=True):
+        for path, entry in entries.items():
             if entry.type is EntryType.FILE:
                 files += 1
             elif entry.type is EntryType.DIRECTORY:
                 directories += 1
-                if row.children_complete is False:
-                    unknown_above.add(entry.path)
-                    unknown_above.update(_ancestors(entry.path))
-            if entry.type is not EntryType.DIRECTORY:
-                for ancestor in _ancestors(entry.path):
-                    if ancestor in leaf_above:
-                        break
-                    leaf_above.add(ancestor)
-        for position, entry in enumerate(entries):
-            if entry.type is not EntryType.DIRECTORY or entry.total_files:
-                continue
-            if entry.path in leaf_above:
-                empty: bool | None = False
-            elif entry.path in unknown_above:
-                empty = None
-            else:
-                empty = True
-            if entry.empty is not empty:
-                entries[position] = replace(entry, empty=empty)
+                if held.final:
+                    entries[path] = self._image_entry(entry, held)
         return ProjectorImage(
-            sequence=version.sequence, entries=entries, files=files, directories=directories
+            sequence=held.sequence,
+            entries=list(entries.values()),
+            files=files,
+            directories=directories,
         )
+
+    def _image_of(
+        self, rows: Sequence[fdu.Entry], *, since: int, sequence: int, final: bool
+    ) -> tuple[ProjectorImage, _HeldImage]:
+        """*rows*, every retained entry, as an image and what is held of it."""
+
+        held = _HeldImage(since=since, sequence=sequence, final=final)
+        entries: dict[str, InventoryEntry] = {}
+        for offset in range(0, len(rows), NATIVE_MAX_PAGE_ROWS):
+            self._ensure_open()
+            self._collect(entries, held, rows[offset : offset + NATIVE_MAX_PAGE_ROWS])
+        return self._finish(entries, held), held
 
     def _compose(
         self,
@@ -1935,6 +2444,10 @@ class FduInventoryHandle:
         state: IndexState,
         diagnostics: ProviderDiagnostics,
     ) -> tuple[dict[str, ProjectionResult], WorkCounters]:
+        """*queries* projected from the image of *version*, and the work charged: each
+        query's projection, as the Python provider charges it, and once for the read the
+        native work of bringing the image to *version* (`_materialize`)."""
+
         results: dict[str, ProjectionResult] = {}
         work = WorkCounters()
         pending: list[ComposedQuery] = []
@@ -1955,14 +2468,17 @@ class FduInventoryHandle:
         if not pending:
             return results, work
         with self._projector_lock:
-            self._materialize(
+            image_work = self._materialize(
                 index,
                 version,
                 final=final,
                 root_entry=root_entry,
+                total_entries=total_entries,
+                max_paths=min(query.max_work for query in pending),
                 state=state,
                 diagnostics=diagnostics,
             )
+            work = _sum_work(work, image_work)
             for query in pending:
                 projection, spent = self._projector.project(query)
                 results[query.query_id] = projection

@@ -746,21 +746,22 @@ def test_the_retry_deadline_counts_the_wait_for_a_worker(
 def test_close_ends_an_image_build_at_its_next_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`close()` waits for no whole image: a build checks at every page whether the
-    handle is closing, so close takes at most one page, and the read is closed."""
+    """`close()` waits for no whole image: a build checks before every native read, each
+    about a page of rows, whether the handle is closing, so close takes at most one,
+    and the read is closed."""
 
     root = _tree(tmp_path, 3 * NATIVE_MAX_PAGE_ROWS)
     page_s = 0.4
     translate = fdu_inventory._translate
 
-    def slow_continuations(function: Callable[..., object], /, *args: object, **kwargs: object):
-        if any(isinstance(argument, fdu.Continue) for argument in args):
+    def slow_pages(function: Callable[..., object], /, *args: object, **kwargs: object):
+        if any(isinstance(argument, fdu.Tree) for argument in args):
             time.sleep(page_s)
         return translate(function, *args, **kwargs)
 
     async def run() -> tuple[float, BaseException | None]:
         handle = await _open(InventoryProvider.FDU, root)
-        monkeypatch.setattr(fdu_inventory, "_translate", slow_continuations)
+        monkeypatch.setattr(fdu_inventory, "_translate", slow_pages)
         building = asyncio.create_task(
             handle.read(ReadRequest(queries=(RollupQuery(query_id="r"),)))
         )

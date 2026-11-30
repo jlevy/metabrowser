@@ -419,6 +419,7 @@ FDU_CONFORMANCE := \
 	tests/test_inventory_provider_contract.py \
 	tests/test_inventory_seams.py \
 	tests/test_fdu_provider.py \
+	tests/test_fdu_image_patch.py \
 	tests/test_image_projector.py \
 	tests/test_provider_differences.py
 FDU_TESTS := \
