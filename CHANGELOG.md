@@ -8,6 +8,10 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ## 0.15.0
 
+- Skip work on closed Folder Overview Details during indexing.
+  When opened, Details shows the latest file-type totals and continues updating with the
+  scan.
+
 - Frontmatter Tree and Source fit short excerpts to their content and scroll longer
   excerpts within the pane.
   Tree opens at the document’s top-level fields, and Source supports horizontal
