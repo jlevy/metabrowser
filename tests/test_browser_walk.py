@@ -419,6 +419,7 @@ def test_tree_dump_honors_inventory_provider_selection(
 ) -> None:
     monkeypatch.setenv("METABROWSER_INVENTORY_PROVIDER", "unavailable-provider")
     with pytest.raises(
-        UnknownInventoryProviderError, match="METABROWSER_INVENTORY_PROVIDER is not an inventory"
+        UnknownInventoryProviderError,
+        match="METABROWSER_INVENTORY_PROVIDER 'unavailable-provider' is not an inventory",
     ):
         asyncio.run(build_tree_envelope(tmp_path))

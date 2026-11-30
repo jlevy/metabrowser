@@ -1026,10 +1026,15 @@ The first of these that names one chooses it:
    ([Choosing the App or a Browser](#choosing-the-app-or-a-browser) shows the file);
 4. otherwise the default.
 
-The flag and the variable ignore case; `config.yml` takes the name exactly.
+The flag and the variable ignore case; `config.yml` takes the name exactly, and refuses
+one in other capitals with its spelling.
 A name no engine has stops the command before anything is served or read, with
-[status](#exit-status) 2 for the flag and 1, one `Error:` line, for the variable or
-`config.yml`; nothing falls back to another engine.
+[status](#exit-status) 2 for the flag and 1, one `Error:` line that repeats the value,
+for the variable or `config.yml`; nothing falls back to another engine.
+An engine this build knows that a package extra adds, and that is not installed, stops
+the command the same way, with the step that adds the extra to the install: passing
+`--extra NAME` to `uv sync` in a source checkout, or a `uv tool install` that names it
+beside any other extra you use.
 A `config.yml` that cannot be read, such as one that is not YAML or one in a
 configuration directory other users can read, does not stop the command: when neither
 the flag nor the variable chooses, the default serves, `provider_source` says `default`,
