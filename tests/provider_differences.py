@@ -123,8 +123,8 @@ DIGEST_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[DigestDifference, ...
             "no-repo",
             _IGNORE_ROUTES,
             "mb-8u6t",
-            "outside a Git repository the Python provider still applies a .gitignore and "
-            "fdu does not; which rule holds is D2",
+            "outside a Git repository the Python provider applies no .gitignore, and fdu "
+            "applies every .gitignore below the root; which rule holds is D2",
         ),
         DigestDifference(
             "repo-subdirectory",
@@ -132,6 +132,21 @@ DIGEST_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[DigestDifference, ...
             "mb-77tq",
             "serving a repository subdirectory, the Python provider applies the .gitignore "
             "files above the served root and fdu reads none of them (F21, under D2)",
+        ),
+        DigestDifference(
+            "directory-glob",
+            frozenset(
+                {
+                    "/api/tree?depth=3",
+                    "/api/tree?depth=3&group_by=type",
+                    "/api/rollup?path=&depth=3",
+                    "/api/recent?window=all",
+                }
+            ),
+            "mb-8u6t",
+            "a rule matching what is inside a directory, such as **/gen/**, ignores the "
+            "directory itself too for git check-ignore and the Python provider, and only "
+            "what is inside it for fdu, so the directory reads unignored there",
         ),
         DigestDifference(
             "backslash",

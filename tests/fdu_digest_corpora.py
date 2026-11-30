@@ -2,9 +2,10 @@
 
 Each builder writes one tree under a directory it is given and returns the root to
 serve. Together they hold the shapes two providers have answered differently: ignore
-rules outside a repository and above a served subdirectory (D2), a POSIX backslash in a
-name (D10), symlinks, empty folders, a hidden folder, compound extensions, and a percent
-sign; a synthetic corpus of the benchmark's shape; and a copy of this repository.
+rules outside a repository and above a served subdirectory (D2), a rule that matches
+what is inside a directory, a POSIX backslash in a name (D10), symlinks, empty folders,
+a hidden folder, compound extensions, and a percent sign; a synthetic corpus of the
+benchmark's shape; and a copy of this repository.
 """
 
 from __future__ import annotations
@@ -84,6 +85,18 @@ def backslash(base: Path) -> Path:
     return _pinned(root)
 
 
+def directory_glob(base: Path) -> Path:
+    """A rule that matches what is inside a directory, `**/gen/**`, which git applies to
+    the directory itself too (`git check-ignore` names `x/gen/`)."""
+
+    root = base / "directory-glob"
+    _repository(root)
+    (root / "other").mkdir()
+    (root / "other" / ".gitignore").write_text("**/gen/**\n", encoding="utf-8")
+    _write(root, "other/x/gen/y/z.c", "other/x/keep.c", "top.c")
+    return _pinned(root)
+
+
 def mixed(base: Path) -> Path:
     """Symlinks, empty folders, a hidden folder, compound extensions, and odd names."""
 
@@ -130,6 +143,7 @@ CORPORA: Final[Mapping[str, Callable[[Path], Path]]] = {
     "no-repo": no_repo,
     "repo-subdirectory": repo_subdirectory,
     "backslash": backslash,
+    "directory-glob": directory_glob,
     "mixed": mixed,
     "synthetic": synthetic,
     "repository": repository_copy,
