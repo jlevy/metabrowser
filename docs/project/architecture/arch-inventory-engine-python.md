@@ -165,6 +165,20 @@ and test fixtures use `conftest.SyntheticIndexWriter` for the same reason.
 
 - **The children index is maintained**, so a rollup or tree expansion reads only the
   buckets on its own path.
+- **Directory totals are restated, not shifted.** After a live write, a removal, or a
+  rewalk, `_update_ancestor_aggregates` sets each finalized ancestor’s totals from the
+  descendant counters, which a write moves once per indexed file.
+  A rewalk awaits while it walks, so a delta taken before the walk would count a new
+  directory twice once a second refresh, or a live write inside it, had counted it first
+  (`tests/test_browser_inventory.py::test_concurrent_rewalks_of_one_new_directory_count_it_once`).
+  A rewalk also sets each folder it finalizes, the rewalked folder included, from the
+  counters rather than from the walk’s own sums, so a file another writer stored after
+  the walk listed its folder counts there as it does above
+  (`tests/test_browser_inventory.py::test_a_rewalked_folder_counts_a_file_its_walk_missed`).
+  The boot walk keeps its own sums; the end-of-walk repair restates from the counters
+  any folder whose finalization a concurrent refresh made stale.
+  A rewalk does not remove indexed children it no longer finds, so until their delete
+  arrives a folder and those above it still count them.
 - **Subtree aggregates are evicted, not rebuilt.** A write drops the changed path and
   its ancestors; sibling subtrees stay valid, so a rollup recomputes only what moved.
   Eviction walks the whole ancestor chain, recording an epoch even for a directory that
@@ -197,11 +211,6 @@ and test fixtures use `conftest.SyntheticIndexWriter` for the same reason.
   batches, of which one refresh of one file is one
   (`test_replay_capacity_counts_the_stores_own_batches`); a cursor older than the
   history, or from another session, gets a reset.
-- **A directory’s `mtime_ns` stays at its discovered value.** A live change moves
-  `newest_mtime_ns` up the ancestors (`_update_ancestor_aggregates`) but not `mtime_ns`,
-  which the contract makes equal to it;
-  `test_a_live_change_moves_a_directory_mtime_with_its_newest_file` records the gap as
-  an expected failure.
 
 ## Work Charges
 

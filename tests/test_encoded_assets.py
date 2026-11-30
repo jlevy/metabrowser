@@ -127,7 +127,7 @@ def test_an_asset_under_the_floor_is_sent_as_it_is(
     tmp_path: Path, store: EncodedAssets, compressions: list[int]
 ) -> None:
     (tmp_path / "small.js").write_text("small();\n")
-    app, tree = _live_app(tmp_path)
+    app, tree = _asset_app(tmp_path, live=True)
     stamp = tree.stamp()
     assert stamp is not None
     tiny = TestClient(app).get(f"/static/small.js?v={stamp.digests['small.js']}", headers=GZIP)
@@ -208,8 +208,8 @@ def test_the_bound_is_in_bytes_over_both_encodings() -> None:
     asyncio.run(run())
 
 
-def _live_app(root: Path) -> tuple[Starlette, StampedTree]:
-    tree = StampedTree(root, live=True)
+def _asset_app(root: Path, *, live: bool) -> tuple[Starlette, StampedTree]:
+    tree = StampedTree(root, live=live)
     app = Starlette(
         routes=[Mount("/static", app=StampedStaticFiles(directory=root, tree=tree))],
         middleware=[
@@ -223,12 +223,47 @@ def _live_app(root: Path) -> tuple[Starlette, StampedTree]:
     return app, tree
 
 
+def test_prepared_stylesheet_uses_the_cache_and_still_checks_the_stamp(
+    tmp_path: Path,
+    store: EncodedAssets,
+    compressions: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stylesheet = tmp_path / "styles.css"
+    content = b"body { display: grid; }\n" * 90
+    stylesheet.write_bytes(content)
+    app, tree = _asset_app(tmp_path, live=False)
+    stamp = tree.stamp()
+    assert stamp is not None
+    digest = stamp.digests["styles.css"]
+    tree.prepare_stylesheet("styles.css", precompress=True)
+    assert compressions == [len(content)] and store.holds(digest, "gzip")
+
+    def unexpected_read() -> bytes:
+        pytest.fail("the first request for the prepared stylesheet read its bytes again")
+
+    monkeypatch.setattr(asset_stamps, "file_loader", lambda *_: unexpected_read)
+    client = TestClient(app)
+    address = f"/static/styles.css?v={digest}"
+    first = client.get(address, headers=GZIP)
+    assert first.content == content
+    assert first.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert first.headers["content-encoding"] == "gzip"
+
+    edited = b"body { display: flex; }\n" * 90
+    stylesheet.write_bytes(edited)
+    after_edit = client.get(address, headers=GZIP)
+    assert after_edit.content == edited
+    assert after_edit.headers["cache-control"] == "no-cache"
+    assert compressions == [len(content)]
+
+
 def test_an_edit_in_a_live_tree_is_a_new_key_and_the_old_bytes_are_never_sent_for_it(
     tmp_path: Path, store: EncodedAssets
 ) -> None:
     asset = tmp_path / "a.js"
     asset.write_text("one();\n" * 400)
-    app, tree = _live_app(tmp_path)
+    app, tree = _asset_app(tmp_path, live=True)
     client = TestClient(app)
     before = tree.stamp()
     assert before is not None

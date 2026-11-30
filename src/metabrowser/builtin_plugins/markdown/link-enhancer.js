@@ -1,6 +1,5 @@
 import { findElementById, MAX_ENHANCED_TARGETS, matchingDescendants } from "./dom-traversal.js";
-import { localizeGithubUrl } from "./github-localizer.js";
-import { createTrustedStandardLinkResolutionContext, gitPathWireForDisplayPath } from "./links.js";
+import { createTrustedStandardLinkResolutionContext } from "./links.js";
 import { acquireMarkdownWorkerClient } from "./markdown-worker-client.js";
 import {
   holdImage,
@@ -27,6 +26,15 @@ const RESOURCE_ATTRIBUTES = Object.freeze([
 /** @typedef {Readonly<{path: string, query?: string, fragment?: string}>} NavigationTarget */
 
 /**
+ * The title an author gave each in-app link, once its link card says it and the link no
+ * longer carries it (`enhanceRenderedLinks`), so a later pass over the same link, as a
+ * published route's is, still has it.
+ *
+ * @type {WeakMap<Element, string>}
+ */
+const authorTitles = new WeakMap();
+
+/**
  * Enhance the safe HTML emitted by KPress with Metabrowser navigation semantics.
  *
  * The plugin decides what an authored link names, and the shell decides how that target is
@@ -38,12 +46,14 @@ const RESOURCE_ATTRIBUTES = Object.freeze([
  * 2. Exact resolution (`links.js`): relative, `./`, `../`, and leading-slash targets resolve
  *    from the source document as GitHub resolves them. A missing target keeps its URL and
  *    opens the ordinary not-found state; nothing guesses by basename. Media goes through
- *    `/raw`.
- * 3. GitHub localization (`github-localizer.js`): a `github.com` blob or tree URL opens
- *    locally only when the served repository's identity, which `repository_context.py`
- *    reads from Git metadata with bounded reads and no Git process, proves it names the
- *    served tree: origin, branch or exact revision, and served subdirectory. Anything
- *    unproven stays an outbound link.
+ *    `/raw`, except an embedded PDF, which is the pdf plugin's card with a link to the
+ *    PDF's view (`mountPdfEmbed`); a link to a PDF opens its view, as any file's does.
+ * 3. Repository links (`static/repository-links.js`, *repositoryLinks* below): a `github.com` link into the served repository opens in Metabrowser when
+ *    its page exists here and shows the same thing, as the served repository's identity
+ *    (`repository_context.py`, read from Git metadata with bounded reads and no Git
+ *    process) proves: a file or folder on the served branch or commit, the repository's
+ *    root, a pull request and its Changes and Checks, a commit, and the pull request list.
+ *    Anything unproven, another branch among it, stays an outbound link.
  * 4. Published-site routes (`project-adapters.js`): with an MkDocs, Docusaurus, or Jekyll
  *    configuration at the served root, a published route such as `/guide/` maps to the
  *    source document behind it; it stays inert until the pinned catalog pass decides.
@@ -56,7 +66,19 @@ const RESOURCE_ATTRIBUTES = Object.freeze([
  * @param {HTMLElement} container
  * @param {string} sourcePath
  * @param {MetabrowserPublicSdk} mb
- * @param {{eventTarget?: Pick<Window, "addEventListener" | "removeEventListener">, schedule?: (callback: FrameRequestCallback) => number, cancel?: (handle: number) => void, signal?: AbortSignal, enhancementBudget?: ReturnType<typeof createMarkdownEnhancementBudget>, reconciliation?: ReturnType<typeof createMarkdownReconciliationCoordinator>, transclusionBudget?: ReturnType<typeof import("./transclusion.js").createTransclusionBudget>, transclusionChain?: ReadonlyArray<ReturnType<typeof import("./transclusion.js").transclusionKey>>, rawVersions?: unknown, pagePath?: string, workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner}=} options
+ * @param {{eventTarget?: Pick<Window, "addEventListener" | "removeEventListener">, schedule?: (callback: FrameRequestCallback) => number, cancel?: (handle: number) => void, signal?: AbortSignal, enhancementBudget?: ReturnType<typeof createMarkdownEnhancementBudget>, reconciliation?: ReturnType<typeof createMarkdownReconciliationCoordinator>, transclusionBudget?: ReturnType<typeof import("./transclusion.js").createTransclusionBudget>, transclusionChain?: ReadonlyArray<ReturnType<typeof import("./transclusion.js").transclusionKey>>, rawVersions?: unknown, pagePath?: string, workerClient?: import("./markdown-worker-client.js").MarkdownWorkerRunner, repositoryLinks?: MetabrowserRepositoryLinksRuntime | null}=} options
+ *   `repositoryLinks` is what a link into the served repository opens
+ *   (`metabrowser.loadRepositoryLinks`), which `rendered.js` loads beside the render; without
+ *   it, as on a page with no GitHub identity, such a link stays as written.
+ *   Each link the document opens in Metabrowser has its link card, the tooltip that says
+ *   what the link opens, on every page, with or without that runtime: registered through the
+ *   SDK (`mb.previewLink`, static/plugin-sdk-views.js) with *container*, whose cards
+ *   `dispose` puts away: a link to a file or folder by its path, a wiki link, a PDF's View,
+ *   and a `github.com` link the resolver opens here; and so has each link to another site,
+ *   whose card says where it goes. A link to a place in the same document has none: it opens
+ *   no other page. A title the author gave a link with a card moves into its card, so the
+ *   reader never sees two tooltips, and assistive technology still reads it; a link with
+ *   none keeps its title.
  *   `rawVersions` is the render's `raw_versions`: the version of each served file it
  *   embeds, by identity, which that file's address carries.
  *   `pagePath` is the path of the page that shows this document as its own, when that is
@@ -79,9 +101,19 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
     sourceKind,
   );
   const pagePath = options.pagePath ?? sourcePath;
+  const repositoryLinks = options.repositoryLinks ?? null;
   const preserveFragmentOnlyHrefs = isCurrentDocument(pagePath, mb.navigation.current());
   /** @type {WeakMap<Element, NavigationTarget>} */
   const internalTargets = new WeakMap();
+  /**
+   * Each link into a pull request's, the list's, or a commit's page, by its address, which
+   * a plain click asks the shell to open in place (`navigation.openRoute`).
+   *
+   * @type {WeakMap<Element, string>}
+   */
+  const routeTargets = new WeakMap();
+  /** The PDF cards this document drew, disposed with it. @type {Set<{dispose: () => void}>} */
+  const pdfEmbeds = new Set();
   const ownsReconciliation = !options.reconciliation;
   const reconciliation =
     options.reconciliation ||
@@ -94,6 +126,49 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
   const admittedTargets = admission.elements;
   let disposed = false;
   let fragmentFrame = 0;
+
+  /**
+   * Give *anchor*, a link this document opens in Metabrowser or one to another site, its
+   * link card, saying the title its author gave it, which then leaves the link: its own, or
+   * else an image's inside it, as `[![d](d.png "Its title")](x.md)` writes one. Every title
+   * inside the link leaves it too, since each would be a second tooltip over the card, and
+   * the SDK keeps the card's for assistive technology and gives all of them back when the
+   * link's card ends (`takeAuthorTitles`). A link the SDK gives no card, such as a mail
+   * link, keeps its titles, and a download, which saves the file rather than opening its
+   * page, has none.
+   *
+   * @param {Element} anchor
+   * @param {MetabrowserLinkPreviewTarget} target
+   */
+  function previewLink(anchor, target) {
+    if (anchor.hasAttribute("download")) {
+      return;
+    }
+    const authorTitle =
+      anchor.getAttribute("title") ??
+      authorTitles.get(anchor) ??
+      Array.from(anchor.querySelectorAll("[title]"), (element) =>
+        element.getAttribute("title"),
+      ).find(Boolean) ??
+      null;
+    if (mb.previewLink(container, anchor, target, { authorTitle })) {
+      if (authorTitle !== null) {
+        authorTitles.set(anchor, authorTitle);
+      }
+      mb.takeAuthorTitles(anchor, authorTitle);
+    }
+  }
+
+  /**
+   * A document's own link to a file or folder, by the path it names, opens that file of the
+   * tree the document is in: here, as a link to the served commit does.
+   *
+   * @param {Element} anchor
+   * @param {NavigationTarget} target
+   */
+  function previewPath(anchor, target) {
+    previewLink(anchor, Object.freeze({ kind: "view", target, localization: "revision" }));
+  }
 
   /** @param {unknown} intent @param {(resolved: ReturnType<typeof standardLinks.resolve>) => void} commit */
   function resolveStandard(intent, commit) {
@@ -131,6 +206,7 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
             // pass decides; otherwise a click before the first continuation can
             // navigate to a transient, incorrect target.
             internalTargets.delete(anchor);
+            mb.forgetPreview(anchor);
             disableTarget(anchor, "href", "pending", "published-route-pending");
             reconciliationScope.published(
               { authoredTarget, resolvedPath: resolved.path },
@@ -140,23 +216,34 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
             applyInternalAnchor(anchor, authoredTarget, resolved, null);
           }
         } else if (resolved.status === "external") {
-          const localized = localizeGithubUrl(authoredTarget, mb.repository);
-          if (localized) {
-            // A pin addresses its tree by GitPath wire, as every internal link on it does.
-            const target = navigationTarget(
-              sourceKind === "git_revision"
-                ? { ...localized, path: gitPathWireForDisplayPath(localized.path) }
-                : localized,
-            );
+          const localized =
+            repositoryLinks?.localize(authoredTarget, mb.repository, {
+              sourceKind,
+            }) ?? null;
+          // A document has no text context, so the answer is in-app or nothing. An in-app
+          // page does not leave the page, so it loses what an inert render gives an outside
+          // link, once its address is spelled; a plain click on a `/view/` target, spelled
+          // in the GitPath wire on a pin, then opens it here, and one on a pull request's,
+          // the list's, or a commit's page opens that page in place, as the shell opens it.
+          // Its card says what it opens, and that a link to the served branch opens the
+          // served working tree.
+          if (localized?.kind === "view") {
+            const target = navigationTarget(localized.target);
             anchor.setAttribute("href", mb.navigation.href(target));
-            anchor.setAttribute("data-metabrowser-github-localization", localized.localization);
-            if (localized.localization === "working-tree" && !anchor.hasAttribute("title")) {
-              anchor.setAttribute(
-                "title",
-                "Open the corresponding path in the currently served working tree.",
-              );
-            }
             internalTargets.set(anchor, target);
+          } else if (localized?.kind === "route") {
+            anchor.setAttribute("href", localized.href);
+            routeTargets.set(anchor, localized.href);
+          }
+          if (localized?.kind === "view" || localized?.kind === "route") {
+            anchor.removeAttribute("target");
+            anchor.removeAttribute("rel");
+            anchor.setAttribute("data-metabrowser-github-localization", localized.localization);
+            previewLink(anchor, localized);
+          } else {
+            // It leaves for another site, and its card says which: a mail or phone link names
+            // none, and keeps what it had.
+            previewLink(anchor, { kind: "external", url: anchor.getAttribute("href") ?? "" });
           }
           mb.decorateExternalLink(/** @type {HTMLElement} */ (anchor));
         } else {
@@ -176,6 +263,7 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
   function applyInternalAnchor(anchor, authoredTarget, resolved, adapted) {
     if (adapted && adapted.status !== "internal") {
       internalTargets.delete(anchor);
+      mb.forgetPreview(anchor);
       disableTarget(anchor, "href", adapted.status, adapted.reason);
       return;
     }
@@ -194,6 +282,9 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
       anchor.removeAttribute("data-metabrowser-link-adapter");
     }
     internalTargets.set(anchor, target);
+    if (!sameDocument) {
+      previewPath(anchor, target);
+    }
     mb.decorateExternalLink(/** @type {HTMLElement} */ (anchor));
   }
 
@@ -219,6 +310,23 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
           syntax: "html",
         },
         (resolved) => {
+          if (
+            resolved.status === "internal" &&
+            resolved.mediaKind === "pdf" &&
+            (tagName === "img" || tagName === "object")
+          ) {
+            // Never a viewer in a document, and never `/raw`: the card, linking to the view.
+            const embed = mountPdfEmbed(
+              resource,
+              mb,
+              navigationTarget({ path: normalizedFilePath(resolved.path) }),
+              authoredFileName(authoredTarget),
+              registerInternal,
+            );
+            pdfEmbeds.add(embed);
+            resource.replaceWith(embed.element);
+            return;
+          }
           if (resolved.status === "internal") {
             const version = rawVersions.get(normalizedFilePath(resolved.path));
             const href = rawResourceHref(resolved, version);
@@ -242,39 +350,46 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
     }
   }
 
-  const wiki = enhanceWikiLinks(
-    container,
-    sourcePath,
-    mb,
-    (element, target) => {
-      internalTargets.set(element, target);
-    },
-    {
-      budget: options.transclusionBudget,
-      cancel,
-      chain: options.transclusionChain,
-      enhancementBudget,
-      reconciliation,
-      reconciliationScope,
-      schedule,
-      signal: options.signal,
-      workerClient,
-      elements: admittedTargets.filter((element) => element.hasAttribute("data-mb-wiki-target")),
-      enhanceNested: (nestedContainer, nestedSourcePath, nestedOptions) =>
-        enhanceRenderedLinks(nestedContainer, nestedSourcePath, mb, {
-          cancel,
-          enhancementBudget,
-          eventTarget,
-          reconciliation,
-          schedule,
-          signal: nestedOptions.signal,
-          transclusionBudget: nestedOptions.budget,
-          transclusionChain: nestedOptions.chain,
-          rawVersions: nestedOptions.rawVersions,
-          workerClient,
-        }),
-    },
-  );
+  /** A wiki link's, or a PDF's link to its view. @param {Element} anchor @param {NavigationTarget} target */
+  function registerInternal(anchor, target) {
+    internalTargets.set(anchor, target);
+    previewPath(anchor, target);
+  }
+
+  const wiki = enhanceWikiLinks(container, sourcePath, mb, registerInternal, {
+    budget: options.transclusionBudget,
+    cancel,
+    chain: options.transclusionChain,
+    embedPdf: (template, target, name) =>
+      mountPdfEmbed(
+        template,
+        mb,
+        navigationTarget({ path: normalizedFilePath(target.path) }),
+        name,
+        registerInternal,
+      ),
+    enhancementBudget,
+    reconciliation,
+    reconciliationScope,
+    schedule,
+    signal: options.signal,
+    workerClient,
+    elements: admittedTargets.filter((element) => element.hasAttribute("data-mb-wiki-target")),
+    enhanceNested: (nestedContainer, nestedSourcePath, nestedOptions) =>
+      enhanceRenderedLinks(nestedContainer, nestedSourcePath, mb, {
+        cancel,
+        enhancementBudget,
+        eventTarget,
+        reconciliation,
+        schedule,
+        signal: nestedOptions.signal,
+        transclusionBudget: nestedOptions.budget,
+        transclusionChain: nestedOptions.chain,
+        rawVersions: nestedOptions.rawVersions,
+        repositoryLinks,
+        workerClient,
+      }),
+  });
 
   /** @param {Event} event */
   function handleClick(event) {
@@ -285,15 +400,21 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
     while (element && element !== container) {
       if (element instanceof Element) {
         const target = internalTargets.get(element);
-        if (target) {
+        const route = routeTargets.get(element);
+        if (target || route !== undefined) {
           const anchor = /** @type {HTMLAnchorElement} */ (element);
           if (anchor.hasAttribute("download") || notSameBrowsingContext(anchor)) {
             return;
           }
-          event.preventDefault();
-          void mb.navigation.open(target).catch((error) => {
-            console.warn("Could not open Markdown link", error);
-          });
+          if (target) {
+            event.preventDefault();
+            void mb.navigation.open(target).catch((error) => {
+              console.warn("Could not open Markdown link", error);
+            });
+          } else if (route !== undefined && mb.navigation.openRoute(route)) {
+            // A page the shell cannot open in place yet is the browser's to follow.
+            event.preventDefault();
+          }
           return;
         }
         element = element.parentElement;
@@ -354,7 +475,14 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
         return;
       }
       disposed = true;
+      // Its links' cards, and the one up on any of them (docs/design-system.md, "A Surface
+      // Puts Away Only Its Own Tooltip"); a transclusion's own enhancer puts away its own.
+      mb.disposePreviews(container);
       wiki.dispose();
+      for (const embed of pdfEmbeds) {
+        embed.dispose();
+      }
+      pdfEmbeds.clear();
       reconciliationScope.dispose();
       if (ownsReconciliation) {
         reconciliation.dispose();
@@ -412,6 +540,109 @@ function navigationTarget(resolved) {
 }
 
 /**
+ * The pdf plugin's `mountPdfCard` (builtin_plugins/pdf/card.js), as `mb.plugins.load("pdf")`
+ * answers it.
+ *
+ * @typedef {(host: HTMLElement, options: {path: string, name: string, links: HTMLElement[]}) => {dispose: () => void}} MountPdfCard
+ */
+
+/**
+ * Draw a PDF the document embeds, in place of *replaced*: `![](report.pdf)` and
+ * `<img src="report.pdf">`, an `<object>` of one, and `![[report.pdf]]`
+ * (wiki-enhancer.js). A document never starts the browser's viewer, which is the file
+ * page's alone, and never addresses `/raw`: the slot holds the pdf plugin's card, the
+ * first page as an image the server drew, the file's name, and one link, View, to the
+ * PDF's view in Metabrowser. The image is not a link (card.js).
+ *
+ * Until the card mounts, and for good when the plugin cannot load, the slot holds a plain
+ * link to the view named by the file. Both links are *register*ed, so a plain click opens
+ * the view through `mb.navigation` and a modified click is the browser's. The plugin
+ * loads on the first PDF a page embeds (`requires = ["pdf"]` in manifest.toml), so a
+ * document with none never fetches it. The load settles after the caller returns, so an
+ * inert render's slot is in the page's document by then (inert-render.js), and the card
+ * is built there.
+ *
+ * @param {Element} replaced
+ * @param {MetabrowserPublicSdk} mb
+ * @param {NavigationTarget} target The PDF's view.
+ * @param {string} name The file's name, as the document names it.
+ * @param {(anchor: Element, target: NavigationTarget) => void} register
+ * @returns {{element: HTMLElement, dispose: () => void}}
+ */
+function mountPdfEmbed(replaced, mb, target, name, register) {
+  const slot = replaced.ownerDocument.createElement("span");
+  slot.setAttribute("class", "metabrowser-pdf-embed");
+  slot.setAttribute("data-metabrowser-pdf-embed", "link");
+  const fallback = pdfViewLink(slot.ownerDocument, mb, target, name, register);
+  slot.append(fallback);
+  /** @type {{dispose: () => void} | null} */
+  let card = null;
+  let disposed = false;
+  const plugins = mb.plugins;
+  if (typeof plugins?.load === "function") {
+    // A load that throws at once is a page without the plugin, as one that rejects is.
+    void new Promise((resolve) => resolve(plugins.load("pdf")))
+      .then((pdf) => {
+        const mount = /** @type {{mountPdfCard?: MountPdfCard} | undefined} */ (pdf)?.mountPdfCard;
+        if (disposed || typeof mount !== "function") {
+          return;
+        }
+        const view = pdfViewLink(slot.ownerDocument, mb, target, "View", register);
+        card = mount(slot, { path: target.path, name, links: [view] });
+        fallback.remove();
+        slot.setAttribute("data-metabrowser-pdf-embed", "card");
+      })
+      .catch(() => {
+        // The link to the view stays, so the PDF is still a click away.
+      });
+  }
+  return {
+    element: slot,
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      card?.dispose();
+      card = null;
+    },
+  };
+}
+
+/**
+ * A plain link to a PDF's view, labelled *label*.
+ *
+ * @param {Document} doc
+ * @param {MetabrowserPublicSdk} mb
+ * @param {NavigationTarget} target
+ * @param {string} label
+ * @param {(anchor: Element, target: NavigationTarget) => void} register
+ */
+function pdfViewLink(doc, mb, target, label, register) {
+  const anchor = doc.createElement("a");
+  anchor.setAttribute("href", mb.navigation.href(target));
+  anchor.textContent = label;
+  register(anchor, target);
+  return anchor;
+}
+
+/**
+ * The file's name in an authored address: its last segment, decoded, without its query
+ * or fragment.
+ *
+ * @param {string} authoredTarget
+ */
+function authoredFileName(authoredTarget) {
+  const path = authoredTarget.split("#", 1)[0].split("?", 1)[0];
+  const leaf = (path.endsWith("/") ? path.slice(0, -1) : path).split("/").at(-1) || path;
+  try {
+    return decodeURIComponent(leaf);
+  } catch {
+    return leaf;
+  }
+}
+
+/**
  * A served file's address, with the version the render gave it when it gave one.
  *
  * @param {{path: string, fragment?: string}} resolved
@@ -448,7 +679,9 @@ function rawVersionsOf(value) {
 function disableTarget(element, attribute, status, reason) {
   if (!element.hasAttribute("data-metabrowser-link-status")) {
     // The status explanation borrows the title only while the target is
-    // disabled; keep the author's tooltip to restore.
+    // disabled; keep the author's tooltip to restore. A disabled link opens no
+    // page, so it has no link card (`previewLink`), and this explanation is the
+    // one tooltip it has, as an unresolved embed's or wiki link's is.
     const authoredTitle = element.getAttribute("title");
     if (authoredTitle !== null) {
       element.setAttribute("data-metabrowser-authored-title", authoredTitle);
@@ -457,7 +690,10 @@ function disableTarget(element, attribute, status, reason) {
   element.removeAttribute(attribute);
   element.setAttribute("data-metabrowser-link-status", status);
   element.setAttribute("aria-disabled", "true");
-  element.setAttribute("title", `${destinationStatusMessage(status)} (${reason}).`);
+  // The reason code is data for a test or an agent, not the tooltip's
+  // (docs/design-system-messages.md).
+  element.setAttribute("data-metabrowser-link-reason", reason);
+  element.setAttribute("title", `${destinationStatusMessage(status)}.`);
   if (element.tagName.toLowerCase() === "a" && !element.hasAttribute("tabindex")) {
     element.setAttribute("tabindex", "0");
     element.setAttribute("data-metabrowser-managed-tabindex", "true");
@@ -485,6 +721,7 @@ function clearDisabledTarget(element) {
   }
   element.removeAttribute("aria-disabled");
   element.removeAttribute("data-metabrowser-link-status");
+  element.removeAttribute("data-metabrowser-link-reason");
   const authoredTitle = element.getAttribute("data-metabrowser-authored-title");
   if (authoredTitle === null) {
     element.removeAttribute("title");

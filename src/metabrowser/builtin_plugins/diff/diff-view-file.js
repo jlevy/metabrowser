@@ -55,6 +55,7 @@
  *   switch changes the served pin first.
  * @property {string} label The control's text.
  * @property {string} detail What following it does, for its tooltip and accessible name.
+ * @property {boolean} [commitOnly] Open the comparison's pinned commit without selecting a ref.
  */
 
 /**
@@ -109,9 +110,14 @@ const VIEW_PREFIX = "/view/";
 export const VIEW_FILE_LABEL = "View file";
 export const VIEW_ON_BRANCH_LABEL = "View on branch";
 
-/** @param {string} commit */
+/**
+ * A commit as every line names one, in this module's tooltips and refusals, which are
+ * text: the SDK's `shortCommit` (docs/design-system.md, "Short Commit IDs").
+ *
+ * @param {string} commit
+ */
 function short(commit) {
-  return commit.slice(0, 12);
+  return window.metabrowser.shortCommit(commit);
 }
 
 /**
@@ -213,31 +219,32 @@ export function describeViewFile(side, href, page) {
 /**
  * Why a switch did not happen, in the ref selector's words for the same answers.
  *
- * @param {string} commit
- * @param {number} status
  * @param {unknown} body
  */
-export function switchRefusal(commit, status, body) {
+export function switchRefusal(body) {
   const record = /** @type {{code?: unknown} | null} */ (
     body !== null && typeof body === "object" ? body : null
   );
   const code = record !== null && typeof record.code === "string" ? record.code : "";
-  const at = short(commit);
+  // The sentence names no commit and no code: the control says which commit, and the
+  // answer's code is an agent's (docs/design-system-messages.md).
   if (code === "selection_pending") {
-    return `The mirror is fetching ${at}; try again when the fetch ends.`;
+    return "This commit is still being fetched. Try again shortly.";
   }
   if (code === "selection_not_found") {
-    return `Commit ${at} is not in the mirror, and its origin does not have it.`;
+    return "This commit is not on the origin.";
   }
   if (code === "selection_fetch_failed") {
-    return `Commit ${at} is not in the mirror, and fetching it failed.`;
+    return "This commit could not be fetched. Try again.";
   }
   if (code === "ref_moved") {
     // Only a pull request's switch names the ref it is served under (`under`), and the
     // server says it moved when the page was drawn for an earlier head than its ref's.
-    return "This pull request's head has moved; reload to see the newer changes.";
+    return "This pull request's head has moved; reload the page to see the newer changes.";
   }
-  return `Could not switch to ${at} (${code || `HTTP ${status}`}).`;
+  // The answer's status and code are in its JSON, which the network panel and
+  // `metab --api` show.
+  return "Could not open this commit. Try again.";
 }
 
 /**
@@ -301,7 +308,7 @@ export function createPinSwitch(host) {
       holding = false;
       return {
         kind: "refused",
-        message: switchRefusal(selection.oid, response.status, response.body),
+        message: switchRefusal(response.body),
       };
     }
     const answer = /** @type {{view_href?: unknown} | null} */ (response.body);
@@ -382,6 +389,29 @@ export function createViewFileOpener(host, options = {}) {
         ];
   }
 
+  /** @param {Record<string, unknown>} change @param {Record<string, unknown>} resolved */
+  function fullFileAction(change, resolved) {
+    const side = viewFileSide(change, resolved);
+    if (host.kind !== "pin" || side === null) {
+      return null;
+    }
+    const href = host.href(side.address);
+    return href === null
+      ? null
+      : {
+          ...describeViewFile(side, href, {
+            kind: host.kind,
+            pin: host.pin,
+            branch: null,
+            // A notice can stay visible through a pin change in another tab. Always
+            // open the comparison's commit, including when it is still the current pin.
+            pinChanged: true,
+          }),
+          label: "Open full file",
+          commitOnly: true,
+        };
+  }
+
   /**
    * Switch the served pin to an action's commit and go to its file there.
    *
@@ -395,7 +425,7 @@ export function createViewFileOpener(host, options = {}) {
     const outcome = await host.pinSwitch.switchTo(
       {
         oid: action.commit,
-        ...(host.branch === null ? {} : { under: host.branch }),
+        ...(host.branch === null || action.commitOnly ? {} : { under: host.branch }),
         view: action.href,
       },
       () => !disposed,
@@ -413,6 +443,7 @@ export function createViewFileOpener(host, options = {}) {
 
   return Object.freeze({
     actions,
+    fullFileAction,
     switchTo,
     switching: () => host.pinSwitch.switching(),
     dispose() {

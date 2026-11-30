@@ -69,14 +69,22 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+import typer.rich_utils
 from click import unstyle
 
 import metabrowser
 from devtools.check_parity import IN_PROCESS_COMMAND
 from metabrowser import mirror_refresh
+from metabrowser.builtin_plugins.github.gh import forget_account
+from metabrowser.builtin_plugins.github.gh_status import forget_github_status
 from metabrowser.cache import records
 from metabrowser.cache.acquire import PublishedSource
-from metabrowser.cache.identity import cache_slug, repository_store_id, source_identity
+from metabrowser.cache.identity import (
+    cache_slug,
+    repository_store_id,
+    source_identity,
+    store_key_candidates,
+)
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, classify_root_argument
@@ -144,6 +152,14 @@ def _compare(path: Path, actual: str, *, hint: str) -> None:
 def check_golden(name: str, actual: str) -> None:
     """Compare *actual* to ``tests/golden/<name>``; ``make golden-update`` rewrites it."""
 
+    # PR envelopes carry actual elapsed time. Preserve their clock, answer counts,
+    # bytes and provider in transcripts, but do not pin the duration of a stub process.
+    actual = re.sub(
+        r'("status_unavailable": [^\n]+,\n *"refresh_timing": \{\n'
+        r' *"finished_at": [^\n]+,\n *"duration_ms": )\d+(?=,\n)',
+        r'\1"<ELAPSED_MS>"',
+        actual,
+    )
     _compare(GOLDEN_DIR / name, actual, hint="after an intended change run `make golden-update`")
 
 
@@ -156,6 +172,13 @@ def check_recording(name: str, recorded: Any, *, transcript: str, indent: int = 
     """
 
     rendered = json.dumps(recorded, indent=indent, ensure_ascii=False) + "\n"
+    check_recording_text(name, rendered, transcript=transcript)
+
+
+def check_recording_text(name: str, rendered: str, *, transcript: str) -> None:
+    """As :func:`check_recording`, for a recording the caller rendered itself, such as one
+    that writes each of many rows on one line to stay inside the review budget."""
+
     _compare(
         FIXTURES_DIR / name,
         rendered,
@@ -193,6 +216,21 @@ def run_session(script: str, *args: str) -> Any:
 # ── Console transcripts ─────────────────────────────────────────────
 
 
+def stable_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin how Rich renders, so a transcript is the same in every terminal.
+
+    Typer reads FORCE_TERMINAL and MAX_WIDTH from the environment at import (GitHub
+    Actions forces terminal mode, which makes Rich ignore COLUMNS and render 80 wide), so
+    the module globals are pinned rather than the variables. Without this a usage error's
+    box is as wide as the shell that ran ``make golden-update``.
+    """
+
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
+    monkeypatch.setattr(typer.rich_utils, "MAX_WIDTH", 100)
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setenv("TERM", "dumb")
+
+
 def strip_logs(text: str) -> str:
     """Console output without ANSI styling or logger lines."""
 
@@ -205,7 +243,7 @@ _BUILD_STATE: Final = re.compile(r"  \[dev build: [^\]]*\]")
 def normalize_pull_comparison_scopes(text: str) -> str:
     """Keep a PR comparison's endpoints while labeling build and sandbox-store identity.
 
-    The same for the image and rendered-Markdown routes of that comparison, which
+    The same for the image, rendered-Markdown, and size routes of that comparison, which
     name the store too.
     """
     text = re.sub(
@@ -216,7 +254,7 @@ def normalize_pull_comparison_scopes(text: str) -> str:
         text,
     )
     return re.sub(
-        r"(/api/plugin/github/pull-(?:image|rendered-diff)\?number=\d+"
+        r"(/api/plugin/github/pull-(?:image|rendered-diff|size)\?number=\d+"
         r"&left=[0-9a-f]{40}(?:[0-9a-f]{24})?"
         r"&right=[0-9a-f]{40}(?:[0-9a-f]{24})?&store=)[0-9a-f]{16}",
         r"\1<STORE>",
@@ -263,6 +301,48 @@ def block(
     return text
 
 
+# A pull envelope's operational status, its verdict, and its checks, each as the CLI
+# prints it: the key, then the object up to the brace at the key's own indentation. Each
+# is told from another object under the same key, such as a record's combined status or
+# a status's summary of its checks, by a field only it has.
+_OPERATIONAL: Final = re.compile(
+    r'^( *)"(status|readiness|checks)": (\{\n.*?\n\1\})', re.MULTILINE | re.DOTALL
+)
+_OPERATIONAL_FIELD: Final = {"status": "observed_by", "readiness": "verdict", "checks": "items"}
+
+
+def operational_once(text: str) -> str:
+    """*text* with each pull envelope's status, verdict, and checks printed in full once.
+
+    A pull request is read many times in a transcript, and its envelope carries the
+    same operational status each time. After it is printed in full, one equal to the
+    last printed in full for the same pull request is ``"<STATUS n>"``,
+    ``"<READINESS n>"``, or ``"<CHECKS n>"``, *n* its number, or a verdict's head; one
+    that differs is printed in full again, so a read that changed it shows as the whole
+    object where the label was.
+    """
+
+    printed: dict[tuple[str, object], str] = {}
+
+    def once(found: re.Match[str]) -> str:
+        key = found.group(2)
+        try:
+            value = json.loads(found.group(3))
+        except ValueError:
+            return found.group(0)
+        if not isinstance(value, dict) or _OPERATIONAL_FIELD[key] not in value:
+            return found.group(0)
+        fields: dict[str, Any] = value  # pyright: ignore[reportUnknownVariableType]
+        identity = fields.get("number", fields.get("head"))
+        whole = json.dumps(fields)
+        if printed.get((key, identity)) == whole:
+            return f'{found.group(1)}"{key}": "<{key.upper()} {identity}>"'
+        printed[(key, identity)] = whole
+        return found.group(0)
+
+    return _OPERATIONAL.sub(once, text)
+
+
 def quoted(argument: str) -> str:
     """*argument* as a shell would need it typed, for a transcript's command line."""
 
@@ -303,8 +383,14 @@ def run_metab(args: Sequence[str]) -> Invocation:
 
     ``_run_cli`` is what the ``metab`` script calls, so a refusal is the ``Error:`` line
     and exit status a user sees rather than a test-only rendering of the exception.
+    Each ``metab`` is a process of its own, so it starts with no GitHub status kept from
+    the command before; otherwise the ``gh`` calls a golden records would depend on how
+    long that command took. Nor does it know the login the account check last heard, so
+    its first check is unconditional, as a new process's is.
     """
 
+    forget_github_status()
+    forget_account()
     out = io.StringIO()
     err = io.StringIO()
     exit_code = 0
@@ -342,6 +428,7 @@ class OriginIdentity:
     path: str
     source_id: str
     store_id: str
+    store_key: str
     slug: str
 
 
@@ -352,11 +439,13 @@ def origin_identity(url: str) -> OriginIdentity:
     slug = cache_slug(
         classified.transport, classified.normalized, source_id, slug_owner=lambda _candidate: None
     )
+    store_id = repository_store_id(source_id, "sha1")
     return OriginIdentity(
         url=classified.normalized,
         path=classified.normalized.removeprefix("file://"),
         source_id=source_id,
-        store_id=repository_store_id(source_id, "sha1"),
+        store_id=store_id,
+        store_key=store_key_candidates(classified.transport, classified.normalized, store_id)[0],
         slug=slug,
     )
 
@@ -396,7 +485,7 @@ class Labels:
         self.add(identity.store_id, f"<{store}{suffix}>")
         # The store's directory is named by its key, which a served mirror's status
         # shows in its location.
-        self.add(identity.store_id.removeprefix("sha256:"), f"<STORE_KEY{suffix}>")
+        self.add(identity.store_key, f"<STORE_KEY{suffix}>")
         self.add(identity.source_id, f"<{source}{suffix}>")
         self.add(identity.slug, f"<SLUG{suffix}>")
         return identity
@@ -441,7 +530,7 @@ _HOME_LINES: Final = (
     r"using the clone of \S+ cached in {home}"
     r"(?:, fetched (?:less than a minute ago|\d+ (?:minute|hour|day)s? ago|<AGE>))?"
     r"(?:, borrowing objects from .*)?",
-    r'\s*"location": "{home}/repository-stores/(?:<STORE_KEY[^>"]*>|[0-9a-f]{{64}})'
+    r'\s*"location": "{home}/repos/(?:<STORE_KEY[^>"]*>|[a-z0-9-]+-[0-9a-z]{{11}})'
     r'/repository\.git",',
 )
 
@@ -464,6 +553,20 @@ def cache_hit_stderr(url: str, home: Path) -> str:
 
     age = r"(?:less than a minute|\d+ (?:minute|hour|day)s?) ago"
     return re.escape(f"using the clone of {url} cached in {home}, fetched ") + age + r"\n"
+
+
+_PUSHED_BYTES = re.compile(r'"pushed_bytes": \d+')
+
+
+def mask_pushed_bytes(text: str) -> str:
+    """*text* with every change's pushed size as ``<PUSHED>``.
+
+    The pushed size is zlib's output, which can differ by a few bytes between zlib builds
+    (``metabrowser.git.change_size``); ``tests/test_git_change_size.py`` checks it against
+    the pack Git writes. The patch's size and the commits are Git's text and stay.
+    """
+
+    return _PUSHED_BYTES.sub('"pushed_bytes": <PUSHED>', text)
 
 
 def label_home(text: str, home: Path, label: str = HOME_LABEL) -> str:

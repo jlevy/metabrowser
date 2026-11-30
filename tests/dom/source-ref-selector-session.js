@@ -12,193 +12,17 @@
 // two requests out of order. Each step prints the requests the selector made, whether a
 // filter pause is pending, what it would paint, and where it navigated.
 //
-// The same module is a served checkout's selector, on the same two routes. `checkout` is
-// that conversation, recorded from a folder that is a repository's root in
-// tests/fixtures/source-ref-selector-checkout-responses.json: its working tree, its three
-// lists, a branch shown as a revision, the checked-out branch shown as its commit, the
-// way back to the working tree, and the reload it offers when the server shows something
-// else.
+// The same module is a served checkout's selector, on the same two routes:
+// tests/dom/source-ref-selector-checkout-session.js is that conversation. The two are
+// two sessions because one transcript of both is more than a golden can match.
 
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-
-const repoRoot = path.resolve(__dirname, "../..");
-const staticDir = path.join(repoRoot, "src/metabrowser/static");
-const recorded = JSON.parse(
-  fs.readFileSync(path.join(repoRoot, "tests/fixtures/source-ref-selector-responses.json"), "utf8"),
-);
-const recordedCheckout = JSON.parse(
-  fs.readFileSync(
-    path.join(repoRoot, "tests/fixtures/source-ref-selector-checkout-responses.json"),
-    "utf8",
-  ),
-);
-
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
-  }
-}
-
-function loadProductionModule() {
-  const context = {
-    window: {},
-    AbortController,
-    console,
-    JSON,
-    Object,
-    Promise,
-    URLSearchParams,
-  };
-  context.window.window = context.window;
-  vm.createContext(context);
-  const file = path.join(staticDir, "source-ref-selector.js");
-  vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
-  return context.window.MetabrowserSourceRefSelector;
-}
-
-const selectorRuntime = loadProductionModule();
-assert(selectorRuntime, "the production module did not install its runtime");
-
-// The pin guard, which a checkout's working-tree page takes with the selector's bundle.
-// Its window here has no `fetch`, so it defines its functions and guards nothing.
-function loadPinGuard() {
-  const context = { window: {}, URL, Headers, Request, Promise, Object };
-  context.window.window = context.window;
-  vm.createContext(context);
-  const file = path.join(staticDir, "source-pin-guard.js");
-  vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
-  return context.window.MetabrowserSourcePinGuard;
-}
-
-async function settle() {
-  for (let turn = 0; turn < 20; turn += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
-/**
- * Injected browser facilities for one page: requests wait for the step to answer them.
- *
- * @param {{view: string | null}} page The page's pathname.
- */
-function createPage(page) {
-  const log = [];
-  const waiting = [];
-  const timers = new Map();
-  let nextTimer = 1;
-  const navigated = [];
-  let model = null;
-
-  const deps = {
-    request(method, route, body, signal) {
-      const line =
-        body === undefined ? `${method} ${route}` : `${method} ${route} ${JSON.stringify(body)}`;
-      log.push(line);
-      return new Promise((resolve, reject) => {
-        const request = { route, resolve };
-        waiting.push(request);
-        // As fetch does: an aborted request settles at once with an AbortError.
-        signal?.addEventListener("abort", () => {
-          const at = waiting.indexOf(request);
-          if (at >= 0) {
-            waiting.splice(at, 1);
-            log.push(`aborted ${line}`);
-            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-          }
-        });
-      });
-    },
-    schedule(callback, delayMs) {
-      const handle = nextTimer;
-      nextTimer += 1;
-      timers.set(handle, { callback, delayMs });
-      return handle;
-    },
-    cancel(handle) {
-      timers.delete(handle);
-    },
-    render(next) {
-      model = next;
-    },
-    navigate(href) {
-      navigated.push(href);
-    },
-    currentView: () => page.view,
-  };
-
-  return {
-    deps,
-    /** Answer the oldest waiting request (or the one at *index*) with a recorded answer. */
-    async answer(recording, index = 0) {
-      assert(waiting.length > index, "no request is waiting for an answer");
-      const [request] = waiting.splice(index, 1);
-      request.resolve({ status: recording.status, etag: null, body: recording.body });
-      await settle();
-    },
-    async fireTimer() {
-      const pending = [...timers.entries()];
-      assert(pending.length === 1, `expected one pending timer, found ${pending.length}`);
-      const [handle, timer] = pending[0];
-      assert(timer.delayMs === selectorRuntime.FILTER_DELAY_MS, "the pause is the filter delay");
-      timers.delete(handle);
-      timer.callback();
-      await settle();
-    },
-    observe(step) {
-      const observed = {
-        step,
-        requests: log.splice(0),
-        filterPending: timers.size > 0,
-        paint: paintOf(model),
-      };
-      if (navigated.length > 0) {
-        observed.navigated = navigated.splice(0);
-      }
-      return observed;
-    },
-  };
-}
-
-// What the selector would show, one line per row, so a transcript reads as the page does.
-// A checkout's selector adds what a mirror's has none of: the lists it offers, its
-// working-tree row, the checked-out branch's badge, each row's chip, and its offer to
-// reload. A mirror's paint is printed as it always was.
-function paintOf(model) {
-  if (model === null) {
-    return null;
-  }
-  const checkout = model.workingTree !== null;
-  const stale = model.stale === null ? {} : { stale: `${model.stale} [Reload]` };
-  if (model.removed) {
-    return { removed: true };
-  }
-  if (!model.open) {
-    return { button: model.button, open: false, ...stale };
-  }
-  return {
-    button: model.button,
-    open: true,
-    ...(checkout
-      ? {
-          workingTree: `Working tree: ${model.workingTree.detail}${model.workingTree.current ? " [current]" : ""}`,
-          lists: model.kinds,
-        }
-      : {}),
-    kind: model.kind,
-    query: model.query,
-    loading: model.loading,
-    switching: model.switching,
-    rows: model.rows.map(
-      (row) =>
-        `${row.name} ${row.commit}${row.default ? " [default]" : ""}${row.checkedOut ? " [checked out]" : ""}${row.current ? " [current]" : ""}${checkout ? ` (${row.chip} chip)` : ""}`,
-    ),
-    note: model.note,
-    error: model.error,
-    ...stale,
-  };
-}
+const {
+  assert,
+  createPage,
+  emptyState,
+  recorded,
+  selectorRuntime,
+} = require("./source-ref-selector-harness.js");
 
 function shownOf(switched) {
   return { pin: switched.body.status.pin, ref: switched.body.status.ref };
@@ -251,9 +75,9 @@ async function run() {
   steps.push(page.observe("tags list newest first"));
 
   const back = selector.setKind("branch");
-  await page.answer(recorded.page);
+  await page.answer(recorded.branches);
   await back;
-  steps.push(page.observe("a list longer than a page says it stops short"));
+  page.observe("back to branches");
 
   const refused = selector.setKind("tag");
   await page.answer(recorded.refused);
@@ -380,183 +204,68 @@ async function run() {
   }
   keys.push(`ArrowDown from -1 in an empty list: ${selectorRuntime.moveRow("ArrowDown", -1, 0)}`);
 
-  return { steps, labels, copies, keys, checkout: await runCheckout() };
-}
-
-// A served checkout: a folder that is a repository's root.
-async function runCheckout() {
-  const steps = [];
-  const recording = recordedCheckout;
-  const onReadme = { view: recording.views.readme };
-  const options = (shown) => ({ shown, checkout: true });
-
-  // The folder opens on its working tree, showing README.md.
-  let page = createPage(onReadme);
-  let selector = selectorRuntime.createSelector(page.deps, options(null));
-  steps.push(page.observe("the button names the working tree"));
-
-  const opening = selector.open();
-  await page.answer(recording.branches);
-  await opening;
-  steps.push(page.observe("the working tree is listed above the branches, and is what is served"));
-
-  const remotes = selector.setKind("remote");
-  await page.answer(recording.remotes);
-  await remotes;
-  steps.push(page.observe("a checkout has a third list, its remote-tracking branches"));
-
-  const tags = selector.setKind("tag");
-  await page.answer(recording.tags);
-  await tags;
-  steps.push(page.observe("tags"));
-  const branches = selector.setKind("branch");
-  await page.answer(recording.branches);
-  await branches;
-  page.observe("back to branches");
-
-  const toFeature = selector.choose("refs/heads/feature");
-  steps.push(page.observe("a branch is asked for by its ref, with the folder's address"));
-  await page.answer(recording.switch_branch);
-  await toFeature;
-  steps.push(page.observe("the page goes to the same file in the revision"));
-  selector.dispose();
-
-  // The page reloaded on feature, at the revision's address.
-  const onRevisionReadme = { view: recording.views.readme_revision };
-  page = createPage(onRevisionReadme);
-  selector = selectorRuntime.createSelector(page.deps, options(shownOf(recording.switch_branch)));
-  steps.push(page.observe("the button names the branch shown"));
-  const reopened = selector.open();
-  await page.answer(recording.branches_on_revision);
-  await reopened;
-  steps.push(page.observe("the branch shown is current, and the working tree no longer is"));
-
-  // The checked-out branch is a ref like any other: it shows its commit.
-  const toCheckedOut = selector.choose("refs/heads/topic");
-  await page.answer(recording.switch_checked_out);
-  await toCheckedOut;
-  steps.push(page.observe("the checked-out branch opens its commit, not the working tree"));
-  selector.dispose();
-
-  page = createPage(onRevisionReadme);
-  selector = selectorRuntime.createSelector(
-    page.deps,
-    options(shownOf(recording.switch_checked_out)),
-  );
-  const toTree = selector.chooseWorkingTree();
-  steps.push(page.observe("the working tree is asked for by name, not by a ref"));
-  await page.answer(recording.switch_working_tree);
-  await toTree;
-  steps.push(page.observe("the page goes to the same file in the folder"));
-  selector.dispose();
-
-  // Back on the working tree.
-  page = createPage(onReadme);
-  selector = selectorRuntime.createSelector(page.deps, options(null));
-  const openedAgain = selector.open();
-  await page.answer(recording.branches);
-  await openedAgain;
-  page.observe("reopen");
-  const same = selector.chooseWorkingTree();
-  await page.answer(recording.switch_working_tree_same);
-  await same;
-  steps.push(page.observe("choosing the working tree while it is shown only closes"));
-
-  const reopenedForGone = selector.open();
-  await page.answer(recording.branches);
-  await reopenedForGone;
-  page.observe("reopen");
-  const missing = selector.choose("refs/heads/gone");
-  await page.answer(recording.switch_missing);
-  await missing;
-  steps.push(page.observe("a ref gone from the checkout says so, and nothing is fetched"));
-  selector.close();
-
-  // Another tab switched the server: this page's next data request was refused.
-  selector.servedChanged(recording.switch_branch.body.status.pin);
-  steps.push(page.observe("a working-tree page left behind offers a reload"));
-  selector.dispose();
-  page = createPage(onRevisionReadme);
-  selector = selectorRuntime.createSelector(page.deps, options(shownOf(recording.switch_branch)));
-  selector.servedChanged("");
-  steps.push(page.observe("a revision's page left behind offers one too"));
-  selector.dispose();
-
-  // A folder holding a `.git` that Git does not take for a repository's root: the server
-  // drew the row from the entry, and the listing's refusal takes it away again.
-  page = createPage(onReadme);
-  selector = selectorRuntime.createSelector(page.deps, options(null));
-  const hollow = selector.open();
-  await page.answer(recording.not_a_repository);
-  await hollow;
-  steps.push(page.observe("a folder Git does not take for a repository loses its row"));
-  selector.dispose();
-
-  // A Git too old to be trusted never to fetch into a checkout: the server's own words.
-  page = createPage(onReadme);
-  selector = selectorRuntime.createSelector(page.deps, options(null));
-  const refusedGit = selector.open();
-  await page.answer(recording.unsupported_git);
-  await refusedGit;
-  steps.push(page.observe("an older Git is refused in the server's words"));
-  selector.dispose();
-
-  // A mirror has no working tree to choose, and its freshness row makes that offer.
-  page = createPage(onRevisionReadme);
-  selector = selectorRuntime.createSelector(page.deps, {
-    shown: { pin: recorded.branches.body.pin, ref: recorded.branches.body.ref },
-  });
-  await selector.chooseWorkingTree();
-  selector.servedChanged("");
-  steps.push(page.observe("a mirror's selector asks for no working tree and offers no reload"));
-  selector.dispose();
-
-  const pin = recording.switch_branch.body.status.pin;
-  const labels = [
-    null,
-    { pin, ref: "refs/heads/feature" },
-    { pin, ref: "refs/remotes/origin/feature" },
-    { pin, ref: "refs/tags/v1" },
-    { pin, ref: null },
-  ].map((shown) => {
-    const model = selectorRuntime.describe({ ...emptyState(), shown, checkout: true });
-    const chip = model.selectedRef === null ? "" : ` (${model.selectedRef.kind} chip)`;
-    return `${model.button}${chip}`;
-  });
-
-  // What each kind of page names on its data requests, so a tab left behind is refused:
-  // a commit, the working tree's word, or nothing, for a page with nothing to guard.
-  const pinGuard = loadPinGuard();
-  const named = (page, source) => {
-    const shown = pinGuard.shownPin(page, source);
-    if (shown === undefined) {
-      return "nothing";
+  // Which rows a list draws: those in its view and the overscan on either side, however
+  // many it holds, so a listing of every ref costs the page what its view holds, and the
+  // row that takes Tab wherever it is, since focus may be on it and Tab from the filter
+  // box goes to it. A view 320 px tall over rows 28 px tall, at the top, partway, and at
+  // the end of 10,001 rows, with that row in the window or far from it; a short list;
+  // and a list whose rows have not been measured.
+  const overscan = selectorRuntime.ROWS_OVERSCAN;
+  // Rows with a pull request are taller than the rest, so a row sits at its own offset:
+  // *every* is how often a row has one (0 for none).
+  const rowsOf = (count, every) =>
+    Array.from({ length: count }, (_, at) => ({
+      pulls: every > 0 && at % every === 0 ? [{ number: at + 1 }] : [],
+    }));
+  const windows = [
+    [10001, 28, 28, 0, 0, 320, 0],
+    [10001, 28, 28, 0, 0, 320, 9000],
+    [10001, 28, 28, 0, 28 * 5000 + 10, 320, 0],
+    [10001, 28, 28, 0, 28 * 5000 + 10, 320, 5003],
+    [10001, 28, 28, 0, 28 * 10001 - 320, 320, 10000],
+    [3, 28, 28, 0, 0, 320, 1],
+    [10001, 0, 0, 0, 0, 0, 0],
+    [0, 28, 28, 0, 0, 320, 0],
+    // Every fourth row has a pull request and is 46 px tall: 10,001 rows are 340,034 px.
+    [10001, 28, 46, 4, 0, 320, 0],
+    [10001, 28, 46, 4, 46 * 2500 + 9 * 28 + 12, 320, 0],
+    [10001, 28, 46, 4, 28 * 10001 + 18 * 2501 - 320, 320, 10000],
+    // A list whose only row with a pull request is the first.
+    [10001, 28, 46, 10001, 0, 320, 0],
+  ].map(([count, plain, tall, every, scrollTop, viewHeight, roving]) => {
+    const rows = rowsOf(count, every);
+    const offsets = selectorRuntime.rowOffsets(rows, plain, tall);
+    const { start, end, also } = selectorRuntime.rowWindow(offsets, scrollTop, viewHeight, roving);
+    // The window is the rows that touch the view and the overscan on either side, found
+    // here by looking at every row.
+    if (offsets[count] > 0) {
+      let first = count;
+      let last = -1;
+      for (let at = 0; at < count; at += 1) {
+        if (offsets[at + 1] > scrollTop && at < first) {
+          first = at;
+        }
+        if (offsets[at] < scrollTop + viewHeight) {
+          last = at;
+        }
+      }
+      assert(
+        start === Math.max(0, first - overscan) && end === Math.min(count, last + 1 + overscan),
+        "a window is its view and the overscan",
+      );
     }
-    const token = shown ?? pinGuard.WORKING_TREE_PIN;
-    const elsewhere = pinGuard.servesAnother(shown, { pin: shown === null ? pin : null });
-    const here = pinGuard.servesAnother(shown, { pin: shown });
-    return `${token}; refused when another is served: ${elsewhere}; while its own is: ${here}`;
-  };
-  const guard = {
-    "a checkout's working tree": named(undefined, { working_tree: true }),
-    "a checkout's revision": named({ pin, ref: "refs/heads/feature" }, { working_tree: false }),
-    "a mirror's pin": named({ pin, ref: "refs/remotes/origin/feature" }, undefined),
-    "a plain folder": named(undefined, undefined),
-  };
-  return { steps, labels, guard };
-}
+    assert(start >= 0 && end <= count && start <= end, "a window is inside the list");
+    assert(
+      count === 0 || (start <= roving && roving < end ? also === -1 : also === roving),
+      "the row that takes Tab is drawn, in the window or as well as it",
+    );
+    const beside = also >= 0 ? ` and row ${also}` : "";
+    const tallRows =
+      every > 0 ? ` (every ${every === 10001 ? "10,001st" : `${every}th`} ${tall} px)` : "";
+    return `${count} rows ${plain} px tall${tallRows}, scrolled ${scrollTop} px in ${viewHeight} px, Tab on row ${roving}: rows ${start} to ${end}${beside}`;
+  });
 
-function emptyState() {
-  return {
-    shown: null,
-    open: false,
-    kind: "branch",
-    query: "",
-    listing: null,
-    loading: false,
-    switching: false,
-    error: null,
-  };
+  return { steps, labels, copies, keys, overscan, windows };
 }
 
 run()

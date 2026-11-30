@@ -44,16 +44,18 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 ///
 /// A CLI install updates independently of the app, so this is the app's side of a
 /// versioned boundary: below the minimum the app starts no server and shows
-/// `upgradeCommand`. The host-protocol version replaces it once host mode exists.
+/// the requirement. The host-protocol version replaces it once host mode exists.
+///
+/// The contract is at the minor release: `minimumRelease` is always `X.Y.0`, at most the
+/// next minor release after the latest one, and `isReleased` stays false until it is on
+/// PyPI. "Choosing a Version" in `docs/publishing.md` has the rule and its reason, and
+/// `tests/test_macos_app_pins.py` checks it.
 public nonisolated enum MetabRequirement {
-    /// The first release with `GET /api/identity`, which names each window, with
-    /// `--exit-on-eof`, which ends a server with the app, with `--present`, whose dry run
-    /// resolves a GitHub link (`PresentDryRun`), and with `--recent`, which File > Open
-    /// Recent lists. 0.12.0, the latest published release, lacks all four; until a release
-    /// that has them is on PyPI, only builds from a source checkout meet this, and
-    /// `RuntimeDiscovery.validate` finds one built before any of the flags too old,
-    /// whatever its number: the check runs with them all (`requiredFlags`).
-    public static let minimumRelease = [0, 12, 1]
+    /// The first native release needs the file-opening contract in `metab-contract.toml`:
+    /// the PDF view marks Open links for the app, and `/raw` supplies the media type used
+    /// to name a downloaded copy. The 0.13 series already has the identity and source-link
+    /// routes and the launch flags below.
+    public static let minimumRelease = [0, 14, 0]
 
     /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
     /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`
@@ -64,17 +66,15 @@ public nonisolated enum MetabRequirement {
     public static var minimum: String { minimumRelease.map(String.init).joined(separator: ".") }
 
     /// Whether `minimum` is on PyPI, so that uv can install a `metab` this app runs. Until
-    /// it is, the first-run screen points to the source checkout the app was built from
-    /// instead of `uv tool install`. Set it with the release that publishes `minimum`.
-    public static let isReleased = false
+    /// it is, setup reports that the required version is pending on PyPI.
+    /// Set it with the release that publishes `minimum`, and
+    /// back to false whenever `minimumRelease` is raised to an unpublished release.
+    public static let isReleased = true
 
     /// A pre-release or development build of the minimum counts as the minimum. A source
     /// checkout reports the next release with `.devN`, which PEP 440 orders before that
-    /// release, so without this no development build would run. Its number says only
-    /// that it was built after 0.12.0, not which changes it has, so
-    /// `RuntimeDiscovery.validate` also runs it with `requiredFlags`, and one that rejects
-    /// any of them is too old. Each reached the source after the one before it and the
-    /// identity route, so a build that has the newest has them all.
+    /// release. Discovery also probes the candidate with `requiredFlags`, since a development
+    /// version by itself cannot establish which flags the checkout accepts.
     public static func accepts(_ version: MetabVersion) -> Bool {
         version.hasRelease(atLeast: minimumRelease)
     }
@@ -91,8 +91,4 @@ public nonisolated enum MetabRequirement {
         return "built before \(newest)"
     }
 
-    /// Replaces an older CLI install with one this app runs. It asks for a floor, not an
-    /// exact version: uv records the requirement in the tool's receipt and every later
-    /// `uv tool upgrade` keeps to it, so an exact pin would hold the install there.
-    public static var upgradeCommand: String { "uv tool install --upgrade 'metabrowser>=\(minimum)'" }
 }

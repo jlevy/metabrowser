@@ -453,6 +453,23 @@
     },
     {
       "chroma_ratio": null,
+      "deviation": null,
+      "extensions": [
+        ".lean",
+        ".hlean"
+      ],
+      "group_id": "code",
+      "hue": 263.14,
+      "icon": null,
+      "id": "lean",
+      "label": "Lean",
+      "lightness_rank": null,
+      "linguist": "Lean",
+      "linguist_color": "#3d6ac9",
+      "order": 370
+    },
+    {
+      "chroma_ratio": null,
       "deviation": "GitHub puts Markdown at 261.42, inside a seven-family run -- python 246.50, xml 251.44, typescript 253.30, powershell 258.14, markdown, lua 264.05, php 272.03 -- and it read as Python's blue. Markdown is the most-viewed family in the app and Python's colour is the better known of the two, so Markdown is the one that moves. 276.0 clears every other family by 0.0355 rather than 0.0149 and is still plainly a blue rather than a violet. The rank puts it below the band, which is the deliberate part: at its upstream rank it painted 0.571 against Python's 0.599, and no hue move makes a lighter blue read as a darker one. #083fa1 is a dark navy, so this paints closer to the colour GitHub chose than the band alone allowed.",
       "extensions": [
         ".md"
@@ -812,7 +829,11 @@
       "chroma_ratio": null,
       "deviation": null,
       "extensions": [
-        ".sqlite"
+        ".sqlite",
+        ".sqlite3",
+        ".db",
+        ".db3",
+        ".s3db"
       ],
       "group_id": "data",
       "hue": 77.6,
@@ -960,7 +981,7 @@
       "order": 100
     }
   ],
-  "fingerprint": "78c00764ddfcb68cc0724f8b9801428f0d3fcb178d6ed5f29cc720ffbcfe7704",
+  "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
   "groups": [
     {
       "icon": "alignLeft",
@@ -1378,6 +1399,19 @@
       "shebangs": []
     },
     {
+      "content_family": "code",
+      "extensions": [
+        ".lean",
+        ".hlean"
+      ],
+      "family_id": "lean",
+      "filenames": [],
+      "group_id": "code",
+      "id": "lean",
+      "priority": 100,
+      "shebangs": []
+    },
+    {
       "content_family": "markup",
       "extensions": [
         ".md"
@@ -1649,7 +1683,11 @@
     {
       "content_family": "data",
       "extensions": [
-        ".sqlite"
+        ".sqlite",
+        ".sqlite3",
+        ".db",
+        ".db3",
+        ".s3db"
       ],
       "family_id": "sqlite",
       "filenames": [],
@@ -1850,8 +1888,7 @@
       "extensions": [
         ".cfg",
         ".conf",
-        ".properties",
-        ".db"
+        ".properties"
       ],
       "family_id": null,
       "filenames": [],
@@ -1874,7 +1911,7 @@
     }
   ],
   "max_extension_components": 2,
-  "revision": 3,
+  "revision": 5,
   "schema": "file-type-registry-v5",
   "schema_version": 5
 }

@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 // The folder plugin's modules have no package.json saying they are modules, which the
 // browser never asks about, and distribution-view.js imports the legend it shows, so it is
@@ -57,6 +59,21 @@ class Element {
     }
   }
 
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) {
+      throw new Error("reference child is missing");
+    }
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   prepend(...children) {
     for (const child of [...children].reverse()) {
       child.parentNode?.removeChild(child);
@@ -80,6 +97,19 @@ class Element {
 
   remove() {
     this.parentNode?.removeChild(this);
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  focus() {
+    document.activeElement = this;
   }
 
   setAttribute(name, value) {
@@ -118,6 +148,25 @@ class Element {
     }
     return null;
   }
+
+  get ownerDocument() {
+    return global.document;
+  }
+
+  get classList() {
+    const element = new FakeElement("div");
+    element.className = this.className;
+    const { classList } = element;
+    const change = (method, ...args) => {
+      classList[method](...args);
+      this.className = element.className;
+    };
+    return {
+      add: (...names) => change("add", ...names),
+      remove: (...names) => change("remove", ...names),
+      toggle: (name, force) => change("toggle", name, force),
+    };
+  }
 }
 
 global.document = {
@@ -125,6 +174,7 @@ global.document = {
   createElement: (tag) => new Element(tag),
   createTextNode: (text) => new TextNode(text),
 };
+global.window = { metabrowser: createSdkSandbox().metabrowser };
 
 function row(key, label, category, files, bytes, filePercent, bytePercent) {
   return {
@@ -229,6 +279,7 @@ function familyRow() {
     metricClasses,
     fileTypeIcon,
     createDistributionHover(),
+    (name) => `<svg data-category-icon="${name}"></svg>`,
   );
   const originalBody = handle.body;
   const originalPyRow = handle.rows.get(".py").tr;
@@ -262,7 +313,8 @@ function familyRow() {
     "the table sits in Details behind a toggle",
     details.className === "file-type-summary-details" &&
       details.children[0] === handle.detailsToggle &&
-      details.children[1] === handle.table &&
+      details.children[1] === handle.detailsBody &&
+      handle.detailsBody.children[0].children[0] === handle.table &&
       handle.body.children[2] === handle.status,
   );
   check(
@@ -273,8 +325,8 @@ function familyRow() {
       handle.detailsToggle.className.split(" ").includes("section-disclosure-trigger") &&
       handle.detailsToggle.textContent === "Details" &&
       handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.detailsToggle.attributes["aria-controls"] === handle.table.id &&
-      handle.table.hidden === true,
+      handle.detailsToggle.attributes["aria-controls"] === handle.detailsBody.id &&
+      handle.detailsBody.inert === true,
   );
   check(
     "a closed Details still holds current rows, so opening it builds nothing",
@@ -286,11 +338,7 @@ function familyRow() {
     "a model without a legend leaves the list empty and hidden",
     handle.legendView.list.children.length === 0 && handle.legendView.list.hidden === true,
   );
-  check(
-    "a hidden legend and a closed table are not displayed",
-    styles.includes(".file-type-summary-legend[hidden]") &&
-      styles.includes(".file-type-summary-details > [hidden]"),
-  );
+  check("a hidden legend is not displayed", styles.includes(".file-type-summary-legend[hidden]"));
   check(
     "semantic metric header follows the selected measure",
     handle.metricHeader.textContent === "Files",
@@ -328,8 +376,9 @@ function familyRow() {
   );
   check(
     "breakdown values use the selected metric emphasis",
-    handle.rows.get(".py").metricValue.className === "file-type-summary-value count count-large" &&
-      handle.rows.get(".md").metricValue.className === "file-type-summary-value count",
+    handle.rows.get(".py").metricValue.className ===
+      "file-type-summary-value data-num count count-large" &&
+      handle.rows.get(".md").metricValue.className === "file-type-summary-value data-num count",
   );
   check(
     "Files values have no unconditional bold override",
@@ -364,8 +413,9 @@ function familyRow() {
   check("row Files bar scaled", handle.rows.get(".py").metricFill.style.width === "75%");
   check(
     "live updates replace metric emphasis classes",
-    handle.rows.get(".md").metricValue.className === "file-type-summary-value count" &&
-      handle.rows.get(".py").metricValue.className === "file-type-summary-value count count-large",
+    handle.rows.get(".md").metricValue.className === "file-type-summary-value data-num count" &&
+      handle.rows.get(".py").metricValue.className ===
+        "file-type-summary-value data-num count count-large",
   );
   const filesColorClass = handle.rows.get(".py").metricFill.className;
   view.updateDistributionView(handle, {
@@ -378,10 +428,32 @@ function familyRow() {
     handle.rows.get(".py").metricFill === originalPyMetricFill &&
       handle.rows.get(".py").metricValue.textContent === "25 B" &&
       handle.rows.get(".py").metricFill.style.width === "25%" &&
-      handle.rows.get(".py").metricValue.className === "file-type-summary-value size" &&
+      handle.rows.get(".py").metricValue.className === "file-type-summary-value data-num size" &&
       handle.metricHeader.textContent === "Bytes" &&
       handle.rows.get(".py").metricFill.className === filesColorClass,
   );
+
+  const [a, b, c] = [
+    updated.rows[1],
+    row(".js", ".js", "code", 20, 60, "20%", "60%"),
+    row(".rs", ".rs", "code", 5, 30, "5%", "30%"),
+  ];
+  view.updateDistributionView(handle, { ...updated, rows: [updated.rows[0], a, b, c] });
+  const beforeCycle = handle.rows.get(a.key).tr;
+  view.updateDistributionView(handle, {
+    ...updated,
+    metric: "size",
+    rows: [updated.rows[0], b, c, a],
+  });
+  check(
+    "a cyclic rerank keeps the displayed order and existing rows",
+    handle.groups
+      .get("code")
+      .body.children.slice(1)
+      .map((child) => child.dataset.typeKey)
+      .join(",") === ".js,.rs,.py" && handle.rows.get(a.key).tr === beforeCycle,
+  );
+  view.updateDistributionView(handle, { ...updated, metric: "size", showIgnored: false });
 
   const legendModel = {
     ...updated,
@@ -621,13 +693,14 @@ function familyRow() {
   check(
     "opening Details shows the table it controls, with the rows it already held",
     handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
+      handle.detailsBody.inert === false &&
       handle.rows.get(".py").tr === pyRowBeforeDetails,
   );
   view.updateDistributionView(handle, { ...legendModel, metric: "files" });
   check(
     "an open Details survives an update",
-    handle.detailsToggle.attributes["aria-expanded"] === "true" && handle.table.hidden === false,
+    handle.detailsToggle.attributes["aria-expanded"] === "true" &&
+      handle.detailsBody.inert === false,
   );
   const detailsToggleBeforeRescan = handle.detailsToggle;
   view.updateDistributionView(handle, { state: "pending", rows: [] });
@@ -640,14 +713,14 @@ function familyRow() {
     "Details reopens as it was once the rescan answers",
     handle.detailsToggle !== detailsToggleBeforeRescan &&
       handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
+      handle.detailsBody.inert === false &&
       handle.legendView.list.children.length === 2,
   );
   handle.detailsToggle.listeners.click();
   check(
     "closing Details hides the table and keeps the compact summary",
     handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.table.hidden === true &&
+      handle.detailsBody.inert === true &&
       handle.legendView.list.hidden === false &&
       handle.legendView.list.children.length === 2,
   );
@@ -765,15 +838,25 @@ function familyRow() {
   view.updateDistributionView(handle, {
     ...updated,
     groups: [
-      { id: "media", label: "Media" },
-      { id: "other", label: "Other" },
+      { id: "media", label: "Media", icon: "monitor" },
+      { id: "other", label: "Other", icon: null },
     ],
     rows: [singleton, noExtension, remainingTypes],
   });
+  const groupHeading = (id) => handle.groups.get(id).body.children[0].children[0];
   check(
     "registry group order and labels drive the table",
     [...handle.groups.keys()].join(",") === "media,other" &&
-      handle.groups.get("media").body.children[0].children[0].textContent === "Media",
+      groupHeading("media").children.at(-1).textContent === "Media",
+  );
+  // A group's heading leads with its category's icon, from the shell's registry, and a
+  // group that names none draws none (docs/design-system.md, "File-Type Category Icons").
+  check(
+    "a group's heading leads with its category icon",
+    groupHeading("media").innerHTML === '<svg data-category-icon="monitor"></svg>' &&
+      groupHeading("other").innerHTML === "" &&
+      groupHeading("other").children.at(-1).textContent === "Other",
+    `${groupHeading("media").innerHTML} | ${groupHeading("other").innerHTML}`,
   );
   const imageFamily = handle.rows.get("family:images");
   check(
@@ -840,7 +923,7 @@ function familyRow() {
   check(
     "failed index has terminal status copy",
     handle.status.textContent ===
-      "Indexing failed; percentages cover files indexed before the failure.",
+      "Could not finish scanning this folder; percentages cover the files found before it stopped.",
     handle.status.textContent,
   );
 
@@ -849,6 +932,7 @@ function familyRow() {
     indexFailed: false,
     scanning: true,
     indexedFiles: 1234,
+    indexedFilesText: "1,234",
   });
   check(
     "a running scan shows the nav panel's spinner and count, not a sentence",
@@ -888,7 +972,8 @@ function familyRow() {
   });
   check(
     "failed index without totals replaces the loading skeleton",
-    handle.body.children[0].textContent === "Indexing failed; no file summary is available.",
+    handle.body.children[0].textContent ===
+      "Could not scan this folder; no file summary is available.",
   );
 
   view.updateDistributionView(handle, {
@@ -955,6 +1040,79 @@ function familyRow() {
       disposed.detailsToggle === null &&
       disposed.lastRows.length === 0,
   );
+
+  // The animation boundary is controllable here: obsolete completion must never clear
+  // a reopened range, and reset/disposal must release it without waiting for paint.
+  const flight = () => {
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    return { transitionProperty: "grid-template-rows", finished, finish, cancel: () => finish() };
+  };
+  let activeFlight = flight();
+  Element.prototype.getAnimations = function () {
+    return this.tagName === "TR" ? [activeFlight] : [];
+  };
+  const motionHost = new Element("div");
+  const motionModel = { state: "populated", rows: [familyRow()] };
+  const moving = view.mountDistributionView(
+    motionHost,
+    motionModel,
+    palette,
+    metricClasses,
+    fileTypeIcon,
+    createDistributionHover(),
+    () => "",
+  );
+  moving.detailsToggle.listeners.click();
+  const movingToggle = moving.rows.get("family:javascript").disclosure;
+  movingToggle.focus();
+  movingToggle.listeners.click();
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  const movingChild = moving.rows.get("family:javascript/.js");
+  movingChild.tr.focus();
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  check(
+    "closing family changes exposure and recovers focus before releasing paint",
+    movingToggle.attributes["aria-expanded"] === "false" &&
+      movingChild.tr.inert &&
+      movingChild.tr.attributes["aria-hidden"] === "true" &&
+      document.activeElement === movingToggle,
+  );
+  const obsolete = activeFlight;
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  obsolete.finish();
+  await new Promise(setImmediate);
+  check(
+    "obsolete closing paint cannot remove reopened family rows",
+    moving.rows.get("family:javascript/.js") === movingChild &&
+      !movingChild.tr.inert &&
+      movingToggle.attributes["aria-expanded"] === "true",
+  );
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  view.updateDistributionView(moving, { state: "pending", rows: [] });
+  await new Promise(setImmediate);
+  check(
+    "rescan cancels retained family paint",
+    moving.familyMotion === null && moving.table === null,
+  );
+  view.updateDistributionView(moving, motionModel);
+  activeFlight = flight();
+  moving.rows.get("family:javascript").disclosure.listeners.click();
+  view.disposeDistributionView(moving);
+  await new Promise(setImmediate);
+  check(
+    "disposal cancels retained family paint",
+    moving.familyMotion === null && motionHost.children.length === 0,
+  );
+  delete Element.prototype.getAnimations;
 
   if (failures.length) {
     console.error(`file type summary FAILURES:\n- ${failures.join("\n- ")}`);

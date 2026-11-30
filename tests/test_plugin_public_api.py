@@ -18,6 +18,7 @@ from metabrowser import (
     ArtifactDecompressionTimeoutError,
     ArtifactPath,
     JsonlParseLimitError,
+    create_parser,
     detect_adapter,
     extract_agent_charts_cached,
     paths_safe,
@@ -43,6 +44,7 @@ PLUGIN_API_EXPORTS = {
     "LogParser",
     "SourceCapabilities",
     "UnsupportedSourceCapabilityError",
+    "create_parser",
     "detect_adapter",
     "extract_agent_charts_cached",
     "read_content_window",
@@ -59,6 +61,71 @@ PLUGIN_API_EXPORTS = {
     "source_capabilities",
     "stat_content",
     "MAX_CONTAINER_INNER_DEPTH",
+    # The table source protocol a source plugin implements (metabrowser.table_source).
+    "MAX_SAFE_INTEGER",
+    "TABLE_CARD_MAX_FIELDS",
+    "TABLE_CELL_PREVIEW_CHARS",
+    "TABLE_PAGE_CELLS_MAX",
+    "TABLE_PAGE_ROWS_DEFAULT",
+    "TABLE_PAGE_ROWS_MAX",
+    "TABLE_RECORD_VALUE_BYTES",
+    "TABLE_REQUEST_DEADLINE_SECONDS",
+    "TABLE_TOKEN_MAX_CHARS",
+    "BackrefCount",
+    "Budget",
+    "Cell",
+    "FieldRef",
+    "FieldType",
+    "Filter",
+    "FilterOp",
+    "FolderTableHandle",
+    "FolderTableSourceAdapter",
+    "Order",
+    "PageReason",
+    "RecordNotFoundError",
+    "RefFilter",
+    "SourceUnreadableError",
+    "TableCard",
+    "TableField",
+    "TableGroup",
+    "TableHandle",
+    "TableInfo",
+    "TableNotFoundError",
+    "TablePage",
+    "TableQuery",
+    "TableQueryError",
+    "TableRecord",
+    "TableRow",
+    "TableSchema",
+    "TableSource",
+    "TableSourceAdapter",
+    "TableSourceError",
+    "blob_cell",
+    "coerce_filter_value",
+    "content_generation",
+    "cut_utf8",
+    "decode_cursor",
+    "decode_key",
+    "encode_cursor",
+    "encode_key",
+    "integer_cell",
+    "page_columns",
+    "page_row_limit",
+    "parse_position_key",
+    "parse_positional_cursor",
+    "position_key",
+    "positional_cursor",
+    "real_cell",
+    "stat_generation",
+    "stored_cell",
+    "text_cell",
+    "PluginCacheUnavailableError",
+    "extract_agent_charts_bytes",
+    "jsonl_parse_max_bytes",
+    "lookup_agent_charts",
+    "plugin_cache_directory",
+    "registered_log_adapters",
+    "remember_agent_charts",
 }
 
 
@@ -93,6 +160,7 @@ def test_sidekick_runtime_helpers_are_public() -> None:
     assert issubclass(ArtifactDecompressionTimeoutError, ArtifactDecompressionLimitError)
     assert issubclass(ArtifactDecompressionLimitError, ArtifactCompressionError)
     assert issubclass(JsonlParseLimitError, ValueError)
+    assert create_parser("unknown").adapter_name == "unknown"
     assert callable(detect_adapter)
     assert callable(extract_agent_charts_cached)
     assert callable(register_root_callback)
@@ -147,6 +215,9 @@ _GIT_SOURCE_MODULES = (
     # The revision tree source, and the routes that answer from it.
     "metabrowser.git.tree_source",
     "metabrowser.git.content_routes",
+    # The answers a pin keeps of when its files last changed (``--doctor`` reads
+    # ``git.file_ages`` alone, to say whether the Git can).
+    "metabrowser.git.file_ages_service",
     # Acquiring a Git source and serving its pin, and what a first clone reads Git's
     # progress with and reports it through.
     "metabrowser.cli.acquire_cli",
@@ -196,6 +267,62 @@ def _modules_loaded_by(*args: str) -> set[str]:
     return set(json.loads(result.stderr.rpartition("loaded-modules:")[2]))
 
 
+def test_folder_browsing_survives_omitting_the_collection_plugin(tmp_path: Path) -> None:
+    records = tmp_path / "records"
+    records.mkdir()
+    (records / "ada.json").write_text(
+        '{"softschema":{"contract":"example:Person/v1","envelope":"person"},'
+        '"person":{"name":"Ada"}}'
+    )
+    script = textwrap.dedent(
+        """
+        import asyncio
+        import importlib.resources
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+
+        package = "metabrowser.builtin_plugins"
+        builtin_root = Path(str(importlib.resources.files(package)))
+        iterdir = Path.iterdir
+
+        def without_collection(parent):
+            return (
+                child for child in iterdir(parent)
+                if parent != builtin_root or child.name != "softschema"
+            )
+
+        sys.modules[package + ".softschema"] = None
+        with patch.object(Path, "iterdir", without_collection):
+            from metabrowser import server
+        from metabrowser.cli.asgi_client import InProcessClient
+
+        assert not server._DISCOVERY.errors, server._DISCOVERY.errors
+        server._set_root_dir(Path(sys.argv[1]))
+
+        async def verify():
+            async with InProcessClient(server.app, label="without collection") as client:
+                folder = await client.get("/api/file?path=records")
+                assert [view["id"] for view in folder.json()["views"]] == ["overview", "treemap"]
+                parsed = await client.get(
+                    "/api/plugin/structured/parsed?projection=nodes&path=records/ada.json"
+                )
+                assert parsed.json()["status"] == "ready"
+                assert (await client.get("/api/plugin/softschema/collection?path=records")).status_code == 404
+
+        asyncio.run(verify())
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_CHILD_TIMEOUT_S,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def _git_source_modules_in(loaded: set[str]) -> list[str]:
     found = [name for name in _GIT_SOURCE_MODULES if name in loaded]
     for package, allowed in _ROUTE_TABLE_ONLY.items():
@@ -242,6 +369,7 @@ _FOLDER_ROUTES = (
     "/api/git/repo",
     "/api/source/status",
     "/api/identity",
+    "/api/counterpart?page=/view/README.md",
 )
 
 
@@ -332,9 +460,26 @@ def test_a_local_folders_page_does_not_load_git_source_modules(
 # against `--version` fails for anything added, where a list of forbidden modules fails
 # only for what someone thought to list. Standard-library packages are named by their
 # top-level name, since their submodules differ between Python versions.
-_PRESENT_LOCAL_EXTRA = frozenset({"metabrowser.cli.present", "metabrowser.invisible_chars"})
-# The property-list reader, for a bundle's Info.plist, and the XML parser it uses.
-_PRESENT_STDLIB_EXTRA = frozenset({"plistlib", "pyexpat", "xml"})
+# The `open_in` preference's reader (`metabrowser.open_in`) adds config.yml's name and
+# bound and the owner-only file helpers it is read through, with what they import from
+# the standard library: `secrets` and the `hmac` under it, and the layout of a `ctypes`
+# structure. Importing them took 4 to 24 ms on 2026-11-18 on an Apple silicon Mac under
+# a load average near 300 (`python -X importtime`).
+_PRESENT_LOCAL_EXTRA = frozenset(
+    {
+        "metabrowser.cli.present",
+        "metabrowser.config_file",
+        "metabrowser.home",
+        "metabrowser.invisible_chars",
+    }
+)
+# The property-list reader, for a bundle's Info.plist, and the XML parser it uses; and
+# what the preference's reader adds; and `unicodedata`, which `cli.present` imports for
+# its own use and which `--version` used to load already, through `prettyfmt`, until the
+# agent-log parsers moved out of core with their import of it.
+_PRESENT_STDLIB_EXTRA = frozenset(
+    {"_hmac", "ctypes", "hmac", "plistlib", "pyexpat", "secrets", "unicodedata", "xml"}
+)
 # A link adds the URL grammar, each provider's reducer without its provider, and the path
 # encoding and revision grammar a page is spelled with.
 _PRESENT_LINK_EXTRA = frozenset(
@@ -438,3 +583,89 @@ def test_present_dry_run_loads_little_beyond_version(
     if local:
         # A local target needs not even the Git tree source a URL's page is spelled with.
         assert _git_source_modules_in(loaded) == []
+
+
+def test_plugin_cache_directory_is_owner_only_and_named_by_the_plugin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache))
+
+    directory = plugin_api.plugin_cache_directory("agents")
+
+    assert directory == cache / "plugins" / "agents"
+    assert directory.is_dir()
+    assert directory.stat().st_mode & 0o077 == 0
+    # A second call verifies the directory it made instead of failing on it.
+    assert plugin_api.plugin_cache_directory("agents") == directory
+
+
+@pytest.mark.parametrize("name", ["", "../agents", "Agents", "a/b", "9agents"])
+def test_plugin_cache_directory_refuses_a_name_that_is_not_a_plugin_name(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    with pytest.raises(ValueError, match="not a plugin name"):
+        plugin_api.plugin_cache_directory(name)
+    assert not (tmp_path / "cache").exists()
+
+
+def test_plugin_cache_directory_reports_an_unusable_root_without_its_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o777)
+    shared.chmod(0o777)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(shared))
+
+    with pytest.raises(plugin_api.PluginCacheUnavailableError) as raised:
+        plugin_api.plugin_cache_directory("agents")
+    assert str(tmp_path) not in str(raised.value)
+
+
+def test_a_plugin_cache_directory_does_not_block_the_repository_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``open_cache`` refuses a root holding unknown durable entries and no layout.
+
+    A plugin may make its directory before anything acquires a repository, so the
+    repository cache must still adopt that root.
+    """
+    from metabrowser.cache.layout import open_cache
+
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache))
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(tmp_path / "config"))
+    plugin_api.plugin_cache_directory("agents")
+
+    assert open_cache().home == cache
+
+
+def test_the_jsonl_parse_limit_is_read_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    from metabrowser import jsonl_view
+
+    monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 64)
+    assert plugin_api.jsonl_parse_max_bytes() == 64
+
+
+def test_the_agents_sidekick_imports_only_the_public_plugin_api() -> None:
+    """A built-in sidekick is held to the contract a third-party one gets."""
+    import ast
+
+    import metabrowser.builtin_plugins.agents.sidekick as sidekick
+
+    tree = ast.parse(Path(sidekick.__file__).read_text(encoding="utf-8"))
+    imported = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and node.module.startswith("metabrowser")
+    } | {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name.startswith("metabrowser")
+    }
+    assert imported == {"metabrowser.plugin_api"}

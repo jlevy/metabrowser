@@ -7,8 +7,16 @@
 //                      point: the renderer only ever sees documents the
 //                      conformance corpus vouches for.
 
-import { validateDocument, validateManifest } from "./diff-model.js";
-import { mountDiffSummary, mountDiffView, setChangeLoader } from "./diff-view.js";
+import { changeSummaryRow, validateDocument, validateManifest } from "./diff-model.js";
+import {
+  fileDisclosure,
+  mountDiffSummary,
+  mountDiffView,
+  mountFilePatch,
+  presentationControlHtml,
+  setChangeLoader,
+  setGapLoader,
+} from "./diff-view.js";
 
 const mb = window.metabrowser;
 if (!mb) {
@@ -19,6 +27,20 @@ if (!mb) {
 // the deferred-file loader to the same hook the whole comparison came
 // from, narrowed to one path.
 setChangeLoader((revision, path, options) => fetchComparison(revision, options, path));
+// And the unchanged lines between a file's hunks to the same hook's `view=lines`, which a
+// pull request's comparison route answers as the diff plugin's does: a run from its start,
+// or up to its end, for a gap opened upward to a hunk.
+setGapLoader((revision, path, ask, options) =>
+  fetchComparison(revision, options, path, {
+    view: "lines",
+    ...(ask.whole
+      ? { whole: "1" }
+      : {
+          ...("start" in ask ? { start: String(ask.start) } : { end: String(ask.end) }),
+          count: String(ask.count),
+        }),
+  }),
+);
 
 // A comparison between two endpoints travels to the deferred loader as one opaque
 // string, the way a revision does: `left...right` from their merge base, as
@@ -26,13 +48,12 @@ setChangeLoader((revision, path, options) => fetchComparison(revision, options, 
 // neither spelling can be mistaken for a revision.
 
 /**
- * @typedef {{left: string, right: string, base_policy: "direct" | "merge_base", route?: string, image_route?: string, rendered_route?: string, branch?: {ref: string} | null}} Comparison
+ * @typedef {{left: string, right: string, base_policy: "direct" | "merge_base", route?: string, image_route?: string, rendered_route?: string, branch?: {ref: string | null} | null}} Comparison
  *   *route* is the plugin route that answers the comparison, *rendered_route* the one
  *   that renders a changed Markdown file of it, and *image_route* the one that serves an
  *   image that Markdown shows: all come from the server that issued them, so this plugin
- *   spells none. *branch* is a pull request's: its head ref when the comparison shows the
- *   pull request's head, which View on branch opens, and null when it shows another
- *   commit, which nothing opens.
+ *   spells none. A pull request's *branch* names the ref its file controls open.
+ *   A null ref opens by commit. A null branch omits the controls.
  */
 
 /** @param {Comparison} comparison */
@@ -78,8 +99,13 @@ function pluginComparisonRoute(route) {
  * mount waits for it, and mounts its views only when the manifest lists a Markdown file.
  * A failed import leaves every file in Source.
  *
- * diff-markdown.js is an on-demand tier: a pull request's Changes loads it, and no other
- * diff does: 25,267 bytes, 7,861 gzipped.
+ * The layer is an on-demand tier: a pull request's Changes loads it, and no other diff
+ * does. It is two modules, diff-markdown.js and the diff-structured.js it imports
+ * statically: on 2026-11-18, 34,717 and 14,341 bytes, 10,373 and 4,637 gzipped at
+ * `delivery.GZIP_LEVEL` (`gzip -6 -c FILE | wc -c` reports them). The static import stays:
+ * importing diff-structured.js at the first YAML or JSON file would spare a pull request
+ * with only Markdown under 5 KB, and the second request starts only once the first is
+ * parsed, 4 to 11 ms later on localhost (mb-8274 review C7).
  *
  * @param {Comparison | undefined} comparison
  */
@@ -105,12 +131,18 @@ function markdownLayer(comparison) {
       console.error("metabrowser diff: Markdown view unavailable", error);
       return null;
     }),
-    /** @param {string} fileId @param {AbortSignal} [signal] @param {boolean} [ahead] */
-    load: (fileId, signal, ahead = false) =>
+    /**
+     * @param {string} fileId
+     * @param {AbortSignal} [signal]
+     * @param {import("./diff-markdown.js").RenderedAsk & {ahead?: boolean}} [ask] A Markdown
+     *   file's view or blocks (`GET github/pull-rendered-diff`), and whether this asks
+     *   ahead of the reader.
+     */
+    load: (fileId, signal, { ahead = false, ...ask } = {}) =>
       mb.fetchPluginData(
         plugin,
         hook,
-        { ...params, file: fileId, ...(ahead ? { prefetch: "1" } : {}) },
+        { ...params, file: fileId, ...ask, ...(ahead ? { prefetch: "1" } : {}) },
         signal === undefined ? undefined : { signal },
       ),
   };
@@ -132,27 +164,49 @@ async function prefetchMarkdown(markdown, payload, signal) {
   if (views === null || !Array.isArray(files)) {
     return;
   }
-  for (const fileId of views.firstScreenMarkdown(files)) {
+  const first = views.firstScreenRendered(files);
+  // A tree's renderer is the structured plugin's, which loads on demand: ask for it now
+  // too, so Changes finds it loaded (mb-8274 review C1).
+  const ids = new Set(first);
+  const trees = files.some((file) => {
+    const change = /** @type {Record<string, unknown> | null} */ (file);
+    return (
+      typeof change?.id === "string" &&
+      ids.has(change.id) &&
+      views.renderedFormat(change) !== "markdown"
+    );
+  });
+  if (trees) {
+    mb.plugins.load("structured").catch(() => {});
+  }
+  for (const fileId of first) {
     if (signal?.aborted) {
       return;
     }
     try {
-      await markdown.load(fileId, signal, true);
+      // The smaller answer: the server keeps the projection either view is drawn from.
+      await markdown.load(fileId, signal, { ahead: true, view: "concise" });
     } catch {
       return;
     }
   }
 }
 
-/** @param {string} key @param {{signal?: AbortSignal}} [options] @param {string} [file] */
-function fetchComparison(key, options, file) {
+/**
+ * @param {string} key
+ * @param {{signal?: AbortSignal}} [options]
+ * @param {string} [file]
+ * @param {Record<string, string>} [narrowing] `types=` or `view=types` (diff-type-filter.js),
+ *   or `group=`, a fixed File type group (`ctx.group`).
+ */
+function fetchComparison(key, options, file, narrowing = {}) {
   const target = key.startsWith("/")
     ? pluginComparisonRoute(key)
     : { plugin: "diff", hook: "comparison", params: comparisonParams(key) };
   return mb.fetchPluginData(
     target.plugin,
     target.hook,
-    { ...target.params, ...(file === undefined ? {} : { file }) },
+    { ...target.params, ...narrowing, ...(file === undefined ? {} : { file }) },
     options,
   );
 }
@@ -193,7 +247,7 @@ function pagePin() {
 // Whether this page has heard that the server serves another pin than the one it shows
 // (static/source-pin-guard.js announces it), after which a `/view/` address it holds
 // opens that other pin. The plugin loads once per page, so one listener serves every diff.
-let pinChanged = false;
+let pinChanged = window.MetabrowserSourcePinGuard?.hasChanged() ?? false;
 /** @type {Set<() => void>} */
 const pinChangeListeners = new Set();
 window.addEventListener?.("metabrowser:pin-changed", () => {
@@ -361,10 +415,13 @@ async function viewFileOpener(comparison) {
 }
 
 /**
- * Whether a link in rendered Markdown to a file of the head may open at its `/view/`
- * address: only while this page shows that head, the one commit at which the address
- * names that file. The rendered answer is the same for every page (its cache key names no
- * pin), so the page decides, and a link it does not keep is plain text.
+ * Whether a link in rendered Markdown may open at a `/view/` address: only while this page
+ * shows the comparison's head, the one commit at which such an address opens what the link
+ * names there. The rendered answer is the same for every page (its cache key names no
+ * pin), so the page decides, for both kinds of such link: a link to a file of the head,
+ * which the server spells, opens the file on github.com where the page does not keep it
+ * (`headFile`); and a github.com link to the served branch or commit, which
+ * static/repository-links.js would open in place, stays as written.
  *
  * @param {Comparison | undefined} comparison
  * @returns {() => boolean}
@@ -372,6 +429,25 @@ async function viewFileOpener(comparison) {
 function headLinksOpen(comparison) {
   const pin = pagePin();
   return () => pin !== null && pin === comparison?.right && !pinChanged;
+}
+
+/**
+ * The file a link in rendered Markdown names at the comparison's head, on github.com, for
+ * when the page does not show that head (`headLinksOpen`): static/repository-links.js reads
+ * the link's `/view/` address back and spells the github.com one (`viewFileUrl`). Null
+ * without a GitHub repository, or for a name that is not text.
+ *
+ * The renderer supplies the resolver it receives alongside the allowlist. A load
+ * that misses the SDK deadline can still serve a projection that renders later.
+ *
+ * @param {Comparison | undefined} comparison
+ * @returns {(href: string, links?: MetabrowserRepositoryLinksRuntime | null) => string | null}
+ */
+function headFile(comparison) {
+  return (href, links) => {
+    const head = comparison?.right;
+    return links && typeof head === "string" ? links.viewFileUrl(mb.repository, head, href) : null;
+  };
 }
 
 /**
@@ -391,17 +467,193 @@ function changedFilesTree() {
   });
 }
 
+/** @typedef {typeof import("./diff-type-filter.js")} TypeFilterModule */
+
+/**
+ * diff-type-filter.js, for a comparison that may change more than one file, on a page whose
+ * SDK has the File type menu; otherwise null.
+ *
+ * An on-demand tier, asked for beside the comparison so it is in hand when the diff mounts,
+ * not a request after the comparison answers. A patch file's diff never asks, nor a
+ * comparison its page already knows changes one file (*summaryTotals*); any other comparison
+ * asks whether or not it turns out to change more than one. On 2026-11-22 it was 12,382
+ * bytes, 4,075 gzipped at `delivery.GZIP_LEVEL`: one small local request beside the
+ * comparison's own, which cli-ui-diff-view-file.tryscript.md counts. A failed import leaves
+ * the diff without its filter, and says why in the console.
+ *
+ * @param {string} revision
+ * @param {unknown} summaryTotals
+ * @returns {Promise<TypeFilterModule | null> | null}
+ */
+function typeFilterModule(revision, summaryTotals) {
+  const known = /** @type {{files?: unknown} | null | undefined} */ (summaryTotals)?.files;
+  if (
+    !revision ||
+    typeof mb.filterControls?.typeMenu !== "object" ||
+    (typeof known === "number" && known <= 1)
+  ) {
+    return null;
+  }
+  return import("./diff-type-filter.js").catch((error) => {
+    console.error("metabrowser diff: the File type filter is unavailable", error);
+    return null;
+  });
+}
+
+/**
+ * Whether a comparison's diff offers its File type filter: one of more than one file, on a
+ * page whose SDK has the File type menu. A patch file's document, which no route narrows,
+ * and a single file's diff have none.
+ *
+ * @param {Record<string, unknown>} document_
+ * @param {unknown} summaryTotals
+ */
+function filterable(document_, summaryTotals) {
+  return (
+    typeof mb.filterControls?.typeMenu === "object" && wholeFiles(document_, summaryTotals) > 1
+  );
+}
+
+/**
+ * How many files the whole comparison changes: the page's own totals where it knows them,
+ * as a commit's page does for a list cut short, or else the document's.
+ *
+ * @param {Record<string, unknown>} document_
+ * @param {unknown} summaryTotals
+ */
+function wholeFiles(document_, summaryTotals) {
+  const given = /** @type {{files?: unknown} | null | undefined} */ (summaryTotals)?.files;
+  if (typeof given === "number") {
+    return given;
+  }
+  const manifest = /** @type {{totals?: {files?: unknown}} | undefined} */ (document_.manifest);
+  return typeof manifest?.totals?.files === "number" ? manifest.totals.files : 0;
+}
+
+// What a diff document that breaks the format says; where it breaks is the console's.
+const INVALID_DOCUMENT = "This diff document is not valid.";
+
+/**
+ * A comparison narrowed to some file types (`types=`, sorted and joined), validated, with
+ * the revision beside it for the deferred loader, as the whole comparison's.
+ *
+ * @param {string} revision
+ * @param {string} types
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function loadNarrowed(revision, types, signal) {
+  const payload = await fetchComparison(
+    revision,
+    signal === undefined ? undefined : { signal },
+    undefined,
+    { types },
+  );
+  const result = validateDocument(payload);
+  if (!result.ok) {
+    // Where the document breaks the format rides as the cause, for the console
+    // (docs/design-system-messages.md).
+    throw new Error(INVALID_DOCUMENT, { cause: result.error });
+  }
+  Object.defineProperty(result.document, "__revision", { value: revision, enumerable: false });
+  return result.document;
+}
+
+/**
+ * A comparison's diff with its File type filter in the toolbar (diff-type-filter.js). The
+ * whole comparison mounts at once, or the choice its host kept (*kept*); a choice asks the
+ * same route for `types=` and mounts that answer in its place, its summary still the whole
+ * comparison's, and the counts are the route's `view=types` answer, asked for as the diff
+ * mounts. Each choice is told to the host (`ctx.onTypes`). The handle a host holds goes to
+ * whichever diff is mounted.
+ *
+ * @param {HTMLElement} container
+ * @param {Record<string, unknown>} whole
+ * @param {string} revision
+ * @param {Parameters<typeof mountDiffView>[3]} options
+ * @param {{summaryTotals?: unknown, onTypes?: (types: Array<string> | null) => void}} ctx
+ * @param {TypeFilterModule} module
+ * @param {{types: Array<string>, document: Record<string, unknown>} | null} kept
+ */
+function mountTypeFiltered(container, whole, revision, options, ctx, module, kept) {
+  const { createTypeFilter, createTypeFilterControl, NONE_KEPT } = module;
+  const fc = /** @type {NonNullable<typeof mb.filterControls>} */ (mb.filterControls);
+  const element = document.createElement("div");
+  /** @type {ReturnType<TypeFilterModule["createTypeFilter"]> | null} */
+  let filter = null;
+  const control = createTypeFilterControl(element, fc, {
+    select: (types) => filter?.select(types),
+    formatInteger: (value) => mb.formatInteger(value),
+    shortcuts: mb.shortcuts,
+  });
+  // A narrowed diff's summary still lists every file: one it hides goes back to every type
+  // and then to the file, as the host's own jumps do, unless the host opens files itself.
+  const openFile =
+    options?.openFile ?? ((/** @type {string} */ path) => void filter?.facade.scrollToFile(path));
+  const presentation = {};
+  filter = createTypeFilter({
+    whole,
+    wholeFiles: wholeFiles(whole, ctx.summaryTotals),
+    initial: kept,
+    load: (types, signal) => loadNarrowed(revision, types, signal),
+    counts: (signal) =>
+      /** @type {Promise<MetabrowserPublicTypeTally>} */ (
+        fetchComparison(revision, { signal }, undefined, { view: "types" })
+      ),
+    mount: (document_, narrowed) =>
+      mountDiffView(container, document_, mb, {
+        ...options,
+        presentation,
+        toolbarControl: element,
+        ...(narrowed === null
+          ? {}
+          : {
+              summaryManifest: /** @type {Record<string, unknown>} */ (whole.manifest),
+              emptyText: NONE_KEPT,
+              openFile,
+            }),
+      }),
+    paint: (state) => control.paint(state),
+    swap: (change) => control.swap(change),
+    ...(typeof ctx.onTypes === "function" ? { changed: ctx.onTypes } : {}),
+    report(what, error) {
+      console.error(
+        "metabrowser diff: view load failed",
+        {
+          hook: what === "counts" ? "diff/comparison view=types" : "diff/comparison types",
+          revision,
+        },
+        error,
+      );
+    },
+  });
+  control.attachKey();
+  const { facade } = filter;
+  return {
+    ...facade,
+    dispose() {
+      facade.dispose();
+      control.dispose();
+    },
+  };
+}
+
+// What a diff that could not load says in its place: one warning and its one remedy.
+const LOAD_FAILURE = "Could not load this diff. Reload the page to try again.";
+
 /** @param {HTMLElement} container @param {string} message */
 function renderFailure(container, message) {
   const notice = document.createElement("div");
-  notice.className = "diff-availability";
+  notice.className = "notice diff-notice diff-availability";
+  notice.setAttribute("data-severity", "error");
   notice.setAttribute("role", "alert");
   notice.textContent = message;
   container.append(notice);
   return { dispose: () => notice.remove() };
 }
 
-mb.registerView("diff", "diff", {
+/** @type {MetabrowserPublicViewSpec} */
+const diffView = {
   render: async (container, ctx) => {
     const signal = ctx.comparisonSignal;
     if (signal?.aborted) {
@@ -413,6 +665,15 @@ mb.registerView("diff", "diff", {
     // which is the whole point of the format.
     // A revision is a commit against its first parent; a comparison names both ends.
     const revision = ctx.comparison ? comparisonKey(ctx.comparison) : ctx.revision || "";
+    // A fixed File type group, `type:<id>`, which the host shows alone and the reader does
+    // not change: a pull request's Docs tab is its documents (`type:docs`). Such a diff
+    // has no File type chooser.
+    const group = revision && typeof ctx.group === "string" && ctx.group ? ctx.group : null;
+    /** @type {Record<string, string>} */
+    const narrowing = group === null ? {} : { group };
+    // One changed file, by its path: the route's one-file answer, which a deferred file's
+    // loader asks for too, drawn as the whole comparison draws that file (`mountRenderedFile`).
+    const file = revision && typeof ctx.file === "string" ? ctx.file : undefined;
     const startedAt = Date.now();
     // Asked for now, so its request overlaps the diff's own instead of following it. Its
     // failure waits for the mount below, and may never reach it: a diff that fails first
@@ -422,11 +683,19 @@ mb.registerView("diff", "diff", {
     const markdown = markdownLayer(ctx.comparison);
     // The tree the Diff summary is drawn on, whose display rule the file bars show paths by.
     const summaryTree = changedFilesTree();
+    // Asked for beside the comparison too, for a diff of more than one file.
+    const typeFilter =
+      group === null && file === undefined ? typeFilterModule(revision, ctx.summaryTotals) : null;
     let payload;
     try {
       payload = revision
         ? await (ctx.raw === undefined
-            ? fetchComparison(revision, signal === undefined ? undefined : { signal })
+            ? fetchComparison(
+                revision,
+                signal === undefined ? undefined : { signal },
+                file,
+                narrowing,
+              )
             : ctx.raw)
         : await mb.fetchPluginData("diff", "document", { path: ctx.path || "" });
       if (signal?.aborted) {
@@ -449,7 +718,7 @@ mb.registerView("diff", "diff", {
       const message =
         typeof failure?.payload?.message === "string" && failure.payload.message
           ? failure.payload.message
-          : "Could not load this diff. Refresh the page to try again.";
+          : LOAD_FAILURE;
       console.error(
         "metabrowser diff: view load failed",
         {
@@ -469,7 +738,8 @@ mb.registerView("diff", "diff", {
         })
       : validateDocument(payload);
     if (!result.ok) {
-      return renderFailure(container, `This diff document is not valid: ${result.error}`);
+      console.warn("metabrowser diff: the document is not valid", result.error);
+      return renderFailure(container, INVALID_DOCUMENT);
     }
     let viewFile;
     try {
@@ -488,7 +758,7 @@ mb.registerView("diff", "diff", {
         },
         error,
       );
-      return renderFailure(container, "Could not load this diff. Refresh the page to try again.");
+      return renderFailure(container, LOAD_FAILURE);
     }
     if (signal?.aborted) {
       return null;
@@ -506,14 +776,17 @@ mb.registerView("diff", "diff", {
     const rendered =
       markdown !== null &&
       markdownViews !== null &&
-      files.some((file) => markdownViews.supportsMarkdownChange(file));
+      files.some((file) => markdownViews.renderedFormat(file) !== null);
     ctx.onDocument?.(result.document);
     // A commit's page and a pull request's keep the Diff summary at their own top
     // (mb-pb35): a commit's asks for it there (`summaryHost`), and a pull request's draws it
     // itself and asks for none (`summary: false`). Direct diff documents and other
     // comparisons lead their toolbar with it.
     const summaryHost = ctx.summaryHost ?? null;
-    return mountDiffView(container, result.document, mb, {
+    // One rule for both kinds of `/view/` link a rendered file can hold.
+    const linksOpen = headLinksOpen(ctx.comparison);
+    /** @type {Parameters<typeof mountDiffView>[3]} */
+    const options = {
       showSummary: ctx.summary !== false && (summaryHost !== null || !ctx.revision),
       summaryHost,
       // The commit's own totals, which the summary says where the list is cut short (A3 of
@@ -521,21 +794,67 @@ mb.registerView("diff", "diff", {
       ...(ctx.summaryTotals === undefined ? {} : { summaryTotals: ctx.summaryTotals }),
       changedFiles,
       ...(typeof ctx.openFile === "function" ? { openFile: ctx.openFile } : {}),
+      ...(ctx.unfold === true ? { unfold: true } : {}),
+      ...(ctx.layout === "unified" ? { layout: ctx.layout } : {}),
+      ...(ctx.show === undefined ? {} : { show: ctx.show }),
+      ...(ctx.embedded ? { embedded: true } : {}),
+      ...(typeof ctx.showPreference === "string" ? { showPreference: ctx.showPreference } : {}),
+      ...(typeof ctx.emptyText === "string" ? { emptyText: ctx.emptyText } : {}),
       viewFile,
       ...(!rendered
         ? {}
         : {
             markdownViews,
-            renderMarkdown: (fileId, signal) => markdown.load(fileId, signal),
+            onPinChanged,
+            renderMarkdown: (fileId, signal, ask) => markdown.load(fileId, signal, ask),
             markdownTargets: markdownViews.markdownTargets(
               ctx.comparison?.image_route,
-              headLinksOpen(ctx.comparison),
+              linksOpen,
+              headFile(ctx.comparison),
             ),
+            headLinksOpen: linksOpen,
             ...(typeof ctx.markdownHoldMs === "number"
               ? { markdownHoldMs: ctx.markdownHoldMs }
               : {}),
           }),
-    });
+    };
+    const module =
+      typeFilter !== null && filterable(result.document, ctx.summaryTotals)
+        ? await typeFilter
+        : null;
+    if (signal?.aborted) {
+      return null;
+    }
+    if (module === null) {
+      return mountDiffView(container, result.document, mb, options);
+    }
+    // The choice the host kept, as a pull request's page keeps it across its tabs, mounts
+    // first; one whose files do not load leaves every type, and the host is told so.
+    const keptTypes = Array.isArray(ctx.types) && ctx.types.length > 0 ? ctx.types : null;
+    let kept = null;
+    if (keptTypes !== null) {
+      const param = module.typesParam(keptTypes);
+      try {
+        kept =
+          param === null
+            ? null
+            : { types: keptTypes, document: await loadNarrowed(revision, param, signal) };
+      } catch (error) {
+        if (signal?.aborted) {
+          return null;
+        }
+        console.error(
+          "metabrowser diff: view load failed",
+          { hook: "diff/comparison types", revision },
+          error,
+        );
+        ctx.onTypes?.(null);
+      }
+      if (signal?.aborted) {
+        return null;
+      }
+    }
+    return mountTypeFiltered(container, result.document, revision, options, ctx, module, kept);
   },
   /**
    * The comparison `render` would fetch for `ctx.comparison`, fetched now, for a page that
@@ -552,6 +871,22 @@ mb.registerView("diff", "diff", {
    */
   prefetch: (comparison, signal) =>
     fetchComparison(comparisonKey(comparison), signal === undefined ? undefined : { signal }),
+  /**
+   * A comparison's File type counts, the route's `view=types` answer at the address
+   * `prefetch` asks, for a page that decides what to offer by them: a pull request's page
+   * shows its Docs tab only where the comparison changes a document.
+   *
+   * @param {Comparison} comparison
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<unknown>}
+   */
+  typeCounts: (comparison, signal) =>
+    fetchComparison(
+      comparisonKey(comparison),
+      signal === undefined ? undefined : { signal },
+      undefined,
+      { view: "types" },
+    ),
   /**
    * The first screen's Markdown projections of a comparison a page shows, asked for while
    * the reader is still on another tab, for the comparison *raw* is the answer to. Nothing
@@ -592,6 +927,27 @@ mb.registerView("diff", "diff", {
     });
   },
   /**
+   * The rows a comparison's Diff summary lists, one for each file of the manifest *raw*
+   * holds, each made as the summary makes its own (`changeSummaryRow`), for a page that
+   * draws the comparison's files in a tree of its own: the Pulls tab draws a native stack's
+   * under its Whole stack row, from the comparison the stack's page draws its Diff summary
+   * of (builtin_plugins/github/stack-files.js). Null for a comparison whose manifest is not
+   * valid, or where the shared changed-files tree, whose display rule the rows take, did not
+   * load.
+   *
+   * @param {unknown} raw
+   * @returns {Promise<MetabrowserChangedFileRow[] | null>}
+   */
+  summaryRows: async (raw) => {
+    const result = validateManifest(raw);
+    const changedFiles = result.ok ? await changedFilesTree() : null;
+    if (!result.ok || changedFiles === null) {
+      return null;
+    }
+    const files = /** @type {Record<string, unknown>[]} */ (result.manifest.files);
+    return files.map((change) => changeSummaryRow(change, changedFiles.displayPath));
+  },
+  /**
    * Switch the served pin through the page's one switch, which every diff's controls share:
    * for a pull request's page, whose Browse code and offer of a newer head switch it too.
    * The answer says what happened in the words a diff's control says it; going on is the
@@ -605,4 +961,165 @@ mb.registerView("diff", "diff", {
     const { pinSwitch } = await viewFileModule();
     return pinSwitch.switchTo(selection, wanted);
   },
-});
+};
+mb.registerView("diff", "diff", diffView);
+
+/**
+ * One changed file of a comparison drawn whole by this view's own render, for a page that
+ * shows that file in its own place: a guided review's step draws a Markdown file it cites
+ * whole as the pull request's Docs tab draws it, and a YAML or JSON file as Changes does.
+ * The file is the comparison route's one-file answer (`file=`, which a deferred file's
+ * loader asks for too), drawn with *ctx* as a host passes this view, so it has the bar,
+ * the Rendered | Source chooser, and the toolbar that host's diff would draw; the render
+ * loads the rendered layer (`markdownLayer`) as Changes does, so a page that draws no such
+ * file never loads it.
+ *
+ * *settled* is true once the file is drawn as it stays: its rendered layer drawn, or its
+ * wait for it over (`firstScreen`, at most *ctx*'s `markdownHoldMs`), so a page that keeps
+ * the file out of sight until then first shows it at the height it keeps. It is false when
+ * it is not drawn: the view's notice then says why in the file's place, as for a read that
+ * failed or a render that threw, or the handle was disposed first, which leaves nothing.
+ * *dispose* ends the read on its way, or removes what was drawn.
+ *
+ * @param {HTMLElement} container
+ * @param {NonNullable<MetabrowserPublicRenderContext["comparison"]>} comparison
+ * @param {string} path
+ * @param {MetabrowserPublicRenderContext} [ctx]
+ * @returns {{settled: Promise<boolean>, show: (mode: "diff" | "current" | "full") => void, dispose: () => void}}
+ */
+function mountRenderedFile(container, comparison, path, ctx = {}) {
+  const controller = new AbortController();
+  /** @type {{dispose?: () => void, show?: (mode: "diff" | "current" | "full") => void} | null} */
+  let mounted = null;
+  /** @type {"diff" | "current" | "full" | null} */
+  let requested = null;
+  const settled = Promise.resolve(
+    diffView.render(container, {
+      ...ctx,
+      comparison,
+      file: path,
+      embedded: true,
+      layout: "unified",
+      // The file alone: a one-file diff draws no summary of its own anyway.
+      summary: false,
+      comparisonSignal: controller.signal,
+    }),
+  ).then(
+    async (handle) => {
+      const owned =
+        /** @type {{dispose?: () => void, show?: (mode: "diff" | "current" | "full") => void, currentFile?: unknown, firstScreen?: () => Promise<unknown>} | null} */ (
+          handle
+        );
+      if (controller.signal.aborted) {
+        owned?.dispose?.();
+        return false;
+      }
+      mounted = owned;
+      if (requested !== null) {
+        owned?.show?.(requested);
+      }
+      // A drawn diff has its file API; a failure's notice, which says why, has none.
+      if (typeof owned?.currentFile !== "function") {
+        return false;
+      }
+      await owned.firstScreen?.();
+      return !controller.signal.aborted;
+    },
+    (error) => {
+      if (controller.signal.aborted) {
+        return false;
+      }
+      console.error("metabrowser diff: view load failed", { hook: "diff/file", path }, error);
+      mounted = renderFailure(container, LOAD_FAILURE);
+      return false;
+    },
+  );
+  return {
+    settled,
+    show(mode) {
+      requested = mode;
+      mounted?.show?.(mode);
+    },
+    dispose() {
+      controller.abort();
+      mounted?.dispose?.();
+      mounted = null;
+    },
+  };
+}
+
+// What a plugin that requires this one gets from `mb.plugins.load("diff")`: one file's hunks
+// drawn as Changes draws them, and one changed file drawn whole as its comparison's diff draws
+// it, for a page that shows part of a change in its own place.
+export { mountFilePatch, mountRenderedFile };
+
+/** @param {Comparison} comparison @param {string} path @param {AbortSignal} signal */
+export function loadFullSource(comparison, path, signal) {
+  const key = comparisonKey(comparison);
+  return fetchComparison(key, { signal }, path, { view: "lines", whole: "1" });
+}
+
+/** The comparison chrome used by the guide block that owns its file cards. */
+export function guidePatchDrawer() {
+  return Object.assign(
+    /**
+     * @param {HTMLElement} body @param {Record<string, unknown>} change
+     * @param {Record<string, unknown>} patch
+     * @param {{path: string, load: (signal: AbortSignal) => Promise<unknown>} | null} [fullFile]
+     */
+    (body, change, patch, fullFile) => mountFilePatch(body, change, patch, mb, fullFile),
+    {
+      /**
+       * The bar and chevron that fold a file's card in Changes, for a card the guide draws
+       * itself: the diff view's own builder (`fileDisclosure`).
+       *
+       * @param {HTMLElement} section @param {HTMLElement} folded
+       * @param {(expanded: boolean) => void} [changed] Hears each fold and each opening.
+       */
+      disclose: (section, folded, changed) => fileDisclosure(section, folded, changed),
+      /**
+       * @param {HTMLElement} host @param {boolean} full
+       * @param {"diff" | "current" | "full" | null} initial
+       * @param {(mode: "diff" | "current" | "full") => void} choose
+       */
+      controls(host, full, initial, choose) {
+        const chips = mb.filterControls;
+        if (!chips) {
+          return { dispose() {} };
+        }
+        host.className = "diff-toolbar";
+        const control = document.createElement("div");
+        control.className = "diff-toolbar-end diff-show-control";
+        const paint = (/** @type {typeof initial} */ mode) => {
+          const focused =
+            document.activeElement !== null &&
+            document.activeElement !== undefined &&
+            control.contains(document.activeElement);
+          control.innerHTML = presentationControlHtml(chips, mode, full);
+          if (mode === null) {
+            control.querySelector("[data-chip-value]")?.setAttribute("tabindex", "0");
+          } else if (focused) {
+            /** @type {HTMLElement | null} */ (
+              control.querySelector(`[data-chip-value="${mode}"]`)
+            )?.focus();
+          }
+        };
+        paint(initial);
+        host.append(control);
+        const dispose = chips.bind(control, {
+          onChange(key, value, select) {
+            if (
+              select === "one" &&
+              key === "diff-show" &&
+              (value === "diff" || value === "current" || (full && value === "full"))
+            ) {
+              paint(value);
+              choose(value);
+            }
+          },
+        });
+        return { dispose };
+      },
+    },
+  );
+}

@@ -43,14 +43,17 @@ import subprocess
 import sys
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 from typing import Any, Final
 
 from tests.github_pull_fixture import (
     CANONICAL,
     FETCHED_AT,
+    STATUS_SHAPES,
     _substitute,  # pyright: ignore[reportPrivateUsage]
     account,
+    graph_status_entry,
     install_fake_gh,
     ok,
     page,
@@ -198,11 +201,10 @@ def scenario_for(replica: Replica, *, base: str, head: str, earlier: str) -> dic
         page(f"{root}/commits/{head}/check-runs"): parts["check_runs"],
         page(f"{root}/commits/{head}/status"): parts["status"],
     }
-    return {
-        "auth": account(),
-        "api": {path: ok(path, body) for path, body in paths.items()},
-        "api_failure": None,
-    }
+    answers = {path: ok(path, body) for path, body in paths.items()}
+    # Its operational status, waiting on its docs build and a review as 7's does.
+    answers["graphql:status:1:start"] = graph_status_entry(parts, shape=STATUS_SHAPES[7])
+    return {"auth": account(), "api": answers, "api_failure": None}
 
 
 @contextlib.contextmanager
@@ -221,12 +223,14 @@ def _seams(replica: Replica) -> Generator[None]:
         acquire.require_acquisition_git,
         acquire.canonical_now,
         pulls.utc_now,
+        pulls.monotonic_ns,
     )
     acquire.remote_url_for = remote_url_for
     # A store records the Git that acquired it, and a transcript prints the record.
     acquire.require_acquisition_git = lambda: _RECORDED_GIT  # pyright: ignore[reportAttributeAccessIssue]
     acquire.canonical_now = lambda: FETCHED_AT.strftime("%Y-%m-%dT%H:%M:%SZ")
     pulls.utc_now = lambda: FETCHED_AT
+    pulls.monotonic_ns = count(0, 425_000_000).__next__
     try:
         yield
     finally:
@@ -235,6 +239,7 @@ def _seams(replica: Replica) -> Generator[None]:
             acquire.require_acquisition_git,
             acquire.canonical_now,
             pulls.utc_now,
+            pulls.monotonic_ns,
         ) = saved
 
 
@@ -271,7 +276,7 @@ def build_homes(directory: Path) -> None:
         shutil.move(other, directory / "moved")
         os.environ["METABROWSER_CACHE_DIR"] = str(directory / "home-damaged")
         _cli([pull, "--checkout", str(checkout), "--no-serve"])
-    for store in (directory / "home-damaged" / "repository-stores").iterdir():
+    for store in (directory / "home-damaged" / "repos").iterdir():
         (store / "repository.git" / "objects" / "info" / "alternates").write_text(
             f"{directory}/elsewhere/objects\n", encoding="utf-8"
         )

@@ -22,24 +22,31 @@
   const PREFETCH_IDLE_TIMEOUT_MS = 2000;
 
   /**
-   * What an address names, for the panel: a pull request's page, or the list and its filter.
+   * What an address names, for the panel: a pull request's page, a native stack's page, or
+   * the list and its filter.
    *
-   * `file` is the changed file a page's address names, or null.
+   * `file` is the changed file a page's address names, or null. `stack` is the stack whose
+   * own page the address is, whose Stack Overview row the list marks, or null.
    *
    * @param {MetabrowserPublicPullRouteRuntime} routes
    * @param {string} pathname
    * @param {string} search
-   * @returns {Readonly<{page: number | null, filter: string | null, file: string | null}> | null}
+   * @returns {Readonly<{page: number | null, filter: string | null, file: string | null, stack: number | null}> | null}
    */
   function pullAddress(routes, pathname, search) {
     const list = routes.parsePulls(pathname, search);
     if (list !== null) {
-      return Object.freeze({ page: null, filter: list.state, file: null });
+      return Object.freeze({ page: null, filter: list.state, file: null, stack: null });
     }
     const page = routes.parsePull(pathname);
-    return page === null
-      ? null
-      : Object.freeze({ page: page.number, filter: null, file: page.file || null });
+    if (page === null) {
+      // A stack's page is in this space too, and names no one pull request.
+      const stack = routes.parseStack(pathname);
+      return stack === null
+        ? null
+        : Object.freeze({ page: null, filter: null, file: null, stack: stack.number });
+    }
+    return Object.freeze({ page: page.number, filter: null, file: page.file || null, stack: null });
   }
 
   /**
@@ -72,9 +79,12 @@
    *   loadView(kind: string): Promise<MetabrowserPublicViewSpec | null | undefined>,
    *   container(): HTMLElement | null,
    *   toolbar?(): HTMLElement | null,
+   *   metadata?(): HTMLElement | null,
+   *   refreshParts?(): MetabrowserRefreshParts | null,
    *   scrollRoot(): HTMLElement | null,
-   *   openPull(route: {number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean}): Promise<unknown>,
+   *   openPull(route: {number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}): Promise<unknown>,
    *   pageFor(number: number): unknown,
+   *   stackFor?(number: number): unknown,
    *   schedulePrefetch(callback: () => void): unknown,
    *   cancelPrefetch(handle: unknown): void,
    *   showFailure(container: HTMLElement): void,
@@ -142,9 +152,14 @@
                 checkout,
                 // The tab's toolbar in the navigation's slot, which its filters fill.
                 toolbar: deps.toolbar?.() ?? null,
+                // The band under it, which the list's count and connection lines fill.
+                metadata: deps.metadata?.() ?? null,
+                // The navigation's one Refresh, to which the list lends its own refresh and
+                // the shown pull request page's (static/refresh-plan.js).
+                refreshParts: deps.refreshParts?.() ?? null,
                 scrollRoot: deps.scrollRoot(),
                 open: (
-                  /** @type {{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean}} */ route,
+                  /** @type {{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}} */ route,
                 ) => deps.openPull(route),
                 // A changed file's row links to its address through the route's encoder, and
                 // has no link where the path cannot be one.
@@ -155,8 +170,17 @@
                     return null;
                   }
                 },
+                // A stack's changed file's row links to the stack's Changes at that file.
+                stackFileHref: (/** @type {number} */ stack, /** @type {string} */ path) => {
+                  try {
+                    return deps.routes.stackHref(stack, "changes", path);
+                  } catch {
+                    return null;
+                  }
+                },
                 // The page a file row jumps in, while it is that pull request's.
                 pageFor: (/** @type {number} */ number) => deps.pageFor(number),
+                stackFor: (/** @type {number} */ number) => deps.stackFor?.(number) ?? null,
                 onPageChange: (listener) => deps.routes.onPageChange(listener),
                 filterChanged: filterChanged,
               }),
@@ -171,7 +195,10 @@
           // The reader may have moved on while it loaded.
           handle?.setShown(shown);
           const there = address();
-          handle?.setCurrent(there?.page ?? null, there?.file ?? null, { preserveScroll });
+          handle?.setCurrent(there?.page ?? null, there?.file ?? null, {
+            preserveScroll,
+            stack: there?.stack ?? null,
+          });
         } catch (error) {
           console.error("metabrowser pulls tab: the list could not load", error);
           if (shown && !disposed) {
@@ -185,8 +212,10 @@
     }
 
     /**
-     * The reader chose a filter. At the list's address it is part of the address; at a pull
-     * request's page it is the panel's, and the address keeps naming that pull request.
+     * The list's filter changed: the reader chose it, or a navigation moved the list to the
+     * filter that draws the pull request it named (pulls-panel.js, `placeSought`). At the
+     * list's address it is part of the address; at a pull request's page it is the panel's,
+     * and the address keeps naming that pull request.
      *
      * @param {string} state
      */
@@ -281,6 +310,7 @@
       if (handle !== null) {
         handle.setCurrent(here?.page ?? null, here?.file ?? null, {
           preserveScroll,
+          stack: here?.stack ?? null,
           ...(options.again === true ? { again: true } : {}),
         });
         if (here?.filter) {
@@ -381,6 +411,8 @@
       toggleFiles: (number) => handle?.toggleFiles(number) ?? false,
       /** @param {number} number */
       toggleStack: (number) => handle?.toggleStack(number) ?? false,
+      /** @param {number} stack */
+      toggleStackFiles: (stack) => handle?.toggleStackFiles(stack) ?? false,
       hasStack: () => stackPage() !== null,
       /** @param {-1 | 1} delta */
       moveStack: (delta) => stackPage()?.moveStack(delta) ?? false,
@@ -462,8 +494,7 @@
         bindings: [{ key: "ArrowUp" }, { key: "k" }],
         copy: {
           action: "Previous pull request",
-          description:
-            "Open the previous pull request in the list, or go to a stack's row; from a change line, go back to its pull request.",
+          description: "Open the previous pull request in the list, or go to a stack's row.",
           hint: "Browse",
         },
         group: "pull-requests",
@@ -478,8 +509,7 @@
         bindings: [{ key: "ArrowDown" }, { key: "j" }],
         copy: {
           action: "Next pull request",
-          description:
-            "Open the next pull request in the list, or go to a stack's row; from a change line, into its open changed files.",
+          description: "Open the next pull request in the list, or go to a stack's row.",
           hint: "Browse",
         },
         group: "pull-requests",
@@ -494,8 +524,7 @@
         bindings: [{ key: "Enter" }],
         copy: {
           action: "Open pull request",
-          description:
-            "Open the focused pull request; on its change line, show or hide its changed files; on a stack, open or close it.",
+          description: "Open the focused pull request, or open or close the focused stack.",
           hint: "Open",
         },
         group: "pull-requests",
@@ -510,7 +539,7 @@
         copy: {
           action: "Toggle changed files",
           description:
-            "Expand or collapse the changed files of the focused change line, or the focused stack.",
+            "Expand or collapse the changed files of the focused pull request, or the focused stack.",
           hint: "Changes",
         },
         group: "pull-requests",
@@ -518,20 +547,26 @@
           const event = /** @type {{event?: KeyboardEvent}} */ (context).event;
           const target = event?.target;
           // Consume held Space without toggling again. The element's actual focus can
-          // outlast a catalog update that changes the tab stop. A pull request's change
-          // line and a stack's row carry their numbers. A pull request's own row toggles
-          // nothing, and Space there is consumed all the same, as every row collection's
-          // is, so it does not scroll the list a page from under the focused row.
+          // outlast a catalog update that changes the tab stop, so the focused row says
+          // which: a stack's row carries its stack's number, and a pull request's row, the
+          // item of its three lines, its own, whose changed files Space opens or closes as
+          // it does a folder's (mb-1z7j). Space is consumed either way, as every row
+          // collection's is, so it does not scroll the list a page from under the row.
           if (!(target instanceof HTMLElement)) {
             return false;
-          }
-          if (target.matches(".github-pulls-change")) {
-            return event?.repeat === true || nav.toggleFiles(Number(target.dataset.number));
           }
           if (target.matches(".github-pulls-stack-row")) {
             return event?.repeat === true || nav.toggleStack(Number(target.dataset.stack));
           }
-          return target.matches(".github-pulls-row");
+          // A Stack Overview row's children are its stack's changed files, as a pull request's
+          // row's are its own: Space opens or closes them, and Enter opens the stack's page.
+          if (target.matches(".github-pulls-whole-row")) {
+            return event?.repeat === true || nav.toggleStackFiles(Number(target.dataset.stack));
+          }
+          if (target.matches(".github-pulls-row")) {
+            return event?.repeat === true || nav.toggleFiles(Number(target.dataset.number));
+          }
+          return false;
         },
         id: "pulls.toggle-files",
         order: 35,
@@ -544,7 +579,7 @@
         copy: {
           action: "Show changed files",
           description:
-            "Go to the focused pull request's change line; there, show its changed files or go to the first; on a stack, its pull requests.",
+            "Show the focused pull request's changed files, or go to the first; on a stack, its pull requests.",
           hint: "Changes",
         },
         group: "pull-requests",
@@ -559,7 +594,7 @@
         copy: {
           action: "Hide changed files",
           description:
-            "On a change line, hide its changed files or go back to its pull request; on a pull request, go to its stack; on a stack, close it.",
+            "Hide the focused pull request's changed files, or go to its stack; on a stack, close it.",
           hint: "Changes",
         },
         group: "pull-requests",
@@ -664,7 +699,7 @@
   let activeScope = null;
 
   /**
-   * Which keys a focused element takes: a pull request's row's, which its change line shares, a
+   * Which keys a focused element takes: a pull request's row's, a stack's row's among them, a
    * changed file's row's, or none.
    *
    * @param {EventTarget | null} target
@@ -672,8 +707,7 @@
   const scopeOf = (target) =>
     !(target instanceof Element)
       ? null
-      : target.closest(".github-pulls-row") !== null ||
-          target.closest(".github-pulls-change") !== null
+      : target.closest(".github-pulls-row") !== null
         ? KEY_SCOPE
         : target.closest(".github-pull-file-row, .github-pull-folder-row") !== null
           ? FILE_KEY_SCOPE
@@ -727,9 +761,7 @@
     }
     const nav = createPullsNav({
       routes,
-      // The shell draws the tab on a pin of a GitHub mirror, and on a folder only when it is
-      // a GitHub checkout.
-      checkout: sdk.sourceKind() === "filesystem",
+      checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
       location: () => window.location,
       pushHref: (href) => {
         window.history.pushState(null, "", href);
@@ -745,6 +777,8 @@
       },
       container: () => document.getElementById("tab-pulls"),
       toolbar: () => document.getElementById("nav-toolbar-pulls"),
+      metadata: () => document.getElementById("nav-metadata-pulls"),
+      refreshParts: () => window.MetabrowserRefreshPlan?.plan() ?? null,
       scrollRoot: () => document.getElementById("tree-content"),
       openPull: (route) =>
         shell.openPullRequest(route).catch((error) => {
@@ -752,13 +786,14 @@
         }),
       // The page host the shell made, which pull-route.js keeps for what sits beside the pane.
       pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
+      stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
       schedulePrefetch: (callback) => sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
       cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
       showFailure(container) {
         const said = document.createElement("p");
         said.className = "github-pulls-empty";
         said.setAttribute("role", "alert");
-        said.textContent = "Could not load the pull requests. Refresh the page to try again.";
+        said.textContent = "Could not load the pull requests. Reload the page to try again.";
         container.replaceChildren(said);
       },
     });
