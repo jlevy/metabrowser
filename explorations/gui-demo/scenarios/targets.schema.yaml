@@ -1,0 +1,124 @@
+# Generated from the zod model in core/scenario.mjs by core/scenario-schema.mjs.
+# Do not edit: change the model, then run that script with --write.
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: metabrowser.guidemo:Targets/v1
+title: Targets
+type: object
+properties:
+  opened:
+    type: array
+    items:
+      type: string
+      minLength: 1
+  targets:
+    type: object
+    propertyNames:
+      type: string
+    additionalProperties:
+      anyOf:
+        - type: string
+          minLength: 1
+        - type: object
+          properties:
+            selector:
+              type: string
+              minLength: 1
+            nth:
+              type: string
+            at:
+              type: array
+              prefixItems:
+                - type: number
+                  minimum: 0
+                  maximum: 1
+                - type: number
+                  minimum: 0
+                  maximum: 1
+              items: false
+              minItems: 2
+              maxItems: 2
+          required:
+            - selector
+          additionalProperties: false
+        - type: object
+          properties:
+            role:
+              type: string
+              minLength: 1
+            name:
+              type: string
+              minLength: 1
+            within:
+              type: string
+              minLength: 1
+            at:
+              type: array
+              prefixItems:
+                - type: number
+                  minimum: 0
+                  maximum: 1
+                - type: number
+                  minimum: 0
+                  maximum: 1
+              items: false
+              minItems: 2
+              maxItems: 2
+          required:
+            - role
+            - name
+            - within
+          additionalProperties: false
+  waits:
+    type: object
+    propertyNames:
+      type: string
+    additionalProperties:
+      type: object
+      properties:
+        present:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        absent:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        absent_visible:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        text:
+          type: array
+          items:
+            type: array
+            prefixItems:
+              - type: string
+                minLength: 1
+              - type: string
+                minLength: 1
+            items: false
+            minItems: 2
+            maxItems: 2
+      additionalProperties: false
+  regions:
+    type: object
+    propertyNames:
+      type: string
+    additionalProperties:
+      type: string
+      minLength: 1
+  busy:
+    type: array
+    items:
+      type: string
+      minLength: 1
+required:
+  - opened
+  - targets
+  - waits
+  - regions
+  - busy
+additionalProperties: false

@@ -19,9 +19,7 @@ const SETUP_BOUND_MS = 300000;
 
 await runBounded(SETUP_BOUND_MS, async () => {
   const argv = process.argv.slice(2);
-  const scenario = path.resolve(
-    option(argv, "--scenario", path.join(HERE, "scenarios/quick.yaml")),
-  );
+  const scenario = path.resolve(option(argv, "--scenario", path.join(HERE, "scenarios/quick.md")));
   const corpus = buildCorpus();
   console.log(
     `corpus: ${corpus.tag} at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`,

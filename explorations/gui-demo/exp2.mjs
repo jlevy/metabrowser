@@ -37,7 +37,7 @@ const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 /** @param {number} value */
 const round = (value) => Math.round(value * 1000) / 1000;
 
-const scenario = path.join(HERE, "scenarios", "transitions.yaml");
+const scenario = path.join(HERE, "scenarios", "transitions.md");
 
 /**
  * One take of the transitions scenario.
@@ -131,7 +131,7 @@ await runBounded(BOUND_MS, async () => {
   const result = {
     kind: "gui-demo.exp2",
     at: new Date().toISOString(),
-    scenario: "explorations/gui-demo/scenarios/transitions.yaml",
+    scenario: "explorations/gui-demo/scenarios/transitions.md",
     latency: {
       rule: `median ratio of screencast to no camera at most ${LATENCY_RATIO_LIMIT}`,
       pairs: results.map(({ pair, order, none, jpeg }) => ({

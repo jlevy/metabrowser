@@ -1,44 +1,93 @@
-// The whole pipeline in one command: setup when the demo cache is missing, then a filmed
-// take, the render, and the checks. It stops at the first step that fails, so a video that
-// fails `verify` is left beside its verdict rather than passed off as good.
+// The whole pipeline in one command, from one scenario file: setup when the demo cache is
+// missing, then a filmed take, the render, and the checks. It stops at the first step that
+// fails, so a video that fails `verify` is left beside its verdict rather than passed off
+// as good.
 //
-//   node explorations/gui-demo/make.mjs [--backend chrome|macos] [--scenario FILE]
-//     [--github live|cache] [--setup]
+//   node explorations/gui-demo/make.mjs [SCENARIO] [--check] [--setup] [--github live|cache]
+//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame] [--out NAME]
 //
-// `--backend macos` films the app's web view in the native host with the snapshot camera
-// and writes quick-webkit.mp4; the default films headless Chrome and writes
-// quick-chrome.mp4.
-// `--setup` refills the demo cache even when one is kept, which a scenario that opens a
-// pull request the cache lacks needs. Each step is its own script, so any one of them can
-// be rerun alone (README.md, "Run It").
+// The scenario's `video:` block says how the video is made (scenarios/README.md), so the
+// scenario file alone regenerates its video; each flag overrides one field of the block
+// for one run. With no SCENARIO the quick click-through is made.
+// `--check` validates the scenario and its target references, prints what it would make,
+// and starts no browser or host. `--setup` refills the demo cache even when one is kept,
+// which a scenario that opens a pull request the cache lacks needs. Each step is its own
+// script, so any one of them can be rerun alone (README.md, "Run It").
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { HERE, OUT } from "./corpus.mjs";
+import { checkScenario, summarize } from "./core/check.mjs";
+import { loadScenario, resolveVideo } from "./core/scenario.mjs";
+import { CORPUS, HERE, OUT } from "./corpus.mjs";
+import { option, positional, videoOverrides } from "./take.mjs";
 
 const argv = process.argv.slice(2);
-/** @param {string} name */
-const value = (name) => {
-  const at = argv.indexOf(name);
-  return at >= 0 ? argv[at + 1] : undefined;
-};
-const scenario = value("--scenario");
-const github = value("--github") ?? "live";
-const backend = value("--backend") ?? "chrome";
-const name = backend === "macos" ? "quick-webkit" : "quick-chrome";
-const take = path.join(OUT, "takes", name);
-const out = path.join(OUT, name);
-const withScenario = scenario === undefined ? [] : ["--scenario", scenario];
+const file = path.resolve(positional(argv) ?? path.join(HERE, "scenarios/quick.md"));
+const github = option(argv, "--github", "live");
+
+/** @type {import("./core/scenario.mjs").Video} */
+let video;
+/** @type {import("./core/scenario.mjs").Loaded} */
+let loaded;
+try {
+  loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
+  video = resolveVideo(file, loaded.scenario.video, videoOverrides(argv, "--out"));
+  if (github !== "live" && github !== "cache") {
+    throw new Error(`--github is live or cache, not "${github}"`);
+  }
+  const problems = checkScenario(loaded, video.backend);
+  if (problems.length > 0) {
+    throw new Error(
+      `${path.relative(process.cwd(), file)} has problems:\n  ${problems.join("\n  ")}`,
+    );
+  }
+} catch (error) {
+  console.error(/** @type {Error} */ (error).message);
+  process.exit(1);
+}
+
+const take = path.join(OUT, "takes", video.output);
+const out = path.join(OUT, video.output);
+
+if (argv.includes("--check")) {
+  const summary = summarize(loaded, video.backend);
+  const lines = [
+    `scenario: ${path.relative(process.cwd(), file)} ("${loaded.scenario.title}")`,
+    `targets:  ${path.relative(process.cwd(), loaded.mapFile)}, every reference found`,
+    `steps:    ${summary.steps} on ${video.backend}; ${summary.captions} captions, ` +
+      `${summary.zooms} zooms, ${summary.chapters.length} chapters` +
+      (summary.chapters.length === 0 ? "" : ` (${summary.chapters.join(", ")})`),
+    `backend:  ${video.backend}`,
+    `camera:   ${video.camera}${video.backend === "macos" ? (video.frame ? " (macOS window frame)" : " (web content only)") : ""}`,
+    `output:   ${path.relative(process.cwd(), `${out}.mp4`)}`,
+    `length:   at least ${summary.minSeconds} s (lead-in, holds, typing, tail; waits add more)`,
+    "check ok",
+  ];
+  console.log(lines.join("\n"));
+  process.exit(0);
+}
+
+const withScenario = ["--scenario", file];
 
 /** @type {[string, string[]][]} */
 const steps = [];
 if (argv.includes("--setup") || !fs.existsSync(path.join(OUT, "kept-cache"))) {
   steps.push(["setup.mjs", withScenario]);
 }
-const camera = backend === "macos" ? "snapshot" : "jpeg";
 steps.push([
   "take.mjs",
-  [...withScenario, "--backend", backend, "--camera", camera, "--github", github, "--out", take],
+  [
+    file,
+    "--backend",
+    video.backend,
+    "--camera",
+    video.camera,
+    ...(video.backend === "macos" ? [video.frame ? "--frame" : "--no-frame"] : []),
+    "--github",
+    github,
+    "--out",
+    take,
+  ],
 ]);
 steps.push(["render.mjs", ["--take", take, "--out", out]]);
 steps.push(["verify.mjs", ["--take", take, "--out", out]]);

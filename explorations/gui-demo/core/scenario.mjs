@@ -1,7 +1,14 @@
-// Load and validate a scenario and its target map: cli-animate's conventions (YAML, zod
+// Load and validate a scenario and its target map: cli-animate's conventions (zod
 // `strictObject`, errors that name the field, `$NAME` expansion; fdu
 // packages/cli-animate/src/scenario.ts) with GUI verbs in place of terminal ones. The
 // shape is followed; no code is borrowed.
+//
+// The files are SoftSchema artifacts (scenarios/README.md). A scenario is Markdown whose
+// YAML frontmatter holds the script under the `scenario` envelope and whose body is prose
+// for its readers; the target map is a pure-YAML artifact. The loader reads the YAML only,
+// never the body, and checks the `softschema` block names the contract it understands. The
+// zod models below are the source of the committed JSON Schemas (core/scenario-schema.mjs),
+// which the `softschema` CLI validates the same files against.
 //
 // A scenario names targets and waits; the target map, one file per application, turns the
 // names into selectors and readiness conditions, so a UI change is fixed in one place and a
@@ -10,6 +17,12 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
+
+/** The contract a scenario file names in its `softschema` block, and its envelope key. */
+export const SCENARIO_CONTRACT = "metabrowser.guidemo:Scenario/v1";
+export const SCENARIO_ENVELOPE = "scenario";
+/** The contract of the target map, a pure-YAML artifact whose payload is the document. */
+export const TARGETS_CONTRACT = "metabrowser.guidemo:Targets/v1";
 
 /** The verbs that send input. A step has at most one. */
 const ACTIONS = /** @type {const} */ (["click", "hover", "type", "key", "scroll"]);
@@ -45,12 +58,30 @@ const Step = z
     message: `a step has at most one of ${ACTIONS.join(", ")}`,
   });
 
-const Scenario = z.strictObject({
+/** The backends a scenario runs on: headless Chrome, or the app's web view in the native
+ * host (backends/macos/host.mjs). One scenario runs on either. */
+const BACKENDS = /** @type {const} */ (["chrome", "macos"]);
+
+/**
+ * How the video is made, every field optional (`resolveVideo` gives the defaults). This is
+ * the one place a scenario names its backend and camera; a flag of make.mjs or take.mjs
+ * overrides it for a run.
+ */
+const Video = z.strictObject({
+  backend: z.enum(BACKENDS).optional(),
+  camera: z.string().min(1).optional(),
+  frame: z.boolean().optional(),
+  // The video's base name: a file name without a directory or extension.
+  output: z
+    .string()
+    .regex(/^[A-Za-z0-9][\w.-]*$/, "a file name: letters, digits, dot, dash, underscore")
+    .optional(),
+});
+
+export const Scenario = z.strictObject({
   title: z.string().min(1),
+  video: Video.optional(),
   target: z.strictObject({
-    // What runs the app when a take names none: headless Chrome, or the app's web view
-    // in the native host (backends/macos/host.mjs). One scenario runs on either.
-    backend: z.enum(["chrome", "macos"]),
     open: z.string().min(1),
     window: Window,
   }),
@@ -89,7 +120,7 @@ const WaitSpec = z.strictObject({
   text: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
 });
 
-const TargetMap = z.strictObject({
+export const TargetMap = z.strictObject({
   opened: z.array(z.string().min(1)),
   targets: z.record(z.string(), TargetSpec),
   waits: z.record(z.string(), WaitSpec),
@@ -100,6 +131,7 @@ const TargetMap = z.strictObject({
 /**
  * @typedef {z.infer<typeof Scenario>} ScenarioData
  * @typedef {z.infer<typeof Step>} StepData
+ * @typedef {z.infer<typeof Video>} VideoData
  * @typedef {z.infer<typeof TargetMap>} TargetMapData
  * @typedef {{name: string, args: string[]}} Reference a target or wait as a step names it:
  *   `tree.row(docs)` is the name `tree.row` with one argument.
@@ -107,23 +139,70 @@ const TargetMap = z.strictObject({
  */
 
 /**
- * @param {string} file @param {z.ZodType} schema
- * @returns {any}
+ * Parse the YAML of a SoftSchema artifact: the frontmatter of a Markdown file, or the whole
+ * of a `.yaml` file. The Markdown body is never read.
+ * @param {string} file
+ * @returns {Record<string, any>}
  */
-function loadYaml(file, schema) {
+function readArtifact(file) {
+  const text = fs.readFileSync(file, "utf8");
+  let yamlText = text;
+  if (!file.endsWith(".yaml")) {
+    const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+    if (!match) {
+      throw new Error(`${file}: no YAML frontmatter; a scenario starts with a --- block`);
+    }
+    yamlText = match[1];
+  }
   /** @type {unknown} */
   let raw;
   try {
-    raw = YAML.parse(fs.readFileSync(file, "utf8"));
+    raw = YAML.parse(yamlText);
   } catch (error) {
     throw new Error(`${file}: ${/** @type {Error} */ (error).message}`);
   }
-  const parsed = schema.safeParse(raw);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`${file}: the YAML is not a mapping`);
+  }
+  return /** @type {Record<string, any>} */ (raw);
+}
+
+/**
+ * The payload of an artifact: its `softschema` block must name `contract`, and with an
+ * `envelope` the payload is that key's value, else the document less the block.
+ * @param {string} file @param {string} contract @param {string | null} envelope
+ * @returns {{payload: unknown, document: Record<string, any>}}
+ */
+function readPayload(file, contract, envelope) {
+  const document = readArtifact(file);
+  const meta = document.softschema;
+  if (meta?.contract !== contract) {
+    throw new Error(
+      `${file}: the softschema block must name contract ${contract}, not ${JSON.stringify(meta?.contract ?? null)}`,
+    );
+  }
+  if (envelope !== null) {
+    if (meta.envelope !== envelope) {
+      throw new Error(`${file}: the softschema block must name envelope ${envelope}`);
+    }
+    return { payload: document[envelope], document };
+  }
+  const { softschema: _meta, ...payload } = document;
+  return { payload, document };
+}
+
+/**
+ * @param {string} file @param {z.ZodType} schema @param {unknown} payload
+ * @param {string} [where] what the payload is, for the message
+ * @returns {any}
+ */
+function validate(file, schema, payload, where = "") {
+  const parsed = schema.safeParse(payload);
   if (!parsed.success) {
     const issues = parsed.error.issues.map(
       (issue) => `  ${issue.path.join(".") || "(top level)"}: ${issue.message}`,
     );
-    throw new Error(`${file} is not valid:\n${issues.join("\n")}`);
+    throw new Error(`${file} is not valid${where}:\n${issues.join("\n")}`);
   }
   return parsed.data;
 }
@@ -164,12 +243,16 @@ function expand(text, variables, where) {
  * @returns {Loaded}
  */
 export function loadScenario(file, variables) {
+  const read = readPayload(file, SCENARIO_CONTRACT, SCENARIO_ENVELOPE);
   /** @type {ScenarioData} */
-  const scenario = loadYaml(file, Scenario);
+  const scenario = validate(file, Scenario, read.payload, ` under ${SCENARIO_ENVELOPE}:`);
+  if (read.document.title !== undefined && read.document.title !== scenario.title) {
+    throw new Error(`${file}: the frontmatter title and ${SCENARIO_ENVELOPE}.title differ`);
+  }
   scenario.target.open = expand(scenario.target.open, variables, `${file} target.open`);
   const mapFile = path.resolve(path.dirname(file), scenario.targets);
   /** @type {TargetMapData} */
-  const map = loadYaml(mapFile, TargetMap);
+  const map = validate(mapFile, TargetMap, readPayload(mapFile, TARGETS_CONTRACT, null).payload);
   scenario.steps.forEach((step, index) => {
     const where = `${file} steps.${index}`;
     /** @type {[string, string | undefined][]} */
@@ -203,4 +286,99 @@ export function loadScenario(file, variables) {
  */
 export function stepsFor(scenario, backend) {
   return scenario.steps.filter((step) => step.only === undefined || step.only === backend);
+}
+
+/** The camera a scenario gets when it names none, by backend. `window-frame` is chosen by
+ * `video.frame: true` instead. */
+const DEFAULT_CAMERA = { chrome: "jpeg", macos: "window" };
+
+/**
+ * Which backend films with the camera of this name, or null for `none`, which films
+ * neither. The names are the forms `cameraNamed` (take.mjs) accepts; it builds the
+ * camera, and this decides only where the name belongs.
+ * @param {string} name
+ * @returns {"chrome" | "macos" | null}
+ */
+export function cameraBackend(name) {
+  if (name === "none") {
+    return null;
+  }
+  if (/^(window|window-frame)(-png|-q\d+)?$/.test(name) || /^snapshot(-png|-q\d+)?$/.test(name)) {
+    return "macos";
+  }
+  if (/^(jpeg(-q\d+)?|png|stepped|stepped-main-thread)$/.test(name)) {
+    return "chrome";
+  }
+  throw new Error(
+    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread for chrome, or window, window-frame (each with -qN or -png), snapshot, snapshot-qN, or snapshot-png for macos`,
+  );
+}
+
+/**
+ * @typedef {{backend: "chrome" | "macos", camera: string, frame: boolean, output: string}} Video
+ *   The video a scenario makes, every default filled in. `frame` is whether the camera
+ *   draws the macOS window frame, false off macOS.
+ */
+
+/**
+ * The video a scenario describes: its `video:` block, then `overrides` (the flags of a run)
+ * on top, then the defaults. An override of the backend drops the block's camera and
+ * frame, which were for the other backend; an override of the camera drops the block's
+ * frame, and an override of the frame drops the block's camera, so a flag never collides
+ * with the field it replaces. Impossible combinations are errors that say how to fix them.
+ * @param {string} file the scenario's path, for its stem and for error messages
+ * @param {VideoData | undefined} block
+ * @param {Partial<VideoData>} [overrides]
+ * @returns {Video}
+ */
+export function resolveVideo(file, block = {}, overrides = {}) {
+  const name = path.basename(file);
+  const backend = overrides.backend ?? block.backend ?? "chrome";
+  const sameBackend = overrides.backend === undefined || overrides.backend === block.backend;
+  let camera = overrides.camera ?? (overrides.frame === undefined ? block.camera : undefined);
+  let frame = overrides.frame ?? (overrides.camera === undefined ? block.frame : undefined);
+  if (!sameBackend) {
+    camera = overrides.camera;
+    frame = overrides.frame;
+  }
+  // A block's output names its own backend's video, so another backend gets its own name.
+  const output =
+    overrides.output ??
+    (sameBackend ? block.output : undefined) ??
+    `${path.parse(file).name}-${backend}`;
+  if (!/^[A-Za-z0-9][\w.-]*$/.test(output)) {
+    throw new Error(`${name}: output "${output}" is not a file name`);
+  }
+  if (camera !== undefined) {
+    const owner = cameraBackend(camera);
+    if (owner !== null && owner !== backend) {
+      throw new Error(
+        `${name}: camera ${camera} films the ${owner} backend, not ${backend}; ` +
+          `choose a ${backend} camera (${DEFAULT_CAMERA[backend]}) or the ${owner} backend`,
+      );
+    }
+  }
+  if (backend === "chrome") {
+    if (frame !== undefined) {
+      throw new Error(
+        `${name}: frame is the macOS window frame and has no meaning on the chrome backend; ` +
+          "drop it or use the macos backend",
+      );
+    }
+    return { backend, camera: camera ?? DEFAULT_CAMERA.chrome, frame: false, output };
+  }
+  if (camera === undefined) {
+    camera = frame === true ? "window-frame" : DEFAULT_CAMERA.macos;
+  } else if (frame !== undefined) {
+    if (!camera.startsWith("window")) {
+      throw new Error(
+        `${name}: frame needs a window camera, and ${camera} is not one; ` +
+          "use window or window-frame, or drop frame",
+      );
+    }
+    if (camera.startsWith("window-frame") !== frame) {
+      throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
+    }
+  }
+  return { backend, camera, frame: camera.startsWith("window-frame"), output };
 }

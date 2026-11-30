@@ -21,6 +21,7 @@
 // sharing indicator where the traffic lights are.
 import fs from "node:fs";
 import path from "node:path";
+import { pruneRepeatedFrames } from "../../core/frames.mjs";
 
 // The cadence asked of ScreenCaptureKit, frames a second: the output's rate. It delivers no
 // more often than the window changes.
@@ -67,13 +68,20 @@ export function windowCamera({ frame, format, quality = 90 }) {
         file: one.file,
         bytes: fs.statSync(path.join(dir, one.file)).size,
       }));
+      // The cadence is the camera's, so the gaps come from every frame it delivered; only
+      // then do repeats go (the disk policy, `pruneRepeatedFrames`).
       const gaps = shot.slice(1).map((one, i) => one.wall_ms - shot[i].wall_ms);
+      const pruned = pruneRepeatedFrames(dir, frames);
       return {
-        frames,
+        frames: pruned.kept,
         width: shot[0]?.width ?? started?.width ?? 0,
         height: shot[0]?.height ?? started?.height ?? 0,
         stats: {
           idle: filmed.idle,
+          delivered: frames.length,
+          repeats_dropped: pruned.dropped,
+          mb_delivered: Math.round(pruned.bytes_before / 1e5) / 10,
+          mb_kept: Math.round(pruned.bytes_after / 1e5) / 10,
           largest_gap_ms: Math.round(Math.max(0, ...gaps) * 10) / 10,
           ...(frame ? { title_bars: bars.length } : {}),
         },

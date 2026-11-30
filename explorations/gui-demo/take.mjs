@@ -1,11 +1,13 @@
 // Scenario to take: drive the real app with trusted input in real time, film it without a
 // cursor, and keep an event track on the camera's clock. The take is never time-scaled.
 //
-//   node explorations/gui-demo/take.mjs [--scenario FILE] [--out DIR] [--camera NAME]
-//                                       [--github live|cache]
+//   node explorations/gui-demo/take.mjs [SCENARIO | --scenario FILE] [--out DIR]
+//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame] [--github live|cache]
 //
-// `--camera` is `none` (the default: experiment 1), `jpeg` or `png` (Chrome's screencast),
-// or `stepped` or `stepped-main-thread` (virtual time and a screenshot a frame; experiment 2 only). A take writes
+// The backend and camera are the scenario's `video:` block (scenarios/README.md), and a
+// flag overrides the block. A camera is `none`, `jpeg` or `png` (Chrome's screencast), or
+// `stepped` or `stepped-main-thread` (virtual time and a screenshot a frame; experiment 2
+// only) on Chrome, and `window`, `window-frame`, or `snapshot` on macOS. A take writes
 // `track.jsonl`, `frames/`, and `receipt.json` into its directory (core/track.mjs), and
 // exits nonzero if a target was missing or a wait fell back to its bound.
 import fs from "node:fs";
@@ -19,7 +21,7 @@ import { ChromeDriver } from "./backends/chrome/driver.mjs";
 import { snapshotCamera } from "./backends/macos/camera-snapshot.mjs";
 import { windowCamera } from "./backends/macos/camera-window.mjs";
 import { openHost } from "./backends/macos/host.mjs";
-import { loadScenario, stepsFor } from "./core/scenario.mjs";
+import { loadScenario, resolveVideo, stepsFor } from "./core/scenario.mjs";
 import { TRACK_VERSION, Track } from "./core/track.mjs";
 import {
   buildCorpus,
@@ -129,7 +131,7 @@ export async function runTake({
 }) {
   const loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
   const { scenario, map } = loaded;
-  const backend = backendOption ?? scenario.target.backend;
+  const backend = backendOption ?? resolveVideo(file, scenario.video).backend;
   if (backend !== "chrome" && backend !== "macos") {
     throw new Error(`unknown backend "${backend}"; choose chrome or macos`);
   }
@@ -375,6 +377,7 @@ export async function runTake({
         file: frame.file,
         bytes: frame.bytes,
         ...(frame.sha256 === undefined ? {} : { sha256: frame.sha256 }),
+        ...(frame.picture === undefined ? {} : { picture: frame.picture }),
       });
     }
     for (const bar of capture.windowFrame?.titleBars ?? []) {
@@ -447,16 +450,75 @@ export function option(argv, name, fallback) {
   return at >= 0 && argv[at + 1] !== undefined ? argv[at + 1] : fallback;
 }
 
+/** The options that take a value, so a positional argument is not mistaken for one. */
+const FLAGS_WITH_VALUE = new Set([
+  "--scenario",
+  "--out",
+  "--backend",
+  "--camera",
+  "--github",
+  "--take",
+]);
+
+/**
+ * The first argument that is neither a flag nor a flag's value: the scenario, when a
+ * command line names one that way.
+ * @param {string[]} argv
+ * @returns {string | undefined}
+ */
+export function positional(argv) {
+  return argv.find((arg, at) => !arg.startsWith("--") && !FLAGS_WITH_VALUE.has(argv[at - 1]));
+}
+
+/**
+ * The `video:` fields a command line overrides: `--backend`, `--camera`, `--frame` or
+ * `--no-frame`, and the video's name under `outFlag` where the command makes a video
+ * (make.mjs: `--out`; take.mjs's `--out` is a directory, so it passes none).
+ * @param {string[]} argv @param {string} [outFlag]
+ * @returns {Partial<import("./core/scenario.mjs").VideoData>}
+ */
+export function videoOverrides(argv, outFlag) {
+  /** @type {Partial<import("./core/scenario.mjs").VideoData>} */
+  const overrides = {};
+  const backend = option(argv, "--backend", "");
+  if (backend !== "") {
+    if (backend !== "chrome" && backend !== "macos") {
+      throw new Error(`unknown backend "${backend}"; choose chrome or macos`);
+    }
+    overrides.backend = backend;
+  }
+  const camera = option(argv, "--camera", "");
+  if (camera !== "") {
+    overrides.camera = camera;
+  }
+  if (argv.includes("--frame")) {
+    overrides.frame = true;
+  }
+  if (argv.includes("--no-frame")) {
+    overrides.frame = false;
+  }
+  if (outFlag !== undefined && option(argv, outFlag, "") !== "") {
+    overrides.output = option(argv, outFlag, "");
+  }
+  return overrides;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(TAKE_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
+    const file = path.resolve(
+      positional(argv) ?? option(argv, "--scenario", path.join(HERE, "scenarios/quick.md")),
+    );
+    const video = resolveVideo(
+      file,
+      loadScenario(file, { DEMO_CORPUS: CORPUS }).scenario.video,
+      videoOverrides(argv),
+    );
     const { ok, receipt } = await runTake({
-      scenario: path.resolve(option(argv, "--scenario", path.join(HERE, "scenarios/quick.yaml"))),
-      out: path.resolve(option(argv, "--out", path.join(OUT, "takes", "quick"))),
-      backend: /** @type {Backend | undefined} */ (
-        argv.includes("--backend") ? option(argv, "--backend", "") : undefined
-      ),
-      camera: cameraNamed(option(argv, "--camera", "none")),
+      scenario: file,
+      out: path.resolve(option(argv, "--out", path.join(OUT, "takes", video.output))),
+      backend: video.backend,
+      camera: cameraNamed(video.camera),
       github: option(argv, "--github", "live") === "cache" ? "cache" : "live",
       log: (line) => console.log(line),
     });

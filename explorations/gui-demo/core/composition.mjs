@@ -88,7 +88,9 @@ export function composeStage(takeDir) {
   const stepEnd = (step) => ends.find((record) => record.step === step)?.t ?? duration;
 
   // A frame captured before the take's clock started shows from its start. A frame whose
-  // bytes are the frame before's would be an event that changes nothing, so it is left out.
+  // picture is the frame before's would be an event that changes nothing, so it is left
+  // out. A frame's picture is its decoded pixels' hash where the camera recorded one
+  // (`pruneRepeatedFrames`, core/frames.mjs), and its bytes' otherwise.
   /** @type {import("./overlays.mjs").StageFrame[]} */
   const frames = [];
   /** @type {string[]} each frame's hash, beside `frames` */
@@ -97,6 +99,7 @@ export function composeStage(takeDir) {
   for (const frame of ofKind(records, "frame")) {
     const file = path.join("frames", frame.file);
     const hash =
+      frame.picture ??
       frame.sha256 ??
       crypto
         .createHash("sha256")

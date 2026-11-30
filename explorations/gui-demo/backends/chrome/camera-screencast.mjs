@@ -11,9 +11,10 @@ import { performance } from "node:perf_hooks";
 
 /**
  * @typedef {{index: number, wall_ms: number, received_ms: number, file: string, bytes: number,
- *   sha256?: string}} CapturedFrame
+ *   sha256?: string, picture?: string}} CapturedFrame
  *   `wall_ms` is when Chrome drew the frame and `received_ms` when it reached this process,
  *   both in epoch milliseconds, on the wall clock unless the capture says `clock: "page"`.
+ *   `picture`, where a camera decoded the frame, hashes its pixels (core/frames.mjs).
  * @typedef {{frames: CapturedFrame[], width: number, height: number, clock?: "page",
  *   stats?: Record<string, number>,
  *   windowFrame?: {top: number, titleBars: {wall_ms: number, file: string}[]}}} Capture

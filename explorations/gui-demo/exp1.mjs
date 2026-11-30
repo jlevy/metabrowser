@@ -23,7 +23,7 @@ const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 
 await runBounded(BOUND_MS, async () => {
   const runs = Number(option(process.argv.slice(2), "--runs", "5"));
-  const scenario = path.join(HERE, "scenarios", "quick.yaml");
+  const scenario = path.join(HERE, "scenarios", "quick.md");
   /** @type {any[]} */
   const takes = [];
   for (let run = 1; run <= runs; run++) {
@@ -77,7 +77,7 @@ await runBounded(BOUND_MS, async () => {
   const result = {
     kind: "gui-demo.exp1",
     at: new Date().toISOString(),
-    scenario: "explorations/gui-demo/scenarios/quick.yaml",
+    scenario: "explorations/gui-demo/scenarios/quick.md",
     runs,
     pass: takes.every((take) => take.ok) && same("steps") && same("targets"),
     all_completed: takes.every((take) => take.ok),

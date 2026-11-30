@@ -1,3 +1,8 @@
+softschema:
+  contract: metabrowser.guidemo:Targets/v1
+  schema: targets.schema.yaml
+  status: enforced
+
 # Metabrowser's target map: the names a scenario uses, and the selectors and readiness
 # signals behind them. A UI change is fixed here, in one file, and a name this map lacks
 # fails a scenario when it loads (core/scenario.mjs).
@@ -27,6 +32,10 @@ targets:
   # A pull request page's tab, by its label: Conversation, Docs, Changes, Checks
   # (github/pull-page.js). The tabs carry a role and a label and no data attribute.
   pull.tab: { role: tab, name: "$1", within: "#preview-pane > .pull-request-host" }
+  # A row of the Commits list, by its place from the newest, counting from 0 (git-panel.js,
+  # `git-graph-row`). The corpus is a fixed tag, so a place names the same commit in every
+  # take.
+  commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
   # The main pane, for a wheel gesture over what is shown.
   preview.pane: "#preview-pane"
   # Where the pointer rests while the keyboard works: the empty right of the main pane's
@@ -54,6 +63,23 @@ waits:
     present: ['#tab-files .tree-item.tree-folder[data-path="$1"]:not(.collapsed)']
     absent: ['#tab-files[aria-busy="true"]']
     absent_visible: ["#tab-files .mb-delayed-loading"]
+  # The main pane shows this view of what is open: overview, treemap, source, and the
+  # rest of a view tab's `data-tab` (view-composition.js; the pane's `data-active-view`).
+  view.on:
+    present: ['#preview-pane[data-active-view="$1"] > [data-active-view="true"]']
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+  # The Commits list shows commits (git-panel.js, `git-graph-list`).
+  commits.listed:
+    present: ['.nav-tab-bar .tab-btn.active[data-tab="git"]', "#tab-git .git-graph-row[data-ordinal]"]
+    absent: ['#tab-git .git-graph-list[aria-busy="true"]']
+    absent_visible: ["#tab-git .mb-delayed-loading"]
+  # The main pane shows the commit at this place in the Commits list, header drawn.
+  commit.shows:
+    present:
+      - '#tab-git .git-graph-row.selected[data-ordinal="$1"]'
+      - '#preview-pane[data-preview-owner="git"] .git-commit-header'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
   # Quick Search is open with the caret in its field.
   palette.open:
     present: [".search-palette-overlay:not([hidden]) .search-palette-input:focus"]
@@ -83,15 +109,23 @@ waits:
   pulls.listed:
     present: ['.nav-tab-bar .tab-btn.active[data-tab="pulls"]', ".github-pulls-row[data-number]"]
   # A pull request's page has its header.
+  # A refresh from GitHub, which opening a pull request starts, is waited out: its row
+  # says "Refreshing…" until it ends (source-freshness.js, `data-tone`).
   pull.header:
     present: ["#preview-pane > .pull-request-host > .github-pull-header"]
-    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
   # A pull request's page is on the tab with this label, with what the tab shows drawn.
   pull.on:
     text:
       - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "$1"]
     present: ["#preview-pane > .pull-request-host > .github-pull-body > *"]
-    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
   # Home: Files in front, and the served folder's own view in the main pane.
   home:
     present:
@@ -110,6 +144,7 @@ regions:
   activeView: '#preview-pane > [data-active-view="true"]'
   prHeader: "#preview-pane > .pull-request-host > .github-pull-header"
   prBody: "#preview-pane > .pull-request-host > .github-pull-body"
+  commits: "#tab-git .git-history-window"
   paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
   paletteSelected: '.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]'
 
@@ -124,4 +159,6 @@ busy:
   - "#preview-pane .mb-delayed-loading"
   - "#preview-pane .spinner"
   - "#tab-files .mb-delayed-loading"
+  - '#tab-git .git-graph-list[aria-busy="true"]'
+  - '#preview-pane [data-tone="refreshing"]'
   - ".search-palette-overlay .spinner"

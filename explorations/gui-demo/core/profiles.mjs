@@ -6,10 +6,10 @@
 // filter that tags each frame with the primaries and transfer the profile names. With
 // ffmpeg 7.1.1 the `-color_primaries` and `-color_trc` output options alone leave both
 // unknown in the stream, on the master and on `web` alike (ffprobe, 2026-11-30): the
-// encoder takes them from the frames it is handed, and neither piped PNGs nor `scale`
-// set them. The spike's `verify` checks the tags, which cli-animate lists as a
-// follow-up; the same fix belongs in cli-animate. Nothing borrowed outlives the spike (see
-// README.md, "Borrowed Files").
+// encoder takes them from the frames it is handed, and neither piped PNGs nor `scale` set
+// them. The spike's `verify` checks the tags, which cli-animate lists as a follow-up; the
+// same fix belongs in cli-animate. Borrowed code is folded back into cli-animate when the
+// core is extracted (see README.md, "Borrowed Files").
 
 /**
  * Delivery profiles. `render` captures once, to a lossless RGB master, and derives every

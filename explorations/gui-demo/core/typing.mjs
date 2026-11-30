@@ -1,10 +1,10 @@
-// Borrowed from fdu: packages/cli-animate/src/typing.ts at commit 9d6dba3c.
-// A port from TypeScript to JavaScript with JSDoc types and this repository's formatting;
-// every value, name, and comment is the original's, so consolidating the two is a diff.
-// The one change of shape: `digraphFactor` spells out `startsToken(prev)` as its two
-// comparisons, which narrows `prev` to a string where the original asserts it with `prev!`.
-// `pointer.mjs` is its new sibling and uses the same generator. Nothing borrowed outlives
-// the spike (see README.md, "Borrowed Files").
+// Borrowed from fdu: packages/cli-animate/src/typing.ts at commit 9d6dba3c. A port from
+// TypeScript to JavaScript with JSDoc types and this repository's formatting; every
+// value, name, and comment is the original's, so consolidating the two is a diff. The one
+// change of shape: `digraphFactor` spells out `startsToken(prev)` as its two comparisons,
+// which narrows `prev` to a string where the original asserts it with `prev!`.
+// `pointer.mjs` is its new sibling and uses the same generator. Borrowed code is folded
+// back into cli-animate when the core is extracted (see README.md, "Borrowed Files").
 
 /**
  * Keystroke timing for a fast, skilled human typist, seeded so a take reproduces.

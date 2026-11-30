@@ -1,0 +1,137 @@
+---
+title: Metabrowser in 30 seconds
+softschema:
+  contract: metabrowser.guidemo:Scenario/v1
+  schema: scenario.schema.yaml
+  envelope: scenario
+  status: enforced
+scenario:
+  # The quick click-through: Files, Quick Search, pull request #974 and its Changes, and Home.
+  # The research brief's first scenario
+  # (docs/project/research/research-2026-11-29-gui-demo-videos.md, "Script Format"), with the
+  # holds a 20 to 40 s video needs and the changes the spike found necessary, which
+  # README.md lists under "What Changes the Brief".
+  #
+  # Every key is in docs/keyboard-shortcuts.md, and a letter means its key pressed alone.
+  # Every target and wait is a name in targets.yaml. `hold` is the only timed pause.
+  title: "Metabrowser in 30 seconds"
+  # How the video is made (README.md in this folder); a flag of make.mjs overrides it.
+  video:
+    backend: chrome
+    camera: jpeg
+    output: quick-chrome
+  target:
+    open: $DEMO_CORPUS # this repository, cloned at a tag (corpus.mjs)
+    window: { width: 1200, height: 820, scale: 2, theme: light }
+  targets: targets.yaml
+  pointer: { seed: 7 }
+  typing: { seed: 21 }
+  captions: { min_seconds: 2.5 }
+  lead_in: 0.8
+  tail: 1.5
+  steps:
+    - chapter: Files
+      caption: "A folder opens on an overview of what is in it."
+      hold: 2.0
+    - click: tree.row(docs)
+      wait: tree.open(docs)
+      hold: 0.3
+    - click: tree.row(docs/keyboard-shortcuts.md)
+      wait: preview.shows(docs/keyboard-shortcuts.md)
+      hold: 1.4
+    # From here on the keyboard works, so the pointer moves off the tree, whose rows show a
+    # tooltip under a resting pointer.
+    - hover: preview.rest
+      hold: 0.4
+    - key: T # Quick Search
+      wait: palette.open
+      caption: "T finds any file by a few letters of its name."
+      zoom: { to: palette.dialog, scale: 1.4 }
+      hold: 0.5
+    - type: browsing-hist
+      wait: palette.selected(browsing-history.md)
+    - key: Enter
+      wait: preview.shows(docs/browsing-history.md)
+      zoom: out
+      hold: 2.0
+    - chapter: Pull requests
+      key: P
+      wait: pulls.listed
+      caption: "P lists the repository's pull requests, beside its files."
+      hold: 1.6
+    # A fixed, merged pull request, opened by number, so every take shows the same one. The
+    # newest row of the list changes from day to day.
+    - key: "#" # Quick Search with the pull request prefix entered
+      wait: palette.ready
+      caption: "# finds a pull request by its number or title."
+      hold: 0.3
+    - type: "974"
+      wait: "palette.selected(#974)"
+    - key: Enter
+      wait: pull.header
+      hold: 2.2
+    - key: G # Changes
+      wait: pull.on(Changes)
+      caption: "G shows what it changes."
+      hold: 2.6
+    - chapter: Home
+      key: "0"
+      wait: home
+      caption: "0 goes home."
+      hold: 1.4
+---
+# Metabrowser in 30 Seconds
+
+## Purpose
+
+The quick click-through is the first demo video of Metabrowser: a viewer with no context
+should leave knowing that it browses a folder, finds a file by a few letters, lists a
+repository’s pull requests, opens one and its changes, and does all of it from the
+keyboard. It is meant for the project’s README and for sharing as a short clip, so it
+must read at a glance with the sound off: every point is a caption, and every caption
+stays up long enough to read.
+
+## What Each Part Shows
+
+- **Files.** The app opens on a folder overview.
+  The script opens a folder and a Markdown file with the pointer, then moves the pointer
+  away, because from there on only the keyboard is used and a resting pointer over the
+  file tree shows a tooltip.
+  Quick Search (`T`) finds a file from a few typed letters.
+- **Pull requests.** `P` lists the repository’s pull requests; `#` with a number opens
+  one. Pull request 974 is fixed and merged, so every take shows the same page, whereas
+  the newest row of the list changes from day to day.
+  `G` shows its changes.
+- **Home.** `0` returns to the start.
+
+## Editing the Script
+
+Edit only the YAML between the `---` lines; the program never reads this text.
+
+- A step is one action, then a wait for the page to be ready, then a hold.
+  Add or remove steps freely.
+  The format of every field is in [the format reference](README.md).
+- Every key used is in `docs/keyboard-shortcuts.md`, and a letter means that key pressed
+  alone.
+- Every target and wait is a name in [targets.yaml](targets.yaml).
+  If the interface changed and a selector broke, fix it there, not here.
+- `hold` is the only timed pause.
+  Lengthen a hold to give a caption more time; a caption’s minimum is
+  `captions.min_seconds`.
+- To change how the video is filmed (backend, camera, window frame, output name), edit
+  `video`. A flag on the command overrides it for one run.
+
+## Regenerate
+
+```shell
+node explorations/gui-demo/make.mjs explorations/gui-demo/scenarios/quick.md --check
+node explorations/gui-demo/make.mjs explorations/gui-demo/scenarios/quick.md
+```
+
+The first validates the script and prints what it would make; the second sets up if the
+cache is missing, films, renders, and verifies, ending in `verify ok`. The video lands
+in `attic/gui-demo/quick-chrome.mp4`.
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->
