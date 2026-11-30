@@ -931,6 +931,34 @@ It is not accepted by `record`: the initial-load ledger and its budgets use a di
 schema. Run at least three visible-Chrome captures for each condition, alternate
 condition order, and keep the repository and selected subjects unchanged.
 
+### Filename Search Scenario
+
+Use [filename-search.mjs](filename-search.mjs) to measure warmed Quick Search.
+It creates a deterministic folder of empty files and waits for the browser’s full
+catalog. The timed run enters the complete query in Quick Search with one trusted input
+event. It records the first animation frame with an actionable filename row in view and
+the time when the filename provider publishes its completed ranking.
+A plain folder isolates these timings from pull request searches.
+
+Run one build for a baseline, or pass two builds to alternate their sample order.
+The default catalog and sparse query carry the interactive latency target.
+Use a larger `--files` count and the dense `--query a` separately to measure scaling.
+This uses Node 24 and Chrome, with the same `CHROME_BIN` override as the transition
+scenario.
+
+```shell
+mkdir -p .bench
+node explorations/performance-loop/filename-search.mjs \
+  --condition control=/envs/control/bin/metab \
+  --condition candidate=/envs/candidate/bin/metab > .bench/filename-search.json
+```
+
+The JSON records Chrome and build identities, catalog coverage, match counts, medians,
+ranges, and individual samples.
+The runner checks the expected corpus and match counts and rejects changes to the final
+ranked paths or highlight ranges.
+Use the recorded timings to compare builds and gaps to the target.
+
 ### Transition Navigation Scenario
 
 Use this scenario when the hypothesis is about how a UI transition looks: whether a main
