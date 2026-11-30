@@ -9,7 +9,7 @@
 //     opts: {path, level, key, isArrayIndex, limit, shown}; see materializeRows
 //   renderRowHtml(row, indentChars) -> string
 //   renderInlineTree(container, parsed, opts) -> {dispose}
-//     opts: {initialExpansion, maxLines, maxExpandThreshold, indentChars, virtualize}
+//     opts: {initialExpansion, expandRoot, maxLines, maxExpandThreshold, indentChars, virtualize}
 //   expansion: explicit line/branch limits used by rendered diffs
 //
 // A row's path is positional: the root is "$" and each child appends "/" and its
@@ -471,6 +471,12 @@
         maxExpandThreshold: maxExpandThreshold,
         indentChars: indentChars,
       });
+
+    // Front matter keeps its fields in view when the shared planner declines a
+    // root wider than its first-draw budget. Descendants still follow that plan.
+    if (opts.expandRoot) {
+      expandedPaths.add("$");
+    }
 
     var rows = materializeRows(parsed, expandedPaths);
 

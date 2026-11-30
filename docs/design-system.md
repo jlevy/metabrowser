@@ -1883,6 +1883,14 @@ Markdown Frontmatter starts open in Values.
 Its tab bar sits close to the heading and leaves the same space before the content in
 Values, Tree, and Source.
 The bar uses the same divider as the Values table rows.
+Tree and Source fit short front matter to its content.
+Their panes scroll vertically when the content exceeds
+`--structured-excerpt-visible-lines` in `src/metabrowser/static/styles.css`. Tree opens
+the document root and budgets initial nested expansion so fields can be scanned at a
+glance. Tree rows fit the pane width.
+Source preserves the original line breaks and scrolls long lines within its pane.
+The scroll pane takes keyboard focus and uses the shared inset focus ring.
+
 Diagnostics starts collapsed and uses the same field and value table styling as
 Frontmatter. These defaults are not saved as user preferences.
 

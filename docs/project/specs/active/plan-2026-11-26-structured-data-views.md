@@ -207,6 +207,10 @@ It cannot claim reconstructed text as Source.
 | Rendered structured or Markdown diff | Keep change marks, current-side filtering, folds, side labels and the enclosing comparison. Values, Tree and Source act on the selected side or paired entries; unchanged context may remain collapsed | Exact base or head range, including deleted values from base and added values from head; a merged projection alone cannot supply either side’s original text |
 | Embedded value or collection cell | Use the same tabs and recursive layout inside the host’s detail surface. A plugin can add validation, references and field descriptions around it | Original backing file and field range when reliably identified. A repaired, inferred or projected value identifies its provenance and any difference from the original |
 
+The [front matter sizing rules](../../../design-system.md#section-disclosure-headers)
+apply to regular Markdown and Markform documents.
+The viewport budget belongs to the renderer and does not limit the source or the fields
+available to the reader.
 A malformed fenced region shows a scoped diagnostic and its source while the readable
 Markdown body remains available.
 Recognize frontmatter only at the host’s document boundary.

@@ -776,10 +776,14 @@ Useful helpers include:
   Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
   original opening line.
   A collection or excerpt can supply its own readers using the same ordered node model.
-- `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
+- `mountStructuredExcerpt(element, options)` mounts the shared Values, Tree and Source
   controls inside an existing view.
   Pass a reader factory, a Source extension and an accessible label.
-  Its optional `initialExpansion` applies to both Values and Tree.
+  `initialExpansion` applies to Values and Tree.
+  `tree.initialExpansion` overrides the Tree policy, `tree.expandRoot` opens its root,
+  and `tree.indentChars` sets the indentation per Tree level in character widths.
+  With `scrollPanels`, the mounted Tree and Source scrollports take their panels’
+  keyboard tab stops. The host styles the scrollports and sets their height limits.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
@@ -988,17 +992,17 @@ select the same defaults.
 Values requests the selected depth within the projection route’s bounds and opens only
 descendants present in that response.
 
-The file views use `STANDALONE` in that module.
-Markdown frontmatter and structured fences use its shorter `EMBEDDED` policy because
-they sit within an article.
-Automatic Values expansion uses only complete pages already present in its bounded
-projection. A partial child page stays closed; opening it manually reads its first page.
-Tree has the parsed value available, so it can open a complete branch that Values has
-not received yet. A wide Tree root may stay closed where Values can show a bounded page.
-Both stay within their row budget, and explicit expansion and pagination can continue
-beyond it.
-Closing an ancestor can discard its descendant pages; those descendants return
-collapsed when the ancestor reopens, with pending replies ignored.
+File views use `STANDALONE`. Markdown frontmatter Values and structured fences use the
+shorter `EMBEDDED` policy.
+The frontmatter Tree opens at the root and applies the `STANDALONE` budget to its
+initial nested expansion.
+Wide roots scroll inside the disclosure so their top-level fields stay available.
+Automatic Values expansion uses complete pages already present in its bounded
+projection. A partial child page stays closed until you open it to read the first page.
+Tree can open complete branches from the parsed value.
+Explicit expansion and pagination continue beyond the initial row budget.
+Closing an ancestor can discard its descendant pages; those descendants return collapsed
+when the ancestor reopens, with pending replies ignored.
 
 Tree disclosures are native buttons.
 Large parsed values keep a virtual viewport even when their initial expansion is small,
