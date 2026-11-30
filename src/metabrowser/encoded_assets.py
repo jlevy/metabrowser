@@ -115,6 +115,16 @@ class EncodedAssets:
         """Whether *key* is held in *encoding*. Starts nothing."""
         return self._cache.kept((key, encoding)) is not None
 
+    def prepare(self, key: str, identity: bytes, *, precompress: bool) -> None:
+        """Keep one verified asset at startup, before requests compete with the inventory."""
+        self._cache.keep((key, IDENTITY), identity)
+        if (
+            precompress
+            and len(identity) >= delivery.GZIP_MINIMUM_SIZE
+            and not self.holds(key, GZIP)
+        ):
+            self._cache.keep((key, GZIP), delivery.gzip_bytes(identity))
+
     async def identity(self, key: str, load: Callable[[], bytes]) -> bytes:
         """*key*'s bytes, loaded once with *load*, in a thread, as the request's ``read``."""
 

@@ -77,15 +77,37 @@ def test_the_label_reads_the_shells_label_tokens_and_nothing_restyles_it() -> No
     assert "padding: 0;" in row_label
 
 
+def test_a_stack_files_list_is_fresh_as_long_as_a_pull_requests_is() -> None:
+    """``STACK_FILES_FRESH_S`` in stack-files.js is the server's ``FRESHNESS_WINDOW_S``.
+
+    A pull request's list of changed files answers its freshness window in ``fresh_for_s``;
+    the ``stack`` route answers none, so the Pulls tab's list of a stack's files states the
+    window itself. This holds the two to one value.
+    """
+
+    from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+
+    stated = re.search(
+        r"^export const STACK_FILES_FRESH_S = (\d+);$",
+        (GITHUB / "stack-files.js").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert stated is not None
+    assert int(stated.group(1)) == FRESHNESS_WINDOW_S
+
+
 def test_every_stack_word_comes_from_pull_stacks() -> None:
     """ "Stack #N", a position, and its tip are written once, in pull-stacks.js, and the
-    order a stack's members are listed in is `stackMenuOrder`: no surface spells its own."""
+    order a stack's rows are listed in, its Stack Overview row among its members, is
+    `stackEntries` over `stackMenuOrder`, in the stack menu and the Pulls tab's groups
+    alike: no surface spells its own."""
 
     stacks = (GITHUB / "pull-stacks.js").read_text(encoding="utf-8")
     assert "export function stackLabel(" in stacks
     assert "export function stackPosition(" in stacks
     assert "export function stackPositionHint(" in stacks
     assert "export function stackMenuOrder(" in stacks
+    assert "export function stackEntries(" in stacks
     for path in sorted(GITHUB.glob("*.js")):
         if path.name == "pull-stacks.js":
             continue
@@ -93,4 +115,4 @@ def test_every_stack_word_comes_from_pull_stacks() -> None:
         assert "Stack #${" not in text, f"{path.name} spells a stack's label itself"
         assert "position ${" not in text, f"{path.name} spells a position's tip itself"
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
-    assert "for (const target of stackMenuOrder(stack))" in page
+    assert "for (const target of stackEntries(stackMenuOrder(stack)))" in page

@@ -134,7 +134,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
 /// A choice rejected during the first search (mb-vh2z). The choice overtook the search,
 /// and its rejection ended the only operation without a runtime: the search's late result
 /// was dropped, nothing searched again, and the folders opened meanwhile, and the restore,
-/// waited until Find Again.
+/// waited until a Refresh.
 @Suite struct RejectedChoiceDuringASearchTests {
     /// The review's sequence: the launch's search, a folder opened while it runs, a choice
     /// rejected, then the overtaken search's late answer.
@@ -179,7 +179,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         await operations.searches.answer(0, with: found(runtime("/opt/a/metab")))  // still dropped
         try #require(await operations.waitForFinishes(3))
         #expect(operations.finishes[2].outcome == .superseded)
-        operations.subject.beginDiscovery()  // Find Again, or the watch
+        operations.subject.beginDiscovery()  // Refresh, or the watch
         let b = runtime("/opt/b/metab")
         await operations.searches.answer(2, with: found(b))
         try #require(await operations.waitForFinishes(4))
@@ -254,8 +254,8 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         #expect(!subject.needsSearch)
     }
 
-    /// Find Again with a runtime in use is the user's search too.
-    @Test func aRejectedChoiceOwesFindAgainEvenWithARuntime() {
+    /// Refresh with a runtime in use is the user's search too.
+    @Test func aRejectedChoiceOwesARefreshEvenWithARuntime() {
         let subject = selection(runtime("/opt/a/metab"))
         _ = subject.startSearch()
         let choice = subject.startChoice()
@@ -272,10 +272,10 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
     }
 
     @Test func settingsSaysItIsLookingOnlyWhileASearchRuns() {
-        #expect(RuntimeActivity(isSearching: true, isChoosing: false, isPreparingSteps: true) == .searching)
-        #expect(RuntimeActivity(isSearching: false, isChoosing: true, isPreparingSteps: false) == .checkingChoice)
-        #expect(RuntimeActivity(isSearching: false, isChoosing: false, isPreparingSteps: true) == .preparingSteps)
-        #expect(RuntimeActivity(isSearching: false, isChoosing: false, isPreparingSteps: false) == .idle)
+        #expect(RuntimeActivity(isSearching: true, isChoosing: false, isPreparingGuide: true) == .searching)
+        #expect(RuntimeActivity(isSearching: false, isChoosing: true, isPreparingGuide: false) == .checkingChoice)
+        #expect(RuntimeActivity(isSearching: false, isChoosing: false, isPreparingGuide: true) == .preparingGuide)
+        #expect(RuntimeActivity(isSearching: false, isChoosing: false, isPreparingGuide: false) == .idle)
     }
 }
 
@@ -297,7 +297,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
             isExecutable: { _ in true }, canonicalPath: { $0 },
             run: { spec, _ in
                 ran.append(spec.executable)
-                return CommandResult(status: 0, output: ["metab 0.13.0"])
+                return CommandResult(status: 0, output: ["metab \(MetabRequirement.minimum)"])
             },
             refusal: { refused[$0] })
         let subject = RuntimeOperations(
@@ -339,7 +339,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         subject.beginRecheck()
         #expect(await eventually { finishes.count == 1 })
         #expect(ran.all == ["/opt/homebrew/bin/metab"])
-        #expect(subject.selection.launchableSetup?.runtime.version == "0.13.0")
+        #expect(subject.selection.launchableSetup?.runtime.version == MetabRequirement.minimum)
     }
 }
 
@@ -369,7 +369,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
             for folder in ["opt/bin", "shared/bin"] {
                 try FileManager.default.createDirectory(atPath: home + "/" + folder, withIntermediateDirectories: true)
                 let metab = home + "/" + folder + "/metab"
-                try Data("#!/bin/sh\necho metab 0.13.0\n".utf8).write(to: URL(filePath: metab))
+                try Data("#!/bin/sh\necho metab \(MetabRequirement.minimum)\n".utf8).write(to: URL(filePath: metab))
                 chmod(metab, 0o755)
                 chmod(home + "/" + folder, 0o755)
             }
@@ -384,7 +384,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
                 isExecutable: FileChecks.isExecutableFile, canonicalPath: FileChecks.canonicalPath,
                 run: { spec, _ in
                     ran.append(spec.executable)
-                    return CommandResult(status: 0, output: ["metab 0.13.0"])
+                    return CommandResult(status: 0, output: ["metab \(MetabRequirement.minimum)"])
                 })
             let searches = self.searches
             let operations = RuntimeOperations(

@@ -109,10 +109,20 @@
           "path": "data.json",
           "views": [
             {
+              "id": "table",
+              "label": "Values",
+              "key": "a",
+              "default": true,
+              "container_class": "content-body table-view-host",
+              "printable": true,
+              "print_profile": "table",
+              "render_runtime": "client"
+            },
+            {
               "id": "tree",
               "label": "Tree",
               "key": "v",
-              "default": true,
+              "default": false,
               "container_class": "content-body",
               "printable": false,
               "print_profile": "plain",
@@ -138,10 +148,20 @@
           "path": "session.jsonl",
           "views": [
             {
+              "id": "session",
+              "label": "Session",
+              "key": "e",
+              "default": true,
+              "container_class": "content-body agents-session-host",
+              "printable": false,
+              "print_profile": "plain",
+              "render_runtime": null
+            },
+            {
               "id": "log",
               "label": "Log",
               "key": "v",
-              "default": true,
+              "default": false,
               "container_class": "content-body",
               "printable": false,
               "print_profile": "plain",

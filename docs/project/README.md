@@ -1,24 +1,28 @@
 # Project Design and Plans
 
-This folder holds Metabrowser’s architecture documents and its project records: plans,
-research, reviews, and QA runs.
-Architecture documents describe the system as built, with each one’s status line saying
-what is built and what is planned.
-Plans scope work: they live in `specs/active/` while they owe work and move to
-`specs/done/` when it is delivered, with any follow-ups tracked as beads.
-Research, reviews, and QA runs are dated records of evidence; they keep their history.
-The [roadmap](../../TODO.md) is the short status index across all plans.
+For a first look at Metabrowser, start with [Concepts](../concepts.md) or the
+[guide to browsing files](../browsing-files.md).
+For a change to the implementation, use the [architecture overview](../architecture.md)
+to find the layer that owns it.
+
+| Question | Where to look |
+| --- | --- |
+| How does a subsystem work, and which code implements it? | [Architecture](#architecture) and the [file formats](#formats) |
+| What is being built? | The [roadmap](../../TODO.md) for priorities and [active plans](#active-plans) for the decisions and work remaining |
+| Why was a design chosen? | [Completed plans](#done-plans) and the [research](#research) behind them |
+| What did reviewers or testers observe? | [Reviews](#reviews) and [QA runs](#qa-runs), dated to the code they examined |
 
 ## Architecture
 
-Start with [the architecture overview](../architecture.md): the product’s aims, the
-layers with their module paths, and a reading order.
-It links each document below and the contributor standards in `docs/`.
+The [architecture overview](../architecture.md) follows a request from a target to a
+page. Each subsystem document below identifies the implementation and its status.
 
 - [CLI](architecture/arch-cli.md): modes, the serve lifecycle, in-process `--api`
   dispatch, remote tunnels, and process exit
 - [Server and content](architecture/arch-server-and-content.md): request flow, safe
   paths, validators, and the content-trust model
+- [Threat model](architecture/arch-threat-model.md): assets, adversaries, trust
+  boundaries, and each threat’s policy, evidence, and accepted risk
 - [Views, models, and routes](architecture/arch-views-models-routes.md): kinds, views,
   formats, and the route index
 - [Parity registry](architecture/arch-parity-registry.md): the route and functional
@@ -48,13 +52,18 @@ It links each document below and the contributor standards in `docs/`.
   classification, the SDK gate, containers, and how to add a file type
 - [Browser shell](architecture/arch-browser-shell.md): shell modules, stores, lifecycle,
   and asset loading tiers
-- [macOS app](architecture/arch-macos-app.md): server supervision, windows and tabs,
-  restore, and WebKit differences
+- [macOS app](architecture/arch-macos-app.md): server supervision, windows, restore, and
+  WebKit differences
+- [App contract](architecture/arch-app-contract.md): what the macOS app reads of
+  `metab`, the one file that declares it, the golden that records it, and the checks
+  that hold both sides to it
 - [Recent targets](architecture/arch-recent-targets.md): the list of folders and
   repositories opened lately, what records an open, and the shells that read it
 
 ### Formats
 
+- [Collection format](architecture/arch-collection-format.md): ordered annotated items,
+  what the format owns and what a carrier adds, with guided reviews as the first carrier
 - [File Diff Format v1](architecture/file-diff-format/file-diff-format.md): the JSON
   change-set document, its schema, and its apply oracle
 - [File Rollup Format v0.1](architecture/file-rollup-format/file-rollup-format.md):
@@ -65,6 +74,58 @@ It links each document below and the contributor standards in `docs/`.
 
 ## Active Plans
 
+- [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan
+  for a concise tooltip on a link that opens a page in Metabrowser, naming the object,
+  its title where known, and that it opens here, with prefetch on rest, and one
+  documented rule for tooltips on links
+- [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
+  the built-in plugin now opens a filesystem collection as linked tables, one per
+  contract. Background indexing serves the folder preview.
+  Disk-backed paging for large collections and tables over cached Git revisions remain
+  planned
+- [Shared Values, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
+  the structured views for JSON, YAML, and Markdown frontmatter, with the plan for
+  sharing navigation across excerpts, diffs, and collection values
+- [Pull request merge readiness](specs/active/plan-2026-11-26-pull-request-merge-readiness.md):
+  a readiness verdict for every open pull request in GitHub’s colors, on its page and in
+  the Pulls tab, with operational status (checks, conflicts, reviews, the merge queue)
+  modeled apart from the core record, after the background of GitHub’s own model
+- [Lean language support](specs/active/plan-2026-11-25-lean-language-support.md): Lean
+  as a code family with GitHub’s color and a tested port of the official Lean 4 grammar,
+  and the [Adding a Language](../adding-a-language.md) recipe and the `mb-*` skills that
+  make the next language or plugin repeatable
+- [Diff presentation](specs/active/plan-2026-11-25-diff-presentation.md): shared
+  comparison controls, file formats, and guide reference blocks
+- [Whole-stack review](specs/active/plan-2026-11-24-stack-review.md): a page for a
+  stack’s whole change, one consolidated diff with Docs over it; collection references
+  to a pull request, a file as one changes it, and a commit; a stack’s guide in a
+  `stack-review` block; and concise guides with Markdown notes
+- [Guided review groups, rationale, rendered documents, and stack rollups](specs/active/plan-2026-11-24-guided-review-groups.md):
+  optional groups of steps, a rationale step, documents drawn rendered in steps, and a
+  design for a stack-wide rollup that whole-stack review supersedes
+- [Guided reviews in the agent skill](specs/active/plan-2026-11-24-guided-reviews-skill.md):
+  the skill section that writes, publishes, and refreshes a pull request’s guided
+  review, now shipped, and a `metab` check of a draft guide, still to build
+- [The Diff | Current chooser](specs/active/plan-2026-11-23-diff-current-chooser.md):
+  the original comparison-wide chooser, superseded by Diff presentation
+- [Pull request update cadence and GitHub budget](specs/active/plan-2026-11-22-pull-request-update-cadence.md):
+  a draft for free conditional probes every few seconds for what is on screen, full
+  reads once every minute or two, and a budget that leaves room for the account’s other
+  tools
+- [Treemap granularity: canvas cells and a denser rollup](specs/active/plan-2026-11-22-treemap-canvas-granularity.md):
+  a draft for painting every file down to a device pixel on a canvas, with DOM kept for
+  labels, focus, and hover, then sending the Treemap far more of the tree in a compact
+  encoding
+- [Tabular data browsing and live SQLite](specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md):
+  the shared grid and its adapters for delimited files, record lists, and SQLite,
+  including the design for reading a database while another application writes to it
+- [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): one
+  JSON line for every request, background job, and `git` or `gh` process, with latency,
+  outcome, and what started it; the causes of GitHub failures in the page; browser
+  reports of waits that never ended; then views of the log in Metabrowser
+- [The app’s command-line dependencies and a complete doctor](specs/active/plan-2026-11-18-cli-dependencies-and-doctor.md):
+  where each tool’s minimum version lives, the app’s versioning contract with `metab`, a
+  doctor that checks everything a setup needs, and Check Setup… in the macOS app
 - [View on branch](specs/active/plan-2026-11-17-view-on-branch.md): one control on a
   pull request’s Changes that opens a changed file at the pull request’s head in the
   main UI, replacing the standalone revision page; approved 2026-11-17
@@ -74,17 +135,38 @@ It links each document below and the contributor standards in `docs/`.
 - [Documentation from first principles](specs/active/plan-2026-11-14-documentation-from-first-principles.md):
   one owner per fact, task guides, architecture documents for every layer, a baseline
   scale benchmark, and checks that keep the set linked
+- [Switching folders in the macOS app](specs/active/plan-2026-11-18-macos-folder-switching.md):
+  a window that can show any open folder, the title as a native chooser of open and
+  recent folders, a keyboard switcher, and marks shared with the page
+- [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
+  one shared model, record kinds with one color each, and the home, session, timeline,
+  live, usage, and latency views for both agents, in six phases, with `urollup` as an
+  optional accelerator
 - [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
   the icon and release pipeline, warm folder switching, host mode and the agent front
   door, and the app-managed runtime
+- [Plugin sources, process isolation, and out-of-process plugin environments](specs/active/plan-2026-11-12-plugin-sources.md):
+  registered directories and environments, and a repository’s own and its libraries’
+  plugins picked up automatically once the repository is trusted; Python plugins in
+  workers on their own interpreters, running a runtime package the host ships; one core
+  isolation facility for every child process, extracted from the PDF preview’s sandbox,
+  with a repository’s plugins confined by default; one plugin API version under a caret
+  gate; and the macOS app’s plugin settings, with the key decisions awaiting the owner,
+  tracked under epic `mb-xbw3`
 - [Fast CI](specs/active/plan-2026-11-16-fast-ci.md): bringing a pull request’s CI from
   20 minutes to about 5 with the same checks, by running the suite on every processor,
   splitting it into unit, golden, and browser jobs, and cutting what a flake costs; the
   owner approved Phases 1 and 2 on 2026-11-16, and they are implemented by
   jlevy/metabrowser#499 and jlevy/metabrowser#504
+- [Opening anything from the CLI and the app](specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md):
+  app and browser delivery through `metab TARGET --present`, the `open_in` preference,
+  and the plan for GitHub sign-in checks and named UI commands
 - [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
   Developer ID signing, notarization, the DMG, provenance, a tag-driven release job, and
   the checks of a downloaded copy, with the owner-only steps
+- [Post-load navigation and fetch performance](specs/active/plan-2026-11-26-post-load-performance.md):
+  startup preparation, real HTTP timing of golden-backed API routes, and first-useful
+  paint after repository load
 - [Instant transitions and stable layout](specs/active/plan-2026-11-11-ui-apparent-performance.md):
   retained surfaces, fixed boxes at first paint, and prediction behind admission
   control, each a measured performance-loop round
@@ -167,32 +249,68 @@ It links each document below and the contributor standards in `docs/`.
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
 
+- [Tables over folders of SoftSchema records](research/research-2026-11-26-softschema-collection-tables.md):
+  the SoftSchema format, how real knowledge bases lay out records and schemas, measured
+  costs of reading and validating thousands of records, and which parts of Paraverse’s
+  browser Metabrowser already has
+
+- [Paraverse and Metabrowser tables](research/research-2026-11-26-paraverse-table-design.md):
+  live view comparison and shared table, relationship, and record design
+
+- [Drawing dense, deep treemaps in the browser](research/research-2026-11-22-dense-treemap-rendering.md):
+  how desktop disk-usage tools and web libraries draw treemaps down to single files, and
+  measured canvas, DOM, and hit-testing costs in Chrome and WKWebView
+
+- [Operational visibility into Claude Code and Codex](research/research-2026-11-19-agent-home-visibility.md):
+  every file format under `~/.claude` and `~/.codex`, what Metabrowser shows of them
+  today, and a proposed agents plugin built on the public plugin contract
+
 - [fdu as the inventory backend, revisited on fdu 0.6](research/research-2026-11-17-fdu-backend-revisited.md):
   the Linux spike, decisions, fdu changes, and Metabrowser refactors for a swappable
   Python and Rust inventory backend
+
 - [Why CI takes twenty minutes](research/research-2026-11-16-ci-speed.md): where a CI
   run’s minutes go by job, step, and test, what flakes cost, and the options for the
   fast CI plan
+
 - [What eager startup JavaScript costs](research/research-2026-11-12-eager-startup-script-cost.md):
   measured cost of the scripts a folder page loads before `DOMContentLoaded`
+
+- [Loading plugins from any source](research/research-2026-11-12-plugin-sources.md): how
+  a system-installed Metabrowser could use plugins from directories, environments, and
+  packages without being reinstalled, with a 2026-11-26 addendum on confining a child
+  process and on what identifies a clone
+
 - [Setup flows for `metab` and the native macOS app](research/research-2026-11-11-uv-and-macos-app-install.md):
   the CLI-first and app-first install paths
+
+- [Post-load performance survey](research/research-2026-11-26-post-load-performance.md):
+  startup, golden-backed HTTP and Chrome diagnostics, and live GitHub observations
+
 - [Apparent UI performance for the native app](research/research-2026-11-11-ui-apparent-performance.md):
   what makes the app feel instant, and the evidence behind the stable-layout plan
+
 - [Native app server topology, lifecycle, and agent handoff](research/research-2026-11-10-native-app-server-topology.md):
   one server per folder, warm switching, and handing pages to agents
+
 - [Native macOS app: shells, uv runtimes, and CLI layering](research/research-2026-11-08-macos-app-packaging.md):
   the AppKit shell over `metab` and how it finds a runtime
+
 - [Git status and dirty working-tree browsing](research/research-2026-08-26-git-status-and-dirty-working-trees.md):
   input to the Git status plan
+
 - [fdu and Metabrowser inventory-engine alignment](research/research-2026-08-23-fdu-metabrowser-inventory-engine.md):
   the provider contract the fdu engine will implement
+
 - [Mermaid diagram support](research/research-2026-08-21-mermaid-diagram-support.md):
   input to the Mermaid plan
+
 - [Markdown link navigation across repository browsers](research/research-2026-08-13-markdown-link-navigation.md):
   link dialects and resolution rules, input to the navigation extensions plan
+
 - [Fuzzy file ranking](research/research-2026-07-31-fuzzy-file-ranking.md): the Quick
   Search matcher’s ranking contract and measurements
+
 - [Browser contributor toolchain and distribution](research/research-2026-07-18-browser-contributor-toolchain.md):
   when to evaluate TypeScript, Vite, and Vitest for the raw-source browser build
 

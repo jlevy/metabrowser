@@ -60,6 +60,13 @@ class LoadingCache[K: Hashable, V]:
         self._ready.move_to_end(key)
         return (self._ready[key],)
 
+    def discard(self, key: K) -> None:
+        """Forget the value kept for *key*, if one is, as when it was found corrupt. A load
+        already running is not stopped, and keeps what it finds."""
+        if key in self._ready:
+            del self._ready[key]
+            self._weight -= self._weights.pop(key)
+
     async def get(self, key: K, load: Callable[[], Awaitable[V]]) -> V:
         if key in self._ready:
             self._ready.move_to_end(key)
@@ -82,10 +89,17 @@ class LoadingCache[K: Hashable, V]:
         del self._loading[key]
         if task.cancelled() or task.exception() is not None:
             return
-        value = task.result()
+        self.keep(key, task.result())
+
+    def keep(self, key: K, value: V) -> None:
+        """Retain an already available value under the same bound as a completed load.
+
+        A load already running may replace it when that load finishes.
+        """
         weight = 0 if self._weigh is None else self._weigh(value)
         if self._max_weight is not None and weight > self._max_weight:
             return
+        self.discard(key)
         self._ready[key] = value
         self._weights[key] = weight
         self._weight += weight
