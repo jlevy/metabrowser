@@ -5,7 +5,7 @@ title: Pulls tab, pull request page, and commit page
 kind: epic
 status: in_progress
 priority: 2
-version: 62
+version: 74
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/506
@@ -73,6 +73,22 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/824
     at: 2026-11-25T06:03:40.696Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/965
+    at: 2026-11-29T21:55:03.774Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/967
+    at: 2026-11-29T22:48:31.885Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/968
+    at: 2026-11-29T23:02:35.130Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/969
+    at: 2026-11-29T23:11:09.589Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/970
+    at: 2026-11-29T23:21:46.435Z
+delegate: codex@spud10.local
 labels:
   - linear
   - Feature
@@ -130,8 +146,17 @@ child_order_hints:
   - is-01m88tjsjj8hyf6pq7w5t2xr39
   - is-01m88tvfgck73ax8stdn1qpk3y
   - is-01m898r3v65whkf6yf8gqksc0z
+  - is-01m8me3ad1fyb4k49qtb7tmhke
+  - is-01m8mq2vcfzvkagknfahh27qps
+  - is-01m8mqcvkx3az47cke8ghzghfn
+  - is-01m8mqkycbp8paemm0nq2kz0s7
+  - is-01m8mr1rge648dp407mmfx709a
+  - is-01m8mry28843vdnq2qdb82dv3k
+hold: null
+hold_until: null
 created_at: 2026-11-20T17:06:37.632Z
-updated_at: 2026-11-25T11:51:38.593Z
+updated_at: 2026-11-29T23:21:46.440Z
+started_at: 2026-11-29T21:54:38.222Z
 extensions:
   linear:
     id: 4ac6525a-dabe-49c8-aad1-d542e247da5a
