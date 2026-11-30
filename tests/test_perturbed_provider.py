@@ -1,7 +1,9 @@
 """The test-only perturbing provider does what `tests/perturbed_provider.py` says.
 
 Each case wraps the provider the environment selects, so the wrapper is proven over a
-real provider, and checks one perturbation or fault at the provider boundary. The last
+real provider, and checks one perturbation or fault at the provider boundary; one wraps
+a fake provider whose batches each cover several of its versions, which the Python
+provider never delivers, so the split is proven over that shape too. The last
 cases reach the host through the inventory harness and pin the host rules the
 perturbations once broke: a refresh's split halves publish as one host change (D8) unless
 they arrive further apart than the coordinator's hold, and a refresh returns only after
@@ -12,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,22 +22,30 @@ import pytest
 
 from metabrowser.inventory_engine.contract import (
     ChangeBatch,
+    ChangeCursor,
+    Coverage,
     DiagnosticsProjection,
     DiagnosticsQuery,
     DirectoryProjection,
     DirectoryQuery,
+    EngineVersion,
     EntryQuery,
     Freshness,
+    IndexState,
     InventoryConfig,
     LifecyclePhase,
     ObservationKind,
+    PriorityRequest,
     ProviderDiagnostics,
     QueryKind,
     ReadRequest,
     ReadResult,
     RefreshObservation,
+    RefreshReceipt,
     RefreshRequest,
+    SourceKind,
     VersionUnavailableError,
+    WorkCounters,
 )
 from metabrowser.inventory_engine.coordinator import RECONCILING_HOLD_S, HostChange
 from tests.inventory_harness import inventory_harness, selected_inventory_backend
@@ -125,7 +135,7 @@ def test_identity_and_sequences_translate_through_reads_and_receipts(tmp_path: P
 def test_split_delivers_state_before_data_and_resumes_past_the_half_seen(
     tmp_path: Path,
 ) -> None:
-    async def run() -> tuple[list[ChangeBatch], list[ChangeBatch]]:
+    async def run() -> tuple[int, list[ChangeBatch], list[ChangeBatch]]:
         backend = _wrapped(Perturbation(split_batches=True))
         handle = await _open_settled(backend, tmp_path)
         try:
@@ -139,19 +149,161 @@ def test_split_delivers_state_before_data_and_resumes_past_the_half_seen(
             resumed = handle.changes(after=state_only.cursor)
             second = await _until(resumed, lambda batch: "new.txt" in batch.dirty_paths)
             await resumed.aclose()
-            return first, second
+            return start.sequence, first, second
         finally:
             await handle.close()
 
-    first, second = asyncio.run(run())
+    start, first, second = asyncio.run(run())
     state_only, data = first[-2:]
-    assert state_only.version.sequence == data.version.sequence - 1
+    # Between the batch delivered before it, or the cursor the stream started from, and
+    # its data half: a provider batch can cover several provider versions.
+    before = first[-3].version.sequence if len(first) > 2 else start
+    assert before < state_only.version.sequence < data.version.sequence
     assert state_only.state.freshness is Freshness.RECONCILING
     assert replace(state_only.state, freshness=data.state.freshness) == data.state
     assert (state_only.dirty_paths, state_only.dirty_queries) == ((), frozenset())
     assert not (state_only.reset or state_only.all_dirty)
-    # Resumed from the state-only cursor, the stream starts at that batch's data half.
-    assert second == [data]
+    # Resumed from the state-only cursor, the stream starts past that half and delivers
+    # the data again, however the provider replays it: `_until` saw new.txt dirty.
+    assert all(batch.version.sequence > state_only.version.sequence for batch in second)
+    assert second[-1].version.sequence <= data.version.sequence
+
+
+_SESSION = "journal"
+_SETTLED_STATE = IndexState(
+    phase=LifecyclePhase.WATCHING,
+    coverage=Coverage(complete=True),
+    freshness=Freshness.FRESH,
+    source=SourceKind.SCANNED,
+)
+
+
+def _journal_version(sequence: int) -> EngineVersion:
+    return EngineVersion(
+        session=_SESSION, sequence=sequence, scope_fingerprint="s", semantic_fingerprint="s"
+    )
+
+
+class _JournalHandle:
+    """A provider whose every batch covers several of its versions, as fdu's can.
+
+    *changed* names the paths each version changed, and *ends* the version each batch
+    ends at. Resumed from a cursor between two ends, it replays only the versions after
+    the cursor, as a provider that journals each version does, and then the stream ends.
+    A read answers at the version it pins, which :attr:`pinned` records, or at version 0,
+    and every read and batch reports *state*.
+    """
+
+    def __init__(
+        self,
+        changed: dict[int, tuple[str, ...]],
+        ends: tuple[int, ...],
+        *,
+        state: IndexState = _SETTLED_STATE,
+    ) -> None:
+        self.changed = changed
+        self.ends = ends
+        self.state = state
+        self.pinned: list[int] = []
+
+    async def read(self, request: ReadRequest) -> ReadResult:
+        sequence = 0 if request.at_version is None else request.at_version.sequence
+        if request.at_version is not None:
+            self.pinned.append(sequence)
+        version = _journal_version(sequence)
+        return ReadResult(
+            version=version,
+            cursor=version.cursor,
+            state=self.state,
+            projections=(),
+            work=WorkCounters(),
+        )
+
+    def changes(self, *, after: ChangeCursor | None) -> AsyncGenerator[ChangeBatch]:
+        return self._changes(0 if after is None else after.sequence)
+
+    async def _changes(self, after: int) -> AsyncGenerator[ChangeBatch]:
+        start = after
+        for end in self.ends:
+            if end <= after:
+                start = end
+                continue
+            covered = range(start + 1, end + 1)
+            start = end
+            version = _journal_version(end)
+            yield ChangeBatch(
+                cursor=version.cursor,
+                version=version,
+                state=self.state,
+                dirty_paths=tuple(path for each in covered for path in self.changed[each]),
+            )
+
+    async def refresh(self, request: RefreshRequest) -> RefreshReceipt:
+        raise NotImplementedError
+
+    async def prioritize(self, request: PriorityRequest) -> None:
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        return None
+
+
+def test_split_halves_resume_and_pin_before_a_batch_that_covers_several_versions() -> None:
+    """Resumed or pinned at a state-only half, the wrapped provider is read from before
+    any version its data batch covers, so a resume loses none of the data and a pin
+    reads none of it, though a provider batch spans versions the wrapper cannot see."""
+
+    changed = {1: ("a.txt",), 2: ("b.txt",), 3: (), 4: ("c.txt",), 5: ("d.txt",)}
+    ends = (3, 5)
+    journal = _JournalHandle(changed, ends)
+    perturbation = Perturbation(split_batches=True, sequence_stride=3)
+    handle = PerturbedHandle(journal, perturbation, sequence_offset=100)
+
+    async def collect(after: ChangeCursor) -> list[ChangeBatch]:
+        return [batch async for batch in handle.changes(after=after)]
+
+    async def run() -> None:
+        start = (await handle.read(ReadRequest())).cursor
+        delivered = await collect(start)
+        sequences = [batch.version.sequence for batch in delivered]
+        assert sequences == sorted(set(sequences)) and sequences[0] > start.sequence
+        halves = [batch for batch in delivered if not batch.dirty_paths]
+        assert len(halves) == len(ends) == len(delivered) - len(halves)
+        for index, half in enumerate(halves):
+            data = delivered[delivered.index(half) + 1]
+            assert half.state.freshness is Freshness.RECONCILING and data.dirty_paths
+            resumed = await collect(half.cursor)
+            assert all(batch.version.sequence > half.version.sequence for batch in resumed)
+            replayed = {path for batch in resumed for path in batch.dirty_paths}
+            assert set(data.dirty_paths) <= replayed, (half, resumed)
+            await handle.read(ReadRequest(at_version=half.version))
+            before = 0 if index == 0 else ends[index - 1]
+            first_covered = before + 1
+            assert before <= journal.pinned[-1] < first_covered
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("phase", [LifecyclePhase.DISCOVERING, LifecyclePhase.WATCHING])
+def test_discovery_all_dirty_widens_only_the_batches_committed_while_discovering(
+    phase: LifecyclePhase,
+) -> None:
+    changed = {1: ("a.txt",), 2: ("b.txt",)}
+    state = replace(_SETTLED_STATE, phase=phase)
+    journal = _JournalHandle(changed, (1, 2), state=state)
+    handle = PerturbedHandle(journal, Perturbation(discovery_all_dirty=True))
+
+    async def run() -> list[ChangeBatch]:
+        start = (await handle.read(ReadRequest())).cursor
+        return [batch async for batch in handle.changes(after=start)]
+
+    delivered = asyncio.run(run())
+    assert len(delivered) == len(changed)
+    if phase is LifecyclePhase.DISCOVERING:
+        assert all(batch.all_dirty and not batch.dirty_paths for batch in delivered)
+    else:
+        assert [batch.dirty_paths for batch in delivered] == [changed[1], changed[2]]
+        assert not any(batch.all_dirty for batch in delivered)
 
 
 def test_replay_capacity_turns_an_older_resume_into_a_reset(tmp_path: Path) -> None:

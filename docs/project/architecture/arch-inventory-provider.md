@@ -361,17 +361,22 @@ has not finished, and the contract says what such a read means.
 `test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_presence`
 holds a provider to each rule below with the discovery gate.
 
-- **Pending aggregates.** A directory’s aggregates, `total_files`, `total_size`,
-  `unignored_files`, `unignored_size`, `newest_mtime_ns`, and `empty`, are all `None`
-  together while discovery has not finished its subtree, and all set together otherwise.
+- **Pending aggregates.** A directory’s totals, `total_files`, `total_size`,
+  `unignored_files`, `unignored_size`, and `newest_mtime_ns`, are all `None` together
+  while discovery has not finished its subtree, and all set together otherwise.
+  `empty` is `None` while they are pending too, but is a fact of its own once they are
+  set: `True` or `False` where the provider knows whether the directory holds anything,
+  and `None`, unknown, where it cannot tell, as fdu reports a directory that holds no
+  file and whose listing it could not complete.
+  So `total_files is None`, never `empty is None`, is what marks a directory pending.
   A pending directory’s `mtime_ns` is not its newest file’s yet either.
   Every ancestor of a pending directory is pending, so the root is pending until
   discovery ends. The host reads `total_files is None` as pending: `/api/file` reports
   the folder’s `state` as `pending`, and the shell treats its totals as not yet known.
-- **Final is final.** A directory reported with its aggregates set while discovery runs
+- **Final is final.** A directory reported with its totals set while discovery runs
   counts exactly the regular files the same read’s catalog holds below it, and discovery
-  elsewhere never changes them; only an observed change does.
-  A discovered file’s facts are final when it is first reported.
+  elsewhere never changes them, nor its `empty` once known; only an observed change
+  does. A discovered file’s facts are final when it is first reported.
 - **Complete coverage leaves nothing pending.** Once coverage is complete no directory
   is pending and no lookup is `unknown`. After a budget stop, coverage is partial, so a
   directory the stop cut off may stay pending, and the totals that are set count only
@@ -646,8 +651,9 @@ behavior that a provider with different habits exposes; `InventoryRuntime(backen
 accepts such a wrapped backend.
 Its docstring lists each perturbation: renamed diagnostics and observer words, data
 batches split into a state-only half and the data, sequences strided and offset per
-handle, batches coalesced over a window, a smaller dirty-path bound, short pages
-continued by continuations of its own, a smaller replay history, and delayed delivery.
+handle, batches coalesced over a window, a smaller dirty-path bound, every data batch
+all-dirty while discovery runs, short pages continued by continuations of its own, a
+smaller replay history, and delayed delivery.
 
 ### The Neutral Lane
 
@@ -662,7 +668,20 @@ wrapping the sealed factory where `InventoryRuntime` calls it, and the harnesses
 relied on the shipped provider’s habits rather than on the contract, and the fix goes in
 the code that relied on them; the lane found that the activity tracker and the
 pending-tally diagnostic read one page where a provider may return several.
-The `neutral` CI job runs it on every pull request.
+The `neutral` CI job runs it on every pull request, within a timeout set from a local
+run until CI has timed it (`ci.yml`).
+
+The lane perturbs how a provider names itself, how it batches, numbers, and bounds its
+changes, and how it pages; it does not reach every choice the contract leaves to a
+provider. Its projections are the Python provider’s own, so a directory’s aggregates are
+pending only while that provider’s discovery is, which on the suites’ small trees has
+mostly ended before a test reads, and `empty` is never unknown where that provider knows
+it. Reporting either where the Python provider has the fact would make a test that
+asserts the fact fail without finding a host that leans on a habit, so the rules for
+both are held per provider by the discovery-time conformance case
+([While Discovery Runs](#while-discovery-runs)) instead.
+Its all-dirty batches while discovering reach the host only where discovery is still
+running once the host subscribes, which on those trees is rare.
 
 It is a lane, not a provider: nothing in `src/` names it, so no `metab` flag, variable,
 or `config.yml` selects it, and a `metab` subprocess a test starts serves whatever its
@@ -810,8 +829,9 @@ naming its decision and bead, and strict, so meeting it fails the mark.
 
 The registry holds a provider to the contract one handle at a time; the
 [neutral lane](#the-neutral-lane) holds the host to it, running every product suite, the
-registry included, against a provider that differs from the shipped one wherever the
-contract lets it.
+registry included, against a provider that differs from the shipped one in how it names
+itself, batches, numbers, and bounds its changes, and pages, though not in its
+projections (The Neutral Lane says which choices it leaves alone).
 
 | Test |
 | --- |

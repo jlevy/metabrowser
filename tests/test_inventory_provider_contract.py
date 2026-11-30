@@ -2572,14 +2572,14 @@ def test_provider_answers_an_unlisted_directory_with_an_empty_final_page(
     assert listed == ("a/held/deeper", "a/held/inside.txt")
 
 
-# A directory's aggregates, which are all pending together or all final together.
-_AGGREGATES = (
+# A directory's totals, which are all pending together or all final together. Its `empty`
+# is pending with them, but once they are set may still be unknown (While Discovery Runs).
+_TOTALS = (
     "total_files",
     "total_size",
     "unignored_files",
     "unignored_size",
     "newest_mtime_ns",
-    "empty",
 )
 # How long a case waits for a provider's own change stream to deliver what it is waiting
 # for. A native observer delivers within its batching delay (the Python watcher's
@@ -2588,8 +2588,8 @@ _AGGREGATES = (
 _STREAM_WAIT_S = 10.0
 
 
-def _aggregates(entry: InventoryEntry) -> tuple[object, ...]:
-    return tuple(getattr(entry, name) for name in _AGGREGATES)
+def _totals(entry: InventoryEntry) -> tuple[object, ...]:
+    return tuple(getattr(entry, name) for name in _TOTALS)
 
 
 def _is_pending(entry: InventoryEntry) -> bool:
@@ -2691,10 +2691,12 @@ def test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_pre
     a pending directory is too, and a lookup below a directory it has not listed is
     `unknown`, never `absent`; once coverage is complete nothing is pending or unknown.
 
-    Pending means every aggregate is `None` together. A directory reported final while
-    discovery runs is final: its aggregates count exactly the regular files the same
-    read's catalog holds below it, and discovery elsewhere never changes them. A
-    discovered file's facts are final too. A miss beside discovered entries may answer
+    Pending means every total is `None` together, and `empty` with them; once the totals
+    are set, `empty` may still be unknown. A directory reported final while discovery
+    runs is final: its totals count exactly the regular files the same read's catalog
+    holds below it, and discovery elsewhere never changes them, nor its `empty` once
+    known. A discovered file's facts are final too. A miss beside discovered entries may
+    answer
     `unknown` or, where a provider has proved it, `absent`, so only `present` is ruled
     out there. The discovery gate holds the provider before it lists ``a/held``, so
     level order has listed the root and its children by then.
@@ -2773,9 +2775,10 @@ def test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_pre
         if entry.type is not EntryType.DIRECTORY:
             assert after[path].entry == entry, path
             continue
-        # All pending together, or all final together.
-        assert len({value is None for value in _aggregates(entry)}) == 1, entry
+        # The totals are all pending together, or all final together.
+        assert len({value is None for value in _totals(entry)}) == 1, entry
         if _is_pending(entry):
+            assert entry.empty is None, entry
             for ancestor in _ancestors(path) if path else ():
                 ancestor_entry = during[ancestor].entry
                 assert ancestor_entry is not None and _is_pending(ancestor_entry), (
@@ -2785,7 +2788,9 @@ def test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_pre
         else:
             below = [file for file in held_files if file.startswith(f"{path}/")]
             assert entry.total_files == len(below), (path, below)
-            assert _aggregates(entry) == _aggregates(cast("InventoryEntry", after[path].entry))
+            final = cast("InventoryEntry", after[path].entry)
+            assert _totals(entry) == _totals(final), path
+            assert entry.empty is None or entry.empty == final.empty, path
     for path in ("", "a", "a/held"):
         entry = during[path].entry
         assert entry is not None and _is_pending(entry), path

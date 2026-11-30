@@ -519,14 +519,17 @@ jobs:
   neutral:
     # The neutral lane (make test-neutral): the product inventory suites with every
     # backend served behind the test-only provider tests/neutral_provider.py installs,
-    # which differs from the shipped one in everything the contract leaves to a provider.
-    # A test that passes in unit and fails here found a place that leans on the shipped
-    # provider's habits. One interpreter, on every path: the lane checks the host's use of
-    # the contract, which no interpreter changes, and unit runs the same modules on each.
+    # which differs from the shipped one in how it names itself, batches, numbers, and
+    # pages its changes, though not in its projections (arch-inventory-provider.md, The
+    # Neutral Lane). A test that passes in unit and fails here found a place that leans
+    # on the shipped provider's habits. One interpreter, on every path: the lane checks
+    # the host's use of the contract, which no interpreter changes, and unit runs the
+    # same modules on each.
     runs-on: ubuntu-latest
-    # Not yet measured in CI: the lane's 862 tests took 37 s on four workers on a shared
-    # 4-processor machine (2026-11-30), and setting up takes about a minute, as in lint.
-    # `make ci-report` takes the CI times once it has run.
+    # From a local measurement, not yet from CI: the lane's 902 tests took 31 to 40 s on
+    # four workers in three runs on a shared 4-processor machine (2026-11-30), and setting
+    # up takes about a minute, as in lint. `make ci-report` takes the CI times once it has
+    # run; set this from them.
     timeout-minutes: 5
     steps:
       - name: Checkout

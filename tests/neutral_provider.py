@@ -6,10 +6,13 @@ product inventory suites with every backend built in the process served behind
 renamed, with its observer's own words renamed too, its data batches split into a
 state-only half and the data at versions of their own, its sequences strided and offset
 per handle, its batches coalesced over a window and made all-dirty past fdu's dirty-path
-bound, and every delivery delayed. Everything it changes is a choice the contract leaves
-to a provider, so a test that passes on the shipped provider and fails here has found a
-place where the host, or the test, relied on that provider's habits rather than on the
-contract (Inventory Provider Contract, Provider Conformance Registry).
+bound and while discovery runs, its pages cut short and continued, and every delivery
+delayed. Everything it changes is a choice the contract leaves to a provider, so a test
+that passes on the shipped provider and fails here has found a place where the host, or
+the test, relied on that provider's habits rather than on the contract (Inventory
+Provider Contract, Provider Conformance Registry). It does not make every such choice
+differently: its projections are the shipped provider's, so aggregates are pending, and
+`empty` unknown, only where that provider reports them so (The Neutral Lane).
 
 It is a lane, not a provider: the wrap is installed through `tests/provider_lane.py`,
 which reaches the application lifespan and ``--walk`` by wrapping the sealed factory

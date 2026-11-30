@@ -12,9 +12,13 @@ the Python one included, so a host fix can be tested without fdu:
   batch followed by the data batch. The state-only batch reports freshness
   ``reconciling``, as fdu's first commit of a refresh did, and the data batch the
   wrapped provider's own state. It doubles every sequence step (provider ``N`` is
-  ``2N``; the state-only batch before it is ``2N - 1``) and maps a pinned read or a
-  resume cursor back by the same step, so a pin at a state-only version reads the
-  provider version before the data, as a provider that commits state first would.
+  ``2N``) and maps a pinned read or a resume cursor back by the same step. The
+  state-only batch's version is one above that of the batch the stream delivered
+  before it, or of the cursor it resumed from, and maps back to that provider version,
+  since a provider's batch may cover several of its versions: a pin there reads the
+  provider before any of the batch's data, and a resume replays all of it, as with a
+  provider that commits state first. A stream started without a cursor delivers its
+  first batch whole, since the wrapper does not know the provider version before it.
 - ``sequence_stride`` multiplies every sequence step again, so sequences that follow
   one another are not consecutive numbers, and ``sequence_offset`` starts the *n*-th
   handle a backend opens *n* times that much higher, so no two handles share a range
@@ -25,6 +29,9 @@ the Python one included, so a host fix can be tested without fdu:
   version the change stream never names.
 - ``max_dirty_paths`` makes a batch that names more paths than this ``all_dirty``
   instead, as a provider with a smaller dirty-path bound than `MAX_CHANGE_PATHS` does.
+- ``discovery_all_dirty`` makes every batch that carries data while the provider
+  reports ``discovering`` ``all_dirty`` instead, however few paths it names, as a
+  provider does whose discovery commits name more than its bound, or nothing narrower.
 - ``max_page_rows`` returns at most this many rows on a directory, filtered-tree,
   grouped-tree group, or catalog page, however many the query allowed, and continues the
   rest with a continuation of the wrapper's own, as a provider whose pages stop at a
@@ -94,6 +101,7 @@ from metabrowser.inventory_engine.contract import (
     InventoryBackend,
     InventoryConfig,
     InventoryHandle,
+    LifecyclePhase,
     PriorityRequest,
     ProjectionResult,
     QueryKind,
@@ -140,6 +148,7 @@ class Perturbation:
     sequence_offset: int = 0
     coalesce_s: float = 0.0
     max_dirty_paths: int | None = None
+    discovery_all_dirty: bool = False
     max_page_rows: int | None = None
 
     def __post_init__(self) -> None:
@@ -180,6 +189,9 @@ NEUTRAL: Final = Perturbation(
     coalesce_s=0.02,
     # fdu's bound: a change that names more paths is all-dirty.
     max_dirty_paths=256,
+    # A large tree's discovery commits name more than that bound, so a provider like fdu
+    # makes them all-dirty; this does so on the suites' small trees too.
+    discovery_all_dirty=True,
     # Smaller than the product suites' fixtures, so most of their pages continue.
     max_page_rows=7,
     delivery_delay_s=0.002,
@@ -188,6 +200,9 @@ NEUTRAL: Final = Perturbation(
 
 Faults, unavailable reads, and a smaller replay history are left off, because each makes
 every product test fail by design rather than only one that leans on a provider's habit.
+The wrapper passes projections through, so no directory's aggregates are pending, and no
+`empty` is unknown, where the wrapped provider has the fact: reporting a fact as unknown
+would fail a test that asserts it without finding a host that leans on a habit.
 """
 
 
@@ -478,6 +493,9 @@ class PerturbedHandle:
         # A provider resumed from a state-only cursor replays the batch that state
         # belongs to, whose state-only half the caller has already seen.
         floor = -1 if after is None else after.sequence
+        # The provider version the caller has every change up to: the resume cursor's,
+        # then each batch's as it passes. A split's state-only half goes just above it.
+        seen = None if inner_after is None else inner_after.sequence
         inner = self._inner.changes(after=inner_after)
         armed = asyncio.ensure_future(self._changes_fault_armed.wait())
         pending: asyncio.Future[ChangeBatch] | None = None
@@ -524,9 +542,10 @@ class PerturbedHandle:
                         ended = True
                         break
                     window.append(more)
-                for delivered in self._delivered(
-                    _coalesced(window), first_sequence=first.version.sequence
-                ):
+                batch = _coalesced(window)
+                delivering = self._delivered(batch, previous=seen)
+                seen = batch.version.sequence
+                for delivered in delivering:
                     if delivered.cursor.sequence <= floor:
                         continue
                     if self._perturbation.delivery_delay_s:
@@ -563,12 +582,19 @@ class PerturbedHandle:
             self._changes_fault_armed.clear()
             raise fault
 
-    def _delivered(self, batch: ChangeBatch, *, first_sequence: int) -> tuple[ChangeBatch, ...]:
-        """*batch* as the caller sees it; *first_sequence* is the provider's first version
-        it covers, which is its own unless it coalesced several."""
+    def _delivered(self, batch: ChangeBatch, *, previous: int | None) -> tuple[ChangeBatch, ...]:
+        """*batch* as the caller sees it; *previous* is the provider version the caller
+        has every change up to, the one before the first the batch covers, or ``None``
+        when the stream started without a cursor and has delivered nothing yet."""
 
         limit = self._perturbation.max_dirty_paths
-        if limit is not None and len(batch.dirty_paths) > limit:
+        discovering = (
+            self._perturbation.discovery_all_dirty
+            and batch.state.phase is LifecyclePhase.DISCOVERING
+            and not batch.reset
+            and bool(batch.dirty_paths or batch.non_file_paths or batch.dirty_queries)
+        )
+        if discovering or (limit is not None and len(batch.dirty_paths) > limit):
             batch = replace(batch, dirty_paths=(), non_file_paths=(), all_dirty=True)
         version = self._outer_version(batch.version)
         whole = replace(batch, version=version, cursor=version.cursor)
@@ -579,12 +605,15 @@ class PerturbedHandle:
             not self._perturbation.split_batches
             or batch.reset
             or not carries_data
-            or first_sequence == 0
+            or previous is None
+            or previous >= batch.version.sequence
         ):
             return (whole,)
-        # Just below the first version the batch covers, so a pin or a resume there reads
-        # the provider before any of its data, however many versions it coalesced.
-        state_version = replace(version, sequence=self._outer_sequence(first_sequence) - 1)
+        # Just above the version before the batch, which it maps back to, so a pin or a
+        # resume there reads the provider before any of its data, however many provider
+        # versions the batch covers or the window coalesced; a version just below the
+        # batch's own would map back inside them.
+        state_version = replace(version, sequence=self._outer_sequence(previous) + 1)
         state_only = ChangeBatch(
             cursor=state_version.cursor,
             version=state_version,
