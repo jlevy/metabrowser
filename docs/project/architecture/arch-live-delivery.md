@@ -441,9 +441,12 @@ It means the filesystem has not changed only while the provider is observing it:
 - **The cap** stops observation; see [The Cap](arch-inventory-provider.md#the-cap).
 
 `/api/capabilities` reports the watcher’s mode and state, the index’s status,
-completeness, and issues, and `events.stream` as `live` or `polling` with a reason, or
-`off` for a root the coordinator left failed after its provider failed, which nothing
-observes until a re-probe reopens it.
+completeness, and issues, and `events.stream` with a reason (`_event_stream_status` in
+`events_route.py`): `off` whenever nothing observes the root, which is a root the
+coordinator left failed after its provider failed until a re-probe reopens it, or an
+observer that is off or has failed; `live` for a complete index a native observer keeps
+current; and `polling` otherwise, while the observer polls, discovery runs, or the
+observer is still being installed.
 A served handle that reports a failed walk itself is still judged by its watcher.
 None of these limits comes from the validators: a request that recomputed its body from
 scratch would return the same answer from the same index.

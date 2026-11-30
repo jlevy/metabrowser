@@ -135,8 +135,8 @@ status: 200
     ]
   },
   "events": {
-    "stream": "polling",
-    "reason": "inventory-walker-active"
+    "stream": "off",
+    "reason": "inventory-watch-off"
   },
   "capabilities": {
     "active_content": true,

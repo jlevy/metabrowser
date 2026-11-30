@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
@@ -34,11 +35,13 @@ from metabrowser.watch_backends import (
     WatcherStatus,
     _emit_batch,
     _emit_for_path,
+    _observations_for_batch,
     detect_fs_type,
     run_watcher,
     select_watch_mode,
 )
 from tests.inventory_harness import inventory_harness
+from tests.mode_denials import make_unreadable
 
 _WATCH_VERSION = EngineVersion(
     session="watch-test",
@@ -575,3 +578,214 @@ def test_polling_opt_in_reaches_serving_inventory(
             assert diagnostics.payload.watch_reason == "env=WATCHFILES_FORCE_POLLING"
 
     asyncio.run(run())
+
+
+async def _watch_until(
+    root: Path,
+    expected: set[str],
+    change: Callable[[], object],
+    *,
+    statuses: list[WatcherStatus],
+) -> set[str]:
+    """Run a native watcher on *root*, make *change* once it reports a status, and
+    return the paths it submits, as soon as they include *expected* or after a bound."""
+
+    submitted: set[str] = set()
+    reported = asyncio.Event()
+    arrived = asyncio.Event()
+
+    def on_status(status: WatcherStatus) -> None:
+        statuses.append(status)
+        reported.set()
+
+    async def refresh(request: RefreshRequest) -> RefreshReceipt:
+        submitted.update(request.paths)
+        if expected <= submitted:
+            arrived.set()
+        return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+    watcher = asyncio.create_task(
+        run_watcher(root=root, refresh=refresh, on_status=on_status, mode="native")
+    )
+    try:
+        async with asyncio.timeout(10.0):
+            await reported.wait()
+            change()
+            await arrived.wait()
+    except TimeoutError:
+        pass
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+    return submitted
+
+
+def test_a_watch_refused_for_an_unreadable_directory_observes_every_readable_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One unreadable directory refuses a recursive native watch of the root; the watcher
+    plans a watch around it, so a change below every readable directory arrives, in one
+    made after the watch began too, and its status names the unreadable directory alone.
+
+    A hidden unreadable directory is watched around as well but not named, since nothing
+    hidden is in the inventory. The environment's ``WATCHFILES_IGNORE_PERMISSION_DENIED``
+    would leave the directories after the first unreadable one unwatched, so it is set
+    here and the watcher must not read it.
+    """
+
+    monkeypatch.setenv("WATCHFILES_IGNORE_PERMISSION_DENIED", "1")
+    readable = tuple(f"d{index:02}" for index in range(12))
+    for name in readable:
+        (tmp_path / name / "deep").mkdir(parents=True)
+    (tmp_path / ".cache" / "secret").mkdir(parents=True)
+    (tmp_path / "locked").mkdir()
+    make_unreadable(tmp_path / "locked")
+    make_unreadable(tmp_path / ".cache" / "secret")
+    changed = {
+        *(f"{name}/deep/new.txt" for name in readable),
+        "later/new.txt",
+        "top.txt",
+    }
+
+    def change() -> None:
+        (tmp_path / "later").mkdir()
+        for path in sorted(changed):
+            (tmp_path / path).write_text(path)
+
+    statuses: list[WatcherStatus] = []
+    try:
+        submitted = asyncio.run(_watch_until(tmp_path, changed, change, statuses=statuses))
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+        (tmp_path / ".cache" / "secret").chmod(0o755)
+    assert changed <= submitted
+    assert [(status.state, status.unobserved) for status in statuses] == [("running", ("locked",))]
+
+
+def test_a_watch_planned_around_unreadable_directories_ends_when_one_more_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The planned watch ignores refusals while it installs, so the watcher asks for one
+    more watch and ends the watch, announced, when that is refused, as an exhausted
+    inotify watch limit refuses it, rather than run on a partial one."""
+
+    import metabrowser.watch_backends as watch_backends
+
+    (tmp_path / "open").mkdir()
+    (tmp_path / "locked").mkdir()
+    make_unreadable(tmp_path / "locked")
+    monkeypatch.setattr(
+        watch_backends, "_watch_refusal", lambda _root: OSError("OS file watch limit reached")
+    )
+
+    async def run() -> list[WatcherStatus]:
+        statuses: list[WatcherStatus] = []
+
+        async def refresh(request: RefreshRequest) -> RefreshReceipt:
+            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+        await asyncio.wait_for(
+            run_watcher(root=tmp_path, refresh=refresh, on_status=statuses.append, mode="native"),
+            timeout=10.0,
+        )
+        return statuses
+
+    try:
+        statuses = asyncio.run(run())
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+    assert [(status.state, status.detail) for status in statuses] == [
+        ("failed", "OSError: OS file watch limit reached")
+    ]
+
+
+def test_an_unreadable_root_ends_the_watch_announced_and_without_a_traceback(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nothing below a root this process cannot read can be watched: the watch ends with
+    a failed status naming the refusal, and the log says so on one line, since an
+    unreadable root is the filesystem's condition rather than a fault in the watcher."""
+
+    root = tmp_path / "root"
+    root.mkdir()
+    make_unreadable(root)
+
+    async def run() -> list[WatcherStatus]:
+        statuses: list[WatcherStatus] = []
+
+        async def refresh(request: RefreshRequest) -> RefreshReceipt:
+            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+        await asyncio.wait_for(
+            run_watcher(root=root, refresh=refresh, on_status=statuses.append, mode="native"),
+            timeout=10.0,
+        )
+        return statuses
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="metabrowser.watch_backends"):
+            statuses = asyncio.run(run())
+    finally:
+        root.chmod(0o755)
+    assert [(status.state, status.detail.split(":")[0]) for status in statuses] == [
+        ("failed", "PermissionError")
+    ]
+    stopped = [record for record in caplog.records if "watcher stopped" in record.getMessage()]
+    assert [record.exc_info for record in stopped] == [None]
+
+
+def test_a_change_to_a_link_names_the_link_rather_than_its_target(tmp_path: Path) -> None:
+    """The watch follows links to directories, so a change below one is named through
+    the link and maps to where it is; a change to the link itself names the link. A
+    link that loops is named too, where resolving it would fail."""
+
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to("real", target_is_directory=True)
+    (tmp_path / "loop").symlink_to("loop")
+
+    observations = _observations_for_batch(
+        tmp_path,
+        {
+            (Change.added, str(tmp_path / "link")),
+            (Change.added, str(tmp_path / "loop")),
+            (Change.added, str(tmp_path / "link" / "inside.txt")),
+        },
+    )
+
+    assert [observation.path for observation in observations] == [
+        "link",
+        "loop",
+        "real/inside.txt",
+    ]
+
+
+def test_a_failed_watch_names_the_error_inside_the_group_that_carries_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``watchfiles`` raises a backend error from its worker thread inside a task group,
+    so the failed status names that error rather than the group around it."""
+
+    import metabrowser.watch_backends as watch_backends
+
+    def grouped_awatch(*_args: object, **_kwargs: object) -> object:
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [OSError("permission denied")])
+
+    monkeypatch.setattr(watch_backends, "awatch", grouped_awatch)
+
+    async def run() -> list[WatcherStatus]:
+        statuses: list[WatcherStatus] = []
+
+        async def refresh(request: RefreshRequest) -> RefreshReceipt:
+            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+        await run_watcher(root=tmp_path, refresh=refresh, on_status=statuses.append, mode="polling")
+        return statuses
+
+    assert [(status.state, status.detail) for status in asyncio.run(run())] == [
+        ("failed", "OSError: permission denied")
+    ]

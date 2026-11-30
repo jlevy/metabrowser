@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import heapq
 import itertools
 import logging
@@ -217,6 +218,11 @@ _WATCH_MODES: Mapping[str, WatchMode] = {
     "auto": WatchMode.NONE,
     "off": WatchMode.NONE,
 }
+# How many directories the watcher cannot read (`WatcherStatus.unobserved`) the state
+# names one `permission` issue each; one more issue counts the rest. Every index envelope
+# carries the issues, the shell's frequent progress poll included, so a root with many
+# unreadable directories, as a broad one can have, must not make each poll carry them all.
+_NAMED_UNOBSERVED_ISSUES = 16
 
 
 # Rollup revisions come from one process-wide sequence rather than a
@@ -706,6 +712,23 @@ def _semantic_entry(entry: FsEntry) -> InventoryEntry:
     )
 
 
+def _hidden_from_stat(error: OSError) -> bool:
+    """Whether *error*, from a path's own ``lstat``, means the path cannot be seen now
+    rather than that the filesystem failed.
+
+    Ordinary changes race a refresh into each of these: the path is gone (``ENOENT``), a
+    directory above it became a file (``ENOTDIR``) or a symbolic link loop (``ELOOP``),
+    or one above it can no longer be searched (``EACCES``, ``EPERM``). A walk records no
+    entry for such a path either, so a refresh takes it as absent; any other error, such
+    as ``EIO``, is the filesystem's and still fails the refresh.
+    """
+
+    return (
+        isinstance(error, (FileNotFoundError, NotADirectoryError, PermissionError))
+        or error.errno == errno.ELOOP
+    )
+
+
 def _internal_entry(entry: InventoryEntry | FsEntry) -> FsEntry:
     """Convert a contract entry to the Python store's retained record.
 
@@ -1049,6 +1072,7 @@ class _PythonInventoryStore:
         self._watcher_state = "off"
         self._watcher_reason = "disabled"
         self._watcher_detail = ""
+        self._watcher_unobserved: tuple[str, ...] = ()
         self._priority_tasks: set[asyncio.Task[None]] = set()
         self._priority_paths: set[str] = set()
         self._done_event: asyncio.Event = asyncio.Event()
@@ -1102,6 +1126,7 @@ class _PythonInventoryStore:
         self._watcher_mode = mode or "auto"
         self._watcher_state = "starting"
         self._watcher_reason = "selecting"
+        self._watcher_unobserved = ()
         self._watcher_task = asyncio.create_task(
             run_watcher(
                 root=root,
@@ -1128,12 +1153,14 @@ class _PythonInventoryStore:
             and status.state == self._watcher_state
             and status.reason == self._watcher_reason
             and status.detail == self._watcher_detail
+            and status.unobserved == self._watcher_unobserved
         ):
             return
         self._watcher_mode = status.mode
         self._watcher_state = status.state
         self._watcher_reason = status.reason
         self._watcher_detail = status.detail
+        self._watcher_unobserved = status.unobserved
         with self._rollup_cache_lock:
             self._rollup_generation = next(_ROLLUP_REVISIONS)
         self._record_provider_change(dirty_queries=frozenset({QueryKind.DIAGNOSTICS}))
@@ -1148,6 +1175,7 @@ class _PythonInventoryStore:
         self._watcher_state = "off"
         self._watcher_reason = "resource_budget"
         self._watcher_detail = ""
+        self._watcher_unobserved = ()
 
     def clear(self) -> None:
         """Drop all state and stop the walker. Called by
@@ -1497,7 +1525,42 @@ class _PythonInventoryStore:
                 entries_observed=entries_observed,
                 directories_observed=directory_count,
             ),
-            issues=issues,
+            issues=issues + self._unobserved_issues(),
+        )
+
+    def _unobserved_issues(self) -> tuple[InventoryIssue, ...]:
+        """A `permission` issue for each directory the running watcher cannot read, up to
+        `_NAMED_UNOBSERVED_ISSUES`, and one counting the rest.
+
+        The walker cannot list such a directory either, so it reads as empty; these say
+        why, and that nothing below it is observed. The root's coverage stays complete:
+        the host already tells complete-with-issues from still discovering
+        (`discovery_ended` in `coordinator.py`), but this provider does not yet report
+        such a directory as a hole with partial `inaccessible` coverage (D1's provider
+        half, `mb-kde1`).
+        """
+
+        unobserved = self._watcher_unobserved
+        named = tuple(
+            InventoryIssue(
+                code=IssueCode.PERMISSION,
+                detail="this directory cannot be read, so changes in it are not observed",
+                path=path,
+            )
+            for path in unobserved[:_NAMED_UNOBSERVED_ISSUES]
+        )
+        if len(unobserved) <= len(named):
+            return named
+        rest = len(unobserved) - len(named)
+        return (
+            *named,
+            InventoryIssue(
+                code=IssueCode.PERMISSION,
+                detail=(
+                    f"{rest} more director{'y' if rest == 1 else 'ies'} cannot be read, "
+                    "so changes in them are not observed"
+                ),
+            ),
         )
 
     def _provider_diagnostics(
@@ -2837,7 +2900,8 @@ class _PythonInventoryStore:
         target = root / native
         try:
             return target.is_relative_to(root) and target.parent.resolve() == target.parent
-        except OSError:
+        # Python 3.12 reports a symbolic link loop on the way as RuntimeError.
+        except (OSError, RuntimeError):
             return False
 
     async def _refresh_path(
@@ -2869,7 +2933,10 @@ class _PythonInventoryStore:
                 return False, None
             try:
                 return True, target.lstat()
-            except FileNotFoundError:
+            except OSError as error:
+                if not _hidden_from_stat(error):
+                    raise
+                LOG.debug("inventory: refresh finds %s not visible: %s", rel, error)
                 return True, None
 
         allowed, stat_result = await asyncio.to_thread(observe)
@@ -3711,7 +3778,8 @@ class _PythonInventoryStore:
             return
         try:
             target_resolved = target.resolve()
-        except OSError:
+        # Python 3.12 reports a symbolic link loop on the way as RuntimeError.
+        except (OSError, RuntimeError):
             return
 
         # Containment and symlink safety
@@ -3747,7 +3815,15 @@ class _PythonInventoryStore:
                 root_resolved,
             )
             return
-        if target.is_symlink():
+        try:
+            is_symlink = target.is_symlink()
+            is_dir = target_resolved.is_dir()
+        except OSError:
+            # Changed since the refresh stat'ed it, as when a directory above it can no
+            # longer be searched (Python before 3.14 raises for that); the change that
+            # did it is observed on its own.
+            return
+        if is_symlink:
             LOG.warning(
                 "inventory: refusing rewalk of symlinked dir %r -> %s "
                 "(boot walker treats symlinks as leaf entries)",
@@ -3755,7 +3831,7 @@ class _PythonInventoryStore:
                 target_resolved,
             )
             return
-        if not target_resolved.is_dir():
+        if not is_dir:
             return
         # Verbose trace at DEBUG so a high log level (``--log-level debug``
         # / ``METABROWSER_LOG_LEVEL=DEBUG``) shows every rewalk target and

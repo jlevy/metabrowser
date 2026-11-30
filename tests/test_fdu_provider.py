@@ -29,7 +29,8 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Final, Literal
+from types import SimpleNamespace
+from typing import Any, Final, Literal, cast
 
 import pytest
 
@@ -40,6 +41,7 @@ require_fdu()
 import fdu as fdu_package
 from fdu import opened as fdu
 
+from metabrowser.events_route import api_capabilities
 from metabrowser.file_type_registry import (
     FileTypeFamily,
     FileTypeGroup,
@@ -93,9 +95,11 @@ from metabrowser.inventory_engine.providers.fdu_inventory import (
     FduInventoryHandle,
     classification_profile,
 )
+from metabrowser.inventory_engine.runtime import default_inventory_config
 from metabrowser.inventory_engine.seams import ProviderSeams
-from metabrowser.inventory_engine.selection import InventoryProvider
+from metabrowser.inventory_engine.selection import INVENTORY_PROVIDER_ENV, InventoryProvider
 from tests import test_inventory_provider_contract as contract_cases
+from tests.inventory_harness import inventory_harness
 
 REPO: Final = Path(__file__).resolve().parents[1]
 CORPUS: Final = REPO / "src/metabrowser/data/file-rollup-format/file-rollup-conformance.json"
@@ -402,6 +406,35 @@ def test_a_directory_fdu_cannot_read_is_a_reported_hole_and_observation_degrades
     assert observed["watch"] == ["native", "failed", "watch-failed"]
     assert observed["compositions"].get("observer_fallback") == 1
     assert not any(code == "observation_gap" for code, _path in report["off"]["issues"])
+
+
+def test_a_root_fdu_cannot_observe_turns_the_event_stream_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """fdu has no polling observer (F20), so a root asked to be polled is served
+    unobserved, and `/api/capabilities` reports its watcher failed and the event stream
+    `off` with `inventory-watch-failed`, never `polling`, because nothing polls.
+    `cli-api-provider-fdu.tryscript.md` shows the same answer with the reason elided, as
+    every transcript elides it."""
+
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    monkeypatch.setenv(INVENTORY_PROVIDER_ENV, InventoryProvider.FDU.value)
+
+    async def run() -> dict[str, Any]:
+        config = replace(default_inventory_config(), watch_mode="poll")
+        async with inventory_harness(tmp_path, config=config) as harness:
+            response = await api_capabilities(cast("Any", SimpleNamespace(app=harness.app)))
+        return json.loads(bytes(response.body))
+
+    body = asyncio.run(run())
+    (backend,) = body["backends"]
+    assert (backend["mode"], backend["state"], backend["reason"]) == (
+        "none",
+        "failed",
+        "polling-unavailable",
+    )
+    assert body["index"]["provider"] == InventoryProvider.FDU.value
+    assert body["events"] == {"stream": "off", "reason": "inventory-watch-failed"}
 
 
 # ── Issues fdu retains ───────────────────────────────────────────────────────────────────

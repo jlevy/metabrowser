@@ -9,12 +9,15 @@ CI runs as an ordinary user and runs them, so strict mode fails the skip there
 (``docs/e2e-testing.md``, "Skips").
 
 A test calls :func:`require_mode_denials` before it stages the refusal, as
-``tests/ipv6_loopback.py``'s tests ask for an IPv6 loopback.
+``tests/ipv6_loopback.py``'s tests ask for an IPv6 loopback. A test that needs a
+directory it cannot read calls :func:`make_unreadable`, which stages the refusal and
+tries it.
 """
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Final
 
 import pytest
@@ -34,3 +37,25 @@ def require_mode_denials() -> None:
 
     if not modes_deny():
         pytest.skip(MODE_DENIAL_SKIP)
+
+
+def make_unreadable(directory: Path) -> None:
+    """Take every permission from *directory*; where that does not stop this process
+    from listing it, restore the mode and skip the calling test.
+
+    Root is refused only without ``CAP_DAC_OVERRIDE`` and ``CAP_DAC_READ_SEARCH``, as
+    under ``setpriv --inh-caps=-dac_override,-dac_read_search
+    --bounding-set=-dac_override,-dac_read_search``, so trying the listing tells the cases
+    apart where the user id cannot. The caller restores the mode before its directory is
+    removed.
+    """
+
+    mode = directory.stat().st_mode
+    directory.chmod(0)
+    try:
+        with os.scandir(directory):
+            pass
+    except PermissionError:
+        return
+    directory.chmod(mode)
+    pytest.skip(MODE_DENIAL_SKIP)

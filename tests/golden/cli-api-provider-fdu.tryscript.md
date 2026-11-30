@@ -22,9 +22,9 @@ before: >-
 Every other transcript matches the inventory provider’s name as `[PROVIDER]`, so the
 goldens run against whichever provider `METABROWSER_INVENTORY_PROVIDER` selects.
 This one selects the experimental fdu provider and pins the name the inventory routes
-report for it.
-The `fdu` extra installs that provider, so this transcript runs only where
-it is installed: `make test-fdu` runs it, and `devtools/run_goldens.py` leaves it out
+report for it, and what `/api/capabilities` reports for a root it cannot observe.
+The `fdu` extra installs that provider, so this transcript runs only where it is
+installed: `make test-fdu` runs it, and `devtools/run_goldens.py` leaves it out
 elsewhere and says so.
 `cli-api-provider-python.tryscript.md` pins the refusals, which name every provider this
 build knows.
@@ -154,6 +154,59 @@ status: 200
   "watch_state": "[..]",
   "watch_reason": "[..]",
   "issues": []
+}
+? 0
+```
+
+## Test: a root fdu cannot observe streams nothing
+
+fdu has no polling observer, so a root asked to be polled is served unobserved: the
+watcher reads `failed` with `polling-unavailable`, the index carries an
+`observation_gap`, and `events.stream` is `off`, never `polling`, because nothing polls.
+Every transcript elides the stream’s reason;
+`test_a_root_fdu_cannot_observe_turns_the_event_stream_off` in
+`tests/test_fdu_provider.py` pins it as `inventory-watch-failed`.
+
+```console
+$ WATCHFILES_FORCE_POLLING=1 metab root --api /api/capabilities
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "none",
+      "reason": "polling-unavailable",
+      "state": "failed"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "fdu",
+    "provider_requested": "fdu",
+    "provider_source": "environment",
+    "contract": "inventory-provider-v1",
+    "issues": [
+      {
+        "code": "observation_gap",
+        "detail": "native observation is not trusted here (env=WATCHFILES_FORCE_POLLING) and fdu has no polling observer; this root is not observed",
+        "path": null,
+        "transient": true
+      }
+    ]
+  },
+  "events": {
+    "stream": "off",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
 }
 ? 0
 ```

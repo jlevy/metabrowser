@@ -80,6 +80,15 @@ EXPECTED_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[ExpectedDifference,
             "change_stream runs its other steps against fdu",
         ),
         ExpectedDifference(
+            "tests/test_inventory_provider_contract.py::"
+            "test_provider_observes_live_changes_beside_an_unreadable_directory",
+            "mb-tp2a",
+            "fdu's observed open fails outright at a directory it cannot read (Permission "
+            "denied), so the adapter reopens the root unobserved, its watcher failed with "
+            "D5's ready, stale, and observation_gap, and no change anywhere in the root "
+            "reaches its change stream; fdu does not yet watch around such a directory",
+        ),
+        ExpectedDifference(
             "tests/test_inventory_seams.py::"
             "test_a_deeper_gate_lets_discovery_publish_everything_before_it",
             "mb-nri8",

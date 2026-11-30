@@ -1798,31 +1798,41 @@ async def _read_index_observer(
     )
 
 
+EventStreamStatus = Literal["live", "polling", "off"]
+
+
 def _event_stream_status(
     meta: IndexMeta | IndexObserver, *, outage: RootOutage | None
-) -> tuple[str, str]:
+) -> tuple[EventStreamStatus, str]:
     """What ``events.stream`` reports, and why.
 
-    It is ``off`` only for a root the coordinator left failed after its provider failed
-    (D14): no handle serves it, so nothing observes it until a re-probe reopens it. A
-    served handle whose own walk failed still streams what it observes, so its watcher
+    It is ``off`` whenever nothing observes the served root, so no filesystem change
+    reaches the stream on its own: a root the coordinator left failed after its provider
+    failed (D14), which no handle serves until a re-probe reopens it, and a served root
+    whose observer is off (configured off, ended by the budget, or a root being reopened)
+    or has failed. It is ``live`` once discovery is complete and the observer runs
+    natively, and ``polling`` otherwise: the observer polls, so a change arrives as late
+    as one scan, or discovery is still running, which a client follows by polling the
+    index's progress, or the observer is still being installed.
+
+    A served handle whose own walk failed still streams what it observes, so its watcher
     decides, as it does for any served root. The watcher is read through the contract's
     typed observer state (`WatchState`, `WatchMode`), never the provider's own words.
     """
 
     if outage is not None and outage.state.phase is LifecyclePhase.FAILED:
         return "off", "inventory-provider-failed"
-    if (
-        meta.complete
-        and meta.watch_mode is WatchMode.NATIVE
-        and meta.watch_state is WatchState.RUNNING
-    ):
-        return "live", "inventory-done+watch-native"
     if meta.watch_state is WatchState.FAILED:
-        return "polling", "inventory-watch-failed"
+        return "off", "inventory-watch-failed"
+    if meta.watch_state is WatchState.OFF:
+        return "off", "inventory-watch-off"
     if not meta.complete:
         return "polling", "inventory-walker-active"
-    return "polling", "inventory-done+polling-fallback"
+    if meta.watch_state is WatchState.RUNNING and meta.watch_mode is WatchMode.NATIVE:
+        return "live", "inventory-done+watch-native"
+    if meta.watch_mode is WatchMode.POLLING:
+        return "polling", "inventory-done+watch-polling"
+    return "polling", "inventory-watch-starting"
 
 
 async def api_capabilities(request: Request) -> JSONResponse:

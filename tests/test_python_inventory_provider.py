@@ -39,6 +39,7 @@ from metabrowser.inventory_engine.contract import (
     InventoryConfig,
     InventoryFilter,
     InventoryHandle,
+    InventoryIssue,
     IssueCode,
     LifecyclePhase,
     NavigationProjection,
@@ -63,7 +64,9 @@ from metabrowser.inventory_engine.providers.python_inventory import (
     _PythonInventoryStore as PythonInventoryStore,
 )
 from metabrowser.inventory_engine.seams import ProviderSeams
+from metabrowser.watch_backends import WatcherStatus
 from tests.loop_gate import held_until
+from tests.mode_denials import make_unreadable
 
 
 async def _open_settled(
@@ -1594,3 +1597,68 @@ def test_a_live_change_moves_a_directory_mtime_with_its_newest_file(tmp_path: Pa
             await handle.close()
 
     assert asyncio.run(run()) == (200_000_000_000, 200_000_000_000)
+
+
+def test_directories_the_watcher_cannot_read_are_permission_issues_up_to_a_bound(
+    tmp_path: Path,
+) -> None:
+    """Each directory the watcher names as unobserved is a `permission` issue at its
+    path, the first `_NAMED_UNOBSERVED_ISSUES` of them, and one more issue counts the
+    rest, so every index envelope stays small whatever a broad root holds.
+
+    `test_provider_observes_live_changes_beside_an_unreadable_directory` holds every
+    provider to reporting such a directory at its own path, if at all.
+    """
+
+    bound = python_provider._NAMED_UNOBSERVED_ISSUES
+    unobserved = tuple(f"locked{index:03}" for index in range(bound + 3))
+
+    async def run() -> tuple[InventoryIssue, ...]:
+        handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        try:
+            handle._observe_watcher_status(
+                WatcherStatus(mode="native", state="running", reason="test", unobserved=unobserved)
+            )
+            result = await handle.read(ReadRequest())
+            return result.state.issues
+        finally:
+            await handle.close()
+
+    issues = asyncio.run(run())
+    assert {issue.code for issue in issues} == {IssueCode.PERMISSION}
+    assert [issue.path for issue in issues] == [*unobserved[:bound], None]
+    assert issues[-1].detail.startswith("3 more directories")
+
+
+def test_a_refresh_below_a_directory_that_can_no_longer_be_searched_finds_it_absent(
+    tmp_path: Path,
+) -> None:
+    """A path whose parent this process can no longer search cannot be seen, which is
+    what a walk records for it too, so a refresh takes it as removed and accepts it,
+    rather than failing and, from the watcher, ending observation of the whole root.
+    `test_provider_observes_entries_that_change_kind` holds every provider to the other
+    races a refresh meets, a parent that became a file among them."""
+
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "closed" / "inside.txt").write_text("inside", encoding="utf-8")
+
+    async def run() -> tuple[tuple[str, ...], EntryPresence]:
+        handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        try:
+            make_unreadable(tmp_path / "closed")
+            receipt = await handle.refresh(
+                RefreshRequest(observations=(RefreshObservation(path="closed/inside.txt"),))
+            )
+            result = await handle.read(
+                ReadRequest(queries=(EntryQuery(query_id="entry", path="closed/inside.txt"),))
+            )
+            entry = result.projection("entry")
+            assert isinstance(entry, EntryProjection)
+            return receipt.accepted_paths, entry.presence
+        finally:
+            await handle.close()
+
+    try:
+        assert asyncio.run(run()) == (("closed/inside.txt",), EntryPresence.ABSENT)
+    finally:
+        (tmp_path / "closed").chmod(0o755)

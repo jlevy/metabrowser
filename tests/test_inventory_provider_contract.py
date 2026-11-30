@@ -107,6 +107,7 @@ from tests.inventory_harness import (
     selected_inventory_backend,
     selected_inventory_provider,
 )
+from tests.mode_denials import make_unreadable
 from tests.perturbed_provider import Perturbation, PerturbedBackend
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -214,6 +215,8 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_provider_reports_its_observer_in_the_contract_vocabulary",
         "test_provider_observes_live_changes_through_its_own_change_stream",
         "test_provider_observes_a_gitignore_edit_live",
+        "test_provider_observes_live_changes_beside_an_unreadable_directory",
+        "test_provider_observes_entries_that_change_kind",
         "test_provider_allows_only_one_active_change_iterator",
         "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
         "test_provider_change_stream_reaches_every_refresh_receipt_version",
@@ -3142,6 +3145,156 @@ def test_provider_observes_a_gitignore_edit_live(
             await handle.close()
 
     asyncio.run(run())
+
+
+def _assert_observing_freshly(state: IndexState, diagnostics: ProviderDiagnostics) -> None:
+    """The observer still runs, so answers are fresh and no observation gap is reported."""
+
+    assert (state.phase, state.freshness) == (LifecyclePhase.WATCHING, Freshness.FRESH)
+    assert diagnostics.watch_state is WatchState.RUNNING
+    assert IssueCode.OBSERVATION_GAP not in {issue.code for issue in state.issues}
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_live_changes_beside_an_unreadable_directory(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+) -> None:
+    """A directory the provider cannot read does not end observation of the rest of the
+    root: a change in every readable directory, and in one made after the provider
+    opened, reaches its change stream, and its observer still runs, fresh, with no
+    observation gap.
+
+    Many readable directories sit beside the unreadable one, because a native watch that
+    stops at the first directory it cannot read observes only those its walk met first
+    (`watch_backends.py` measures it). A provider that reports the unreadable directory
+    reports it as a `permission` issue at that path, never at a readable one; D1 holds
+    the rest of what it reports, which this case does not.
+    """
+
+    readable = tuple(f"d{index:02}" for index in range(12))
+    for name in readable:
+        (tmp_path / name / "deep").mkdir(parents=True)
+        (tmp_path / name / "deep" / "kept.txt").write_bytes(b"kept")
+    locked = tmp_path / "locked"
+    (locked / "inner").mkdir(parents=True)
+    (locked / "inner" / "hidden.txt").write_bytes(b"hidden")
+    make_unreadable(locked)
+    changed = (
+        *(f"{name}/new.txt" for name in readable),
+        *(f"{name}/deep/new.txt" for name in readable),
+        "top.txt",
+        "made/inside.txt",
+    )
+    paths = (*changed, *readable, "made", "")
+
+    def converged(result: ReadResult) -> bool:
+        return all(_read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths)
+
+    async def run() -> tuple[IndexState, ProviderDiagnostics]:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="native")
+        )
+        stream = await _open_stream(handle)
+        try:
+            for path in changed:
+                (tmp_path / path).parent.mkdir(exist_ok=True)
+                (tmp_path / path).write_bytes(path.encode())
+            await _read_until(
+                handle,
+                stream,
+                ReadRequest(queries=_entry_reads(*paths)),
+                converged,
+                waiting_for="a change in every readable directory",
+            )
+            return await _observer_state(handle)
+        finally:
+            await stream.aclose()
+            await handle.close()
+
+    try:
+        state, diagnostics = asyncio.run(run())
+    finally:
+        locked.chmod(0o755)
+    _assert_observing_freshly(state, diagnostics)
+    assert {issue.path for issue in state.issues if issue.code is IssueCode.PERMISSION} <= {
+        "locked"
+    }
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_entries_that_change_kind(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+) -> None:
+    """A directory replaced by a file of the same name, and a file by a directory, are
+    observed live, and observation goes on after each: a read converges on the
+    filesystem about the entry, what was below it, and the root's totals, and a later
+    change is observed too.
+
+    A change below the replaced directory is reported for a path whose parent is now a
+    file, so verifying it meets "not a directory" rather than "not found", an ordinary
+    answer that ended the Python watcher until it took it for an absent path.
+    """
+
+    (tmp_path / "swapped" / "inner").mkdir(parents=True)
+    (tmp_path / "swapped" / "inner" / "x.txt").write_bytes(b"x")
+    (tmp_path / "swapped" / "y.txt").write_bytes(b"yy")
+    (tmp_path / "grown").write_bytes(b"a file first")
+
+    def swap_directory_for_file() -> None:
+        shutil.rmtree(tmp_path / "swapped")
+        (tmp_path / "swapped").write_bytes(b"a file now")
+
+    def swap_file_for_directory() -> None:
+        (tmp_path / "grown").unlink()
+        (tmp_path / "grown" / "inner").mkdir(parents=True)
+        (tmp_path / "grown" / "inner" / "z.txt").write_bytes(b"zzz")
+
+    steps: tuple[tuple[str, Callable[[], object], tuple[str, ...]], ...] = (
+        (
+            "a directory replaced by a file",
+            swap_directory_for_file,
+            ("swapped", "swapped/inner", "swapped/inner/x.txt", "swapped/y.txt", ""),
+        ),
+        (
+            "a file replaced by a directory",
+            swap_file_for_directory,
+            ("grown", "grown/inner", "grown/inner/z.txt", ""),
+        ),
+        (
+            "a change after both",
+            lambda: (tmp_path / "after.txt").write_bytes(b"after"),
+            ("after.txt", ""),
+        ),
+    )
+
+    def converged(paths: tuple[str, ...]) -> Callable[[ReadResult], bool]:
+        return lambda result: all(
+            _read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths
+        )
+
+    async def run() -> tuple[IndexState, ProviderDiagnostics]:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="native")
+        )
+        stream = await _open_stream(handle)
+        try:
+            for name, change, paths in steps:
+                change()
+                await _read_until(
+                    handle,
+                    stream,
+                    ReadRequest(queries=_entry_reads(*paths)),
+                    converged(paths),
+                    waiting_for=name,
+                )
+            return await _observer_state(handle)
+        finally:
+            await stream.aclose()
+            await handle.close()
+
+    _assert_observing_freshly(*asyncio.run(run()))
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)

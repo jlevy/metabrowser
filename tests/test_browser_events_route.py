@@ -726,6 +726,37 @@ def test_only_a_root_left_failed_after_its_provider_failed_turns_the_event_strea
     assert stream != "off"
 
 
+# Every observer the contract can describe: a running one has a mode, and one that is off
+# has none (`ProviderDiagnostics`).
+_OBSERVERS = tuple(
+    (state, mode)
+    for state in WatchState
+    for mode in WatchMode
+    if not (state is WatchState.RUNNING and mode is WatchMode.NONE)
+    and not (state is WatchState.OFF and mode is not WatchMode.NONE)
+)
+
+
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "discovering"])
+@pytest.mark.parametrize(("state", "mode"), _OBSERVERS, ids=lambda value: str(value))
+def test_the_event_stream_is_off_exactly_when_nothing_observes_the_root(
+    state: WatchState, mode: WatchMode, complete: bool
+) -> None:
+    """``events.stream`` never claims a delivery nothing makes: it is ``off`` whenever
+    the observer is off or has failed, and ``live`` only for a complete index a native
+    observer keeps running; otherwise changes arrive late or the client polls progress."""
+
+    meta, _outage = _failed_index(outage=False)
+    meta = dataclasses.replace(meta, complete=complete, watch_state=state, watch_mode=mode)
+    stream, reason = _event_stream_status(meta, outage=None)
+
+    assert (stream == "off") == (state in {WatchState.OFF, WatchState.FAILED})
+    assert (stream == "live") == (
+        complete and state is WatchState.RUNNING and mode is WatchMode.NATIVE
+    )
+    assert reason
+
+
 def test_pending_tally_diagnostic_counts_every_page_of_a_listing(tmp_path: Path) -> None:
     """A provider may continue a listing its bound would fit, so the direct children are
     counted over every page at one version."""

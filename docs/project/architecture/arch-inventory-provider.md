@@ -449,8 +449,8 @@ stopped scope. Priority hints are inert after this stop.
 
 A provider reports its observer in `ProviderDiagnostics` in two typed fields the
 contract owns, and the host reads only those: `/api/capabilities` calls the event stream
-`live` when coverage is complete and the observer is `running` with mode `native`, and
-`polling` or `off` otherwise, from them alone.
+`off` when the observer is `off` or `failed`, `live` when coverage is complete and the
+observer is `running` with mode `native`, and `polling` otherwise, from them alone.
 
 - `WatchState` says whether it is live: `off` (configured off, or ended on purpose, as a
   budget stop ends it), `starting`, `running`, or `failed` (ended unasked, with
@@ -555,9 +555,16 @@ not, then waits on the provider’s change stream, bounded and never on a fixed 
 until a read agrees with the filesystem about each path and the ancestors’ totals.
 How many batches a step takes, and whether a removal arrives as named paths or
 `all_dirty`, is the provider’s. `test_provider_observes_a_gitignore_edit_live` holds D3
-the same way; the Python provider fails it as expected until R7 (`mb-s0v3`). End to end,
-`tests/test_e2e_filesystem_to_sse.py` drives each change through the observer and, with
-observation off, through a refresh hint, to the event stream, and
+the same way; the Python provider fails it as expected until R7 (`mb-s0v3`). An ordinary
+filesystem event never ends observation:
+`test_provider_observes_live_changes_beside_an_unreadable_directory` holds that a
+directory a provider cannot read leaves the rest of the root observed, which the fdu
+provider fails as expected, because fdu’s observed open fails at such a directory and
+the adapter reopens the root unobserved (`mb-tp2a`); and
+`test_provider_observes_entries_that_change_kind` holds that a directory replaced by a
+file of the same name, or a file by a directory, is observed and observation goes on.
+End to end, `tests/test_e2e_filesystem_to_sse.py` drives each change through the
+observer and, with observation off, through a refresh hint, to the event stream, and
 `test_a_live_change_reaches_an_open_event_stream` follows one to the frames of
 `/api/events`.
 
@@ -767,7 +774,7 @@ every open one links the fdu proposal, and that every test it names exists.
 
 | # | Rule | Status | Held by |
 | --- | --- | --- | --- |
-| D1 | An unreadable or vanished directory makes coverage partial with reason `inaccessible` and adds a bounded `permission` or `disappeared` issue, rather than reading as empty; the host tells “complete with issues” from “still discovering” | Decided | The host half: `discovery_ended` in `coordinator.py`, which the status routes answer from (`test_a_settled_root_with_an_unreadable_directory_reads_as_done`). The fdu provider meets the provider half (`test_a_directory_fdu_cannot_read_is_a_reported_hole_and_observation_degrades`); the Python walker still treats such a directory as empty, with coverage complete. R6 (layer 4) |
+| D1 | An unreadable or vanished directory makes coverage partial with reason `inaccessible` and adds a bounded `permission` or `disappeared` issue, rather than reading as empty; the host tells “complete with issues” from “still discovering” | Decided | The host half: `discovery_ended` in `coordinator.py`, which the status routes answer from (`test_a_settled_root_with_an_unreadable_directory_reads_as_done`). The fdu provider meets the provider half (`test_a_directory_fdu_cannot_read_is_a_reported_hole_and_observation_degrades`); the Python walker still treats such a directory as empty, with coverage complete, though its watcher watches the rest of the root and reports each directory it cannot read as a `permission` issue at that path (`test_provider_observes_live_changes_beside_an_unreadable_directory`, `mb-k5o7`). R6 (layer 4) |
 | D2 | Serving a repository subdirectory applies every `.gitignore` from the enclosing repository root down, those above the served root included; `.git/info/exclude`, global excludes, and `core.ignorecase` are decided together with it | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | The Python provider’s rule, which `tests/test_gitignore_hierarchical.py` checks against `git check-ignore` through the Python matcher rather than a provider. R8 (layer 4) |
 | D3 | A `.gitignore` edit is observed live and reclassifies its subtree as one verified change | Decided | `test_provider_observes_a_gitignore_edit_live`, which the Python provider does not pass yet, because its watcher drops the hidden name: an expected failure for it alone, strict unwrapped (`mb-s0v3`); the fdu provider passes it. R7 (layer 4) |
 | D4 | The observer watches exactly the admitted scope, turns overflow into scoped reconciliation, and retries or degrades explicitly when it fails | Decided | Not yet: see [The Watcher](arch-inventory-engine-python.md#the-watcher). R7 (layer 4) |
@@ -873,6 +880,8 @@ projections (The Neutral Lane says which choices it leaves alone).
 | `test_provider_reports_its_observer_in_the_contract_vocabulary` |
 | `test_provider_observes_live_changes_through_its_own_change_stream` |
 | `test_provider_observes_a_gitignore_edit_live` |
+| `test_provider_observes_live_changes_beside_an_unreadable_directory` |
+| `test_provider_observes_entries_that_change_kind` |
 | `test_provider_allows_only_one_active_change_iterator` |
 | `test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint` |
 | `test_provider_change_stream_reaches_every_refresh_receipt_version` |
