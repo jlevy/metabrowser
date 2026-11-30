@@ -25,6 +25,10 @@ an incompletely delivered watcher batch becomes a typed stale gap.
 These details replace the pre-refactor `InventoryIndex` descriptions below where the
 research records the original baseline.
 
+The [revisited research](research-2026-11-17-fdu-backend-revisited.md) re-derives the
+fdu integration against fdu 0.6.0 and a Linux spike, keeps this document’s boundary, and
+holds the current decisions, fdu changes, and Metabrowser refactors.
+
 ## Overview
 
 Metabrowser should integrate fdu behind a Metabrowser-owned **inventory engine**

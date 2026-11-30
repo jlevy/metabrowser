@@ -7,7 +7,8 @@ rule, and a ledger generated from the record.
 
 | Loop | Subject |
 | --- | --- |
-| [fdu-provider-spike](fdu-provider-spike/README.md) | Whether fdu 0.6.0 can back the current inventory-provider contract, and Python versus fdu through the real server path, with every temporary fallback named by the fdu addition that removes it |
+| [fdu-inventory-adapter](fdu-inventory-adapter/README.md) | One-time spike, not a loop: the cost and semantic fit of fdu’s opened-root API at `0583a1a` against the inventory-provider contract before Checkpoint 2B, kept as a frozen record |
+| [fdu-provider-spike](fdu-provider-spike/README.md) | One-time spike, not a loop: whether fdu 0.6.0 can back the current inventory-provider contract, and Python versus fdu through the real server path, with every temporary fallback named by the fdu addition that removes it |
 | [git-history](git-history/README.md) | The server and browser cost shape for continuous, virtualized Git history, including the frozen v0.9.0 structural budgets |
 | [performance-loop](performance-loop/README.md) | How fast Metabrowser becomes usable — loading, responsiveness, visual stability, assets, the scan, and the server underneath, using the reusable [Web Performance Framework](../docs/web-performance-framework.md) |
 | [plugin-worker-spike](plugin-worker-spike/README.md) | One-time spikes, not a loop: Python data hooks and log parsing served from a plugin’s own environment over stdio and what that costs, the worker’s failure modes, and a child process confined on Linux |

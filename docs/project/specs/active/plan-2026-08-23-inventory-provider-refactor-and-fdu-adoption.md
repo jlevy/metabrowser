@@ -1,6 +1,6 @@
 # Feature: Inventory Provider Refactor and fdu Adoption
 
-**Date:** 2026-08-23 (last updated 2026-11-17)
+**Date:** 2026-08-23 (last updated 2026-11-30)
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
@@ -8,9 +8,16 @@
 Checkpoint 2A was measured.
 Checkpoints 2C and 2D (`mb-hej8`) were revised on 2026-11-17 against fdu 0.6.0 by the
 [revisited fdu backend research](../../research/research-2026-11-17-fdu-backend-revisited.md)
-after two review rounds, and have not started: Python is the only provider the factory
-builds. Their first seven layers need no fdu release; items that depend on a decision
-open pending fdu wait for fdu’s answer.
+after two review rounds.
+Layers 1 to 3 of Checkpoint 2C are implemented in #501 to #520, a stack not yet merged
+(`mb-r75q`), and follow-ups 4a to 4e are implemented on top of it, not yet merged
+either; layers 4 to 7, the thin adapter, and Checkpoint 2D have not started, and Python
+is the only provider the factory builds.
+The first seven layers need no fdu release; items that depend on a decision open pending
+fdu wait for fdu’s answer.
+The [2026-11-30 integration review](../../reviews/review-2026-11-30-fdu-integration.md)
+re-checked this plan against fdu and `main`, and
+[Path to Shipping fdu](#path-to-shipping-fdu) states the staged rollout it supports.
 
 ## Overview
 
@@ -444,32 +451,46 @@ The fdu-independent work lands as a stack of seven layers, each with only the Py
 provider and each pull request a separate review unit.
 A layer item that depends on a decision open pending fdu waits for fdu’s answer, and the
 layers after it do not.
+A ticked item is implemented in the pull request named beside it; none of them has
+merged yet.
 
 Layer 1, test and benchmark seams (three pull requests):
 
-- [ ] Make harnesses and the conformance registry provider-selectable with
+- [x] Make harnesses and the conformance registry provider-selectable with
   provider-owned discovery seams, and add the test-only wrapper provider that perturbs
-  batch granularity, identity, replay capacity, relay timing, and faults (R12).
-- [ ] Run goldens per provider with a named placeholder for provider identity (R13).
-- [ ] Replace the log-line completion signal and keep the engine-only harness, which
-  does not poll the engine it times (R16, R18).
+  batch granularity, identity, replay capacity, relay timing, and faults (R12; layers 1a
+  and 1b, #501 and #502).
+- [x] Run goldens per provider with a named placeholder for provider identity (R13;
+  layer 1a, #501).
+- [x] Replace the log-line completion signal and keep the engine-only harness, which
+  does not poll the engine it times (R16, R18; layer 1c, #503). The same layer shipped
+  R17’s semantic-equality precheck as `devtools/inventory_digest.py`.
 
 Layer 2, decisions and neutral conformance:
 
-- [ ] Record decisions D1 to D22 in the inventory-provider architecture document, with
-  Metabrowser’s unilateral decisions marked decided and the rest open pending fdu.
-- [ ] Rewrite conformance as semantics and bounds, register every parametrized case,
-  make the registration check two-way, and state and pin the implicit rules (R1, R2).
-  Python-exact assertions move to provider-specific tests rather than being deleted.
+- [x] Record decisions D1 to D22 in the inventory-provider architecture document, with
+  Metabrowser’s unilateral decisions marked decided and the rest open pending fdu (layer
+  2a, #507).
+- [x] Rewrite conformance as semantics and bounds, register every parametrized case,
+  make the registration check two-way, and state and pin the implicit rules (R1, R2;
+  layer 2b, #508). Python-exact assertions move to provider-specific tests rather than
+  being deleted.
 
 Layer 3, host consistency:
 
-- [ ] Make `refresh()` read-your-writes at the host, with a relay wait that fails fast
-  on a dead or reset relay, and coalesce transient freshness transitions under D8 (R27).
-- [ ] Recover the change relay from a supervisor task with a bounded close and capped
-  reopen attempts, exercised through the wrapper provider’s fault seam (D14, R26).
-- [ ] Map an exhausted assembly or an unpinned provider failure to one typed retryable
-  outcome for every multi-page assembly consumer, pinned by one golden (R31).
+- [x] Make `refresh()` read-your-writes at the host, with a relay wait that fails fast
+  on a dead or reset relay, and coalesce transient freshness transitions under D8 (R27;
+  layer 3a, #518).
+- [x] Recover the change relay from a supervisor task with a bounded close and capped
+  reopen attempts, exercised through the wrapper provider’s fault seam (D14, R26; layer
+  3b, #519, and follow-up 4a, `mb-kd8g`). Layer 3b added the supervisor; 4a makes one
+  budget span every reopened handle, bounds the reopen, starts recovery from a panic on
+  the read path, and leaves a root past its budget failed, reported by the index routes,
+  and re-probed.
+- [x] Map an exhausted assembly or an unpinned provider failure to one typed retryable
+  outcome for every multi-page assembly consumer, pinned by one golden (R31; layer 3c,
+  #520). Follow-up 4b extends it to the live relay, consistency errors, and a root left
+  failed (`mb-q08k`), and 4c makes the browser retry it (`mb-y95s`).
 
 Layer 4, honest Python semantics:
 
@@ -505,28 +526,37 @@ Layer 7, package and host costs:
 - [ ] Move the walker, watcher, and ignore builder under the Python provider package
   (R25).
 - [ ] Feed the activity tracker incrementally and re-measure Python-motivated host
-  tuning per provider (R21, R22).
+  tuning per provider (R21, R22). `main` has already bounded the tracker’s tick: it
+  rereads its catalog only when the engine version moves and probes a bounded sweep
+  (`active_tracker.py`), so what R21 has left is that reread, which a provider with
+  finer-grained versions triggers more often.
 - [ ] Re-measure the corrected Python provider as the “before” arm (R30).
 
-Every layer item that changes observable behavior or a wire field updates its parity
-row, the views-models-routes map, and `CHANGELOG.md` in the same change.
+Every layer item that changes observable behavior or a wire field updates its parity row
+and the views-models-routes map, and writes a changelog fragment
+(`changelog.d/<bead>.md`), in the same change.
 
 The thin fdu adapter, after fdu’s open-time group (F1, F3, F5, F6, F19, F24, and F26)
 releases:
 
 - [ ] In one change, implement `providers/fdu_inventory.py` as described in the
   research’s production adapter section, answering natively or with a per-projection
-  typed unsupported result, with the `fdu` factory entry, `metab --inventory-provider`
-  marked experimental in `CHANGELOG.md`, and the `metabrowser[fdu]` extra and its
+  typed unsupported result, with the `fdu` factory entry, `fdu` as a value of
+  `metab --inventory-provider` (which 4d adds with `python` its only value) marked
+  experimental in its changelog fragment, and the `metabrowser[fdu]` extra and its
   supply-chain review (D12, R10, R11, R14).
 - [ ] Keep the fallback composite as a maintained harness outside `src/` (R29), and
-  register fdu in the serving benchmark with wheel attestation and the semantic-equality
-  precheck (R17).
+  register fdu in the serving benchmark with wheel attestation (R17), running
+  `devtools/inventory_digest.py`, the semantic-equality precheck, before timing.
 - [ ] Run the conformance registry, File Rollup packet, and route and SSE suites against
   both providers in a Linux CI job with the extra installed, reporting per query kind
   whether fdu answered natively against a checked-in expected-unsupported list that may
   only shrink and fails CI on drift either way.
   No fdu goldens are recorded until every kind is native.
+  Follow-up 4d (`mb-d58g`) reworked the pin-golden check into
+  `test_each_installed_provider_has_the_one_golden_that_pins_its_name`, which asks for
+  an optional provider’s pin golden only where that provider is installed, so listing
+  fdu in the factory demands none from the default install.
 - [ ] Delete the spike adapters in `explorations/fdu-inventory-adapter/` and
   `explorations/fdu-provider-spike/` once the production adapter and maintained
   harnesses cover their measurements; keep their READMEs and evidence as the Checkpoint
@@ -563,7 +593,9 @@ Native projections and cost:
   D16). The adoption gate requires every query kind native, F14 and F15 adopted, and the
   adoption-gate group resolved: the path grammar (F2, D10) and observation on remote or
   unknown filesystems (F20 or F28, D21). Any default change is a separate reversible
-  decision after these gates; this implementation phase does not add an `auto` fallback.
+  decision after these gates: `auto`, with a fallback that is never silent, belongs to
+  the default-on phase of [Path to Shipping fdu](#path-to-shipping-fdu), not to this
+  implementation phase.
 
 **Phase 2 exit:** both providers pass the same contract and product suites; the fdu
 adapter retains no mirror state; explicit fdu operation is reliable on supported
@@ -655,6 +687,35 @@ refactor keeps no speculative facade around `InventoryIndex` or old event shapes
 A plugin-SDK change, if one becomes necessary, bumps the SDK gate and every built-in
 manifest in the same change.
 
+## Path to Shipping fdu
+
+fdu ships in three stages, each a separate release decision, and each later stage needs
+the one before it. The
+[2026-11-30 integration review](../../reviews/review-2026-11-30-fdu-integration.md)
+gives the evidence and the full sequence.
+
+1. **Python-only groundwork.** The stack #498 to #520 and its follow-ups, implemented
+   and not yet merged: 4a bounds recovery (`mb-kd8g`), 4b makes the retryable outcomes
+   complete (`mb-q08k`), 4c makes the browser retry them (`mb-y95s`), 4d adds the
+   provider selection surface with `python` its only value (`mb-d58g`), and 4e brings
+   these documents current (`mb-g2md`). Nothing here adds fdu code, an extra, or a
+   default change.
+2. **Default-off experimental fdu** (`mb-urh5`): the thin adapter, used only when
+   selected explicitly.
+   It is blocked upstream on F1, fdu’s refusal of registry schema 5; on fdu’s observed
+   open failing with `EACCES` when any directory under the root is unreadable; and on
+   the rest of the open-time group (`mb-xd56`). A selected fdu that cannot open fails
+   loudly with a typed error; it never falls back to Python silently.
+3. **Default-on through `auto`,** only after the paired measurement (U3, `mb-wb7e`) and
+   macOS validation (`mb-6xfh`), with every kind native and the adoption gates passed.
+   `auto` serves fdu where it is available and Python otherwise, and reports the
+   fallback and its reason wherever it reports the provider; the flip is a minor
+   release, and selecting `python` stays the rollback.
+
+Upstream fdu has had no engine changes since 0.6.0 (2026-11-12), and Metabrowser’s
+proposal in [jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215) has no response, so
+upstream work, not Metabrowser’s, sets the schedule for stages 2 and 3.
+
 ## Open Questions
 
 Phase 1 has no unresolved contract question.
@@ -674,6 +735,9 @@ Two Phase 2 optimizations remain measurement-gated:
 - [Pluggable inventory engine](plan-2026-08-23-pluggable-inventory-engine.md)
 - [fdu and Metabrowser inventory-engine alignment](../../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 - [fdu as the inventory backend, revisited on fdu 0.6](../../research/research-2026-11-17-fdu-backend-revisited.md)
+- [fdu backend design review, two rounds](../../reviews/review-2026-11-17-fdu-backend-design.md)
+- [fdu integration review, 2026-11-30](../../reviews/review-2026-11-30-fdu-integration.md)
+- [Inventory provider contract](../../architecture/arch-inventory-provider.md)
 - [State and delivery](../../architecture/arch-live-delivery.md)
 - [File Rollup Format](../../architecture/file-rollup-format/file-rollup-format.md)
 - [End-to-end load time](plan-2026-08-21-load-time-performance.md)

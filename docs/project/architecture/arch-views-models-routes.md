@@ -216,7 +216,8 @@ counts is missing here; the asset routes are not counted.
 | `/raw`, `/raw/<path>` | Bounded raw bytes with sandbox headers, and the document the HTML Preview frames | [Server and Content](arch-server-and-content.md) |
 | `/static/<path>`, `/plugin-static/<plugin>/<path>`, `/kpress-static/<path>` | Shell, plugin, and KPress assets at addresses stamped by content (`asset_stamps.py`) | [Server and Content](arch-server-and-content.md) |
 | `/api/routes` | Every route this build serves | [Server and Content](arch-server-and-content.md) |
-| `/_debug/tasks`, `/_debug/inventory` | Task and inventory diagnostics, served only with `METABROWSER_DEBUG=1` | [Server and Content](arch-server-and-content.md) |
+| `/_debug/tasks` | The running asyncio tasks, served only with `METABROWSER_DEBUG=1` | [Real-Time Debugging](../../realtime-debugging.md#debug-endpoints) |
+| `/_debug/inventory` | The inventory provider’s diagnostics, state, version, work, and first discovery, served only with `METABROWSER_DEBUG=1` | [Inventory Provider](arch-inventory-provider.md#work-and-performance-evidence), [Real-Time Debugging](../../realtime-debugging.md#debug-endpoints) |
 | `/api/tree`, `/api/rollup`, `/api/catalog`, `/api/recent` | Navigation pages, folder rollups, the file universe for Quick Search, and newest-first leaves | [Inventory Provider](arch-inventory-provider.md) |
 | `/api/index/progress`, `/api/index/meta`, `/api/capabilities` | Index progress and metadata, and what the active source supports; the last two say which inventory provider was requested and where that was chosen, beside the one that answered | [Inventory Provider](arch-inventory-provider.md#selecting-a-provider) |
 | `/api/tree`, `/api/index/progress`, `/api/capabilities` on a pinned revision | A node’s `mtime` and the `ages` state of getting it, and `file_ages` in what the source supports | [File Ages](arch-git.md#file-ages) |

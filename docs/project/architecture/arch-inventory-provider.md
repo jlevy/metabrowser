@@ -5,9 +5,9 @@ one provider, the Python reference engine
 ([Python Inventory Engine](arch-inventory-engine-python.md)). Planned: a native fdu
 provider behind this same contract
 ([provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
-Phase 2). [Decisions for a Second Provider](#decisions-for-a-second-provider) records
-which of that provider’s rules Metabrowser has decided and which are open pending fdu
-(`mb-54tl`).
+Phase 2; `mb-hej8`). [Decisions for a Second Provider](#decisions-for-a-second-provider)
+records which of that provider’s rules Metabrowser has decided and which are open
+pending fdu.
 
 Metabrowser owns a sealed interface between application behavior and the engine that
 walks, retains, aggregates, and watches one served root.
@@ -205,11 +205,10 @@ When discovery reaches the budget, a provider guarantees:
 Reaching the budget is the stop, so a tree holding exactly `max_files` regular files
 reports a budget stop although discovery left nothing out;
 `test_provider_budget_counts_regular_files_and_stops_when_they_reach_it` pins the rule
-as it stands.
-Which files a stop admits is unspecified, because it follows directory read
-order (D17): `test_provider_budget_stop_is_explicit_and_absence_remains_unknown` asserts
-the stop, coverage, issue, and counts, and reads the admitted files back rather than
-naming them.
+as it stands, and [Open Questions](#open-questions) says why it may change.
+Which files a stop admits is unspecified, because it follows directory read order (D17):
+`test_provider_budget_stop_is_explicit_and_absence_remains_unknown` asserts the stop,
+coverage, issue, and counts, and reads the admitted files back rather than naming them.
 
 Browsing a tree larger than the cap, rather than stopping at it, is planned
 ([load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md)).
@@ -571,13 +570,13 @@ A new provider:
 
 Nothing above this contract changes for a new provider, but a few host paths still read
 the served tree without it.
-Two would make a provider swap non-equivalent:
-
-- `metab --walk` text and `--stream` modes (`walk.py`) call the Python walker’s
-  `walk_tree` directly, so they show the Python walker whichever provider serves; its
-  JSON, YAML, and filtered modes already read through the runtime.
-- The `tree._dir_tree` family, which `server.py` re-exports, walks with `os.scandir`,
-  though no production route calls it.
+One would make a provider swap non-equivalent: `metab --walk` text and `--stream` modes
+(`walk.py`) call the Python walker’s `walk_tree` directly, so they show the Python
+walker whichever provider serves; its JSON, YAML, and filtered modes already read
+through the runtime.
+The `tree._dir_tree` family, which `server.py` re-exports and only
+`tests/test_browser_wire_shape.py` calls, walks with `os.scandir`, but no route calls
+it, so it is dead code rather than a difference between providers; R24 deletes it.
 
 The rest are bounded host reads: the README scan in `folder_discovery.py`, which must
 also answer for folders outside the index; `_folder_not_indexed` in `server.py`, which
@@ -622,7 +621,7 @@ every open one links the fdu proposal, and that every test it names exists.
 | D9 | The engine receives classification, not presentation: a File Rollup classification profile names the fields an engine reads, providers derive semantic identity from what they parse, and the host stamps the browser’s registry fingerprint | Intent decided; profile open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Providers parse the whole registry document today (`test_provider_derives_registry_identity_from_supplied_content`, `test_provider_uses_supplied_registry_content_for_classification`). R9 (layer 5) |
 | D10 | Metabrowser’s total canonical grammar is the identity, `%5C` for a POSIX backslash included | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | `canonical_inventory_name` in `contract.py` (`test_the_canonical_path_is_total_and_injective`, `test_an_unescaped_posix_backslash_is_not_an_identity`); fdu’s grammar does not escape the backslash |
 | D11 | Every bound both providers must meet is one contract constant, set from a measurement of both and recorded beside it, and the adapter asserts fdu’s exported bounds against those constants at open | Method decided; values pending measurement | The constants at the top of `contract.py`, set for the Python provider today (`test_configuration_and_command_bounds_are_enforced`). R5 (layer 6), after R20 |
-| D12 | The fdu adapter in `src/` is thin from its first commit: a kind fdu cannot answer returns a typed unsupported result in its projection’s place, against a shrink-only expected list, fallbacks live in a harness outside `src/`, and the provider stays experimental with no goldens until every kind is native | Decided | With the adapter (R10, R11, R14, R29); the contract has no unsupported result yet |
+| D12 | The fdu adapter in `src/` is thin from its first commit: a kind fdu cannot answer returns a typed unsupported result in its projection’s place, against a shrink-only expected list, fallbacks live in a harness outside `src/`, and the provider stays experimental with no goldens until every kind is native | Decided | With the adapter (R10, R11, R14, R29); the contract has no unsupported result yet. `test_each_installed_provider_has_the_one_golden_that_pins_its_name` asks for an optional provider’s pin golden only where that provider is installed, so listing fdu in the factory demands none from the default install (`mb-d58g`) |
 | D13 | A complete assembly of path-keyed rows equals one version while the version moves: a continuation names a position in the total order, and the coordinator re-reads what its dirty ledger names until a pass finds nothing new | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Today a pin fails instead of moving ([Version Pins](#version-pins), `test_provider_version_pins_fail_instead_of_moving`). R5 (layer 6) |
 | D14 | A native panic or poisoned root becomes a typed provider failure, and a coordinator supervisor, not the relay, detaches the failed handle, closes it with a bounded wait, and reopens the root with a bounded open, within one budget that spans every reopened handle until one proves healthy; each reopen publishes a host reset, and past the budget the root is left failed, reports that state, and re-probes on a slow schedule. No call waits on recovery | Decided | `ProviderFailureError` in `contract.py` is the typed failure; the adapter translates a native panic into it (R10), and the coordinator treats an untranslated one the same. The supervisor is `_recover` in `coordinator.py`, with its bounds, budget, and schedule beside it (`RECOVERY_*`; [Live Delivery](arch-live-delivery.md#from-provider-to-coordinator)), and `tests/test_inventory_recovery.py` drives it through the fault seams in `tests/perturbed_provider.py`: `test_a_failed_change_stream_reopens_the_root_and_keeps_live_updates` (an `Exception` and a `BaseException`), `test_a_read_that_reports_provider_failure_starts_recovery`, `test_a_read_that_panics_answers_a_provider_failure_and_starts_recovery`, `test_a_read_that_outlives_the_drain_answers_the_retryable_outage`, `test_handles_that_fail_again_after_each_reopen_spend_one_budget`, `test_a_handle_that_serves_past_the_healthy_window_refills_the_budget`, `test_past_the_reopen_cap_the_root_is_failed_until_it_opens_again`, `test_a_failed_root_reprobes_on_its_schedule_and_serves_once_the_cause_clears`, `test_a_reopen_that_hangs_holds_no_other_call_and_is_abandoned_at_its_bound`, `test_close_returns_while_a_reopen_hangs`, `test_a_close_that_hangs_is_abandoned_after_its_bound`, and `test_the_index_routes_report_a_root_no_handle_serves`; `tests/golden/cli-api-inventory-moved.txt` pins what the index routes report for a failed root |
 | D15 | The seam has two latency bounds, measured separately and stated in the contract: the uninterruptible native hold and event-loop lag, which also counts preemptible conversion; page sizes follow from both, and `open`, `close`, and root replacement have bounds under the coordinator lock | Decided | Not yet: measured with the adapter, and stated with D11’s constants |
@@ -632,7 +631,28 @@ every open one links the fdu proposal, and that every test it names exists.
 | D19 | Metabrowser pins fdu exactly, changes the pin in one commit with the adapter and its conformance results, and uses only the public `fdu.opened` surface and fdu’s exported bounds | Decided | With the adapter’s packaging (R14) |
 | D20 | A change batch names every path whose row may differ from the version before it, every ancestor whose aggregates changed included; a removed subtree is named by its root in a separate bounded field; what a batch cannot express this way is all-dirty | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | The ancestor rule: `test_provider_dirty_paths_name_every_ancestor_whose_aggregates_changed`. The removed-subtrees field is R5 (layer 6) |
 | D21 | Native events are never trusted on a remote or unknown filesystem: such a root reports D5’s `ready`, `stale`, and `observation_gap`, with refresh driven by the host until fdu can poll | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | The Python provider polls those filesystems instead (`select_watch_mode` in `watch_backends.py`); fdu’s side comes with the adapter |
-| D22 | Aggregates cross the seam as contract-owned values: classification tallies per dimension, ranked children with a remainder, exact-or-capped totals, and recency-window counts, from which the host builds `RollupResult` and navigation rows and stamps registry identity | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Not yet: `RollupProjection` and `NavigationProjection` carry browser wire models. R3 (layer 5) |
+| D22 | Aggregates cross the seam as contract-owned values: classification tallies per dimension, ranked children with a remainder, exact-or-capped totals, and recency-window counts, from which the host builds `RollupResult` and navigation rows and stamps registry identity | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Not yet: `RollupProjection` and `NavigationProjection` carry browser wire models. R3 (layer 5). The rollup they carry has since outgrown ranked children: it is a node tree expanded heaviest first under one node budget, with file rows as children, and `RollupQuery` adds an `ignored` scope that changes the answer and a `compact` encoding the provider builds. No conformance case covers either field, and F12 in jlevy/fdu#215 still asks for the earlier shape |
+
+### Open Questions
+
+The
+[2026-11-30 integration review](../reviews/review-2026-11-30-fdu-integration.md#untracked-needs)
+found two rules that no decision above states.
+Both are open, and no provider is held to an answer yet.
+
+- **Ignore rules in a root outside any Git repository.** The Python provider applies
+  none when the served root is not inside a Git repository (`build_gitignore_check_for`
+  in `walker.py`), while fdu applies every `.gitignore` at or below its opened root.
+  The two then differ in unignored totals, Recent, the catalog’s default, and a rollup
+  read with `ignored=exclude`, for any folder that holds repositories without being one.
+  D2 covers only a root inside a repository.
+- **The budget edge (`mb-8lc3`).** A provider stops when discovery reaches the budget
+  ([The Cap](#the-cap)), so a tree of exactly `max_files` regular files reports a stop
+  although nothing was left out.
+  fdu stops only when a file would exceed the budget, so it fails
+  `test_provider_budget_counts_regular_files_and_stops_when_they_reach_it` by
+  construction. The proposed rule, a stop only when a file was refused, would change the
+  Python provider and that case together.
 
 ## Provider Conformance Registry
 
@@ -691,6 +711,12 @@ conformance case it complements.
 - [Engine Performance Model](../../engine-performance-model.md): measurement discipline
 - [Pluggable inventory engine](../specs/active/plan-2026-08-23-pluggable-inventory-engine.md)
 - [fdu and Metabrowser inventory-engine alignment](../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
+- [fdu as the inventory backend, revisited on fdu 0.6](../research/research-2026-11-17-fdu-backend-revisited.md):
+  the decisions’ reasons and evidence
+- [Inventory provider refactor and fdu adoption](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
+  the implementation order and the path to shipping fdu
+- [fdu integration review, 2026-11-30](../reviews/review-2026-11-30-fdu-integration.md):
+  feature coverage, migration risks, and swap safety
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

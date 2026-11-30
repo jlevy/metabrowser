@@ -7,6 +7,11 @@
 **Status:** Complete for Linux; macOS validation is pending (`mb-6xfh`). Each decision
 below is marked decided, when it is Metabrowser’s alone, or open pending fdu, when it
 needs fdu’s agreement.
+The findings describe Metabrowser `db08e3b8` and fdu `4450be7`. Layers 1 to 3 of the
+recommended stack are implemented in #501 to #520, not yet merged, and notes mark where
+a later layer or `main` has since changed a finding.
+The [2026-11-30 integration review](../reviews/review-2026-11-30-fdu-integration.md)
+re-checks the rest against fdu `9d6dba3` and `main`.
 
 ## Overview
 
@@ -196,6 +201,12 @@ fingerprint byte for byte.
 The provider-neutrality test omits `metabrowser.wire_models` from its denylist because
 adding it fails today.
 
+`main` has since asked more of the rollup (`9ef234624`, `12216586d`): a node tree
+expanded heaviest first under one node budget, with file rows as children and entry
+counts per level, and two `RollupQuery` fields, `ignored` (`include` or `exclude`),
+which changes the answer, and `encoding` (`json` or `compact`), a wire shape the
+provider builds (`inventory_rollup._compact_file`). D22 records both.
+
 ### The Python Provider Hides Semantic Decisions
 
 An honest native provider exposes behavior the Python provider papers over.
@@ -271,9 +282,11 @@ host, independent of the provider:
 - one `EntryQuery` per dirty path to rebuild SSE records (`events_route.py`);
 - every change batch marks all nine query kinds dirty, including diagnostics;
 - every result row is a frozen, validated dataclass (`__post_init__` path checks);
-- catalog pages are `max_files` rows, 500,000 by default, sized so the Python provider
-  scans once;
-- the activity tracker reads a whole-index catalog every five seconds.
+- catalog pages are `max_files` rows (`INVENTORY_MAX_FILES` in `settings.py`), sized so
+  the Python provider scans once;
+- the activity tracker reads a whole-index catalog on every tick
+  (`ACTIVE_TRACKER_INTERVAL_S`); `main` has since limited that reread to ticks where the
+  engine version moved (`9b7c934b0`, R21).
 
 fdu adds its own conversion cost: the binding builds dictionaries with the GIL held and
 `opened.py` rebuilds dataclasses, about ten Python objects per row (fdu bead
@@ -294,12 +307,16 @@ constructor), so the pin must be exact.
 Selection is the gap:
 
 - the sealed factory knows only `python`;
-- `METABROWSER_INVENTORY_PROVIDER` is read from the process environment but not from
-  `.env`, and no `metab` flag selects a provider;
+- `METABROWSER_INVENTORY_PROVIDER` is read from the process environment, and no `metab`
+  flag selects a provider; `.env` cannot set it, by design, because a browsed folder
+  must not choose the engine that walks it (`dotenv.py`); follow-up 4d (`mb-d58g`,
+  implemented in the stack and not yet merged) adds `--inventory-provider` and
+  `inventory_provider` in `config.yml`, with `python` the only value;
 - `devtools/bench_serving.py` lists only `python` in `INVENTORY_PROVIDERS` and detects
-  discovery completion with a regular expression on a Python log line;
+  discovery completion with a regular expression on a Python log line; layer 1c (#503)
+  replaced the regular expression with the host’s discovery record (R16);
 - `tests/inventory_harness.py`, used by 24 test modules, always builds the default
-  provider;
+  provider; layer 1a (#501) made it build the provider the environment selects (R12);
 - the macOS app launches a user-installed `metab` with an allowlisted child environment
   that drops `METABROWSER_INVENTORY_PROVIDER` (`apps/macos`, `ChildEnvironment.swift`).
 
@@ -311,11 +328,14 @@ Selection is the gap:
 | `tree.py` `_dir_tree` family, re-exported by `server.py` | scandir walks | Dead in production; delete |
 | `folder_discovery.py` README scan | Bounded scandir of direct children | Keep as a documented host exemption for folders outside the index |
 | `server.py` `_folder_not_indexed` | Re-applies scope rules with the default allowlist | Use the configured scope |
-| `active_tracker.py` | Catalog every 5 s, then host `stat` of candidates | By design (verified refresh hints); use `catalog_terminal_suffix` for its recheck |
+| `active_tracker.py` | Catalog on every tick, then host `stat` of candidates; on `main` since `9b7c934b0`, a catalog reread only when the engine version moves and a bounded sweep each tick | By design (verified refresh hints); use `catalog_terminal_suffix` for its recheck |
 | Content, safe paths, Git, caches, plugins, macOS app | Contents and stats outside the tree model | Legitimately outside the engine |
 
-`arch-inventory-provider.md` says only `metab --walk` bypasses the contract; the list is
-longer, though only the first two rows would make a provider swap non-equivalent.
+At `db08e3b8`, `arch-inventory-provider.md` said only `metab --walk` bypassed the
+contract; it now lists each row in
+[Adding a Provider](../architecture/arch-inventory-provider.md#adding-a-provider).
+Only the first row would make a provider swap non-equivalent, since the second is dead
+code.
 
 ## Linux Spike on fdu 0.6.0
 
@@ -525,7 +545,7 @@ has recorded, so its recommendation is Metabrowser’s proposal until fdu agrees
 | D9 | How does the engine receive the registry? | Intent decided; profile open, pending fdu | The engine receives classification, not presentation, so a display-only change needs no engine release. Stripping presentation does not achieve that, because fdu’s parser requires presentation fields. The File Rollup Format defines a classification profile, the fields an engine reads, with presentation fields optional and skipped when present, decided jointly with fdu (F1). Metabrowser passes that profile, providers derive semantic identity from what they parse, and the host stamps the browser’s registry fingerprint | File Rollup Format, registry export (R9), both providers, rollup and navigation routes, fdu F1 |
 | D10 | Which canonical path grammar wins? | Open, pending fdu | Metabrowser’s total grammar, including `%5C`; it is the more portable one | fdu F2, a breaking change to fdu’s public grammar and order |
 | D11 | What are the shared bounds? | Method decided | Every paired bound named once in the contract: rows per page (fdu 4,096), lookups per batch (1,024, F5), projections per read (fdu 16), work per page (fdu refuses more than 1,000,000), dirty paths per batch (fdu 256, contract 1,024), issues and issue bytes (fdu 64 and 512, contract 1,024 and 4,096), retained continuations (fdu 128), and priority paths per request, which the contract lowers to fdu’s 64: its one caller passes one path, and fdu replaces the priority set on each call, so chunking a longer list keeps only the last chunk. Each value is set from a measurement of both providers, including the native hold (D15), not adopted from fdu, and page sizes stay provisional until measured after the row-cost work (R20, F14). Broad queries that would exceed the work bound are answered from maintained structures or resume through continuations; routes do not scale the limit past what a provider accepts | Contract constants, page assembly, catalog and pending-tally routes, fdu F5 and F24 |
-| D12 | How may fdu be exercised before every projection is native? | Decided | The `src/` adapter is thin from its first commit. A query kind fdu cannot answer returns, in that projection’s position, a typed unsupported result naming the kind, so native companions in the same read still answer; a route that needs it answers a typed error. A checked-in expected-unsupported list names those kinds; it may only shrink, and CI fails on drift either way. `--inventory-provider fdu` is marked experimental in `CHANGELOG.md`, and no fdu goldens are recorded until every kind is native. Fallbacks over the Python oracle live outside `src/`, in a maintained measurement harness injected at the composition root as the spike does. The adoption gate requires every kind native | Contract result type, adapter, routes, harness, CI report, `CHANGELOG.md` |
+| D12 | How may fdu be exercised before every projection is native? | Decided | The `src/` adapter is thin from its first commit. A query kind fdu cannot answer returns, in that projection’s position, a typed unsupported result naming the kind, so native companions in the same read still answer; a route that needs it answers a typed error. A checked-in expected-unsupported list names those kinds; it may only shrink, and CI fails on drift either way. `--inventory-provider fdu` is marked experimental in its changelog fragment, and no fdu goldens are recorded until every kind is native. Fallbacks over the Python oracle live outside `src/`, in a maintained measurement harness injected at the composition root as the spike does. The adoption gate requires every kind native | Contract result type, adapter, routes, harness, CI report, changelog fragment |
 | D13 | How does a complete assembly stay equal to one version while the version moves? | Open, pending fdu | For row sets keyed by path alone (directory pages and the catalog), a continuation names a position in the query’s total order, not a version (F26). The coordinator keeps a dirty ledger per read session, fed by its relay. Before an assembly finishes, it waits until the relay has published its last read’s version (R27’s mechanism, so paging depends on host consistency), re-reads every ledger path through batched lookups, applies D20’s rules, and repeats with any paths dirtied since, until a pass finds none; totals come from that last pass. A reset or all-dirty batch restarts the assembly, and after a bounded number of passes it answers R31’s outcome, 503 with a retry hint. An assembly that finishes at one version needs no re-read, as Python’s per-version page memo does, so both providers satisfy the rule. The answer is labeled provisional while the phase is `discovering` (coverage reason `building`), not whenever coverage is partial, so an unreadable directory or a budget stop never keeps it provisional. A property test pins it: an assembly under churn equals a single-version read, with the re-read path driven by the test-only wrapper provider (R12). Selected trees, whose totals depend on the selection and cannot be repaired by lookups, follow D7. Retained versions (F22) remain only a fallback, since they contradict fdu’s non-goal of retaining historical index images | Contract paging rule, coordinator ledger, page assembly, both providers, fdu F26 |
 | D14 | What happens when the native engine panics or poisons its root? | Decided | The adapter translates `pyo3_runtime.PanicException` (a `BaseException`, which the relay’s `except Exception` misses) and poisoned-root errors into a typed provider failure. Recovery runs in a coordinator supervisor task, not in the relay, because reopening from inside the relay would cancel and await the relay itself. The supervisor closes the failed handle with a bounded wait (a poisoned root may never join), reopens the root up to a capped number of attempts, publishes a host reset, and past the cap leaves the root in a typed failed state. Fault seams in the test-only wrapper provider (R12) and in fdu (F18) exercise each step | Adapter, coordinator supervisor (R26, `mb-6o0l`), wrapper provider, fdu F18 |
 | D15 | What concurrency and latency budget applies at the seam? | Decided | Two bounds, measured separately and stated in the contract. The uninterruptible native hold is the part of a native call that holds the GIL with no bytecode boundary, today PyO3 building wire objects inside the native read: at most the 3.5 to 4.2 µs per row that read costs in all, about 17 ms for a 4,096-row page. Event-loop lag also counts preemptible Python on worker threads, `fdu.opened`’s dataclass rebuild and the adapter’s conversion (about 9 to 13.5 µs per row). Page sizes follow from both. F14 must keep the native hold bounded as it moves conversion into native code, by building in chunks or capping the page. `open`, `close`, and root replacement have latency bounds under the coordinator lock, and an iterator cancellation does not wait out a poll interval | Contract bounds, fdu F7, F14, F15, F25 |
@@ -535,7 +555,7 @@ has recorded, so its recommendation is Metabrowser’s proposal until fdu agrees
 | D19 | How do fdu and Metabrowser evolve once released separately? | Decided | Metabrowser pins fdu exactly; every pin change lands in one commit with the adapter and the conformance results. The adapter uses only the public `fdu.opened` surface and fdu’s exported bounds | Packaging, adapter |
 | D20 | What does a change batch’s dirty-path set promise? | Open, pending fdu | A batch names every path whose row may differ between the version before it and its own: each inserted, updated, removed, or reclassified entry, and every ancestor whose aggregates changed. Any row fact that can change (presence, kind, size, times, ignored state, classification, aggregates, completeness) dirties its row. Removal alone is named by its root, in a separate bounded removed-subtrees field, and a consumer drops what it holds under each removed root before re-reading the point paths. A change a batch cannot express this way (a subtree invalidated pending reconciliation, a set over the path bound) is all-dirty | Contract `ChangeBatch`, both providers, coordinator merge, SSE projection, conformance, fdu F7 |
 | D21 | How is a root on a remote or unknown filesystem observed? | Open, pending fdu | Native events are never trusted there. Recommended: fdu detects such a root (F28), and the adapter reports it `ready` plus `stale` plus `observation_gap`, D5’s mapping, with refresh driven by the host until fdu has a polling backend (F20). The alternative makes F20 adoption-gating and polls, as Python does | fdu F28 and F20, adapter, host refresh |
-| D22 | What shape do aggregate values take at the seam? | Open, pending fdu | Contract-owned values that fdu’s report views can produce without Metabrowser vocabulary: classification tallies (key, files, bytes, newest time) per dimension, ranked children with a remainder aggregate, exact-or-capped totals, and recency-window counts with oldest and newest times. The host builds `RollupResult` and navigation rows from them and stamps the registry identity (R3) | Contract types, both providers, host shaping, fdu F9 to F12 |
+| D22 | What shape do aggregate values take at the seam? | Open, pending fdu | Contract-owned values that fdu’s report views can produce without Metabrowser vocabulary: classification tallies (key, files, bytes, newest time) per dimension, ranked children with a remainder aggregate, exact-or-capped totals, and recency-window counts with oldest and newest times. The host builds `RollupResult` and navigation rows from them and stamps the registry identity (R3). Metabrowser’s rollup has since outgrown ranked children (`9ef234624`, `12216586d`): a node tree expanded heaviest first under one node budget, with file rows as children and entry counts per level, an `ignored` scope (`include` or `exclude`) that changes the answer, and a `compact` encoding the provider builds. The agreed values must carry all of it, and F12 in jlevy/fdu#215 still asks for the earlier shape | Contract types, both providers, host shaping, conformance cases for `ignored` and `encoding`, fdu F9 to F12 |
 
 D7, D12, and D13 are the deliberate departures from the current plan.
 D12 keeps August’s rule that the production adapter never materializes the index: the
@@ -588,7 +608,7 @@ variants, so F9 through F13 ask for properties of those planned views, not new v
 | # | Change | Size | Evidence | fdu |
 | --- | --- | --- | --- | --- |
 | F10 | Classification breakdowns as properties of the type and extension report views once they read maintained tallies: output-bounded work, keyed by the classifier’s logical extension and exact name rather than the raw extension. A logical-extension key is a new maintained structure, which fdu’s plan admits only with new measurement and a plan amendment | M | Navigation fallback 4,381 ms against Python’s 444 ms on `project-10` | `fdu-a0cf` |
-| F12 | Ranked children as a property of the per-directory roll-up view: bounded directory nodes by bytes or files with exact-or-capped remainder aggregates | M | Rollup fallback 2,748 ms against 21 ms at a fresh version; first folder count 4.58 s against 0.92 s | `fdu-a0cf` |
+| F12 | Ranked children as a property of the per-directory roll-up view: bounded directory nodes by bytes or files with exact-or-capped remainder aggregates. Metabrowser’s Treemap rollup now needs the budgeted node tree D22 describes, so this item needs amending | M | Rollup fallback 2,748 ms against 21 ms at a fresh version; first folder count 4.58 s against 0.92 s | `fdu-a0cf` |
 | F14 | A cheap row path: an identity row shape built directly as tuples or columns, without intermediate dictionaries and dataclasses, that keeps the uninterruptible GIL hold bounded by building in chunks or capping the page (D15) | M | `fdu.opened` rebuilds each row as dataclasses at 5.6 to 9.6 µs, on top of a 3.5 to 4.2 µs native read, so native directory pages are slower than the Python store; moving the rebuild into native code unchunked would lengthen the hold | `fdu-1yxw` |
 | F15 | Prompt open, stated as an invariant: `open()` returns without waiting for watch registration, and `watching` follows the end of discovery by a bounded verification rather than a whole-root pass. One route is non-recursive watches registered by discovery for admitted directories only; it must still watch each directory before listing it, the ordering fdu’s observation-before-discovery handoff relies on | L, likely | `open()` blocked 1.45 s on `project-10` while notify registered recursive watches, including pruned directories, and the coordinator awaits `open` under its lock during root replacement; the pre-watch pass added up to 1.5 s | `fdu-eru0` |
 
@@ -680,7 +700,7 @@ R15 waits for the composed-product checkpoint.
   failure when the package is missing or the wrong version; no silent fallback.
 - **R11:** Add `metab --inventory-provider`, keeping the environment variable, report
   the selected provider in diagnostics and `/api/capabilities`, and mark `fdu`
-  experimental in `CHANGELOG.md` (D12).
+  experimental in its changelog fragment (D12).
 - **R12:** Make `tests/inventory_harness.py` and the conformance registry select the
   provider from the environment, and replace monkeypatches of Python internals
   (`walk_tree`, `MAX_ASSEMBLED_ROWS`, `build_rollup`) with provider-owned seams: a
@@ -692,6 +712,10 @@ R15 waits for the composed-product checkpoint.
 - **R13:** Run the golden suite per provider with one named placeholder for provider
   identity, plus one golden per provider that pins its name, and replace the
   Python-shaped `walker_task` field.
+  Layer 1a (#501) landed the Python name golden; under D12 an fdu one waits until every
+  kind is native, so follow-up 4d (`mb-d58g`, implemented in the stack and not yet
+  merged) reworked the check that demanded one per factory entry to ask an optional
+  provider for one only where it is installed.
 - **R14:** Package fdu as a `metabrowser[fdu]` extra with an exact pin and an
   environment marker that excludes interpreters without an fdu wheel (free-threaded
   3.14t), an `exclude-newer-package` entry, a first-party row in
@@ -708,8 +732,8 @@ R15 waits for the composed-product checkpoint.
   whether fdu answered natively, against the expected-unsupported list.
 
 Every R item that changes observable behavior or a wire field (R4, R6, R7, R11, R13 at
-least) updates its parity registry row, the views-models-routes map, and `CHANGELOG.md`
-in the same commit, and `devtools/check_parity.py` must pass.
+least) updates its parity registry row and the views-models-routes map and writes a
+changelog fragment in the same commit, and `devtools/check_parity.py` must pass.
 
 **Measure honestly.**
 
@@ -721,6 +745,8 @@ in the same commit, and `devtools/check_parity.py` must pass.
   across providers on the corpus before timing.
   A budget-stopped corpus admits different files by design (D17), so the precheck
   compares only its invariants.
+  The precheck shipped in layer 1c (#503) as `devtools/inventory_digest.py`; registering
+  fdu and attesting its wheel remain.
 - **R18:** Keep an engine-only layer (open to settled, read latencies, no server) as a
   maintained harness, from the spike’s runner, that does not poll the engine it times.
 - **R30:** Re-measure the Python baseline after the neutral-contract slice, because
@@ -735,8 +761,11 @@ in the same commit, and `devtools/check_parity.py` must pass.
   columnar catalog and recent pages; the spike adapter’s conversion into contract
   records alone cost 3.5 to 3.9 µs per row.
   Page-size constants are measured after it (D11).
-- **R21:** Feed the activity tracker incrementally instead of a whole-index catalog
-  every five seconds.
+- **R21:** Feed the activity tracker incrementally instead of a whole-index catalog read
+  on every tick. `main` has since narrowed it (`9b7c934b0`): the tracker rereads its
+  catalog only when the engine version moves and probes a bounded sweep each tick
+  (`ACTIVE_TRACKER_SWEEP_FILES`). What remains is the reread itself, which fdu’s
+  finer-grained versions would trigger more often, each a full `Flat` scan.
 - **R22:** Re-measure Python-motivated host tuning (`grouped_tree_admission`, the
   cold-start wait loop, page sizes) per provider.
 - **R28:** Withdrawn after measurement.
@@ -817,7 +846,8 @@ server layers for the provider comparison.
 ### Procedure
 
 1. Build once. Record the Metabrowser and fdu wheel identities and digests.
-2. Run the semantic-equality precheck (R17) on each corpus; a mismatch stops the run.
+2. Run the semantic-equality precheck (`devtools/inventory_digest.py`, R17) on each
+   corpus; a mismatch stops the run.
    A budget-stopped corpus is compared on its invariants only (D17).
 3. Run at least ten interleaved pairs per corpus with arm positions balanced, so neither
    provider always runs first, and report the paired median ratio with a bootstrap
@@ -846,9 +876,10 @@ The corpora are the generated 100,000- and 300,000-file trees that `make benchma
 builds, a real checkout with its dependency trees installed, one larger real tree, a
 single very large directory, a deep tree, and a churn scenario (a sustained create,
 modify, and remove stream plus one large burst).
-Relay overflow deserves its own reading: the host relay queue holds 4,096 batches, a
-tree like `project-10` has 31,901 directories, and fdu commits once per directory during
-discovery, so an attached discovery may reset the host stream.
+Relay overflow deserves its own reading: the host relay queue holds
+`SSE_BUS_INVENTORY_QUEUE_SIZE` batches (4,096 at `db08e3b8`), a tree like `project-10`
+has 31,901 directories, and fdu commits once per directory during discovery, so an
+attached discovery may reset the host stream.
 Measure the Python “before” arm again after the neutral-contract slice (R30). The
 performance loop’s method, accept rule, and durable-storage rules apply
 (`explorations/performance-loop/README.md`); wall-clock thresholds never gate shared CI.
@@ -1028,8 +1059,8 @@ Revisit only if F14 and R20 together leave the catalog bound by conversion.
 | R10, R11, R14 | `mb-urh5` |
 | R12, R13 | `mb-x5lm` |
 | R15 | `mb-e9uw` |
-| R16, R18 | `mb-yp2j` |
-| R17, R29 | `mb-b1v3` |
+| R16, R18, and R17’s precheck | `mb-yp2j` |
+| R17’s fdu registration and wheel attestation, R29 | `mb-b1v3` |
 | R19 | `mb-l2eh` |
 | R20 to R22 | `mb-jesj` |
 | R23 | `mb-iyu7` |
@@ -1079,6 +1110,7 @@ orientation, not as Metabrowser claims.
 - [Performance campaigns](../specs/active/plan-2026-11-14-performance-campaigns.md)
 - [Performance architecture review](research-2026-11-14-performance-architecture-review.md)
 - [fdu backend design review, two rounds](../reviews/review-2026-11-17-fdu-backend-design.md)
+- [fdu integration review, 2026-11-30](../reviews/review-2026-11-30-fdu-integration.md)
 - [Checkpoint 2A spike](../../../explorations/fdu-inventory-adapter/README.md)
 - [fdu opened-root plan](https://github.com/jlevy/fdu/blob/4450be7/docs/project/specs/active/plan-2026-08-25-fdu-opened-root-inventory-engine.md)
 

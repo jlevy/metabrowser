@@ -28,7 +28,8 @@ page. Each subsystem document below identifies the implementation and its status
 - [Parity registry](architecture/arch-parity-registry.md): the route and functional
   tables that `devtools/check_parity.py` reads
 - [Inventory provider contract](architecture/arch-inventory-provider.md): the
-  engine-independent queries, lifecycle, file cap, and change feeds
+  engine-independent queries, lifecycle, file cap, and change feeds, with the test
+  seams, the decisions a second provider needs, and the conformance registry
 - [Python inventory engine](architecture/arch-inventory-engine-python.md): the walker,
   its concurrency, the watcher backend, and unit costs
 - [Live delivery](architecture/arch-live-delivery.md): from the provider’s change feed
@@ -333,6 +334,10 @@ A research record stays here while it informs open work, and moves to
 
 ## Reviews
 
+- [fdu integration, feature coverage and swap safety](reviews/review-2026-11-30-fdu-integration.md):
+  what fdu 0.6.0 answers against Metabrowser’s inventory needs, the migration risks,
+  whether the groundwork stack makes the backend safely swappable, and the proposed
+  default-off to default-on sequence
 - [fdu backend design, two rounds](reviews/review-2026-11-17-fdu-backend-design.md): the
   findings of both review rounds of the revisited fdu research, plan, and Linux spike,
   and where each was applied

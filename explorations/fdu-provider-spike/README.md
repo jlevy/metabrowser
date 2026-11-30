@@ -67,6 +67,16 @@ Revisions measured:
 - Toolchain: rustc and cargo 1.97.1 (from fdu’s `rust-toolchain.toml`), maturin 1.14.1
   (fdu’s locked dev group), uv 0.11.32, CPython 3.13.18
 
+These commands run only against Metabrowser `db08e3b8`, so run them from a separate
+worktree checked out there with this directory copied in.
+From layer 1b (#502) on, `InventoryRuntime` passes `seams=` to
+`create_inventory_backend`, and the replacements that `launcher.py` and `routes.py`
+install accept only the provider.
+A rerun on a later Metabrowser has more to change than that call: the adapter’s fallback
+oracle constructs the Python provider’s private `_PythonInventoryStore`, and every run
+here was as root, which hid fdu’s observed open failing on an unreadable directory
+([2026-11-30 integration review](../../docs/project/reviews/review-2026-11-30-fdu-integration.md#untracked-needs)).
+
 The wheel is build output, so it lives outside both repositories.
 Build it with fdu’s locked maturin path, the one its Makefile and CI use:
 
