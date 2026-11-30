@@ -52,6 +52,7 @@ from metabrowser.inventory_engine.providers.python_inventory import (
     ComposedQuery,
     ImageProjector,
     ProjectorImage,
+    _semantic_entry,
 )
 from metabrowser.inventory_engine.selection import InventoryProvider
 
@@ -388,3 +389,97 @@ def test_the_projector_reports_the_supplying_providers_version_and_state(tmp_pat
             await handle.close()
 
     asyncio.run(run())
+
+
+def _changed(root: Path) -> None:
+    """Every way an image differs from the next: entries made, grown, aged, removed, and
+    re-ignored, a folder gone with what it held, and a path that changed kind."""
+
+    _write(root, "src/app.py", 4_500, 5)
+    _write(root, "src/pkg/new.py", 70, 90)
+    _write(root, "added/deep/note.md", 11, 2 * _DAY_S)
+    (root / "src/util.py").unlink()
+    (root / "src/pkg/data.json").unlink()
+    (root / "src/pkg/data.json").mkdir()
+    _write(root, "src/pkg/data.json/part.json", 5, 60)
+    (root / ".gitignore").write_text("build/\n*.md\n", encoding="utf-8")
+    for path in sorted((root / "docs").rglob("*"), reverse=True):
+        path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
+    (root / "docs").rmdir()
+
+
+def _held_entries(projector: ImageProjector) -> dict[str, InventoryEntry]:
+    return {path: _semantic_entry(entry) for path, entry in projector._store._entries.items()}
+
+
+def test_a_patched_image_answers_as_the_same_image_loaded_whole(tmp_path: Path) -> None:
+    """`patch` given every difference between two images leaves the projector answering
+    the second as a projector that loaded it whole does, with what it kept from the
+    first: the cached aggregates and tallies of the subtrees no difference is in, which
+    a patch that did not evict the changed chains would answer stale."""
+
+    _corpus(tmp_path)
+
+    async def snapshot() -> tuple[ProjectorImage, EngineVersion, ReadResult, DiagnosticsProjection]:
+        handle = await _settled(tmp_path)
+        try:
+            image, version, _pinned = await _image(handle)
+            state = await handle.read(ReadRequest(at_version=version))
+            diagnostics = (
+                await handle.read(
+                    ReadRequest(queries=(DiagnosticsQuery(query_id="d"),), at_version=version)
+                )
+            ).projections[0]
+            assert isinstance(diagnostics, DiagnosticsProjection)
+            return image, version, state, diagnostics
+        finally:
+            await handle.close()
+
+    before, version, state_before, diagnostics_before = asyncio.run(snapshot())
+    _changed(tmp_path)
+    after, _version, state_after, diagnostics_after = asyncio.run(snapshot())
+    after = replace(after, sequence=before.sequence + 1)
+
+    def projector() -> ImageProjector:
+        return ImageProjector(
+            config=InventoryConfig(watch_mode="off"),
+            version_for=lambda sequence: replace(version, sequence=sequence),
+        )
+
+    patched = projector()
+    patched.load(before, state=state_before.state, diagnostics=diagnostics_before.payload)
+    for query in _queries():
+        patched.project(query)  # Whatever a projection retains is retained before the patch.
+    old = {entry.path: entry for entry in before.entries}
+    new = {entry.path: entry for entry in after.entries}
+    upserts = [entry for path, entry in new.items() if old.get(path) != entry]
+    removals = [path for path in old if path not in new]
+    assert removals and len(upserts) < len(new)
+    patched.patch(sequence=after.sequence, upserts=upserts, removals=removals)
+    patched.restate(state=state_after.state, diagnostics=diagnostics_after.payload)
+
+    whole = projector()
+    whole.load(after, state=state_after.state, diagnostics=diagnostics_after.payload)
+    assert patched.loaded_sequence == after.sequence
+    assert patched.counts() == whole.counts() == (len(new), after.files, after.directories)
+    assert _held_entries(patched) == new
+    for query in _queries():
+        assert _without_tokens(patched.project(query)[0]) == _without_tokens(
+            whole.project(query)[0]
+        ), query.query_id
+
+
+def test_a_patch_needs_a_loaded_image() -> None:
+    """A patch names the differences from a loaded image, so one with no image loaded is
+    refused rather than applied to the empty store, which would answer as an index
+    holding only what changed."""
+
+    projector = ImageProjector(
+        config=InventoryConfig(watch_mode="off"),
+        version_for=lambda sequence: EngineVersion(
+            session="s", sequence=sequence, scope_fingerprint="x", semantic_fingerprint="y"
+        ),
+    )
+    with pytest.raises(RuntimeError):
+        projector.patch(sequence=1, removals=("a",))
+    assert projector.loaded_sequence is None

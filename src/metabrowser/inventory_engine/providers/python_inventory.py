@@ -21,7 +21,15 @@ import uuid
 from array import array
 from bisect import bisect_left
 from collections import ChainMap, deque
-from collections.abc import AsyncGenerator, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -3663,42 +3671,57 @@ class _PythonInventoryStore:
         """Store an entry and invalidate cached rollup topology atomically."""
 
         with self._rollup_cache_lock:
-            existing = self._entries.get(entry.path)
-            if entry.type == "file" and (existing is None or existing.type != "file"):
-                self._files_indexed += 1
-            elif entry.type != "file" and existing is not None and existing.type == "file":
-                self._files_indexed -= 1
-            if entry.type == "dir" and (existing is None or existing.type != "dir"):
-                self._directories_indexed += 1
-            elif entry.type != "dir" and existing is not None and existing.type == "dir":
-                self._directories_indexed -= 1
-            self._entries[entry.path] = entry
+            self._replace_index_entry_locked(entry)
             self._rollup_generation = next(_ROLLUP_REVISIONS)
-            # The served root is its own parent; listing it as its own child
-            # would make subtree aggregation recurse forever.
-            if entry.path != entry.parent:
-                self._children_index.setdefault(entry.parent, {})[entry.path] = entry
-            self._evict_subtree_aggregates(entry.path, is_dir=entry.type == "dir")
+
+    def _replace_index_entry_locked(self, entry: FsEntry) -> None:
+        """Store *entry*: the entry map, the counts, the children index, and the cached
+        aggregates of its ancestor chain, together. Caller holds ``_rollup_cache_lock``
+        and names the revision the store is at afterwards."""
+
+        existing = self._entries.get(entry.path)
+        if entry.type == "file" and (existing is None or existing.type != "file"):
+            self._files_indexed += 1
+        elif entry.type != "file" and existing is not None and existing.type == "file":
+            self._files_indexed -= 1
+        if entry.type == "dir" and (existing is None or existing.type != "dir"):
+            self._directories_indexed += 1
+        elif entry.type != "dir" and existing is not None and existing.type == "dir":
+            self._directories_indexed -= 1
+        self._entries[entry.path] = entry
+        # The served root is its own parent; listing it as its own child
+        # would make subtree aggregation recurse forever.
+        if entry.path != entry.parent:
+            self._children_index.setdefault(entry.parent, {})[entry.path] = entry
+        self._evict_subtree_aggregates(entry.path, is_dir=entry.type == "dir")
 
     def _pop_index_entry(self, path: str) -> FsEntry | None:
         """Remove an entry and invalidate cached rollup topology atomically."""
 
         with self._rollup_cache_lock:
-            entry = self._entries.pop(path, None)
+            entry = self._pop_index_entry_locked(path)
             if entry is not None:
-                if entry.type == "file":
-                    self._files_indexed -= 1
-                elif entry.type == "dir":
-                    self._directories_indexed -= 1
                 self._rollup_generation = next(_ROLLUP_REVISIONS)
-                siblings = self._children_index.get(entry.parent)
-                if siblings is not None:
-                    siblings.pop(path, None)
-                    if not siblings:
-                        del self._children_index[entry.parent]
-                self._children_index.pop(path, None)
-                self._evict_subtree_aggregates(path, is_dir=entry.type == "dir")
             return entry
+
+    def _pop_index_entry_locked(self, path: str) -> FsEntry | None:
+        """Remove the entry at *path*, as :meth:`_replace_index_entry_locked` stores one.
+        Caller holds ``_rollup_cache_lock`` and names the revision afterwards."""
+
+        entry = self._entries.pop(path, None)
+        if entry is not None:
+            if entry.type == "file":
+                self._files_indexed -= 1
+            elif entry.type == "dir":
+                self._directories_indexed -= 1
+            siblings = self._children_index.get(entry.parent)
+            if siblings is not None:
+                siblings.pop(path, None)
+                if not siblings:
+                    del self._children_index[entry.parent]
+            self._children_index.pop(path, None)
+            self._evict_subtree_aggregates(path, is_dir=entry.type == "dir")
+        return entry
 
     def _ancestor_gitignored(self, path: str, entries: Mapping[str, FsEntry]) -> bool:
         """Whether any strict ancestor of *path* carries the gitignore flag."""
@@ -4685,22 +4708,27 @@ class _ImageStore(_PythonInventoryStore):
             raise RuntimeError("the image projector has no image loaded")
         return self._image_diagnostics
 
+    def restate(self, *, state: IndexState, diagnostics: ProviderDiagnostics) -> None:
+        self._image_state = state
+        self._image_diagnostics = diagnostics
+
     def load_image(
         self,
-        entries: dict[str, FsEntry] | None,
+        entries: dict[str, FsEntry],
         *,
         sequence: int,
         files: int,
         directories: int,
-        state: IndexState,
-        diagnostics: ProviderDiagnostics,
     ) -> None:
-        self._image_state = state
-        self._image_diagnostics = diagnostics
-        if entries is None:
-            return
+        children: dict[str, dict[str, FsEntry]] = {}
+        for entry in entries.values():
+            if entry.path != entry.parent:
+                children.setdefault(entry.parent, {})[entry.path] = entry
         with self._rollup_cache_lock:
             self._entries = entries
+            # Held as the store holds it for its own entries, so the store's one way
+            # of storing and removing an entry (`patch_image`) keeps it whole.
+            self._children_index = children
             self._files_indexed = files
             self._directories_indexed = directories
             self._rollup_generation = sequence
@@ -4709,19 +4737,47 @@ class _ImageStore(_PythonInventoryStore):
             self._subtree_aggregates = {}
             self._aggregate_evicted_at = {}
             self._aggregate_epoch += 1
+        self._forget_navigation()
+
+    def patch_image(
+        self, *, sequence: int, upserts: Iterable[FsEntry], removals: Iterable[str]
+    ) -> None:
+        """Move the loaded image to *sequence* in one step under the writer lock: no
+        reader sees some of the entries changed, or the changed entries at the
+        sequence they were loaded at. Each entry goes through the store's own way of
+        storing and removing one, which keeps the counts and the children index and
+        evicts the cached aggregates of exactly the ancestor chains that changed."""
+
+        with self._rollup_cache_lock:
+            for path in removals:
+                self._pop_index_entry_locked(path)
+            for entry in upserts:
+                self._replace_index_entry_locked(entry)
+            self._rollup_generation = sequence
+            if self._rollup_passes_in_flight == 0:
+                # As a merge does: with no rollup pass in flight nothing consults the
+                # eviction epochs, and an image patched for hours without a rollup
+                # read would keep one for every directory that ever changed.
+                self._aggregate_evicted_at.clear()
+        self._forget_navigation()
+
+    def _forget_navigation(self) -> None:
         with self._navigation_tally_lock:
             self._navigation_tally_memo = None
             self._navigation_read_memo = None
 
+    def image_counts(self) -> tuple[int, int, int]:
+        with self._rollup_cache_lock:
+            return len(self._entries), self._files_indexed, self._directories_indexed
+
     def release_image(self) -> None:
         with self._rollup_cache_lock:
             self._entries = {}
+            self._children_index = {}
             self._subtree_aggregates = {}
             self._aggregate_evicted_at = {}
             self._aggregate_epoch += 1
-        with self._navigation_tally_lock:
-            self._navigation_tally_memo = None
-            self._navigation_read_memo = None
+        self._forget_navigation()
         self._image_state = None
         self._image_diagnostics = None
 
@@ -4747,9 +4803,14 @@ class ImageProjector:
     ``ProviderSeams.max_retained_rows`` bounds this provider's (``MAX_ASSEMBLED_ROWS``
     when ``None``).
 
-    One image is loaded at a time. The caller serializes :meth:`load`, :meth:`project`,
-    and :meth:`release`; :meth:`continued` may run beside them.
-    ``tests/test_image_projector.py`` holds every kind to this provider's own answer.
+    One image is loaded at a time, and the projector is its only holder: :meth:`load`
+    keeps the entries as the store's own records and nothing of the image it was given.
+    A provider whose engine reports what changed between two of its versions moves the
+    loaded image forward with :meth:`patch` instead of loading the next one whole. The
+    caller serializes :meth:`load`, :meth:`patch`, :meth:`restate`, :meth:`project`, and
+    :meth:`release`; :meth:`continued` may run beside them.
+    ``tests/test_image_projector.py`` holds every kind to this provider's own answer,
+    and a patched image to the same image loaded whole.
     """
 
     def __init__(
@@ -4762,34 +4823,67 @@ class ImageProjector:
         self._store = _ImageStore(
             config=config, version_for=version_for, max_retained_rows=max_retained_rows
         )
-        self._image: ProjectorImage | None = None
+        self._sequence: int | None = None
 
     @property
     def loaded_sequence(self) -> int | None:
         """The sequence of the image loaded now, or ``None`` when none is."""
 
-        return None if self._image is None else self._image.sequence
+        return self._sequence
 
     def load(
         self, image: ProjectorImage, *, state: IndexState, diagnostics: ProviderDiagnostics
     ) -> None:
-        """Answer from *image*, at *state* and *diagnostics*, until the next load.
+        """Answer from *image*, at *state* and *diagnostics*, until the next load."""
 
-        Loading the image already loaded replaces only its state and diagnostics.
-        """
-
-        entries: dict[str, FsEntry] | None = None
-        if image is not self._image:
-            entries = {entry.path: _internal_entry(entry) for entry in image.entries}
         self._store.load_image(
-            entries,
+            {entry.path: _internal_entry(entry) for entry in image.entries},
             sequence=image.sequence,
             files=image.files,
             directories=image.directories,
-            state=state,
-            diagnostics=diagnostics,
         )
-        self._image = image
+        self._store.restate(state=state, diagnostics=diagnostics)
+        self._sequence = image.sequence
+
+    def patch(
+        self,
+        *,
+        sequence: int,
+        upserts: Iterable[InventoryEntry] = (),
+        removals: Iterable[str] = (),
+    ) -> None:
+        """Make the loaded image the supplying provider's image at *sequence*.
+
+        *removals* are the paths that image no longer holds and *upserts* its entries
+        that are new or differ, each whole: a directory whose totals changed is given
+        again. The caller answers for the two being every difference between the
+        loaded image and the one at *sequence*; the projector applies them in one step
+        and keeps what it computed for the subtrees none of them is in. The state and
+        diagnostics of *sequence* follow with :meth:`restate`.
+        """
+
+        if self._sequence is None:
+            raise RuntimeError("the image projector has no image loaded")
+        self._store.patch_image(
+            sequence=sequence,
+            upserts=[_internal_entry(entry) for entry in upserts],
+            removals=removals,
+        )
+        self._sequence = sequence
+
+    def restate(self, *, state: IndexState, diagnostics: ProviderDiagnostics) -> None:
+        """Answer the loaded image at *state* and *diagnostics* from now on."""
+
+        if self._sequence is None:
+            raise RuntimeError("the image projector has no image loaded")
+        self._store.restate(state=state, diagnostics=diagnostics)
+
+    def counts(self) -> tuple[int, int, int]:
+        """The loaded image's entries, files, and directories, the root among the
+        entries and the directories: what a caller that patches holds against its
+        engine's own counts for the same version."""
+
+        return self._store.image_counts()
 
     def project(self, query: ComposedQuery) -> tuple[ProjectionResult, WorkCounters]:
         """*query*'s projection over the loaded image, and the work it took.
@@ -4798,7 +4892,7 @@ class ImageProjector:
         limit, as this provider's own reads do.
         """
 
-        if self._image is None:
+        if self._sequence is None:
             raise RuntimeError("the image projector has no image loaded")
         return self._store.project(query)
 
@@ -4821,7 +4915,7 @@ class ImageProjector:
     def release(self) -> None:
         """Drop the loaded image and what was computed from it; continuations stay."""
 
-        self._image = None
+        self._sequence = None
         self._store.release_image()
 
 

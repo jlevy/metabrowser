@@ -1167,6 +1167,8 @@ class FduInventoryHandle:
                 else:
                     self._projector.load(_EMPTY_IMAGE, state=state, diagnostics=diagnostics)
                     results[query.query_id], _work_unused = self._projector.project(query)
+                    # Nothing is held of it: the first read after the open builds one.
+                    self._projector.release()
         return ReadResult(
             version=version,
             cursor=version.cursor,
@@ -1801,8 +1803,11 @@ class FduInventoryHandle:
         *,
         final: bool,
         root_entry: fdu.Entry | None,
-    ) -> ProjectorImage:
-        """The image of *version*: the one held, when it is that version's, or a new one.
+        state: IndexState,
+        diagnostics: ProviderDiagnostics,
+    ) -> None:
+        """Make the projector's image the one of *version*, at *state* and *diagnostics*:
+        the one held, when it is that version's, or a new one.
 
         The image held before, of another version, is released first, so at most one is in
         memory. Called with `_projector_lock` held. Rebuilding is what makes churn this
@@ -1814,12 +1819,13 @@ class FduInventoryHandle:
         if cached is not None:
             if cached.sequence == version.sequence:
                 self._count("image_reuses")
-                return cached
+                self._projector.restate(state=state, diagnostics=diagnostics)
+                return
             self._image = None
             self._projector.release()
         image = self._build_image(index, version, final=final, root_entry=root_entry)
+        self._projector.load(image, state=state, diagnostics=diagnostics)
         self._image = image
-        return image
 
     def _build_image(
         self,
@@ -1949,8 +1955,14 @@ class FduInventoryHandle:
         if not pending:
             return results, work
         with self._projector_lock:
-            image = self._materialize(index, version, final=final, root_entry=root_entry)
-            self._projector.load(image, state=state, diagnostics=diagnostics)
+            self._materialize(
+                index,
+                version,
+                final=final,
+                root_entry=root_entry,
+                state=state,
+                diagnostics=diagnostics,
+            )
             for query in pending:
                 projection, spent = self._projector.project(query)
                 results[query.query_id] = projection
