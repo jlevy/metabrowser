@@ -1494,6 +1494,12 @@ def _git_index_facts_from(index: GitBlobIndex, exts: tuple[str, ...]) -> _GitInd
 
 
 def _git_index_common(facts: _GitIndexFacts) -> dict[str, Any]:
+    """The fields a pin's three index envelopes share with a folder's.
+
+    A folder's envelopes carry its index state's typed ``issues`` (`events_route.py`); a
+    pin's index is complete at once, from an immutable revision, so it has none.
+    """
+
     return {
         "status": "truncated" if facts.truncated else "done",
         "indexed_files": facts.indexed_files,
@@ -1502,6 +1508,7 @@ def _git_index_common(facts: _GitIndexFacts) -> dict[str, Any]:
         "complete": True,
         "provider": _GIT_INDEX_PROVIDER,
         "contract": _GIT_INDEX_CONTRACT,
+        "issues": [],
     }
 
 
@@ -1591,6 +1598,8 @@ async def git_revision_capabilities(subject: GitRevisionSubject) -> JSONResponse
         facts = await _git_index_facts(subject)
     except GitObjectUnavailableError as exc:
         return _json(_object_unavailable_payload(exc), status_code=404)
+    # The index block a folder's capabilities report, in its order (`api_capabilities`).
+    common = _git_index_common(facts)
     return _json(
         {
             "backends": [
@@ -1602,12 +1611,14 @@ async def git_revision_capabilities(subject: GitRevisionSubject) -> JSONResponse
                 }
             ],
             "index": {
-                "complete": True,
-                "indexed_files": facts.indexed_files,
-                "max_files": INVENTORY_MAX_FILES,
-                "truncated": facts.truncated,
-                "provider": _GIT_INDEX_PROVIDER,
-                "contract": _GIT_INDEX_CONTRACT,
+                "status": common["status"],
+                "complete": common["complete"],
+                "indexed_files": common["indexed_files"],
+                "max_files": common["max_files"],
+                "truncated": common["truncated"],
+                "provider": common["provider"],
+                "contract": common["contract"],
+                "issues": common["issues"],
             },
             "events": {"stream": "off", "reason": "git-revision-no-watcher"},
             "file_ages": _file_ages_capability(),

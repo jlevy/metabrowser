@@ -25,10 +25,10 @@ from typing import Any, cast
 
 import pytest
 
-from metabrowser import server
+from metabrowser import events_route, server
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
 from metabrowser.events import FsResyncRequired
-from metabrowser.events_route import RELAY_RESTART_BACKOFF_S, _stream_events, parse_sse_frames
+from metabrowser.events_route import _stream_events, parse_sse_frames
 from metabrowser.inventory_engine import runtime as runtime_module
 from metabrowser.inventory_engine.contract import (
     CatalogQuery,
@@ -407,11 +407,16 @@ def test_a_root_left_failed_asks_the_stream_to_resync_as_unavailable(
 
 
 def test_a_change_the_bus_cannot_reread_resyncs_its_connections_at_once(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unpinned entry read that finds its version gone is not a relay crash: the
-    connections the change reaches resync now, rather than after a relay backoff."""
+    connections the change reaches resync now, rather than after a relay backoff.
 
+    The relay's restart backoff is an hour here, so a resync that arrives within the
+    case's bound arrived without a crash, however slowly the case runs.
+    """
+
+    monkeypatch.setattr(events_route, "RELAY_RESTART_BACKOFF_S", 3600.0)
     root = build_moved_fixture(tmp_path / "root")
     holder: list[PerturbedBackend] = []
 
@@ -434,8 +439,8 @@ def test_a_change_the_bus_cannot_reread_resyncs_its_connections_at_once(
                     observations=(RefreshObservation(path="new.md", kind=ObservationKind.CREATED),)
                 )
             )
-            # Before the relay's first backoff, which a crash would have waited out.
-            async with asyncio.timeout(RELAY_RESTART_BACKOFF_S):
+            # Long before the relay's first backoff, which a crash would wait out.
+            async with asyncio.timeout(10):
                 while True:
                     event = (await queue.get()).event
                     if isinstance(event, FsResyncRequired):
