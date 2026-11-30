@@ -12,9 +12,9 @@ bead_id: is-01m0k5wh7jgr0dgs5y78kwwke1
 external_id: c5f1e322-b8de-4351-8877-3b910724f569
 external_key: OS-601
 external_url: https://linear.app/finterm-ai/issue/OS-601/end-to-end-load-time-assets-time-to-first-row-server-and-cli
-refinement_slot: todo
-refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
 remote_updated_at: 2026-11-30T20:21:32.150Z
 state: linked
-synced_at: 2026-11-30T20:21:32.498Z
+synced_at: 2026-11-30T20:38:19.037Z
 type: lk
