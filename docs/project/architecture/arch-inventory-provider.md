@@ -562,8 +562,8 @@ directory a provider cannot read leaves the rest of the root observed, beside it
 below a link back up to the root, which the fdu provider fails as expected, because
 fdu’s observed open fails at such a directory and the adapter reopens the root
 unobserved (`mb-tp2a`); and `test_provider_observes_entries_that_change_kind` holds that
-a directory replaced by a file of the same name, or a file by a directory, is observed
-and observation goes on.
+a directory replaced by a file or a link of the same name, or moved away with a file put
+in its place, or a file replaced by a directory, is observed and observation goes on.
 End to end, `tests/test_e2e_filesystem_to_sse.py` drives each change through the
 observer and, with observation off, through a refresh hint, to the event stream, and
 `test_a_live_change_reaches_an_open_event_stream` follows one to the frames of

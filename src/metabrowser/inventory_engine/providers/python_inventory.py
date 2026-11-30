@@ -718,8 +718,10 @@ def _hidden_from_stat(error: OSError) -> bool:
 
     Ordinary changes race a refresh into each of these: the path is gone (``ENOENT``), a
     directory above it became a file (``ENOTDIR``) or a symbolic link loop (``ELOOP``),
-    or one above it can no longer be searched (``EACCES``, ``EPERM``). A walk records no
-    entry for such a path either, so a refresh takes it as absent; any other error, such
+    or one above it can no longer be searched (``EACCES``, ``EPERM``). A refresh takes
+    such a path as absent. A walk records none of these either, but for one: below a
+    parent it can list but not search, a walk still records each directory the listing
+    names, as an empty one, where a refresh of it finds it absent. Any other error, such
     as ``EIO``, is the filesystem's and still fails the refresh.
     """
 
@@ -2960,6 +2962,15 @@ class _PythonInventoryStore:
             )
         except Exception:
             gitignored = existing.gitignored if existing is not None else False
+        current = self._entries.get(rel)
+        if (
+            current is not None
+            and current.type == "dir"
+            and not stat_module.S_ISDIR(stat_result.st_mode)
+        ):
+            # A directory replaced by a leaf: nothing below it exists any more, and when
+            # the directory was moved away, nothing below it was reported changed.
+            self.remove(rel)
         if stat_module.S_ISLNK(stat_result.st_mode):
             entry = FsEntry.for_observed_symlink(
                 path=rel,

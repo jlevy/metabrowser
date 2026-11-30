@@ -8,10 +8,10 @@
   A tree moved or created in the folder later that holds an unreadable directory is not
   named, and part of it can go unwatched.
 
-- Live updates also go on after a directory is replaced by a file of the same name, or a
-  path vanishes or stops being searchable while a change to it is checked, which ended
-  them before, and a symbolic link made or removed while the folder is served now
-  appears or disappears live.
+- Live updates also go on after a directory is replaced by a file or a symbolic link of
+  the same name, or a path vanishes or stops being searchable while a change to it is
+  checked, which ended them or left stale entries before, and a symbolic link made or
+  removed while the folder is served now appears or disappears live.
 
 - `/api/capabilities` reports `events.stream` as `off`, with a reason, whenever nothing
   watches the served folder, as when live updates have failed or the file budget ended

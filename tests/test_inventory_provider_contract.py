@@ -3236,35 +3236,58 @@ def test_provider_observes_entries_that_change_kind(
     provider_factory: ProviderFactory,
     tmp_path: Path,
 ) -> None:
-    """A directory replaced by a file of the same name, and a file by a directory, are
-    observed live, and observation goes on after each: a read converges on the
-    filesystem about the entry, what was below it, and the root's totals, and a later
-    change is observed too.
+    """A directory replaced by a file of the same name, or by a symbolic link to another
+    directory, or moved out of the root with a file put in its place, and a file replaced
+    by a directory, are observed live, and observation goes on after each: a read
+    converges on the filesystem about the entry, what was below it, and the root's
+    totals, and a later change is observed too.
 
     A change below the replaced directory is reported for a path whose parent is now a
     file, so verifying it meets "not a directory" rather than "not found", an ordinary
-    answer that ended the Python watcher until it took it for an absent path.
+    answer that ended the Python watcher until it took it for an absent path. Below the
+    link, such a path names another directory's entry, and below the directory moved
+    away, nothing is reported at all: only the entry's own change says that what was
+    below it is gone.
     """
 
-    (tmp_path / "swapped" / "inner").mkdir(parents=True)
-    (tmp_path / "swapped" / "inner" / "x.txt").write_bytes(b"x")
-    (tmp_path / "swapped" / "y.txt").write_bytes(b"yy")
-    (tmp_path / "grown").write_bytes(b"a file first")
+    root = tmp_path / "root"
+    away = tmp_path / "away"
+    for name in ("swapped", "linked", "moved"):
+        (root / name / "inner").mkdir(parents=True)
+        (root / name / "inner" / "x.txt").write_bytes(b"x")
+        (root / name / "y.txt").write_bytes(b"yy")
+    (root / "other").mkdir()
+    (root / "other" / "o.txt").write_bytes(b"o")
+    (root / "grown").write_bytes(b"a file first")
+    away.mkdir()
 
     def swap_directory_for_file() -> None:
-        shutil.rmtree(tmp_path / "swapped")
-        (tmp_path / "swapped").write_bytes(b"a file now")
+        shutil.rmtree(root / "swapped")
+        (root / "swapped").write_bytes(b"a file now")
+
+    def swap_directory_for_link() -> None:
+        shutil.rmtree(root / "linked")
+        (root / "linked").symlink_to("other", target_is_directory=True)
+
+    def move_directory_away_for_file() -> None:
+        (root / "moved").rename(away / "moved")
+        (root / "moved").write_bytes(b"a file in its place")
 
     def swap_file_for_directory() -> None:
-        (tmp_path / "grown").unlink()
-        (tmp_path / "grown" / "inner").mkdir(parents=True)
-        (tmp_path / "grown" / "inner" / "z.txt").write_bytes(b"zzz")
+        (root / "grown").unlink()
+        (root / "grown" / "inner").mkdir(parents=True)
+        (root / "grown" / "inner" / "z.txt").write_bytes(b"zzz")
+
+    def replaced(name: str) -> tuple[str, ...]:
+        return (name, f"{name}/inner", f"{name}/inner/x.txt", f"{name}/y.txt", "")
 
     steps: tuple[tuple[str, Callable[[], object], tuple[str, ...]], ...] = (
+        ("a directory replaced by a file", swap_directory_for_file, replaced("swapped")),
+        ("a directory replaced by a link", swap_directory_for_link, replaced("linked")),
         (
-            "a directory replaced by a file",
-            swap_directory_for_file,
-            ("swapped", "swapped/inner", "swapped/inner/x.txt", "swapped/y.txt", ""),
+            "a directory moved away and a file put in its place",
+            move_directory_away_for_file,
+            replaced("moved"),
         ),
         (
             "a file replaced by a directory",
@@ -3272,20 +3295,20 @@ def test_provider_observes_entries_that_change_kind(
             ("grown", "grown/inner", "grown/inner/z.txt", ""),
         ),
         (
-            "a change after both",
-            lambda: (tmp_path / "after.txt").write_bytes(b"after"),
+            "a change after all of them",
+            lambda: (root / "after.txt").write_bytes(b"after"),
             ("after.txt", ""),
         ),
     )
 
     def converged(paths: tuple[str, ...]) -> Callable[[ReadResult], bool]:
         return lambda result: all(
-            _read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths
+            _read_facts(result, path) == _disk_facts(root, path) for path in paths
         )
 
     async def run() -> tuple[IndexState, ProviderDiagnostics]:
         handle = await _open_settled_provider(
-            provider_factory, tmp_path, config=InventoryConfig(watch_mode="native")
+            provider_factory, root, config=InventoryConfig(watch_mode="native")
         )
         stream = await _open_stream(handle)
         try:
