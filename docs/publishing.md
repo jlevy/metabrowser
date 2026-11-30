@@ -158,11 +158,13 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
     From the repository, save the npm configuration path before entering a fresh
     project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
-    active.
+    active. Set an exact UTC cutoff so every dependency of the installer clears the
+    cool-off down to the second.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
+    skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
     skill_check_dir="$(mktemp -d)"
     mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
     git archive --format=tar --output="$skill_check_dir/skill.tar" \
@@ -171,7 +173,7 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
     (
       cd "$skill_check_dir/project" || exit 1
       git init -q
-      npx --userconfig "$release_npmrc" \
+      NPM_CONFIG_BEFORE="$skills_cutoff" npx --userconfig "$release_npmrc" \
         "skills@$SKILLS_INSTALLER_VERSION" add \
         "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )

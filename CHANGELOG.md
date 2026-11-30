@@ -6,10 +6,25 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
-## 0.14.1
+## 0.15.0
 
-- Use regular text for YAML and JSON keys in Source, Markdown code excerpts, and
-  syntax-highlighted diffs, matching Values and Tree.
+- Frontmatter Tree and Source fit short excerpts to their content and scroll longer
+  excerpts within the pane.
+  Tree opens at the document’s top-level fields, and Source supports horizontal
+  scrolling for long lines.
+
+- Size inline code to match its surrounding Markdown text in headings, prose, tables,
+  and rendered comparisons.
+
+- Display valid YAML dates and timestamps in Values and Tree and preserve their exact
+  tokens in Source.
+
+- Speed up Quick Search for filenames in large repositories by rejecting impossible
+  matches before ranking and removing timer delays between scan chunks.
+
+- Use regular text for YAML and JSON keys in Source and syntax-highlighted diffs,
+  matching Values and Tree.
+  Rendered YAML code fences use regular text for plain keys.
 
 - Markdown Frontmatter and structured code fences use keyboard-accessible Values, Tree,
   and Source tabs.
@@ -31,8 +46,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Fix native macOS folder windows refusing fullscreen from the green window button and
   View > Enter Full Screen.
 
-- Fit initial Values and Tree expansion to a page-sized row budget, with shorter
-  previews in Markdown frontmatter and structured fences.
+- Fit initial structured expansion to a row budget, with shorter previews in Markdown
+  frontmatter Values and structured fences.
   Reusable renderers accept an `initialExpansion` row budget and depth limit.
 
 - Give Pull, Commit, and Stack overview metadata one consistent vertical rhythm,
@@ -51,14 +66,18 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Give nested rows in the YAML and JSON Values view consistent indentation and align
   continuation controls with the rows they extend.
 
-- Click a YAML or JSON Values preview to expand it in place.
-  Small branches show all their rows.
-  Larger branches start with a page of rows below the parent, and the indented **More…**
-  control doubles the number shown while keeping existing rows in place.
-  Collapsed previews use the source format and share Tree’s syntax colors, with key and
-  item counts in muted text.
+- Keep visible Values rows in place and double their number when you select More.
 
-- Place source and loading actions beside their notices.
+- Use the Tree’s syntax colors for keys and typed values in YAML and JSON Values rows
+  and abbreviated previews.
+
+- Make YAML and JSON Values previews clickable, show short nested contents in the
+  original format, and place source and loading actions beside their notices.
+
+- Values shows the full first page when opening a branch.
+  Larger collections page in groups of up to 16 rows, with an indented **More…** control
+  beneath the current rows.
+  The value preview and muted key or item count sit separately from the disclosure.
 
 - The macOS app now requires `metab` 0.14.0 or later.
   Its PDF preview can open files in their default Mac app with this runtime.
