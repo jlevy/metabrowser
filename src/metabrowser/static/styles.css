@@ -6516,18 +6516,18 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* The markdown plugin's container carries md-body (for prose-styling
-   compatibility) alongside metabrowser-kpress-host, so these legacy chrome
-   rules would otherwise reach inside an embedded KPress document and clamp
-   its code to the chrome mono token. Excluding the KPress host here — rather
-   than restating a size in a counter-rule — is what keeps KPress's own
-   cascade intact: a counter-rule on `.kpress code` outranks KPress's
-   context rules (`.kpress-table code` and friends), which silently flattened
-   the mono ramp back to one size everywhere. Inside an embedded document,
-   code styling belongs to KPress. */
+/* Inline code reads at the size of its containing text, including headings
+   and smaller table cells. Rendered diff blocks use the same prose container.
+   Code under pre keeps the code block's typography. */
+.kpress-prose code:not(pre *),
+.md-body:not(.metabrowser-kpress-host) code:not(pre *) {
+  font-size: inherit;
+}
+
+/* A KPress document carries md-body as well as the host class. Scope the
+   fallback away from those documents so KPress owns the code block styles. */
 .md-body:not(.metabrowser-kpress-host) code {
   font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
   background: var(--code-bg);
   padding: 2px 4px;
   border-radius: var(--radius-document);
@@ -6541,6 +6541,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   --scrollbar-bg: var(--code-bg);
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
+  font-size: var(--mono-block-font-size);
   background: none;
   padding: 0;
 }
@@ -6649,12 +6650,31 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding-inline: 0;
 }
 .structured-excerpt-panel {
+  /* Tree and Source use their own line height for the same visible line budget. */
+  --structured-excerpt-visible-lines: 32;
   padding-block-start: var(--nav-toolbar-gap);
 }
 /* Source joins the same panel inset as Values and Tree. */
 .structured-excerpt-panel .content-copy-wrap > pre.code-block {
   margin-block: 0;
   padding-block: 0;
+}
+/* Front matter keeps Source compact like Tree, with local scrolling in either
+   direction. The code owns the cap so 1lh uses its actual line height, including
+   KPress typography. The copy control stays on the non-scrolling wrapper. */
+.kpress-frontmatter .structured-excerpt-panel .content-copy-wrap > pre.code-block.source-excerpt {
+  max-width: 100%;
+}
+.kpress-frontmatter .structured-excerpt-panel pre.source-excerpt > code {
+  max-block-size: calc(var(--structured-excerpt-visible-lines) * 1lh);
+  overflow: auto;
+}
+.kpress-frontmatter .structured-excerpt-panel .source-excerpt-line {
+  white-space: pre;
+}
+.structured-excerpt-panel :is(.tree-viewport, .source-excerpt > code)[role="region"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);

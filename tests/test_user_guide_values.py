@@ -476,7 +476,7 @@ def test_cli_release_docs_keep_the_preview_runtime_guidance_conditional() -> Non
     app_section = installation.split("## The macOS App\n", 1)[1].split("\n## ", 1)[0]
     app_section = " ".join(app_section.split())
     assert "If the published CLI meets the app’s minimum" in app_section
-    assert "`uv tool install metabrowser`" in app_section
+    assert "[Install metab](#install-metab)" in app_section
     assert "If your preview needs a newer runtime" in app_section
     assert "`.venv/bin/metab`" in app_section
     skill = (REPO_ROOT / "skills/metabrowser/SKILL.md").read_text(encoding="utf-8")

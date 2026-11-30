@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from ruamel.yaml import YAML
 from ruamel.yaml.composer import MaxDepthExceededError
+from ruamel.yaml.constructor import SafeConstructor
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 from ruamel.yaml.events import (
     AliasEvent,
@@ -196,7 +197,8 @@ class _SourceComposer(_Composer):
 
 
 def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
-    # Only compose nodes. No constructor runs, including for an explicit tag.
+    # Compose without constructor dispatch. Only the known safe timestamp method
+    # validates a scalar below; an explicit tag never selects a constructor.
     yaml = YAML(typ="safe", pure=True)
     yaml.Composer = _SourceComposer
     yaml.max_depth = YAML_MAX_DEPTH
@@ -215,7 +217,11 @@ def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
         if isinstance(node, MappingNode) and tag == "map":
             for key, child in node.value:
                 field = read(key)
-                if field.kind != "string" or not isinstance(field.value, str):
+                if (
+                    key.tag != _PREFIX + "str"
+                    or field.kind != "string"
+                    or not isinstance(field.value, str)
+                ):
                     raise _Refusal("Mapping keys must be strings", field.start)
                 if field.value in children:
                     raise _Refusal("Duplicate mapping key", field.start)
@@ -228,6 +234,12 @@ def _yaml(text: str, *, keep_source: bool = False) -> list[_Value]:
         if isinstance(node, ScalarNode):
             value = node.value
             if tag == "str":
+                return _Value("string", _unicode(value, start), start, end)
+            if tag == "timestamp":
+                try:
+                    SafeConstructor.construct_yaml_timestamp(yaml.constructor, node)
+                except (MarkedYAMLError, ValueError, OverflowError) as exc:
+                    raise _Refusal("Invalid YAML timestamp", start) from exc
                 return _Value("string", _unicode(value, start), start, end)
             if tag == "null" and value.lower() in {"null", "~", ""}:
                 return _Value("null", None, start, end)
