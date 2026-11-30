@@ -65,10 +65,12 @@ caches and cursors, opens the replacement, and then makes the new coordinator st
 visible.
 Tasks belonging to a closed session cannot publish into the replacement session.
 The provider session, scope fingerprint, and semantic fingerprint are immutable for the
-life of a handle. A read or refresh carrying different identity raises
-`InventoryConsistencyError`, which fails that request alone; the change relay treats the
-same violation as a provider failure, and the coordinator’s supervisor replaces the
-handle (D14), so stream consumers get a reset in a new host session.
+life of a handle. A read, refresh, or change batch carrying a different identity has
+broken that promise for every later answer too, so the coordinator treats it as a
+provider failure wherever it meets it: the read or refresh raises
+`InventoryConsistencyError`, which a route answers as `inventory_provider_failed`, and
+the coordinator’s supervisor replaces the handle (D14), so stream consumers get a reset
+in a new host session and a provider that keeps drifting ends in the failed root.
 Every concurrent `close()` caller joins the same shutdown before returning.
 
 `METABROWSER_INVENTORY_PROVIDER` selects an entry of the sealed factory

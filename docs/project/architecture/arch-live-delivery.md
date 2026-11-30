@@ -69,8 +69,10 @@ native panic included, and also when the stream stops without the coordinator ha
 cancelled the relay, whether it returns or raises a cancellation nobody asked for.
 A command fails the provider when it raises `ProviderFailureError`, a failure that is
 not an `Exception`, or an `ExceptionGroup` that carries a `ProviderFailureError`, before
-its first await or after, and also when the handle the coordinator serves raises
-`InventoryClosedError`, since only the coordinator closes it.
+its first await or after, when the handle the coordinator serves raises
+`InventoryClosedError`, since only the coordinator closes it, and when a read or a
+refresh answers with a provider identity the handle did not open with, as the relay
+treats a batch that does.
 In each case the coordinator detaches the handle at once, cancels its relay, and starts
 a supervisor task that replaces it (D14 in
 [the provider contract](arch-inventory-provider.md#decisions-for-a-second-provider)).
