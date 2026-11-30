@@ -32,9 +32,9 @@ registered, any other status, and a golden that never runs the route.
 | `/api/event-log` | covered | `--api` | `cli-api-event-log.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
 | `/api/event-log/failures` | covered | `--api` | `cli-api-event-log-failures.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
 | `/api/event-log/client` | covered | `--api --data` | `cli-api-event-log-client.tryscript.md` |
-| `/api/capabilities` | covered | `--api` | `cli-api-shell.tryscript.md` |
-| `/api/index/progress` | covered | `--api` | `cli-api-shell.tryscript.md` |
-| `/api/index/meta` | covered | `--api` | `cli-api-shell.tryscript.md` |
+| `/api/capabilities` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt` |
+| `/api/index/progress` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt` |
+| `/api/index/meta` | covered | `--api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt` |
 | `/api/cache/layout` | covered | `--api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/sources` | covered | `--api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/source` | covered | `--api` | `cli-api-cache.tryscript.md` |

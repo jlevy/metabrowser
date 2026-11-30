@@ -44,7 +44,11 @@ from metabrowser.inventory_engine.contract import (
     RefreshRequest,
     native_inventory_path,
 )
-from metabrowser.inventory_engine.coordinator import InventoryConsistencyError, InventoryCoordinator
+from metabrowser.inventory_engine.coordinator import (
+    InventoryConsistencyError,
+    InventoryCoordinator,
+    InventoryUnservedError,
+)
 from metabrowser.inventory_engine.overlay import (
     InventoryDecoration,
     InventoryDecorationPatch,
@@ -380,17 +384,29 @@ async def run_active_tracker(
     root: Path,
     interval_s: float = ACTIVE_TRACKER_INTERVAL_S,
 ) -> None:
-    """Poll until lifespan cancellation, isolating transient tick failures."""
+    """Poll until lifespan cancellation, isolating transient tick failures.
+
+    A root no handle serves after its provider failed is recovery's to report (D14):
+    the tracker says so once and skips its ticks quietly until the root serves again,
+    rather than logging a traceback every tick.
+    """
 
     state = _TrackerState()
     tracker = FileActivityTracker()
     LOG.debug("activity tracker starting at %s", root)
+    unserved = False
     try:
         while True:
             try:
                 await _tick(coordinator, root, config, state, tracker)
+            except InventoryUnservedError as error:
+                if not unserved:
+                    LOG.warning("activity tracker paused while the inventory recovers: %s", error)
+                unserved = True
             except Exception:
                 LOG.exception("activity tracker tick failed; continuing")
+            else:
+                unserved = False
             await asyncio.sleep(interval_s)
     except asyncio.CancelledError:
         LOG.debug("activity tracker cancelled")

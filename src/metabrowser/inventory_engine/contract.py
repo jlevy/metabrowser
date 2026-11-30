@@ -735,6 +735,17 @@ class IssueCode(StrEnum):
     PROVIDER_FAILURE = "provider_failure"
 
 
+def bounded_issue_detail(detail: str) -> str:
+    """*detail* cut to `MAX_ISSUE_DETAIL_BYTES` UTF-8 bytes, marked with an ellipsis if cut."""
+
+    encoded = detail.encode("utf-8")
+    if len(encoded) <= MAX_ISSUE_DETAIL_BYTES:
+        return detail
+    suffix = b"..."
+    prefix = encoded[: MAX_ISSUE_DETAIL_BYTES - len(suffix)].decode("utf-8", errors="ignore")
+    return f"{prefix}{suffix.decode()}"
+
+
 @dataclass(frozen=True, slots=True)
 class InventoryIssue:
     code: IssueCode

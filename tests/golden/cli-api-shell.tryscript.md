@@ -89,12 +89,14 @@ status: 200
     }
   ],
   "index": {
+    "status": "done",
     "complete": true,
     "indexed_files": 4,
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
-    "contract": "inventory-provider-v1"
+    "contract": "inventory-provider-v1",
+    "issues": []
   },
   "events": {
     "stream": "live",
@@ -360,7 +362,8 @@ status: 200
   "complete": true,
   "active": false,
   "provider": "[PROVIDER]",
-  "contract": "inventory-provider-v1"
+  "contract": "inventory-provider-v1",
+  "issues": []
 }
 ? 0
 ```
@@ -401,7 +404,8 @@ status: 200
   "contract": "inventory-provider-v1",
   "watch_mode": "[..]",
   "watch_state": "[..]",
-  "watch_reason": "[..]"
+  "watch_reason": "[..]",
+  "issues": []
 }
 ? 0
 ```

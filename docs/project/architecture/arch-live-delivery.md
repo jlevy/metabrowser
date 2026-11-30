@@ -65,16 +65,40 @@ queue is full, or whose cursor predates the history, gets a reset.
 Invalidation listeners run after each change: `InventoryRuntime` uses one to clear the
 per-file projection caches for the dirty paths.
 If the relay fails, including on a `BaseException` such as a native panic, or a command
-raises `ProviderFailureError`, a supervisor task replaces the handle (D14 in
-[the provider contract](arch-inventory-provider.md#decisions-for-a-second-provider)). It
-waits up to `RECOVERY_DRAIN_TIMEOUT_S` for operations on the failed handle, closes it
-within `RECOVERY_CLOSE_TIMEOUT_S` or abandons the close, and reopens the root after each
-delay in `RECOVERY_ATTEMPT_DELAYS_S`, keeping its decorations.
+raises `ProviderFailureError` or a failure that is not an `Exception`, the coordinator
+detaches the handle at once and a supervisor task replaces it (D14 in
+[the provider contract](arch-inventory-provider.md#decisions-for-a-second-provider)). No
+call waits on recovery.
+From the moment the handle is detached, checkpoints and subscriptions answer the root’s
+own `opening` state, with a transient `provider_failure` issue, at a version no served
+handle has; reads, refreshes, priority hints, and decoration writes raise
+`InventoryRecoveringError`, and so does a read still in flight on the failed handle when
+it returns.
+
+The supervisor stops the failed handle’s relay, so a refresh waiting on it fails at once
+with `InventoryPublicationError`, waits up to `RECOVERY_DRAIN_TIMEOUT_S` for the
+handle’s operations, and closes it within `RECOVERY_CLOSE_TIMEOUT_S` or abandons the
+close. It then reopens the root after the episode’s next delay in
+`RECOVERY_ATTEMPT_DELAYS_S`, abandoning an open that takes longer than
+`RECOVERY_OPEN_TIMEOUT_S`, and keeps the root’s decorations.
 A successful reopen publishes a reset in a new host session, so consumers reread rather
 than trusting a stream that may have lost a batch.
-When every attempt fails, the coordinator publishes a reset whose state is `failed` with
-a `provider_failure` issue; checkpoints and subscriptions still answer, reads raise
-`ProviderFailureError`, and opening the root again clears it.
+A reopened handle that fails again before it has served for `RECOVERY_HEALTHY_S` past
+its discovery continues the same episode, so a root whose handles open and then fail
+spends the budget instead of reopening without end.
+
+Once the budget is spent, the coordinator publishes a reset whose state is `failed` with
+a `provider_failure` issue, again at a version of its own, so a connection idle since
+its snapshot still hears it.
+Reads then raise `InventoryRootFailedError`, whose `RootOutage` says when the next
+re-probe comes, and `/api/index/progress`, `/api/index/meta`, and `/api/capabilities`
+report the state and its issue rather than failing
+(`tests/golden/cli-api-inventory-moved.txt`). The supervisor tries one bounded reopen
+after each delay in `RECOVERY_REPROBE_DELAYS_S`, the last repeating, so a cause that
+clears heals without a restart; opening the root again also ends the failed state and
+keeps its decorations.
+`close()` cancels the supervisor and gives what it detached, a hung close or an
+abandoned open, one more wait of `RECOVERY_CLOSE_TIMEOUT_S`.
 
 ## The Event Bus
 

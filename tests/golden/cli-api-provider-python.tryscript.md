@@ -34,7 +34,8 @@ status: 200
   "complete": true,
   "active": false,
   "provider": "python",
-  "contract": "inventory-provider-v1"
+  "contract": "inventory-provider-v1",
+  "issues": []
 }
 ? 0
 ```

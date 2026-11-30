@@ -60,12 +60,14 @@ status: 200
     }
   ],
   "index": {
+    "status": "done",
     "complete": true,
     "indexed_files": 2,
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
-    "contract": "inventory-provider-v1"
+    "contract": "inventory-provider-v1",
+    "issues": []
   },
   "events": {
     "stream": "live",
@@ -135,12 +137,14 @@ status: 200
     }
   ],
   "index": {
+    "status": "done",
     "complete": true,
     "indexed_files": 2,
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
-    "contract": "inventory-provider-v1"
+    "contract": "inventory-provider-v1",
+    "issues": []
   },
   "events": {
     "stream": "live",
@@ -187,12 +191,14 @@ status: 200
     }
   ],
   "index": {
+    "status": "done",
     "complete": true,
     "indexed_files": 1,
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
-    "contract": "inventory-provider-v1"
+    "contract": "inventory-provider-v1",
+    "issues": []
   },
   "events": {
     "stream": "live",

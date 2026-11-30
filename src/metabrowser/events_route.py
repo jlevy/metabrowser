@@ -25,6 +25,11 @@ This module owns:
   filesystem-type-driven watcher status and the content-trust block.
   A Git pin reports a complete index and ``events.stream`` off rather than
   the lifespan folder's watcher.
+
+The three index envelopes carry the index state's typed ``issues``. A root that no
+handle serves after its provider failed still answers them, from the coordinator's
+`RootOutage` (D14): ``scanning`` while the supervisor reopens it, or ``failed``, with its
+``provider_failure`` issue.
 * :func:`build_lifespan` — Starlette lifespan context manager
   that sizes the asyncio default executor to ``DEFAULT_EXECUTOR_WORKERS`` and opens
   the selected inventory provider without blocking HTTP bind.
@@ -104,6 +109,7 @@ from metabrowser.inventory_engine.contract import (
     EntryType,
     IndexState,
     InventoryConfig,
+    IssueCode,
     LifecyclePhase,
     NavigationProjection,
     NavigationQuery,
@@ -122,6 +128,8 @@ from metabrowser.inventory_engine.coordinator import (
     HostVersion,
     InventoryConsistencyError,
     InventoryCoordinator,
+    InventoryUnservedError,
+    RootOutage,
 )
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
@@ -979,6 +987,7 @@ class IndexMeta:
     watch_mode: str
     watch_state: str
     watch_reason: str
+    issues: list[dict[str, object]]
 
 
 @dataclass(slots=True, frozen=True)
@@ -993,6 +1002,49 @@ class IndexProgressEnvelope:
     active: bool
     provider: str
     contract: str
+    issues: list[dict[str, object]]
+
+
+# The phases in which the index is still being built, which a progress poll keeps polling.
+_ACTIVE_PHASES = frozenset(
+    {LifecyclePhase.OPENING, LifecyclePhase.DISCOVERING, LifecyclePhase.RECONCILING}
+)
+
+
+def _issue_payloads(state: IndexState) -> list[dict[str, object]]:
+    """The state's typed issues, as every index envelope reports them."""
+
+    return [
+        {
+            "code": issue.code.value,
+            "detail": issue.detail,
+            "path": issue.path,
+            "transient": issue.transient,
+        }
+        for issue in state.issues
+    ]
+
+
+def _unserved_progress(runtime: InventoryRuntime, outage: RootOutage) -> IndexProgressEnvelope:
+    """Progress for a root no handle serves after its provider failed (D14).
+
+    The coordinator's state says whether it is reopening (``scanning``, active) or failed,
+    with the ``provider_failure`` issue. Nothing is indexed meanwhile, so the counts are
+    zero.
+    """
+
+    state = outage.state
+    return IndexProgressEnvelope(
+        status=_status_from_phase(state.phase, complete=False, truncated=False),
+        indexed_files=0,
+        max_files=runtime.config.budget.max_files,
+        truncated=False,
+        complete=False,
+        active=state.phase in _ACTIVE_PHASES,
+        provider=outage.provider,
+        contract=outage.contract,
+        issues=_issue_payloads(state),
+    )
 
 
 def _status_from_phase(
@@ -1015,9 +1067,13 @@ def _status_from_phase(
 async def _read_index_progress(
     runtime: InventoryRuntime,
 ) -> tuple[IndexProgressEnvelope, str]:
-    coordinated = await runtime.coordinator.read(
-        ReadRequest(queries=(DiagnosticsQuery(query_id="progress"),))
-    )
+    try:
+        coordinated = await runtime.coordinator.read(
+            ReadRequest(queries=(DiagnosticsQuery(query_id="progress"),))
+        )
+    except InventoryUnservedError as unserved:
+        outage = unserved.outage
+        return _unserved_progress(runtime, outage), outage.version.engine.session
     diagnostic = coordinated.result.completed_projection("progress")
     if not isinstance(diagnostic, DiagnosticsProjection):
         raise TypeError("the progress read returned the wrong projection")
@@ -1038,14 +1094,10 @@ async def _read_index_progress(
         max_files=runtime.config.budget.max_files,
         truncated=truncated,
         complete=state.coverage.complete or truncated,
-        active=state.phase
-        in {
-            LifecyclePhase.OPENING,
-            LifecyclePhase.DISCOVERING,
-            LifecyclePhase.RECONCILING,
-        },
+        active=state.phase in _ACTIVE_PHASES,
         provider=diagnostics.provider,
         contract=diagnostics.contract,
+        issues=_issue_payloads(state),
     ), engine.session
 
 
@@ -1065,19 +1117,27 @@ async def _read_index_meta(
     *,
     suffix_limit: int = 64,
 ) -> tuple[IndexMeta, str]:
-    """Read the metadata envelope from one coherent provider boundary."""
+    """Read the metadata envelope from one coherent provider boundary.
 
-    coordinated = await runtime.coordinator.read(
-        ReadRequest(
-            queries=(
-                NavigationQuery(
-                    query_id="meta-navigation",
-                    max_rows=max(1, suffix_limit),
-                ),
-                DiagnosticsQuery(query_id="meta-diagnostics"),
+    A root no handle serves after its provider failed answers from the coordinator's
+    outage instead (D14): its status and ``provider_failure`` issue, no counts, and a
+    watcher that is ``off`` for that reason, since nothing observes the root meanwhile.
+    """
+
+    try:
+        coordinated = await runtime.coordinator.read(
+            ReadRequest(
+                queries=(
+                    NavigationQuery(
+                        query_id="meta-navigation",
+                        max_rows=max(1, suffix_limit),
+                    ),
+                    DiagnosticsQuery(query_id="meta-diagnostics"),
+                )
             )
         )
-    )
+    except InventoryUnservedError as unserved:
+        return _unserved_meta(runtime, unserved.outage, suffix_limit=suffix_limit)
     navigation = coordinated.result.completed_projection("meta-navigation")
     diagnostic = coordinated.result.completed_projection("meta-diagnostics")
     if not isinstance(navigation, NavigationProjection) or not isinstance(
@@ -1125,10 +1185,41 @@ async def _read_index_meta(
         watch_mode=diagnostics.watch_mode,
         watch_state=diagnostics.watch_state,
         watch_reason=diagnostics.watch_reason,
-    ), build_scoped_etag(
+        issues=_issue_payloads(state),
+    ), _index_meta_etag(engine, suffix_limit)
+
+
+def _index_meta_etag(engine: EngineVersion, suffix_limit: int) -> str:
+    return build_scoped_etag(
         f"index-meta-{engine.session}-{engine.sequence}-{engine.scope_fingerprint}-"
         f"{engine.semantic_fingerprint}-{suffix_limit}"
     )
+
+
+def _unserved_meta(
+    runtime: InventoryRuntime,
+    outage: RootOutage,
+    *,
+    suffix_limit: int,
+) -> tuple[IndexMeta, str]:
+    progress = _unserved_progress(runtime, outage)
+    return IndexMeta(
+        status=progress.status,
+        indexed_files=0,
+        indexed_dirs=0,
+        max_files=progress.max_files,
+        truncated=False,
+        complete=False,
+        oldest_mtime_ns=0,
+        newest_mtime_ns=0,
+        suffixes=[],
+        provider=outage.provider,
+        contract=outage.contract,
+        watch_mode="off",
+        watch_state="off",
+        watch_reason=IssueCode.PROVIDER_FAILURE.value,
+        issues=progress.issues,
+    ), _index_meta_etag(outage.version.engine, suffix_limit)
 
 
 async def api_index_progress(request: Request) -> Response:
@@ -1617,7 +1708,9 @@ async def api_capabilities(request: Request) -> JSONResponse:
 
     has_native = any(b["mode"] == "native" for b in backends_payload)
     watch_running = meta.watch_state == "running"
-    if meta.complete and has_native and watch_running:
+    if meta.status == "failed":
+        stream_status, stream_reason = "off", "inventory-provider-failed"
+    elif meta.complete and has_native and watch_running:
         stream_status, stream_reason = "live", "inventory-done+watchfiles-native"
     elif meta.watch_state == "failed":
         stream_status, stream_reason = "polling", "inventory-watch-failed"
@@ -1629,12 +1722,14 @@ async def api_capabilities(request: Request) -> JSONResponse:
     payload = {
         "backends": backends_payload,
         "index": {
+            "status": meta.status,
             "complete": meta.complete,
             "indexed_files": meta.indexed_files,
             "max_files": meta.max_files,
             "truncated": meta.truncated,
             "provider": meta.provider,
             "contract": meta.contract,
+            "issues": meta.issues,
         },
         "events": {
             "stream": stream_status,

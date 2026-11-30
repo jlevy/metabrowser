@@ -46,7 +46,6 @@ from metabrowser.fs_paths import is_visible_segment
 from metabrowser.inventory_engine.contract import (
     MAX_ASSEMBLED_ROWS,
     MAX_CHANGE_PATHS,
-    MAX_ISSUE_DETAIL_BYTES,
     BoundaryMetrics,
     CatalogProjection,
     CatalogQuery,
@@ -106,6 +105,7 @@ from metabrowser.inventory_engine.contract import (
     VersionUnavailableError,
     WorkCounters,
     ascii_casefold,
+    bounded_issue_detail,
     catalog_terminal_suffix,
     inventory_scope_fingerprint,
     native_inventory_path,
@@ -199,17 +199,6 @@ _PAGE_MEMO_CAPACITY = 64
 _EVICTED_PAGE_TOKEN_MEMORY = 256
 # The provider contract this store implements, as diagnostics report it.
 _CONTRACT_ID = "inventory-provider-v1"
-
-
-def _bounded_issue_detail(detail: str) -> str:
-    """Keep provider diagnostics inside the contract's UTF-8 envelope."""
-
-    encoded = detail.encode("utf-8")
-    if len(encoded) <= MAX_ISSUE_DETAIL_BYTES:
-        return detail
-    suffix = b"..."
-    prefix = encoded[: MAX_ISSUE_DETAIL_BYTES - len(suffix)].decode("utf-8", errors="ignore")
-    return f"{prefix}{suffix.decode()}"
 
 
 # Rollup revisions come from one process-wide sequence rather than a
@@ -1445,7 +1434,7 @@ class _PythonInventoryStore:
             issues = (
                 InventoryIssue(
                     code=IssueCode.PROVIDER_FAILURE,
-                    detail=_bounded_issue_detail(self._last_error or "the Python walker failed"),
+                    detail=bounded_issue_detail(self._last_error or "the Python walker failed"),
                 ),
             )
         else:
@@ -1457,7 +1446,7 @@ class _PythonInventoryStore:
             issues += (
                 InventoryIssue(
                     code=IssueCode.OBSERVATION_GAP,
-                    detail=_bounded_issue_detail(
+                    detail=bounded_issue_detail(
                         self._watcher_detail or "filesystem observation stopped"
                     ),
                     transient=True,

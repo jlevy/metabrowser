@@ -27,10 +27,13 @@ the Python one included, so a host fix can be tested without fdu:
 Each opened handle also carries a fault seam, so relay recovery can be tested:
 :meth:`PerturbedHandle.fail_next_read` and :meth:`PerturbedHandle.fail_changes` raise
 a chosen exception, a `BaseException` that is not an `Exception` included, from the
-next read or from the change iterator, waking it if it is waiting, and
+next read or from the change iterator, waking it if it is waiting,
+:meth:`PerturbedHandle.hold_reads` makes chosen reads wait at the wrapped provider's door
+until released, so a read can still be in flight when its handle fails, and
 :meth:`PerturbedHandle.delay_close` makes its close take a while, as a poisoned native
 root's join can. The backend's :meth:`PerturbedBackend.fail_opens` makes its next opens
-raise, so a reopen can fail.
+raise, so a reopen can fail, and :meth:`PerturbedBackend.hold_opens` makes its next opens
+wait until the event it returns is set, as an open that hangs on a poisoned root does.
 
 The wrapper changes nothing else: projections, receipts, and states are the wrapped
 provider's own, and every perturbation is off by default.
@@ -40,7 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -114,14 +117,35 @@ class PerturbedBackend:
         self._inner = inner
         self._perturbation = perturbation
         self.handles: list[PerturbedHandle] = []
+        self.opens_attempted = 0
         self._open_faults: list[BaseException] = []
+        self._open_gate: asyncio.Event | None = None
 
     def fail_opens(self, *errors: BaseException) -> None:
         """Make the next ``len(errors)`` opens raise these errors, in order."""
 
         self._open_faults.extend(errors)
 
+    def hold_opens(self) -> asyncio.Event:
+        """Make every open from now on wait until the returned event is set.
+
+        A held open ignores cancellation, as a native open that never yields does, so
+        only a caller that abandons it is unblocked; setting the event lets each held
+        open finish, and a later open is not held.
+        """
+
+        gate = asyncio.Event()
+        self._open_gate = gate
+        return gate
+
     async def open(self, root: Path, config: InventoryConfig) -> PerturbedHandle:
+        self.opens_attempted += 1
+        gate = self._open_gate
+        if gate is not None:
+            if gate.is_set():
+                self._open_gate = None
+            else:
+                await _ignoring_cancellation(gate.wait())
         if self._open_faults:
             raise self._open_faults.pop(0)
         capacity = self._perturbation.replay_capacity
@@ -130,6 +154,19 @@ class PerturbedBackend:
         handle = PerturbedHandle(await self._inner.open(root, config), self._perturbation)
         self.handles.append(handle)
         return handle
+
+
+async def _ignoring_cancellation(waiting: Awaitable[object]) -> None:
+    """Wait for *waiting* to the end, however often the caller is cancelled meanwhile."""
+
+    task = asyncio.ensure_future(waiting)
+    while True:
+        try:
+            await asyncio.shield(task)
+            return
+        except asyncio.CancelledError:
+            if task.done():
+                raise
 
 
 class PerturbedHandle:
@@ -142,6 +179,8 @@ class PerturbedHandle:
         self._read_fault_matches: Callable[[ReadRequest], bool] = lambda _request: True
         self._changes_fault: BaseException | None = None
         self._changes_fault_armed = asyncio.Event()
+        self._read_gate: asyncio.Event | None = None
+        self._read_gate_matches: Callable[[ReadRequest], bool] = lambda _request: True
         self._close_delay_s = 0.0
         self.closed = False
 
@@ -161,6 +200,16 @@ class PerturbedHandle:
         self._read_fault = error
         self._read_fault_matches = matching
 
+    def hold_reads(
+        self, *, matching: Callable[[ReadRequest], bool] = lambda _request: True
+    ) -> asyncio.Event:
+        """Make each read that *matching* selects wait for the returned event first."""
+
+        gate = asyncio.Event()
+        self._read_gate = gate
+        self._read_gate_matches = matching
+        return gate
+
     def fail_changes(self, error: BaseException) -> None:
         """Make the change iterator raise *error* at once, or when it next starts."""
 
@@ -175,6 +224,9 @@ class PerturbedHandle:
             fault = None
         if fault is not None:
             raise fault
+        gate = self._read_gate
+        if gate is not None and self._read_gate_matches(request):
+            await gate.wait()
         unavailable = self._perturbation.unavailable
         if unavailable is not None and unavailable(request):
             raise VersionUnavailableError("the perturbed provider made this read unavailable")
