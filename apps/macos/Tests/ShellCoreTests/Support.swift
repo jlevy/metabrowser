@@ -115,12 +115,9 @@ func eventually(within limit: Duration = .seconds(30), _ condition: () -> Bool) 
     return condition()
 }
 
-/// A fresh directory under the system temporary directory, canonicalized.
-func temporaryDirectory(_ name: String = #function) throws -> URL {
-    // SwiftPM's macOS test runner can replace TMPDIR; preserve an explicit task scratch
-    // setting separately so local tests can keep their files on the external volume.
-    let temporary = ProcessInfo.processInfo.environment["METABROWSER_TEST_TMPDIR"] ?? FileManager.default.temporaryDirectory.path
-    let base = URL(filePath: FileChecks.canonicalPath(temporary), directoryHint: .isDirectory)
+/// A fresh directory under the given test scratch directory, canonicalized.
+func temporaryDirectory(_ name: String = #function, under parent: URL = FileManager.default.temporaryDirectory) throws -> URL {
+    let base = URL(filePath: FileChecks.canonicalPath(parent.path), directoryHint: .isDirectory)
     let safe = name.filter { $0.isLetter || $0.isNumber }
     let url = base.appending(path: "shellcore-\(safe)-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

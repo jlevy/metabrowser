@@ -406,10 +406,9 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
     /// "Click to add files": a file input asks the app for its panel, and gets the files
     /// the user chose.
     @Test func aFileInputOpensTheAppsPanel() async throws {
-        let directory = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appending(path: "attached.txt")
+        let file = FileManager.default.temporaryDirectory.appending(path: "mb-4wqh-\(UUID().uuidString).txt")
         try Data("attached".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
         let asked = Recorder<WebViewUI.Request>()
         let ui = WebViewUI(policy: { WebViewPolicy(site: .gitHub) }, 
             present: { request, answer in

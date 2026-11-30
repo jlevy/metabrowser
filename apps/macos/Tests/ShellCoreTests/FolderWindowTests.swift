@@ -76,7 +76,12 @@ import WebKit
     @Test(arguments: [false, true])
     func aRuntimeThatPassesSetupButCannotServeOffersDiagnosticFinderRecovery(forFile: Bool) async throws {
         await runAppKitEventLoop()
-        let directory = try temporaryDirectory()
+        // This fixture can use an external volume. Other fixtures exercise macOS
+        // home-folder and executable trust, which depend on the mount and its permissions.
+        let scratch = ProcessInfo.processInfo.environment["METABROWSER_TEST_TMPDIR"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        } ?? FileManager.default.temporaryDirectory
+        let directory = try temporaryDirectory(under: scratch)
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appending(path: "metab")
         try """

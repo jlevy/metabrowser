@@ -40,9 +40,9 @@ configuration and cache directories, and the event log.
 which the macOS app’s Help > Check Setup… decodes into one row each;
 `src/metabrowser/cli/doctor.py` documents the shape and each check.
 
-`git` here is
-[FAKE_GIT]`, which names the version `FAKE_GIT_VERSION`chooses, and`gh` is [FAKE_GH]`,
-so neither the host’s Git nor a signed-in `gh` decides the answer.
+`git` here is `tests/fixtures/doctor/git`, which names the version `FAKE_GIT_VERSION`
+chooses, and `gh` is `tests/fixtures/github-status/gh`, so neither the host’s Git nor a
+signed-in `gh` decides the answer.
 The frontmatter names configuration, cache, and state directories that do not exist and
 that metab can create, as on a Mac where `metab` has not run yet; the doctor creates
 neither. The other commands name theirs in the sandbox, or under `/nonexistent`, which
