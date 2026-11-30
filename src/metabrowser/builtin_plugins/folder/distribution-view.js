@@ -361,10 +361,15 @@ function toggleFamily(handle, key) {
       return;
     }
     handle.familyMotion = null;
-    clearFamilyMotion(motion);
     if (closing) {
-      updateRows(handle);
+      // Only these descendants were retained for their closing paint. A newer
+      // rollup may be waiting behind closed Details until the reader reopens it.
+      for (const row of motion.rows) {
+        row.tr.remove();
+        handle.rows.delete(row.key);
+      }
     }
+    clearFamilyMotion(motion);
   };
   const focused = document.activeElement;
   if (closing && focused && motion.rows.some((row) => row.tr.contains(focused))) {
@@ -652,6 +657,7 @@ function updateRows(handle, motion = null) {
         const metricCell = createMetricCell();
         tr.append(type, metricCell.cell);
         rowHandle = {
+          key: row.key,
           tr,
           icon,
           label,
@@ -769,7 +775,7 @@ function updateRows(handle, motion = null) {
 /** @typedef {(name: string) => string} CategoryIconResolver */
 /** @typedef {{state: "pending" | "failed" | "unavailable" | "populated" | "empty" | "ignored-only" | "zero-bytes" | "truncated", metric?: "files" | "size", rows: ReadonlyArray<SummaryRow>, legend?: ReadonlyArray<SummaryLegendEntry>, groups?: ReadonlyArray<SummaryGroup>, caption?: string, files?: number, bytes?: number, filesText?: string, allFilesText?: string, bytesText?: string, showIgnored?: boolean, ignoredFiles?: number, ignoredBytes?: number, ignoredFilesText?: string, ignoredBytesText?: string, ignoredFilePercent?: string, ignoredBytePercent?: string, ignoredFileShare?: number, ignoredByteShare?: number, scanning?: boolean, indexFailed?: boolean, indexedFiles?: number, maxFiles?: number, indexedFilesText?: string, maxFilesText?: string}} SummaryModel */
 /** @typedef {{body: HTMLTableSectionElement}} SummaryGroupHandle */
-/** @typedef {{tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
+/** @typedef {{key: string, tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
 /** @typedef {{key: string, closing: boolean, rows: SummaryRowHandle[], animations: Animation[]}} FamilyMotion */
 /** @typedef {import("./distribution-hover.js").DistributionHover} DistributionHover */
 /** @typedef {import("./distribution-legend.js").DistributionLegend} DistributionLegend */

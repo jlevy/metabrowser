@@ -592,10 +592,18 @@ try {
     for (const animation of overlap.handle.familyMotion.animations) animation.finish();
     const bodyHeight = () => overlap.handle.detailsBody.getBoundingClientRect().height;
     const beforeCleanup = bodyHeight();
+    const freshRows = overlap.children.map((_, i) => ({ ...base, key: "new-" + i, label: "new " + i }));
+    view.updateDistributionView(overlap.handle, { ...overlap.model, metric: "size", rows: freshRows });
     await frame();
     const afterCleanup = bodyHeight();
     assert(beforeCleanup > 0 && Math.abs(afterCleanup - beforeCleanup) <= 1 &&
       overlap.rows().length === 0, "family cleanup jumped the closing Details body: " + beforeCleanup + " to " + afterCleanup);
+    const paintedKeys = () => [...overlap.handle.table.querySelectorAll("[data-type-key]")].map(row => row.dataset.typeKey);
+    assert(paintedKeys().length === 1 && paintedKeys()[0] === overlap.family.key,
+      "a newer rollup replaced painted rows while Details was closing");
+    view.toggleDetails(overlap.handle);
+    assert(JSON.stringify(paintedKeys()) === JSON.stringify(freshRows.map(row => row.key)) &&
+      overlap.handle.metricHeader.textContent === "Bytes", "reopening Details did not draw the latest rollup");
     view.disposeDistributionView(overlap.handle);
     overlap.host.remove();
     const large = mount(view.FAMILY_MOTION_MAX_ROWS + 1);
