@@ -6516,12 +6516,21 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* Inline code reads at the size of its containing text, including headings
-   and smaller table cells. Rendered diff blocks use the same prose container.
-   Code under pre keeps the code block's typography. */
+/* In font-size, ex reads the parent's x-height. The same ratio converts
+   that height to a font size and scales the mono face back to it. */
+@supports (font-size-adjust: 0.5) {
+  :root {
+    --inline-code-x-height-ratio: 0.5;
+    --inline-code-font-size: calc(1ex / var(--inline-code-x-height-ratio));
+  }
+}
+
+/* Documents, messages, rendered diffs, and fallback Markdown share the
+   inline role. Code under pre uses the code block's typography. */
 .kpress-prose code:not(pre *),
 .md-body:not(.metabrowser-kpress-host) code:not(pre *) {
-  font-size: inherit;
+  font-size: var(--inline-code-font-size, inherit);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
 }
 
 /* A KPress document carries md-body as well as the host class. Scope the
