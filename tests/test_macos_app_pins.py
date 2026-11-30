@@ -106,18 +106,9 @@ def _minimum_metab() -> tuple[int, int, int]:
     return major, minor, patch
 
 
-def test_the_apps_minimum_metab_is_a_minor_release() -> None:
-    """The minimum is ``X.Y.0`` (``docs/publishing.md#choosing-a-version``), and a checkout
-    reports the next minor release as its development version, so it can meet it. With the
-    default patch bump a checkout past 0.12.0 reported ``0.12.1.devN``, below ``0.13.0``.
-    """
+def test_a_checkout_reports_the_next_minor_release() -> None:
+    """A checkout must meet a runtime requirement raised to the next minor release."""
 
-    minimum = _minimum_metab()
-    assert minimum[2] == 0, (
-        f"MetabRequirement.minimumRelease is {list(minimum)}, a patch release: a change "
-        "the app needs ships in a new minor or major release "
-        "(docs/publishing.md#choosing-a-version), so the minimum is X.Y.0"
-    )
     tool = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]
     assert tool["uv-dynamic-versioning"]["bump"] == {"enable": True, "index": 1}, (
         "a checkout must report the next minor release as its development version, so it "

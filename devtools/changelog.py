@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = "CHANGELOG.md"
 FRAGMENTS = "changelog.d"
 NATIVE_FRAGMENTS = "apps/macos/changelog.d"
+FRAGMENT_QUEUES = (FRAGMENTS, NATIVE_FRAGMENTS)
 FRAGMENTS_README = "README.md"
 UNRELEASED = "## Unreleased"
 # A bead ID such as `mb-a4fa`, or a short slug: lowercase words joined by hyphens.
@@ -339,7 +340,7 @@ def check(root: Path, against: str | None) -> list[str]:
         read_unreleased((root / CHANGELOG).read_text(encoding="utf-8"))
     except ChangelogError as error:
         problems.append(str(error))
-    for directory in (FRAGMENTS, NATIVE_FRAGMENTS):
+    for directory in FRAGMENT_QUEUES:
         for path in _fragment_paths(root, directory):
             try:
                 _load(path, directory)

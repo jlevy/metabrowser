@@ -475,12 +475,11 @@ flags in `CLIServeLaunch` and `MetabRequirement.requiredFlags`, asks it what a G
 link opens (`PresentDryRun`) and whether its cache holds a repository
 (`RepositoryCache`), and reads `GET /api/identity`;
 [the app’s contract](project/architecture/arch-app-contract.md) is the whole list.
-Metabrowser keeps no compatibility with an older app: change a flag or the route and the
-app in the same commit, and raise `MetabRequirement.minimumRelease` when the app needs
-the newer `metab`
-([the version floor](project/architecture/arch-macos-app.md#the-version-floor)). The
-release that carries such a change follows
-[Choosing a Version](publishing.md#choosing-a-version).
+Change an affected flag or route and the app in the same commit.
+Qualify each desktop alpha with the latest published CLI and set that version as the
+[app’s minimum](project/architecture/arch-macos-app.md#the-version-floor).
+[Choosing a Version](publishing.md#choosing-a-version) describes when the CLI release
+ships ahead of the app.
 
 **The one external artifact** is an exported File Rollup Format packet, which leaves the
 repository for another implementation.
@@ -671,7 +670,7 @@ paths, and other non-public residue, and checks the footer; `make lint-check` ru
 every change. Run it directly only when changing repository visibility:
 
 ```shell
-uv --config-file uv.toml run --frozen python devtools/public_hygiene.py
+uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
 ```
 
 What a document must never include is in
