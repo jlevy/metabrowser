@@ -133,8 +133,8 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-130-cli-0141-${CANDIDATE_SHA:0:12}-v0140
-          candidate_label=exp-130-cli-0141-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-131-cli-0141-${CANDIDATE_SHA:0:12}-v0140
+          candidate_label=exp-131-cli-0141-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
@@ -189,7 +189,7 @@ jobs:
             test "$("$support/browser-env/bin/metab" --version)" = "metab $expected"
             "${bench[@]}" serve --metab "$support/browser-env/bin/metab" \
               --artifact "$wheel" --build-ref "$ref" \
-              --tree "$support/project-10" --files "$count" --exp exp-130 --label "$label"
+              --tree "$support/project-10" --files "$count" --exp exp-131 --label "$label"
           }
 
           wait_for_http() {
