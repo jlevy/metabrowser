@@ -5,8 +5,13 @@ title: Thin fdu adapter with factory entry, flag, and extra (R10, R11, R14)
 kind: feature
 status: in_progress
 priority: 1
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/985
+    at: 2026-11-30T15:58:18.105Z
+delegate: claude-code@vm
 labels: []
 dependencies:
   - type: blocks
@@ -14,8 +19,11 @@ dependencies:
   - type: blocks
     target: is-01m7kp7s7mp21yntm16hx21cv6
 parent_id: is-01m0r8xt95921dabcddjjm7csf
+hold: null
+hold_until: null
 created_at: 2026-11-17T02:44:05.269Z
-updated_at: 2026-11-30T07:55:23.603Z
+updated_at: 2026-11-30T15:58:21.527Z
+started_at: 2026-11-30T15:58:21.527Z
 ---
 In one change: providers/fdu_inventory.py answering natively or failing typed per unsupported kind (D12), the fdu factory entry behind the selection surface from mb-d58g (adds only the enum member, a lazy import, and the 'known but not installed' typed error), the metabrowser[fdu] extra with exact pin, environment marker, and supply-chain review, and a Linux CI job running conformance, product suites and the digest differential. Moved-version route handling is done by mb-e19z (#520). Blocked upstream (2026-11-30 review): fdu refuses Metabrowser's schema-5 registry (F1), observed open fails with EACCES on any unreadable directory, and the open-time group mb-xd56. See docs/project/research/research-2026-11-17-fdu-backend-revisited.md, The Production Adapter, and docs/project/reviews/review-2026-11-30-fdu-integration.md.
 

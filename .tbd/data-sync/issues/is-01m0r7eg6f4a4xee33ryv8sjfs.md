@@ -5,7 +5,7 @@ title: Implement the pluggable inventory engine
 kind: epic
 status: in_progress
 priority: 1
-version: 37
+version: 39
 spec_path: docs/project/specs/active/plan-2026-08-23-pluggable-inventory-engine.md
 refs:
   - kind: pr
@@ -54,6 +54,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/983
     at: 2026-11-30T08:21:14.607Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/984
+    at: 2026-11-30T12:11:58.402Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/985
+    at: 2026-11-30T15:58:18.835Z
 labels:
   - linear
   - Feature
@@ -77,7 +83,7 @@ child_order_hints:
   - is-01m1mva118h2a2j3b8swefvk8y
   - is-01m7rwjtqep1zqb91jyq9pnxc9
 created_at: 2026-08-23T21:11:56.857Z
-updated_at: 2026-11-30T08:21:14.607Z
+updated_at: 2026-11-30T15:58:18.835Z
 extensions:
   linear:
     id: e8ad825b-dd2e-48f1-9eda-b392dc667ebf
