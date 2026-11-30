@@ -586,11 +586,15 @@ Native projections and cost, in the order of the
 whose U1 to U11 are that list’s and not the research’s measuring steps (where U3 is the
 paired campaign):
 
-- [ ] Make each composed kind native as soon as fdu can answer it exactly, pinned by the
-  same conformance cases and digests, and remove it from composition: Recent and the
-  filtered trees whose filter rejects symlinks on fdu 0.6.0, through `ReportProjection`;
-  D7’s contract change, which needs nothing from fdu; then grouped trees (U1 to U3),
-  navigation (U4), and the rollup (U4, U6, U10, and the node budget D22 leaves open).
+- [x] Make Recent native on fdu 0.6.0 through `ReportProjection`, composed only where no
+  report selection states its filter exactly or fdu’s work ceiling refuses it, with the
+  conformance registry’s Recent cases and the digest differential run against fdu’s own
+  answer (layer 4l, `mb-y9z6`).
+- [ ] Make each other composed kind native as soon as fdu can answer it exactly, pinned
+  by the same conformance cases and digests, and remove it from composition: the
+  filtered trees whose filter rejects symlinks on fdu 0.6.0; D7’s contract change, which
+  needs nothing from fdu; then grouped trees (U1 to U3), navigation (U4), and the rollup
+  (U4, U6, U10, and the node budget D22 leaves open).
   Delete the image, the projector’s use, and the composition counters when the last kind
   leaves, with a test that the adapter imports nothing from the Python provider.
 - [ ] As fdu releases the first-answers group (F10, F12, F14, F15) and then the rest of

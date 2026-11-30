@@ -7,8 +7,8 @@
   serves with Python instead.
   A `config.yml` that chooses fdu chooses it for every `metab` that reads that
   configuration directory, the macOS app’s servers included.
-  While it is experimental, fdu composes filtered and grouped trees, rollups, navigation
-  tallies, and Recent from one copy of its index, which answers a retryable
+  While it is experimental, fdu composes filtered and grouped trees, rollups, and
+  navigation tallies from one copy of its index, which answers a retryable
   `inventory_version_moved` while a file changes faster than that copy is made: on a
   folder of 50,000 files about half of such reads answered with one change a second and
   none with five, and on 300,000 none with one.

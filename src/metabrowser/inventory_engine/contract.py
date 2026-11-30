@@ -87,6 +87,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 from metabrowser.constants import LOGS_DIR, STATE_DIR
 from metabrowser.file_type_registry import (
+    FileTypeRegistry,
     FileTypeRegistryError,
     load_file_type_registry_document,
     load_file_type_registry_from_text,
@@ -122,6 +123,7 @@ DEFAULT_DISCOVERY_MAX_FILES = 500_000
 DEFAULT_QUERY_MAX_WORK = 1_000_000
 # Default and largest `count_cap`: past it a count is a proven lower bound, not exact.
 DEFAULT_COUNT_CAP = 10_000
+NANOSECONDS_PER_SECOND = 1_000_000_000
 MAX_COUNT_CAP = 1_000_000
 INVENTORY_SCOPE_IDENTITY_SCHEMA = "inventory-scope-v2"
 
@@ -1111,6 +1113,52 @@ class InventoryFilter:
             raise ValueError("a recency filter requires as_of_ns")
         if self.as_of_ns is not None:
             _require_positive(self.as_of_ns, "as_of_ns")
+
+    # The edges of the filter's time window, each the one every provider cuts at: a
+    # provider that rounded one differently would keep a file another drops.
+
+    @property
+    def recency_cutoff_ns(self) -> int | None:
+        """The oldest mtime the recency window keeps, or ``None`` without one."""
+
+        return _seconds_before(self.as_of_ns, self.recency_seconds)
+
+    @property
+    def band_cutoff_ns(self) -> int | None:
+        """The oldest mtime the age band keeps, its near edge, or ``None``."""
+
+        return _seconds_before(self.as_of_ns, self.band_within_seconds)
+
+    @property
+    def floor_ns(self) -> int | None:
+        """The age band's far edge: it keeps mtimes before this, or ``None``."""
+
+        return _seconds_before(self.as_of_ns, self.older_than_seconds)
+
+
+def _seconds_before(as_of_ns: int | None, seconds: float | None) -> int | None:
+    if as_of_ns is None or seconds is None:
+        return None
+    return as_of_ns - int(seconds * NANOSECONDS_PER_SECOND)
+
+
+def extension_matches_by_suffix(registry: FileTypeRegistry, extension: str) -> bool:
+    """Whether a filter's *extension* keeps a file whose logical extension ends with
+    it, rather than only one whose logical extension is it: an extension the registry
+    files under a family, as `.zip` keeps `release.v2.zip`. Every provider's filter
+    reads this one rule."""
+
+    match = registry.match("", extension)
+    return match is not None and match.kind.family_id is not None
+
+
+def bounded_count(total: int, count_cap: int, returned: int) -> CountResult:
+    """*total* as a count result under *count_cap*: exact up to the cap, and past it
+    the strongest lower bound already proved, the cap or the *returned* rows."""
+
+    if total <= count_cap:
+        return CountResult(CountKind.EXACT, total)
+    return CountResult(CountKind.AT_LEAST, max(count_cap, returned))
 
 
 @dataclass(frozen=True, slots=True)

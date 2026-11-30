@@ -232,6 +232,7 @@ exclude = [
     "explorations/fdu-inventory-adapter",
     "explorations/fdu-provider-spike",
     "src/metabrowser/inventory_engine/providers/fdu_inventory.py",
+    "tests/test_fdu_native.py",
     "tests/test_fdu_provider.py",
 ]
 typeCheckingMode = "strict"

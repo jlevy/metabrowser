@@ -35,7 +35,9 @@ _VISIBLE_HIDDEN = frozenset({LOGS_DIR, STATE_DIR})
 
 # Bounds aggregate and filter cardinality while retaining common compound
 # formats such as source maps, declaration files, and compressed artifacts.
-_MAX_LOGICAL_EXTENSION_COMPONENTS = 2
+MAX_LOGICAL_EXTENSION_COMPONENTS = 2
+# The longest one component of a logical extension may be, lowercased.
+MAX_LOGICAL_EXTENSION_COMPONENT_CHARS = 12
 
 
 def is_visible(name: str, hidden_allowlist: Collection[str] | None = None) -> bool:
@@ -88,12 +90,24 @@ def derive_ext(name: str) -> str:
     if len(parts) <= 1:
         return ""
     tail_parts: list[str] = []
-    for part in reversed(parts[1:][-_MAX_LOGICAL_EXTENSION_COMPONENTS:]):
-        normalized = part.lower()
-        if 0 < len(normalized) <= 12 and normalized.isascii() and normalized.isalnum():
-            tail_parts.append(normalized)
+    for part in reversed(parts[1:][-MAX_LOGICAL_EXTENSION_COMPONENTS:]):
+        if is_logical_extension_component(part):
+            tail_parts.append(part.lower())
         else:
             break
     if not tail_parts:
         return ""
     return "." + ".".join(reversed(tail_parts))
+
+
+def is_logical_extension_component(part: str) -> bool:
+    """Whether one dot-separated *part* of a name can be a component of its logical
+    extension (:func:`derive_ext`): one to ``MAX_LOGICAL_EXTENSION_COMPONENT_CHARS``
+    ASCII letters and digits, in any case."""
+
+    normalized = part.lower()
+    return (
+        0 < len(normalized) <= MAX_LOGICAL_EXTENSION_COMPONENT_CHARS
+        and normalized.isascii()
+        and normalized.isalnum()
+    )

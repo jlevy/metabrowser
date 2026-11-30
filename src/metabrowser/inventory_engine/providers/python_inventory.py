@@ -108,8 +108,10 @@ from metabrowser.inventory_engine.contract import (
     WatchState,
     WorkCounters,
     ascii_casefold,
+    bounded_count,
     bounded_issue_detail,
     catalog_terminal_suffix,
+    extension_matches_by_suffix,
     inventory_scope_fingerprint,
     native_inventory_path,
 )
@@ -881,14 +883,6 @@ def _catalog_selection(query: CatalogQuery) -> tuple[object, ...]:
         query.size_less_than,
         query.count_cap,
     )
-
-
-def _bounded_count(total: int, count_cap: int, returned: int) -> CountResult:
-    """Report an exact count or the strongest lower bound already proved."""
-
-    if total <= count_cap:
-        return CountResult(CountKind.EXACT, total)
-    return CountResult(CountKind.AT_LEAST, max(count_cap, returned))
 
 
 def projection_rows(projection: ProjectionResult) -> int:
@@ -2458,7 +2452,7 @@ class _PythonInventoryStore:
             records = tuple(selected_records)
             page = records[: query.max_rows]
             next_offset = len(page)
-            total_matches = _bounded_count(len(records), query.count_cap, len(page))
+            total_matches = bounded_count(len(records), query.count_cap, len(page))
             next_page = uuid.uuid4().hex if next_offset < len(records) else None
             if next_page is not None:
                 with self._page_lock:
@@ -2744,25 +2738,13 @@ class _PythonInventoryStore:
             semantic_suffixes=tuple(
                 extension
                 for extension in extensions
-                if self._registry_family_id(extension) is not None
+                if extension_matches_by_suffix(self._registry, extension)
             ),
             filenames=frozenset(ascii_casefold(value) for value in selection.filenames),
             type_families=frozenset(selection.type_families),
-            cutoff_ns=(
-                selection.as_of_ns - int(selection.recency_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.recency_seconds is not None
-                else None
-            ),
-            band_cutoff_ns=(
-                selection.as_of_ns - int(selection.band_within_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.band_within_seconds is not None
-                else None
-            ),
-            floor_ns=(
-                selection.as_of_ns - int(selection.older_than_seconds * _NANOSECONDS_PER_SECOND)
-                if selection.as_of_ns is not None and selection.older_than_seconds is not None
-                else None
-            ),
+            cutoff_ns=selection.recency_cutoff_ns,
+            band_cutoff_ns=selection.band_cutoff_ns,
+            floor_ns=selection.floor_ns,
             type_group=selection.type_group,
             group_by_extension={},
             minimum_size=selection.minimum_size,
@@ -2871,7 +2853,7 @@ class _PythonInventoryStore:
                 RecentRecord(entry.path, entry.ext, entry.size, entry.mtime_ns, entry.gitignored)
                 for entry in capped
             ),
-            total_matches=_bounded_count(total, query.count_cap, len(capped)),
+            total_matches=bounded_count(total, query.count_cap, len(capped)),
             gitignored_directories=tuple(sorted(ignored_directories)),
         )
 

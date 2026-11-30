@@ -10,12 +10,14 @@ What answers what, every read at one fdu version:
 
 - **Native**: the checkpoint (``state()``), ``EntryQuery`` (``Lookup``),
   ``DirectoryQuery`` (``Tree`` and ``Continue``), ``CatalogQuery`` (``Flat`` and
-  ``Aggregate`` chained), state, changes, refresh, prioritize, and close.
-- **Composed** (decision D12, a temporary bridge): ``FilteredTreeQuery``,
-  ``GroupedTreeQuery``, ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, whose
-  native mappings through fdu's ``ReportProjection`` have not landed (the engine
-  document's "Target Architecture"). A read of one materializes every entry of its exact
-  native version as one image
+  ``Aggregate`` chained), ``RecentQuery`` (``ReportProjection``'s ``recent`` view, in the
+  read's first native call; ``_native_recent``), state, changes, refresh, prioritize, and
+  close.
+- **Composed** (decision D12, a temporary bridge): ``COMPOSED_KINDS``, whose native
+  mappings through fdu's ``ReportProjection`` have not landed (the engine document's
+  "Target Architecture"), and a Recent whose filter no report selection states exactly
+  or that fdu's report work ceiling refuses. A read of one materializes every entry of
+  its exact native version as one image
   (``Flat`` pages of full rows, each read with ``expected=`` that version, so no image
   mixes versions) and asks the Python provider's projections of it
   (:class:`~metabrowser.inventory_engine.providers.python_inventory.ImageProjector`). A
@@ -55,9 +57,15 @@ import fdu as fdu_package
 from fdu import opened as fdu
 
 from metabrowser.file_type_registry import FileTypeRegistry, load_file_type_registry_from_text
+from metabrowser.fs_paths import (
+    MAX_LOGICAL_EXTENSION_COMPONENTS,
+    derive_ext,
+    is_logical_extension_component,
+)
 from metabrowser.inventory_engine.contract import (
     MAX_CHANGE_PATHS,
     MAX_INVENTORY_ISSUES,
+    NANOSECONDS_PER_SECOND,
     BoundaryMetrics,
     CatalogProjection,
     CatalogQuery,
@@ -78,16 +86,20 @@ from metabrowser.inventory_engine.contract import (
     EntryProjection,
     EntryQuery,
     EntryType,
+    FilteredTreeQuery,
     Freshness,
+    GroupedTreeQuery,
     IndexProgress,
     IndexState,
     InventoryClosedError,
     InventoryConfig,
     InventoryContractError,
     InventoryEntry,
+    InventoryFilter,
     InventoryIssue,
     IssueCode,
     LifecyclePhase,
+    NavigationQuery,
     PriorityRequest,
     ProjectionResult,
     ProviderDiagnostics,
@@ -97,20 +109,28 @@ from metabrowser.inventory_engine.contract import (
     ReadQuery,
     ReadRequest,
     ReadResult,
+    RecentProjection,
+    RecentQuery,
+    RecentRecord,
     RefreshReceipt,
     RefreshRequest,
+    RollupQuery,
     SourceKind,
     VersionUnavailableError,
     WatchMode,
     WatchState,
     WorkCounters,
+    ascii_casefold,
+    bounded_count,
     bounded_issue_detail,
     canonical_inventory_path,
+    extension_matches_by_suffix,
     inventory_scope_fingerprint,
+    native_inventory_name,
     native_inventory_path,
+    require_canonical_inventory_path,
 )
 from metabrowser.inventory_engine.providers.python_inventory import (
-    COMPOSED_QUERY_TYPES,
     ComposedQuery,
     ImageProjector,
     ProjectorImage,
@@ -166,7 +186,7 @@ CHANGE_POLL_S: Final = 0.25
 # to on a 20,000-file synthetic corpus (2026-11-30): at 2 versions a second every
 # composed read completed, the slowest in 2.1 s, building one image in about 0.5 s; at 15
 # a second none did, since an image takes longer than a version lives, and no budget
-# would help (mb-5f6h patches the image from the journal instead). The budget is past
+# would help; a kind answered natively needs none, being one read. The budget is past
 # the slow case that succeeds. The envelope this leaves is in the engine document.
 RETRY_FIRST_S: Final = 0.005
 RETRY_MAX_S: Final = 0.2
@@ -183,6 +203,20 @@ RETRY_BUDGET_S: Final = 5.0
 READ_WORKERS: Final = 4
 CHAIN_WORKERS: Final = 2
 COMPOSE_WORKERS: Final = 2
+# The kinds this adapter composes from one image at one version, the bridge decision D12
+# allows until each kind's native mapping lands: the list only shrinks. Recent left it
+# for fdu's `ReportProjection`, and is composed only when no report selection states its
+# filter exactly (`_report_selection`) or fdu's report work ceiling refuses it
+# (`_native_recent`).
+COMPOSED_KINDS: Final[tuple[type[ComposedQuery], ...]] = (
+    FilteredTreeQuery,
+    GroupedTreeQuery,
+    RollupQuery,
+    NavigationQuery,
+)
+# The kinds whose read visits the whole index, natively or composed: they take the
+# compose pool, so a plain read never waits for a worker behind one.
+_WHOLE_INDEX_KINDS: Final[tuple[type[ComposedQuery], ...]] = (*COMPOSED_KINDS, RecentQuery)
 # The probe that decides `empty` for a directory holding no file: `Tree` pages of its
 # whole subtree, as large as fdu allows, so that one page nearly always ends the probe
 # and a probe a leaf stops early rarely leaves a continuation record behind to evict
@@ -384,6 +418,233 @@ def _translate[T](function: Callable[..., T], /, *args: object, **kwargs: object
         if isinstance(error, Exception):
             raise
         raise ProviderFailureError("fdu panicked") from error
+
+
+# ── Report selections: a contract filter as fdu's own ─────────────────────────────────
+
+
+# fdu's glob language (`crates/fdu-core/src/query/query_glob.rs`): these characters are
+# syntax unless escaped with `\`, which escapes any character.
+_GLOB_SYNTAX: Final = frozenset("*?[]{}\\,")
+# fdu holds a time window's edges as signed 64-bit nanoseconds; a filter whose edge falls
+# outside is composed rather than clamped.
+_NATIVE_INSTANTS: Final = range(-(2**63), 2**63)
+
+
+def _glob_literal(text: str) -> str:
+    return "".join(
+        "\\" + character if character in _GLOB_SYNTAX else character for character in text
+    )
+
+
+def _glob_folded(text: str) -> str:
+    """*text* as a glob that matches it in any ASCII letter case, which is how
+    `ascii_casefold` compares: other characters match only themselves."""
+
+    return "".join(
+        f"[{character.lower()}{character.upper()}]"
+        if character.isascii() and character.isalpha()
+        else _glob_literal(character)
+        for character in text
+    )
+
+
+def _portable(canonical: str) -> str:
+    """A whole canonical spelling as fdu's portable one, the inverse of
+    `_canonical_portable`: the two escape `%` and undecodable bytes alike, and only the
+    canonical one escapes a POSIX backslash (D10). Every `%` in a canonical spelling starts
+    an escape, so a `%5C` found in it is the backslash's."""
+
+    return canonical.replace("%5C", "\\")
+
+
+def _instant(nanoseconds: int) -> str:
+    """An instant as fdu's time grammar spells it exactly: `@` seconds since the epoch with
+    nine fractional digits (`query_values.rs`, `parse_when`), so a window edge keeps every
+    nanosecond, which a `datetime` would floor to the microsecond."""
+
+    sign = "-" if nanoseconds < 0 else ""
+    seconds, fraction = divmod(abs(nanoseconds), NANOSECONDS_PER_SECOND)
+    return f"@{sign}{seconds}.{fraction:09d}"
+
+
+@dataclass(frozen=True, slots=True)
+class _NameMatch:
+    """One extension or filename a filter keeps, as a rule over one name: ending with
+    `text` and longer than it (`suffix`), or equal to it (not `suffix`), in any ASCII
+    letter case."""
+
+    text: str
+    suffix: bool
+
+    def pattern(self) -> str:
+        """The rule as a glob over one name component."""
+
+        return f"?*{_glob_folded(self.text)}" if self.suffix else _glob_folded(self.text)
+
+    def starting_with(self, start: str) -> list[str]:
+        """Globs over one name component for the names that begin with *start*, exactly
+        as written, and keep this rule: the intersection of the two, which fdu's selection
+        cannot state, since its patterns are alternatives."""
+
+        literal = _glob_literal(start)
+        if not self.suffix:
+            if len(start) > len(self.text) or ascii_casefold(start) != self.text[: len(start)]:
+                return []
+            return [literal + _glob_folded(self.text[len(start) :])]
+        patterns = [f"{literal}{'*' if start else '?*'}{_glob_folded(self.text)}"]
+        # Or the start's end is the suffix's beginning: `a.p` and `.py` meet in `a.py`.
+        for overlap in range(1, min(len(self.text), len(start)) + 1):
+            if len(start) > overlap and ascii_casefold(start[-overlap:]) == self.text[:overlap]:
+                patterns.append(literal + _glob_folded(self.text[overlap:]))
+        return patterns
+
+
+def _name_matches(
+    selection: InventoryFilter, registry: FileTypeRegistry
+) -> tuple[_NameMatch, ...] | None:
+    """The filter's extensions and filenames as name rules, or `None` when a glob cannot
+    state one of them exactly.
+
+    The Python provider keeps a file whose logical extension (`derive_ext`) is one of the
+    extensions, or ends with one the registry matches by suffix
+    (`extension_matches_by_suffix`), or whose name is one of the filenames, in any ASCII
+    case. A suffix rule states that exactly for an extension of one or two logical
+    components that is matched by suffix, or of two (which only a whole two-component
+    logical extension can end with): the names ending with it, and longer than it, are
+    the names whose logical extension ends with it. An extension of one component that is
+    matched only whole is not: `model.v3.qqq` ends with `.qqq` and has `.v3.qqq`. Nor is
+    a malformed one, nor a filename that holds `%` or a backslash, whose canonical and
+    portable spellings differ.
+    """
+
+    matches: list[_NameMatch] = []
+    for value in selection.extensions:
+        extension = ascii_casefold(value)
+        components = extension[1:].split(".") if extension.startswith(".") else []
+        if not (
+            0 < len(components) <= MAX_LOGICAL_EXTENSION_COMPONENTS
+            and all(is_logical_extension_component(component) for component in components)
+        ):
+            return None
+        if len(components) == 1 and not extension_matches_by_suffix(registry, extension):
+            return None
+        matches.append(_NameMatch(extension, suffix=True))
+    for value in selection.filenames:
+        name = ascii_casefold(value)
+        if not name or any(character in name for character in "/%\\"):
+            return None
+        matches.append(_NameMatch(name, suffix=False))
+    return tuple(matches)
+
+
+def _prefix_patterns(prefix: str, matches: tuple[_NameMatch, ...]) -> list[str]:
+    """Anchored globs over portable paths for the canonical paths that start with
+    *prefix*, a raw string as `RecentQuery.prefix` is, and whose name keeps one of
+    *matches* (any name, when there are none); empty when no canonical path does.
+
+    Every component before the prefix's last `/` must match whole, and the last must
+    begin with what follows it: a path deeper than the prefix's components keeps its rule
+    in its own name, and one ending there keeps both in one name (`starting_with`). A
+    prefix that ends inside an escape can go on as more than one portable spelling: `%`
+    as `%25` and the undecodable `%80` to `%FF`, which fdu spells the same, or as `%5C`,
+    which fdu spells as a backslash; `%5` only as the backslash.
+    """
+
+    folder, slash, tail = prefix.rpartition("/")
+    if slash:
+        try:
+            require_canonical_inventory_path(folder, "prefix", allow_root=False)
+        except ValueError:
+            return []
+    body, endings = tail, ("",)
+    cut = tail.rfind("%")
+    if cut >= 0 and len(tail) - cut < 3:
+        body, partial = tail[:cut], tail[cut:]
+        if partial == "%":
+            endings = ("%", "\\")
+        elif partial == "%5":
+            endings = ("\\",)
+        elif partial[1] in "289ABCDEF":
+            endings = (partial,)
+        else:
+            return []
+    if body and native_inventory_name(body) is None:
+        return []
+    base = "/" + "".join(f"{_glob_literal(part)}/" for part in _portable(folder).split("/") if part)
+    patterns: list[str] = []
+    for start in (_portable(body) + ending for ending in endings):
+        if not matches:
+            patterns.append(f"{base}{_glob_literal(start)}*/**")
+        for match in matches:
+            patterns.append(f"{base}{_glob_literal(start)}*/**/{match.pattern()}")
+            patterns.extend(base + pattern for pattern in match.starting_with(start))
+    return patterns
+
+
+@dataclass(frozen=True, slots=True)
+class _ReportSelection:
+    """A contract filter as fdu's report selection, or `selection` `None` when the filter
+    keeps nothing, so nothing need be read."""
+
+    selection: fdu_package.Selection | None
+
+
+def _report_selection(
+    selection: InventoryFilter,
+    registry: FileTypeRegistry,
+    *,
+    kinds: tuple[fdu.EntryKind, ...],
+    limit: int | fdu.Bound,
+    prefix: str = "",
+) -> _ReportSelection | None:
+    """*selection* over entries of *kinds* as one fdu report selection that keeps exactly
+    what the Python provider keeps, or `None` when fdu 0.6.0 cannot state it, so the kind
+    is composed instead.
+
+    A type group or family has no fdu predicate (U2), a name rule may have no glob
+    (`_name_matches`), and a time edge may fall outside fdu's range; everything else maps:
+    `include_ignored=False` is `ignored=exclude`, which prunes an ignored folder's
+    subtree as the Python provider's effective flag does; the recency window and the age
+    band's near edge are an inclusive `since`, and its far edge an exclusive `before`, to
+    the nanosecond (`_instant`); `minimum_size` is `min_size` in apparent bytes.
+    """
+
+    if selection.type_group is not None or selection.type_families:
+        return None
+    matches = _name_matches(selection, registry)
+    if matches is None:
+        return None
+    since = max(
+        (
+            edge
+            for edge in (selection.recency_cutoff_ns, selection.band_cutoff_ns)
+            if edge is not None
+        ),
+        default=None,
+    )
+    before = selection.floor_ns
+    if any(edge is not None and edge not in _NATIVE_INSTANTS for edge in (since, before)):
+        return None
+    if prefix:
+        include = tuple(_prefix_patterns(prefix, matches))
+        if not include:
+            return _ReportSelection(None)
+    else:
+        include = tuple(match.pattern() for match in matches)
+    return _ReportSelection(
+        fdu_package.Selection(
+            include=include,
+            min_size=selection.minimum_size,
+            since=None if since is None else _instant(since),
+            before=None if before is None else _instant(before),
+            kinds=kinds,
+            limit=limit,
+            size=fdu_package.SizeMetric.APPARENT,
+            time=fdu_package.TimeBasis.MODIFIED,
+            ignored=None if selection.include_ignored else fdu_package.IgnoredEntries.EXCLUDE,
+        )
+    )
 
 
 def _work(native: fdu.Work) -> WorkCounters:
@@ -1111,7 +1372,7 @@ class FduInventoryHandle:
         return replace(result, metrics=metrics)
 
     def _executor_for(self, request: ReadRequest) -> ThreadPoolExecutor:
-        if any(isinstance(query, COMPOSED_QUERY_TYPES) for query in request.queries):
+        if any(isinstance(query, _WHOLE_INDEX_KINDS) for query in request.queries):
             return self._compose_executor
         if any(
             isinstance(query, CatalogQuery)
@@ -1207,9 +1468,26 @@ class FduInventoryHandle:
         if not request.queries:
             return self._checkpoint(index, expected)
 
-        composed = [query for query in request.queries if isinstance(query, COMPOSED_QUERY_TYPES)]
-        wants_root = bool(composed) or any(
-            isinstance(query, DiagnosticsQuery) for query in request.queries
+        # Each native Recent's report projections, empty when it keeps nothing; a Recent
+        # no report selection states exactly is composed.
+        reports: dict[str, list[fdu.Projection]] = {}
+        composed: list[ComposedQuery] = []
+        for query in request.queries:
+            if isinstance(query, COMPOSED_KINDS):
+                composed.append(query)
+            elif isinstance(query, RecentQuery):
+                projections_for = self._recent_reports(query)
+                if projections_for is None:
+                    composed.append(query)
+                else:
+                    reports[query.query_id] = projections_for
+        # The root's `Lookup` rides along wherever a composed read may need the image's
+        # root at this version: a native Recent that fdu's work ceiling refuses is
+        # composed after this call (`_native_recent`).
+        wants_root = (
+            bool(composed)
+            or bool(reports)
+            or any(isinstance(query, DiagnosticsQuery) for query in request.queries)
         )
         catalogs = sum(isinstance(query, CatalogQuery) for query in request.queries)
         listings = any(isinstance(query, (EntryQuery, DirectoryQuery)) for query in request.queries)
@@ -1249,6 +1527,9 @@ class FduInventoryHandle:
                     projections.append(self._catalog_first(query))
                 else:
                     plan.append((query, _OWN_READ))
+            elif isinstance(query, RecentQuery) and reports.get(query.query_id):
+                plan.append((query, len(projections)))
+                projections.extend(reports[query.query_id])
             else:
                 plan.append((query, _UNASKED))
 
@@ -1297,6 +1578,23 @@ class FduInventoryHandle:
                 )
                 results[query.query_id] = projection
                 work = _sum_work(work, extra)
+            elif isinstance(query, RecentQuery) and query.query_id in reports:
+                answered_reports = (
+                    first.results[position : position + len(reports[query.query_id])]
+                    if position >= 0
+                    else ()
+                )
+                native = self._native_recent(
+                    index,
+                    query,
+                    answered_reports,
+                    version=version,
+                    total_entries=diagnostics.entries if diagnostics is not None else 0,
+                )
+                if native is None:
+                    composed.append(query)
+                else:
+                    results[query.query_id] = native
         if probe:
             results = self._with_probed_empty(results, self._probe_empty(index, probe, version))
 
@@ -1333,6 +1631,197 @@ class FduInventoryHandle:
             projections=ordered,
             work=work,
         )
+
+    # Native Recent ------------------------------------------------------------------
+
+    def _recent_reports(self, query: RecentQuery) -> list[fdu.Projection] | None:
+        """The report projections that answer *query*: fdu's `recent` view of its files
+        with ignored entries excluded, and with them included a second of the ignored
+        ones only, which rank after every other (the Python provider's order); empty when
+        its prefix or filter keeps nothing; `None` when no report selection states its
+        filter exactly, so it is composed.
+
+        Each report's own work bound is fdu's ceiling: the contract's limit is decided
+        from the entry count (`_native_recent`), as the Python provider decides it.
+        """
+
+        mapped = _report_selection(
+            query.filter,
+            self._registry,
+            kinds=(fdu.EntryKind.FILE,),
+            limit=query.max_rows,
+            prefix=query.prefix,
+        )
+        if mapped is None:
+            return None
+        if mapped.selection is None:
+            return []
+        partitions = [fdu_package.IgnoredEntries.EXCLUDE]
+        if query.filter.include_ignored:
+            partitions.append(fdu_package.IgnoredEntries.ONLY)
+        return [
+            fdu.ReportProjection(
+                fdu_package.Query(
+                    views=(fdu_package.View.RECENT,),
+                    selection=replace(mapped.selection, ignored=ignored),
+                ),
+                max_work=NATIVE_MAX_PAGE_WORK,
+            )
+            for ignored in partitions
+        ]
+
+    def _native_recent(
+        self,
+        index: fdu.OpenedIndex,
+        query: RecentQuery,
+        answered: Sequence[fdu.ProjectionResult],
+        *,
+        version: fdu.EngineVersion,
+        total_entries: int,
+    ) -> ProjectionResult | None:
+        """*query* from its reports, *answered* at *version*, or `None` when fdu's work
+        ceiling refused one although the contract answers, so it is composed.
+
+        The contract's limit falls where the Python provider's does: a root of more
+        entries than `max_work` answers the typed limit, charged at the bound. The rows
+        are the unignored partition's newest and then the ignored one's, each in fdu's
+        newest-first, path-ordered rank, cut at `max_rows` and returned newest first then
+        by canonical path; the count is both partitions' totals under the cap. Each row's
+        logical extension is `derive_ext` of its name, as the Python provider derives
+        it, and the ignored folders above the rows are read by `_ignored_ancestors`.
+        """
+
+        if total_entries > query.max_work:
+            return QueryLimitProjection(
+                query_id=query.query_id,
+                query_kind=QueryKind.RECENT,
+                max_work=query.max_work,
+                rows_visited=query.max_work,
+            )
+        rows: list[fdu_package.FileRow] = []
+        total = 0
+        for result in answered:
+            if isinstance(result, fdu.LimitResult):
+                self._count("recent_ceiling_fallbacks")
+                return None
+            if not isinstance(result, fdu.ReportResult):
+                raise InventoryContractError("fdu answered a recent report with another projection")
+            section = next(
+                (
+                    item
+                    for item in result.value.sections
+                    if isinstance(item, fdu_package.FilesSection)
+                ),
+                None,
+            )
+            if section is None:
+                raise InventoryContractError("fdu's recent report carried no file rows")
+            rows.extend(section.files)
+            total += section.bound.total if section.bound is not None else len(section.files)
+        records = sorted(
+            (self._recent_record(row) for row in rows[: query.max_rows]),
+            key=lambda record: (-record.mtime_ns, record.path),
+        )
+        self._count("native_recent")
+        return RecentProjection(
+            query_id=query.query_id,
+            entries=tuple(records),
+            total_matches=bounded_count(total, query.count_cap, len(records)),
+            gitignored_directories=self._ignored_ancestors(
+                index, [record.path for record in records if record.gitignored], version=version
+            ),
+        )
+
+    def _recent_record(self, row: fdu_package.FileRow) -> RecentRecord:
+        path = self._canonical(row.path)
+        if not path:
+            raise InventoryContractError("fdu returned a recent row outside the root")
+        return RecentRecord(
+            path=path,
+            ext=derive_ext(path.rpartition("/")[2]),
+            size=row.bytes,
+            mtime_ns=row.mtime_ns,
+            gitignored=bool(row.ignored),
+        )
+
+    def _ignored_ancestors(
+        self, index: fdu.OpenedIndex, paths: Sequence[str], *, version: fdu.EngineVersion
+    ) -> tuple[str, ...]:
+        """The ignored folders above *paths*, ignored rows of a read at *version*, as
+        they were at that version.
+
+        Only an ignored row has one: every descendant of an ignored folder is ignored in
+        fdu (`query_subtrees.rs`, `measure`). fdu 0.6.0's report rows do not say which of
+        their ancestors is, so each is looked up, `NATIVE_MAX_PROJECTIONS` to a native
+        read. Those reads are not pinned to *version*: a writer that waited for the
+        report's walk commits as soon as it ends, so a pinned read would fail whenever
+        the files change. A read that finds the version moved instead asks fdu's journal
+        what changed since *version*, and the flags stand when nothing could have changed
+        one: no folder among them was made or removed, and no change reclassified,
+        invalidated, or touched a `.gitignore` anywhere. Otherwise, or when an ancestor
+        is gone, the read starts over.
+        """
+
+        ancestors = sorted(
+            {ancestor for path in paths for ancestor in _ancestors(path) if ancestor}
+        )
+        if not ancestors:
+            return ()
+        ignored: dict[str, bool] = {}
+        moved = False
+        for offset in range(0, len(ancestors), NATIVE_MAX_PROJECTIONS):
+            chunk = ancestors[offset : offset + NATIVE_MAX_PROJECTIONS]
+            lookups: list[fdu.Projection] = []
+            for path in chunk:
+                native = native_inventory_path(path)
+                if native is None:  # pragma: no cover - fdu's rows have native names
+                    raise InventoryContractError("a recent row's folder has no native spelling")
+                lookups.append(fdu.Lookup(native))
+            response = _translate(index.read, *lookups)
+            self._remember(response.version)
+            self._count("recent_ancestor_reads")
+            moved = moved or response.version.sequence != version.sequence
+            for path, result in zip(chunk, response.results, strict=True):
+                entry = result.value.value if isinstance(result, fdu.LookupResult) else None
+                if entry is None:
+                    raise _VersionMovedError()
+                ignored[path] = entry.ignored
+        if moved and not self._ancestors_unchanged(index, version, frozenset(ancestors)):
+            raise _VersionMovedError()
+        return tuple(path for path in ancestors if ignored[path])
+
+    def _ancestors_unchanged(
+        self, index: fdu.OpenedIndex, since: fdu.EngineVersion, paths: frozenset[str]
+    ) -> bool:
+        """Whether no commit after *since* can have changed whether a folder in *paths*
+        is ignored, by fdu's journal: none made or removed one, and none reclassified,
+        invalidated, or changed a `.gitignore`. A journal that no longer reaches *since*
+        cannot say, so it is `False`."""
+
+        self._count("recent_ancestor_checks")
+        try:
+            poll = _translate(index.changes, since, timeout=0)
+        except VersionUnavailableError:
+            return False
+        outcome = poll.outcome
+        if outcome.kind is fdu.ChangeOutcomeKind.IDLE:
+            return True
+        if outcome.kind is not fdu.ChangeOutcomeKind.CHANGES or (
+            outcome.impact is not None and outcome.impact.all_dirty
+        ):
+            return False
+        for commit in outcome.commits:
+            for change in commit.changes:
+                if change.kind is fdu.EffectiveChangeKind.UPDATED:
+                    continue
+                if change.kind not in {
+                    fdu.EffectiveChangeKind.INSERTED,
+                    fdu.EffectiveChangeKind.REMOVED,
+                }:
+                    return False
+                if self._canonical(change.path) in paths:
+                    return False
+        return True
 
     def _directory_first(self, query: DirectoryQuery) -> fdu.Projection:
         page = fdu.Page(
@@ -1807,9 +2296,8 @@ class FduInventoryHandle:
         """The image of *version*: the one held, when it is that version's, or a new one.
 
         The image held before, of another version, is released first, so at most one is in
-        memory. Called with `_projector_lock` held. Rebuilding is what makes churn this
-        provider's limit; patching the held image forward from fdu's change journal
-        (mb-5f6h) replaces `_build_image` here, and nothing else reads an image's rows.
+        memory. Called with `_projector_lock` held. Rebuilding is what makes churn the
+        composed kinds' limit, which each kind's native mapping removes.
         """
 
         cached = self._image

@@ -3,8 +3,8 @@
 **Status:** Built and experimental: `InventoryProvider.FDU`, in
 `inventory_engine/providers/fdu_inventory.py`, which the `fdu` extra installs and only
 an explicit choice selects (`mb-urh5`). It runs fdu’s opened index natively for the
-checkpoint, entries, directory pages, and the catalog, and composes five kinds from one
-image at one version, as the temporary bridge D12 allows.
+checkpoint, entries, directory pages, the catalog, and Recent, and composes four kinds
+from one image at one version, as the temporary bridge D12 allows.
 Composition’s premise, that fdu has no projection for those kinds, was false: fdu’s
 `ReportProjection` answers several of them natively
 ([Target Architecture](#target-architecture)), and each leaves composition as its native
@@ -40,7 +40,8 @@ need it, and every query’s first page
 | `DirectoryQuery` | `Tree` and `Continue`; a page larger than fdu’s row bound is a chain of native pages under one work budget |
 | `CatalogQuery` | `Flat` of compact rows, chained; a first page that does not end the catalog reads `Aggregate` for the capped count |
 | `DiagnosticsQuery` | State and the root’s `Lookup` rollup, whose directory count gains the root |
-| `FilteredTreeQuery`, `GroupedTreeQuery`, `RollupQuery`, `NavigationQuery`, `RecentQuery` | Composed: see below |
+| `RecentQuery` | `ReportProjection`’s `recent` view in the read’s first call: [Native Recent](#native-recent) |
+| `FilteredTreeQuery`, `GroupedTreeQuery`, `RollupQuery`, `NavigationQuery` | Composed: see below |
 
 A catalog’s page and its count visit the same entries from the start, so the catalog is
 charged and bounded as one pass, the larger of the two, as the Python provider charges
@@ -53,10 +54,77 @@ replace with allocated blocks unless told otherwise
 `tests/test_inventory_provider_contract.py` holds every row to the contract, and
 `tests/provider_differences.py` lists where it does not yet.
 
+## Native Recent
+
+A Recent read rides in the read’s first native call as one fdu report of the `recent`
+view, or two with ignored files included: the newest files with ignored entries
+excluded, and the newest of the ignored ones only, which the Python provider ranks after
+every other. The rows are the first partition’s and then the second’s, cut at `max_rows`
+and returned newest first and then by canonical path; the count is both sections’ totals
+under the cap.
+Each row’s logical extension is `derive_ext` of its name, which is how the
+Python provider derives it.
+`_native_recent` holds the details, and `tests/test_fdu_native.py` holds every field to
+the Python provider’s while the image projector cannot answer.
+
+**The filter is fdu’s own selection** (`_report_selection`), where a selection states it
+exactly, and the read is composed where none does:
+
+- **Window edges.** The recency window and an age band’s near edge are an inclusive
+  `since`, and its far edge an exclusive `before`, cut where `InventoryFilter`’s own
+  `recency_cutoff_ns`, `band_cutoff_ns`, and `floor_ns` cut, which both providers read.
+  fdu’s time grammar takes `@seconds.nanoseconds` (`_instant`), so an edge keeps every
+  nanosecond; a `datetime`, which the audit’s mapping passed, floors to the microsecond.
+- **Extensions and filenames.** A glob ending with an extension, and longer than it,
+  matches exactly the names whose logical extension ends with it, which is what the
+  Python provider keeps for an extension the registry matches by suffix
+  (`extension_matches_by_suffix`) and for any extension of two components.
+  One of one component that the registry matches only whole cannot be stated, since
+  `model.v3.qqq` ends with `.qqq` and has `.v3.qqq`; nor can a malformed one, or a
+  filename holding `%` or a backslash, whose canonical and portable spellings differ.
+  Those, a type group (U2), and an edge past fdu’s 64-bit range are composed.
+- **Prefix.** `RecentQuery.prefix` is a raw string prefix of the canonical path, as the
+  Python provider tests it.
+  It becomes anchored globs over fdu’s portable paths: each whole component before its
+  last `/`, then its last component as the beginning of a name, with a prefix ending
+  inside an escape spelled every way it can go on, and with a name rule, both in one
+  name where the path ends there (`_prefix_patterns`).
+  `test_recent_prefix_is_a_raw_string_prefix_of_the_canonical_path` runs every prefix of
+  every path in a corpus of escapes and glob syntax.
+- **Bounds.** `max_work` is honoured as the Python provider honours it: a root of more
+  entries than the bound answers the typed limit.
+  fdu’s own report bound is its ceiling, `NATIVE_MAX_PAGE_WORK`, which it charges about
+  twice the root’s entries for each report, so past about 500,000 entries it refuses
+  where the contract answers; that read is composed at the same version and counted as
+  `recent_ceiling_fallbacks` (G1).
+
+**Ignored folders above the rows.** fdu’s report rows do not say which of their
+ancestors is ignored, so `gitignored_directories` takes a follow-up read of `Lookup`s,
+for an ignored row’s ancestors only, since every descendant of an ignored folder is
+ignored in fdu.
+That read is not pinned to the report’s version: a writer that waited for
+the report’s walk commits the moment it ends, so a pinned read fails whenever the files
+change, as it did in every attempt of the adversarial review’s churn run.
+When the version has moved, fdu’s journal says whether anything since the report could
+have changed a flag: a folder among them made or removed, or a change that reclassified,
+invalidated, or touched a `.gitignore` anywhere.
+The flags stand when nothing did, and the read starts over when something did
+(`_ancestors_unchanged`;
+`test_ignored_folders_stand_when_the_version_moves_between_reads`,
+`test_ignored_folders_are_read_again_when_a_rule_changes_between_reads`). A report row
+naming its ignored ancestors would make the read one call.
+
+**One order differs.** fdu breaks a tie between equal mtimes by its own lossy path text,
+the Python provider by canonical path; the two agree except for a name holding a POSIX
+backslash or undecodable bytes (F2, D10), so such names tied at the page boundary can
+fall either side of it.
+The rows returned are put in canonical order either way.
+
 ## Composed Kinds
 
-The adapter composes a filtered or grouped tree, a rollup, navigation tallies, and
-Recent, the kinds whose native mappings had not landed when it was built.
+The adapter composes a filtered or grouped tree, a rollup, and navigation tallies
+(`COMPOSED_KINDS`), and a Recent whose filter no report selection states exactly or that
+fdu’s work ceiling refuses: the kinds whose native mappings have not landed.
 A read of one materializes every retained entry of its version as one image, `Flat`
 pages of full rows, and asks `ImageProjector` (`providers/python_inventory.py`) for the
 projection, which is the Python provider’s own answer for those entries;
@@ -68,8 +136,7 @@ entries.
 - **One image.** The image is kept while its version is fdu’s current one and reused by
   every composed read at it; the old one is released before the next is built, so at
   most one is in memory.
-  `_build_image` is the one place an image is made from rows, for the journal patching
-  that replaces rebuilding (`mb-5f6h`).
+  `_build_image` is the one place an image is made from rows.
 - **Coherent.** Every image page is read at the read’s version.
   A moved version restarts an unpinned read, waiting from `RETRY_FIRST_S` to
   `RETRY_MAX_S` until one deadline, `RETRY_BUDGET_S` after the read was asked for, its
@@ -87,6 +154,12 @@ entries.
 - **Counted.** `FduInventoryHandle.compositions()` counts images built and reused, their
   pages and rows, each composed kind, retries, chained pages, chunked reads, and `empty`
   probes, and the handle logs them at debug level when it closes.
+  It counts each native answer of a kind that left composition too (`native_recent`),
+  with its follow-up reads and journal checks, and each read fdu’s work ceiling sent
+  back to composition (`recent_ceiling_fallbacks`), so a composed kind’s count falls as
+  its native mapping lands.
+  The digest differential records the counts each route moved and fails when a route fdu
+  answers itself composes anything (`tests/test_fdu_digest.py`).
 
 ### The Churn Envelope
 
@@ -96,11 +169,12 @@ One appended-to file moves it about once an append: 0.9 times a second at one ap
 second, 4.9 at five.
 Native reads, entries and listings, stay live under churn; a catalog chained over many
 pages, as the host reads one whole, needs the version to hold as long as its pages take.
-The composed routes are `/api/index/meta`, `/api/tree?depth=0`, Recent, the rollup, and
-a tree grouped by type; `/api/capabilities` reads diagnostics alone and a deeper
-`/api/tree` is native, so both answered in every row.
-Measured on corpora of 100 files a folder with `.logs/run.jsonl` appended to, CPython
-3.13 and the fdu 0.6.0 wheel on a shared four-processor Linux machine (2026-11-30):
+The composed routes in the table below were `/api/index/meta`, `/api/tree?depth=0`,
+Recent, the rollup, and a tree grouped by type; `/api/capabilities` reads diagnostics
+alone and a deeper `/api/tree` is native, so both answered in every row.
+Recent is native now ([Churn and Native Reads](#churn-and-native-reads)). Measured on
+corpora of 100 files a folder with `.logs/run.jsonl` appended to, CPython 3.13 and the
+fdu 0.6.0 wheel on a shared four-processor Linux machine (2026-11-30):
 
 | Files | Appends a second | One image built | Composed reads that answered | Composed routes through `metab --api` |
 | ---: | ---: | ---: | --- | --- |
@@ -111,10 +185,11 @@ Measured on corpora of 100 files a folder with `.logs/run.jsonl` appended to, CP
 The Python provider answered every route in every row.
 A 503 is the retryable `inventory_version_moved`, about `RETRY_BUDGET_S` after the
 request reached the provider.
-Patching the held image forward from fdu’s change journal instead of rebuilding it
-(`mb-5f6h`) lifts the limit itself; until then, choose fdu for a root that does not
-change many times a second, or one small enough that an image builds well inside the
-interval between its changes.
+Each kind that leaves composition for a native mapping leaves this limit behind it;
+until the rest do, choose fdu for a root that does not change many times a second, or
+one small enough that an image builds well inside the interval between its changes.
+Patching the image from the journal instead (`mb-5f6h`, layer 4i) was dropped: it would
+have been a second incremental engine beside fdu.
 
 ## Target Architecture
 
@@ -132,7 +207,7 @@ work bounded by the rows it returns.
 | Catalog | `Flat`, `Aggregate` | Everything; chains fail on a moved version until U9 |
 | Filtered tree | One `tree` report, the filter as its selection | Filters that reject symlinks, without a type group |
 | Grouped tree | One `tree` report per group in one read | Nothing in production: age groups keep symlinks (U3), type groups need U2 |
-| Recent | A `recent` report with `ignored=exclude`, and one with `ignored=only` for ignored files | Every field; ignored rows’ ancestor flags take a follow-up read, and equal mtimes at the page boundary order a name holding a backslash or undecodable bytes by fdu’s spelling |
+| Recent | A `recent` report with `ignored=exclude`, and one with `ignored=only` for ignored files; native since layer 4l ([Native Recent](#native-recent)) | Every field; ignored rows’ ancestor flags take a follow-up read, and equal mtimes at the page boundary order a name holding a backslash or undecodable bytes by fdu’s spelling |
 | Navigation | `summary`, `types`, and windowed `summary` reports, `recent` reversed | Six of eight fields; the extension lists need U4 |
 | Rollup | A `tree` report by size, `extensions`, and `types` | Node facts; not the node budget, `dominant_ext`, or logical tallies |
 | Diagnostics | `Diagnostics` | Everything |
@@ -192,6 +267,76 @@ churn refusals for stalls of the watcher, discovery, and every other read for as
 its walk lasts.
 That is why the default-flip gates require U5 and U7 before a native kind
 serves outside the experimental lane.
+
+Native Recent holds it the same way: one thread looping a Recent of 50 rows with ignored
+files shown (its two reports in one read), another timing a one-file commit every 20 ms,
+and a third a `Lookup` every 5 ms, on the corpora of [Native Costs](#native-costs):
+
+| Entries | Recent read, median | Commit, median and p95 | `Lookup`, median and p95 |
+| ---: | ---: | ---: | ---: |
+| 50,001, no reader | n/a | 0.15 and 0.19 ms | 0.11 and 0.15 ms |
+| 50,001 | 141 ms | 121 and 199 ms | 0.15 and 148 ms |
+| 300,001, no reader | n/a | 0.15 and 0.21 ms | 0.11 and 0.14 ms |
+| 300,001 | 1,130 ms | 1,095 and 1,427 ms | 0.14 and 1,195 ms |
+
+A commit waits out the walk in progress; a `Lookup` waits only when it arrives behind a
+waiting commit, which is how a writer-preferring lock behaves.
+
+### Churn and Native Reads
+
+A native read is one fdu read under one guard, so it cannot see two versions and no
+version can move under it; a follow-up read that is not pinned, such as Recent’s ignored
+folders, needs only that nothing it reads changed, which fdu’s journal says.
+Measured with a writer that really commits, appending to one file and refreshing it by
+its root-relative path as fast as fdu allows (the sequence moved 214,533 times in 8 s
+with no reader), for 8 s per reader on the 50,001-entry corpus, every read through the
+adapter, on a shared four-processor machine at load 11 to 13 (2026-11-30):
+
+| Reader | Answered | Refused | Median | Writer calls a second |
+| --- | ---: | ---: | ---: | ---: |
+| None | n/a | n/a | n/a | 8,939 |
+| Native Recent of 50, ignored files hidden | 64 | 0 | 126 ms | 387 |
+| Native Recent of 50, ignored files shown | 40 | 0 | 194 ms | 386 |
+| Native Recent of 50 ignored rows, with the folder read and a journal check each time | 45 | 0 | 184 ms | 709 |
+| Composed Recent, layer 4g’s path | 0 | 2, each after `RETRY_BUDGET_S` | n/a | 6,468 |
+
+Every native read answered and none retried; the journal check ran 44 times and passed
+each time, since an appended file changes no folder’s ignored flag.
+The composed read never finished an image (33 retries), and the writer, unblocked
+between its pages, ran faster.
+The price is the lock hold above: the writer slowed about twentyfold.
+
+### Native Costs
+
+Per read, medians in ms, through each provider’s handle: the Python provider repeated
+and after one file changed (it keeps no Recent memo, so both recompute), native fdu
+repeated and after a change, and the composed path layer 4g took, forced, first after a
+change (building the image) and repeated at that version.
+The corpora are the synthetic 50,000- and 300,000-file benchmark trees with one top
+folder of twelve ignored (`.gitignore`: `top11/`), CPython 3.13 and the fdu 0.6.0 wheel,
+on a shared four-processor machine at load 8 to 14 (2026-11-30), so read the ratios
+rather than the times; every native answer equalled the Python provider’s.
+
+| Query, 50,001 entries | Python | Python, changed | Native | Native, changed | Composed, first | Composed, repeated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recent 50, ignored hidden | 34 | 26 | 139 | 233 | 2,177 | 49 |
+| Recent 50, ignored shown | 31 | 35 | 147 | 220 | 2,065 | 49 |
+| Recent 50, 24 hours, ignored shown | 48 | 28 | 203 | 134 | 1,831 | 33 |
+| Recent 500 under the ignored folder | 11 | 14 | 106 | 131 | 1,533 | 16 |
+
+| Query, 300,001 entries | Python | Python, changed | Native | Native, changed | Composed, first | Composed, repeated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recent 50, ignored hidden | 262 | 245 | 706 | 674 | 12,986 | 329 |
+| Recent 50, ignored shown | 558 | 371 | 1,246 | 1,100 | 14,822 | 300 |
+| Recent 50, 24 hours, ignored shown | 281 | 283 | 965 | 845 | 13,014 | 313 |
+| Recent 500 under the ignored folder | 106 | 125 | 535 | 493 | 11,390 | 177 |
+
+Native Recent costs two to five times the Python provider per read, a walk of the whole
+index per report (fdu charged 102,211 rows for one report and 204,421 for two at 50,001
+entries), with no memo to reuse at an unchanged version as the composed image is.
+Against the composed path it is what a read costs after any change, ten to twenty times
+cheaper, and it is the only one of the two that answers while the files change.
+U5 serves `recent` from fdu’s maintained recency order instead of a walk.
 
 ## Entries and `empty`
 

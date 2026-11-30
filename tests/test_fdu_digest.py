@@ -23,6 +23,11 @@ from tests.provider_differences import DIGEST_DIFFERENCES
 
 require_fdu()
 
+# The routes whose every query the fdu adapter answers itself rather than composing from
+# an image (decision D12's bridge): their digests compare fdu's own answer with the
+# Python provider's. The set only grows, as each kind leaves `COMPOSED_KINDS`.
+_ANSWERED_BY_FDU = frozenset({"/api/tree?depth=3", "/api/recent?window=all", "/api/catalog"})
+
 # How long one provider may take to finish a corpus's scan: the slowest test here, two
 # fresh processes on the copy of this repository, took 4.4 s in all (2026-11-30), and this
 # leaves room for a loaded machine inside the suite's per-test budget.
@@ -48,3 +53,10 @@ def test_fdu_digests_each_corpus_as_python_does_but_for_its_listed_differences(
         for route in entry.routes
     }
     assert set(inventory_digest.mismatched_routes(results)) == expected
+    composed = {
+        route: digest["composed"]
+        for route, digest in results[1]["routes"].items()
+        if digest["composed"]
+    }
+    assert set(composed).isdisjoint(_ANSWERED_BY_FDU), composed
+    assert set(composed) == set(inventory_digest.ROUTES) - _ANSWERED_BY_FDU, composed

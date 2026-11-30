@@ -10,7 +10,10 @@ digests each normalized answer. Two providers pass when every digest matches; on
 mismatch stops the comparison, and the route it names is where to look.
 
 What is left out of a digest is what names the provider rather than the files: the
-fields in `PROVIDER_FIELDS`, each with its reason. Anything else that differs is a
+fields in `PROVIDER_FIELDS`, each with its reason. Beside each route's digest, a provider
+that counts what it composes from an image instead of answering itself (the fdu
+adapter's `compositions()`, decision D12's bridge) has the counts that route moved
+recorded as `composed`, so a differential states which of its answers were its own. Anything else that differs is a
 finding, timestamps included, because both providers stat the same files. Every process
 of one comparison reads the wall clock as one instant, taken once (`--as-of-ns`), so a
 route that cuts its answer at the request's clock, as the root tallies' recency bands
@@ -76,6 +79,23 @@ PROVIDER_FIELDS: dict[str, frozenset[str]] = {
 INDEX_TIMEOUT_S = 1_800.0
 
 
+def _composition_counts(app: object) -> dict[str, int] | None:
+    """The served provider's counts of what it composed from an image (its images, and
+    each kind it composed), or ``None`` for a provider that composes nothing.
+
+    No route reports them: they measure the provider, not the files. So they are read
+    from the coordinator's handle, as only a measurement tool should.
+    """
+
+    runtime: object = getattr(getattr(app, "state", None), "inventory_runtime", None)
+    handle: object = getattr(getattr(runtime, "coordinator", None), "_handle", None)
+    counts: object = getattr(handle, "compositions", None)
+    if not callable(counts):
+        return None
+    every = cast("dict[str, int]", counts())
+    return {name: count for name, count in every.items() if name.startswith(("image", "composed_"))}
+
+
 def canonical_digest(route: str, payload: object) -> dict[str, Any]:
     """The digest of *payload* without the fields that name its provider."""
 
@@ -116,10 +136,18 @@ async def digest_routes(
         if served != provider:
             raise SystemExit(f"requested provider {provider!r}, but {served!r} served")
         for route in routes:
+            before = _composition_counts(server.app)
             response = await client.get(route)
             if response.incomplete or response.status_code != 200:
                 raise SystemExit(f"{provider}: {route} answered HTTP {response.status_code}")
             digests[route] = canonical_digest(route, normalize_payload(response.json(), context))
+            after = _composition_counts(server.app)
+            if before is not None and after is not None:
+                digests[route]["composed"] = {
+                    name: count - before.get(name, 0)
+                    for name, count in after.items()
+                    if count != before.get(name, 0)
+                }
     return {"provider": provider, "routes": digests}
 
 
