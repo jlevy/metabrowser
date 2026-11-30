@@ -24,6 +24,7 @@ from metabrowser.inventory_engine.contract import (
     CatalogQuery,
     CatalogRecord,
     EntryQuery,
+    InventoryBackend,
     ObservationKind,
     ReadRequest,
     RefreshObservation,
@@ -39,6 +40,7 @@ from metabrowser.inventory_engine.overlay import (
 from metabrowser.inventory_engine.runtime import default_inventory_config
 from metabrowser.settings import ACTIVE_TRACKER_QUIET_POLLS, ACTIVE_TRACKER_SWEEP_FILES
 from tests.inventory_harness import InventoryHarness, inventory_harness
+from tests.perturbed_provider import Perturbation, PerturbedBackend
 
 
 def _record(path: str, *, size: int = 10) -> CatalogRecord:
@@ -201,6 +203,26 @@ def _count_catalog_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     monkeypatch.setattr(active_tracker, "_read_candidates", counted)
     return reads
+
+
+def test_the_candidates_are_every_page_the_catalog_continues(tmp_path: Path) -> None:
+    """A provider may stop a catalog page short of its bound and continue it, so the
+    candidates are every page, read at one version, and not the first alone."""
+
+    logs = _setup_many_logs(tmp_path)
+
+    def short_pages(inner: InventoryBackend) -> InventoryBackend:
+        return PerturbedBackend(inner, Perturbation(max_page_rows=2))
+
+    async def run() -> set[str]:
+        config = replace(default_inventory_config(), watch_mode="off")
+        async with inventory_harness(tmp_path, config=config, wrap=short_pages) as harness:
+            records, _decorations = await active_tracker._read_candidates(
+                harness.runtime.coordinator, config=harness.runtime.config, root=tmp_path
+            )
+            return {record.path for record in records}
+
+    assert asyncio.run(run()) == {f"runs/x/.logs/{log.name}" for log in logs}
 
 
 def test_tick_sweeps_by_the_documented_default() -> None:

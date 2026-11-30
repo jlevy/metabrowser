@@ -38,10 +38,8 @@ from metabrowser.events import (
 )
 from metabrowser.events_route import _filter_event_for_scope, api_catalog
 from metabrowser.inventory_engine.contract import (
-    CatalogQuery,
     CatalogRecord,
     ObservationKind,
-    ReadRequest,
     RefreshObservation,
     RefreshRequest,
 )
@@ -435,22 +433,14 @@ def test_catalog_encoding_is_off_loop_and_reused(
         async with inventory_harness(tmp_path) as harness:
             events_route._CATALOG_BODY_CACHE.clear()
             events_route._encode_catalog = counting_encode  # type: ignore[assignment]
-            real_read = harness.runtime.coordinator.read
+            real_assemble = events_route.assemble_catalog_pages
 
-            async def counting_read(
-                request: ReadRequest,
-                *,
-                include_catalog_decorations: bool = False,
-            ) -> Any:
+            async def counting_assemble(*args: Any, **kwargs: Any) -> Any:
                 nonlocal catalog_reads
-                if any(isinstance(query, CatalogQuery) for query in request.queries):
-                    catalog_reads += 1
-                return await real_read(
-                    request,
-                    include_catalog_decorations=include_catalog_decorations,
-                )
+                catalog_reads += 1
+                return await real_assemble(*args, **kwargs)
 
-            monkeypatch.setattr(harness.runtime.coordinator, "read", counting_read)
+            monkeypatch.setattr(events_route, "assemble_catalog_pages", counting_assemble)
             try:
                 first = await api_catalog(cast(Any, _FakeRequest(harness.app)))
                 second = await api_catalog(cast(Any, _FakeRequest(harness.app)))
@@ -475,13 +465,14 @@ def test_catalog_encoding_is_off_loop_and_reused(
 def test_catalog_bulk_materialization_stays_in_the_worker() -> None:
     route_source = inspect.getsource(events_route.api_catalog)
     read_source = inspect.getsource(events_route._read_catalog)
+    assembly_source = inspect.getsource(events_route.assemble_catalog_pages)
     encode_source = inspect.getsource(events_route._encode_catalog)
     coordinator_source = inspect.getsource(events_route.InventoryCoordinator._returned_paths)
 
     assert '{"p": record.path, "e": record.logical_extension}' not in route_source
     assert '{"p": record.path, "e": record.logical_extension}' in encode_source
-    assert "for record in projection.records" not in read_source
-    assert "pages.append(projection.records)" in read_source
+    assert "for record in projection.records" not in read_source + assembly_source
+    assert "pages.append(projection.records)" in assembly_source
     assert "page_size = runtime.config.budget.max_files" in read_source
     assert "if include_catalog:" in coordinator_source
 

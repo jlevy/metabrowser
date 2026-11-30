@@ -67,6 +67,7 @@ from metabrowser.inventory_engine.contract import (
     EngineVersion,
     Freshness,
     IndexState,
+    InventoryBackend,
     InventoryConfig,
     LifecyclePhase,
     ObservationKind,
@@ -80,6 +81,7 @@ from metabrowser.inventory_engine.contract import (
 from metabrowser.inventory_engine.coordinator import HostChange, HostVersion, RootOutage
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
 from tests.inventory_harness import inventory_harness
+from tests.perturbed_provider import Perturbation, PerturbedBackend
 
 # ── Fake request plumbing ──────────────────────────────────────
 
@@ -721,6 +723,32 @@ def test_only_a_root_left_failed_after_its_provider_failed_turns_the_event_strea
     meta, outage = _failed_index(outage=False)
     stream, _reason = _event_stream_status(meta, outage=outage)
     assert stream != "off"
+
+
+def test_pending_tally_diagnostic_counts_every_page_of_a_listing(tmp_path: Path) -> None:
+    """A provider may continue a listing its bound would fit, so the direct children are
+    counted over every page at one version."""
+
+    (tmp_path / "many").mkdir()
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / "many" / name).write_text(name)
+
+    def short_pages(inner: InventoryBackend) -> InventoryBackend:
+        return PerturbedBackend(inner, Perturbation(max_page_rows=1))
+
+    async def run() -> dict[str, Any]:
+        async with inventory_harness(tmp_path, wrap=short_pages) as harness:
+            payload = {"diagnostic_id": "pages", "pending": {"sample": [{"path": "many"}]}}
+            request = _FakeRequest(
+                headers={"Content-Type": "application/json"},
+                body=json.dumps(payload).encode(),
+                app=harness.app,
+            )
+            response = await api_pending_tally_diagnostic(cast(Any, request))
+            return json.loads(bytes(response.body))
+
+    (state,) = asyncio.run(run())["inventory"]["requested_paths"]
+    assert state["direct_children"] == 3
 
 
 def test_pending_tally_diagnostic_correlates_client_and_inventory_state(

@@ -1,4 +1,10 @@
-"""Lossless, coherent assembly for bounded directory-style query pages."""
+"""Lossless, coherent assembly for bounded directory-style and catalog query pages.
+
+A provider bounds each page by its own rule as well as by the query's `max_rows`, so a
+page holding fewer rows than the query allowed is not the last one: only a page without
+a continuation is. A consumer that needs the whole answer assembles it here, at one
+engine version, rather than reading one page and taking it for all of them.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,9 @@ from types import MappingProxyType
 from metabrowser.inventory_engine.contract import (
     MAX_ASSEMBLED_PAGES,
     MAX_ASSEMBLED_ROWS,
+    CatalogProjection,
+    CatalogQuery,
+    CatalogRecord,
     DirectoryProjection,
     DirectoryQuery,
     EngineVersion,
@@ -28,6 +37,7 @@ from metabrowser.inventory_engine.coordinator import (
     InventoryConsistencyError,
     InventoryCoordinator,
 )
+from metabrowser.inventory_engine.overlay import InventoryDecoration
 
 type TreePageQuery = DirectoryQuery | FilteredTreeQuery
 type TreePageProjection = DirectoryProjection | FilteredTreeProjection
@@ -285,11 +295,97 @@ async def assemble_grouped_tree(
     ) from last_version_error
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogPageAssembly:
+    """Every page of one catalog query, read at one engine version.
+
+    *decorations* joins the host overlay to every record, when the assembly asked for it.
+    """
+
+    pages: tuple[tuple[CatalogRecord, ...], ...]
+    final_read: CoordinatedRead
+    decorations: Mapping[str, InventoryDecoration]
+
+    @property
+    def records(self) -> tuple[CatalogRecord, ...]:
+        return tuple(record for page in self.pages for record in page)
+
+
+async def assemble_catalog_pages(
+    coordinator: InventoryCoordinator,
+    *,
+    query: CatalogQuery,
+    include_decorations: bool = False,
+    max_pages: int = MAX_ASSEMBLED_PAGES,
+    max_assembled_rows: int = MAX_ASSEMBLED_ROWS,
+) -> CatalogPageAssembly:
+    """Read every bounded page of *query* from one engine version, restarting a bounded
+    number of times when the version moves before the last page."""
+
+    if query.after is not None:
+        raise ValueError("catalog page assembly starts from the first page")
+    if max_pages <= 0 or max_assembled_rows <= 0:
+        raise ValueError("catalog page assembly bounds must be positive")
+    last_version_error: VersionUnavailableError | None = None
+    for _attempt in range(_MAX_ASSEMBLY_ATTEMPTS):
+        pages: list[tuple[CatalogRecord, ...]] = []
+        decorations: dict[str, InventoryDecoration] = {}
+        after: str | None = None
+        pinned: EngineVersion | None = None
+        seen_cursors: set[str] = set()
+        returned_rows = 0
+        try:
+            async with coordinator.read_session() as session:
+                while True:
+                    if len(pages) == max_pages:
+                        raise InventoryConsistencyError("catalog assembly exceeded its page bound")
+                    read = await session.read(
+                        ReadRequest(queries=(replace(query, after=after),), at_version=pinned),
+                        include_catalog_decorations=include_decorations,
+                    )
+                    projection = read.result.completed_projection(query.query_id)
+                    if not isinstance(projection, CatalogProjection):
+                        raise TypeError("the catalog read returned the wrong projection")
+                    if len(projection.records) > query.max_rows:
+                        raise InventoryConsistencyError("a catalog page exceeded its row bound")
+                    if pinned is None:
+                        pinned = read.version.engine
+                    elif read.version.engine != pinned:
+                        raise InventoryConsistencyError(
+                            "a version-pinned catalog page changed engine version"
+                        )
+                    pages.append(projection.records)
+                    decorations.update(read.decorations)
+                    returned_rows += len(projection.records)
+                    if returned_rows > max_assembled_rows:
+                        raise InventoryConsistencyError("catalog assembly exceeded its row bound")
+                    after = projection.next_page
+                    if after is None:
+                        return CatalogPageAssembly(
+                            pages=tuple(pages),
+                            final_read=read,
+                            decorations=MappingProxyType(decorations),
+                        )
+                    if after in seen_cursors:
+                        raise InventoryConsistencyError("catalog page cursor did not advance")
+                    seen_cursors.add(after)
+        except VersionUnavailableError as error:
+            last_version_error = error
+            continue
+    if last_version_error is None:
+        raise InventoryConsistencyError("catalog assembly exhausted without a version failure")
+    raise VersionUnavailableError(
+        f"inventory changed during {_MAX_ASSEMBLY_ATTEMPTS} bounded catalog attempts"
+    ) from last_version_error
+
+
 __all__ = [
+    "CatalogPageAssembly",
     "GroupedTreeAssembly",
     "TreePageAssembly",
     "TreePageProjection",
     "TreePageQuery",
+    "assemble_catalog_pages",
     "assemble_grouped_tree",
     "assemble_tree_pages",
 ]

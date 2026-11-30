@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from devtools import inventory_digest
-from tests.inventory_harness import selected_inventory_provider
+from tests.inventory_harness import selected_inventory_provider, served_provider_name
 
 
 def _corpus(root: Path) -> Path:
@@ -46,7 +46,9 @@ def test_the_fields_that_name_a_provider_are_all_that_a_digest_ignores() -> None
 
 def test_one_provider_digests_a_corpus_the_same_way_twice(tmp_path: Path) -> None:
     root = _corpus(tmp_path / "corpus")
-    provider = selected_inventory_provider().value
+    # In process, so the name the served provider gives itself, a lane's included; the
+    # digest refuses a run whose provider names itself otherwise.
+    provider = served_provider_name()
 
     def digest() -> dict[str, Any]:
         return asyncio.run(

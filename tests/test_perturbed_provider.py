@@ -22,21 +22,23 @@ from metabrowser.inventory_engine.contract import (
     ChangeBatch,
     DiagnosticsProjection,
     DiagnosticsQuery,
+    DirectoryProjection,
     DirectoryQuery,
     EntryQuery,
     Freshness,
     InventoryConfig,
     LifecyclePhase,
     ObservationKind,
+    ProviderDiagnostics,
     QueryKind,
     ReadRequest,
+    ReadResult,
     RefreshObservation,
     RefreshRequest,
     VersionUnavailableError,
 )
 from metabrowser.inventory_engine.coordinator import RECONCILING_HOLD_S, HostChange
-from metabrowser.inventory_engine.factory import create_inventory_backend
-from tests.inventory_harness import inventory_harness, selected_inventory_provider
+from tests.inventory_harness import inventory_harness, selected_inventory_backend
 from tests.perturbed_provider import (
     Perturbation,
     PerturbedBackend,
@@ -56,7 +58,7 @@ class _Panic(BaseException):
 
 
 def _wrapped(perturbation: Perturbation) -> PerturbedBackend:
-    return PerturbedBackend(create_inventory_backend(selected_inventory_provider()), perturbation)
+    return PerturbedBackend(selected_inventory_backend(), perturbation)
 
 
 async def _open_settled(
@@ -250,6 +252,156 @@ def test_unavailable_reads_raise_on_every_attempt_and_others_answer(tmp_path: Pa
         reads_asking_for()
 
 
+def test_strided_sequences_start_apart_on_each_handle_and_translate_back(
+    tmp_path: Path,
+) -> None:
+    """Sequences step by the stride from each handle's own offset, and a pin, a receipt,
+    and a resume cursor all translate through it."""
+
+    async def run() -> None:
+        backend = _wrapped(Perturbation(sequence_stride=3, sequence_offset=1_000))
+        first = await _open_settled(backend, tmp_path)
+        second = await _open_settled(backend, tmp_path)
+        try:
+            start = (await first.read(ReadRequest())).version
+            other = (await second.read(ReadRequest())).version
+            assert (start.sequence - 1_000) % 3 == 0 and start.sequence >= 1_000
+            assert (other.sequence - 2_000) % 3 == 0 and other.sequence >= 2_000
+            assert (await first.read(ReadRequest(at_version=start))).version == start
+            changes = first.changes(after=start.cursor)
+            (tmp_path / "new.txt").write_text("new")
+            receipt = await first.refresh(_refresh("new.txt"))
+            assert (receipt.version.sequence - start.sequence) % 3 == 0
+            assert receipt.version.sequence > start.sequence
+            seen = await _until(changes, lambda batch: "new.txt" in batch.dirty_paths)
+            await changes.aclose()
+            assert all((batch.cursor.sequence - 1_000) % 3 == 0 for batch in seen)
+        finally:
+            await first.close()
+            await second.close()
+
+    asyncio.run(run())
+
+
+def test_coalescing_delivers_the_batches_of_its_window_as_one(tmp_path: Path) -> None:
+    """Two refreshes inside one window reach the stream as one batch naming both, at the
+    later one's version."""
+
+    async def run() -> tuple[list[ChangeBatch], int]:
+        backend = _wrapped(Perturbation(coalesce_s=_DELAY_S))
+        handle = await _open_settled(backend, tmp_path)
+        try:
+            changes = handle.changes(after=(await handle.read(ReadRequest())).cursor)
+            waiting = asyncio.ensure_future(
+                _until(changes, lambda batch: "b.txt" in batch.dirty_paths)
+            )
+            for name in ("a.txt", "b.txt"):
+                (tmp_path / name).write_text(name)
+                receipt = await handle.refresh(_refresh(name))
+            seen = await waiting
+            await changes.aclose()
+            return seen, receipt.version.sequence
+        finally:
+            await handle.close()
+
+    seen, last = asyncio.run(run())
+    assert "a.txt" in seen[-1].dirty_paths
+    assert seen[-1].version.sequence == last
+
+
+def test_a_dirty_path_bound_makes_a_broader_batch_all_dirty(tmp_path: Path) -> None:
+    async def run() -> ChangeBatch:
+        backend = _wrapped(Perturbation(max_dirty_paths=1))
+        handle = await _open_settled(backend, tmp_path)
+        try:
+            changes = handle.changes(after=(await handle.read(ReadRequest())).cursor)
+            (tmp_path / "new.txt").write_text("new")
+            await handle.refresh(_refresh("new.txt"))
+            batch = (await _until(changes, lambda batch: batch.all_dirty))[-1]
+            await changes.aclose()
+            return batch
+        finally:
+            await handle.close()
+
+    batch = asyncio.run(run())
+    assert (batch.dirty_paths, batch.non_file_paths) == ((), ())
+
+
+def test_short_pages_continue_once_at_their_version_and_assemble_the_answer(
+    tmp_path: Path,
+) -> None:
+    """A page cut at the bound continues with a continuation of the wrapper's own, which
+    serves the rest at that version once; together the pages are the unwrapped answer."""
+
+    for index in range(5):
+        (tmp_path / f"f{index}.txt").write_text(str(index))
+    listing = DirectoryQuery(query_id="listing", path="", max_depth=1, max_rows=100)
+
+    async def run() -> tuple[list[tuple[str, ...]], tuple[str, ...]]:
+        inner = selected_inventory_backend()
+        handle = await _open_settled(
+            PerturbedBackend(inner, Perturbation(max_page_rows=2)), tmp_path
+        )
+        whole = await _open_settled(
+            PerturbedBackend(selected_inventory_backend(), Perturbation()), tmp_path
+        )
+        try:
+            unwrapped = _directory_page(await whole.read(ReadRequest(queries=(listing,))))
+            first = await handle.read(ReadRequest(queries=(listing,)))
+            pages = [_directory_page(first)]
+            while (after := pages[-1].next_page) is not None:
+                query = replace(listing, after=after)
+                page = await handle.read(ReadRequest(queries=(query,), at_version=first.version))
+                pages.append(_directory_page(page))
+                with pytest.raises(VersionUnavailableError):
+                    await handle.read(ReadRequest(queries=(query,), at_version=first.version))
+            return (
+                [tuple(entry.path for entry in page.entries) for page in pages],
+                tuple(entry.path for entry in unwrapped.entries),
+            )
+        finally:
+            await handle.close()
+            await whole.close()
+
+    pages, unwrapped = asyncio.run(run())
+    assert all(len(page) <= 2 for page in pages) and len(pages) == 3
+    assert tuple(path for page in pages for path in page) == unwrapped
+
+
+def _directory_page(result: ReadResult) -> DirectoryProjection:
+    (projection,) = result.projections
+    assert isinstance(projection, DirectoryProjection)
+    return projection
+
+
+def test_a_renamed_provider_renames_its_observer_words_and_keeps_the_typed_ones(
+    tmp_path: Path,
+) -> None:
+    async def run() -> tuple[ProviderDiagnostics, ProviderDiagnostics]:
+        handles = [
+            await _open_settled(_wrapped(perturbation), tmp_path)
+            for perturbation in (Perturbation(), Perturbation(provider_name="renamed"))
+        ]
+        try:
+            payloads = []
+            for handle in handles:
+                read = await handle.read(
+                    ReadRequest(queries=(DiagnosticsQuery(query_id="diagnostics"),))
+                )
+                diagnostics = read.projection("diagnostics")
+                assert isinstance(diagnostics, DiagnosticsProjection)
+                payloads.append(diagnostics.payload)
+            return payloads[0], payloads[1]
+        finally:
+            for handle in handles:
+                await handle.close()
+
+    plain, renamed = asyncio.run(run())
+    assert renamed.provider == "renamed"
+    assert renamed.watch_reason != plain.watch_reason
+    assert (renamed.watch_state, renamed.watch_mode) == (plain.watch_state, plain.watch_mode)
+
+
 def _wrap(perturbation: Perturbation) -> Callable[..., PerturbedBackend]:
     return lambda inner: PerturbedBackend(inner, perturbation)
 
@@ -296,25 +448,38 @@ def test_a_split_refresh_reaches_the_host_as_one_change(tmp_path: Path) -> None:
     """A refresh committed as a state-only version then its data is one host change (D8).
 
     The halves arrive apart, as fdu's commits did, but within the coordinator's hold,
-    so the `reconciling` state-only half waits for the data and publishes with it.
+    so the `reconciling` state-only half waits for the data and publishes with it. How
+    many batches the wrapped provider commits one refresh in is its own, so the host
+    changes up to the refresh's data are read together: none of them is a state-only
+    half published alone, and the one carrying the data is not `reconciling`.
     """
 
     seen = asyncio.run(_split_refresh_host_changes(tmp_path, RECONCILING_HOLD_S / 5))
-    assert len(seen) == 1
-    (change,) = seen
-    assert change.facts_changed
-    assert change.state.freshness is not Freshness.RECONCILING
-    assert change.version.engine.sequence % 2 == 0
+    assert not [
+        change
+        for change in seen
+        if not change.facts_changed and change.state.freshness is Freshness.RECONCILING
+    ], seen
+    data = seen[-1]
+    assert data.facts_changed
+    assert data.state.freshness is not Freshness.RECONCILING
 
 
 def test_split_halves_further_apart_than_the_hold_publish_separately(tmp_path: Path) -> None:
-    """The hold is bounded: halves that arrive after it expires are two host changes."""
+    """The hold is bounded: halves that arrive after it expires are separate host changes,
+    so a state-only `reconciling` change publishes before the data, at a version of its
+    own below the data's, however far apart the wrapped provider's sequences run."""
 
     seen = asyncio.run(_split_refresh_host_changes(tmp_path, RECONCILING_HOLD_S * 2))
-    state_only, data = seen[-2:]
-    assert not state_only.facts_changed
-    assert state_only.state.freshness is Freshness.RECONCILING
-    assert state_only.version.engine.sequence == data.version.engine.sequence - 1
+    *before, data = seen
+    assert data.facts_changed
+    assert [
+        change
+        for change in before
+        if not change.facts_changed
+        and change.state.freshness is Freshness.RECONCILING
+        and change.version.engine.sequence < data.version.engine.sequence
+    ], seen
 
 
 def test_a_refresh_returns_after_the_host_publishes_its_receipt_version(

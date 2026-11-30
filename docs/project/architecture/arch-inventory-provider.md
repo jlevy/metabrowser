@@ -112,6 +112,13 @@ The tests read the variable: `tests/inventory_harness.py`, which the product sui
 inventory through, and `PROVIDER_FACTORIES` in
 `tests/test_inventory_provider_contract.py` build the selected provider through the
 factory, so setting it runs those suites against that provider.
+A test that reaches into the Python provider’s own store or walker is marked
+`python_provider` with the internal it reaches, and is served that provider whatever the
+variable says (`tests/provider_lane.py`), so a run against another provider fails none
+of them for a difference that is not a defect.
+A test-only provider is never a name here: the [neutral lane](#the-neutral-lane) serves
+one to a whole test run without `metab`, the variable, or `config.yml` being able to
+select it.
 
 ## Configuration and Identity
 
@@ -305,9 +312,15 @@ A typed limit charges at most its bound.
 Recent and catalog counts stop claiming exactness after `count_cap` and return a proven
 `at_least` lower bound.
 Consumers use continuations for completeness and counts for display; neither count kind
-controls paging.
-A directory page for a path discovery has not listed yet, a directory it
-reached but has not enumerated or a path below one, is empty and has no continuation
+controls paging. A page may hold fewer rows than its query allowed and still continue,
+since a provider can stop a page at a bound of its own; only a page without a
+continuation is the last.
+So a consumer that needs a whole answer follows every continuation at one version
+through `inventory_engine/tree_page_assembly.py`, which assembles directory,
+filtered-tree, grouped-tree, and catalog pages, and the
+[neutral lane](#the-neutral-lane)’s short pages hold every product suite to it.
+A directory page for a path discovery has not listed yet, a directory it reached but has
+not enumerated or a path below one, is empty and has no continuation
 (`test_provider_answers_an_unlisted_directory_with_an_empty_final_page`); `/api/tree`
 relies on it while discovery runs.
 
@@ -458,24 +471,6 @@ failure sets before constructing the state record.
 Zero progress is honest for a provider that does not expose progressive state; a
 provider never invents progress.
 
-Coverage is either complete with no reason or partial with a `CoverageReason`, and
-`Freshness` says whether answers are current.
-An observation gap makes freshness stale and adds a typed `observation_gap` issue;
-coverage changes only if reconciliation discovers or cannot resolve an enumeration hole.
-`IssueCode` also distinguishes permission failures, disappearance, invalid metadata,
-resource stops, and provider failures.
-Providers preserve the original path and cause when the current layer can handle them.
-A provider that can no longer serve its root, after a native panic, a poisoned root, or
-a broken internal invariant, raises `ProviderFailureError` from the command or its
-change stream; the coordinator replaces the handle rather than the provider recovering
-in place (D14). The coordinator treats a failure that is not an `Exception`, as an
-untranslated panic is, the same way, and never a cancellation or an interpreter exit.
-`IndexState` contains at most `MAX_INVENTORY_ISSUES` records, and each issue detail is
-at most `MAX_ISSUE_DETAIL_BYTES` UTF-8 bytes; a provider coalesces or summarizes larger
-failure sets before constructing the state record.
-Zero progress is honest for a provider that does not expose progressive state; a
-provider never invents progress.
-
 ## Change Delivery
 
 `changes()` yields `ChangeBatch`, not entry replicas or browser events.
@@ -598,11 +593,11 @@ The performance gate shared by every provider is in the
 | `/api/tree` | Version-pinned `DirectoryQuery` or `FilteredTreeQuery` pages, with `NavigationQuery` at the same host boundary for root tallies; with `group_by`, one `GroupedTreeQuery` and its groups’ version-pinned continuations |
 | `/api/rollup` and folder hooks | `RollupQuery` |
 | `/api/recent` | `RecentQuery` |
-| Quick File catalog | Empty checkpoint read followed, on a cache miss, by version-pinned `CatalogQuery` pages of `budget.max_files` rows, so a catalog that fits the budget is one page |
+| Quick File catalog | Empty checkpoint read followed, on a cache miss, by version-pinned `CatalogQuery` pages of `budget.max_files` rows, so a catalog that fits the budget is one page for the Python provider, and each page a provider continues is followed |
 | `/api/file` folder facts | `EntryQuery` |
 | Initial browser stream | A lossless version-pinned snapshot assembled before atomic queue attachment; covered older changes are suppressed per connection |
 | Live browser stream | `changes()` plus coherent rereads |
-| Activity discovery | Provider-filtered catalog reads by terminal extension, ancestor name, and size, repeated only when the engine version moves; each tick probes a bounded part of the result (`ACTIVE_TRACKER_SWEEP_FILES` in `settings.py`) and updates the host overlay |
+| Activity discovery | Provider-filtered catalog reads by terminal extension, ancestor name, and size, every page at one version, repeated only when the engine version moves, and on the next tick when it moved under every attempt; each tick probes a bounded part of the result (`ACTIVE_TRACKER_SWEEP_FILES` in `settings.py`) and updates the host overlay |
 | Index metadata and capabilities | `NavigationQuery`, lifecycle state, engine identity, and `DiagnosticsQuery` |
 
 Safe-path validation and file-content reads remain above the engine.
@@ -641,10 +636,38 @@ The application lifespan passes none.
 Two more seams live only in the tests.
 Route tests count and hold rollup passes as the coordinated reads that carry a
 `RollupQuery`, which measures the host’s coalescing whichever provider aggregates.
-`tests/perturbed_provider.py` wraps any backend and changes only its granularity and
-identity, or injects a fault, to reproduce over the Python provider host behavior that a
-provider with different commit granularity exposes; `InventoryRuntime(backend=)` accepts
-such a wrapped backend.
+`tests/perturbed_provider.py` wraps any backend and changes only what the contract
+leaves to a provider, or injects a fault, to reproduce over the Python provider host
+behavior that a provider with different habits exposes; `InventoryRuntime(backend=)`
+accepts such a wrapped backend.
+Its docstring lists each perturbation: renamed diagnostics and observer words, data
+batches split into a state-only half and the data, sequences strided and offset per
+handle, batches coalesced over a window, a smaller dirty-path bound, short pages
+continued by continuations of its own, a smaller replay history, and delayed delivery.
+
+### The Neutral Lane
+
+`make test-neutral` runs the product inventory suites, the modules `NEUTRAL_TESTS` in
+the `Makefile` lists, with every backend the test process builds served behind `NEUTRAL`
+in `tests/perturbed_provider.py`, which turns every perturbation of granularity and
+identity on at once.
+`tests/neutral_provider.py`, a pytest plugin the target loads, installs it through
+`tests/provider_lane.py`, which reaches the application lifespan and `--walk` by
+wrapping the sealed factory where `InventoryRuntime` calls it, and the harnesses through
+`selected_inventory_backend`. A test that passes in the default tier and fails here
+relied on the shipped provider’s habits rather than on the contract, and the fix goes in
+the code that relied on them; the lane found that the activity tracker and the
+pending-tally diagnostic read one page where a provider may return several.
+The `neutral` CI job runs it on every pull request.
+
+It is a lane, not a provider: nothing in `src/` names it, so no `metab` flag, variable,
+or `config.yml` selects it, and a `metab` subprocess a test starts serves whatever its
+own selection names.
+A test that reaches the Python provider’s internals is marked `python_provider` and
+served that provider unwrapped in the lane too, and a test that compares a provider’s
+name compares the one the run serves (`served_provider_name`).
+`tests/test_neutral_provider.py` holds the list to every module that opens an inventory
+through the harness, and holds the lane out of `src/`.
 
 ## Adding a Provider
 
@@ -721,7 +744,7 @@ every open one links the fdu proposal, and that every test it names exists.
 | D5 | After an observer failure, including a watch-limit failure at open, a handle reports `ready`, freshness `stale`, and an `observation_gap` issue, because its data is complete as of its version | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | [State and Failures](#state-and-failures) states it; the Python provider meets it (`test_python_provider_surfaces_observation_gap`), and no conformance case can fail an observer yet |
 | D6 | A per-page tree work budget is soft: a page spends its budget, stops at a position its continuation can name, reports the work it spent, and returns at least one row or ends the traversal; conformance asserts progress, termination, and conservation, never a ceiling | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | `test_provider_returns_typed_query_limits_without_partial_answers` and `test_provider_applies_work_bounds_to_continuation_pages` accept a typed limit or a page that makes progress; the Python provider’s hard limit is pinned in `tests/test_python_inventory_provider.py`, and R5 (layer 6) gives it the soft rule |
 | D7 | A filtered or grouped tree is one complete-or-limit read at one version and does not page; a moved version restarts it | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Not yet: both page today. R5 (layer 6) |
-| D8 | Replay capacity is a provider budget: a cursor inside it replays exactly and one outside it gets a reset. A batch is one coherent version and may carry state only; the host publishes a transient `reconciling` freshness and the batches after it as one change, and tests assert convergence rather than envelope counts | Decided | `test_provider_changes_resume_and_report_history_gaps_as_reset`, which also runs with split batches. The host rule is `_hold_reconciling_batches` in `coordinator.py`, bounded by `RECONCILING_HOLD_S` (`test_a_reconciling_batch_and_the_batches_after_it_publish_as_one_change`, `test_a_reconciling_hold_publishes_when_its_bound_expires`); `tests/test_e2e_filesystem_to_sse.py` runs each refresh case with split, delayed batches and asserts convergence and that no envelope half-removes a subtree |
+| D8 | Replay capacity is a provider budget: a cursor inside it replays exactly and one outside it gets a reset. A batch is one coherent version and may carry state only; the host publishes a transient `reconciling` freshness and the batches after it as one change, and tests assert convergence rather than envelope counts | Decided | `test_provider_changes_resume_and_report_history_gaps_as_reset`, which also runs with split batches. The host rule is `_hold_reconciling_batches` in `coordinator.py`, bounded by `RECONCILING_HOLD_S` (`test_a_reconciling_batch_and_the_batches_after_it_publish_as_one_change`, `test_a_reconciling_hold_publishes_when_its_bound_expires`); `tests/test_e2e_filesystem_to_sse.py` runs each change, observed and hinted, with split, delayed batches and asserts convergence and that no envelope half-removes a subtree; the [neutral lane](#the-neutral-lane) runs every product suite with coalesced, strided batches |
 | D9 | The engine receives classification, not presentation: a File Rollup classification profile names the fields an engine reads, providers derive semantic identity from what they parse, and the host stamps the browser’s registry fingerprint | Intent decided; profile open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | Providers parse the whole registry document today (`test_provider_derives_registry_identity_from_supplied_content`, `test_provider_uses_supplied_registry_content_for_classification`). R9 (layer 5) |
 | D10 | Metabrowser’s total canonical grammar is the identity, `%5C` for a POSIX backslash included | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | `canonical_inventory_name` in `contract.py` (`test_the_canonical_path_is_total_and_injective`, `test_an_unescaped_posix_backslash_is_not_an_identity`); fdu’s grammar does not escape the backslash |
 | D11 | Every bound both providers must meet is one contract constant, set from a measurement of both and recorded beside it, and the adapter asserts fdu’s exported bounds against those constants at open | Method decided; values pending measurement | The constants at the top of `contract.py`, set for the Python provider today (`test_configuration_and_command_bounds_are_enforced`). R5 (layer 6), after R20 |
@@ -780,6 +803,11 @@ A case waits on the provider’s own change stream, bounded by `_STREAM_WAIT_S`,
 change it caused, so the live-observation and discovery-time cases need no fixed delay.
 A case a provider does not meet yet is an expected failure for that provider alone,
 naming its decision and bead, and strict, so meeting it fails the mark.
+
+The registry holds a provider to the contract one handle at a time; the
+[neutral lane](#the-neutral-lane) holds the host to it, running every product suite, the
+registry included, against a provider that differs from the shipped one wherever the
+contract lets it.
 
 | Test |
 | --- |

@@ -94,8 +94,6 @@ from metabrowser.http_caching import (
 )
 from metabrowser.inventory_engine.contract import (
     MAX_ASSEMBLED_PAGES,
-    MAX_ASSEMBLED_ROWS,
-    CatalogProjection,
     CatalogQuery,
     CatalogRecord,
     DiagnosticsProjection,
@@ -124,12 +122,14 @@ from metabrowser.inventory_engine.contract import (
     parse_inventory_path,
 )
 from metabrowser.inventory_engine.coordinator import (
+    CoordinatedRead,
     DecoratedInventoryEntry,
     HostChange,
     HostCursor,
     HostVersion,
     InventoryConsistencyError,
     InventoryCoordinator,
+    InventoryReadSession,
     InventoryUnservedError,
     RootOutage,
 )
@@ -138,7 +138,10 @@ from metabrowser.inventory_engine.runtime import (
     default_inventory_config,
 )
 from metabrowser.inventory_engine.selection import ProviderSelectionSource, provider_selection
-from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
+from metabrowser.inventory_engine.tree_page_assembly import (
+    assemble_catalog_pages,
+    assemble_tree_pages,
+)
 from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.settings import (
     DEFAULT_EXECUTOR_WORKERS,
@@ -1341,6 +1344,38 @@ def _pending_tally_paths(payload: dict[str, object]) -> list[str]:
     return paths
 
 
+async def _direct_children(
+    session: InventoryReadSession, first: CoordinatedRead, listing: DirectoryQuery
+) -> int | None:
+    """How many direct children *listing*, answered in *first*, holds: every page of it,
+    at *first*'s version, since a provider may continue a listing its bound would fit.
+
+    ``None`` when the version moved before the last page, as it can while discovery
+    runs, which is when the browser sends this diagnostic: the count is unknown, and the
+    rest of the report still stands.
+    """
+
+    page = first.result.completed_projection(listing.query_id)
+    counted = 0
+    for _page in range(MAX_ASSEMBLED_PAGES):
+        if not isinstance(page, DirectoryProjection):
+            raise TypeError("the pending-tally path read returned the wrong projection")
+        counted += len(page.entries)
+        if page.next_page is None:
+            return counted
+        try:
+            continued = await session.read(
+                ReadRequest(
+                    queries=(replace(listing, after=page.next_page),),
+                    at_version=first.version.engine,
+                )
+            )
+        except VersionUnavailableError:
+            return None
+        page = continued.result.completed_projection(listing.query_id)
+    raise InventoryConsistencyError("a pending-tally listing exceeded its page bound")
+
+
 async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
     """Correlate a client-side pending-tally warning with server state."""
 
@@ -1377,22 +1412,25 @@ async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
     )
     runtime = _runtime_for(request)
     requested_paths = _pending_tally_paths(payload)
+    listings = [
+        DirectoryQuery(
+            query_id=f"pending-children-{index}",
+            path=path,
+            max_depth=1,
+            max_rows=runtime.config.budget.max_files,
+        )
+        for index, path in enumerate(requested_paths)
+    ]
     queries: list[EntryQuery | DirectoryQuery | DiagnosticsQuery] = [
         DiagnosticsQuery(query_id="pending-diagnostics")
     ]
     for index, path in enumerate(requested_paths):
-        queries.extend(
-            (
-                EntryQuery(query_id=f"pending-entry-{index}", path=path),
-                DirectoryQuery(
-                    query_id=f"pending-children-{index}",
-                    path=path,
-                    max_depth=1,
-                    max_rows=runtime.config.budget.max_files,
-                ),
-            )
-        )
-    coordinated = await runtime.coordinator.read(ReadRequest(queries=tuple(queries)))
+        queries.extend((EntryQuery(query_id=f"pending-entry-{index}", path=path), listings[index]))
+    async with runtime.coordinator.read_session() as session:
+        coordinated = await session.read(ReadRequest(queries=tuple(queries)))
+        direct_children = [
+            await _direct_children(session, coordinated, listing) for listing in listings
+        ]
     diagnostic = coordinated.result.completed_projection("pending-diagnostics")
     if not isinstance(diagnostic, DiagnosticsProjection):
         raise TypeError("the pending-tally read returned the wrong projection")
@@ -1400,10 +1438,7 @@ async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
     path_state: list[dict[str, object]] = []
     for index, path in enumerate(requested_paths):
         entry_projection = coordinated.result.completed_projection(f"pending-entry-{index}")
-        children_projection = coordinated.result.completed_projection(f"pending-children-{index}")
-        if not isinstance(entry_projection, EntryProjection) or not isinstance(
-            children_projection, DirectoryProjection
-        ):
+        if not isinstance(entry_projection, EntryProjection):
             raise TypeError("the pending-tally path read returned the wrong projection")
         entry = entry_projection.entry
         path_state.append(
@@ -1416,7 +1451,7 @@ async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
                     and entry.total_files is None
                 ),
                 "generation": 0,
-                "direct_children": len(children_projection.entries),
+                "direct_children": direct_children[index],
                 "descendant_files": entry.total_files if entry is not None else None,
                 "descendant_size": entry.total_size if entry is not None else None,
                 "descendant_leaves": entry.total_files if entry is not None else None,
@@ -1538,10 +1573,6 @@ def _catalog_revision_for(identity: str) -> int:
     return cast(int, _CATALOG_REVISION["value"])
 
 
-# A moving provider gets bounded retries before the route reports version churn.
-_CATALOG_ASSEMBLY_ATTEMPTS = 3
-
-
 def _catalog_status(state: IndexState) -> str:
     truncated = not state.coverage.complete and any(
         issue.code.value == "resource_budget" for issue in state.issues
@@ -1595,66 +1626,13 @@ async def _read_catalog(
     # The provider retains at most this many entries, so the complete file catalog
     # cannot exceed this bound. Asking for that bound lets the Python provider answer
     # in one scan instead of rescanning and resorting the same index for each 50k page.
-    # The continuation loop remains part of the application contract for a provider
-    # whose own semantic scope can return more than one bounded page.
+    # A provider whose pages stop sooner continues them, and the assembly follows each.
     page_size = runtime.config.budget.max_files
-    last_version_error: VersionUnavailableError | None = None
-    for _attempt in range(_CATALOG_ASSEMBLY_ATTEMPTS):
-        pages: list[tuple[CatalogRecord, ...]] = []
-        after: str | None = None
-        pinned: EngineVersion | None = None
-        seen_cursors: set[str] = set()
-        pages_read = 0
-        returned_rows = 0
-        try:
-            while True:
-                if pages_read == MAX_ASSEMBLED_PAGES:
-                    raise InventoryConsistencyError("catalog assembly exceeded its page bound")
-                coordinated = await runtime.coordinator.read(
-                    ReadRequest(
-                        queries=(
-                            CatalogQuery(
-                                query_id="catalog",
-                                max_rows=page_size,
-                                after=after,
-                            ),
-                        ),
-                        at_version=pinned,
-                    )
-                )
-                projection = coordinated.result.completed_projection("catalog")
-                pages_read += 1
-                if not isinstance(projection, CatalogProjection):
-                    raise TypeError("the catalog read returned the wrong projection")
-                if len(projection.records) > page_size:
-                    raise InventoryConsistencyError("a catalog page exceeded its row bound")
-                if pinned is None:
-                    pinned = coordinated.version.engine
-                elif coordinated.version.engine != pinned:
-                    raise InventoryConsistencyError(
-                        "a version-pinned catalog page changed engine version"
-                    )
-                pages.append(projection.records)
-                returned_rows += len(projection.records)
-                if returned_rows > MAX_ASSEMBLED_ROWS:
-                    raise InventoryConsistencyError("catalog assembly exceeded its row bound")
-                after = projection.next_page
-                if after is None:
-                    state = coordinated.result.state
-                    status = _catalog_status(state)
-                    engine = coordinated.version.engine
-                    return tuple(pages), status, engine
-                if after in seen_cursors:
-                    raise InventoryConsistencyError("catalog page cursor did not advance")
-                seen_cursors.add(after)
-        except VersionUnavailableError as error:
-            last_version_error = error
-            continue
-    if last_version_error is None:
-        raise InventoryConsistencyError("catalog assembly exhausted without a version failure")
-    raise VersionUnavailableError(
-        f"inventory changed during {_CATALOG_ASSEMBLY_ATTEMPTS} bounded catalog attempts"
-    ) from last_version_error
+    assembly = await assemble_catalog_pages(
+        runtime.coordinator, query=CatalogQuery(query_id="catalog", max_rows=page_size)
+    )
+    final = assembly.final_read
+    return assembly.pages, _catalog_status(final.result.state), final.version.engine
 
 
 async def api_catalog(request: Request) -> Response:

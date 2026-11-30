@@ -293,6 +293,7 @@ def test_console_entry_point_handles_interrupt_while_loading_cli(tmp_path: Path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signal behavior")
+@pytest.mark.python_provider("stalls the Python walker's os.scandir in the server it starts")
 def test_console_entry_point_interrupts_background_filesystem_work(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()

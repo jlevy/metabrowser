@@ -134,6 +134,10 @@ Selecting a provider, its debug report, and running a benchmark against it are i
 [Inventory Provider Contract](project/architecture/arch-inventory-provider.md), and
 [Adding a Provider](project/architecture/arch-inventory-provider.md#adding-a-provider)
 lists what a new one brings.
+`make test-neutral` runs the product inventory suites against a test-only provider that
+differs from the shipped one wherever the contract allows
+([The Neutral Lane](project/architecture/arch-inventory-provider.md#the-neutral-lane)),
+so run it after a change to how the host reads inventory.
 
 ## Benchmarking Scan and Serve
 

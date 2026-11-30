@@ -171,6 +171,7 @@ def test_tree_and_recent_report_a_truncated_index(tmp_path: Path) -> None:
     assert recent["tally_cache_status"] == "truncated"
 
 
+@pytest.mark.python_provider("the thread the Python provider's build_rollup runs on")
 def test_rollup_route_runs_aggregation_off_the_event_loop(
     tmp_path: Path,
     monkeypatch: Any,

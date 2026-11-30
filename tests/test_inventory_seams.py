@@ -22,18 +22,15 @@ from metabrowser.inventory_engine.contract import (
     LifecyclePhase,
     ReadRequest,
 )
-from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
-from tests.inventory_harness import selected_inventory_provider
+from tests.inventory_harness import selected_inventory_backend
 
 # Long enough that a provider which ignored the gate would have finished discovering.
 _HELD_S = 0.2
 
 
 async def _open(root: Path, gate: DiscoveryGate) -> InventoryHandle:
-    backend = create_inventory_backend(
-        selected_inventory_provider(), seams=ProviderSeams(discovery_gate=gate)
-    )
+    backend = selected_inventory_backend(seams=ProviderSeams(discovery_gate=gate))
     return await backend.open(root, InventoryConfig(watch_mode="off"))
 
 

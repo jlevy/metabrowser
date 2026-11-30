@@ -99,11 +99,14 @@ from metabrowser.inventory_engine.contract import (
     native_inventory_name,
     require_canonical_inventory_path,
 )
-from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
 from metabrowser.inventory_engine.selection import InventoryProvider, provider_availability
 from metabrowser.wire_models import validate_rollup_result
-from tests.inventory_harness import next_registry_revision, selected_inventory_provider
+from tests.inventory_harness import (
+    next_registry_revision,
+    selected_inventory_backend,
+    selected_inventory_provider,
+)
 from tests.perturbed_provider import Perturbation, PerturbedBackend
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -148,7 +151,7 @@ class ProviderFactory(Protocol):
 
 
 def _selected_provider(*, seams: ProviderSeams | None = None) -> InventoryBackend:
-    return create_inventory_backend(SELECTED_PROVIDER, seams=seams)
+    return selected_inventory_backend(seams=seams)
 
 
 def _perturbed_provider(perturbation: Perturbation) -> ProviderFactory:

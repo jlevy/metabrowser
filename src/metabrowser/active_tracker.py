@@ -32,16 +32,15 @@ from metabrowser.constants import LOGS_DIR, STATE_DIR
 from metabrowser.file_extensions import BROWSER_TRACKABLE_EXTS
 from metabrowser.inventory_engine.contract import (
     MAX_COMMAND_PATHS,
-    CatalogProjection,
     CatalogQuery,
     CatalogRecord,
     EngineVersion,
     InventoryConfig,
     ObservationKind,
-    ReadRequest,
     RefreshObservation,
     RefreshReason,
     RefreshRequest,
+    VersionUnavailableError,
     native_inventory_path,
 )
 from metabrowser.inventory_engine.coordinator import (
@@ -53,6 +52,7 @@ from metabrowser.inventory_engine.overlay import (
     InventoryDecoration,
     InventoryDecorationPatch,
 )
+from metabrowser.inventory_engine.tree_page_assembly import assemble_catalog_pages
 from metabrowser.settings import (
     ACTIVE_TRACKER_INTERVAL_S,
     ACTIVE_TRACKER_QUIET_POLLS,
@@ -114,32 +114,30 @@ async def _read_candidates(
     root: Path,
     include_decorations: bool = True,
 ) -> tuple[tuple[CatalogRecord, ...], dict[str, InventoryDecoration]]:
-    """Read the bounded activity candidate set at the provider boundary."""
+    """Read the bounded activity candidate set at the provider boundary.
+
+    Every page of it, at one engine version: a provider may stop a page short of
+    ``max_rows`` and continue it, and the candidates past the first page are as much
+    candidates as those on it. The Python provider answers in one page.
+    """
 
     root_is_scoped = root.name in _SCOPED_DIRS
-    read = await coordinator.read(
-        ReadRequest(
-            queries=(
-                CatalogQuery(
-                    query_id="activity-candidates",
-                    max_rows=config.budget.max_files,
-                    include_ignored=True,
-                    terminal_extensions=tuple(sorted(BROWSER_TRACKABLE_EXTS)),
-                    ancestor_names=() if root_is_scoped else tuple(sorted(_SCOPED_DIRS)),
-                    size_less_than=TRACKABLE_FILE_MAX_SIZE,
-                ),
-            )
+    assembly = await assemble_catalog_pages(
+        coordinator,
+        query=CatalogQuery(
+            query_id="activity-candidates",
+            max_rows=config.budget.max_files,
+            include_ignored=True,
+            terminal_extensions=tuple(sorted(BROWSER_TRACKABLE_EXTS)),
+            ancestor_names=() if root_is_scoped else tuple(sorted(_SCOPED_DIRS)),
+            size_less_than=TRACKABLE_FILE_MAX_SIZE,
         ),
-        include_catalog_decorations=include_decorations,
+        include_decorations=include_decorations,
     )
-    projection = read.result.completed_projection("activity-candidates")
-    if not isinstance(projection, CatalogProjection):
-        raise TypeError("the activity catalog read returned the wrong projection")
-    records = projection.records
+    records = assembly.records
     if any(not _is_trackable(record, root_is_scoped=root_is_scoped) for record in records):
         raise TypeError("the activity catalog returned a record outside its predicates")
-    decorations = dict(read.decorations)
-    return records, decorations
+    return records, dict(assembly.decorations)
 
 
 def _adopt_candidates(state: _TrackerState, records: tuple[CatalogRecord, ...]) -> None:
@@ -173,12 +171,18 @@ async def _refresh_candidates(
     _cursor, version, _state = await coordinator.checkpoint()
     if state.catalog_version == version.engine:
         return
-    records, _decorations = await _read_candidates(
-        coordinator,
-        config=config,
-        root=root,
-        include_decorations=False,
-    )
+    try:
+        records, _decorations = await _read_candidates(
+            coordinator,
+            config=config,
+            root=root,
+            include_decorations=False,
+        )
+    except VersionUnavailableError as error:
+        # The version moved under every bounded attempt at a multi-page catalog, as it
+        # does while discovery runs; the version stays unread, so the next tick reads.
+        LOG.debug("activity candidates moved while read; reading next tick: %s", error)
+        return
     await asyncio.to_thread(_adopt_candidates, state, records)
     state.catalog_version = version.engine
 

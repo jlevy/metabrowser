@@ -57,6 +57,7 @@ from metabrowser.home import (
     ensure_home,
     write_private_file_atomic,
 )
+from metabrowser.inventory_engine.selection import INVENTORY_PROVIDER_ENV
 from tests.cache_home_fixture import (
     ALIASED_AT,
     FLASK_HTTPS,
@@ -276,6 +277,9 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
     monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(config))
     # The suite runs with recording off; here the record is part of what is checked.
     monkeypatch.setenv(recent_targets.RECORD_ENV, "1")
+    # Each command reads `config.yml` for its inventory provider only when no flag or
+    # variable chooses one, and that read is what this counts, whatever a lane selects.
+    monkeypatch.delenv(INVENTORY_PROVIDER_ENV, raising=False)
     before = _snapshot(tmp_path)
     calls: list[str] = []
     config_reads: list[int] = []
@@ -377,6 +381,9 @@ def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
         """
     )
     environment = {**os.environ, METABROWSER_CACHE_DIR_ENV: str(chosen)}
+    # The owner-only helpers below load to read `config.yml` for the inventory provider,
+    # which a command does only when no flag or variable chooses one.
+    environment.pop(INVENTORY_PROVIDER_ENV, None)
 
     result = subprocess.run(
         [sys.executable, "-c", script, str(root), "--api", "/api/tree?depth=1"],

@@ -440,6 +440,16 @@ DROPS = {
         _without_job(CI_TEXT, "distribution", "unit").replace("lint, distribution, ", "lint, "),
         "ci.yml has no distribution job",
     ),
+    "the neutral job deleted": (
+        _without_job(CI_TEXT, "neutral", "stack-integration").replace(
+            "distribution, neutral, ", "distribution, "
+        ),
+        "ci.yml has no neutral job",
+    ),
+    "the neutral lane dropped": (
+        CI_TEXT.replace("run: make test-neutral", "run: make lint-check"),
+        "ci.yml job neutral runs no `make test-neutral`",
+    ),
     "the stack-integration job deleted": (
         _without_job(CI_TEXT, "stack-integration", "ci-ok").replace(
             "admitted-git, stack-integration]", "admitted-git]"

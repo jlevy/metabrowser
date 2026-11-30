@@ -9,9 +9,9 @@ verdict. The fast CI plan (``docs/project/specs/active/plan-2026-11-16-fast-ci.m
 - **Triggers.** It runs on a push to ``main`` and on every pull request, with no other
   ``branches``, ``paths``, or ``types`` filter.
 - **Jobs.** ``plan``, ``lint`` (``lint-check`` and ``audit``), ``distribution``
-  (``build``), ``admitted-git`` (``test-admitted-git``), ``stack-integration`` (``make
-  ${{ matrix.part }}`` on the head merged with ``main``), and ``ci-ok`` exist, and the
-  four tier targets each run.
+  (``build``), ``admitted-git`` (``test-admitted-git``), ``neutral``
+  (``test-neutral``), ``stack-integration`` (``make ${{ matrix.part }}`` on the head
+  merged with ``main``), and ``ci-ok`` exist, and the four tier targets each run.
 - **Interpreters.** Every tier's ``python-version`` matrix is the ``plan`` job's
   ``pythons`` output, and that job's ``PYTHONS`` is every interpreter: the Python
   releases ``pyproject.toml``'s classifiers name and the free-threaded build of the
@@ -141,6 +141,7 @@ REQUIRED_JOBS: Final = {
     "lint": frozenset({"lint-check", "audit"}),
     "distribution": frozenset({"build"}),
     "admitted-git": frozenset({"test-admitted-git"}),
+    "neutral": frozenset({"test-neutral"}),
 }
 # The only conditions a ci.yml job or step may carry. A skipped job reads as a failure
 # in ci-ok but stack-integration's, whose condition is therefore fixed. A skipped step

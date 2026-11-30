@@ -19,6 +19,7 @@ import metabrowser.builtin_plugins.agents.adapters  # noqa: F401  # pyright: ign
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
 from tests import (
     chrome_starts,
+    provider_lane,
     suite_gates,
     suite_tiers,
     suite_timing,
@@ -129,6 +130,10 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     for marker, meaning in suite_tiers.MARKER_HELP.items():
         config.addinivalue_line("markers", f"{marker}: {meaning}")
+    config.addinivalue_line(
+        "markers",
+        f"{provider_lane.PYTHON_PROVIDER_MARKER}(reason): {provider_lane.PYTHON_PROVIDER_HELP}",
+    )
     # The hooks that judge a skip against its tier, and a marker against its meaning; see
     # tests/suite_gates.py.
     config.pluginmanager.register(suite_gates)
@@ -450,6 +455,31 @@ def _reset_provider_selection() -> Generator[None, None, None]:  # pyright: igno
     set_provider_selection(None)
     yield
     set_provider_selection(None)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_inventory_provider(request: pytest.FixtureRequest) -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Serve a ``python_provider`` test the Python provider, unwrapped, in every lane.
+
+    Such a test reaches the Python provider's store or walker, which another provider, or
+    the neutral lane's wrap, does not have, so it names the variable's Python value and
+    suspends the run's lane (`tests/provider_lane.py`) rather than skipping elsewhere.
+    The marker takes the internal it reaches as its reason.
+    """
+
+    marker = request.node.get_closest_marker(provider_lane.PYTHON_PROVIDER_MARKER)
+    if marker is None:
+        yield
+        return
+    if not marker.args or not isinstance(marker.args[0], str) or not marker.args[0]:
+        pytest.fail(
+            f"{provider_lane.PYTHON_PROVIDER_MARKER} needs the internal it reaches as a reason"
+        )
+    from metabrowser.inventory_engine.selection import INVENTORY_PROVIDER_ENV, InventoryProvider
+
+    with pytest.MonkeyPatch.context() as patch, provider_lane.suspended_lane():
+        patch.setenv(INVENTORY_PROVIDER_ENV, InventoryProvider.PYTHON.value)
+        yield
 
 
 @pytest.fixture

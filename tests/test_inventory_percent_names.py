@@ -38,6 +38,7 @@ from metabrowser.inventory_engine.contract import (
     canonical_inventory_name,
     native_inventory_name,
 )
+from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
 from tests.inventory_harness import inventory_harness, wait_until_settled
 
 # native name on disk -> the identity the inventory publishes for it
@@ -82,13 +83,12 @@ def test_percent_named_entries_resolve_on_every_inbound_surface(tmp_path: Path) 
             await wait_until_settled(harness.runtime, timeout=20)
             coordinator = harness.runtime.coordinator
 
+            # Every page of the root's listing: a provider may continue it.
+            listing = await assemble_tree_pages(
+                coordinator, page_query=DirectoryQuery(query_id="top", path="", max_depth=1)
+            )
             async with coordinator.read_session() as session:
-                top = await session.read(
-                    ReadRequest(queries=(DirectoryQuery(query_id="top", path="", max_depth=1),))
-                )
-                listing = top.result.projection("top")
-                assert isinstance(listing, DirectoryProjection)
-                published = {entry.name for entry in listing.entries}
+                published = {entry.name for entry in listing.projection.entries}
                 assert set(PERCENT_NAMES.values()) <= published
                 assert "d%251" in published
 

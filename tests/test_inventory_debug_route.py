@@ -35,7 +35,7 @@ from metabrowser.inventory_engine.coordinator import DISCOVERY_PHASES
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
 from tests.inventory_harness import (
     inventory_harness,
-    selected_inventory_provider,
+    served_provider_name,
     wait_until_settled,
 )
 
@@ -128,7 +128,7 @@ def test_identity_names_the_provider_that_served_the_measurement(
     # The selected provider. Another one changes this value and nothing else
     # about the shape, which is what makes the recorded runs comparable across
     # the swap.
-    assert body["provider"] == selected_inventory_provider().value
+    assert body["provider"] == served_provider_name()
     assert body["contract"] == "inventory-provider-v1"
     assert isinstance(body["version"], int)
     assert isinstance(body["complete"], bool)

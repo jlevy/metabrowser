@@ -33,7 +33,7 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git test-neutral audit lock upgrade build verify clean
 
 default: install format lint test
 
@@ -55,7 +55,7 @@ browser-types:
 	npx --no-install tsc --noEmit -p apps/macos/webkit-gate/tsconfig.json
 
 # A CI job calls each test tier's target directly, so each installs first, as `test` does.
-format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | install
+format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git test-neutral audit build: | install
 
 lint:
 	$(UV_RUN) python -m devtools.lint
@@ -328,6 +328,70 @@ ADMITTED_GIT_TESTS := \
 test-admitted-git:
 	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile \
 		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
+
+# The neutral lane: the product inventory suites with every backend this process builds
+# served behind tests/perturbed_provider.py's NEUTRAL perturbation (tests/neutral_provider.py):
+# renamed, with split, strided, coalesced, and delayed batches, a smaller dirty-path bound,
+# and short pages. A test that passes in the default tier and fails here relied on the
+# shipped provider's habits, not on the contract. It is the parallel tier of these modules
+# only: a serial test measures time, which the lane's delays change by design. The list is
+# every module that opens an inventory through tests/inventory_harness.py and the route
+# suites that drive the application lifespan's, and tests/test_neutral_provider.py holds it
+# to the first.
+NEUTRAL_TESTS := \
+	tests/test_active_tracker_event_loop_stall.py \
+	tests/test_api_folder_envelope.py \
+	tests/test_api_logical_fields.py \
+	tests/test_bench_engine.py \
+	tests/test_browser_active_tracker.py \
+	tests/test_browser_events.py \
+	tests/test_browser_events_route.py \
+	tests/test_browser_inventory.py \
+	tests/test_browser_inventory_api.py \
+	tests/test_browser_lifespan_e2e.py \
+	tests/test_browser_recent.py \
+	tests/test_browser_rollup.py \
+	tests/test_browser_walk.py \
+	tests/test_browser_watch_backends.py \
+	tests/test_browser_wire_shape.py \
+	tests/test_catalog_feed_server.py \
+	tests/test_cli_inventory_moved_golden.py \
+	tests/test_e2e_filesystem_to_sse.py \
+	tests/test_file_watches.py \
+	tests/test_gitignore_hierarchical.py \
+	tests/test_hover_prefetch_js.py \
+	tests/test_initial_tree_inline.py \
+	tests/test_inventory_coordinator.py \
+	tests/test_inventory_debug_route.py \
+	tests/test_inventory_digest.py \
+	tests/test_inventory_moved.py \
+	tests/test_inventory_path_boundary.py \
+	tests/test_inventory_percent_names.py \
+	tests/test_inventory_provider_contract.py \
+	tests/test_inventory_recovery.py \
+	tests/test_inventory_rollup.py \
+	tests/test_inventory_root_summary.py \
+	tests/test_inventory_runtime.py \
+	tests/test_inventory_seams.py \
+	tests/test_inventory_walk_work.py \
+	tests/test_navigation_tally_staleness.py \
+	tests/test_neutral_provider.py \
+	tests/test_perf_instrumentation.py \
+	tests/test_perturbed_provider.py \
+	tests/test_proc_browser_tree.py \
+	tests/test_rollup_route.py \
+	tests/test_sse_and_activity_gz.py \
+	tests/test_startup_nonblocking.py \
+	tests/test_tree_filter.py \
+	tests/test_tree_folder_markers.py \
+	tests/test_tree_groups.py \
+	tests/test_tree_row_attributes_js.py \
+	tests/test_treemap_rollup_decode.py \
+	tests/test_zlib_transparency.py
+
+test-neutral:
+	$(PYTEST) -p tests.neutral_provider -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile \
+		$(NEUTRAL_TESTS)
 
 # The outer tiers nothing in CI runs. docs/e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.

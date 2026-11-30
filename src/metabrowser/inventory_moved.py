@@ -69,9 +69,8 @@ INVENTORY_RETRY_AFTER_S: Final = 1
 
 Not measured: it is the smallest delay ``Retry-After`` can express in whole seconds. An
 assembly has already retried within the request (`_MAX_ASSEMBLY_ATTEMPTS` in
-`inventory_engine/tree_page_assembly.py`, `_CATALOG_ASSEMBLY_ATTEMPTS` in
-`events_route.py`), so what the hint adds is only a pause past the burst of changes that
-exhausted those attempts; a longer one would keep a reader waiting on a version that has
+`inventory_engine/tree_page_assembly.py`, for tree and catalog pages alike), so what the
+hint adds is only a pause past the burst of changes that exhausted those attempts; a longer one would keep a reader waiting on a version that has
 usually settled by then. The supervisor's first reopen is immediate
 (`RECOVERY_ATTEMPT_DELAYS_S`), so the same holds for a provider failure.
 """

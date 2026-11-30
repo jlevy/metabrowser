@@ -56,6 +56,9 @@ from metabrowser.inventory_engine.runtime import default_inventory_config
 from metabrowser.walker import WALKER_EMIT_BATCH
 from tests.inventory_harness import inventory_harness
 
+# Every case counts the Python walker's and store's own per-entry work.
+pytestmark = pytest.mark.python_provider("counts the Python walker's and store's per-entry work")
+
 DIRECTORIES = 6
 FILES_PER_DIRECTORY = 200
 

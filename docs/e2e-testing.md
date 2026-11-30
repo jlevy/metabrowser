@@ -267,13 +267,14 @@ CRX files there (`tests/dom/chrome-session.mjs`).
 ## Test Tiers
 
 `make test` is the default tier.
-Three outer tiers hold evidence that the default tier cannot produce on every machine.
+Four outer tiers hold evidence that the default tier cannot produce on every machine.
 Each has one command, one way its tests are selected, and a stated time when it runs.
 
 | Tier | Command | Selected by | When it runs |
 | --- | --- | --- | --- |
 | Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; the pre-push hook |
 | Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Every pull request in CI, on the lowest admitted Git release, the newest patched one, and the release that reads file ages |
+| Neutral provider | `make test-neutral` | `NEUTRAL_TESTS` in the `Makefile` | Every pull request in CI, on one interpreter |
 | macOS | `make test-macos` | the `macos_tier` marker | Never in CI. Part of `make test` on a Mac; run it there before a release |
 | Live GitHub | `make test-live-github` | the `live_github` marker | Never in CI. By hand, before a release and after a change to GitHub URL or pull request reading |
 
@@ -287,6 +288,17 @@ CI sets `METABROWSER_REQUIRE_ADMITTED_GIT`, which turns a below-floor skip into 
 failure; `tests/admitted_git.py` is that gate.
 The list is kept by hand, so a test that asks for the floor from a module the list
 leaves out fails, wherever the helper it asked through lives.
+
+**Neutral provider** runs the product inventory suites against a provider that differs
+from the shipped one in everything the inventory contract leaves to a provider: its
+name, its batches’ granularity and sequences, its dirty-path bound, and its page size.
+A test that fails only there found a place that leans on the shipped provider’s habits;
+[The Neutral Lane](project/architecture/arch-inventory-provider.md#the-neutral-lane)
+says how it is served without being a provider anyone can select.
+A test that reaches the Python provider’s internals carries the `python_provider`
+marker, which serves it that provider in this tier too rather than skipping it.
+`tests/test_neutral_provider.py` holds the list to every module that opens an inventory
+through `tests/inventory_harness.py`.
 
 **macOS** covers what only that platform has: extended ACLs on the application home
 (`tests/test_cache_permissions.py`), ref names that fold together on a case-insensitive
@@ -385,6 +397,7 @@ says why each check runs where it does.
 | `goldens and serial` | `make test-goldens`, then `make test-serial`, each in parts by `SHARD` | the same |
 | `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
+| `neutral` | `make test-neutral` | every run, on Python 3.13 |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
 | `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
 

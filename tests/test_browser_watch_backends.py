@@ -556,6 +556,7 @@ def test_polling_opt_out_keeps_filesystem_selection(
     assert select_watch_mode(tmp_path) == (expected, f"fs={filesystem}")
 
 
+@pytest.mark.python_provider("the Python watcher's WATCHFILES_FORCE_POLLING opt-in and words")
 def test_polling_opt_in_reaches_serving_inventory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
