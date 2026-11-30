@@ -72,8 +72,8 @@ call waits on recovery.
 From the moment the handle is detached, checkpoints and subscriptions answer the root’s
 own `opening` state, with a transient `provider_failure` issue, at a version no served
 handle has; reads, refreshes, priority hints, and decoration writes raise
-`InventoryRecoveringError`, and so does a read still in flight on the failed handle when
-it returns.
+`InventoryRecoveringError`, and so does a command still in flight on the failed handle
+when it returns, even one that outlived the drain and met the handle closed.
 
 The supervisor stops the failed handle’s relay, so a refresh waiting on it fails at once
 with `InventoryPublicationError`, waits up to `RECOVERY_DRAIN_TIMEOUT_S` for the
