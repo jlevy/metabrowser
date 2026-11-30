@@ -90,6 +90,9 @@ page. Each subsystem document below identifies the implementation and its status
   prefetched in order of what each view shows at its top
 - [Directory content for plugins](specs/active/plan-2026-11-30-directory-content-for-plugins.md):
   bounded reads for multi-file visualizations and shared folder view selection
+- [Setup, Doctor, and agent troubleshooting](specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md):
+  native Setup, capabilities and remedies in Doctor, an agent handoff, and in-app
+  browsing of logs and built-in plugins
 - [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan
   for a concise tooltip on a link that opens a page in Metabrowser, naming the object,
   its title where known, and that it opens here, with prefetch on rest, and one
