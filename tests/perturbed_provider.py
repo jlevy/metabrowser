@@ -29,11 +29,18 @@ Each opened handle also carries a fault seam, so relay recovery can be tested:
 a chosen exception, a `BaseException` that is not an `Exception` included, from the
 next read or from the change iterator, waking it if it is waiting,
 :meth:`PerturbedHandle.hold_reads` makes chosen reads wait at the wrapped provider's door
-until released, so a read can still be in flight when its handle fails, and
+until released, so a read can still be in flight when its handle fails (a read fault
+armed meanwhile applies to the held read once it is released, and
+:attr:`PerturbedHandle.read_held` says one has arrived),
+:meth:`PerturbedHandle.hold_changes_stop` makes the change iterator, once asked to stop,
+wait for the event it returns, as a native change thread that is slow to join does
+(:attr:`PerturbedHandle.changes_stopped` is set once it has), and
 :meth:`PerturbedHandle.delay_close` makes its close take a while, as a poisoned native
-root's join can. The backend's :meth:`PerturbedBackend.fail_opens` makes its next opens
-raise, so a reopen can fail, and :meth:`PerturbedBackend.hold_opens` makes its next opens
-wait until the event it returns is set, as an open that hangs on a poisoned root does.
+root's join can. :attr:`PerturbedHandle.commands` names each command that reached the
+handle, in order. The backend's :meth:`PerturbedBackend.fail_opens` makes its next opens raise, so a
+reopen can fail, :meth:`PerturbedBackend.hold_opens` makes its next opens wait until the
+event it returns is set, as an open that hangs on a poisoned root does, and
+:meth:`PerturbedBackend.delay_opens` makes every open take a while, as a large root's does.
 
 The wrapper changes nothing else: projections, receipts, and states are the wrapped
 provider's own, and every perturbation is off by default.
@@ -111,7 +118,12 @@ def reads_asking_for(
 
 
 class PerturbedBackend:
-    """Open the wrapped backend's handles behind a :class:`PerturbedHandle`."""
+    """Open the wrapped backend's handles behind a :class:`PerturbedHandle`.
+
+    A subclass may name a :class:`PerturbedHandle` subclass as ``handle_type``.
+    """
+
+    handle_type: type[PerturbedHandle]
 
     def __init__(self, inner: InventoryBackend, perturbation: Perturbation) -> None:
         self._inner = inner
@@ -120,11 +132,17 @@ class PerturbedBackend:
         self.opens_attempted = 0
         self._open_faults: list[BaseException] = []
         self._open_gate: asyncio.Event | None = None
+        self._open_delay_s = 0.0
 
     def fail_opens(self, *errors: BaseException) -> None:
         """Make the next ``len(errors)`` opens raise these errors, in order."""
 
         self._open_faults.extend(errors)
+
+    def delay_opens(self, seconds: float) -> None:
+        """Make every open from now on take *seconds* longer before it opens."""
+
+        self._open_delay_s = seconds
 
     def hold_opens(self) -> asyncio.Event:
         """Make every open from now on wait until the returned event is set.
@@ -140,6 +158,8 @@ class PerturbedBackend:
 
     async def open(self, root: Path, config: InventoryConfig) -> PerturbedHandle:
         self.opens_attempted += 1
+        if self._open_delay_s:
+            await asyncio.sleep(self._open_delay_s)
         gate = self._open_gate
         if gate is not None:
             if gate.is_set():
@@ -151,7 +171,7 @@ class PerturbedBackend:
         capacity = self._perturbation.replay_capacity
         if capacity is not None and capacity < config.change_queue_size:
             config = replace(config, change_queue_size=capacity)
-        handle = PerturbedHandle(await self._inner.open(root, config), self._perturbation)
+        handle = self.handle_type(await self._inner.open(root, config), self._perturbation)
         self.handles.append(handle)
         return handle
 
@@ -181,8 +201,12 @@ class PerturbedHandle:
         self._changes_fault_armed = asyncio.Event()
         self._read_gate: asyncio.Event | None = None
         self._read_gate_matches: Callable[[ReadRequest], bool] = lambda _request: True
+        self._changes_stop_gate: asyncio.Event | None = None
         self._close_delay_s = 0.0
         self.closed = False
+        self.commands: list[str] = []
+        self.read_held = asyncio.Event()
+        self.changes_stopped = asyncio.Event()
 
     def delay_close(self, seconds: float) -> None:
         """Make :meth:`close` wait *seconds* before it closes the wrapped handle."""
@@ -210,6 +234,17 @@ class PerturbedHandle:
         self._read_gate_matches = matching
         return gate
 
+    def hold_changes_stop(self) -> asyncio.Event:
+        """Make the change iterator, once asked to stop, wait for the returned event.
+
+        It waits through every cancellation meanwhile, as a native change thread that has
+        to join does, so its consumer cannot stop it sooner.
+        """
+
+        gate = asyncio.Event()
+        self._changes_stop_gate = gate
+        return gate
+
     def fail_changes(self, error: BaseException) -> None:
         """Make the change iterator raise *error* at once, or when it next starts."""
 
@@ -217,16 +252,13 @@ class PerturbedHandle:
         self._changes_fault_armed.set()
 
     async def read(self, request: ReadRequest) -> ReadResult:
-        fault = self._read_fault
-        if fault is not None and self._read_fault_matches(request):
-            self._read_fault = None
-        else:
-            fault = None
-        if fault is not None:
-            raise fault
+        self.commands.append("read")
+        self._raise_read_fault(request)
         gate = self._read_gate
         if gate is not None and self._read_gate_matches(request):
+            self.read_held.set()
             await gate.wait()
+            self._raise_read_fault(request)
         unavailable = self._perturbation.unavailable
         if unavailable is not None and unavailable(request):
             raise VersionUnavailableError("the perturbed provider made this read unavailable")
@@ -241,14 +273,22 @@ class PerturbedHandle:
             projections=tuple(self._rename(projection) for projection in result.projections),
         )
 
+    def _raise_read_fault(self, request: ReadRequest) -> None:
+        fault = self._read_fault
+        if fault is not None and self._read_fault_matches(request):
+            self._read_fault = None
+            raise fault
+
     def changes(self, *, after: ChangeCursor | None) -> AsyncGenerator[ChangeBatch]:
         return self._changes(after=after)
 
     async def refresh(self, request: RefreshRequest) -> RefreshReceipt:
+        self.commands.append("refresh")
         receipt = await self._inner.refresh(request)
         return replace(receipt, version=self._outer_version(receipt.version))
 
     async def prioritize(self, request: PriorityRequest) -> None:
+        self.commands.append("prioritize")
         await self._inner.prioritize(request)
 
     async def close(self) -> None:
@@ -269,6 +309,8 @@ class PerturbedHandle:
         inner = self._inner.changes(after=inner_after)
         armed = asyncio.ensure_future(self._changes_fault_armed.wait())
         pending: asyncio.Future[ChangeBatch] | None = None
+        # Asked to stop by its consumer, rather than ending or failing on its own.
+        stopping = False
         try:
             while True:
                 self._raise_armed_changes_fault()
@@ -288,6 +330,13 @@ class PerturbedHandle:
                         await asyncio.sleep(self._perturbation.delivery_delay_s)
                     self._raise_armed_changes_fault()
                     yield delivered
+        except GeneratorExit:
+            stopping = True
+            raise
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            stopping = task is not None and task.cancelling() > 0
+            raise
         finally:
             armed.cancel()
             if pending is not None:
@@ -297,6 +346,10 @@ class PerturbedHandle:
             close = getattr(inner, "aclose", None)
             if close is not None:
                 await close()
+            stop_gate = self._changes_stop_gate
+            if stopping and stop_gate is not None:
+                await _ignoring_cancellation(stop_gate.wait())
+            self.changes_stopped.set()
 
     def _raise_armed_changes_fault(self) -> None:
         fault = self._changes_fault
@@ -344,5 +397,7 @@ class PerturbedHandle:
             return projection
         return replace(projection, payload=replace(projection.payload, provider=name))
 
+
+PerturbedBackend.handle_type = PerturbedHandle
 
 __all__ = ["Perturbation", "PerturbedBackend", "PerturbedHandle", "reads_asking_for"]

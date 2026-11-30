@@ -24,6 +24,7 @@ of the test dep tree). Covers:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 from collections.abc import AsyncIterator
@@ -46,7 +47,11 @@ from metabrowser.events import (
 )
 from metabrowser.events_route import (
     HEARTBEAT_INTERVAL_S,
+    IndexMeta,
+    IndexProgressEnvelope,
+    _event_stream_status,
     _filter_event_for_scope,
+    _progress_etag,
     _stream_events,
     api_capabilities,
     api_index_meta,
@@ -56,14 +61,21 @@ from metabrowser.events_route import (
 )
 from metabrowser.http_caching import BUILD_TAG
 from metabrowser.inventory_engine.contract import (
+    Coverage,
+    CoverageReason,
     DiscoveryBudget,
+    EngineVersion,
+    Freshness,
+    IndexState,
     InventoryConfig,
+    LifecyclePhase,
     ObservationKind,
     QueryKind,
     RefreshObservation,
     RefreshRequest,
+    SourceKind,
 )
-from metabrowser.inventory_engine.coordinator import HostChange
+from metabrowser.inventory_engine.coordinator import HostChange, HostVersion, RootOutage
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
 from tests.inventory_harness import inventory_harness
 
@@ -606,6 +618,105 @@ def test_api_index_progress_does_not_304_while_active(tmp_path: Path) -> None:
     assert etag
     assert status == 200
     assert '"active":true' in body
+
+
+def _changed(value: object) -> object:
+    """A value of *value*'s type that differs from it."""
+
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, str):
+        return f"{value}-changed"
+    if isinstance(value, list):
+        return [*value, {"code": "observation_gap", "detail": "", "path": None, "transient": True}]
+    raise TypeError(f"no changed value for {value!r}")
+
+
+@pytest.mark.parametrize("active", [False, True], ids=["settled", "active"])
+def test_the_progress_validator_covers_everything_the_envelope_says(active: bool) -> None:
+    """A change to any field of the progress envelope is a new validator, so a client
+    revalidating it is never told that an envelope whose issues, or anything else,
+    changed is the one it has. Only the count is coarsened while the index is active."""
+
+    base = IndexProgressEnvelope(
+        status="scanning" if active else "done",
+        indexed_files=evroute.INDEX_PROGRESS_UPDATE_FILES * 3,
+        max_files=500_000,
+        truncated=False,
+        complete=not active,
+        active=active,
+        provider="provider",
+        contract="contract",
+        issues=[],
+    )
+    validator = _progress_etag(base, "session")
+    assert _progress_etag(base, "another-session") != validator
+    for field in dataclasses.fields(IndexProgressEnvelope):
+        if active and field.name == "indexed_files":
+            continue
+        changed = dataclasses.replace(base, **{field.name: _changed(getattr(base, field.name))})
+        assert _progress_etag(changed, "session") != validator, field.name
+    if active:
+        same_bucket = dataclasses.replace(base, indexed_files=base.indexed_files + 1)
+        next_bucket = dataclasses.replace(
+            base, indexed_files=base.indexed_files + evroute.INDEX_PROGRESS_UPDATE_FILES
+        )
+        assert _progress_etag(same_bucket, "session") == validator
+        assert _progress_etag(next_bucket, "session") != validator
+
+
+def _failed_index(*, outage: bool) -> tuple[IndexMeta, RootOutage | None]:
+    state = IndexState(
+        phase=LifecyclePhase.FAILED,
+        coverage=Coverage(complete=False, reason=CoverageReason.FAILED),
+        freshness=Freshness.STALE,
+        source=SourceKind.SCANNED,
+    )
+    meta = IndexMeta(
+        status="failed",
+        indexed_files=3,
+        indexed_dirs=1,
+        max_files=500_000,
+        truncated=False,
+        complete=False,
+        oldest_mtime_ns=0,
+        newest_mtime_ns=0,
+        suffixes=[],
+        provider="provider",
+        contract="contract",
+        watch_mode="native",
+        watch_state="running",
+        watch_reason="watching",
+        issues=[],
+    )
+    if not outage:
+        return meta, None
+    version = HostVersion(
+        engine=EngineVersion(
+            session="failed", sequence=0, scope_fingerprint="s", semantic_fingerprint="m"
+        ),
+        overlay_revision=0,
+    )
+    return meta, RootOutage(
+        version=version, state=state, provider="provider", contract="contract", reprobe_in_s=60
+    )
+
+
+def test_only_a_root_left_failed_after_its_provider_failed_turns_the_event_stream_off() -> None:
+    """A root no handle serves after a provider failure has nothing observing it, so its
+    stream is off; a served handle that reports a failed walk itself still streams what
+    its watcher observes, and is judged by that watcher as any served root is."""
+
+    meta, outage = _failed_index(outage=True)
+    assert _event_stream_status(meta, has_native=True, outage=outage) == (
+        "off",
+        "inventory-provider-failed",
+    )
+    meta, outage = _failed_index(outage=False)
+    stream, _reason = _event_stream_status(meta, has_native=True, outage=outage)
+    assert stream != "off"
 
 
 def test_pending_tally_diagnostic_correlates_client_and_inventory_state(

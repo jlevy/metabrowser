@@ -104,15 +104,17 @@ REFRESH_PUBLICATION_TIMEOUT_S = 5.0
 
 # Recovery after a provider failure (D14 in
 # docs/project/architecture/arch-inventory-provider.md). Nothing waits on it: the
-# coordinator detaches a failed handle as soon as its failure is reported, and from then
-# on a read raises `InventoryRecoveringError` at once and a checkpoint answers the root's
-# `opening` state, so no request waits on a drain, a close, a backoff, or a reopen; the
-# supervisor holds the lock only while it stops the failed relay.
+# coordinator detaches a failed handle, and cancels its change relay, as soon as its
+# failure is reported, and from then on a read raises `InventoryRecoveringError` at once
+# and a checkpoint answers the root's `opening` state, so no request waits on a drain, a
+# relay's stop, a close, a backoff, or a reopen. The supervisor takes the lock only for
+# what it changes, never across a wait on the provider.
 #
-# The supervisor waits this long for operations on the failed handle to finish, and then
-# this long for the handle to close: a poisoned native root may never join, and an
-# abandoned close is logged and left to finish on its own, which `close()` joins within
-# the close bound once more. Both match the refresh-publication bound's order, seconds.
+# The supervisor waits this long for the failed handle's change stream to stop and its
+# operations to finish, and then this long for the handle to close: a poisoned native
+# root may never join, and a stream or a close that outlives its bound is logged and left
+# to finish on its own, which `close()` joins within the close bound once more. Both
+# match the refresh-publication bound's order, seconds.
 RECOVERY_DRAIN_TIMEOUT_S = 2.0
 RECOVERY_CLOSE_TIMEOUT_S = 2.0
 # How long one reopen, the backend's `open()` and the new handle's first read together,
@@ -121,8 +123,13 @@ RECOVERY_CLOSE_TIMEOUT_S = 2.0
 # provider opened a 3,124-file checkout in 12 ms (median of nine, first read 0.6 ms,
 # 2026-11-30), and the slowest `open()` the fdu spike measured, with observation on,
 # returned in 1.45 s on `project-10` (explorations/fdu-provider-spike/README.md, Engine
-# Floor). This is about seven times that.
+# Floor). This is about seven times that, and it is the floor: fdu's open grew with the
+# root in the spike (0.19, 0.29, and 1.45 s from the smallest corpus to the largest), so
+# a reopen may take `RECOVERY_OPEN_TIMEOUT_FACTOR` times the slowest open, its first read
+# included, that this root has served from (`_open_bound_s`), the multiple the floor
+# leaves above the spike's slowest.
 RECOVERY_OPEN_TIMEOUT_S = 10.0
+RECOVERY_OPEN_TIMEOUT_FACTOR = 7.0
 # The delay before each reopen attempt of one recovery episode; their count is the
 # episode's budget. The first attempt is immediate, because most failures are of the
 # handle rather than the root; the later ones give a transient cause (a watch limit, a
@@ -136,17 +143,30 @@ RECOVERY_ATTEMPT_DELAYS_S = (0.0, 0.5, 2.0)
 # one file recurs whenever discovery reaches that file, and settling alone is not
 # enough, since a failure on the first watcher batch would refill the budget every
 # cycle. It is about twice the longest one recovery can take by its own bounds (drain,
-# close, open, and the longest delay: 16 s), so no recovery's own duration passes for
-# health, and it limits a failure that recurs just past it to one reopen, and one
-# discovery, per 30 s.
+# close, the open's floor, and the longest delay: 16 s), so no recovery's own duration
+# passes for health; a failure that recurs just past it is what the episode window below
+# bounds.
 RECOVERY_HEALTHY_S = 30.0
 # Once an episode's budget is spent the root is left failed, and the supervisor tries
 # one bounded reopen after each of these delays, the last repeating, until one serves.
 # A cause that clears (a remounted volume, a raised watch limit) then heals without a
 # restart, while a root that keeps failing costs one open, and the discovery it reaches
 # before it fails, every 15 minutes. The failed root's answers say when the next try
-# comes (`RootOutage.reprobe_in_s`).
+# comes (`RootOutage.reprobe_in_s`). A re-probe is skipped, and counts as a failed one,
+# while an earlier open, close, or change stream that outlived its bound is still
+# running, so a root whose native work never returns holds one such task of each kind
+# rather than one more per re-probe.
 RECOVERY_REPROBE_DELAYS_S = (60.0, 300.0, 900.0)
+# At most this many episodes may begin within the window: a failure after a handle that
+# proved itself, which would begin one more, continues the current episode instead. A
+# provider that fails periodically, each time just past `RECOVERY_HEALTHY_S`, would
+# otherwise reopen once per failure forever; with this, its episodes spend one budget
+# and leave the root failed, on the re-probe schedule, until a handle serves through a
+# whole window without failing. The window is the longest re-probe delay, and the count
+# one budget's worth of reopens, so a root that fails periodically reopens, within any
+# window, about as often as one whose every reopen fails at once.
+RECOVERY_EPISODE_WINDOW_S = 900.0
+RECOVERY_EPISODES_PER_WINDOW = 3
 
 # The query the coordinator asks of every handle it opens, beside the handle's first
 # state: the diagnostics name the provider and contract that serve the root, which a
@@ -173,6 +193,44 @@ def _is_panic(error: BaseException) -> bool:
     if isinstance(error, BaseExceptionGroup):
         return error.subgroup(_STOPPING_EXCEPTIONS) is None
     return not isinstance(error, _STOPPING_EXCEPTIONS)
+
+
+def _cancelled_by_owner() -> bool:
+    """Whether the running task's owner has asked it to stop, by cancelling it.
+
+    A cancellation the task raised of its own accord, or that a provider raised into it,
+    leaves no request behind, so it does not count.
+    """
+
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
+def _reports_provider_failure(error: BaseException) -> bool:
+    """Whether a command's *error* says its provider can no longer serve the root (D14).
+
+    That is a `ProviderFailureError`, a panic (`_is_panic`), or an `ExceptionGroup` that
+    carries a `ProviderFailureError`, as a provider whose own task group failed raises.
+    """
+
+    if isinstance(error, ProviderFailureError) or _is_panic(error):
+        return True
+    return isinstance(error, ExceptionGroup) and error.subgroup(ProviderFailureError) is not None
+
+
+class _RecordedFailure(ProviderFailureError):
+    """A provider failure as recovery keeps it: its type's name and its text, no more.
+
+    Recovery holds the failure that began an episode for as long as the episode lasts,
+    and the last failure for as long as the root stays failed, as the cause of what
+    readers are told. An exception's traceback holds every frame it passed through, the
+    failed handle's among them, and with the handle its whole retained index, so the
+    failure itself is logged where it is met and only this record of it is kept.
+    """
+
+    def __init__(self, failure: BaseException) -> None:
+        self.failure_type = type(failure).__name__
+        super().__init__(f"{self.failure_type}: {failure}")
 
 
 class InventoryPublicationError(InventoryContractError):
@@ -236,6 +294,8 @@ class _OpenedRoot:
     identity: tuple[str, str]
     open_ns: int
     opened_at_ns: int
+    # How long `open()` and the first read took together: what a reopen's bound bounds.
+    ready_ns: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,11 +408,17 @@ class InventoryReadSession:
         *,
         include_catalog_decorations: bool = False,
     ) -> CoordinatedRead:
-        """Read against this root and the session's retained host observation."""
+        """Read against this root and the session's retained host observation.
+
+        The lease outlives a failure of its handle, but its reads do not: once recovery
+        has detached the handle, a read raises the root's outage without calling the
+        provider (`InventoryCoordinator._provider_call`).
+        """
 
         if not self._active:
             raise RuntimeError("the inventory read session is no longer active")
-        result = await self._coordinator._provider_call(self._handle, self._handle.read(request))
+        handle = self._handle
+        result = await self._coordinator._provider_call(handle, lambda: handle.read(request))
         async with self._coordinator._lock:
             if self._handle is not self._coordinator._handle:
                 self._coordinator._raise_detached_locked()
@@ -499,17 +565,24 @@ class InventoryCoordinator:
         # re-probes included, and `_episode_cause` is the failure that began it. While
         # the root is failed, `_failure_cause` is the last failure, the cause of every
         # `InventoryRootFailedError`, and `_reprobe_at` (monotonic) is when the next
-        # re-probe ends its wait or its bounded open.
+        # re-probe ends its wait or its bounded open. Both causes are records without a
+        # traceback (`_RecordedFailure`). `_episode_starts` (monotonic ns) are when the
+        # episodes of the last `RECOVERY_EPISODE_WINDOW_S` began.
         self._recovery_task: asyncio.Task[None] | None = None
         self._supervisors: set[asyncio.Task[None]] = set()
         # The failed handle each supervisor owes a close, until it or its end closes it.
         self._failed_handles: dict[asyncio.Task[None], InventoryHandle] = {}
         self._recovery_attempts = 0
-        self._episode_cause: BaseException | None = None
-        self._failure_cause: BaseException | None = None
+        self._episode_cause: _RecordedFailure | None = None
+        self._failure_cause: _RecordedFailure | None = None
         self._reprobe_at = 0.0
-        # Closes of handles no longer served, and opens recovery abandoned, still
-        # running; `close()` gives them one more bounded wait.
+        self._episode_starts: list[int] = []
+        # The slowest open, its first read included, this root has served from, which
+        # scales the reopen bound (`_open_bound_s`).
+        self._slowest_open_ns = 0
+        # Work on handles no longer served that is still running: closes, opens
+        # recovery abandoned, and the change relays of failed handles, until they stop.
+        # `close()` gives them one more bounded wait, and a re-probe waits for them.
         self._detached: set[asyncio.Future[Any]] = set()
         # What served the root, from the diagnostics of its handle's first read.
         self._provider_identity: tuple[str, str] | None = None
@@ -618,7 +691,7 @@ class InventoryCoordinator:
 
         handle = await self._begin_operation()
         try:
-            result = await self._provider_call(handle, handle.read(request))
+            result = await self._provider_call(handle, lambda: handle.read(request))
             async with self._lock:
                 if handle is not self._handle:
                     self._raise_detached_locked()
@@ -661,7 +734,7 @@ class InventoryCoordinator:
 
         handle = await self._begin_operation()
         try:
-            receipt = await self._provider_call(handle, handle.refresh(request))
+            receipt = await self._provider_call(handle, lambda: handle.refresh(request))
             receipt_paths = frozenset((*receipt.accepted_paths, *receipt.rejected_paths))
             if receipt_paths != frozenset(request.paths):
                 raise InventoryConsistencyError(
@@ -687,10 +760,10 @@ class InventoryCoordinator:
                     if served and self._published_sequence >= version.sequence:
                         return
                     relay = self._relay_task
-                    # A handle recovery detached is not served, and the supervisor's
-                    # first step stops its relay, which wakes this wait, so a refresh
-                    # waiting on a failed handle fails here at once, never behind the
-                    # drain (D14).
+                    # A handle recovery detached is not served, and detaching it wakes
+                    # this wait, so a refresh waiting on a failed handle fails here at
+                    # once, never behind its relay's stop or the drain (D14); and no
+                    # other handle's relay can answer for this one's receipt.
                     if not served or relay is None or relay.done():
                         raise InventoryPublicationError(
                             "the inventory change relay stopped before it published "
@@ -705,26 +778,32 @@ class InventoryCoordinator:
                 f"within {REFRESH_PUBLICATION_TIMEOUT_S} s"
             ) from error
 
-    async def _provider_call[T](self, handle: InventoryHandle, operation: Awaitable[T]) -> T:
-        """Await one provider command, and start recovery if it reports the root failed.
+    async def _provider_call[T](
+        self, handle: InventoryHandle, command: Callable[[], Awaitable[T]]
+    ) -> T:
+        """Run one provider *command* on *handle*, and start recovery if it reports failure.
 
-        The command's own outcome decides, whoever awaited it: a caller cancelled while
-        the command drains does not hide its failure. A `ProviderFailureError` starts
-        recovery, and so does a failure that is not an `Exception`, as a native panic
-        is; the caller gets that one as a `ProviderFailureError` with the panic as its
-        cause, so it reaches the routes' typed answer rather than escaping the
-        application. A command that finds its handle closed because recovery detached
-        and closed it, past the drain bound, gets the root's outage instead, as a read
-        that returns on a detached handle does. Cancellation and the interpreter's exits
-        pass through unchanged.
+        *command* is called only once its task runs, and only while *handle* is still
+        served, in the same step as that check, so no command starts on a handle once its
+        failure is known (`_command_on_served`), and a command that raises before its first
+        await is one more outcome of the task. The command's own outcome decides, whoever
+        awaited it: a caller cancelled while the command drains does not hide its failure.
+        A failure the provider reports (`_reports_provider_failure`) starts recovery, and
+        so does `InventoryClosedError` from the handle the coordinator still serves, since
+        only the coordinator closes it. The caller gets a panic, or a group that carries a
+        provider failure, as a `ProviderFailureError` with it as the cause, so it reaches
+        the routes' typed answer rather than escaping the application; and a command that
+        finds its handle closed because recovery detached and closed it gets the root's
+        outage, as a read that returns on a detached handle does. Cancellation and the
+        interpreter's exits pass through unchanged.
         """
 
-        task = asyncio.ensure_future(operation)
+        task = asyncio.ensure_future(self._command_on_served(handle, command))
         task.add_done_callback(functools.partial(self._note_provider_outcome, handle))
         try:
             return await _drain_provider_operation_on_cancel(task)
         except BaseException as error:
-            if _is_panic(error):
+            if not isinstance(error, ProviderFailureError) and _reports_provider_failure(error):
                 raise ProviderFailureError(
                     "the inventory provider failed during a command"
                 ) from error
@@ -736,11 +815,29 @@ class InventoryCoordinator:
                 self._raise_detached_locked()
             raise
 
+    async def _command_on_served[T](
+        self, handle: InventoryHandle, command: Callable[[], Awaitable[T]]
+    ) -> T:
+        """Start *command* if *handle* is served; else raise the root's outage at once.
+
+        No await separates the check from the command's first step, so a failure reported
+        meanwhile either came first, and the command never reaches the provider, or comes
+        later, while the command runs, and its answer is refused when it returns.
+        """
+
+        if handle is not self._handle:
+            self._raise_detached_locked()
+        return await command()
+
     def _note_provider_outcome(self, handle: InventoryHandle, task: asyncio.Future[Any]) -> None:
         if task.cancelled():
             return
         error = task.exception()
-        if isinstance(error, ProviderFailureError) or (error is not None and _is_panic(error)):
+        if error is None:
+            return
+        if _reports_provider_failure(error) or isinstance(error, InventoryClosedError):
+            # `_request_recovery` ignores a handle no longer served, so neither the
+            # outage `_command_on_served` raises nor a closed coordinator starts anything.
             self._request_recovery(handle, error)
 
     def _signal_publication(self) -> None:
@@ -752,7 +849,7 @@ class InventoryCoordinator:
 
         handle = await self._begin_operation()
         try:
-            await self._provider_call(handle, handle.prioritize(request))
+            await self._provider_call(handle, lambda: handle.prioritize(request))
         finally:
             await asyncio.shield(self._end_operation(handle))
 
@@ -916,13 +1013,18 @@ class InventoryCoordinator:
         await self._join_detached_work()
 
     async def _join_detached_work(self) -> None:
-        """Give detached closes, abandoned opens, and their operations one bounded wait."""
+        """Give detached work and the operations on failed handles one bounded wait.
+
+        Detached work can add more as it ends, as an abandoned open that returns a handle
+        adds that handle's close, so the wait takes whatever is detached until nothing is
+        or the shared bound has passed.
+        """
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + RECOVERY_CLOSE_TIMEOUT_S
-        pending: set[asyncio.Future[Any]] = set(self._detached)
-        if pending:
-            _done, pending = await asyncio.wait(pending, timeout=RECOVERY_CLOSE_TIMEOUT_S)
+        while self._detached and (remaining := deadline - loop.time()) > 0:
+            await asyncio.wait(set(self._detached), timeout=remaining)
+        pending = set(self._detached)
         async with self._condition:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout_at(deadline):
@@ -946,6 +1048,8 @@ class InventoryCoordinator:
         self._recovery_attempts = 0
         self._episode_cause = None
         self._failure_cause = None
+        self._episode_starts.clear()
+        self._slowest_open_ns = 0
         self._root = None
         self._engine_version = None
         self._engine_cursor = None
@@ -977,6 +1081,7 @@ class InventoryCoordinator:
             identity=(diagnostics.payload.provider, diagnostics.payload.contract),
             open_ns=opened_at_ns - open_started_ns,
             opened_at_ns=opened_at_ns,
+            ready_ns=time.monotonic_ns() - open_started_ns,
         )
 
     def _install_locked(self, root: Path, opened: _OpenedRoot) -> HostChange:
@@ -992,6 +1097,7 @@ class InventoryCoordinator:
         self._state = initial.state
         self._opened_at_ns = opened.opened_at_ns
         self._open_ns = opened.open_ns
+        self._slowest_open_ns = max(self._slowest_open_ns, opened.ready_ns)
         self._discovery = None
         self._settled_at_ns = None
         self._note_discovery_locked(initial.state)
@@ -1045,9 +1151,20 @@ class InventoryCoordinator:
         handle: InventoryHandle,
         after: ChangeCursor,
     ) -> None:
+        """Relay *handle*'s change stream until the coordinator cancels the relay.
+
+        That cancellation is the only way a relay ends that is not a failure. Any other
+        end is the provider's, so every one recovers: the stream raising, a native panic
+        among it, and the stream stopping on its own, by returning or by raising a
+        cancellation the coordinator never asked for, which the relay's `TaskGroup` would
+        otherwise take for an orderly end of its child. Recovery runs in its own task:
+        reopening from here would cancel and await this relay itself.
+        """
+
         queue: asyncio.Queue[ChangeBatch | None] = asyncio.Queue(
             maxsize=self._config.change_queue_size
         )
+        failure: BaseException | None = None
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(self._pump_provider_changes(handle, after, queue))
@@ -1058,19 +1175,25 @@ class InventoryCoordinator:
                         after_sequence=after.sequence,
                     )
                 )
-        except _STOPPING_EXCEPTIONS:
+        except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException as error:
             # `BaseException`, because a native panic is one, and the TaskGroup raises a
             # failed child as a `BaseExceptionGroup`, which `except Exception` misses.
-            # Any failure of the stream is the provider's, so every one recovers.
-            # Recovery runs in its own task: reopening from here would cancel and await
-            # this relay itself.
-            LOG.error("inventory provider change relay failed", exc_info=error)
-            self._request_recovery(handle, error)
+            if _cancelled_by_owner():
+                raise
+            failure = error
         finally:
             # A refresh waiting on this relay fails fast once it has stopped.
             self._signal_publication()
+        if failure is None:
+            if _cancelled_by_owner():
+                return
+            failure = ProviderFailureError(
+                "the inventory provider change stream stopped before its handle closed"
+            )
+        LOG.error("inventory provider change relay failed", exc_info=failure)
+        self._request_recovery(handle, failure)
 
     @staticmethod
     async def _pump_provider_changes(
@@ -1210,11 +1333,15 @@ class InventoryCoordinator:
 
         Detaching here, synchronously, means no operation starts on a handle once its
         failure is known: from this point reads raise `InventoryRecoveringError`, or
-        `InventoryRootFailedError` once the episode's budget is spent, and a read still
-        in flight on the handle raises the same when it returns. The only callers that
-        hold the lock across an await while they rely on the served handle are an open
-        and a close, which own the root while `_transitioning` is set; a failure
-        reported meanwhile is theirs to end.
+        `InventoryRootFailedError` once the episode's budget is spent, a command admitted
+        before the failure but not yet started raises the same without reaching the
+        provider (`_command_on_served`), and a command still in flight on the handle
+        raises it when it returns. The handle's relay is cancelled here too, and a
+        refresh waiting on it woken, so nothing waits for a change stream that is slow to
+        stop; the supervisor joins it without the lock. The only callers that hold the
+        lock across an await while they rely on the served handle are an open and a
+        close, which own the root while `_transitioning` is set; a failure reported
+        meanwhile is theirs to end.
         """
 
         if self._closed or self._transitioning or handle is not self._handle:
@@ -1222,24 +1349,59 @@ class InventoryCoordinator:
         # A relay failure arrives wrapped by its TaskGroup; name the failure itself.
         while isinstance(cause, BaseExceptionGroup) and len(cause.exceptions) == 1:
             cause = cause.exceptions[0]
-        # A handle that proved itself, or the first failure, begins an episode with the
-        # whole budget; any other failure continues the episode.
-        if self._recovery_attempts == 0 or self._served_healthy_locked():
+        record = _RecordedFailure(cause)
+        if self._begins_episode_locked():
             self._recovery_attempts = 0
-            self._episode_cause = cause
+            self._episode_cause = record
+            self._episode_starts.append(time.monotonic_ns())
         self._handle = None
+        relay, self._relay_task = self._relay_task, None
+        if relay is not None:
+            if relay is not asyncio.current_task():
+                relay.cancel()
+            self._track_detached(relay)
+        self._signal_publication()
         failed_change: HostChange | None = None
         if self._budget_spent():
-            failed_change = self._fail_locked(cause)
+            # The re-probe schedule starts once the failed handle is torn down, which
+            # takes at most these bounds, so the hint is never early.
+            failed_change = self._fail_locked(
+                record, teardown_s=RECOVERY_DRAIN_TIMEOUT_S + RECOVERY_CLOSE_TIMEOUT_S
+            )
         else:
-            self._enter_recovering_locked(cause)
-        task = asyncio.create_task(self._recover(handle), name="metabrowser-inventory-recovery")
+            self._enter_recovering_locked(record)
+        task = asyncio.create_task(
+            self._recover(handle, relay), name="metabrowser-inventory-recovery"
+        )
         self._recovery_task = task
         self._supervisors.add(task)
         self._failed_handles[task] = handle
         task.add_done_callback(self._supervisor_done)
         if failed_change is not None:
             self._notify_listeners(failed_change)
+
+    def _begins_episode_locked(self) -> bool:
+        """Whether the failure being reported begins an episode with the whole budget.
+
+        The first failure does, and so does one after a handle that proved itself
+        (`RECOVERY_HEALTHY_S`), unless `RECOVERY_EPISODES_PER_WINDOW` episodes already
+        began within `RECOVERY_EPISODE_WINDOW_S`; any other failure continues the episode.
+        """
+
+        if self._recovery_attempts and not self._served_healthy_locked():
+            return False
+        now = time.monotonic_ns()
+        window_ns = RECOVERY_EPISODE_WINDOW_S * 1_000_000_000
+        self._episode_starts = [start for start in self._episode_starts if now - start < window_ns]
+        if len(self._episode_starts) < RECOVERY_EPISODES_PER_WINDOW:
+            return True
+        LOG.warning(
+            "inventory provider failed again after %d recovery episodes in %.0f s; "
+            "continuing the episode instead of refilling its budget",
+            len(self._episode_starts),
+            RECOVERY_EPISODE_WINDOW_S,
+        )
+        return False
 
     def _supervisor_done(self, task: asyncio.Task[None]) -> None:
         self._supervisors.discard(task)
@@ -1263,34 +1425,40 @@ class InventoryCoordinator:
         for task in tuple(self._supervisors):
             task.cancel()
 
-    async def _recover(self, failed: InventoryHandle) -> None:
+    async def _recover(self, failed: InventoryHandle, relay: asyncio.Task[None] | None) -> None:
         """Replace a failed handle within the episode's budget, then re-probe (D14).
 
-        `_request_recovery` has already detached the handle and shown the root as
-        reopening, or as failed if the episode's budget was spent. The supervisor stops
-        the failed handle's relay, so a refresh waiting on it fails at once, drains its
-        operations and closes it, each within its bound, and reopens the root after the
-        episode's next delay in `RECOVERY_ATTEMPT_DELAYS_S`, each open within
-        `RECOVERY_OPEN_TIMEOUT_S`. A successful reopen publishes a host reset in a new
-        host session, keeping the root's decorations, and ends this run. Once the budget
-        is spent the root is failed: its reset carries the `failed` state, reads raise
+        `_request_recovery` has already detached the handle, cancelled its *relay*, and
+        shown the root as reopening, or as failed if the episode's budget was spent. The
+        supervisor waits for the relay to stop and the handle's operations to finish,
+        together within `RECOVERY_DRAIN_TIMEOUT_S`, closes the handle within
+        `RECOVERY_CLOSE_TIMEOUT_S`, and reopens the root after the episode's next delay in
+        `RECOVERY_ATTEMPT_DELAYS_S`, each open within `_open_bound_s`; none of these waits
+        holds the lock. A successful reopen publishes a host reset in a new host session,
+        keeping the root's decorations, and ends this run. Once the budget is spent the
+        root is failed: its reset carries the `failed` state, reads raise
         `InventoryRootFailedError`, and the supervisor re-probes after each of
-        `RECOVERY_REPROBE_DELAYS_S` until a reopen serves.
+        `RECOVERY_REPROBE_DELAYS_S` until a reopen serves, skipping a re-probe while
+        detached work is still running.
         """
 
         task = asyncio.current_task()
         opened: _OpenedRoot | None = None
         try:
+            root = self._root
+            if self._closed or root is None:
+                return
+            deadline = asyncio.get_running_loop().time() + RECOVERY_DRAIN_TIMEOUT_S
+            if relay is not None:
+                await self._join_failed_relay(relay, deadline)
             async with self._condition:
-                await self._wait_for_transition_locked()
-                root = self._root
-                if self._closed or root is None:
-                    return
-                await self._stop_relay_locked()
-                await self._drain_operations_locked(failed)
+                await self._drain_operations_locked(failed, deadline)
             closing = self._close_failed_handle(task)
             if closing is not None:
                 await self._await_detached_close(closing)
+            # A failed root's supervisor runs for as long as the root stays failed; the
+            # failed handle, and the index it retained, are not this frame's to keep.
+            del failed, relay, closing
 
             while True:
                 delay = self._next_attempt_delay()
@@ -1299,10 +1467,14 @@ class InventoryCoordinator:
                     self._reprobe_at = time.monotonic() + delay
                 await asyncio.sleep(delay)
                 self._recovery_attempts += 1
+                if reprobe and self._detached:
+                    self._skip_reprobe()
+                    continue
+                bound = self._open_bound_s()
                 if reprobe:
-                    self._reprobe_at = time.monotonic() + RECOVERY_OPEN_TIMEOUT_S
+                    self._reprobe_at = time.monotonic() + bound
                 try:
-                    opened = await self._open_within_bound(root)
+                    opened = await self._open_within_bound(root, bound)
                 except _STOPPING_EXCEPTIONS:
                     raise
                 except BaseException as error:
@@ -1310,7 +1482,7 @@ class InventoryCoordinator:
                     if not reprobe and self._budget_spent():
                         async with self._condition:
                             await self._wait_for_transition_locked()
-                            failed_change = self._fail_locked(error)
+                            failed_change = self._fail_locked(_RecordedFailure(error))
                         self._notify_listeners(failed_change)
                     continue
                 async with self._condition:
@@ -1321,7 +1493,7 @@ class InventoryCoordinator:
                 self._notify_listeners(published)
                 LOG.warning(
                     "inventory provider reopened the root after %s (attempt %d)",
-                    type(self._episode_cause).__name__,
+                    self._episode_cause.failure_type if self._episode_cause else "a failure",
                     self._recovery_attempts,
                 )
                 return
@@ -1341,11 +1513,36 @@ class InventoryCoordinator:
         reprobe = attempt - len(RECOVERY_ATTEMPT_DELAYS_S)
         return RECOVERY_REPROBE_DELAYS_S[min(reprobe, len(RECOVERY_REPROBE_DELAYS_S) - 1)]
 
+    def _open_bound_s(self) -> float:
+        """How long one reopen may take: `RECOVERY_OPEN_TIMEOUT_S`, or more for a slow root.
+
+        A reopen may take `RECOVERY_OPEN_TIMEOUT_FACTOR` times the slowest open, its first
+        read included, that this root has served from, its first open among them.
+        """
+
+        slowest_s = self._slowest_open_ns / 1_000_000_000
+        return max(RECOVERY_OPEN_TIMEOUT_S, RECOVERY_OPEN_TIMEOUT_FACTOR * slowest_s)
+
+    def _skip_reprobe(self) -> None:
+        """Count a re-probe as failed without opening, while detached work still runs.
+
+        Each abandoned open or close is a provider call that never returned, and may be
+        a native thread that never will; opening again beside it would add one more per
+        re-probe, without bound (`RECOVERY_REPROBE_DELAYS_S`).
+        """
+
+        LOG.warning(
+            "inventory provider re-probe %d skipped: %d detached open, close, or change "
+            "stream has not finished; the root stays failed",
+            self._recovery_attempts - len(RECOVERY_ATTEMPT_DELAYS_S),
+            len(self._detached),
+        )
+
     def _note_failed_attempt(self, error: BaseException, *, reprobe: bool) -> None:
         if reprobe:
             # One line per re-probe: the failure that left the root failed was logged
             # in full, and a root that keeps failing is retried every few minutes.
-            self._failure_cause = error
+            self._failure_cause = _RecordedFailure(error)
             LOG.warning(
                 "inventory provider re-probe %d failed with %s; the root stays failed",
                 self._recovery_attempts - len(RECOVERY_ATTEMPT_DELAYS_S),
@@ -1368,11 +1565,34 @@ class InventoryCoordinator:
             and time.monotonic_ns() - settled >= RECOVERY_HEALTHY_S * 1_000_000_000
         )
 
-    async def _drain_operations_locked(self, failed: InventoryHandle) -> None:
-        """Wait a bounded time for operations on *failed* to finish."""
+    async def _join_failed_relay(self, relay: asyncio.Task[None], deadline: float) -> None:
+        """Wait until *deadline* for a failed handle's cancelled relay to stop.
+
+        A provider's change stream may be slow to stop, as a native change thread that
+        has to join is, so the wait is bounded and holds no lock; a relay that outlives
+        it stays detached (`_track_detached`), and publishes nothing once it ends, since
+        its handle is no longer served.
+        """
+
+        if relay.done():
+            return
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+        done, _pending = await asyncio.wait({relay}, timeout=remaining)
+        if not done:
+            LOG.error(
+                "the failed inventory handle's change stream did not stop within %s s; "
+                "abandoning it",
+                RECOVERY_DRAIN_TIMEOUT_S,
+            )
+
+    async def _drain_operations_locked(self, failed: InventoryHandle, deadline: float) -> None:
+        """Wait until *deadline* for operations on *failed* to finish.
+
+        The condition's wait releases the lock, so no other call waits on the drain.
+        """
 
         try:
-            async with asyncio.timeout(RECOVERY_DRAIN_TIMEOUT_S):
+            async with asyncio.timeout_at(deadline):
                 await self._wait_for_operations_locked(failed)
         except TimeoutError:
             LOG.warning(
@@ -1384,14 +1604,21 @@ class InventoryCoordinator:
         """Close a handle no longer served, tracked so `close()` can bound what is left."""
 
         closing = asyncio.ensure_future(handle.close())
-        self._detached.add(closing)
-        closing.add_done_callback(self._detached_done)
+        self._track_detached(closing)
         return closing
+
+    def _track_detached(self, work: asyncio.Future[Any]) -> None:
+        """Hold *work* on a handle no longer served until it ends, for `close()` to bound."""
+
+        if work.done():
+            return
+        self._detached.add(work)
+        work.add_done_callback(self._detached_done)
 
     def _detached_done(self, work: asyncio.Future[Any]) -> None:
         self._detached.discard(work)
         if not work.cancelled() and (error := work.exception()) is not None:
-            LOG.warning("an inventory handle closed after it was detached failed", exc_info=error)
+            LOG.warning("inventory work on a detached handle failed", exc_info=error)
 
     @staticmethod
     async def _await_detached_close(closing: asyncio.Future[Any]) -> None:
@@ -1404,24 +1631,24 @@ class InventoryCoordinator:
                 RECOVERY_CLOSE_TIMEOUT_S,
             )
 
-    async def _open_within_bound(self, root: Path) -> _OpenedRoot:
-        """Reopen *root* within `RECOVERY_OPEN_TIMEOUT_S`, abandoning an open that hangs.
+    async def _open_within_bound(self, root: Path, bound_s: float) -> _OpenedRoot:
+        """Reopen *root* within *bound_s*, abandoning an open that hangs.
 
         The open runs in a task of its own, so neither the bound nor a cancellation of
-        the supervisor waits on a provider that ignores cancellation; a handle that such
-        an open returns later is closed as soon as it arrives.
+        the supervisor waits on a provider that ignores cancellation. An open that is not
+        returned is abandoned, whether it hangs or has just finished as the supervisor is
+        cancelled, and a handle it returns, now or later, is closed.
         """
 
         opening = asyncio.ensure_future(self._open_root(root))
         try:
-            done, _pending = await asyncio.wait({opening}, timeout=RECOVERY_OPEN_TIMEOUT_S)
-        finally:
-            if not opening.done():
-                self._abandon_open(opening)
+            done, _pending = await asyncio.wait({opening}, timeout=bound_s)
+        except BaseException:
+            self._abandon_open(opening)
+            raise
         if not done:
-            raise TimeoutError(
-                f"reopening the inventory root did not finish within {RECOVERY_OPEN_TIMEOUT_S} s"
-            )
+            self._abandon_open(opening)
+            raise TimeoutError(f"reopening the inventory root did not finish within {bound_s} s")
         if opening.cancelled():
             # Not this supervisor's cancellation, which `asyncio.wait` raises: the
             # provider cancelled its own open, and the attempt failed.
@@ -1429,7 +1656,7 @@ class InventoryCoordinator:
         return opening.result()
 
     def _abandon_open(self, opening: asyncio.Future[_OpenedRoot]) -> None:
-        """Cancel a reopen that will not be served, and close a handle it still returns."""
+        """Cancel a reopen that will not be served, and close a handle it returns."""
 
         opening.cancel()
         self._detached.add(opening)
@@ -1441,7 +1668,7 @@ class InventoryCoordinator:
 
         opening.add_done_callback(finished)
 
-    def _enter_recovering_locked(self, cause: BaseException) -> None:
+    def _enter_recovering_locked(self, cause: _RecordedFailure) -> None:
         """Show the detached root as reopening, at a version no served handle has."""
 
         state = self._require_state_locked()
@@ -1455,7 +1682,7 @@ class InventoryCoordinator:
                 InventoryIssue(
                     code=IssueCode.PROVIDER_FAILURE,
                     detail=bounded_issue_detail(
-                        f"the inventory provider failed with {type(cause).__name__}; "
+                        f"the inventory provider failed with {cause.failure_type}; "
                         "reopening the root"
                     ),
                     transient=True,
@@ -1480,18 +1707,21 @@ class InventoryCoordinator:
             semantic_fingerprint=served.semantic_fingerprint,
         )
 
-    def _fail_locked(self, error: BaseException) -> HostChange:
+    def _fail_locked(self, error: _RecordedFailure, *, teardown_s: float = 0.0) -> HostChange:
         """Leave the root failed once its budget is spent, and publish that state.
 
         The reset is published in a new host session at a version of its own, so a
         stream consumer whose snapshot predates the failure cannot treat it as covered.
+        *teardown_s* bounds what the supervisor still has to do for the failed handle
+        before its re-probe schedule starts, so the re-probe the outage names is never
+        earlier than the one that comes.
         """
 
         cause = self._episode_cause if self._episode_cause is not None else error
         detail = bounded_issue_detail(
-            f"the inventory provider failed with {type(cause).__name__}, and "
+            f"the inventory provider failed with {cause.failure_type}, and "
             f"{self._recovery_attempts} reopen attempts did not recover it; the last "
-            f"failure was {type(error).__name__}"
+            f"failure was {error.failure_type}"
         )
         state = self._require_state_locked()
         failed_state = IndexState(
@@ -1504,7 +1734,7 @@ class InventoryCoordinator:
         self._engine_version = self._unserved_version_locked("failed")
         self._state = failed_state
         self._failure_cause = error
-        self._reprobe_at = time.monotonic() + self._next_attempt_delay()
+        self._reprobe_at = time.monotonic() + teardown_s + self._next_attempt_delay()
         self._host_session = uuid.uuid4().hex
         self._host_sequence = 0
         self._history.clear()

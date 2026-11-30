@@ -7,7 +7,8 @@ it. Nor can a provider failure that outlasts the recovery budget. So this transc
 runs ``metab`` in process, as the other ``.txt`` goldens do, with the selected provider
 behind `tests/perturbed_provider.py`: its ``unavailable`` perturbation fails the reads
 each consumer assembles from, and its fault seams fail a root past its recovery budget
-(`serve_failed_root`). What it pins is everything a caller sees: each route's status and
+(`serve_failed_root`) or hold it while it is being reopened (`serve_recovering_root`).
+What it pins is everything a caller sees: each route's status and
 body, and the command-line error and exit status. `tests/test_inventory_moved.py`
 asserts the ``Retry-After`` header, which ``--api`` does not print, and the event
 stream's resync.
@@ -26,7 +27,7 @@ from metabrowser.inventory_engine.contract import QueryKind, ReadRequest
 from tests.golden_harness import block, check_golden, normalize_console, run_metab
 from tests.perturbed_provider import reads_asking_for
 from tests.test_inventory_moved import build_moved_fixture, route_catalog, serve_unavailable
-from tests.test_inventory_recovery import serve_failed_root
+from tests.test_inventory_recovery import serve_failed_root, serve_recovering_root
 
 _ROUTES = (
     "/api/tree?depth=2",
@@ -35,7 +36,12 @@ _ROUTES = (
     "/api/rollup?path=&depth=0",
 )
 
-# A root left failed still reports its state, with its `provider_failure` issue (D14).
+# A root the supervisor is reopening reads as an active scan with a transient
+# `provider_failure` issue, and one left failed as failed, with a lasting one (D14).
+_RECOVERING_ROOT_ROUTES = (
+    "/api/index/progress",
+    "/api/capabilities",
+)
 _FAILED_ROOT_ROUTES = (
     "/api/index/progress",
     "/api/index/meta",
@@ -97,6 +103,12 @@ def test_golden_inventory_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             tmp_path,
             [*(("--api", route) for route in _ROUTES), ("--walk", "--format", "json")],
             exit_code=1,
+        )
+    with monkeypatch.context() as recovering, _quiet_logs():
+        root = build_moved_fixture(tmp_path / "recoveringroot")
+        serve_recovering_root(recovering)
+        blocks += _blocks(
+            root, tmp_path, [("--api", route) for route in _RECOVERING_ROOT_ROUTES], exit_code=0
         )
     with monkeypatch.context() as failed, _quiet_logs():
         root = build_moved_fixture(tmp_path / "failedroot")
