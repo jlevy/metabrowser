@@ -626,9 +626,12 @@ not before.
    corpora and the large references included, so `DIGEST_DIFFERENCES` is empty.
 3. **Native kinds.** Every kind is native: the adapter composes nothing, and no image or
    composition count is ever nonzero.
-4. **Churn.** Reads complete under churn at the Python provider’s rate (F26, D13); today
-   composed reads fail past their retry budget while a file is appended to every 50 ms,
-   where Python’s all complete.
+4. **Churn.** Reads complete under churn at the Python provider’s rate (F26, D13). Today
+   a composed read completes only while fdu’s version outlives an image build, 1.7 s at
+   50,000 files and 11 s at 300,000, and one appended-to file moves the version about
+   once an append: at 50,000 files 4 of 8 composed reads answered with one append a
+   second and none with five, and at 300,000 none with one, where Python’s all complete
+   ([the churn envelope](../../architecture/arch-inventory-engine-fdu.md#the-churn-envelope)).
 5. **macOS.** The macOS validation list (`mb-6xfh`), D18’s spelling cases included,
    passes, and a macOS CI tier runs the fdu lane.
 6. **Performance.** The paired campaign (U3, `mb-wb7e`) finds fdu no worse than Python

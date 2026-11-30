@@ -1046,8 +1046,9 @@ for the variable or `config.yml`; nothing falls back to another engine.
 An engine this build knows that a package extra adds, and that is not installed, stops
 the command the same way, with the step that adds the extra to the install: passing
 `--extra NAME` to `uv sync` in a source checkout, or a `uv tool install` that names it
-beside any other extra you use. So does `fdu` on a free-threaded Python, for which fdu
-publishes no build, and the line says so.
+beside any other extra you use.
+So does `fdu` installed at a release other than the one this `metab` runs, and `fdu` on
+a free-threaded Python, for which fdu publishes no build, each with a line that says so.
 A `config.yml` that cannot be read, such as one that is not YAML or one in a
 configuration directory other users can read, does not stop the command: when neither
 the flag nor the variable chooses, the default serves, `provider_source` says `default`,
