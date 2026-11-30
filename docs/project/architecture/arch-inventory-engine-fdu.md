@@ -4,7 +4,8 @@
 `inventory_engine/providers/fdu_inventory.py`, which the `fdu` extra installs and only
 an explicit choice selects (`mb-urh5`). It runs fdu’s opened index natively for the
 checkpoint, entries, directory pages, and the catalog, and composes the five kinds fdu
-has no projection for from one image at one version (D12 as amended).
+has no projection for from one image at one version, kept current from fdu’s change
+journal (D12 as amended).
 What it does not do yet is the expected-difference list in
 `tests/provider_differences.py`, each entry with its bead;
 [the default-flip gates](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md#default-flip-gates)
@@ -53,36 +54,73 @@ replace with allocated blocks unless told otherwise
 ## Composed Kinds
 
 fdu has no projection for a filtered or grouped tree, a rollup, navigation tallies, or
-Recent. A read of one materializes every retained entry of its version as one image,
-`Flat` pages of full rows, and asks `ImageProjector` (`providers/python_inventory.py`)
-for the projection, which is the Python provider’s own answer for those entries;
-`tests/test_image_projector.py` holds the projector to that provider over its own
-entries.
+Recent. A read of one asks `ImageProjector` (`providers/python_inventory.py`) for the
+projection of one image of every retained entry at the read’s version, which is the
+Python provider’s own answer for those entries; `tests/test_image_projector.py` holds
+the projector to that provider over its own entries, and a patched projector to one that
+loaded the same image whole.
 
 - **Bounded.** A query whose `max_work` is below the root’s entry count answers the
   typed limit before any image is read, so an image is never larger than a query allows.
-- **One image.** The image is kept while its version is fdu’s current one and reused by
-  every composed read at it; the old one is released before the next is built, so at
-  most one is in memory.
-  `_build_image` is the one place an image is made from rows, for the journal patching
-  that replaces rebuilding (`mb-5f6h`).
-- **Coherent.** Every image page is read at the read’s version.
-  A moved version restarts an unpinned read, waiting from `RETRY_FIRST_S` to
-  `RETRY_MAX_S` until one deadline, `RETRY_BUDGET_S` after the read was asked for, its
-  wait for a worker included, and then raises `VersionUnavailableError`, which the host
-  answers as the retryable `inventory_version_moved` without trying the same read again;
-  a pinned read raises it at once.
-  A filtered tree’s continuation is the projector’s retained page at its own version.
+- **One image, moved forward.** The projector holds the one image, and `_HeldImage`
+  names the fdu versions its entries were read at.
+  A read at a later version patches it (`_patch_image`): fdu’s journal names every entry
+  changed since, exactly (`Commit.changes`, complete even where a commit’s dirty paths
+  are capped), and each named path and the directories above it is read again at the
+  read’s own version, `Lookup` pinned with `expected=`, so what is stored is that
+  version’s entry and never a value carried from a change record.
+  The projector stores each through the Python store’s own way of storing and removing
+  an entry, which keeps the cached aggregates of the subtrees no change is in.
+  A patch reads at most `PATCH_MAX_PATHS` paths, and no more than the smallest
+  `max_work` of the queries it answers; past that, after a journal reset, and for
+  anything it cannot place, the image is built again, and
+  `FduInventoryHandle.compositions()` counts why (`image_rebuild_*`).
+- **Built without a held version.** Once discovery has ended, `_build_image` reads a
+  subtree to a native read, sized from each directory’s rollup, and no read is pinned,
+  so a build completes however fast fdu moves.
+  An image built across several versions is kept, and the next attempt’s patch, from the
+  version the build began at, makes it one version’s. Only a directory with more direct
+  children than a native page holds needs fdu to hold a version, for the pages of its
+  listing (`WIDE_LISTING_ATTEMPTS`). Before discovery ends an image has no aggregates
+  to patch, and it is read in `Flat` pages pinned to the read’s version.
+- **Coherent.** An image answers only when every entry in it is of the read’s version,
+  and it never moves backward.
+  fdu’s own entry, file, and directory counts at the read’s version check every patch
+  and every build read in pieces: a patch that disagrees is built again, and a build
+  read again whole in pinned `Flat` pages, which is the definition of fdu’s image at a
+  version. A read whose version fdu has left starts over, waiting from `RETRY_FIRST_S`
+  to `RETRY_MAX_S` until one deadline, `RETRY_BUDGET_S` after the read was asked for,
+  and then raises `VersionUnavailableError`, which the host answers as the retryable
+  `inventory_version_moved`; a pinned read raises it at once, and is never answered
+  from an image that moved on.
+  A filtered tree’s continuation is the projector’s retained page at its own version,
+  which a patch leaves alone.
+  `tests/test_fdu_image_patch.py` holds the held image to the same version read whole
+  in pinned `Flat` pages, entry for entry and answer for answer, through a seeded
+  randomized run of every kind of change the journal reports, observed and unobserved,
+  and holds each fallback and the invariant on its own.
+- **Charged.** A read is charged each projection, as the Python provider charges it,
+  and once the native work of bringing the image to its version: a build’s reads, or a
+  patch’s journal commits and one `Lookup` a path, charged the path’s depth.
+  A build fdu moved during is charged to the first read answered from it
+  (`test_a_read_is_charged_the_native_work_of_its_image`).
 - **Kept apart.** A read waiting to retry waits on the event loop and holds no worker,
-  and each attempt takes a pool by what it costs: plain reads `READ_WORKERS`, a catalog
-  or a chained directory page `CHAIN_WORKERS`, a composed kind `COMPOSE_WORKERS`. So a
-  plain read never waits behind a chained or composed one
-  (`test_reads_that_keep_retrying_hold_no_worker_and_leave_plain_reads_free`), and an
-  image build checks for `close()` at every page, so close waits for at most one page
-  (`test_close_ends_an_image_build_at_its_next_page`).
-- **Counted.** `FduInventoryHandle.compositions()` counts images built and reused, their
-  pages and rows, each composed kind, retries, chained pages, chunked reads, and `empty`
-  probes, and the handle logs them at debug level when it closes.
+  and each attempt takes a pool by what it costs: plain reads and a composed tree’s
+  continuation `READ_WORKERS`, a catalog or a chained directory page `CHAIN_WORKERS`, a
+  composed kind `COMPOSE_WORKERS`, which is one, so nothing of another composed read
+  comes between an attempt’s first native call and its patch.
+  So a plain read never waits behind a chained or composed one
+  (`test_reads_that_keep_retrying_hold_no_worker_and_leave_plain_reads_free`), and a
+  build or a patch checks for `close()` before every native read, so close waits for at
+  most one (`test_close_ends_an_image_build_at_its_next_page`,
+  `test_close_ends_a_patch_at_its_next_read`).
+- **Released.** An image given up for a build is released before the build begins, so
+  at most one is in memory; rows are converted as they arrive, and a read that starts
+  over keeps no frame of the attempt that ended.
+- **Counted.** `FduInventoryHandle.compositions()` counts images built, patched, and
+  reused, their native reads, rows, and patched paths, the builds fdu moved during,
+  each rebuild’s reason, each composed kind, retries, chained pages, chunked reads, and
+  `empty` probes, and the handle logs them at debug level when it closes.
 
 ### The Churn Envelope
 
