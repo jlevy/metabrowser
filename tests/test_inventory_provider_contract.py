@@ -217,6 +217,7 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_provider_observes_a_gitignore_edit_live",
         "test_provider_observes_live_changes_beside_an_unreadable_directory",
         "test_provider_observes_entries_that_change_kind",
+        "test_provider_observes_links_to_a_directory_removed_and_retargeted",
         "test_provider_allows_only_one_active_change_iterator",
         "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
         "test_provider_change_stream_reaches_every_refresh_receipt_version",
@@ -3314,6 +3315,88 @@ def test_provider_observes_entries_that_change_kind(
         try:
             for name, change, paths in steps:
                 change()
+                await _read_until(
+                    handle,
+                    stream,
+                    ReadRequest(queries=_entry_reads(*paths)),
+                    converged(paths),
+                    waiting_for=name,
+                )
+            return await _observer_state(handle)
+        finally:
+            await stream.aclose()
+            await handle.close()
+
+    _assert_observing_freshly(*asyncio.run(run()))
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_links_to_a_directory_removed_and_retargeted(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """A symbolic link to a directory removed, and another retargeted to a second
+    directory, are observed live, and a later change in the directory both led to, and in
+    the second, is observed too: a link is a leaf, and what happens to it changes nothing
+    of where it led.
+
+    The Python provider does not meet the last step yet: its native watch follows links,
+    inotify gives a link to a directory and the directory one watch, and ``notify``
+    removes that watch when the link is removed, so changes in the directory itself stop
+    arriving. So this case is an expected failure for it alone (mb-oeiz), strict
+    unwrapped; wrapped it would only wait out the same bound twice more, so it stops as
+    expected without running.
+    """
+
+    if SELECTED_PROVIDER is InventoryProvider.PYTHON:
+        reason = (
+            "mb-oeiz: removing a link the Python watch followed removes the watch of the "
+            "directory it led to"
+        )
+        if provider_factory is not _selected_provider:
+            pytest.xfail(f"{reason}, as the unwrapped case shows")
+        request.applymarker(pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason))
+    (tmp_path / "target" / "inner").mkdir(parents=True)
+    (tmp_path / "target" / "inner" / "kept.txt").write_bytes(b"kept")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "gone").symlink_to("target", target_is_directory=True)
+    (tmp_path / "moved").symlink_to("target", target_is_directory=True)
+
+    def retarget() -> None:
+        # As `ln -sfn` does: a new link renamed over the old one.
+        (tmp_path / ".moved.new").symlink_to("other", target_is_directory=True)
+        (tmp_path / ".moved.new").replace(tmp_path / "moved")
+
+    changed = ("target/new.txt", "target/inner/new.txt", "other/new.txt")
+
+    def change() -> None:
+        for path in changed:
+            (tmp_path / path).write_bytes(path.encode())
+
+    steps: tuple[tuple[str, Callable[[], object], tuple[str, ...]], ...] = (
+        ("a link to a directory removed", (tmp_path / "gone").unlink, ("gone", "")),
+        ("a link to a directory retargeted", retarget, ("moved", "")),
+        (
+            "a change where the links led",
+            change,
+            (*changed, "target", "target/inner", "other", ""),
+        ),
+    )
+
+    def converged(paths: tuple[str, ...]) -> Callable[[ReadResult], bool]:
+        return lambda result: all(
+            _read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths
+        )
+
+    async def run() -> tuple[IndexState, ProviderDiagnostics]:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="native")
+        )
+        stream = await _open_stream(handle)
+        try:
+            for name, step, paths in steps:
+                step()
                 await _read_until(
                     handle,
                     stream,

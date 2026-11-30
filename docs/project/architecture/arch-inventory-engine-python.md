@@ -108,8 +108,11 @@ before the walk begins, so no path is scanned before the watch boundary exists.
   hidden segment, keeps one observation per path, and escapes the path to its canonical
   identity. `_emit_batch` submits observations in chunks of at most `MAX_COMMAND_PATHS`
   through `refresh()`, which stats each path before applying it.
-  A path the stat finds gone, or below a file, a link loop, or a directory it can no
-  longer search, is absent (`_hidden_from_stat` says where a walk records it otherwise).
+  A link made or removed is observed, but a link to a directory that the watch’s walk
+  followed shares its target’s inotify watch, so removing the link stops changes in the
+  target arriving (`mb-oeiz`). A path the stat finds gone, or below a file, a link loop,
+  or a directory it can no longer search, is absent (`_hidden_from_stat` says where a
+  walk records it otherwise).
   A directory the stat finds replaced by a file or a link is removed with everything
   below it, since a directory moved away reports no change for its contents.
 - **Failure.** A backend error, an inotify watch limit exhausted while the watch

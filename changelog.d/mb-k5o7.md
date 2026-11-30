@@ -12,6 +12,8 @@
   the same name, or a path vanishes or stops being searchable while a change to it is
   checked, which ended them or left stale entries before, and a symbolic link made or
   removed while the folder is served now appears or disappears live.
+  Removing a link to a directory can still stop live updates inside the directory it led
+  to.
 
 - `/api/capabilities` reports `events.stream` as `off`, with a reason, whenever nothing
   watches the served folder, as when live updates have failed or the file budget ended

@@ -564,8 +564,12 @@ fdu’s observed open fails at such a directory and the adapter reopens the root
 unobserved (`mb-tp2a`); and `test_provider_observes_entries_that_change_kind` holds that
 a directory replaced by a file or a link of the same name, or moved away with a file put
 in its place, or a file replaced by a directory, is observed and observation goes on.
-End to end, `tests/test_e2e_filesystem_to_sse.py` drives each change through the
-observer and, with observation off, through a refresh hint, to the event stream, and
+`test_provider_observes_links_to_a_directory_removed_and_retargeted` holds that removing
+or retargeting a link changes nothing of the directory it led to, which both providers
+fail as expected: each watches with `notify`, which follows the link and removes the
+directory’s watch with the link’s (`mb-oeiz`). End to end,
+`tests/test_e2e_filesystem_to_sse.py` drives each change through the observer and, with
+observation off, through a refresh hint, to the event stream, and
 `test_a_live_change_reaches_an_open_event_stream` follows one to the frames of
 `/api/events`.
 
@@ -883,6 +887,7 @@ projections (The Neutral Lane says which choices it leaves alone).
 | `test_provider_observes_a_gitignore_edit_live` |
 | `test_provider_observes_live_changes_beside_an_unreadable_directory` |
 | `test_provider_observes_entries_that_change_kind` |
+| `test_provider_observes_links_to_a_directory_removed_and_retargeted` |
 | `test_provider_allows_only_one_active_change_iterator` |
 | `test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint` |
 | `test_provider_change_stream_reaches_every_refresh_receipt_version` |

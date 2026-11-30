@@ -89,6 +89,15 @@ EXPECTED_DIFFERENCES: Final[Mapping[InventoryProvider, tuple[ExpectedDifference,
             "reaches its change stream; fdu does not yet watch around such a directory",
         ),
         ExpectedDifference(
+            "tests/test_inventory_provider_contract.py::"
+            "test_provider_observes_links_to_a_directory_removed_and_retargeted",
+            "mb-oeiz",
+            "fdu's watcher is notify's (8.2.0), which follows a link to a directory and gives "
+            "the link and the directory one inotify watch, then removes that watch when the "
+            "link is removed, so changes in the directory stop arriving, as the Python "
+            "provider's do",
+        ),
+        ExpectedDifference(
             "tests/test_inventory_seams.py::"
             "test_a_deeper_gate_lets_discovery_publish_everything_before_it",
             "mb-nri8",
