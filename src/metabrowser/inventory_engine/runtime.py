@@ -11,6 +11,7 @@ from metabrowser.constants import LOGS_DIR, STATE_DIR
 from metabrowser.file_type_registry import load_file_type_registry_document
 from metabrowser.inventory_engine.contract import (
     DiscoveryBudget,
+    InventoryBackend,
     InventoryConfig,
     native_inventory_path,
 )
@@ -89,17 +90,24 @@ def inventory_provider_from_environment() -> InventoryProvider:
 
 
 class InventoryRuntime:
-    """Own one coordinator for one application lifespan."""
+    """Own one coordinator for one application lifespan.
+
+    *backend*, when given, is served instead of the one *provider* names: a harness that
+    builds the backend itself, with the test seams of `inventory_engine/seams.py` or
+    wrapped as `tests/perturbed_provider.py` wraps it, passes it here. The application
+    lifespan passes none.
+    """
 
     def __init__(
         self,
         *,
         provider: InventoryProvider | str = InventoryProvider.PYTHON,
         config: InventoryConfig | None = None,
+        backend: InventoryBackend | None = None,
     ) -> None:
         self.config = config if config is not None else default_inventory_config()
         self.coordinator = InventoryCoordinator(
-            backend=create_inventory_backend(provider),
+            backend=backend if backend is not None else create_inventory_backend(provider),
             config=self.config,
         )
         self._root: Path | None = None

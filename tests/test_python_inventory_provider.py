@@ -65,16 +65,19 @@ from metabrowser.inventory_engine.providers.python_inventory import (
 from metabrowser.inventory_engine.providers.python_inventory import (
     _PythonInventoryStore as PythonInventoryStore,
 )
+from metabrowser.inventory_engine.seams import ProviderSeams
 from tests.loop_gate import held_until
 
 
 async def _open_settled(
     root: Path,
     config: InventoryConfig | None = None,
+    *,
+    seams: ProviderSeams | None = None,
 ) -> PythonInventoryStore:
     handle = cast(
         PythonInventoryStore,
-        await PythonInventoryBackend().open(root, config or InventoryConfig()),
+        await PythonInventoryBackend(seams=seams).open(root, config or InventoryConfig()),
     )
     for _attempt in range(200):
         result = await handle.read(ReadRequest(queries=(DiagnosticsQuery(query_id="state"),)))
@@ -828,6 +831,55 @@ def test_rollup_collision_retries_once_and_reports_discarded_work(
     assert rows_visited == maintained_work == expected_work
 
 
+def test_a_pinned_rollup_whose_version_moves_during_aggregation_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pinned rollup is not retried at a newer version: it is refused, so a route that
+    pinned it cannot pair the pinned version with an answer reduced at another one."""
+
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+
+    async def run() -> int:
+        handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        build_started = Event()
+        release_build = Event()
+        build_calls = 0
+        real_build = python_provider.build_rollup
+
+        def gated_build(*args: Any, **kwargs: Any) -> Any:
+            nonlocal build_calls
+            build_calls += 1
+            build_started.set()
+            assert release_build.wait(timeout=5.0)
+            return real_build(*args, **kwargs)
+
+        monkeypatch.setattr(python_provider, "build_rollup", gated_build)
+        pinned = await handle.read(ReadRequest())
+        read_task = asyncio.create_task(
+            handle.read(
+                ReadRequest(
+                    queries=(RollupQuery(query_id="rollup"),),
+                    at_version=pinned.version,
+                )
+            )
+        )
+        try:
+            assert await held_until(build_started, 1.0)
+            (tmp_path / "b.txt").write_text("b", encoding="utf-8")
+            await handle.refresh(RefreshRequest(observations=(RefreshObservation(path="b.txt"),)))
+            release_build.set()
+            with pytest.raises(VersionUnavailableError, match="moved during the rollup read"):
+                await asyncio.wait_for(read_task, timeout=5.0)
+            return build_calls
+        finally:
+            release_build.set()
+            await asyncio.gather(read_task, return_exceptions=True)
+            await handle.close()
+
+    assert asyncio.run(run()) == 1
+
+
 def test_tree_continuations_reuse_the_first_projection(tmp_path: Path) -> None:
     asyncio.run(_tree_continuations_reuse_the_first_projection(tmp_path))
 
@@ -1419,9 +1471,14 @@ def test_evicted_continuation_fails_explicitly(
                         queries=(replace(query, after=page.next_page),), at_version=first.version
                     )
                 )
-            # Evicted to keep the retained rows within their bound, it says that instead.
-            monkeypatch.setattr(python_provider, "_PAGE_MEMO_CAPACITY", 64)
-            monkeypatch.setattr(python_provider, "MAX_ASSEMBLED_ROWS", 3)
+        finally:
+            await handle.close()
+        # Evicted to keep the retained rows within their bound, it says that instead.
+        monkeypatch.setattr(python_provider, "_PAGE_MEMO_CAPACITY", 64)
+        handle = await _open_settled(
+            tmp_path, InventoryConfig(watch_mode="off"), seams=ProviderSeams(max_retained_rows=3)
+        )
+        try:
             first = await handle.read(ReadRequest(queries=(query,)))
             page = first.projection("page")
             assert isinstance(page, CatalogProjection)

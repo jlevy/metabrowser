@@ -72,6 +72,38 @@ def test_no_process_global_inventory_state_exists_outside_inventory_engine() -> 
     )
 
 
+def test_the_application_builds_its_provider_with_no_test_seam() -> None:
+    """Outside the factory and the composition root, the application constructs no
+    `ProviderSeams` and passes no seam or wrapped backend: the seams of
+    `inventory_engine/seams.py` reach a provider only from a test or a harness, so
+    shipped behavior is the provider's own."""
+
+    owners = {_FACTORY, _SOURCE_ROOT / "inventory_engine" / "seams.py"}
+    offenders: list[str] = []
+    for path in _SOURCE_ROOT.rglob("*.py"):
+        if path in owners or path.is_relative_to(_PROVIDER_ROOT):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            name = (
+                function.id
+                if isinstance(function, ast.Name)
+                else function.attr
+                if isinstance(function, ast.Attribute)
+                else ""
+            )
+            seamed = name in {"ProviderSeams", "DiscoveryGate"}
+            passed = name in {"InventoryRuntime", "create_inventory_backend"} and any(
+                keyword.arg in {"seams", "backend"} for keyword in node.keywords
+            )
+            if seamed or passed:
+                offenders.append(f"{path.relative_to(_SOURCE_ROOT)}:{node.lineno}")
+    assert offenders == [], f"the application passes a test seam: {offenders}"
+
+
 def test_python_provider_does_not_add_a_forwarding_handle_class() -> None:
     provider_path = _PROVIDER_ROOT / "python_inventory.py"
     tree = ast.parse(provider_path.read_text(encoding="utf-8"), filename=str(provider_path))

@@ -79,6 +79,33 @@ async def _engine_version(harness: InventoryHarness) -> EngineVersion:
     return version.engine
 
 
+class _RollupReads:
+    """Count, and optionally hold, the rollup reads the host asks its provider for.
+
+    A coordinated read carrying a `RollupQuery` is one rollup pass whichever provider
+    answers it, so counting and holding here measures the route's coalescing without
+    reaching into how a provider aggregates.
+    """
+
+    def __init__(self, harness: InventoryHarness, monkeypatch: Any, *, hold: bool) -> None:
+        self.count = 0
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        if not hold:
+            self.release.set()
+        coordinator = harness.runtime.coordinator
+        real_read = coordinator.read
+
+        async def read(request: ReadRequest, **kwargs: bool) -> CoordinatedRead:
+            if any(isinstance(query, RollupQuery) for query in request.queries):
+                self.count += 1
+                self.started.set()
+                await self.release.wait()
+            return await real_read(request, **kwargs)
+
+        monkeypatch.setattr(coordinator, "read", read)
+
+
 def test_rollup_route_envelope_and_wire_shape(tmp_path: Path) -> None:
     src = tmp_path / "src"
     src.mkdir()
@@ -153,6 +180,8 @@ def test_rollup_route_runs_aggregation_off_the_event_loop(
     server._set_root_dir(tmp_path)
 
     async def run() -> list[int]:
+        # Where the Python provider runs its aggregation: a fact about that provider,
+        # so this one case reaches into it.
         import metabrowser.inventory_engine.providers.python_inventory as provider
 
         event_loop_thread = threading.get_ident()
@@ -570,24 +599,14 @@ def test_simultaneous_identical_rollups_compute_once(
     server._set_root_dir(tmp_path)
 
     async def run() -> tuple[int, list[bytes], EngineVersion, EngineVersion]:
-        import metabrowser.inventory_engine.providers.python_inventory as provider
-
-        calls = 0
-        real_build = provider.build_rollup
-
-        def counting_build(*args: Any, **kwargs: Any) -> Any:
-            nonlocal calls
-            calls += 1
-            return real_build(*args, **kwargs)
-
-        monkeypatch.setattr(provider, "build_rollup", counting_build)
         async with inventory_harness(tmp_path, config=_WATCH_OFF) as harness:
+            rollups = _RollupReads(harness, monkeypatch, hold=False)
             before = await _engine_version(harness)
             responses = await asyncio.gather(
                 *(_response(harness, {"path": ""}) for _index in range(6))
             )
             after = await _engine_version(harness)
-            return calls, [bytes(response.body) for response in responses], before, after
+            return rollups.count, [bytes(response.body) for response in responses], before, after
 
     calls, bodies, before, after = asyncio.run(run())
     assert after == before, "the inventory must hold one version for the gather"
@@ -606,24 +625,13 @@ def test_disconnecting_client_does_not_cancel_shared_build(
     server._set_root_dir(tmp_path)
 
     async def run() -> tuple[bytes, bytes]:
-        import metabrowser.inventory_engine.providers.python_inventory as provider
-
-        started = threading.Event()
-        release = threading.Event()
-        real_build = provider.build_rollup
-
-        def gated_build(*args: Any, **kwargs: Any) -> Any:
-            started.set()
-            assert release.wait(timeout=5.0)
-            return real_build(*args, **kwargs)
-
-        monkeypatch.setattr(provider, "build_rollup", gated_build)
         async with inventory_harness(tmp_path) as harness:
+            rollups = _RollupReads(harness, monkeypatch, hold=True)
             leader = asyncio.create_task(_response(harness, {"path": ""}))
-            await held_until(started, 5.0)
+            await asyncio.wait_for(rollups.started.wait(), 5.0)
             shared = next(iter(server._ROLLUP_IN_FLIGHT.values()))
             leader.cancel()
-            release.set()
+            rollups.release.set()
             body = await shared
             later = await _response(harness, {"path": ""})
             return body, bytes(later.body)
@@ -643,6 +651,10 @@ def test_rollup_payload_and_etag_share_one_version(
     server._set_root_dir(tmp_path)
 
     async def run() -> tuple[str, int, str, int, int]:
+        # Where the Python provider aggregates: a fact about that provider, so this one
+        # case reaches into it. Holding the aggregation itself lets the mutation land
+        # after the provider has accepted the pin, which no hold above the provider can
+        # do, and reach its check that the version did not move during the read.
         import metabrowser.inventory_engine.providers.python_inventory as provider
 
         started = threading.Event()
