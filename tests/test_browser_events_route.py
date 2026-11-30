@@ -72,6 +72,7 @@ from metabrowser.inventory_engine.contract import (
     LifecyclePhase,
     ObservationKind,
     QueryKind,
+    ReadRequest,
     RefreshObservation,
     RefreshRequest,
     SourceKind,
@@ -909,6 +910,41 @@ def test_api_capabilities_shape_with_fs_type_detection(tmp_path: Path) -> None:
     assert body["backends"][0]["reason"]
     assert "indexed_files" in body["index"]
     assert body["events"]["stream"] in ("live", "polling")
+
+
+def test_api_capabilities_reads_only_what_every_provider_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The capabilities read one diagnostics query, which every provider answers from its
+    counters, never a projection a provider may compose from the whole index, as
+    `/api/index/meta`'s suffixes and times are: under churn a composed read can wait out
+    a provider's retry budget, and nothing here needs one (review S3)."""
+
+    _build_tree(tmp_path)
+    kinds: list[set[QueryKind]] = []
+
+    async def _run() -> dict[str, Any]:
+        original = paths_safe._resolved_root_dir
+        paths_safe._resolved_root_dir = lambda: tmp_path  # type: ignore[assignment]
+        try:
+            async with inventory_harness(tmp_path) as harness:
+                coordinator = harness.runtime.coordinator
+                read = coordinator.read
+
+                async def recorded(request: ReadRequest, **kwargs: Any) -> Any:
+                    kinds.append({query.kind for query in request.queries})
+                    return await read(request, **kwargs)
+
+                monkeypatch.setattr(coordinator, "read", recorded)
+                resp = await api_capabilities(cast(Any, _FakeRequest(app=harness.app)))
+        finally:
+            paths_safe._resolved_root_dir = original  # type: ignore[assignment]
+        return json.loads(bytes(resp.body))
+
+    body = asyncio.run(_run())
+    assert kinds == [{QueryKind.DIAGNOSTICS}]
+    files = sum(1 for path in tmp_path.rglob("*") if path.is_file())
+    assert body["index"]["indexed_files"] == files
 
 
 # ── parse_sse_frames ─────────────────────────────────────────
