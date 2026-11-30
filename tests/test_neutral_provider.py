@@ -27,9 +27,10 @@ TESTS = REPO_ROOT / "tests"
 _HARNESS_IMPORT = re.compile(
     r"^from tests\.inventory_harness import|^import tests\.inventory_harness", re.M
 )
-# A module that tests one provider's own behaviour, and skips where it is not installed,
-# rather than a host suite the lane can serve another provider (`tests/fdu_lane.py`).
-_ONE_PROVIDER = re.compile(r"^from tests\.fdu_lane import require_fdu", re.M)
+# A module that tests one provider's own behaviour, and skips as a whole where it is not
+# installed, rather than a host suite the lane can serve another provider: it calls
+# `require_fdu()` at module level (`tests/fdu_lane.py`), which importing it alone does not.
+_ONE_PROVIDER = re.compile(r"^require_fdu\(\)", re.M)
 
 
 def _neutral_tests() -> frozenset[str]:

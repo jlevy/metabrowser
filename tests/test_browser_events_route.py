@@ -711,7 +711,7 @@ def _failed_index(*, outage: bool) -> tuple[IndexMeta, RootOutage | None]:
     )
 
 
-def test_only_a_root_left_failed_after_its_provider_failed_turns_the_event_stream_off() -> None:
+def test_a_failed_root_turns_the_stream_off_but_a_failed_walk_defers_to_its_watcher() -> None:
     """A root no handle serves after a provider failure has nothing observing it, so its
     stream is off; a served handle that reports a failed walk itself still streams what
     its watcher observes, and is judged by that watcher as any served root is."""
