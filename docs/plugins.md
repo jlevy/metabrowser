@@ -776,10 +776,14 @@ Useful helpers include:
   Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
   original opening line.
   A collection or excerpt can supply its own readers using the same ordered node model.
-- `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
+- `mountStructuredExcerpt(element, options)` mounts the shared Values, Tree and Source
   controls inside an existing view.
   Pass a reader factory, a Source extension and an accessible label.
-  Its optional `initialExpansion` applies to both Values and Tree.
+  `initialExpansion` applies to Values and Tree.
+  `tree.initialExpansion` overrides the Tree policy, `tree.expandRoot` opens its root,
+  and `tree.indentChars` sets the indentation per Tree level in character widths.
+  With `scrollPanels`, the mounted Tree and Source scrollports take their panels’
+  keyboard tab stops. The host styles the scrollports and sets their height limits.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
