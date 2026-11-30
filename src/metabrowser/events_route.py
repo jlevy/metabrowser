@@ -132,6 +132,7 @@ from metabrowser.inventory_engine.coordinator import (
     InventoryReadSession,
     InventoryUnservedError,
     RootOutage,
+    discovery_ended,
 )
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
@@ -594,13 +595,13 @@ class _EventBus:
                     },
                 ),
                 index={
-                    "complete": state.coverage.complete,
+                    "complete": discovery_ended(state),
                     "truncated": truncated,
                     "indexed_files": diagnostics.files_indexed,
                     "max_files": self._config.budget.max_files,
                     "status": _status_from_phase(
                         state.phase,
-                        complete=state.coverage.complete,
+                        complete=discovery_ended(state),
                         truncated=truncated,
                     ),
                 },
@@ -1125,7 +1126,7 @@ async def _read_index_progress(
     )
     status = _status_from_phase(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         truncated=truncated,
     )
     engine = coordinated.version.engine
@@ -1134,7 +1135,7 @@ async def _read_index_progress(
         indexed_files=diagnostics.files_indexed,
         max_files=runtime.config.budget.max_files,
         truncated=truncated,
-        complete=state.coverage.complete or truncated,
+        complete=discovery_ended(state) or truncated,
         active=state.phase in _ACTIVE_PHASES,
         provider=diagnostics.provider,
         contract=diagnostics.contract,
@@ -1226,7 +1227,7 @@ async def _read_index_meta_or_outage(
     )
     status = _status_from_phase(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         truncated=truncated,
     )
     engine = coordinated.version.engine
@@ -1237,7 +1238,7 @@ async def _read_index_meta_or_outage(
             indexed_dirs=dirs,
             max_files=runtime.config.budget.max_files,
             truncated=truncated,
-            complete=state.coverage.complete or truncated,
+            complete=discovery_ended(state) or truncated,
             oldest_mtime_ns=oldest,
             newest_mtime_ns=newest,
             suffixes=suffixes,
@@ -1469,7 +1470,7 @@ async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
     )
     status = _status_from_phase(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         truncated=truncated,
     )
     inventory_state: dict[str, object] = {
@@ -1579,7 +1580,7 @@ def _catalog_status(state: IndexState) -> str:
     )
     return _status_from_phase(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         truncated=truncated,
     )
 

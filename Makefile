@@ -364,6 +364,7 @@ NEUTRAL_TESTS := \
 	tests/test_inventory_coordinator.py \
 	tests/test_inventory_debug_route.py \
 	tests/test_inventory_digest.py \
+	tests/test_inventory_discovery_ended.py \
 	tests/test_inventory_moved.py \
 	tests/test_inventory_path_boundary.py \
 	tests/test_inventory_percent_names.py \

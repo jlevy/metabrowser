@@ -47,6 +47,7 @@ from metabrowser.inventory_engine.contract import (
     ReadRequest,
     native_inventory_path,
 )
+from metabrowser.inventory_engine.coordinator import discovery_ended
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
     default_inventory_config,
@@ -501,7 +502,7 @@ async def build_tree_envelope(
             status = "failed"
         elif state.phase is LifecyclePhase.STOPPED:
             status = "idle"
-        elif state.coverage.complete:
+        elif discovery_ended(state):
             status = "done"
         else:
             status = "scanning"

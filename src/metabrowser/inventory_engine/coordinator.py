@@ -269,6 +269,22 @@ DISCOVERY_PHASES: frozenset[LifecyclePhase] = frozenset(
 )
 
 
+def discovery_ended(state: IndexState) -> bool:
+    """Whether discovery has ended for everything the provider can reach: decision D1's
+    host half, which tells "complete with issues" from "still discovering".
+
+    Complete coverage has, and so has coverage left partial outside `DISCOVERY_PHASES`
+    only by holes the state names as issues, a directory that could not be read or that
+    vanished (`CoverageReason.INACCESSIBLE`). A budget stop is not an end of discovery
+    but the separate `truncated` answer, and a provider still discovering has not ended.
+    The status routes answer `done` from this rather than from complete coverage alone.
+    """
+
+    return state.coverage.complete or (
+        state.phase not in DISCOVERY_PHASES and state.coverage.reason is CoverageReason.INACCESSIBLE
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class DiscoveryRecord:
     """When the served root's first discovery ended, as the host first observed it.
@@ -2148,4 +2164,5 @@ __all__ = [
     "InventoryRootFailedError",
     "InventoryUnservedError",
     "RootOutage",
+    "discovery_ended",
 ]

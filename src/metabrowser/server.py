@@ -187,6 +187,7 @@ from metabrowser.inventory_engine.coordinator import (
     CoordinatedRead,
     DiscoveryRecord,
     HostVersion,
+    discovery_ended,
 )
 from metabrowser.inventory_engine.runtime import InventoryRuntime
 from metabrowser.inventory_engine.tree_page_assembly import (
@@ -3296,7 +3297,7 @@ async def _grouped_tree_from_provider(
         "root": str(session_filesystem_root()),
         "tally_cache_status": _index_status_from_state(
             state.phase,
-            complete=state.coverage.complete,
+            complete=discovery_ended(state),
             budget=any(issue.code.value == "resource_budget" for issue in state.issues),
         ),
         "tally_cache_max_files": runtime.config.budget.max_files,
@@ -3409,7 +3410,7 @@ async def _tree_payload_from_provider(
     state = assembly.final_read.result.state if assembly is not None else read.result.state
     status = _index_status_from_state(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         budget=any(issue.code.value == "resource_budget" for issue in state.issues),
     )
     return {
@@ -3663,7 +3664,7 @@ async def api_rollup(request: Request) -> Response:
         indexed_files = diagnostic.payload.files_indexed
         status = _index_status_from_state(
             state.phase,
-            complete=state.coverage.complete,
+            complete=discovery_ended(state),
             budget=any(issue.code.value == "resource_budget" for issue in state.issues),
         )
         body = bytes(
@@ -3807,7 +3808,7 @@ async def api_recent(request: Request) -> Response:
     state = coordinated.result.state
     tally_cache_status = _index_status_from_state(
         state.phase,
-        complete=state.coverage.complete,
+        complete=discovery_ended(state),
         budget=any(issue.code.value == "resource_budget" for issue in state.issues),
     )
     return JSONResponse(
@@ -6004,7 +6005,7 @@ def _discovery_payload(discovery: DiscoveryRecord | None) -> dict[str, object] |
     return {
         "status": _index_status_from_state(
             state.phase,
-            complete=state.coverage.complete,
+            complete=discovery_ended(state),
             budget=any(issue.code.value == "resource_budget" for issue in state.issues),
         ),
         "phase": state.phase.value,
