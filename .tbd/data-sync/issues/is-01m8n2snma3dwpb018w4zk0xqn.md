@@ -5,7 +5,7 @@ title: Attribute the repeated CLI navigation first-byte timing regression
 kind: bug
 status: in_progress
 priority: 1
-version: 10
+version: 11
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -35,7 +35,7 @@ parent_id: is-01m8men4j995t96p5m3f8n64y3
 hold: null
 hold_until: null
 created_at: 2026-11-30T01:58:31.305Z
-updated_at: 2026-11-30T10:46:43.817Z
+updated_at: 2026-11-30T11:07:42.964Z
 started_at: 2026-11-30T02:11:21.762Z
 ---
 The merged CLI 0.14.1 candidate and v0.14.0 match ordered rows and tallies and pass all absolute budgets. Browser first-byte time exceeded the 1.3× relative threshold in two of five pairs in experiment 130 and three of five pairs in experiment 131. Interaction p95 also exceeded the threshold in two of five pairs in the repeat. Exact candidate febffde168a52582ddf418e707f86e3200b0465e, control b0c894fe71f927827b0a30ea9f366e3ad04f24d3.
@@ -46,4 +46,4 @@ Release preparation PR #972 stays in draft until the reproduced result is explai
 
 ## Notes
 
-The exact exp-137 timing hold follows the 13→18 ms original crossing and a separate retained 8→14 ms crossing. The directly instrumented same-wheel identities in exp-140 reproduced 16→26 ms first byte in pair 4. The candidate metadata worker spent 16.766 ms elapsed with 0.558 ms CPU. Pair 2 instead had a 7.575 ms pre-worker wait; control was slower in pair 6 due to separate inventory wait and resumption. Median request CPU and encode times overlapped. The stages are located, and off-CPU cause and release-specific attribution remain open. A separate source review found no safe attach-time shortcut. Keep the release timing hold explicit.
+The exact exp-137 hold retains paired first-byte timings of 13→18 and 8→14 ms. The matched exp-140 16→26 ms crossing included 16.766 ms worker wall time and 0.558 ms worker CPU, with a different pair spending 7.575 ms before worker execution. Reverse-direction delay included inventory handoffs. Median request CPU and encode times overlapped. Traced exp-142 adds A/B 9→24 and 13→13 ms, and identical-wheel A/A 10→19 and 13→17 ms in capture order. No release-specific cause or safe attach-time shortcut was established. The earlier standard hold remains pending a fix or explicit acceptance under docs/publishing.md.

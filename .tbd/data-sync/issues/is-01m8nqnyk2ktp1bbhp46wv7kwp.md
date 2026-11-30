@@ -5,7 +5,7 @@ title: Attribute repeated relative interaction timing in CLI 0.15.0
 kind: bug
 status: in_progress
 priority: 2
-version: 14
+version: 15
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46376113377
@@ -46,11 +46,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:03:29.505Z
-updated_at: 2026-11-30T10:46:43.484Z
+updated_at: 2026-11-30T11:07:42.627Z
 started_at: 2026-11-30T08:03:30.159Z
 ---
 Exp-133 passed hard budgets, exact row and tally comparison, and the relative first-byte checks. Synthetic sentinel interaction p95 crossed 1.3x twice at 16 to 32 ms. Use the independent exp-134 repeat, a same-wheel control, and an event-phase trace to distinguish product scheduling or rendering work from quantization and browser-phase variability before release.
 
 ## Notes
 
-Exact merged product 996b8c10b passes complete verification. The independent exp-138 timing hold follows retained interaction crossings 16→32 and 16→24 ms. The Chrome calibration established an exact native endpoint and fallback classifier. Exp-141 retained all 16 standard profiles while refusing all sidecars because the diagnostic looked up the removed sentinel. Some traces also exceeded the limit after an empty startup category list. The first five aligned captures are exploratory only. The independently checked correction runs separately as exp-142 with explicit categories, pre-removal sentinel identity and snapshot/delivery timing.
+Exact merged product 996b8c10b passed full verification. The standard exp-138 release hold retains 16→32 and 16→24 ms paired interaction crossings. Exp-141 recorded 16 standard profiles and refused all 16 sidecars. Corrected exp-142 reconstructed every retained profiler group and native presentation-feedback endpoint. Both complete release-vs-candidate p95 pairs were 32→16 ms. The byte-identical candidate control also moved 32→16 and 16→24 ms in capture order, with unrounded variation concentrated after handling. There is no product-specific attribution, and the earlier release hold stays visible pending a fix or explicit acceptance under docs/publishing.md.
