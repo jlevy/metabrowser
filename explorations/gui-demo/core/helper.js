@@ -346,8 +346,25 @@
       // A frame is after an input when it is read after the page saw the input. Its own
       // start can be earlier: an input made between a frame's start and its callbacks is
       // handled first, and that frame already shows what it did.
+      // A backend may answer a press before the page has dispatched it, as WebKit does:
+      // the wait then counts from the press once the page sees it.
+      const pressed = wait.input === null && wait.mark >= 0 ? discrete[wait.mark] : undefined;
+      if (pressed !== undefined) {
+        wait.input = pressed.t;
+        wait.since = pressed.seen;
+      }
       if (now > wait.since) {
         advance(wait, now, quiet);
+      } else if (now > wait.deadline) {
+        waiting.delete(wait);
+        wait.resolve({
+          ok: false,
+          failing: ["the page never saw the input"],
+          resolved: now,
+          first_change: null,
+          frames: frameCount - wait.fromFrame,
+          input: null,
+        });
       }
     }
   }
@@ -380,8 +397,10 @@
       waiting.add({
         name,
         args,
+        mark,
         input: input?.t ?? null,
-        since: input?.seen ?? epoch(),
+        // With a mark the page has not yet seen pressed past, nothing counts until it has.
+        since: input?.seen ?? (mark >= 0 ? Number.POSITIVE_INFINITY : epoch()),
         deadline: epoch() + boundMs,
         fromFrame: frameCount,
         firstChange: null,

@@ -48,7 +48,9 @@ const Step = z
 const Scenario = z.strictObject({
   title: z.string().min(1),
   target: z.strictObject({
-    backend: z.enum(["chrome", "macos-webkit", "macos-app"]),
+    // What runs the app when a take names none: headless Chrome, or the app's web view
+    // in the native host (backends/macos/host.mjs). One scenario runs on either.
+    backend: z.enum(["chrome", "macos"]),
     open: z.string().min(1),
     window: Window,
   }),

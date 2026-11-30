@@ -18,6 +18,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SLIDE_WINDOW_S, slideCadence } from "./core/cadence.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
 import { HERE, OUT } from "./corpus.mjs";
 import { runBounded } from "./lifecycle.mjs";
@@ -30,13 +31,6 @@ const BOUND_MS = 900000;
 // The brief's accept rules for experiment 2 (Spike Plan, "Experiments in Order").
 const LATENCY_RATIO_LIMIT = 1.1;
 const MISSED_LIMIT = 1;
-// The output frame interval the cadence is judged against, in seconds.
-const FRAME_S = 1 / 60;
-// How much of a transition step is judged: from its input, the navigation pane's 180 ms
-// slide (styles.css, `--motion-reveal`) and two frames to land.
-const SLIDE_WINDOW_S = 0.18 + 2 * FRAME_S;
-// The steps of scenarios/transitions.yaml that slide the navigation pane.
-const SLIDES = ["hide", "show"];
 
 /** @param {number[]} values */
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
@@ -78,35 +72,6 @@ function readyTimes(receipt) {
     }
   }
   return times;
-}
-
-/**
- * The screencast's cadence over each slide: frames delivered, the largest gap, and the
- * most frames missed at 60 a second in the window.
- * @param {any[]} records
- */
-function slideCadence(records) {
-  const frames = ofKind(records, "frame").map((frame) => frame.t);
-  const begins = ofKind(records, "step").filter((step) => step.phase === "begin");
-  return SLIDES.map((label) => {
-    const begin = begins.find((step) => step.label === label);
-    if (begin === undefined) {
-      throw new Error(`the transitions scenario has no step labelled ${label}`);
-    }
-    const t0 = begin.t;
-    const t1 = t0 + SLIDE_WINDOW_S;
-    const inWindow = frames.filter((t) => t >= t0 && t <= t1);
-    const times = [t0, ...inWindow, t1];
-    const gaps = times.slice(1).map((t, i) => t - times[i]);
-    const missed = gaps.reduce((sum, gap) => sum + Math.max(0, Math.round(gap / FRAME_S) - 1), 0);
-    return {
-      step: label,
-      frames: inWindow.length,
-      fps: round(inWindow.length / SLIDE_WINDOW_S),
-      largest_gap_ms: round(Math.max(...gaps) * 1000),
-      missed_frames: missed,
-    };
-  });
 }
 
 await runBounded(BOUND_MS, async () => {

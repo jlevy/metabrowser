@@ -16,6 +16,8 @@ import { openBrowser } from "./backends/chrome/browser.mjs";
 import { screencastCamera } from "./backends/chrome/camera-screencast.mjs";
 import { steppedCamera } from "./backends/chrome/camera-virtual-time.mjs";
 import { ChromeDriver } from "./backends/chrome/driver.mjs";
+import { snapshotCamera } from "./backends/macos/camera-snapshot.mjs";
+import { openHost } from "./backends/macos/host.mjs";
 import { loadScenario, stepsFor } from "./core/scenario.mjs";
 import { TRACK_VERSION, Track } from "./core/track.mjs";
 import {
@@ -41,6 +43,8 @@ const ISOLATE = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
 // pane, clear of the navigation pane.
 const POINTER_START = [0.6, 0.45];
 
+/** @typedef {"chrome" | "macos"} Backend */
+
 /** @param {number} ms */
 const round = (ms) => Math.round(ms * 1000) / 1000;
 
@@ -51,6 +55,14 @@ const round = (ms) => Math.round(ms * 1000) / 1000;
 export function cameraNamed(name) {
   if (name === "none") {
     return null;
+  }
+  const snapshot = /^snapshot(?:-(png)|-q(\d+))?$/.exec(name);
+  if (snapshot) {
+    return snapshotCamera(
+      snapshot[1] === "png"
+        ? { format: "png" }
+        : { format: "jpeg", quality: Number(snapshot[2] ?? 90) },
+    );
   }
   if (name === "png") {
     return screencastCamera({ format: "png" });
@@ -63,7 +75,7 @@ export function cameraNamed(name) {
     return screencastCamera({ format: "jpeg", quality: Number(jpeg[1] ?? 90) });
   }
   throw new Error(
-    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread`,
+    `unknown camera "${name}"; choose none, jpeg, jpeg-qN, png, stepped, or stepped-main-thread for Chrome, or snapshot, snapshot-qN, or snapshot-png for macOS`,
   );
 }
 
@@ -85,17 +97,21 @@ function describe(step) {
  * @param {{
  *   scenario: string,
  *   out: string,
+ *   backend?: Backend,
  *   camera: import("./backends/chrome/camera-screencast.mjs").Camera | null,
  *   github?: import("./corpus.mjs").GithubMode,
  *   fresh?: boolean,
  *   log?: (line: string) => void,
  * }} options `fresh` starts from an empty cache and is the setup's; a take starts from the
- *   cache the setup kept.
+ *   cache the setup kept. `backend` is what runs the app: headless Chrome, or the app's
+ *   web view in the native host (backends/macos/host.mjs); the scenario's own when it is
+ *   not given.
  * @returns {Promise<{ok: boolean, receipt: any}>}
  */
 export async function runTake({
   scenario: file,
   out,
+  backend: backendOption,
   camera,
   github = "live",
   fresh = false,
@@ -103,6 +119,10 @@ export async function runTake({
 }) {
   const loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
   const { scenario, map } = loaded;
+  const backend = backendOption ?? scenario.target.backend;
+  if (backend !== "chrome" && backend !== "macos") {
+    throw new Error(`unknown backend "${backend}"; choose chrome or macos`);
+  }
   if (path.resolve(scenario.target.open) !== CORPUS) {
     throw new Error(`${file}: target.open must be $DEMO_CORPUS, the folder corpus.mjs serves`);
   }
@@ -113,14 +133,24 @@ export async function runTake({
   fs.rmSync(out, { force: true, recursive: true });
   fs.mkdirSync(out, { recursive: true });
 
+  const cameraBackend = /** @type {any} */ (camera)?.backend ?? "chrome";
+  if (camera !== null && cameraBackend !== backend) {
+    throw new Error(`camera ${camera.name} films the ${cameraBackend} backend, not ${backend}`);
+  }
+  if (backend === "macos" && github === "cache") {
+    throw new Error("the macos backend has no network isolation; film it with --github live");
+  }
   const server = await startServer({ github });
   const stopTheServer = onStop(() => stopServer(server));
-  const browser = await openBrowser({
-    profiles: path.join(OUT, "profiles"),
-    window: scenario.target.window,
-    args: [...(github === "cache" ? [ISOLATE] : []), ...(camera?.chromeArgs ?? [])],
-    emulateScale: camera?.emulateScale === true,
-  });
+  const browser =
+    backend === "macos"
+      ? await openHost({ window: scenario.target.window })
+      : await openBrowser({
+          profiles: path.join(OUT, "profiles"),
+          window: scenario.target.window,
+          args: [...(github === "cache" ? [ISOLATE] : []), ...(camera?.chromeArgs ?? [])],
+          emulateScale: camera?.emulateScale === true,
+        });
   const closeBrowser = onStop(() => browser.close());
   const driver = new ChromeDriver(browser, {
     map,
@@ -138,6 +168,8 @@ export async function runTake({
   let capture = null;
   /** @type {any} */
   let clock = null;
+  /** @type {any} */
+  let host = null;
   try {
     await driver.install();
     await driver.open(`${server.base}/`);
@@ -159,7 +191,7 @@ export async function runTake({
     }
     const startMs = driver.clock.pageNow();
     track = new Track(startMs);
-    const steps = stepsFor(scenario, "chrome");
+    const steps = stepsFor(scenario, backend);
     /** Move everything logged so far, by the page and by the driver, onto the track. */
     const drain = async () => {
       const logged = await driver.drain();
@@ -314,6 +346,11 @@ export async function runTake({
         failures.push(`camera: ${/** @type {Error} */ (error).message}`);
       }
     }
+    if (backend === "macos") {
+      // Whether a person made the host's app active by clicking its window, and how much
+      // of their real input it kept out of the take.
+      host = await /** @type {any} */ (browser).state().catch(() => null);
+    }
     await closeBrowser();
     await stopTheServer();
   }
@@ -340,7 +377,7 @@ export async function runTake({
     title: scenario.title,
     scenario: relative(loaded.file),
     targets: relative(loaded.mapFile),
-    backend: "chrome",
+    backend,
     window: scenario.target.window,
     seeds: { pointer: scenario.pointer.seed, typing: scenario.typing.seed },
     ...(scenario.captions === undefined ? {} : { captions: scenario.captions }),
@@ -365,10 +402,15 @@ export async function runTake({
             round_trip_ms: round(clock.round_trip_ms),
             wall_ahead_of_page_ms: round(clock.wall_ahead_ms),
           },
+    ...(host === null ? {} : { host }),
     duration_seconds: Math.round(duration * 1000) / 1000,
     steps: stepResults,
     corpus: { tag: corpus.tag, commit: corpus.commit },
-    tools: { chrome: browser.version, metab: server.version, node: process.version },
+    tools: {
+      [backend === "macos" ? "webkit" : "chrome"]: browser.version,
+      metab: server.version,
+      node: process.version,
+    },
     machine: {
       platform: `${os.platform()} ${os.arch()}`,
       cpus: os.cpus().length,
@@ -395,6 +437,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { ok, receipt } = await runTake({
       scenario: path.resolve(option(argv, "--scenario", path.join(HERE, "scenarios/quick.yaml"))),
       out: path.resolve(option(argv, "--out", path.join(OUT, "takes", "quick"))),
+      backend: /** @type {Backend | undefined} */ (
+        argv.includes("--backend") ? option(argv, "--backend", "") : undefined
+      ),
       camera: cameraNamed(option(argv, "--camera", "none")),
       github: option(argv, "--github", "live") === "cache" ? "cache" : "live",
       log: (line) => console.log(line),

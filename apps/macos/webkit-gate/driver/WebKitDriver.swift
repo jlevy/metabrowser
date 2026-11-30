@@ -15,6 +15,8 @@
 //                                      File > Print's path, here to PDF, at most N pages
 //   webkit-driver drop URL PATH...     drop file URLs on the web view, as a drag from
 //                                      Finder delivers them
+//   webkit-driver drive about:blank WxH THEME   hold the window open for the demo
+//                                      spike, driven over stdin (Drive.swift)
 //
 // Each mode prints one JSON object on stdout and exits 0, or exits 1 with a message on
 // stderr. The window is a fixed 1200 x 820 points, the content size the app's windows
@@ -146,6 +148,13 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     /// The print path's result, once a print started; nil before.
     var printRecord: [String: Any]?
     var printing = false
+    // The drive host's state (Drive.swift): the left button, the number of the last
+    // event made, the snapshot camera while it films, and the navigation a command waits
+    // on.
+    var buttonDown = false
+    var eventNumber = 0
+    var film: Film?
+    var navigated: CheckedContinuation<Void, Never>?
     /// UI-delegate selectors naming printing that WebKit asked this delegate about. The
     /// app's delegate implements the same public methods as this one, so it answers the
     /// same way: no.
@@ -210,9 +219,10 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let container = WebContainerView(webView: webView, statusView: NSView())
         container.showsStatus = false
 
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable],
-            backing: .buffered, defer: false)
+        let windowClass = mode == "drive" ? DriveWindow.self : NSWindow.self
+        let window = windowClass.init(
+            contentRect: NSRect(origin: .zero, size: mode == "drive" ? driveSize : contentSize),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.contentView = container
         // Above other windows, so the page is never occluded and WebKit never throttles it.
         window.level = .floating
@@ -225,6 +235,10 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         NSApp.activate()
         self.window = window
         self.webView = webView
+        if mode == "drive" {
+            startDrive()
+            return
+        }
 
         var origin = URLComponents()
         origin.scheme = url.scheme
@@ -255,6 +269,11 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if mode == "drive" {
+            navigated?.resume()
+            navigated = nil
+            return
+        }
         guard !loaded else { return }
         loaded = true
         Task { @MainActor in
@@ -496,7 +515,7 @@ enum Entry {
     static func main() {
         let commandLine = CommandLine.arguments
         guard commandLine.count >= 3, let target = URL(string: commandLine[2]) else {
-            fail("usage: webkit-driver measure|print|drop URL [ARGS...]")
+            fail("usage: webkit-driver measure|print|drop|drive URL [ARGS...]")
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -506,7 +525,10 @@ enum Entry {
             options: [.userInitiated, .latencyCritical], reason: "WebKit measurement gate")
         let driver = Driver(mode: commandLine[1], url: target, arguments: Array(commandLine.dropFirst(3)))
         app.delegate = driver
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(600)) { fail("no result after 600 s") }
+        // A drive host lives as long as its stdin; host.mjs bounds it.
+        if commandLine[1] != "drive" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(600)) { fail("no result after 600 s") }
+        }
         app.run()
         ProcessInfo.processInfo.endActivity(activity)
     }
