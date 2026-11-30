@@ -619,8 +619,11 @@ with its review in the table above.
   script, `fdu`, is a command line nothing here runs, and `uv tool install` puts only
   Metabrowser’s own commands on `PATH`. A free-threaded interpreter cannot load an
   `abi3` wheel, and no PEP 508 marker excludes one (uv refuses `sys_abi_features`), so
-  `uv.toml` sets `no-build-package = ["fdu"]`: installing the extra there fails at once
-  rather than compiling the Rust engine from the sdist.
+  `uv.toml` sets `no-build-package = ["fdu"]`: a uv command in this repository that
+  installs the extra on one fails at once rather than compiling the Rust engine from the
+  sdist. That setting governs this repository’s uv runs, development and CI, and not a
+  person’s `uv tool install`, which reads no `uv.toml` of ours; the install step
+  Metabrowser gives names a GIL interpreter (`--python 3.14+gil`) instead.
   CI’s free-threaded jobs sync no extra.
 - **What our audits do not see.** The extension statically links the Rust crates the
   wheel’s CycloneDX SBOM lists (`fdu-0.6.0.dist-info/sboms/fdu-py.cyclonedx.json`), 49

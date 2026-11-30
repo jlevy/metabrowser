@@ -304,7 +304,9 @@ through `tests/inventory_harness.py`.
 **fdu** runs the experimental fdu inventory provider, which the `fdu` extra installs and
 no other tier has: the conformance registry, the product suites’ parallel tier, every
 golden, and the digest differential, with `METABROWSER_INVENTORY_PROVIDER=fdu`. Every
-`uv run` there passes `--extra fdu`, since a plain `uv run --frozen` uninstalls it.
+`uv run` there passes `--extra fdu`, so it installs fdu whatever synced the environment
+last: `uv sync` without the extra, as `make install` runs it, removes fdu, and a plain
+`uv run --frozen` keeps it only if it is already there.
 A case fdu does not meet yet is a strict expected failure there, with its bead
 (`tests/provider_differences.py`). The tests of fdu alone skip elsewhere with the fdu
 lane’s reason, which strict mode lets stand, and `METABROWSER_REQUIRE_FDU`, which the

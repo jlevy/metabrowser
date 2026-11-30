@@ -220,7 +220,8 @@ shard-weights:
 # Another registered inventory provider runs as `make benchmark BENCHMARK_PROVIDER=name`.
 BENCHMARK_SIZES := 100000 300000
 BENCHMARK_PROVIDER ?= python
-# The fdu provider runs with the `fdu` extra, which a plain `uv run --frozen` uninstalls.
+# The fdu provider runs with the `fdu` extra, which the run names so that it is installed
+# whatever synced the environment last.
 BENCHMARK_UV_RUN = $(UV_RUN)$(if $(filter fdu,$(BENCHMARK_PROVIDER)), --extra fdu)
 .PHONY: benchmark
 benchmark: | install
@@ -401,13 +402,15 @@ test-neutral:
 # (METABROWSER_INVENTORY_PROVIDER=fdu). The CI inventory-fdu job runs it.
 # METABROWSER_REQUIRE_FDU turns the fdu tests' skip without the extra into a failure
 # (tests/fdu_lane.py), and each provider's expected differences are strict expected
-# failures there (tests/provider_differences.py). Every uv run passes --extra fdu: a
-# plain `uv run --frozen` syncs the environment to the lock without extras, which
-# uninstalls fdu. In order: the type check of what imports fdu, which the default check
-# leaves out (devtools/check_fdu_types.py); FDU_CONFORMANCE, the registry and fdu's own
-# tests; FDU_TESTS, the product suites' parallel tier, every module that opens inventory
-# through tests/inventory_harness.py among them (tests/test_fdu_lane.py checks the list);
-# every golden; and the digest differential against python (tests/test_fdu_digest.py).
+# failures there (tests/provider_differences.py). Every uv run passes --extra fdu, so
+# each names the environment it needs: `uv sync` without the extra, as `make install`
+# runs it, and `uv run --exact` remove fdu, and a plain `uv run --frozen` only keeps it
+# if it is already installed. In order: the type check of what imports fdu, which the
+# default check leaves out (devtools/check_fdu_types.py); FDU_CONFORMANCE, the registry
+# and fdu's own tests; FDU_TESTS, the product suites' parallel tier, every module that
+# opens inventory through tests/inventory_harness.py among them (tests/test_fdu_lane.py
+# checks the list); every golden; and the digest differential against python
+# (tests/test_fdu_digest.py).
 FDU_UV_RUN := $(UV) run --frozen --extra fdu
 FDU_ENV := METABROWSER_INVENTORY_PROVIDER=fdu METABROWSER_REQUIRE_FDU=1
 FDU_PYTEST := $(STRICT_SKIPS) $(FDU_ENV) $(FDU_UV_RUN) pytest -rs --durations=25 \

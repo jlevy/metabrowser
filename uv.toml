@@ -1,9 +1,11 @@
 required-version = ">=0.11.26"
 exclude-newer = "14 days"
 # fdu, the experimental inventory provider's package (pyproject.toml's `fdu` extra), is
-# installed from its published wheels only: on an interpreter none of them fits, such as
-# a free-threaded build, an install with the extra fails at once rather than compiling
-# its Rust engine from the source archive.
+# installed from its published wheels only in this repository's own uv commands: on an
+# interpreter none of them fits, such as a free-threaded build, a sync with the extra
+# here fails at once rather than compiling its Rust engine from the source archive. A
+# `uv tool install` of the package elsewhere does not read this file; the install step
+# names a GIL interpreter instead (FDU_INSTALL_REMEDY in inventory_engine/selection.py).
 no-build-package = ["fdu"]
 
 [exclude-newer-package]

@@ -118,14 +118,15 @@ uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator,fdu]'
 metab --inventory-provider fdu ./path/to/directory
 ```
 
-`metab --doctor` lists fdu as installed, with its release, or not installed.
-Choosing fdu where it is not installed stops the command with the step that installs it,
-and never serves with Python instead.
+`metab --doctor` lists fdu as installed, with its release, or not installed, or
+installed at a release this Metabrowser does not run.
+Choosing fdu where it is not installed, or not at that release, stops the command with
+the step that installs it, and never serves with Python instead.
 [Its engine document](project/architecture/arch-inventory-engine-fdu.md) says what it
 does differently while it is experimental.
 In a source checkout, `make test-fdu` installs the extra and runs the tests with fdu
-selected; a plain `uv run --frozen` removes the extra again, so pass `--extra fdu` to
-each `uv run` that should keep it.
+selected; `uv sync` without `--extra fdu`, as `make install` runs it, removes the extra
+again, so pass `--extra fdu` to each `uv run` that should have it.
 
 ## Git and GitHub Setup
 
