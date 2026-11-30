@@ -156,25 +156,31 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
     installer. This keeps the source pin independent of the installer’s GitHub ref
     handling.
 
-    From the repository, save the npm configuration path before entering a fresh
-    project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
-    active. Set an exact UTC cutoff so every dependency of the installer clears the
-    cool-off down to the second.
+    Install the exact Skill installer in a fresh npm prefix.
+    Use the repository’s npm configuration and an exact UTC cutoff so the installer and
+    its dependencies clear the cool-off down to the second.
+    Run the installed binary by its path to keep this check independent of global tools
+    and cached `npx` installs.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
     skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
     skill_check_dir="$(mktemp -d)"
-    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
+    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
+      "$skill_check_dir/installer"
+    (
+      cd "$skill_check_dir/installer" || exit 1
+      NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
+        install "skills@$SKILLS_INSTALLER_VERSION"
+    ) || exit 1
     git archive --format=tar --output="$skill_check_dir/skill.tar" \
       "$RELEASE_COMMIT" skills/metabrowser
     tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
     (
       cd "$skill_check_dir/project" || exit 1
       git init -q
-      NPM_CONFIG_BEFORE="$skills_cutoff" npx --userconfig "$release_npmrc" \
-        "skills@$SKILLS_INSTALLER_VERSION" add \
+      "$skill_check_dir/installer/node_modules/.bin/skills" add \
         "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )
     ```
