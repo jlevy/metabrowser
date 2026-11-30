@@ -5,7 +5,7 @@ title: Release Metabrowser CLI 0.15.0
 kind: epic
 status: in_progress
 priority: 1
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -25,7 +25,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:45:28.390Z
-updated_at: 2026-11-30T08:47:16.465Z
+updated_at: 2026-11-30T08:47:24.203Z
 started_at: 2026-11-30T08:46:45.795Z
+extensions:
+  linear:
+    id: ccd267a9-26fc-48b4-a59a-335b418f4353
+    linked_at: 2026-11-30T08:47:24.200Z
 ---
 Stabilize the in-scope CLI and browser fixes, verify and review the exact installed-wheel candidate, publish 0.15.0 through the documented GitHub and PyPI flow, and verify the released CLI and public Skill.
