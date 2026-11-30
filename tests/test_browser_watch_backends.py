@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable
+import threading
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -580,39 +581,19 @@ def test_polling_opt_in_reaches_serving_inventory(
     asyncio.run(run())
 
 
-def _reached(expected: set[str], submitted: set[str], made: frozenset[str]) -> set[str]:
-    """The *expected* paths a refresh of *submitted* reaches: each submitted itself, or
-    below a directory in *made* that was submitted.
-
-    A directory made after a watch began is watched only once the backend sees it made,
-    so a file written into it at once can precede that watch, on any native backend. The
-    directory's own refresh rewalks its subtree (the Python provider's ``_refresh_path``),
-    which reaches the file all the same.
-    """
-
-    return {
-        path
-        for path in expected
-        if path in submitted
-        or any(path.startswith(f"{directory}/") and directory in submitted for directory in made)
-    }
-
-
 async def _watch_until(
     root: Path,
-    expected: set[str],
-    change: Callable[[], object],
+    steps: Sequence[tuple[Callable[[], object], set[str]]],
     *,
     statuses: list[WatcherStatus],
-    made: frozenset[str] = frozenset(),
 ) -> set[str]:
-    """Run a native watcher on *root*, make *change* once it reports a status, and
-    return the paths it submits, as soon as they reach *expected* (`_reached`) or after
-    a bound."""
+    """Run a native watcher on *root*; once it reports a status, make each step's change
+    and wait until the paths it submits include that step's paths, all within a bound;
+    return every path it submitted."""
 
     submitted: set[str] = set()
     reported = asyncio.Event()
-    arrived = asyncio.Event()
+    progressed = asyncio.Event()
 
     def on_status(status: WatcherStatus) -> None:
         statuses.append(status)
@@ -620,8 +601,7 @@ async def _watch_until(
 
     async def refresh(request: RefreshRequest) -> RefreshReceipt:
         submitted.update(request.paths)
-        if _reached(expected, submitted, made) == expected:
-            arrived.set()
+        progressed.set()
         return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
 
     watcher = asyncio.create_task(
@@ -630,8 +610,11 @@ async def _watch_until(
     try:
         async with asyncio.timeout(10.0):
             await reported.wait()
-            change()
-            await arrived.wait()
+            for change, expected in steps:
+                change()
+                while not expected <= submitted:
+                    progressed.clear()
+                    await progressed.wait()
     except TimeoutError:
         pass
     finally:
@@ -641,6 +624,22 @@ async def _watch_until(
     return submitted
 
 
+async def _run_to_status(root: Path) -> list[WatcherStatus]:
+    """Run a native watcher on *root* until it ends on its own, within a bound, and
+    return the statuses it reported."""
+
+    statuses: list[WatcherStatus] = []
+
+    async def refresh(request: RefreshRequest) -> RefreshReceipt:
+        return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+    await asyncio.wait_for(
+        run_watcher(root=root, refresh=refresh, on_status=statuses.append, mode="native"),
+        timeout=10.0,
+    )
+    return statuses
+
+
 def test_a_watch_refused_for_an_unreadable_directory_observes_every_readable_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -648,6 +647,10 @@ def test_a_watch_refused_for_an_unreadable_directory_observes_every_readable_one
     """One unreadable directory refuses a recursive native watch of the root; the watcher
     plans a watch around it, so a change below every readable directory arrives, in one
     made after the watch began too, and its status names the unreadable directory alone.
+
+    A directory made after the watch began is watched once the backend has seen it made,
+    so the case writes in it only after the directory itself is submitted. (A file written
+    before that is reached by the directory's own refresh, which rewalks it.)
 
     A hidden unreadable directory is watched around as well but not named, since nothing
     hidden is in the inventory. The environment's ``WATCHFILES_IGNORE_PERMISSION_DENIED``
@@ -663,27 +666,185 @@ def test_a_watch_refused_for_an_unreadable_directory_observes_every_readable_one
     (tmp_path / "locked").mkdir()
     make_unreadable(tmp_path / "locked")
     make_unreadable(tmp_path / ".cache" / "secret")
-    changed = {
-        *(f"{name}/deep/new.txt" for name in readable),
-        "later/new.txt",
-        "top.txt",
-    }
+    changed = {*(f"{name}/deep/new.txt" for name in readable), "top.txt"}
 
     def change() -> None:
-        (tmp_path / "later").mkdir()
         for path in sorted(changed):
             (tmp_path / path).write_text(path)
 
+    steps: tuple[tuple[Callable[[], object], set[str]], ...] = (
+        (change, changed),
+        (lambda: (tmp_path / "later").mkdir(), {"later"}),
+        (lambda: (tmp_path / "later" / "new.txt").write_text("later"), {"later/new.txt"}),
+    )
     statuses: list[WatcherStatus] = []
     try:
-        submitted = asyncio.run(
-            _watch_until(tmp_path, changed, change, statuses=statuses, made=frozenset({"later"}))
-        )
+        submitted = asyncio.run(_watch_until(tmp_path, steps, statuses=statuses))
     finally:
         (tmp_path / "locked").chmod(0o755)
         (tmp_path / ".cache" / "secret").chmod(0o755)
-    assert _reached(changed, submitted, frozenset({"later"})) == changed
+    assert {*changed, "later", "later/new.txt"} <= submitted
     assert [(status.state, status.unobserved) for status in statuses] == [("running", ("locked",))]
+
+
+def test_a_watch_refused_through_a_link_observes_every_readable_directory(
+    tmp_path: Path,
+) -> None:
+    """A link to a directory outside the root that holds an unreadable one refuses a
+    recursive watch of the root, which follows the link, though nothing in the root is
+    unreadable. The watcher plans around the link, so a change below every readable
+    directory arrives, and its status names nothing unobserved: what a link leads to is
+    not in the root, which holds the link as a leaf."""
+
+    root = tmp_path / "root"
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "locked").mkdir(parents=True)
+    readable = tuple(f"d{index:02}" for index in range(12))
+    for name in readable:
+        (root / name / "deep").mkdir(parents=True)
+    (root / "link").symlink_to(elsewhere, target_is_directory=True)
+    make_unreadable(elsewhere / "locked")
+    changed = {*(f"{name}/deep/new.txt" for name in readable), "top.txt"}
+
+    def change() -> None:
+        for path in sorted(changed):
+            (root / path).write_text(path)
+
+    statuses: list[WatcherStatus] = []
+    try:
+        submitted = asyncio.run(_watch_until(root, ((change, changed),), statuses=statuses))
+    finally:
+        (elsewhere / "locked").chmod(0o755)
+    assert changed <= submitted
+    assert [(status.state, status.unobserved) for status in statuses] == [("running", ())]
+
+
+def test_a_watch_planned_around_a_link_does_not_list_what_it_leads_to(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The plan's walk follows no link, so a link into a tree with more directories than
+    the plan lists, beside an unreadable directory, does not end the watch, and a change
+    in each readable directory beside it arrives. (A walk that followed links could leave
+    the root altogether: one through a link to ``/`` listed ``/proc`` and ``/sys``.)"""
+
+    import metabrowser.watch_backends as watch_backends
+
+    root = tmp_path / "root"
+    elsewhere = tmp_path / "elsewhere"
+    for index in range(40):
+        (elsewhere / f"e{index:02}" / "deep").mkdir(parents=True)
+    readable = ("a", "b", "c")
+    for name in readable:
+        (root / name).mkdir(parents=True)
+    (root / "link").symlink_to(elsewhere, target_is_directory=True)
+    (root / "locked").mkdir()
+    make_unreadable(root / "locked")
+    # The root and every directory in it, and not one more.
+    monkeypatch.setattr(watch_backends, "_PLAN_DIRECTORY_LIMIT", 1 + len(readable) + 1)
+    changed = {f"{name}/new.txt" for name in readable}
+
+    def change() -> None:
+        for path in sorted(changed):
+            (root / path).write_text(path)
+
+    statuses: list[WatcherStatus] = []
+    try:
+        submitted = asyncio.run(_watch_until(root, ((change, changed),), statuses=statuses))
+    finally:
+        (root / "locked").chmod(0o755)
+    assert changed <= submitted
+    assert [(status.state, status.unobserved) for status in statuses] == [("running", ("locked",))]
+
+
+def test_a_root_larger_than_the_plan_lists_ends_the_watch_announced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The server's start waits for a watch planned around an unreadable directory, so the
+    plan lists at most `_PLAN_DIRECTORY_LIMIT` directories: in a larger root the watch
+    ends as the refusal alone would end it, failed, with a detail that names the refusal
+    and the bound, and a log line without a traceback."""
+
+    import metabrowser.watch_backends as watch_backends
+
+    for index in range(12):
+        (tmp_path / f"d{index:02}").mkdir()
+    (tmp_path / "locked").mkdir()
+    make_unreadable(tmp_path / "locked")
+    limit = 6
+    monkeypatch.setattr(watch_backends, "_PLAN_DIRECTORY_LIMIT", limit)
+    listed: list[str] = []
+    listing = watch_backends._child_directories
+
+    def counted(path: str) -> list[tuple[str, watch_backends._ChildKind]]:
+        listed.append(path)
+        return listing(path)
+
+    monkeypatch.setattr(watch_backends, "_child_directories", counted)
+    try:
+        with caplog.at_level(logging.WARNING, logger="metabrowser.watch_backends"):
+            statuses = asyncio.run(_run_to_status(tmp_path))
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+    assert [(status.state, status.detail.split(":")[0]) for status in statuses] == [
+        ("failed", "PermissionError")
+    ]
+    assert f"more than {limit} directories" in statuses[0].detail
+    assert len(listed) <= limit
+    stopped = [record for record in caplog.records if "watcher stopped" in record.getMessage()]
+    assert [record.exc_info for record in stopped] == [None]
+
+
+def test_a_stop_while_the_watch_is_planned_joins_the_plan_and_reports_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A stop while the watcher plans around a refused watch tells the planning walk to
+    stop and joins it, and reports nothing: the refused watch has already ended, and its
+    refusal is not a failure while stopping."""
+
+    import metabrowser.watch_backends as watch_backends
+
+    (tmp_path / "open").mkdir()
+    (tmp_path / "locked").mkdir()
+    make_unreadable(tmp_path / "locked")
+    planning = threading.Event()
+    told_to_stop: list[bool] = []
+
+    def held_plan(_root: Path, _hidden_allowlist: object, stopped: threading.Event) -> None:
+        planning.set()
+        told_to_stop.append(stopped.wait(10.0))
+
+    monkeypatch.setattr(watch_backends, "_plan_around_unreadable", held_plan)
+
+    async def run() -> list[WatcherStatus]:
+        statuses: list[WatcherStatus] = []
+
+        async def refresh(request: RefreshRequest) -> RefreshReceipt:
+            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
+
+        watcher = asyncio.create_task(
+            run_watcher(root=tmp_path, refresh=refresh, on_status=statuses.append, mode="native")
+        )
+        assert await asyncio.to_thread(planning.wait, 10.0)
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+        return statuses
+
+    try:
+        with caplog.at_level(logging.DEBUG, logger="metabrowser.watch_backends"):
+            statuses = asyncio.run(run())
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+    assert statuses == []
+    assert told_to_stop == [True]
+    assert [
+        record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING
+    ] == []
 
 
 def test_a_watch_planned_around_unreadable_directories_ends_when_one_more_is_refused(
@@ -702,21 +863,8 @@ def test_a_watch_planned_around_unreadable_directories_ends_when_one_more_is_ref
     monkeypatch.setattr(
         watch_backends, "_watch_refusal", lambda _root: OSError("OS file watch limit reached")
     )
-
-    async def run() -> list[WatcherStatus]:
-        statuses: list[WatcherStatus] = []
-
-        async def refresh(request: RefreshRequest) -> RefreshReceipt:
-            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
-
-        await asyncio.wait_for(
-            run_watcher(root=tmp_path, refresh=refresh, on_status=statuses.append, mode="native"),
-            timeout=10.0,
-        )
-        return statuses
-
     try:
-        statuses = asyncio.run(run())
+        statuses = asyncio.run(_run_to_status(tmp_path))
     finally:
         (tmp_path / "locked").chmod(0o755)
     assert [(status.state, status.detail) for status in statuses] == [
@@ -735,22 +883,9 @@ def test_an_unreadable_root_ends_the_watch_announced_and_without_a_traceback(
     root = tmp_path / "root"
     root.mkdir()
     make_unreadable(root)
-
-    async def run() -> list[WatcherStatus]:
-        statuses: list[WatcherStatus] = []
-
-        async def refresh(request: RefreshRequest) -> RefreshReceipt:
-            return RefreshReceipt(version=_WATCH_VERSION, accepted_paths=request.paths)
-
-        await asyncio.wait_for(
-            run_watcher(root=root, refresh=refresh, on_status=statuses.append, mode="native"),
-            timeout=10.0,
-        )
-        return statuses
-
     try:
         with caplog.at_level(logging.WARNING, logger="metabrowser.watch_backends"):
-            statuses = asyncio.run(run())
+            statuses = asyncio.run(_run_to_status(root))
     finally:
         root.chmod(0o755)
     assert [(status.state, status.detail.split(":")[0]) for status in statuses] == [

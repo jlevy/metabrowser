@@ -3155,10 +3155,12 @@ def _assert_observing_freshly(state: IndexState, diagnostics: ProviderDiagnostic
     assert IssueCode.OBSERVATION_GAP not in {issue.code for issue in state.issues}
 
 
+@pytest.mark.parametrize("link_back_up", [False, True], ids=["beside", "below-a-link-back-up"])
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
 def test_provider_observes_live_changes_beside_an_unreadable_directory(
     provider_factory: ProviderFactory,
     tmp_path: Path,
+    link_back_up: bool,
 ) -> None:
     """A directory the provider cannot read does not end observation of the rest of the
     root: a change in every readable directory, and in one made after the provider
@@ -3167,15 +3169,21 @@ def test_provider_observes_live_changes_beside_an_unreadable_directory(
 
     Many readable directories sit beside the unreadable one, because a native watch that
     stops at the first directory it cannot read observes only those its walk met first
-    (`watch_backends.py` measures it). A provider that reports the unreadable directory
-    reports it as a `permission` issue at that path, never at a readable one; D1 holds
-    the rest of what it reports, which this case does not.
+    (`watch_backends.py` measures it). In the second layout they sit in one directory
+    that also holds a link back up to the root, through which a watch of that directory
+    that follows links walks the root again, as far as the unreadable directory. A
+    provider that reports the unreadable directory reports it as a `permission` issue at
+    that path, never at a readable one; D1 holds the rest of what it reports, which this
+    case does not.
     """
 
-    readable = tuple(f"d{index:02}" for index in range(12))
+    holder = "c/" if link_back_up else ""
+    readable = tuple(f"{holder}d{index:02}" for index in range(12))
     for name in readable:
         (tmp_path / name / "deep").mkdir(parents=True)
         (tmp_path / name / "deep" / "kept.txt").write_bytes(b"kept")
+    if link_back_up:
+        (tmp_path / "c" / "up").symlink_to("..", target_is_directory=True)
     locked = tmp_path / "locked"
     (locked / "inner").mkdir(parents=True)
     (locked / "inner" / "hidden.txt").write_bytes(b"hidden")
@@ -3183,10 +3191,11 @@ def test_provider_observes_live_changes_beside_an_unreadable_directory(
     changed = (
         *(f"{name}/new.txt" for name in readable),
         *(f"{name}/deep/new.txt" for name in readable),
+        *((f"{holder}new.txt",) if holder else ()),
         "top.txt",
         "made/inside.txt",
     )
-    paths = (*changed, *readable, "made", "")
+    paths = (*changed, *readable, *((holder.rstrip("/"),) if holder else ()), "made", "")
 
     def converged(result: ReadResult) -> bool:
         return all(_read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths)

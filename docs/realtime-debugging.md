@@ -352,8 +352,11 @@ For a tree row that does not update:
 2. Read `/api/capabilities`: the watcher’s mode and state, and `events.stream`. A failed
    watch reports `failed` there and in the server log, and `events.stream` reports `off`
    whenever nothing watches the root.
-   The Python engine’s inotify watch, meeting a directory it cannot read, watches the
-   rest of the root and names that directory as a `permission` issue in `index.issues`.
+   The Python engine’s inotify watch, meeting a directory it cannot read as it starts,
+   watches the rest of the root and names that directory as a `permission` issue in
+   `index.issues`, unless the root is too large to plan that watch, when it fails and
+   says so. Those issues are a snapshot from the start: a tree moved in later that holds
+   an unreadable directory is neither named nor wholly watched.
    The experimental fdu engine cannot yet: it serves such a root unobserved, with its
    watch `failed` and `events.stream` `off`.
 3. Check `/_debug/inventory` for the provider’s state and version, then request the

@@ -77,20 +77,31 @@ before the walk begins, so no path is scanned before the watch boundary exists.
   and editor and bytecode files such as `*.pyc`, `*.swp`, and `*~`. The walker indexes
   `node_modules` and `__pycache__`, so changes there are not seen live; they appear when
   a rewalk of an enclosing directory reaches them, or on the next open.
-- **Unreadable directories.** A native recursive watch walks the tree and stops at the
-  first directory the process cannot read, which refuses the whole watch.
-  `run_watcher` then lists the tree’s directories once and watches each ancestor of an
-  unreadable directory and each readable directory beside one, so every directory it can
-  read stays observed, those created later included (`_plan_around_unreadable`; its
-  section comment in `watch_backends.py` has the measurement that ruled out
-  `watchfiles`’ `ignore_permission_denied` alone).
-  That watch must ignore refused watches while it installs, so a probe asks for one more
-  watch right after and ends observation if it is refused, as an exhausted inotify watch
-  limit refuses it. The watcher reports `running` only once that watch is installed,
-  names the unreadable directories in its status, and logs them on one line; the store
-  reports each, up to `_NAMED_UNOBSERVED_ISSUES`, as a `permission` issue at its path.
-  A polled root still ends observation at an unreadable directory, because the polling
-  backend reports it as an error on every scan.
+- **Unreadable directories.** A native recursive watch walks the tree, following
+  symbolic links to directories, and stops at the first directory the process cannot
+  read, which refuses the whole watch.
+  `run_watcher` then lists the tree’s directories once more, following no link, and
+  watches each directory that holds an unreadable directory or a link to a directory,
+  each directory above one, and each other readable directory beside them, but no link,
+  so every directory it can read as the watch installs stays observed
+  (`_plan_around_unreadable`; its section comment in `watch_backends.py` says why links
+  are left out, and has the measurement that ruled out `watchfiles`’
+  `ignore_permission_denied` alone).
+  That listing is paid before the server starts, so it stops at `_PLAN_DIRECTORY_LIMIT`
+  directories, whose comment has the measurement that set it, and a larger root ends
+  observation, announced, as an unreadable directory did before.
+  The planned watch must ignore refused watches while it installs, so a probe asks for
+  one more watch right after and ends observation if it is refused, as an exhausted
+  inotify watch limit refuses it.
+  The watcher reports `running` only once that watch is installed, names the unreadable
+  directories in its status, and logs them on one line; the store reports each, up to
+  `_NAMED_UNOBSERVED_ISSUES`, as a `permission` issue at its path.
+  Those names are a snapshot taken at install.
+  A directory created or moved in later is watched by `notify`’s own walk, which drops
+  every refused watch, so a tree that arrives holding an unreadable directory goes
+  partly unwatched without notice, after a refusal as in any root (`mb-vw0s`). A polled
+  root still ends observation at an unreadable directory, because the polling backend
+  reports it as an error on every scan.
 - **Normalization.** `_observations_for_batch` maps each path into the root, resolving
   the directories above it but not the entry itself, so a change to a symbolic link
   names the link rather than its target; it drops the root itself and anything under a
@@ -99,9 +110,12 @@ before the walk begins, so no path is scanned before the watch boundary exists.
   through `refresh()`, which stats each path before applying it.
   A path the stat finds gone, or below a file, a link loop, or a directory it can no
   longer search, is absent, as a walk would record it (`_hidden_from_stat`).
-- **Failure.** A backend error, an exhausted inotify watch limit among them, an
-  unreadable root, or a receipt that does not accept every observation ends observation.
-  The watcher reports `failed`; the store marks freshness stale with an
+- **Failure.** A backend error, an inotify watch limit exhausted while the watch
+  installs, an unreadable root, a root too large to plan around an unreadable directory,
+  or a receipt that does not accept every observation ends observation.
+  A watch limit reached later, adding a watch to a directory created after install, does
+  not: `notify` drops that refusal, and the directory goes unwatched without notice
+  (`mb-vw0s`). The watcher reports `failed`; the store marks freshness stale with an
   `observation_gap` issue.
   Nothing retries it.
 - **What it reports.** The watcher’s own states (`WatcherStatus`, and the store’s `off`

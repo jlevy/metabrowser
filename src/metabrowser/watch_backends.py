@@ -31,8 +31,14 @@ observed live.
 
 A directory this process cannot read cannot be watched natively, and one such directory
 anywhere below the root refuses the whole recursive watch. :func:`run_watcher` then
-watches around it (:func:`_plan_around_unreadable`), so every directory it can read stays
-observed, and its status names the unreadable ones as ``unobserved``.
+watches around it (:func:`_plan_around_unreadable`), so every directory it can read as the
+watch installs stays observed, and its status names the unreadable ones as
+``unobserved``, a snapshot taken then. A root with more directories than
+``_PLAN_DIRECTORY_LIMIT`` is not planned: the watch fails, announced, as it did before. A
+tree created or moved in later that holds an unreadable directory is watched by
+``notify``'s own walk, which drops the refusal, and every directory after it in that walk
+goes unwatched without notice, as in a root that held none when its watch installed
+(``mb-vw0s``).
 
 Output: each detected batch resolves to bounded, deduplicated relative paths and
 observation labels. Watch labels are hints, not truth: the owning provider must stat and
@@ -48,7 +54,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import stat
 import subprocess
 import sys
 import threading
@@ -120,7 +125,8 @@ class WatcherStatus:
 
     ``unobserved`` names the visible directories a running watch leaves out because this
     process cannot read them, as canonical paths below the root in sorted order: changes
-    below them are not seen.
+    below them are not seen. It is a snapshot taken as the watch installed, which no later
+    change to the tree updates (``mb-vw0s``).
     """
 
     mode: WatchMode
@@ -236,18 +242,45 @@ def select_watch_mode(path: Path) -> tuple[WatchMode, str]:
 # ``watchfiles`` then raises PermissionError and nothing is watched. Its
 # ``ignore_permission_denied`` swallows the refusal but not the ended walk: measured on
 # 2026-11-30 with eight readable directories beside one unreadable one, the watch saw
-# changes in the one directory the walk reached first and in none of the other seven.
-# And it swallows every other refusal while the watch is installed, an exhausted watch
-# limit among them.
+# changes only in the directories its walk met first, before the unreadable one, so how
+# many depends on directory order. And it swallows every other refusal while the watch is
+# installed, an exhausted watch limit among them.
 #
-# So the plan lists the directories to watch explicitly. Every proper ancestor of an
-# unreadable directory (the root among them) is watched recursively, which watches it
-# itself before its walk can end, and makes ``notify`` add a watch to each directory
-# later created in it; that walk may end, so the plan has to ignore refusals. Every
-# readable child of those ancestors that is not one is watched recursively too, and its
-# walk never meets an unreadable directory, so it watches everything below it. A
-# refusal the plan ignores is caught afterwards by a probe (`_watch_refusal`).
+# So the plan lists the directories to watch explicitly, from one walk of the root that
+# follows no link (`_survey`). Two kinds of entry can end a walk that meets them: a
+# directory this process cannot read, and a symbolic link to a directory, below which the
+# walk may meet one anywhere, outside the root too (a link to ``/`` took a walk that
+# followed it through ``/proc`` and ``/sys``). Every directory that holds either kind,
+# and every directory above one, is watched recursively, which watches it itself before
+# its walk can end, and makes ``notify`` add a watch to each directory later created in
+# it; that walk may end, so the plan has to ignore refusals. Every child directory of
+# those that is neither one of them, nor unreadable, nor a link is watched recursively
+# too, and its walk meets neither kind, so it watches everything below it. A refusal the
+# plan ignores is caught afterwards by a probe (`_watch_refusal`).
+#
+# No link is a path of the plan's own. inotify gives a link to a directory and the
+# directory one watch, which ``notify`` names by whichever path added it last and removes
+# when any path that added it is removed: given as a path, a link made changes in its
+# target arrive named through the link, misnamed once the link was retargeted, and
+# removing the link unwatched the target. The recursive walks of the directories above
+# still follow links, as a healthy root's one walk does (``watchfiles`` does not expose
+# ``notify``'s ``follow_symlinks``; `mb-oeiz`), so they are given first, and each readable
+# child's own walk last, which names its watches by their own paths.
+#
+# The server's start waits for the plan, so `_PLAN_DIRECTORY_LIMIT` bounds it.
 
+
+# How many directories the plan's walk lists before it gives up, so that a watch refused
+# for permission in a larger root ends as it would without a plan: failed, and announced.
+# The provider's walk, and so the server's start, waits for the planned watch, whose cost
+# is linear in the directories below the root: the plan lists each, and the planned watch
+# then adds a watch to each, some twice. Measured on 2026-11-30 on a 4-core Linux VM
+# (ext4, warm cache) as how much later the Python provider's ``open`` returned than it did
+# before plans existed, on trees with one unreadable directory: 0.1-0.3 s at 5,400
+# directories, 0.3-0.6 s at 9,700, 0.4-0.9 s at 20,500, and 1.2-1.8 s at 43,200, of which
+# the plan's walk was 0.03-0.08, 0.09, 0.13-0.21, and 0.34-0.52 s. This bound keeps that
+# under a second there; a root past it pays only the walk to the bound, 0.1-0.3 s.
+_PLAN_DIRECTORY_LIMIT = 20_000
 
 # How many unreadable directories the log line names before it elides the rest; the
 # provider's state names them all, up to its own bound.
@@ -259,68 +292,86 @@ class _WatchPlan:
     """The paths one native watch is given, and what it leaves out."""
 
     paths: tuple[str, ...]
-    # Whether the paths include an unreadable directory's ancestors, whose walks end at
-    # it, so the watch must ignore refused watches while it installs.
-    around_unreadable: bool = False
+    # Whether some paths' walks may end before they reach every directory below them,
+    # so the watch must ignore refused watches while it installs.
+    walks_may_end: bool = False
     # `WatcherStatus.unobserved`.
     unobserved: tuple[str, ...] = ()
 
 
-def _child_directory(entry: os.DirEntry[str]) -> tuple[str, bool] | None:
-    """*entry*'s path and whether it is a symbolic link, when it names a directory once
-    links are followed, as ``notify``'s walk follows them; ``None`` otherwise, or when it
-    cannot be stat'ed, which ``notify``'s walk skips too."""
+class _TooManyDirectories(Exception):
+    """The plan's walk has listed `_PLAN_DIRECTORY_LIMIT` directories, with more to list."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Survey:
+    """What a walk of the root that follows no link finds that can end a watch's walk."""
+
+    # Each directory this process cannot list.
+    unreadable: tuple[str, ...]
+    # Each directory that holds a symbolic link to a directory.
+    link_holders: tuple[str, ...]
+
+
+_ChildKind = Literal["directory", "link"]
+
+
+def _child_kind(entry: os.DirEntry[str]) -> _ChildKind | None:
+    """``"directory"`` for a directory, ``"link"`` for a symbolic link to one, and
+    ``None`` for anything else, or for an entry that cannot be stat'ed, which ``notify``'s
+    walk skips too."""
 
     try:
-        if not entry.is_dir():
-            return None
-        return entry.path, entry.is_symlink()
+        if entry.is_symlink():
+            return "link" if entry.is_dir() else None
+        return "directory" if entry.is_dir(follow_symlinks=False) else None
     except OSError:
         return None
 
 
-def _unreadable_directories(top: str, stopped: threading.Event) -> list[tuple[str, bool]] | None:
-    """Each directory at or below *top* that this process cannot read, as the native
-    watch's walk meets it, with whether a symbolic link leads to it; ``None`` once
+def _child_directories(path: str) -> list[tuple[str, _ChildKind]]:
+    """The directories and links to directories in directory *path*, as `_child_kind`
+    names them."""
+
+    with os.scandir(path) as listing:
+        return [(entry.path, kind) for entry in listing if (kind := _child_kind(entry))]
+
+
+def _survey(top: str, stopped: threading.Event) -> _Survey | None:
+    """Each directory at or below *top* that this process cannot read, and each that
+    holds a symbolic link to a directory, from a walk that follows no link; ``None`` once
     *stopped* is set.
 
-    The walk is ``notify``'s: it follows links to directories, skips a link back to a
-    directory it is already inside, and enters hidden directories, which the native
-    watch watches too. A directory reached by two paths is walked once per path, as
-    ``notify`` walks it.
+    It enters hidden directories, which the native watch watches too. It raises
+    `_TooManyDirectories` rather than list more than `_PLAN_DIRECTORY_LIMIT` directories.
     """
 
-    unreadable: list[tuple[str, bool]] = []
-    inside: set[tuple[int, int]] = set()
-    # (path, reached through a link, identity it leaves): an entry with an identity marks
-    # the end of that directory's subtree, where the walk is no longer inside it.
-    stack: list[tuple[str, bool, tuple[int, int] | None]] = [(top, False, None)]
-    while stack:
+    unreadable: list[str] = []
+    link_holders: list[str] = []
+    pending = [top]
+    listed = 0
+    while pending:
         if stopped.is_set():
             return None
-        path, linked, leaving = stack.pop()
-        if leaving is not None:
-            inside.discard(leaving)
-            continue
+        if listed == _PLAN_DIRECTORY_LIMIT:
+            raise _TooManyDirectories(
+                f"the root holds more than {_PLAN_DIRECTORY_LIMIT} directories, more than "
+                "the watcher lists to watch around a directory it cannot read"
+            )
+        listed += 1
+        path = pending.pop()
         try:
-            status = os.stat(path)
-        except OSError:
-            continue
-        identity = (status.st_dev, status.st_ino)
-        if not stat.S_ISDIR(status.st_mode) or identity in inside:
-            continue
-        try:
-            with os.scandir(path) as listing:
-                children = [child for entry in listing if (child := _child_directory(entry))]
+            children = _child_directories(path)
         except PermissionError:
-            unreadable.append((path, linked))
+            unreadable.append(path)
             continue
         except OSError:
+            # Gone, or no longer a directory, since its parent was listed.
             continue
-        inside.add(identity)
-        stack.append((path, linked, identity))
-        stack.extend((child, linked or link, None) for child, link in children)
-    return unreadable
+        if any(kind == "link" for _child, kind in children):
+            link_holders.append(path)
+        pending.extend(child for child, kind in children if kind == "directory")
+    return _Survey(unreadable=tuple(unreadable), link_holders=tuple(link_holders))
 
 
 def _nameable(path: str) -> bool:
@@ -343,46 +394,50 @@ def _plan_around_unreadable(
     *stopped* is set, or when the root itself cannot be read, so nothing can be watched.
 
     It runs where a recursive watch of the root was refused for permission, so it lists
-    the tree once more, directories only (see the section comment).
+    the tree once more, directories only (see the section comment), and raises
+    `_TooManyDirectories` where that would list more than `_PLAN_DIRECTORY_LIMIT`.
     """
 
     top = str(root)
-    found = _unreadable_directories(top, stopped)
-    if found is None:
+    survey = _survey(top, stopped)
+    if survey is None:
         return None
-    unreadable = {path for path, _linked in found}
-    if not unreadable:
-        # Read since the refusal: watch the root again, refusals and all.
-        return _WatchPlan(paths=(top,))
+    unreadable = frozenset(survey.unreadable)
     if top in unreadable:
         return None
+    if not unreadable and not survey.link_holders:
+        # Read since the refusal: watch the root again, refusals and all.
+        return _WatchPlan(paths=(top,))
+    # The directories whose walks may end: each that holds an unreadable directory or a
+    # link to a directory, and each above one.
     ancestors: set[str] = set()
-    for path in unreadable:
-        parent = os.path.dirname(path)
-        while parent not in ancestors and len(parent) >= len(top):
-            ancestors.add(parent)
-            parent = os.path.dirname(parent)
+    for start in (*(os.path.dirname(path) for path in unreadable), *survey.link_holders):
+        directory = start
+        while directory not in ancestors and len(directory) >= len(top):
+            ancestors.add(directory)
+            directory = os.path.dirname(directory)
     beside: set[str] = set()
     for directory in ancestors:
+        if stopped.is_set():
+            return None
         try:
-            with os.scandir(directory) as listing:
-                children = [child for entry in listing if (child := _child_directory(entry))]
+            children = _child_directories(directory)
         except OSError:
             continue
         beside.update(
-            path for path, _link in children if path not in ancestors and path not in unreadable
+            child
+            for child, kind in children
+            if kind == "directory" and child not in ancestors and child not in unreadable
         )
     # An undecodable name cannot be given to `watchfiles`; it also cannot report a change
     # below one (it fails the watch on such a path), so leaving it out loses nothing more.
-    paths = tuple(path for path in (*sorted(beside), *sorted(ancestors)) if _nameable(path))
+    paths = tuple(path for path in (*sorted(ancestors), *sorted(beside)) if _nameable(path))
     unobserved = sorted(
         canonical_inventory_path(rel)
-        for path, linked in found
-        # A link is a leaf in the inventory; what it leads to is reported where it is.
-        if not linked
-        and _is_visible_segment(rel := Path(path).relative_to(root).as_posix(), hidden_allowlist)
+        for path in unreadable
+        if _is_visible_segment(rel := Path(path).relative_to(root).as_posix(), hidden_allowlist)
     )
-    return _WatchPlan(paths=paths, around_unreadable=True, unobserved=tuple(unobserved))
+    return _WatchPlan(paths=paths, walks_may_end=True, unobserved=tuple(unobserved))
 
 
 def _watch_refusal(root: Path) -> OSError | None:
@@ -541,15 +596,14 @@ def _failure_detail(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}"
 
 
-def _refused_for_permission(consumer: asyncio.Task[None]) -> bool:
-    """Whether *consumer* has already ended because its watch was refused for
+def _permission_refusal(consumer: asyncio.Task[None]) -> PermissionError | None:
+    """The refusal *consumer* has already ended with, if its watch was refused for
     permission, as a directory this process cannot read refuses a recursive one."""
 
-    return (
-        consumer.done()
-        and not consumer.cancelled()
-        and isinstance(consumer.exception(), PermissionError)
-    )
+    if not consumer.done() or consumer.cancelled():
+        return None
+    error = consumer.exception()
+    return error if isinstance(error, PermissionError) else None
 
 
 async def _join(work: asyncio.Future[Any]) -> None:
@@ -577,7 +631,9 @@ async def run_watcher(
     for tests). A native watch refused for permission is planned again
     around the directories this process cannot read, which the status
     then names as ``unobserved``, and reports ``running`` only once that
-    watch is installed. A watch-backend failure or an incompletely submitted
+    watch is installed; a root too large to plan within
+    `_PLAN_DIRECTORY_LIMIT` ends the watch as the refusal would. A
+    watch-backend failure or an incompletely submitted
     batch ends the watch: the backend cannot prove that later changes
     form a lossless suffix. The gap is announced rather than left silent, because
     everything downstream reads a still-answering index as a
@@ -615,7 +671,7 @@ async def run_watcher(
             stop_event=stop_event,
             # Always given, so `WATCHFILES_IGNORE_PERMISSION_DENIED` in the environment
             # cannot ignore a refusal that ends the walk (the planning section says why).
-            ignore_permission_denied=plan.around_unreadable,
+            ignore_permission_denied=plan.walks_may_end,
         ):
             LOG.debug("watcher: batch n=%d", len(changes))
             await _emit_batch(
@@ -634,7 +690,9 @@ async def run_watcher(
         )
 
     plan = _WatchPlan(paths=(str(root),))
-    consumer = install(plan)
+    # The consumer of the watch installed now, if any: none while a refused watch is
+    # planned again, so a stop then has no ended consumer to join and report.
+    consumer: asyncio.Task[None] | None = install(plan)
     # Worker-thread work the watcher waits on before it reports a watch running: the
     # planning walk, then the probe. A stop joins each as it joins the consumer.
     planning: asyncio.Task[_WatchPlan | None] | None = None
@@ -646,25 +704,32 @@ async def run_watcher(
         # now has its backend installed rather than merely scheduled, and one that has
         # ended was refused.
         await asyncio.sleep(0)
-        if mode == "native" and _refused_for_permission(consumer):
+        refusal = _permission_refusal(consumer) if mode == "native" else None
+        if refusal is not None:
+            consumer = None
             planning = asyncio.create_task(
                 asyncio.to_thread(_plan_around_unreadable, root, hidden_allowlist, planning_stopped)
             )
             await asyncio.wait((planning,))
-            around = planning.result()
-            if around is not None:
-                plan = around
-                consumer = install(plan)
-                await asyncio.sleep(0)
-                if plan.around_unreadable and not consumer.done():
-                    probing = asyncio.create_task(asyncio.to_thread(_watch_refusal, root))
-                    await asyncio.wait((probing,))
-                    refusal = probing.result()
-                    if refusal is not None:
-                        stop_event.set()
-                        await asyncio.wait((consumer,))
-                        consumer.result()
-                        raise refusal
+            try:
+                around = planning.result()
+            except _TooManyDirectories as bound:
+                raise PermissionError(f"{refusal}; {bound}") from refusal
+            if around is None:
+                # The root itself cannot be read.
+                raise refusal
+            plan = around
+            consumer = install(plan)
+            await asyncio.sleep(0)
+            if plan.walks_may_end and not consumer.done():
+                probing = asyncio.create_task(asyncio.to_thread(_watch_refusal, root))
+                await asyncio.wait((probing,))
+                limit = probing.result()
+                if limit is not None:
+                    stop_event.set()
+                    await asyncio.wait((consumer,))
+                    consumer.result()
+                    raise limit
         if not consumer.done():
             if plan.unobserved:
                 shown = plan.unobserved[:_LOGGED_UNOBSERVED]
@@ -705,12 +770,13 @@ async def run_watcher(
                 await _join(work)
                 if not work.cancelled():
                     work.exception()
-        await _join(consumer)
-        if not consumer.cancelled():
-            try:
-                consumer.result()
-            except Exception:
-                LOG.exception("watcher failed while stopping at %s mode=%s", root, mode)
+        if consumer is not None:
+            await _join(consumer)
+            if not consumer.cancelled():
+                try:
+                    consumer.result()
+                except Exception:
+                    LOG.exception("watcher failed while stopping at %s mode=%s", root, mode)
         LOG.debug("watcher cancelled")
         raise
     except Exception as error:
@@ -719,9 +785,12 @@ async def run_watcher(
         # requests keep being answered, and conditional ones keep answering
         # "not modified" — truthfully about the index, which has stopped
         # being about the filesystem. Exhausting the inotify watch limit on
-        # a large tree lands here. Say so loudly and on the event stream.
+        # a large tree while the watch installs lands here; `notify` drops a
+        # refused watch of a directory made later (`mb-vw0s`). Say so loudly and
+        # on the event stream.
         if isinstance(error, PermissionError):
-            # The root itself cannot be read, so nothing below it can be watched: a
+            # The root itself cannot be read, so nothing below it can be watched, or it
+            # holds more directories than a plan around an unreadable one lists: a
             # condition of the filesystem the status reports, not a fault in this code.
             LOG.warning(
                 "watcher stopped at %s mode=%s: %s; live updates have ended", root, mode, error
