@@ -32,6 +32,15 @@ LOG = logging.getLogger(__name__)
 # `cli/main.py` repeats this default as a literal.
 INDEX_READY_TIMEOUT_S = 60.0
 INDEX_READY_POLL_S = 0.05
+# Once discovery has ended, how long `wait_for_index` waits for the provider to settle
+# its observer: `/api/index/progress` reports `active` while the provider is still
+# reconciling, as the Python provider is while its watcher starts and fdu between its
+# first commit and its first watch. A command waits that out, so what it prints about
+# the observer (`/api/capabilities`' `events.stream`) is the settled answer rather than a
+# race against the observer's start. On the one-file golden root the window lasted at
+# most 6 ms over 40 opens of each provider (2026-11-30); a root still reconciling past
+# this bound is answered as it stands, never as a failure.
+INDEX_SETTLE_TIMEOUT_S = 5.0
 # A server-sent-event route never completes its response, so an unbounded read
 # would hang rather than fail. This bounds every request instead of guessing
 # which routes stream.
@@ -344,9 +353,15 @@ async def wait_for_index(
     land; a command prints once, so with *ages* it waits for them as well (`ages.state` of
     `dating`). Only a command that prints them asks, so one that does not (a rollup, a
     catalog, a file) never waits on a read of a large history.
+
+    Once discovery has ended it also waits, for at most `INDEX_SETTLE_TIMEOUT_S`, until the
+    provider is no longer `active`, so every provider's observer has settled before the
+    command reads; a root that is still reconciling then is answered as it stands.
     """
 
     deadline = time.monotonic() + timeout_s
+    ended: str | None = None
+    settle_deadline = 0.0
     while time.monotonic() < deadline:
         response = await client.get("/api/index/progress", params=None if ages else {"ages": "0"})
         if response.status_code != 200:
@@ -357,10 +372,19 @@ async def wait_for_index(
             shown = payload.get("ages")
             dating = isinstance(shown, dict) and shown.get("state") == "dating"
             if status in ("done", "truncated") and not (ages and dating):
-                return IndexResult(status, True)
-            if status == "failed":
+                now = time.monotonic()
+                if ended is None:
+                    settle_deadline = now + INDEX_SETTLE_TIMEOUT_S
+                ended = status
+                if payload.get("active") is not True or now >= settle_deadline:
+                    return IndexResult(status, True)
+            elif status == "failed":
                 return IndexResult("failed", False)
+            else:
+                ended = None
         else:
             return IndexResult("invalid progress response", False)
         await asyncio.sleep(INDEX_READY_POLL_S)
+    if ended is not None:
+        return IndexResult(ended, True)
     return IndexResult(f"timeout after {timeout_s:g}s", False)

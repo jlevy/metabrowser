@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from metabrowser.cli import asgi_client
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
 
 
@@ -33,6 +34,56 @@ def test_wait_for_index_reports_terminal_status() -> None:
 
     assert result.detail == "truncated"
     assert result.completed is True
+
+
+class _SettlingClient:
+    """Progress that reports discovery ended while still `active` for *active_polls*
+    polls, as a provider still starting its observer does, and settled after."""
+
+    def __init__(self, active_polls: int) -> None:
+        self.polls = 0
+        self._active_polls = active_polls
+
+    async def get(
+        self,
+        _path: str,
+        *,
+        params: dict[str, str] | None = None,
+    ) -> ApiResponse:
+        del params
+        self.polls += 1
+        active = "true" if self.polls <= self._active_polls else "false"
+        return ApiResponse(200, f'{{"status":"done","active":{active}}}'.encode())
+
+
+def test_wait_for_index_waits_for_the_observer_to_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A command reads a settled observer whichever provider serves: discovery ending is
+    not enough while the provider still reports itself `active`."""
+
+    monkeypatch.setattr(asgi_client, "INDEX_READY_POLL_S", 0.0)
+    client = _SettlingClient(active_polls=3)
+    result = asyncio.run(wait_for_index(cast(InProcessClient, client), timeout_s=5.0))
+
+    assert (result.detail, result.completed) == ("done", True)
+    assert client.polls == 4
+
+
+@pytest.mark.parametrize("bound", ["settle", "timeout"])
+def test_wait_for_index_answers_a_root_that_never_settles_as_ended(
+    monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """A root still reconciling past the settle bound, or the command's own timeout, has
+    still ended discovery: it is answered, never reported as a failure."""
+
+    monkeypatch.setattr(asgi_client, "INDEX_READY_POLL_S", 0.001)
+    monkeypatch.setattr(asgi_client, "INDEX_SETTLE_TIMEOUT_S", 0.02 if bound == "settle" else 60)
+    client = _SettlingClient(active_polls=10**9)
+    result = asyncio.run(
+        wait_for_index(cast(InProcessClient, client), timeout_s=60 if bound == "settle" else 0.02)
+    )
+
+    assert (result.detail, result.completed) == ("done", True)
+    assert client.polls > 1
 
 
 def test_wait_for_index_reports_timeout_duration() -> None:
