@@ -75,6 +75,75 @@ exit: 1
 --- stderr ---
 Error: the inventory provider failed while this answer was read; retry in 1s (inventory_provider_failed)
 
+# metab <ROOT>/recoveringroot --api /api/index/progress
+exit: 0
+--- stdout ---
+api: /api/index/progress
+status: 200
+{
+  "status": "scanning",
+  "indexed_files": 0,
+  "max_files": 500000,
+  "truncated": false,
+  "complete": false,
+  "active": true,
+  "provider": "perturbed",
+  "contract": "inventory-provider-v1",
+  "issues": [
+    {
+      "code": "provider_failure",
+      "detail": "the inventory provider failed with ProviderFailureError; reopening the root",
+      "path": null,
+      "transient": true
+    }
+  ]
+}
+--- stderr ---
+index: incomplete: HTTP 503
+
+# metab <ROOT>/recoveringroot --api /api/capabilities
+exit: 0
+--- stdout ---
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "polling",
+      "reason": "provider_failure",
+      "state": "off"
+    }
+  ],
+  "index": {
+    "status": "scanning",
+    "complete": false,
+    "indexed_files": 0,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "perturbed",
+    "contract": "inventory-provider-v1",
+    "issues": [
+      {
+        "code": "provider_failure",
+        "detail": "the inventory provider failed with ProviderFailureError; reopening the root",
+        "path": null,
+        "transient": true
+      }
+    ]
+  },
+  "events": {
+    "stream": "polling",
+    "reason": "inventory-walker-active"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+--- stderr ---
+index: incomplete: HTTP 503
+
 # metab <ROOT>/failedroot --api /api/index/progress
 exit: 0
 --- stdout ---

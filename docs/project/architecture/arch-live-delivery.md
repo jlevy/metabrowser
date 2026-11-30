@@ -64,28 +64,53 @@ revision), the provider state, and dirty paths, dirty query kinds, `all_dirty`, 
 queue is full, or whose cursor predates the history, gets a reset.
 Invalidation listeners run after each change: `InventoryRuntime` uses one to clear the
 per-file projection caches for the dirty paths.
-If the relay fails, including on a `BaseException` such as a native panic, or a command
-raises `ProviderFailureError` or a failure that is not an `Exception`, the coordinator
-detaches the handle at once and a supervisor task replaces it (D14 in
-[the provider contract](arch-inventory-provider.md#decisions-for-a-second-provider)). No
-call waits on recovery.
+The relay fails when the provider’s change stream raises, a `BaseException` such as a
+native panic included, and also when the stream stops without the coordinator having
+cancelled the relay, whether it returns or raises a cancellation nobody asked for.
+A command fails the provider when it raises `ProviderFailureError`, a failure that is
+not an `Exception`, or an `ExceptionGroup` that carries a `ProviderFailureError`, before
+its first await or after, and also when the handle the coordinator serves raises
+`InventoryClosedError`, since only the coordinator closes it.
+In each case the coordinator detaches the handle at once, cancels its relay, and starts
+a supervisor task that replaces it (D14 in
+[the provider contract](arch-inventory-provider.md#decisions-for-a-second-provider)).
+The caller of a failed command gets a `ProviderFailureError`, so a route answers it with
+a typed outcome; a caller cancelled while its command ran does not hide the failure,
+because the command’s own outcome starts recovery.
+
+No call waits on recovery: the supervisor holds the coordinator lock only to change
+state, never across a wait on the provider.
 From the moment the handle is detached, checkpoints and subscriptions answer the root’s
 own `opening` state, with a transient `provider_failure` issue, at a version no served
 handle has; reads, refreshes, priority hints, and decoration writes raise
-`InventoryRecoveringError`, and so does a command still in flight on the failed handle
-when it returns, even one that outlived the drain and met the handle closed.
+`InventoryRecoveringError`. No command starts on the handle again, not even one admitted
+before the failure or issued through a read session leased before it: each raises the
+same outage without reaching the provider.
+A command still in flight when the failure is reported raises it when it returns, even
+one that outlived the drain and met the handle closed, which is the overlap the provider
+contract allows for ([One Opened Root](arch-inventory-provider.md#one-opened-root)).
 
-The supervisor stops the failed handle’s relay, so a refresh waiting on it fails at once
-with `InventoryPublicationError`, waits up to `RECOVERY_DRAIN_TIMEOUT_S` for the
-handle’s operations, and closes it within `RECOVERY_CLOSE_TIMEOUT_S` or abandons the
-close. It then reopens the root after the episode’s next delay in
-`RECOVERY_ATTEMPT_DELAYS_S`, abandoning an open that takes longer than
-`RECOVERY_OPEN_TIMEOUT_S`, and keeps the root’s decorations.
+The cancelled relay wakes a refresh waiting on it, which fails at once with
+`InventoryPublicationError`, and the supervisor waits up to `RECOVERY_DRAIN_TIMEOUT_S`,
+without the lock, for the relay to stop and the handle’s operations to finish, so a
+change stream that is slow to stop, as a native change thread that has to join is, holds
+nothing else; a relay that outlives the bound is left to finish on its own and publishes
+nothing. The supervisor then closes the handle within `RECOVERY_CLOSE_TIMEOUT_S` or
+abandons the close, and reopens the root after the episode’s next delay in
+`RECOVERY_ATTEMPT_DELAYS_S`, abandoning an open that takes longer than its bound, and
+keeps the root’s decorations.
+The bound is `RECOVERY_OPEN_TIMEOUT_S`, or `RECOVERY_OPEN_TIMEOUT_FACTOR` times the
+slowest open this root has served from when that is longer, since a native provider’s
+open grows with the root.
 A successful reopen publishes a reset in a new host session, so consumers reread rather
 than trusting a stream that may have lost a batch.
 A reopened handle that fails again before it has served for `RECOVERY_HEALTHY_S` past
 its discovery continues the same episode, so a root whose handles open and then fail
 spends the budget instead of reopening without end.
+A handle that proved itself begins a new episode with the whole budget, unless
+`RECOVERY_EPISODES_PER_WINDOW` episodes already began within
+`RECOVERY_EPISODE_WINDOW_S`, so a provider that fails periodically, each time just after
+its handle proved itself, also spends one budget.
 
 Once the budget is spent, the coordinator publishes a reset whose state is `failed` with
 a `provider_failure` issue, again at a version of its own, so a connection idle since
@@ -98,8 +123,15 @@ the state and its issue rather than failing
 after each delay in `RECOVERY_REPROBE_DELAYS_S`, the last repeating, so a cause that
 clears heals without a restart; opening the root again also ends the failed state and
 keeps its decorations.
-`close()` cancels the supervisor and gives what it detached, a hung close or an
-abandoned open, one more wait of `RECOVERY_CLOSE_TIMEOUT_S`.
+A re-probe is skipped, and counts as a failed one, while an earlier open, close, or
+change stream that outlived its bound is still running, so a root whose native work
+never returns holds one such task, not one more per re-probe.
+`close()` cancels the supervisor and gives what it detached, a hung close, an abandoned
+open, or a relay that outlived the drain, one more wait of `RECOVERY_CLOSE_TIMEOUT_S`,
+which also covers a close that an abandoned open adds as it returns.
+Recovery keeps the failure that began an episode, and the last one while the root is
+failed, only as a record of its type and text, since a traceback would keep the failed
+handle and the index it retained alive for as long as the record lasts.
 
 ## The Event Bus
 
@@ -406,8 +438,11 @@ It means the filesystem has not changed only while the provider is observing it:
   failure is announced.
 - **The cap** stops observation; see [The Cap](arch-inventory-provider.md#the-cap).
 
-`/api/capabilities` reports the watcher’s mode and state, the index’s completeness, and
-`events.stream` as `live` or `polling` with a reason.
+`/api/capabilities` reports the watcher’s mode and state, the index’s status,
+completeness, and issues, and `events.stream` as `live` or `polling` with a reason, or
+`off` for a root the coordinator left failed after its provider failed, which nothing
+observes until a re-probe reopens it.
+A served handle that reports a failed walk itself is still judged by its watcher.
 None of these limits comes from the validators: a request that recomputed its body from
 scratch would return the same answer from the same index.
 What validators change is that a stale index is visible: a client that keeps receiving

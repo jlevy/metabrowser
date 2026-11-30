@@ -1133,15 +1133,22 @@ async def _read_index_progress(
     ), engine.session
 
 
-def _progress_etag(progress: IndexProgressEnvelope) -> str:
-    # While scanning, expose coarse buckets so the browser can poll
-    # cheaply without receiving a 200 for every discovered file.
-    count_key = (
-        progress.indexed_files // INDEX_PROGRESS_UPDATE_FILES
-        if progress.active
-        else progress.indexed_files
-    )
-    return build_scoped_etag(f"{progress.status}-{count_key}")
+def _progress_etag(progress: IndexProgressEnvelope, session: str) -> str:
+    """The progress envelope's validator: everything it says, in *session*.
+
+    The validator is derived from the whole envelope, its index state's issues among the
+    fields, so no field can change behind an unchanged validator. Only the count is
+    coarsened while the index is active, to buckets of `INDEX_PROGRESS_UPDATE_FILES`, so
+    the browser can poll cheaply without a 200 for every discovered file.
+    """
+
+    keyed = progress
+    if progress.active:
+        keyed = replace(
+            progress, indexed_files=progress.indexed_files // INDEX_PROGRESS_UPDATE_FILES
+        )
+    identity = json.dumps(asdict(keyed), sort_keys=True, separators=(",", ":"))
+    return build_scoped_etag(f"index-progress-{session}-{identity}")
 
 
 async def _read_index_meta(
@@ -1156,6 +1163,17 @@ async def _read_index_meta(
     watcher that is ``off`` for that reason, since nothing observes the root meanwhile.
     """
 
+    meta, etag, _outage = await _read_index_meta_or_outage(runtime, suffix_limit=suffix_limit)
+    return meta, etag
+
+
+async def _read_index_meta_or_outage(
+    runtime: InventoryRuntime,
+    *,
+    suffix_limit: int,
+) -> tuple[IndexMeta, str, RootOutage | None]:
+    """`_read_index_meta`, and the outage it answered from when no handle serves the root."""
+
     try:
         coordinated = await runtime.coordinator.read(
             ReadRequest(
@@ -1169,7 +1187,8 @@ async def _read_index_meta(
             )
         )
     except InventoryUnservedError as unserved:
-        return _unserved_meta(runtime, unserved.outage, suffix_limit=suffix_limit)
+        meta, etag = _unserved_meta(runtime, unserved.outage, suffix_limit=suffix_limit)
+        return meta, etag, unserved.outage
     navigation = coordinated.result.completed_projection("meta-navigation")
     diagnostic = coordinated.result.completed_projection("meta-diagnostics")
     if not isinstance(navigation, NavigationProjection) or not isinstance(
@@ -1202,23 +1221,27 @@ async def _read_index_meta(
         truncated=truncated,
     )
     engine = coordinated.version.engine
-    return IndexMeta(
-        status=status,
-        indexed_files=files,
-        indexed_dirs=dirs,
-        max_files=runtime.config.budget.max_files,
-        truncated=truncated,
-        complete=state.coverage.complete or truncated,
-        oldest_mtime_ns=oldest,
-        newest_mtime_ns=newest,
-        suffixes=suffixes,
-        provider=diagnostics.provider,
-        contract=diagnostics.contract,
-        watch_mode=diagnostics.watch_mode,
-        watch_state=diagnostics.watch_state,
-        watch_reason=diagnostics.watch_reason,
-        issues=_issue_payloads(state),
-    ), _index_meta_etag(engine, suffix_limit)
+    return (
+        IndexMeta(
+            status=status,
+            indexed_files=files,
+            indexed_dirs=dirs,
+            max_files=runtime.config.budget.max_files,
+            truncated=truncated,
+            complete=state.coverage.complete or truncated,
+            oldest_mtime_ns=oldest,
+            newest_mtime_ns=newest,
+            suffixes=suffixes,
+            provider=diagnostics.provider,
+            contract=diagnostics.contract,
+            watch_mode=diagnostics.watch_mode,
+            watch_state=diagnostics.watch_state,
+            watch_reason=diagnostics.watch_reason,
+            issues=_issue_payloads(state),
+        ),
+        _index_meta_etag(engine, suffix_limit),
+        None,
+    )
 
 
 def _index_meta_etag(engine: EngineVersion, suffix_limit: int) -> str:
@@ -1273,7 +1296,7 @@ async def api_index_progress(request: Request) -> Response:
 
     require_filesystem_hooks()
     progress, session = await _read_index_progress(_runtime_for(request))
-    etag = build_scoped_etag(f"{session}-{_progress_etag(progress)}")
+    etag = _progress_etag(progress, session)
     if not progress.active and matches_if_none_match(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     body = json.dumps(asdict(progress), separators=(",", ":")).encode()
@@ -1714,6 +1737,28 @@ async def api_index_meta(request: Request) -> Response:
 # ── /api/capabilities ────────────────────────────────────────
 
 
+def _event_stream_status(
+    meta: IndexMeta, *, has_native: bool, outage: RootOutage | None
+) -> tuple[str, str]:
+    """What ``events.stream`` reports, and why.
+
+    It is ``off`` only for a root the coordinator left failed after its provider failed
+    (D14): no handle serves it, so nothing observes it until a re-probe reopens it. A
+    served handle whose own walk failed still streams what it observes, so its watcher
+    decides, as it does for any served root.
+    """
+
+    if outage is not None and outage.state.phase is LifecyclePhase.FAILED:
+        return "off", "inventory-provider-failed"
+    if meta.complete and has_native and meta.watch_state == "running":
+        return "live", "inventory-done+watchfiles-native"
+    if meta.watch_state == "failed":
+        return "polling", "inventory-watch-failed"
+    if not meta.complete:
+        return "polling", "inventory-walker-active"
+    return "polling", "inventory-done+polling-fallback"
+
+
 async def api_capabilities(request: Request) -> JSONResponse:
     """Return watcher status, index summary, and the content-trust block."""
 
@@ -1725,7 +1770,7 @@ async def api_capabilities(request: Request) -> JSONResponse:
 
     require_filesystem_hooks()
     runtime = _runtime_for(request)
-    meta, _etag = await _read_index_meta(runtime, suffix_limit=0)
+    meta, _etag, outage = await _read_index_meta_or_outage(runtime, suffix_limit=0)
 
     reported_mode = meta.watch_mode
     mode = reported_mode if reported_mode in {"native", "polling"} else "polling"
@@ -1738,18 +1783,9 @@ async def api_capabilities(request: Request) -> JSONResponse:
         }
     ]
 
-    has_native = any(b["mode"] == "native" for b in backends_payload)
-    watch_running = meta.watch_state == "running"
-    if meta.status == "failed":
-        stream_status, stream_reason = "off", "inventory-provider-failed"
-    elif meta.complete and has_native and watch_running:
-        stream_status, stream_reason = "live", "inventory-done+watchfiles-native"
-    elif meta.watch_state == "failed":
-        stream_status, stream_reason = "polling", "inventory-watch-failed"
-    elif not meta.complete:
-        stream_status, stream_reason = "polling", "inventory-walker-active"
-    else:
-        stream_status, stream_reason = "polling", "inventory-done+polling-fallback"
+    stream_status, stream_reason = _event_stream_status(
+        meta, has_native=any(b["mode"] == "native" for b in backends_payload), outage=outage
+    )
 
     payload = {
         "backends": backends_payload,

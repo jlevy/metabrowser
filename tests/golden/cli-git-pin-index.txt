@@ -11,6 +11,7 @@ status: 200
   "complete": true,
   "provider": "git",
   "contract": "git-revision",
+  "issues": [],
   "active": false
 }
 --- stderr ---
@@ -27,6 +28,7 @@ status: 200
   "complete": true,
   "provider": "git",
   "contract": "git-revision",
+  "issues": [],
   "indexed_dirs": 7,
   "suffixes": [
     {
@@ -79,12 +81,14 @@ status: 200
     }
   ],
   "index": {
+    "status": "done",
     "complete": true,
     "indexed_files": 16,
     "max_files": 500000,
     "truncated": false,
     "provider": "git",
-    "contract": "git-revision"
+    "contract": "git-revision",
+    "issues": []
   },
   "events": {
     "stream": "off",

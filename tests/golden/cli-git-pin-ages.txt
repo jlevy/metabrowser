@@ -11,6 +11,7 @@ status: 200
   "complete": true,
   "provider": "git",
   "contract": "git-revision",
+  "issues": [],
   "active": false,
   "ages": {
     "state": "ready",
