@@ -16,7 +16,8 @@ SRC_PATHS = ["src", "tests", "devtools", "explorations"]
 # project authors or spell-checks. Everything else that should stay out of the
 # doc lint (build output, caches, .venv, node_modules, read-only third-party
 # checkouts under attic/) is already in .gitignore, and git enumerates the
-# doc set below, so those trees never have to be named twice.
+# doc set below, so those trees never have to be named twice. Nor does fdu's
+# source under vendor/: git lists no file inside a submodule.
 DOC_SKIP_PARTS = frozenset({".agents", ".claude", ".tbd"})
 
 # Only consulted when git cannot enumerate the tree; git applies .gitignore
@@ -28,6 +29,7 @@ FALLBACK_SKIP_PARTS = DOC_SKIP_PARTS | {
     "attic",
     "dist",
     "node_modules",
+    "vendor",
 }
 
 

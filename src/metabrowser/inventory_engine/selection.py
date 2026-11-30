@@ -115,10 +115,19 @@ INVENTORY_PROVIDER_FLAG: Final = "--inventory-provider"
 FDU_PACKAGE: Final = "fdu"
 FDU_EXTRA: Final = "fdu"
 FDU_PYTHON: Final = "3.14+gil"
-# The one fdu release the adapter runs (decision D19). `tests/test_fdu_provider.py` holds
-# it equal to the extra's pin; an installed fdu of another release is not the provider
-# this metab knows, so it is unavailable, with the cause, rather than a failure at open.
+# The one fdu release the adapter runs (decision D19). `tests/test_vendored_source.py`
+# holds it equal to the extra's pin and to the release uv.lock records, and
+# `tests/test_fdu_provider.py` to the fdu the fdu lane installs; an installed fdu of
+# another release is not the provider this metab knows, so it is unavailable, with the
+# cause, rather than a failure at open.
 FDU_VERSION: Final = "0.6.0"
+# The commit of fdu's `v{FDU_VERSION}` tag: that release's engine source, which the Git
+# submodule at vendor/fdu pins for reading and for preparing upstream fixes, and which
+# nothing builds or ships (docs/development.md, "Vendored Source").
+# `tests/test_vendored_source.py` holds the submodule's recorded commit to it, so a
+# release bump moves FDU_VERSION, the extra's pin, uv.lock, this, and the submodule
+# together.
+FDU_SOURCE_COMMIT: Final = "4450be7e58b1e87a3d2b0fc8ffc0e8646e5b7a09"
 FDU_FREE_THREADED_CAUSE: Final = (
     "which runs on a free-threaded Python, and fdu publishes no build for one"
 )
@@ -523,6 +532,7 @@ __all__ = [
     "FDU_FREE_THREADED_CAUSE",
     "FDU_PACKAGE",
     "FDU_PYTHON",
+    "FDU_SOURCE_COMMIT",
     "FDU_VERSION",
     "INVENTORY_PROVIDER_ENV",
     "INVENTORY_PROVIDER_FLAG",

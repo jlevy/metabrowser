@@ -64,6 +64,7 @@ introduces.
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
 | `fdu==0.6.0` | new | The optional `fdu` extra’s package, the experimental inventory engine. MIT, from [jlevy/fdu](https://github.com/jlevy/fdu), with no Python runtime dependencies. Published 2026-11-12, past the 14-day window, so it takes no cool-off exception. The lock delta is `fdu` alone, its sdist and five `cp312-abi3` wheels, whose six SHA-256 match PyPI and `uv.lock`. See [fdu Review](#fdu-review-november-30-2026) |
+| `vendor/fdu` | n/a | fdu’s source as a Git submodule, at the commit of the tag of the release the row above names; first-party, kept for reading and preparing upstream fixes, and not a build or runtime input. See [fdu Review](#fdu-review-november-30-2026) |
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the
@@ -643,6 +644,19 @@ with its review in the table above.
   other at open; changing the pin is a change to the adapter, reviewed here again.
 - **Reach.** A plain install, and the macOS app, install nothing new.
   The CI job `inventory-fdu` and `make test-fdu` install the extra.
+- **Vendored source.** `vendor/fdu` is fdu’s repository as a Git submodule, pinned to
+  the commit of the release’s tag, `FDU_SOURCE_COMMIT` beside `FDU_VERSION` in
+  `inventory_engine/selection.py`. `tests/test_vendored_source.py` holds the recorded
+  commit to that constant and `FDU_VERSION` to the extra’s pin and `uv.lock`, and, where
+  the submodule is initialized, reads the release from the commit’s own manifest.
+  It is first-party source kept for reading and for preparing upstream fixes, and is
+  neither built nor shipped: no Make target or CI step reads it, CI never fetches it,
+  and `devtools/check_distribution.py` refuses an sdist or wheel that carries it.
+  Its Rust dependencies stay outside Metabrowser’s audits, as above; building it to test
+  an unreleased fdu is fdu’s own workflow under fdu’s policy, and `no-build-package`
+  still governs every uv command here
+  ([Vendored Source](docs/development.md#vendored-source)). The pin moves with the
+  release and is reviewed with it.
 
 ### Automated Checks
 

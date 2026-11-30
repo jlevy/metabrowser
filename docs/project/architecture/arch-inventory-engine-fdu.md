@@ -273,6 +273,9 @@ Two more differences no test pins yet, which the contract allows:
   stages and the default-flip gates
 - [Revisited fdu research](../research/research-2026-11-17-fdu-backend-revisited.md):
   decisions D1 to D22 and findings F1 to F28
+- [Vendored Source](../../development.md#vendored-source): fdu’s source at the release
+  the adapter runs, a Git submodule at `vendor/fdu` pinned to `FDU_SOURCE_COMMIT` in
+  `inventory_engine/selection.py`, where the `NATIVE_*` bounds can be read
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

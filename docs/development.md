@@ -323,6 +323,89 @@ To bump one, update its pin in `package.json`, run `npm install` and
 KPress is an exact runtime dependency, because its rendering contract is part of the
 release surface, so a KPress bump takes the same validation as a source change.
 
+## Vendored Source
+
+`vendor/fdu` is a Git submodule of [fdu](https://github.com/jlevy/fdu), the repository
+of the experimental inventory engine, at the commit of the release Metabrowser runs:
+`FDU_SOURCE_COMMIT`, beside `FDU_VERSION` in `inventory_engine/selection.py`, is the
+commit of fdu’s tag for that release.
+It is a source reference, not a build input.
+Metabrowser installs fdu from its published wheels through the `fdu` extra, so a clone
+without `--recurse-submodules` and CI’s checkout, which fetch no submodule, work
+unchanged; no Make target or CI step reads it, and the sdist and wheel leave it out.
+
+Initialize it when a task needs it:
+
+```shell
+git submodule update --init vendor/fdu
+```
+
+`.gitmodules` makes the clone shallow and keeps it out of Metabrowser’s own fetches, so
+only `git submodule update` reaches fdu’s server; `git -C vendor/fdu fetch --unshallow`
+brings its history.
+
+It serves three purposes:
+
+- **Reading the engine’s source** at the release the adapter runs, as the adapter’s
+  restated [bounds](project/architecture/arch-inventory-engine-fdu.md#bounds) were read.
+
+- **Preparing upstream fixes.** Work on a branch inside `vendor/fdu`, under fdu’s own
+  `AGENTS.md` and checks, and open the pull request on fdu.
+  Leave the commit Metabrowser records alone: it moves only with a release.
+
+- **Testing Metabrowser against an unreleased fdu**, by building fdu’s wheel the way
+  fdu’s own Makefile does and installing it over the locked release:
+
+  ```shell
+  git -C vendor/fdu fetch origin <branch> && git -C vendor/fdu checkout FETCH_HEAD
+  wheels="$(mktemp -d)"
+  (cd vendor/fdu/crates/fdu-py &&
+    uv run --frozen --only-group dev maturin build --locked --release --out "$wheels")
+  uv --config-file uv.toml sync --all-groups --locked --extra fdu
+  uv --config-file uv.toml pip install --python .venv --reinstall --no-deps \
+    --no-index --find-links "$wheels" fdu
+  uv --config-file uv.toml run --no-sync pytest tests/test_fdu_provider.py
+  ```
+
+  The adapter refuses any fdu release but `FDU_VERSION`, so a build that reports another
+  version needs that constant changed too, on a branch that does not merge before fdu
+  releases. Run through `uv run --no-sync` rather than Make: every Make target starts
+  with `make install`, whose exact sync removes the build, and `make test-fdu` syncs the
+  locked release again.
+  `make install` restores the locked environment afterwards.
+
+There is no Make target for that build, for three reasons.
+It could not compose with the other targets, which replace it as just described.
+It compiles fdu’s Rust crates from crates.io, which Metabrowser’s cool-off and audits do
+not see; fdu’s repository holds them to its own cool-off (`supply-chain-policy.json`)
+and `deny.toml`, so the build belongs to fdu’s workflow, with fdu’s lock, toolchain, and
+policy. And `no-build-package = ["fdu"]` in `uv.toml` keeps every uv command of this
+repository from compiling fdu: in the steps above, maturin builds the wheel in fdu’s
+directory under fdu’s `uv.toml`, and Metabrowser’s uv only installs it.
+
+**Moving to a new release.** One commit changes `FDU_VERSION`, the `fdu` extra’s pin,
+`uv.lock`, `FDU_SOURCE_COMMIT`, and the submodule together, with the review
+[Supply-Chain Security](../SUPPLY-CHAIN-SECURITY.md#fdu-review-november-30-2026)
+records:
+
+```shell
+git -C vendor/fdu fetch --depth 1 origin tag v<version>
+git -C vendor/fdu checkout v<version>
+git -C vendor/fdu rev-parse HEAD   # the new FDU_SOURCE_COMMIT
+git add vendor/fdu
+```
+
+`tests/test_vendored_source.py` holds the commit the repository records to
+`FDU_SOURCE_COMMIT`, and `FDU_VERSION` to the extra’s pin and `uv.lock`; where the
+submodule is initialized, it also reads the release from that commit’s own manifest.
+
+**Kept out of Metabrowser’s checks.** Every tool that walks this tree leaves `vendor/`
+out, so initializing the submodule changes no check’s verdict: the tools that name their
+inputs name nothing under it, those that list files through git see no file inside a
+submodule, and Flowmark, the sdist, a bare Ruff or codespell run, and the public-hygiene
+scan exclude it. `tests/test_vendored_source.py` names each and checks it against every
+path `.gitmodules` declares; a new tool that walks the tree joins that test.
+
 ## Deferred Imports
 
 Imports go at the top of a module.

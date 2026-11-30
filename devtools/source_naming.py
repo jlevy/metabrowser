@@ -17,12 +17,15 @@ SOURCE_NAME = re.compile(
 )
 
 GIT_SKIP_PARTS = frozenset({".agents", ".claude", ".codex", ".tbd"})
+# Where git cannot list the tree. Git lists no file inside a submodule, such as fdu's
+# source under vendor/, so only this walk has to name it.
 FALLBACK_SKIP_PARTS = GIT_SKIP_PARTS | {
     ".git",
     ".venv",
     "attic",
     "dist",
     "node_modules",
+    "vendor",
 }
 VENDORED_ROOTS = (ROOT / "src" / "metabrowser" / "static" / "vendor",)
 FINDING = "JavaScript and TypeScript filenames must use lowercase kebab-case"
