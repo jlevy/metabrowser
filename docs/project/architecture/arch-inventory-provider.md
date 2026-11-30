@@ -337,6 +337,37 @@ distinguishes:
 - `absent`: complete coverage proves it is not present
 - `unknown`: current coverage cannot prove either state
 
+### While Discovery Runs
+
+A provider answers reads while it discovers, so the host reads entries whose subtree it
+has not finished, and the contract says what such a read means.
+`test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_presence`
+holds a provider to each rule below with the discovery gate.
+
+- **Pending aggregates.** A directory’s aggregates, `total_files`, `total_size`,
+  `unignored_files`, `unignored_size`, `newest_mtime_ns`, and `empty`, are all `None`
+  together while discovery has not finished its subtree, and all set together otherwise.
+  A pending directory’s `mtime_ns` is not its newest file’s yet either.
+  Every ancestor of a pending directory is pending, so the root is pending until
+  discovery ends. The host reads `total_files is None` as pending: `/api/file` reports
+  the folder’s `state` as `pending`, and the shell treats its totals as not yet known.
+- **Final is final.** A directory reported with its aggregates set while discovery runs
+  counts exactly the regular files the same read’s catalog holds below it, and discovery
+  elsewhere never changes them; only an observed change does.
+  A discovered file’s facts are final when it is first reported.
+- **Complete coverage leaves nothing pending.** Once coverage is complete no directory
+  is pending and no lookup is `unknown`. After a budget stop, coverage is partial, so a
+  directory the stop cut off may stay pending, and the totals that are set count only
+  what the stop admitted, a lower bound on what the directory holds.
+- **The scope of `unknown`.** While coverage is incomplete a lookup below a directory
+  discovery has not listed is `unknown`, never `absent`. A miss beside entries discovery
+  has listed may answer either: `absent` where the provider has proved the directory’s
+  listing complete, and `unknown` otherwise.
+  The Python provider answers `unknown` for every miss until coverage is complete.
+  The event stream treats an `unknown` dirty path as a gap and asks its connections to
+  resync, so a provider that proves absence sooner costs the browser less while it
+  discovers.
+
 Symlinks are visible leaves but do not contribute to regular-file totals.
 A directory’s `mtime_ns` and `newest_mtime_ns` are the newest modification time of any
 regular file below it, and 0 when it holds none: neither a symlink’s time nor the
@@ -407,7 +438,7 @@ Each provider maps its observer’s own states onto these, as `_WATCH_STATES` an
 `reason`, and the [perturbed provider](#test-and-measurement-seams) renames it so a
 comparison would fail.
 Phase and observer agree in one read: `watching` reports `running`, and `ready` reports
-anything else.
+anything else (`test_provider_reports_its_observer_in_the_contract_vocabulary`).
 
 Coverage is either complete with no reason or partial with a `CoverageReason`, and
 `Freshness` says whether answers are current.
@@ -503,6 +534,21 @@ joins the observer before releasing anything it uses.
 writes; it is not a second watcher.
 If a batch of observations cannot be applied completely, observation stops and reports a
 gap. A provider never drops one failed chunk and continues while claiming freshness.
+
+Conformance holds a provider’s own observer to this, with observation `auto` and
+`native` and no hint from anyone:
+`test_provider_observes_live_changes_through_its_own_change_stream` creates, modifies,
+renames, and deletes files, creates a directory with files and removes it, and changes
+files while discovery is held both below a directory it has listed and below one it has
+not, then waits on the provider’s change stream, bounded and never on a fixed delay,
+until a read agrees with the filesystem about each path and the ancestors’ totals.
+How many batches a step takes, and whether a removal arrives as named paths or
+`all_dirty`, is the provider’s. `test_provider_observes_a_gitignore_edit_live` holds D3
+the same way; the Python provider fails it as expected until R7 (`mb-s0v3`). End to end,
+`tests/test_e2e_filesystem_to_sse.py` drives each change through the observer and, with
+observation off, through a refresh hint, to the event stream, and
+`test_a_live_change_reaches_an_open_event_stream` follows one to the frames of
+`/api/events`.
 
 ## The Per-Entry Rule
 
@@ -670,7 +716,7 @@ every open one links the fdu proposal, and that every test it names exists.
 | --- | --- | --- | --- |
 | D1 | An unreadable or vanished directory makes coverage partial with reason `inaccessible` and adds a bounded `permission` or `disappeared` issue, rather than reading as empty; the host tells “complete with issues” from “still discovering” | Decided | Not yet: the Python walker treats such a directory as empty, with coverage complete. R6 (layer 4) |
 | D2 | Serving a repository subdirectory applies every `.gitignore` from the enclosing repository root down, those above the served root included; `.git/info/exclude`, global excludes, and `core.ignorecase` are decided together with it | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | The Python provider’s rule, which `tests/test_gitignore_hierarchical.py` checks against `git check-ignore` through the Python matcher rather than a provider. R8 (layer 4) |
-| D3 | A `.gitignore` edit is observed live and reclassifies its subtree as one verified change | Decided | Not yet: the Python watcher drops the hidden name. R7 (layer 4) |
+| D3 | A `.gitignore` edit is observed live and reclassifies its subtree as one verified change | Decided | `test_provider_observes_a_gitignore_edit_live`, which the Python provider does not pass yet, because its watcher drops the hidden name: an expected failure for it alone, strict unwrapped (`mb-s0v3`). R7 (layer 4) |
 | D4 | The observer watches exactly the admitted scope, turns overflow into scoped reconciliation, and retries or degrades explicitly when it fails | Decided | Not yet: see [The Watcher](arch-inventory-engine-python.md#the-watcher). R7 (layer 4) |
 | D5 | After an observer failure, including a watch-limit failure at open, a handle reports `ready`, freshness `stale`, and an `observation_gap` issue, because its data is complete as of its version | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | [State and Failures](#state-and-failures) states it; the Python provider meets it (`test_python_provider_surfaces_observation_gap`), and no conformance case can fail an observer yet |
 | D6 | A per-page tree work budget is soft: a page spends its budget, stops at a position its continuation can name, reports the work it spent, and returns at least one row or ends the traversal; conformance asserts progress, termination, and conservation, never a ceiling | Open, pending fdu ([jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215)) | `test_provider_returns_typed_query_limits_without_partial_answers` and `test_provider_applies_work_bounds_to_continuation_pages` accept a typed limit or a page that makes progress; the Python provider’s hard limit is pinned in `tests/test_python_inventory_provider.py`, and R5 (layer 6) gives it the soft rule |
@@ -730,6 +776,10 @@ Where the contract leaves a choice open, such as which files a budget stop admit
 unit of replay capacity, work charges, or the provider’s own words for its observer, the
 Python provider’s choice is pinned in `tests/test_python_inventory_provider.py`, each
 case there naming the conformance case it complements.
+A case waits on the provider’s own change stream, bounded by `_STREAM_WAIT_S`, for a
+change it caused, so the live-observation and discovery-time cases need no fixed delay.
+A case a provider does not meet yet is an expected failure for that provider alone,
+naming its decision and bead, and strict, so meeting it fails the mark.
 
 | Test |
 | --- |
@@ -756,6 +806,10 @@ case there naming the conformance case it complements.
 | `test_provider_dirty_paths_name_every_ancestor_whose_aggregates_changed` |
 | `test_provider_directory_times_are_their_newest_regular_file` |
 | `test_provider_answers_an_unlisted_directory_with_an_empty_final_page` |
+| `test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_presence` |
+| `test_provider_reports_its_observer_in_the_contract_vocabulary` |
+| `test_provider_observes_live_changes_through_its_own_change_stream` |
+| `test_provider_observes_a_gitignore_edit_live` |
 | `test_provider_allows_only_one_active_change_iterator` |
 | `test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint` |
 | `test_provider_change_stream_reaches_every_refresh_receipt_version` |

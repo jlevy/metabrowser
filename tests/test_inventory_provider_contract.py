@@ -9,10 +9,11 @@ import itertools
 import os
 import re
 import shutil
+import subprocess
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 import pytest
 
@@ -205,6 +206,10 @@ PROVIDER_CONFORMANCE_TESTS = frozenset(
         "test_provider_dirty_paths_name_every_ancestor_whose_aggregates_changed",
         "test_provider_directory_times_are_their_newest_regular_file",
         "test_provider_answers_an_unlisted_directory_with_an_empty_final_page",
+        "test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_presence",
+        "test_provider_reports_its_observer_in_the_contract_vocabulary",
+        "test_provider_observes_live_changes_through_its_own_change_stream",
+        "test_provider_observes_a_gitignore_edit_live",
         "test_provider_allows_only_one_active_change_iterator",
         "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
         "test_provider_change_stream_reaches_every_refresh_receipt_version",
@@ -2564,6 +2569,499 @@ def test_provider_answers_an_unlisted_directory_with_an_empty_final_page(
     assert listed == ("a/held/deeper", "a/held/inside.txt")
 
 
+# A directory's aggregates, which are all pending together or all final together.
+_AGGREGATES = (
+    "total_files",
+    "total_size",
+    "unignored_files",
+    "unignored_size",
+    "newest_mtime_ns",
+    "empty",
+)
+# How long a case waits for a provider's own change stream to deliver what it is waiting
+# for. A native observer delivers within its batching delay (the Python watcher's
+# `watchfiles.awatch` yields 50 ms after the last change it sees), so this bounds a loaded
+# runner rather than the observer; a change the stream never delivers fails at it.
+_STREAM_WAIT_S = 10.0
+
+
+def _aggregates(entry: InventoryEntry) -> tuple[object, ...]:
+    return tuple(getattr(entry, name) for name in _AGGREGATES)
+
+
+def _is_pending(entry: InventoryEntry) -> bool:
+    return entry.type is EntryType.DIRECTORY and entry.total_files is None
+
+
+def _ancestors(path: str) -> tuple[str, ...]:
+    """Every directory above *path*, nearest first, the root last."""
+
+    parts = path.split("/")
+    return (*("/".join(parts[:depth]) for depth in range(len(parts) - 1, 0, -1)), "")
+
+
+def _entry_reads(*paths: str) -> tuple[EntryQuery, ...]:
+    return tuple(EntryQuery(query_id=f"/{path}", path=path) for path in paths)
+
+
+def _entries(result: ReadResult, paths: tuple[str, ...]) -> dict[str, EntryProjection]:
+    return {path: cast("EntryProjection", result.projection(f"/{path}")) for path in paths}
+
+
+def _disk_facts(root: Path, path: str) -> tuple[object, ...] | None:
+    """What the filesystem holds at *path* below *root*, as `_read_facts` reads an entry:
+    a file's size, or a directory's regular files and bytes below it; ``None`` if absent.
+    """
+
+    native = root / path if path else root
+    if not os.path.lexists(native):
+        return None
+    if not native.is_dir() or native.is_symlink():
+        return ("file", native.lstat().st_size)
+    sizes = [
+        (Path(directory) / name).lstat().st_size
+        for directory, _directories, names in os.walk(native)
+        for name in names
+        if (Path(directory) / name).is_file() and not (Path(directory) / name).is_symlink()
+    ]
+    return ("dir", len(sizes), sum(sizes))
+
+
+def _read_facts(result: ReadResult, path: str) -> tuple[object, ...] | None:
+    """The same facts from an entry read of *path*; ``None`` when it is absent."""
+
+    projection = cast("EntryProjection", result.projection(f"/{path}"))
+    entry = projection.entry
+    if entry is None:
+        return None if projection.presence is EntryPresence.ABSENT else ("unknown",)
+    if entry.type is EntryType.DIRECTORY:
+        return ("dir", entry.total_files, entry.total_size)
+    return ("file", entry.size)
+
+
+async def _open_stream(handle: InventoryHandle) -> AsyncGenerator[ChangeBatch, None]:
+    """*handle*'s change stream after a checkpoint read's cursor.
+
+    A stream opened ``after=None`` starts wherever the provider is when its iterator
+    first runs, so a batch between a read and that first wait would be lost; a cursor
+    replays it.
+    """
+
+    cursor = (await handle.read(ReadRequest())).cursor
+    return cast("AsyncGenerator[ChangeBatch, None]", handle.changes(after=cursor))
+
+
+async def _read_until(
+    handle: InventoryHandle,
+    stream: AsyncIterator[ChangeBatch],
+    request: ReadRequest,
+    done: Callable[[ReadResult], bool],
+    *,
+    waiting_for: str,
+) -> ReadResult:
+    """Read *request* again after each batch *stream* delivers, until *done* holds of one.
+
+    *stream* is the handle's own change stream, opened before the change being waited
+    for, so no batch is missed between a read and the next wait: the wait is on the
+    provider's delivery, never on a fixed delay, and it is bounded by `_STREAM_WAIT_S`.
+    """
+
+    result = await handle.read(request)
+    try:
+        async with asyncio.timeout(_STREAM_WAIT_S):
+            while not done(result):
+                await anext(stream)
+                result = await handle.read(request)
+    except TimeoutError:
+        raise AssertionError(
+            f"the change stream never delivered {waiting_for}: {result.state}, {result.projections}"
+        ) from None
+    return result
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_reads_during_discovery_mark_pending_aggregates_and_unknown_presence(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+) -> None:
+    """While discovery runs, a directory it has not finished is pending, every ancestor of
+    a pending directory is too, and a lookup below a directory it has not listed is
+    `unknown`, never `absent`; once coverage is complete nothing is pending or unknown.
+
+    Pending means every aggregate is `None` together. A directory reported final while
+    discovery runs is final: its aggregates count exactly the regular files the same
+    read's catalog holds below it, and discovery elsewhere never changes them. A
+    discovered file's facts are final too. A miss beside discovered entries may answer
+    `unknown` or, where a provider has proved it, `absent`, so only `present` is ruled
+    out there. The discovery gate holds the provider before it lists ``a/held``, so
+    level order has listed the root and its children by then.
+    """
+
+    (tmp_path / "a" / "held" / "deeper").mkdir(parents=True)
+    (tmp_path / "a" / "held" / "inside.txt").write_text("inside", encoding="utf-8")
+    (tmp_path / "a" / "beside.txt").write_text("beside", encoding="utf-8")
+    (tmp_path / "b" / "y").mkdir(parents=True)
+    (tmp_path / "b" / "y" / "z.txt").write_text("z", encoding="utf-8")
+    (tmp_path / "b" / "x.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / "f.txt").write_text("f", encoding="utf-8")
+    (tmp_path / "top.txt").write_text("top", encoding="utf-8")
+    unlisted = ("a/held/inside.txt", "a/held/deeper", "a/held/missing.txt")
+    beside = ("nope.txt", "a/nope.txt")
+    discovered = ("", "a", "a/held", "a/beside.txt", "b", "b/x.txt", "c", "top.txt")
+    maybe = ("b/y", "b/y/z.txt", "c/f.txt")
+    paths = (*discovered, *maybe, *unlisted, *beside)
+    request = ReadRequest(
+        queries=(
+            *_entry_reads(*paths),
+            CatalogQuery(query_id="catalog", max_rows=100, include_ignored=True),
+        )
+    )
+
+    def catalog_files(result: ReadResult) -> tuple[str, ...]:
+        catalog = result.projection("catalog")
+        assert isinstance(catalog, CatalogProjection) and catalog.next_page is None
+        return tuple(record.path for record in catalog.records)
+
+    async def run() -> tuple[ReadResult, ReadResult]:
+        gate = DiscoveryGate(before="a/held")
+        backend = provider_factory(seams=ProviderSeams(discovery_gate=gate))
+        handle = await backend.open(tmp_path, InventoryConfig(watch_mode="off"))
+        try:
+            stream = await _open_stream(handle)
+            try:
+                await asyncio.wait_for(gate.wait_reached(), _STREAM_WAIT_S)
+                held = await _read_until(
+                    handle,
+                    stream,
+                    request,
+                    lambda result: all(
+                        entry.presence is EntryPresence.PRESENT
+                        for path, entry in _entries(result, paths).items()
+                        if path in discovered
+                    ),
+                    waiting_for="everything level order reaches before a/held",
+                )
+                gate.release()
+                settled = await _read_until(
+                    handle,
+                    stream,
+                    request,
+                    lambda result: result.state.phase in _SERVING_PHASES,
+                    waiting_for="the end of discovery",
+                )
+            finally:
+                await stream.aclose()
+            return held, settled
+        finally:
+            gate.release()
+            await handle.close()
+
+    held, settled = asyncio.run(run())
+    assert held.state.phase is LifecyclePhase.DISCOVERING
+    assert held.state.coverage == Coverage(complete=False, reason=CoverageReason.BUILDING)
+    during = _entries(held, paths)
+    after = _entries(settled, paths)
+    held_files = catalog_files(held)
+    for path, projection in during.items():
+        entry = projection.entry
+        if entry is None:
+            continue
+        if entry.type is not EntryType.DIRECTORY:
+            assert after[path].entry == entry, path
+            continue
+        # All pending together, or all final together.
+        assert len({value is None for value in _aggregates(entry)}) == 1, entry
+        if _is_pending(entry):
+            for ancestor in _ancestors(path) if path else ():
+                ancestor_entry = during[ancestor].entry
+                assert ancestor_entry is not None and _is_pending(ancestor_entry), (
+                    path,
+                    ancestor,
+                )
+        else:
+            below = [file for file in held_files if file.startswith(f"{path}/")]
+            assert entry.total_files == len(below), (path, below)
+            assert _aggregates(entry) == _aggregates(cast("InventoryEntry", after[path].entry))
+    for path in ("", "a", "a/held"):
+        entry = during[path].entry
+        assert entry is not None and _is_pending(entry), path
+    for path in unlisted:
+        assert during[path].presence is EntryPresence.UNKNOWN, path
+    for path in beside:
+        assert during[path].presence is not EntryPresence.PRESENT, path
+
+    assert settled.state.coverage.complete
+    for path, projection in after.items():
+        entry = projection.entry
+        assert projection.presence is not EntryPresence.UNKNOWN, path
+        assert entry is None or not _is_pending(entry), path
+    assert {path for path, projection in after.items() if projection.entry is None} == {
+        "a/held/missing.txt",
+        *beside,
+    }
+    root = cast("InventoryEntry", after[""].entry)
+    assert (root.total_files, root.unignored_files) == (6, 6)
+
+
+async def _observer_state(handle: InventoryHandle) -> tuple[IndexState, ProviderDiagnostics]:
+    result = await handle.read(ReadRequest(queries=(DiagnosticsQuery(query_id="diagnostics"),)))
+    diagnostics = result.projection("diagnostics")
+    assert isinstance(diagnostics, DiagnosticsProjection)
+    return result.state, diagnostics.payload
+
+
+def _assert_observer_matches_phase(state: IndexState, diagnostics: ProviderDiagnostics) -> None:
+    """`watching` requires a live observer and `ready` means there is none (State and
+    Failures), read from one coherent boundary."""
+
+    if state.phase is LifecyclePhase.WATCHING:
+        assert diagnostics.watch_state is WatchState.RUNNING, (state, diagnostics)
+    if state.phase is LifecyclePhase.READY:
+        assert diagnostics.watch_state is not WatchState.RUNNING, (state, diagnostics)
+    if diagnostics.watch_state is WatchState.FAILED:
+        assert state.freshness is Freshness.STALE, (state, diagnostics)
+        assert IssueCode.OBSERVATION_GAP in {issue.code for issue in state.issues}
+
+
+@pytest.mark.parametrize("watch_mode", ["off", "auto", "native"])
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_reports_its_observer_in_the_contract_vocabulary(
+    provider_factory: ProviderFactory,
+    watch_mode: Literal["off", "auto", "native"],
+    tmp_path: Path,
+) -> None:
+    """Diagnostics report the observer in the contract's typed `WatchState` and
+    `WatchMode`, consistently with the lifecycle phase of the same read.
+
+    Observation configured off is `off` with no mode, and the settled phase is `ready`.
+    Otherwise a local served root settles with its observer `running` and the phase
+    `watching`; one asked for native observation runs natively. Every read on the way
+    agrees with its phase, discovery included. The provider's own words stay in
+    `watch_reason`, which this case does not read.
+    """
+
+    (tmp_path / "file.txt").write_text("file", encoding="utf-8")
+
+    async def run() -> list[tuple[IndexState, ProviderDiagnostics]]:
+        handle = await provider_factory().open(tmp_path, InventoryConfig(watch_mode=watch_mode))
+        try:
+            stream = await _open_stream(handle)
+            seen = [await _observer_state(handle)]
+            try:
+                async with asyncio.timeout(_STREAM_WAIT_S):
+                    while seen[-1][0].phase not in _SERVING_PHASES or (
+                        watch_mode != "off" and seen[-1][1].watch_state is WatchState.STARTING
+                    ):
+                        await anext(stream)
+                        seen.append(await _observer_state(handle))
+            finally:
+                await stream.aclose()
+            return seen
+        finally:
+            await handle.close()
+
+    seen = asyncio.run(run())
+    for state, diagnostics in seen:
+        _assert_observer_matches_phase(state, diagnostics)
+    state, diagnostics = seen[-1]
+    if watch_mode == "off":
+        assert {
+            (diagnostics.watch_state, diagnostics.watch_mode) for _state, diagnostics in seen
+        } == {(WatchState.OFF, WatchMode.NONE)}
+        assert state.phase is LifecyclePhase.READY
+        return
+    assert (state.phase, diagnostics.watch_state) == (LifecyclePhase.WATCHING, WatchState.RUNNING)
+    expected_modes = (
+        {WatchMode.NATIVE} if watch_mode == "native" else {WatchMode.NATIVE, WatchMode.POLLING}
+    )
+    assert diagnostics.watch_mode in expected_modes
+
+
+@pytest.mark.parametrize("watch_mode", ["auto", "native"])
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_live_changes_through_its_own_change_stream(
+    provider_factory: ProviderFactory,
+    watch_mode: Literal["auto", "native"],
+    tmp_path: Path,
+) -> None:
+    """A provider's own observer turns filesystem changes into its change stream, with no
+    refresh hint from anyone, and every read converges on the filesystem.
+
+    Files are created, modified, renamed, and deleted; a directory is created with files
+    and removed. A change made while discovery is held, below a directory discovery has
+    listed and below one it has not, is observed or scanned (Change Delivery). Each step
+    waits on the provider's change stream until a read shows the change and the
+    ancestors' totals that move with it; how many batches a step takes, and whether a
+    removal arrives as named paths or `all_dirty`, is the provider's.
+    """
+
+    (tmp_path / "listed").mkdir()
+    (tmp_path / "listed" / "kept.txt").write_bytes(b"kept")
+    (tmp_path / "later").mkdir()
+    (tmp_path / "later" / "inside.txt").write_bytes(b"inside")
+
+    def converged(*paths: str) -> Callable[[ReadResult], bool]:
+        """Whether a read of *paths* agrees with the filesystem about each of them."""
+
+        return lambda result: all(
+            _read_facts(result, path) == _disk_facts(tmp_path, path) for path in paths
+        )
+
+    listed = tmp_path / "listed"
+    made = tmp_path / "made"
+    steps: tuple[tuple[str, Callable[[], object], tuple[str, ...]], ...] = (
+        (
+            "a created file",
+            lambda: (listed / "new.txt").write_bytes(b"12345"),
+            ("listed/new.txt", "listed", ""),
+        ),
+        (
+            "a modified file",
+            lambda: (listed / "new.txt").write_bytes(b"123456789012"),
+            ("listed/new.txt", "listed", ""),
+        ),
+        (
+            "a renamed file",
+            lambda: (listed / "new.txt").rename(listed / "moved.txt"),
+            ("listed/new.txt", "listed/moved.txt", "listed", ""),
+        ),
+        (
+            "a deleted file",
+            lambda: (listed / "moved.txt").unlink(),
+            ("listed/moved.txt", "listed", ""),
+        ),
+        (
+            "a created directory with files",
+            lambda: (
+                (made / "inner").mkdir(parents=True),
+                (made / "inner" / "x.txt").write_bytes(b"xx"),
+                (made / "y.txt").write_bytes(b"yyy"),
+            ),
+            ("made", "made/inner", "made/inner/x.txt", "made/y.txt", ""),
+        ),
+        (
+            "a removed directory",
+            lambda: shutil.rmtree(made),
+            ("made", "made/inner", "made/inner/x.txt", "made/y.txt", ""),
+        ),
+    )
+
+    async def run() -> tuple[IndexState, ProviderDiagnostics]:
+        gate = DiscoveryGate(before="later")
+        backend = provider_factory(seams=ProviderSeams(discovery_gate=gate))
+        handle = await backend.open(tmp_path, InventoryConfig(watch_mode=watch_mode))
+        stream = await _open_stream(handle)
+        try:
+            await asyncio.wait_for(gate.wait_reached(), _STREAM_WAIT_S)
+            during = ("listed/during.txt", "later/during.txt", "listed", "later", "")
+            (listed / "during.txt").write_bytes(b"during")
+            (tmp_path / "later" / "during.txt").write_bytes(b"during")
+            gate.release()
+            settled = converged(*during)
+            await _read_until(
+                handle,
+                stream,
+                ReadRequest(queries=_entry_reads(*during)),
+                lambda result: result.state.phase is LifecyclePhase.WATCHING and settled(result),
+                waiting_for="the changes made while discovery was held",
+            )
+            (listed / "during.txt").unlink()
+            (tmp_path / "later" / "during.txt").unlink()
+            await _read_until(
+                handle,
+                stream,
+                ReadRequest(queries=_entry_reads(*during)),
+                converged(*during),
+                waiting_for="the removal of what discovery saw arrive",
+            )
+            for name, change, paths in steps:
+                change()
+                await _read_until(
+                    handle,
+                    stream,
+                    ReadRequest(queries=_entry_reads(*paths)),
+                    converged(*paths),
+                    waiting_for=name,
+                )
+            return await _observer_state(handle)
+        finally:
+            gate.release()
+            await stream.aclose()
+            await handle.close()
+
+    state, diagnostics = asyncio.run(run())
+    assert (state.phase, state.freshness) == (LifecyclePhase.WATCHING, Freshness.FRESH)
+    assert diagnostics.watch_state is WatchState.RUNNING
+
+
+@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
+def test_provider_observes_a_gitignore_edit_live(
+    provider_factory: ProviderFactory,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """A `.gitignore` edit is observed live and reclassifies what it names (D3), with the
+    `unignored` totals above it moving with it, and so is its removal.
+
+    The Python provider does not meet D3 yet: its watcher drops the hidden name, so this
+    case is an expected failure for it alone (mb-s0v3, R7). Unwrapped it runs, strictly,
+    so meeting D3 fails it until the mark is removed; wrapped it would only wait out the
+    same bound twice more, so it stops as expected without running.
+    """
+
+    if SELECTED_PROVIDER is InventoryProvider.PYTHON:
+        reason = "D3, mb-s0v3: the Python watcher drops the hidden .gitignore name"
+        if provider_factory is not _selected_provider:
+            pytest.xfail(f"{reason}, as the unwrapped case shows")
+        request.applymarker(pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "kept.txt").write_bytes(b"kept")
+    (tmp_path / "src" / "build.log").write_bytes(b"built")
+    paths = ("src/build.log", "src", "")
+
+    def ignored(result: ReadResult) -> tuple[bool | None, int | None, int | None]:
+        build = cast("EntryProjection", result.projection("/src/build.log")).entry
+        src = cast("EntryProjection", result.projection("/src")).entry
+        root = cast("EntryProjection", result.projection("/")).entry
+        return (
+            None if build is None else build.gitignored,
+            None if src is None else src.unignored_files,
+            None if root is None else root.unignored_files,
+        )
+
+    async def run() -> None:
+        handle = await _open_settled_provider(
+            provider_factory, tmp_path, config=InventoryConfig(watch_mode="native")
+        )
+        stream = await _open_stream(handle)
+        try:
+            request = ReadRequest(queries=_entry_reads(*paths))
+            assert ignored(await handle.read(request)) == (False, 2, 2)
+            (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+            await _read_until(
+                handle,
+                stream,
+                request,
+                lambda result: ignored(result) == (True, 1, 1),
+                waiting_for="the .gitignore that ignores build.log",
+            )
+            (tmp_path / ".gitignore").unlink()
+            await _read_until(
+                handle,
+                stream,
+                request,
+                lambda result: ignored(result) == (False, 2, 2),
+                waiting_for="the .gitignore's removal",
+            )
+        finally:
+            await stream.aclose()
+            await handle.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
 def test_provider_allows_only_one_active_change_iterator(
     provider_factory: ProviderFactory,
@@ -2710,10 +3208,22 @@ def test_provider_close_joins_change_delivery_and_is_idempotent(
     provider_factory: ProviderFactory,
     tmp_path: Path,
 ) -> None:
+    """Closing a handle ends a change iterator that is waiting on it, and a second close
+    joins the first.
+
+    The iterator delivers a refresh's batches first, so it is running and waiting when
+    the handle closes: how many turns an iterator takes to reach its first wait is the
+    provider's, and a wrapped provider's takes more.
+    """
+
     async def run() -> None:
         handle = await _open_settled_provider(provider_factory, tmp_path)
         checkpoint = await handle.read(ReadRequest())
-        stream = handle.changes(after=checkpoint.cursor)
+        receipt = await _refresh_written(handle, tmp_path, "running.txt")
+        stream = cast("AsyncGenerator[ChangeBatch, None]", handle.changes(after=checkpoint.cursor))
+        async with asyncio.timeout(_STREAM_WAIT_S):
+            while (await anext(stream)).cursor.sequence < receipt.version.sequence:
+                pass
         waiting = asyncio.ensure_future(anext(stream))
         await asyncio.sleep(0)
         await asyncio.gather(handle.close(), handle.close())
