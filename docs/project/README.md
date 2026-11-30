@@ -249,6 +249,11 @@ page. Each subsystem document below identifies the implementation and its status
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
 
+- [Scripted demo videos of the Metabrowser GUI](research/research-2026-11-29-gui-demo-videos.md):
+  how others film macOS and web GUIs, ten design questions answered, code sharing with
+  fdu’s cli-animate, and a spike plan for one demo toolkit with terminal, web, and macOS
+  backends
+
 - [Tables over folders of SoftSchema records](research/research-2026-11-26-softschema-collection-tables.md):
   the SoftSchema format, how real knowledge bases lay out records and schemas, measured
   costs of reading and validating thousands of records, and which parts of Paraverse’s
