@@ -145,12 +145,12 @@ struct CheckSetupView: View {
                     .foregroundStyle(.red).font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
             case .report(let report):
+                let state: DoctorReport.State = report.ok ? .ok : .problem
                 VStack(alignment: .leading, spacing: 4) {
                     Label {
                         Text(report.ok ? "Doctor found no blocking setup problems." : "Doctor found setup problems.")
                     } icon: {
-                        Image(systemName: report.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(report.ok ? .green : .red)
+                        state.image.foregroundStyle(state.color)
                     }
                     .font(.headline)
                     if let attention = Self.attention(report) {
@@ -186,7 +186,12 @@ struct DoctorCheckRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.title).bold()
                 Spacer()
-                Label(row.state.label, systemImage: symbol).foregroundStyle(color)
+                Label {
+                    Text(row.state.label)
+                } icon: {
+                    row.state.image
+                }
+                .foregroundStyle(row.state.color)
             }
             Text(row.summary).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -212,9 +217,11 @@ struct DoctorCheckRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
+}
 
-    private var color: Color {
-        switch row.state {
+private extension DoctorReport.State {
+    var color: Color {
+        switch self {
         case .ok: .green
         case .warning: .orange
         case .problem: .red
@@ -222,12 +229,12 @@ struct DoctorCheckRow: View {
         }
     }
 
-    private var symbol: String {
-        switch row.state {
-        case .ok: "checkmark.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        case .problem: "xmark.octagon.fill"
-        case .other: "questionmark.circle"
+    var image: Image {
+        switch self {
+        case .ok: Image(systemName: "checkmark.circle.fill")
+        case .warning: Image(systemName: "exclamationmark.triangle.fill")
+        case .problem: Image(systemName: "xmark.octagon.fill")
+        case .other: Image(systemName: "questionmark.circle")
         }
     }
 }
