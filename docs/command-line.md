@@ -492,8 +492,8 @@ metab ./notes --walk --type .md --age 7d      # the navigation pane's filters
   out gitignored files.
 - **Engine:** JSON, YAML, and a filtered text report come from the
   [inventory engine](#the-inventory-engine) chosen; the unfiltered text report and
-  `--stream` come from the Python walker whatever is chosen (`mb-iyu7`), and say so in a
-  `Warning:` line when `--inventory-provider` names another engine.
+  `--stream` come from the Python walker whatever is chosen, and say so in a `Warning:`
+  line when `--inventory-provider` names another engine.
 
 `--walk` reads a filesystem and refuses a Git source; for a pinned tree, use
 `--api '/api/tree?depth=N'`.
@@ -1029,9 +1029,9 @@ does differently. The first of these that names one chooses it:
 
 1. `--inventory-provider NAME`, which serving, `--walk`, `--api`, `--show`, and
    `--check-api` accept, though `--walk`’s text report without a filter and
-   `--walk --stream` are the Python walker’s whatever is chosen (`mb-iyu7`), and say so
-   in one `Warning:` line when the flag names another engine; `--format json` or `yaml`,
-   and a filtered report, walk with the chosen engine;
+   `--walk --stream` are the Python walker’s whatever is chosen, and say so in one
+   `Warning:` line when the flag names another engine; `--format json` or `yaml`, and a
+   filtered report, walk with the chosen engine;
 2. the `METABROWSER_INVENTORY_PROVIDER` variable, where an empty value counts as unset;
 3. `inventory_provider` in the `config` mapping of `config.yml`, in the
    [configuration directory](#storage-locations), as `open_in` is

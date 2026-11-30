@@ -76,10 +76,10 @@ def test_wait_for_index_answers_a_root_that_never_settles_as_ended(
     still ended discovery: it is answered, never reported as a failure."""
 
     monkeypatch.setattr(asgi_client, "INDEX_READY_POLL_S", 0.001)
-    monkeypatch.setattr(asgi_client, "INDEX_SETTLE_TIMEOUT_S", 0.02 if bound == "settle" else 60)
+    monkeypatch.setattr(asgi_client, "INDEX_SETTLE_TIMEOUT_S", 0.02 if bound == "settle" else 10)
     client = _SettlingClient(active_polls=10**9)
     result = asyncio.run(
-        wait_for_index(cast(InProcessClient, client), timeout_s=60 if bound == "settle" else 0.02)
+        wait_for_index(cast(InProcessClient, client), timeout_s=10 if bound == "settle" else 0.02)
     )
 
     assert (result.detail, result.completed) == ("done", True)
