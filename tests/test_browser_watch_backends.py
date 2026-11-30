@@ -42,6 +42,7 @@ from metabrowser.watch_backends import (
     select_watch_mode,
 )
 from tests.inventory_harness import inventory_harness
+from tests.loop_gate import held_until
 from tests.mode_denials import make_unreadable
 
 _WATCH_VERSION = EngineVersion(
@@ -829,7 +830,7 @@ def test_a_stop_while_the_watch_is_planned_joins_the_plan_and_reports_nothing(
         watcher = asyncio.create_task(
             run_watcher(root=tmp_path, refresh=refresh, on_status=statuses.append, mode="native")
         )
-        assert await asyncio.to_thread(planning.wait, 10.0)
+        assert await held_until(planning, 10.0)
         watcher.cancel()
         with pytest.raises(asyncio.CancelledError):
             await watcher
