@@ -34,7 +34,8 @@ def run_settings(*, set_value: tuple[str, str] | None, reset: str | None, as_jso
     typer.echo(f"Configuration: {display_segment(os.fsencode(path))}")
     for value in values:
         setting = value.definition
-        typer.echo(f"{setting.name} = {value.value} ({value.source}; default {setting.default})")
+        source = "default" if value.source == "default" else f"config; default {setting.default}"
+        typer.echo(f"{setting.name} = {value.value} ({source})")
         typer.echo(f"  {setting.help}")
         typer.echo(f"  {setting.applies}")
 

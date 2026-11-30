@@ -20,7 +20,7 @@ failed publication, hand-edit repair, and folder/Git consumer budgets.
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings
 Configuration: [CWD]/operator-config/config.yml
-inventory_max_files = 500000 (default; default 500000)
+inventory_max_files = 500000 (default)
   Maximum files indexed per root. Higher limits use more memory and discovery time.
   New folder inventories, Git revision sources, and walks; restart existing servers.
 ? 0
@@ -103,7 +103,7 @@ Error: Unknown setting 'missing_setting'; list settings with metab --settings
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings --reset inventory_max_files
 Configuration: [CWD]/operator-config/config.yml
-inventory_max_files = 500000 (default; default 500000)
+inventory_max_files = 500000 (default)
   Maximum files indexed per root. Higher limits use more memory and discovery time.
   New folder inventories, Git revision sources, and walks; restart existing servers.
 ? 0
