@@ -1,4 +1,4 @@
-name: Exact candidate full make verify
+name: Exact structured view candidates full make verify
 
 on:
   push:
@@ -8,17 +8,25 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE_SHA: eb814aadfa994cb75f139696feb97510251e2d1a
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: frontmatter-layout
+            candidate_sha: f75548b8a44c277bd87ea42a6d813c8ee416669a
+          - name: yaml-timestamps
+            candidate_sha: 62ed107ec7f1aa483f3ecd295bec19d9dbdd731a
+    name: 'verify (${{ matrix.name }})'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ env.CANDIDATE_SHA }}
+          ref: ${{ matrix.candidate_sha }}
           fetch-depth: 0
           persist-credentials: false
       # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
