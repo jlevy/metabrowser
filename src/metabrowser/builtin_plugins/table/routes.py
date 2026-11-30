@@ -63,9 +63,8 @@ async def _answer(request: Request, answer: Answer) -> JSONResponse:
         )
         if waiting:
             budget = Budget.start()
-        payload = await run_in_threadpool(answer, opened, budget)
-        if session.subject.filesystem_root is None:
-            session.lease.require_held()
+        payload = await session.lease.read(run_in_threadpool(answer, opened, budget))
+        session.lease.require_held()
     except TableSourceError as exc:
         return JSONResponse(error_wire(path, exc), status_code=exc.http_status)
     except ContentReadError as exc:

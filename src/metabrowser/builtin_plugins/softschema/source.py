@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import os
 import threading
 from array import array
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from metabrowser.builtin_plugins.table import memory
@@ -20,9 +23,9 @@ from metabrowser.plugin_api import (
     BackrefCount,
     Budget,
     Cell,
+    DirectoryRef,
     FieldRef,
     FieldType,
-    FolderTableHandle,
     RecordNotFoundError,
     SourceUnreadableError,
     TableCard,
@@ -42,7 +45,7 @@ from metabrowser.plugin_api import (
 )
 
 from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
-from .offer import collection_root
+from .offer import collection_root, offers_collection
 
 if TYPE_CHECKING:
     from softschema.collection import CollectionRecord, CollectionScan
@@ -561,16 +564,45 @@ class CollectionSource:
         return TableCard(key, _label(selected), cells, self.generation())
 
 
-def adapter(handle: FolderTableHandle) -> CollectionSource:
-    root = collection_root(handle.path, handle.root)
-    index = index_for(root, handle.root)
-    version = index.request(wait=INDEX_WAIT_SECONDS if handle.wait else None)
+async def offers_directory(directory: DirectoryRef) -> bool:
+    path = directory.filesystem_path
+    if path is not None:
+        return await asyncio.to_thread(offers_collection, path)
+    from .pinned_index import offers_pinned
+
+    return await offers_pinned(directory)
+
+
+async def open_directory(directory: DirectoryRef, wait: bool) -> CollectionSource:
+    path, root = directory.filesystem_path, directory.filesystem_root
+    if path is not None and root is not None:
+        return await asyncio.to_thread(_open_local, directory, path, root, wait)
+    from .pinned_index import open_pinned
+
+    return await open_pinned(directory, wait)
+
+
+def _open_local(
+    directory: DirectoryRef, folder: Path, served_root: Path, wait: bool
+) -> CollectionSource:
+    root = collection_root(folder, served_root)
+    index = index_for(root, served_root)
+    version = index.request(wait=INDEX_WAIT_SECONDS if wait else None)
+    prefix = "../" * len(directory.parts)
+    root_path = root.relative_to(served_root).as_posix()
+
+    def identity_at_root(path: str) -> str:
+        identity = directory.relative_identity(os.fsencode(prefix + path))
+        if identity is None:
+            raise ValueError("collection path leaves its source")
+        return identity
+
     return CollectionSource(
         version,
-        identity=("filesystem", str(handle.root), str(root)),
-        root_wire=root.relative_to(handle.root).as_posix() if root != handle.root else "",
-        folder_prefix=handle.path.relative_to(root).as_posix() if handle.path != root else "",
-        source_wire=lambda path: (root / path).relative_to(handle.root).as_posix(),
+        identity=("filesystem", str(served_root), str(root)),
+        root_wire=identity_at_root(root_path),
+        folder_prefix=folder.relative_to(root).as_posix() if folder != root else "",
+        source_wire=lambda path: identity_at_root(f"{root_path}/{path}"),
     )
 
 

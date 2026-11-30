@@ -114,7 +114,7 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
     if len(content) > POINTER_BYTES:
         return None
     try:
-        text = content.decode()
+        text = content.decode("utf-8-sig")
         if name.endswith(".md"):
             _, document = parse_frontmatter_text(text, source=name)
         else:
@@ -125,7 +125,13 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
             else None
         )
         ref = metadata.schema_ref if metadata is not None else None
-        if not ref or ref.startswith("/") or PureWindowsPath(ref).drive or chr(92) in ref:
+        if (
+            not ref
+            or ref.startswith("/")
+            or PureWindowsPath(ref).drive
+            or "\x00" in ref
+            or "\\" in ref
+        ):
             return None
         return ref
     except ValueError:

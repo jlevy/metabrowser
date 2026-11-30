@@ -149,7 +149,6 @@ from metabrowser.gz_io import ArtifactPath
 from metabrowser.inventory_engine.contract import ascii_casefold
 from metabrowser.inventory_rollup import RollupOptions, build_rollup, group_rollup_children
 from metabrowser.invisible_chars import display_segment
-from metabrowser.keymap import live_view_keys
 from metabrowser.kpress_fences import read_fence_origin
 from metabrowser.plugin_loader.classify import CONTENT_PREDICATE_MAX_BYTES
 from metabrowser.settings import (
@@ -1970,28 +1969,18 @@ def _git_readme_child(
     return by_name.get(chosen), truncated
 
 
-def _folder_views(
-    *, readme: bool, tally: GitTreeTally | None, pinned_table: bool = False
+async def _folder_views(
+    session: SourceSession, identity: str, *, readme: bool, tally: GitTreeTally | None
 ) -> list[dict[str, Any]]:
-    """Overview when a README or complete tally exists; treemap needs sizes.
-
-    Overview alone has no other tab to switch to, so it is served without its key.
-    """
+    from metabrowser.server import _views_for_directory
 
     complete = tally is not None and tally.total_size is not None
-    wanted: set[str] = set()
-    if readme or complete:
-        wanted.add("overview")
-    if complete:
-        wanted.add("treemap")
-    if pinned_table:
-        wanted.add("table")
-        from metabrowser.server import _views_for_kind as merged_views
-
-        views = merged_views("folder", pinned_table=True, active_content=False)
-    else:
-        views = _views_for_kind("folder")
-    return live_view_keys([view for view in views if view.get("id") in wanted])
+    unavailable = set()
+    if not (readme or complete):
+        unavailable.add("overview")
+    if not complete:
+        unavailable.add("treemap")
+    return await _views_for_directory(session, identity, unavailable=frozenset(unavailable))
 
 
 def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
@@ -2003,12 +1992,13 @@ def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
     return {"dir": payload}
 
 
-def _tree_file_payload(
+async def _tree_file_payload(
+    session: SourceSession,
     entry: GitTreeEntry,
     children: tuple[GitTreeEntry, ...],
     *,
+    request_path: GitPath,
     tally: GitTreeTally | None,
-    pinned_table: bool = False,
 ) -> dict[str, Any]:
     """SPA folder chrome. Keep Git ``tree`` identity; omit mtime and ignore."""
 
@@ -2018,7 +2008,9 @@ def _tree_file_payload(
         "type": "folder",
         "kind": "folder",
         "name": _display_basename(entry.path),
-        "views": _folder_views(readme=readme is not None, tally=tally, pinned_table=pinned_table),
+        "views": await _folder_views(
+            session, request_path.to_wire(), readme=readme is not None, tally=tally
+        ),
         "readme_path": readme.path.to_wire() if readme else "",
         "readme_search_truncated": truncated,
         **_dir_tally_payload(tally),
@@ -2320,20 +2312,12 @@ async def _git_revision_file(
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
-            from metabrowser.table_source import PinnedFolderHandle, pinned_folder_declaration
-
-            offered = (
-                entry.path == path
-                and session.subject is subject
-                and session.lease.held
-                and await pinned_folder_declaration(PinnedFolderHandle(session, subject, entry))
-                is not None
-            )
-            payload = _tree_file_payload(
+            payload = await _tree_file_payload(
+                session,
                 entry,
                 children,
+                request_path=path,
                 tally=None if index is None else index.tally(),
-                pinned_table=offered,
             )
             return _json(_with_requested_path(payload, entry, path, ages))
         if entry.is_gitlink:

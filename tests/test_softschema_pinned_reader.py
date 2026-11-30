@@ -14,8 +14,9 @@ from metabrowser.builtin_plugins.softschema.indexer import CollectionVersion
 from metabrowser.builtin_plugins.softschema.pinned_reader import (
     pinned_table,
     scan_pinned_collection,
-    wire_path,
 )
+from metabrowser.content_errors import SourceChangedError
+from metabrowser.directory_content import DirectoryRef, resolve_content_directory
 from metabrowser.git.process import repository_store_target
 from metabrowser.git.tree_source import GitPath, git_revision_subject
 from metabrowser.source import SourceLease, SourceSession
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
     from softschema.collection import CollectionScan
 
     from metabrowser.table_source import TableInfo
+
+
+def wire_path(path: str) -> str:
+    return GitPath.from_segments(*(part.encode() for part in path.split("/"))).to_wire()
+
+
+async def directory(session: SourceSession, path: str = "") -> DirectoryRef:
+    value = await resolve_content_directory(wire_path(path) if path else "", session=session)
+    assert value is not None
+    return value
 
 
 def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
@@ -46,10 +57,11 @@ def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
         )
         session = SourceSession(subject, 1, SourceLease(1))
         try:
+            root = await directory(session)
 
             async def scan(entries: int) -> CollectionScan:
                 return await scan_pinned_collection(
-                    session, max_entries=entries, max_file_bytes=512, max_total_bytes=2048
+                    root, max_entries=entries, max_file_bytes=512, max_total_bytes=2048
                 )
 
             partial = await scan(1)
@@ -64,14 +76,16 @@ def test_pinned_collection_bounds_links_and_revision(tmp_path: Path) -> None:
                 name.split("/")[1].encode(),
             )
             tables = pinned_table(
-                subject, GitPath.from_segments(b"records"), CollectionVersion(result, commit, False)
+                await directory(session, "records"),
+                CollectionVersion(result, commit, False),
+                root=root,
             )
             table = tables.tables()[0].id
             budget = Budget.start(5)
             key = tables.rows(table, TableQuery(), budget).rows[0].key
             assert tables.record(table, key, budget).source_path == wire_path(name)
             session.close()
-            with pytest.raises(asyncio.CancelledError):
+            with pytest.raises(SourceChangedError):
                 await scan(10)
         finally:
             await subject.aclose()
@@ -124,7 +138,11 @@ def test_missing_object_and_second_pin_do_not_inherit_closed_catalog(
         session: SourceSession, previous: CollectionScan | None = None
     ) -> CollectionScan:
         return await scan_pinned_collection(
-            session, max_entries=20, max_file_bytes=1024, max_total_bytes=4096, previous=previous
+            await directory(session),
+            max_entries=20,
+            max_file_bytes=1024,
+            max_total_bytes=4096,
+            previous=previous,
         )
 
     async def run() -> None:
@@ -188,11 +206,12 @@ def test_scoped_pinned_tables_keep_cross_folder_links(tmp_path: Path) -> None:
         )
         session = SourceSession(subject, 1, SourceLease(1))
         try:
+            root = await directory(session)
             snapshot = await scan_pinned_collection(
-                session, max_entries=30, max_file_bytes=2048, max_total_bytes=8192
+                root, max_entries=30, max_file_bytes=2048, max_total_bytes=8192
             )
             version = CollectionVersion(snapshot, commit, False)
-            people = pinned_table(subject, GitPath.from_segments(b"people"), version)
+            people = pinned_table(await directory(session, "people"), version, root=root)
             (table,) = people.tables()
             assert table.id == "test.collection:Person/v1"
             budget = Budget.start(5)
@@ -209,13 +228,20 @@ def test_scoped_pinned_tables_keep_cross_folder_links(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def test_opened_folder_scopes_pin_offer_index_table_and_source_routes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("markdown", [False, True])
+def test_opened_folder_scopes_pin_offer_index_table_and_source_routes(
+    tmp_path: Path, markdown: bool
+) -> None:
     from tests.git_pin_harness import pinned_client
 
     record = b"softschema:\n  contract: example:Item/v1\n  schema: ../schemas/item.schema.json\nname: example\n"
+    relative = "work/experiments/records/g1-person." + ("md" if markdown else "yaml")
+    if markdown:
+        metadata = record.replace(b"\nname:", b"\n  envelope: item\nitem:\n  name:")
+        record = b"\xef\xbb\xbf---\n" + metadata + b"---\n"
     files = {
         b"a-unrelated/notes.json": b"[0" + b",0" * (600 * 1024) + b"]",
-        b"work/experiments/records/g1-person.yaml": record,
+        relative.encode(): record,
         b"work/experiments/schemas/item.schema.json": b'{"x-softschema":{"contract":"example:Item/v1"}}',
     }
     store, commit = fast_import_store(tmp_path, files)
@@ -245,9 +271,7 @@ def test_opened_folder_scopes_pin_offer_index_table_and_source_routes(tmp_path: 
                 "/api/plugin/table/record", params={**address, "key": rows.json()["rows"][0]["key"]}
             )
             assert detail.status_code == 200, detail.text
-            assert detail.json()["source_path"] == wire_path(
-                "work/experiments/records/g1-person.yaml"
-            )
+            assert detail.json()["source_path"] == wire_path(relative)
             assert (
                 await client.get("/raw", params={"path": detail.json()["source_path"]})
             ).content == record
@@ -321,8 +345,6 @@ def test_index_capacity_preserves_waiting_scans(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.softschema import pinned_index
-    from metabrowser.git.tree_source import GitTreeEntry
-    from metabrowser.table_source import PinnedFolderHandle
     from tests.git_pin_harness import pinned_client
 
     store, commit = fast_import_store(
@@ -334,7 +356,7 @@ def test_index_capacity_preserves_waiting_scans(
         entered = asyncio.Event()
         finish = asyncio.Event()
 
-        async def hold(handle: PinnedFolderHandle, root: GitTreeEntry) -> CollectionVersion:
+        async def hold(handle: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
             entered.set()
             await finish.wait()
             return CollectionVersion(indexing=False)

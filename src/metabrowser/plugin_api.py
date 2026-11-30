@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from metabrowser import jsonl_view
+from metabrowser.directory_content import (
+    DirectoryEntry,
+    DirectoryListing,
+    DirectoryRef,
+    resolve_content_directory,
+)
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -76,7 +82,6 @@ from metabrowser.table_source import (
     FolderTableSourceAdapter,
     Order,
     PageReason,
-    PinnedFolderHandle,
     RecordNotFoundError,
     RefFilter,
     SourceUnreadableError,
@@ -247,13 +252,15 @@ __all__ = [
     "Cell",
     "ContentReadError",
     "ContentRef",
+    "DirectoryEntry",
+    "DirectoryListing",
+    "DirectoryRef",
     "ContentStat",
     "ContentUnavailableError",
     "ContentWindow",
     "FieldRef",
     "FieldType",
     "FolderTableHandle",
-    "PinnedFolderHandle",
     "FolderTableSourceAdapter",
     "Filter",
     "FilterOp",
@@ -325,6 +332,7 @@ __all__ = [
     "register_root_callback",
     "relativize_path",
     "resolve_content",
+    "resolve_content_directory",
     "resolve_content_container",
     "resolve_directory",
     "resolve_path",

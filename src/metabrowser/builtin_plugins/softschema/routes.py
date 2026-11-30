@@ -9,22 +9,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from metabrowser.content_errors import ContentReadError, content_error_wire
-from metabrowser.plugin_api import (
-    FolderTableHandle,
-    resolve_directory,
-    served_root,
-)
+from metabrowser.plugin_api import resolve_content_directory
+from metabrowser.source import get_source_session
 
-from .offer import offers_collection
-from .source import CollectionSource, adapter
-
-
-def _collection(path: str, *, wait: bool) -> dict[str, Any] | None:
-    folder = resolve_directory(path)
-    if folder is None or not offers_collection(folder):
-        return None
-    source = adapter(FolderTableHandle(path, folder, served_root(), wait))
-    return _answer(path, source)
+from .source import CollectionSource, offers_directory, open_directory
 
 
 def _answer(path: str, source: CollectionSource) -> dict[str, Any]:
@@ -49,24 +37,15 @@ def _answer(path: str, source: CollectionSource) -> dict[str, Any]:
 async def collection_handler(request: Request) -> JSONResponse:
     path = request.query_params.get("path", "")
     try:
-        from metabrowser.source import get_source_session
-
         session = get_source_session()
-        wait = request.query_params.get("wait") == "1"
-        if session.subject.filesystem_root is None:
-            from metabrowser.table_source import resolve_pinned_folder
-
-            from .pinned_index import offers_pinned, open_pinned
-
-            handle = await resolve_pinned_folder(session, path)
-            if handle is None or not await offers_pinned(handle):
-                output = None
-            else:
-                source = await open_pinned(handle, wait)
-                output = await run_in_threadpool(_answer, path, source)
-            session.lease.require_held()
-        else:
-            output = await run_in_threadpool(_collection, path, wait=wait)
+        directory = await resolve_content_directory(path, session=session)
+        output = None
+        if directory is not None and await session.lease.read(offers_directory(directory)):
+            source = await session.lease.read(
+                open_directory(directory, request.query_params.get("wait") == "1")
+            )
+            output = await session.lease.read(run_in_threadpool(_answer, path, source))
+        session.lease.require_held()
     except ContentReadError as error:
         return JSONResponse(content_error_wire(error), status_code=error.http_status)
     if output is None:
