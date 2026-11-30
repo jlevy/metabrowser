@@ -1120,7 +1120,12 @@ class InventoryCoordinator:
         self._root = root
         self._engine_version = version
         self._state = failed_state
-        failure = ProviderFailureError(detail)
+        # The issue's detail names the exception; the error's own text is a reader
+        # sentence (docs/design-system-messages.md), and the exception is its cause.
+        failure = ProviderFailureError(
+            f"the inventory provider failed and {len(RECOVERY_ATTEMPT_DELAYS_S)} reopen "
+            "attempts failed"
+        )
         failure.__cause__ = error
         self._failure = failure
         published = self._new_host_change_locked(
