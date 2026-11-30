@@ -1,0 +1,27 @@
+created_at: 2026-11-30T07:29:48.909Z
+ops:
+  - bead_id: is-01m2gb3gpn7vcsw0as4xa243tg
+    block: |-
+      ⟦tbd⟧
+      `mb-1qsn` · epic · in_progress · P2
+      Children: 54 (25 ready)
+      Bead: `tbd show mb-1qsn`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 0ec06507-cca1-4389-a123-11079aee3f0d
+    kind: splice_description
+  - bead_id: is-01m7wys8y3epj61gncgjakhsd0
+    block: |-
+      ⟦tbd⟧
+      `mb-3u8i` · epic · in_progress · P2
+      Children: 58 (25 ready)
+      Bead: `tbd show mb-3u8i`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 4ac6525a-dabe-49c8-aad1-d542e247da5a
+    kind: splice_description
+provider: linear
+run_id: 01m8nnr9bc6z98a60h1s4ajwax
+type: in
