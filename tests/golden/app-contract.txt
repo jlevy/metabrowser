@@ -784,6 +784,23 @@ exit: 0
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "inventory",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
     }
   ],
   "github": {
@@ -944,6 +961,23 @@ exit: 1
           "name": "<text>",
           "value": "<text>"
         },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "inventory",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
         {
           "name": "<text>",
           "value": "<text>"

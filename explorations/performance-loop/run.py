@@ -73,6 +73,7 @@ from devtools.web_performance import (
     validity_issues,
 )
 from metabrowser.delivery import sent_size
+from metabrowser.inventory_engine.selection import DEFAULT_INVENTORY_PROVIDER, InventoryProvider
 
 RESULTS = HERE / "results" / "runs.jsonl"
 # Every port `serve` has handed out, recorded the moment it does. A port whose
@@ -202,7 +203,9 @@ PENDING = HERE / "results" / "pending.json"
 # see a shift; and `regions_non_empty` is gone, having counted screen-reader
 # text and so passed on the hole it existed to catch.
 HARNESS_VERSION = 23
-INVENTORY_PROVIDERS = ("python",)
+# The `--provider` choices: every provider this checkout knows, so registering one in the
+# enum registers it here.
+INVENTORY_PROVIDERS = tuple(provider.value for provider in InventoryProvider)
 INVENTORY_CONTRACT = "inventory-provider-v1"
 PRE_CONTRACT_INVENTORY_IDENTITY_MISSING = "pre-contract-provider-and-contract-unreported/v1"
 # Ports climb so a rerun never reuses one and never inherits its cache.
@@ -2305,8 +2308,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument(
         "--provider",
         choices=INVENTORY_PROVIDERS,
-        default="python",
-        help="inventory provider under test (default python)",
+        default=DEFAULT_INVENTORY_PROVIDER.value,
+        help=f"inventory provider under test (default {DEFAULT_INVENTORY_PROVIDER.value})",
     )
     serve.add_argument("--note", default="")
     serve.add_argument(

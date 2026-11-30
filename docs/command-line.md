@@ -118,6 +118,9 @@ until Ctrl-C.
   far served content is trusted; see [Content Trust](#content-trust).
 - **`--plugins-dir DIR`:** load the plugins in `DIR` too; see [plugins](plugins.md).
 - **`--log-level LEVEL`:** log verbosity; `DEBUG` also traces the inventory walker.
+- **`--inventory-provider NAME`:** the engine that walks and watches `ROOT`; see
+  [the inventory engine](#the-inventory-engine).
+  The server logs which one it serves, and where that was chosen, as it starts.
 
 ### Stopping When the Parent Exits
 
@@ -567,6 +570,12 @@ sentence, the details it read, and the step that fixes it:
   then recorded, and so is a state directory `metab` cannot create.
   A server whose folder is the events directory or inside it writes none, whatever the
   environment says, and its Details name that reason.
+- **`inventory`:** the [inventory engine](#the-inventory-engine) a server walks a folder
+  with, where it was chosen, and whether each engine this build knows is installed.
+  A name no engine has, or one that is not installed, is a problem, with the step that
+  installs a missing one.
+  A `config.yml` the `config` check cannot read leaves it a warning that says the
+  setting there could not be read.
 
 The macOS app runs its servers without `METABROWSER_CACHE_DIR`, `XDG_CONFIG_HOME`, or
 `XDG_CACHE_HOME`, and with a `METABROWSER_CONFIG_DIR` only when the app was itself
@@ -1002,6 +1011,37 @@ mirror and record; the next run clones again.
 [The repository cache](project/architecture/arch-repository-cache.md) describes the
 layout, and the repair for each refusal that concerns it.
 
+### The Inventory Engine
+
+One engine, the inventory provider, walks a served folder, keeps its list of files, and
+watches it for changes.
+This build knows `python` alone, the default.
+The first of these that names one chooses it:
+
+1. `--inventory-provider NAME`, which serving, `--walk`, `--api`, `--show`, and
+   `--check-api` accept;
+2. the `METABROWSER_INVENTORY_PROVIDER` variable, where an empty value counts as unset;
+3. `inventory_provider` in the `config` mapping of `config.yml`, in the
+   [configuration directory](#storage-locations), as `open_in` is
+   ([Choosing the App or a Browser](#choosing-the-app-or-a-browser) shows the file);
+4. otherwise the default.
+
+The flag and the variable ignore case; `config.yml` takes the name exactly.
+A name no engine has stops the command before anything is served or read, with
+[status](#exit-status) 2 for the flag and 1, one `Error:` line, for the variable or
+`config.yml`; nothing falls back to another engine.
+So does a `config.yml` that cannot be read when neither the flag nor the variable
+chooses, since the file is read only then.
+A `.env` file cannot choose the engine, and the macOS app passes its servers neither the
+flag nor the variable, so `config.yml` is how to choose one for the app.
+
+`metab --doctor` reports the engine and where it was chosen.
+`/api/index/meta`, and the `index` of `/api/capabilities`, carry `provider_requested`
+and `provider_source` (`flag`, `environment`, `config`, or `default`) beside `provider`,
+the name of the engine that answered.
+A pinned Git revision is indexed from its repository, by no engine, and its answers say
+`git`.
+
 ### Content Trust
 
 Three switches set how far served content is trusted:
@@ -1041,7 +1081,7 @@ Every variable is read from the process environment, so export it in the shell t
 | `METABROWSER_DEBUG` | `1` enables the `/_debug/tasks` and `/_debug/inventory` diagnostics |
 | `METABROWSER_CACHE_RESERVE_MB` | The free space, in megabytes, a first clone leaves on the cache volume, 1000 by default; a first clone is refused before it starts when the volume has less free, or when GitHub reports a repository that would leave less |
 | `METABROWSER_GCP_PROJECT` | The default `--project` for `--remote --gcp` |
-| `METABROWSER_INVENTORY_PROVIDER` | The inventory engine; this build ships `python` alone, the default |
+| `METABROWSER_INVENTORY_PROVIDER` | The [inventory engine](#the-inventory-engine), as `--inventory-provider`, which overrides it |
 | `METABROWSER_TEXT_PREVIEW_BYTES`, `METABROWSER_TEXT_PREVIEW_MAX_BYTES`, `METABROWSER_HIGHLIGHT_MAX_BYTES` | Text loading and highlighting budgets, in bytes |
 | `METABROWSER_INERT_RENDER_DEADLINE_MS` | How long one untrusted Markdown document may take to render, in milliseconds and at least 1, before its source is shown instead |
 | `METABROWSER_BINARY_PREVIEW_BYTES`, `METABROWSER_BINARY_PREVIEW_MAX_BYTES`, `METABROWSER_BINARY_PREVIEW_MAX_CHUNK_BYTES` | Byte-view budgets, in bytes |

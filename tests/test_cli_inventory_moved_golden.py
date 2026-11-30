@@ -18,6 +18,7 @@ stream's resync.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,6 +58,22 @@ def _unavailable(request: ReadRequest) -> bool:
     return _TREES(request) or _CATALOG(request)
 
 
+# What the host was asked to serve, and where that was chosen, follow whatever chose the
+# provider: the variable in a lane that sets one, and otherwise the default. They are
+# matched as the tryscripts match them (`devtools/golden_fixup.py`), while the
+# provider's own name is renamed (`serve_failed_root`).
+_SELECTION = (
+    (re.compile(r'("provider_requested": ")[a-z][a-z0-9_-]*(")'), r"\1[PROVIDER]\2"),
+    (re.compile(r'("provider_source": ")[a-z]+(")'), r"\1[..]\2"),
+)
+
+
+def _any_selection(text: str) -> str:
+    for pattern, replacement in _SELECTION:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 @contextmanager
 def _quiet_logs() -> Generator[None]:
     """Silence the package's log, which the server configures once, at import.
@@ -86,7 +103,7 @@ def _blocks(
             block(
                 f"metab <ROOT>/{root.name} {shown}",
                 result.exit_code,
-                normalize_console(result.stdout, tmp_path),
+                _any_selection(normalize_console(result.stdout, tmp_path)),
                 normalize_console(result.stderr, tmp_path),
             )
         )

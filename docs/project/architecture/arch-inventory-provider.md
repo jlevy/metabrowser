@@ -60,13 +60,37 @@ same violation as a provider failure, and the coordinator’s supervisor replace
 handle (D14), so stream consumers get a reset in a new host session.
 Every concurrent `close()` caller joins the same shutdown before returning.
 
-`METABROWSER_INVENTORY_PROVIDER` selects an entry of the sealed factory
-(`InventoryProvider` in `inventory_engine/factory.py`), which lists the providers this
-build ships. An unknown value fails at startup instead of falling back.
-The performance harnesses take the same selection as `--provider`, so a new provider
-needs no second benchmark path.
-The tests read the same variable: `tests/inventory_harness.py`, which the product suites
-open inventory through, and `PROVIDER_FACTORIES` in
+## Selecting a Provider
+
+`inventory_engine/selection.py` names the providers this build knows
+(`InventoryProvider`) and says which one a process serves; it imports none, and only the
+sealed factory (`inventory_engine/factory.py`) constructs one.
+`DEFAULT_INVENTORY_PROVIDER` is what a process serves when nothing chooses, and the one
+place the default is spelled, so making another provider the default is a change to that
+constant. A choice is read from `--inventory-provider`, then
+`METABROWSER_INVENTORY_PROVIDER`, then `inventory_provider` in `config.yml`, and
+`ProviderSelection` records the name requested, where it was read, and the provider it
+resolved to; the module’s docstring states the rules.
+A mode that opens an inventory resolves the choice once, before its server starts, and
+the application lifespan and `--walk` serve it (`provider_selection`).
+
+A known provider can be missing from an install, as one a package extra adds would be.
+`provider_availability` says whether this environment can construct a provider, without
+importing it, and gives the command that installs one that is not installed.
+Choosing such a provider raises `InventoryProviderUnavailableError`, as a name no
+provider has raises `UnknownInventoryProviderError`; each stops the command with one
+`Error:` line, and nothing falls back to another provider.
+
+The host reports the choice beside the name the provider gives itself: `/api/index/meta`
+and the `index` of `/api/capabilities` carry `provider_requested` and `provider_source`
+next to `provider`, `metab --doctor` has an `inventory` check, and a folder’s server
+logs which provider it serves and where that was chosen as it starts.
+`cli-api-provider-python.tryscript.md` pins each source and each refusal.
+
+The performance harnesses take the same names as `--provider`, with their choices
+derived from `InventoryProvider`, so a new provider needs no second benchmark path.
+The tests read the variable: `tests/inventory_harness.py`, which the product suites open
+inventory through, and `PROVIDER_FACTORIES` in
 `tests/test_inventory_provider_contract.py` build the selected provider through the
 factory, so setting it runs those suites against that provider.
 
@@ -520,17 +544,23 @@ Only the sealed factory imports a concrete provider; routes, browser-event proje
 and activity tracking use the coordinator, and each provider owns its own observer.
 A new provider:
 
-1. adds its entry to `InventoryProvider` and its construction to
-   `create_inventory_backend` (`inventory_engine/factory.py`);
+1. adds its name to `InventoryProvider` and `InventoryProviderName` and its answer to
+   `provider_availability` (`inventory_engine/selection.py`), which for a provider an
+   install adds checks for its package without importing it, and its construction to
+   `create_inventory_backend` (`inventory_engine/factory.py`), in its own branch;
 2. passes the registry below with `METABROWSER_INVENTORY_PROVIDER` naming it, which is
    how `PROVIDER_FACTORIES` in `tests/test_inventory_provider_contract.py` selects it,
    and the product suites and goldens the same way;
-3. implements the [test and measurement seams](#test-and-measurement-seams), which
+3. adds `cli-api-provider-<name>.tryscript.md`, which selects it and pins its name.
+   `test_each_installed_provider_has_the_one_golden_that_pins_its_name` requires one for
+   every provider in the default install, and for an optional provider only where it is
+   installed, since its transcript cannot pass without it;
+4. implements the [test and measurement seams](#test-and-measurement-seams), which
    `tests/test_inventory_seams.py` and the product suites hold it to;
-4. adds an engine document beside
+5. adds an engine document beside
    [Python Inventory Engine](arch-inventory-engine-python.md) with its walker,
    concurrency, observer, retained state, and unit costs; and
-5. reruns the serving benchmark with `--provider` and records the result in
+6. reruns the serving benchmark with `--provider` and records the result in
    [Scale Benchmark](../../scale-benchmark.md).
 
 Nothing above this contract changes for a new provider, but a few host paths still read

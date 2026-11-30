@@ -1,0 +1,365 @@
+"""Which inventory provider serves a root: the names this build knows, the default, and
+where a choice is read.
+
+**Names.** :class:`InventoryProvider` lists every provider this build knows by name, and
+:data:`InventoryProviderName` spells the same names as a type for the record field that
+declares the ``config.yml`` setting (``ApplicationConfig`` in ``cache/records.py``); this
+module refuses to import when the two differ. This module names providers and imports
+none, so the command line and the cache record can read it; only the sealed factory
+(``inventory_engine/factory.py``) imports a concrete one.
+
+**Installed or not.** A known provider can be missing from an install, as one that a
+package extra adds would be. :func:`provider_availability` says whether this environment
+can construct a provider without importing it, and what installs it when it cannot.
+Every provider this build knows today is part of every install.
+
+**The default.** :data:`DEFAULT_INVENTORY_PROVIDER` is what a process serves when nothing
+chooses, and the one place the default is spelled: making another provider the default
+is a change to this constant.
+
+**Where a choice is read.** The first of these that is set wins, and
+:class:`ProviderSelection` records which one it was:
+
+- :data:`INVENTORY_PROVIDER_FLAG`, on the command line (``flag``);
+- :data:`INVENTORY_PROVIDER_ENV` (``environment``), where an empty value counts as unset;
+- :data:`INVENTORY_PROVIDER_SETTING` in ``config.yml`` (``config``), read without the
+  record's contract by :func:`metabrowser.config_file.configured_setting`, as ``open_in``
+  is;
+- otherwise :data:`DEFAULT_INVENTORY_PROVIDER` (``default``).
+
+The flag and the variable ignore case and surrounding space, as the variable always has;
+``config.yml`` is a validated record, so its value is one of the names exactly, and
+``tests/test_inventory_selection.py`` holds this reader and the record's to the same
+answer. Nothing is read from a ``.env`` file: the variable is outside the allowlist of
+:mod:`metabrowser.dotenv`, so a browsed repository cannot choose the engine that walks it.
+The macOS app passes its servers neither the flag nor the variable, so ``config.yml`` is
+how a person chooses for them.
+
+**Failures.** A name that is no known provider raises
+:class:`UnknownInventoryProviderError`, and a known one this environment cannot construct
+:class:`InventoryProviderUnavailableError`; nothing falls back to another provider. A
+``config.yml`` that cannot be read raises :class:`InventoryProviderError` naming the file;
+the flag and the variable are read first, so either still chooses while it is broken.
+Each is a :class:`~metabrowser.errors.CLIError` whose message names where the choice was
+read and what to do instead, which ``metab`` prints as one ``Error:`` line with status 1.
+An unknown name given to the flag is a usage error instead, which its option callback in
+``cli/main.py`` reports with status 2 before anything is read.
+
+**The process's selection.** A mode that opens an inventory resolves the choice once,
+before its server starts, and installs it (:func:`apply_provider_selection`), so a bad
+name stops the command with that line rather than a traceback from the server's startup.
+The application lifespan and ``--walk`` serve :func:`provider_selection`, and the
+inventory routes report its request and source beside the name the provider gives itself.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Final, Literal, assert_never, get_args, override
+
+from metabrowser.errors import CLIError
+from metabrowser.invisible_chars import display_segment
+
+
+class InventoryProvider(StrEnum):
+    """Every inventory provider this build knows by name, whether or not it is installed."""
+
+    PYTHON = "python"
+
+
+type InventoryProviderName = Literal["python"]
+"""The names of :class:`InventoryProvider`, as a type a record field declares."""
+
+# Checked at import rather than asserted, as `metabrowser.dotenv` checks its allowlist:
+# `python -O` strips `assert`, and a record that admits a name the factory cannot
+# construct, or refuses one it can, should not load in an optimized process either.
+if frozenset(get_args(InventoryProviderName.__value__)) != frozenset(InventoryProvider):
+    raise RuntimeError("InventoryProviderName must name exactly the InventoryProvider members")
+
+DEFAULT_INVENTORY_PROVIDER: Final = InventoryProvider.PYTHON
+"""The provider a process serves when no flag, variable, or setting chooses one."""
+
+# Chooses as the flag does, which overrides it, and overrides config.yml.
+INVENTORY_PROVIDER_ENV: Final = "METABROWSER_INVENTORY_PROVIDER"
+# The key in config.yml's `config` mapping.
+INVENTORY_PROVIDER_SETTING: Final = "inventory_provider"
+INVENTORY_PROVIDER_FLAG: Final = "--inventory-provider"
+
+type ProviderSelectionSource = Literal["flag", "environment", "config", "default"]
+"""Where the choice in effect was read, in the vocabulary of ``open_in``'s sources."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderAvailability:
+    """Whether this environment can construct a known provider.
+
+    *optional* is false for a provider every install of Metabrowser carries, and true for
+    one an install adds, such as through a package extra. *remedy* is the step that
+    installs a provider that is not *installed*, as a command to copy.
+    """
+
+    installed: bool
+    optional: bool
+    remedy: str | None = None
+
+
+def provider_availability(provider: InventoryProvider) -> ProviderAvailability:
+    """Whether this environment can construct *provider*, answered without importing it.
+
+    This is where a provider that an install adds says whether it is present, from a
+    check that loads nothing, such as ``importlib.util.find_spec`` of its package, so
+    asking costs no provider's import. The Python provider is part of every install.
+    """
+
+    if provider is InventoryProvider.PYTHON:
+        return ProviderAvailability(installed=True, optional=False)
+    assert_never(provider)
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderSelection:
+    """The provider a process serves: the name requested, where it was read, and the
+    provider it resolved to, which is installed.
+
+    *requested* is the name as the source spelled it, folded to the provider names'
+    case. The provider reports its own name in its diagnostics, which the routes serve
+    as ``provider`` beside this request.
+    """
+
+    requested: str
+    source: ProviderSelectionSource
+    provider: InventoryProvider
+
+    @property
+    def origin(self) -> str:
+        """Where the choice came from, as a person reads it: ``the default``, or ``from``
+        the flag, the variable, or the setting that made it."""
+
+        if self.source == "flag":
+            return f"from {INVENTORY_PROVIDER_FLAG}"
+        if self.source == "environment":
+            return f"from {INVENTORY_PROVIDER_ENV}"
+        if self.source == "config":
+            return f"from {INVENTORY_PROVIDER_SETTING} in config.yml"
+        if self.source == "default":
+            return "the default"
+        assert_never(self.source)
+
+
+class InventoryProviderError(CLIError):
+    """No provider can be served as chosen. ``str()`` names where the choice was read and
+    what to do instead."""
+
+
+class UnknownInventoryProviderError(InventoryProviderError):
+    """A name that is no provider this build knows."""
+
+
+class InventoryProviderUnavailableError(InventoryProviderError):
+    """A provider this build knows that this environment cannot construct."""
+
+    @override
+    def __init__(self, provider: InventoryProvider, availability: ProviderAvailability) -> None:
+        step = f"install it with `{availability.remedy}`" if availability.remedy else "install it"
+        others = [name.value for name in InventoryProvider if name is not provider]
+        instead = f", or choose {_listed(others)}" if others else ""
+        super().__init__(
+            f"the {provider.value} inventory provider is not installed with this metab; "
+            f"{step}{instead}"
+        )
+        self.provider: InventoryProvider = provider
+        self.availability: ProviderAvailability = availability
+
+
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f", or {names[-1]}"
+
+
+def provider_choices() -> str:
+    """The known names as a sentence reads them: ``python``, or ``a, b, or c``."""
+
+    return _listed([provider.value for provider in InventoryProvider])
+
+
+def parse_inventory_provider(value: object) -> InventoryProvider | None:
+    """*value*, as the flag or the variable spells it, as a known provider, ignoring case
+    and surrounding space, or ``None`` when it names none."""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        return InventoryProvider(value.strip().lower())
+    except ValueError:
+        return None
+
+
+def resolve_inventory_provider(provider: InventoryProvider | str) -> InventoryProvider:
+    """The known provider *provider* names, as :func:`parse_inventory_provider` reads it.
+
+    For a harness that takes a name, as the benchmarks' ``--provider`` does. Raises
+    :class:`UnknownInventoryProviderError` rather than falling back to another provider.
+    """
+
+    known = parse_inventory_provider(provider)
+    if known is None:
+        raise UnknownInventoryProviderError(
+            f"{str(provider)!r} is not an inventory provider this build knows; "
+            f"choose {provider_choices()}"
+        )
+    return known
+
+
+def require_installed(provider: InventoryProvider) -> InventoryProvider:
+    """*provider*, or :class:`InventoryProviderUnavailableError` when this environment
+    cannot construct it (:func:`provider_availability`)."""
+
+    availability = provider_availability(provider)
+    if not availability.installed:
+        raise InventoryProviderUnavailableError(provider, availability)
+    return provider
+
+
+def _shown(path: Path) -> str:
+    return display_segment(os.fsencode(path))
+
+
+def configured_inventory_provider(directory: Path | None = None) -> InventoryProvider | None:
+    """The provider ``config.yml`` sets, or ``None`` when it sets none.
+
+    *directory* is the configuration directory, ``configuration_directory()`` when
+    ``None``. No directory, no file, and a file without the setting or with a null one
+    are all ``None``. Raises :class:`InventoryProviderError` when the file cannot be read
+    or is not YAML with a ``config`` mapping, and :class:`UnknownInventoryProviderError`
+    when it sets a value that is not exactly a known name.
+    """
+
+    # Imported here: only a choice that neither the flag nor the variable gives reads the
+    # file.
+    from metabrowser.config_file import configured_setting
+
+    fix = (
+        f"fix {INVENTORY_PROVIDER_SETTING} there, or choose with {INVENTORY_PROVIDER_FLAG} "
+        f"or {INVENTORY_PROVIDER_ENV}, which are read first"
+    )
+    otherwise = f"Or choose with {INVENTORY_PROVIDER_FLAG} or {INVENTORY_PROVIDER_ENV}."
+    path, setting = configured_setting(
+        INVENTORY_PROVIDER_SETTING,
+        error=InventoryProviderError,
+        fix=fix,
+        otherwise=otherwise,
+        directory=directory,
+    )
+    if setting is None:
+        return None
+    if isinstance(setting, str) and setting in frozenset(InventoryProvider):
+        return InventoryProvider(setting)
+    raise UnknownInventoryProviderError(
+        f"{INVENTORY_PROVIDER_SETTING} in {_shown(path)} is not an inventory provider this "
+        f"build knows ({provider_choices()}); {fix}"
+    )
+
+
+def resolve_provider_selection(
+    flag: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    directory: Path | None = None,
+) -> ProviderSelection:
+    """The choice in effect: *flag*, then :data:`INVENTORY_PROVIDER_ENV`, then
+    ``config.yml``, then :data:`DEFAULT_INVENTORY_PROVIDER`.
+
+    *flag* is :data:`INVENTORY_PROVIDER_FLAG` as given, or ``None`` when it was not.
+    Raises :class:`UnknownInventoryProviderError` for a name no provider has,
+    :class:`InventoryProviderUnavailableError` for a provider this environment cannot
+    construct, and what :func:`configured_inventory_provider` raises.
+    """
+
+    if flag is not None:
+        chosen = parse_inventory_provider(flag)
+        if chosen is None:
+            raise UnknownInventoryProviderError(
+                f"{INVENTORY_PROVIDER_FLAG} {flag!r} is not an inventory provider this build "
+                f"knows; choose {provider_choices()}"
+            )
+        return ProviderSelection(chosen.value, "flag", require_installed(chosen))
+    variables = os.environ if environ is None else environ
+    named = variables.get(INVENTORY_PROVIDER_ENV, "")
+    if named:
+        chosen = parse_inventory_provider(named)
+        if chosen is None:
+            raise UnknownInventoryProviderError(
+                f"{INVENTORY_PROVIDER_ENV} is not an inventory provider this build knows; set "
+                f"it to {provider_choices()}, or unset it"
+            )
+        return ProviderSelection(chosen.value, "environment", require_installed(chosen))
+    configured = configured_inventory_provider(directory)
+    if configured is not None:
+        return ProviderSelection(configured.value, "config", require_installed(configured))
+    return default_provider_selection()
+
+
+def default_provider_selection() -> ProviderSelection:
+    """The selection when nothing chooses: :data:`DEFAULT_INVENTORY_PROVIDER`."""
+
+    provider = require_installed(DEFAULT_INVENTORY_PROVIDER)
+    return ProviderSelection(provider.value, "default", provider)
+
+
+# The selection a mode installed for this process; `None` until one does, and again once
+# the command that installed it closes.
+_installed: ProviderSelection | None = None
+
+
+def set_provider_selection(selection: ProviderSelection | None) -> None:
+    """Install *selection* as this process's, or forget the installed one with ``None``.
+    Tests reset this."""
+
+    global _installed
+    _installed = selection
+
+
+def apply_provider_selection(flag: str | None) -> ProviderSelection:
+    """Resolve the choice, as :func:`resolve_provider_selection` does, and install it."""
+
+    selection = resolve_provider_selection(flag)
+    set_provider_selection(selection)
+    return selection
+
+
+def provider_selection() -> ProviderSelection:
+    """The selection this process serves: the one a mode installed, or else the one the
+    environment and ``config.yml`` resolve to now, as an application started without the
+    command line, such as a test's, has."""
+
+    return _installed if _installed is not None else resolve_provider_selection()
+
+
+__all__ = [
+    "DEFAULT_INVENTORY_PROVIDER",
+    "INVENTORY_PROVIDER_ENV",
+    "INVENTORY_PROVIDER_FLAG",
+    "INVENTORY_PROVIDER_SETTING",
+    "InventoryProvider",
+    "InventoryProviderError",
+    "InventoryProviderName",
+    "InventoryProviderUnavailableError",
+    "ProviderAvailability",
+    "ProviderSelection",
+    "ProviderSelectionSource",
+    "UnknownInventoryProviderError",
+    "apply_provider_selection",
+    "configured_inventory_provider",
+    "default_provider_selection",
+    "parse_inventory_provider",
+    "provider_availability",
+    "provider_choices",
+    "provider_selection",
+    "require_installed",
+    "resolve_inventory_provider",
+    "resolve_provider_selection",
+    "set_provider_selection",
+]

@@ -66,6 +66,8 @@ status: 200
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
+    "provider_requested": "[PROVIDER]",
+    "provider_source": "[..]",
     "contract": "inventory-provider-v1",
     "issues": []
   },
@@ -143,6 +145,8 @@ status: 200
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
+    "provider_requested": "[PROVIDER]",
+    "provider_source": "[..]",
     "contract": "inventory-provider-v1",
     "issues": []
   },
@@ -197,6 +201,8 @@ status: 200
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
+    "provider_requested": "[PROVIDER]",
+    "provider_source": "[..]",
     "contract": "inventory-provider-v1",
     "issues": []
   },

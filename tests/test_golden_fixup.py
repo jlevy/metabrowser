@@ -211,16 +211,19 @@ def test_the_fixture_times_are_the_fixtures_own() -> None:
 
 
 def test_the_provider_name_is_patterned_only_where_the_transcript_defines_it() -> None:
-    """The per-provider transcripts pin the name the others match as `[PROVIDER]`."""
+    """The per-provider transcripts pin the name, the request, and where it was chosen,
+    which the others match as `[PROVIDER]` and `[..]`."""
 
     body = (
         '  "provider": "python",\n'
+        '  "provider_requested": "python",\n'
+        '  "provider_source": "environment",\n'
         '[CLOCK] diagnostic server={"contract":"v1","provider":"python","status":"done"}\n'
     )
     patterned = "---\npatterns:\n  PROVIDER: '[a-z][a-z0-9_-]*'\n---\n"
     assert golden_fixup.fix_text(patterned + body) == patterned + body.replace(
         "python", "[PROVIDER]"
-    )
+    ).replace('"environment"', '"[..]"')
     assert _fixed(body) == body
 
 

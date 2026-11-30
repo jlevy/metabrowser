@@ -40,6 +40,7 @@ from metabrowser.cli.plugin_paths import apply_extra_plugin_dirs
 from metabrowser.dotenv import load_dotenv_chain as _load_dotenv_chain
 from metabrowser.errors import CLIError
 from metabrowser.git.process import stop_process_groups
+from metabrowser.inventory_engine.selection import provider_selection
 from metabrowser.server_utils import (
     listen_on_available_local_port,
     port_search_range,
@@ -47,6 +48,8 @@ from metabrowser.server_utils import (
 )
 from metabrowser.source import subject_open_failure
 from metabrowser.view_routes import format_view_href
+
+LOG = logging.getLogger(__name__)
 
 
 def _open_browser(url: str) -> None:
@@ -482,6 +485,12 @@ def _serve_on(
     if server._LOADED_PLUGINS:
         names = ", ".join(p.name for p in server._LOADED_PLUGINS)
         typer.echo(f"Plugins: {names}")
+    if mode == "folder":
+        # Which engine walks the folder, and why that one, logged once as the server
+        # starts; the inventory routes report it too. A mirror's pin is indexed from its
+        # Git store, which no provider serves.
+        selection = provider_selection()
+        LOG.info("inventory provider %s (%s)", selection.provider.value, selection.origin)
 
     # Race fix: open the browser only AFTER uvicorn is accepting
     # connections. The poll-then-open helper runs on a daemon thread

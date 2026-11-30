@@ -1,5 +1,5 @@
 """The checks of ``metab --doctor``: the plugins, ``open_in``, this ``metab``, Git, the
-two directories, and the event log.
+two directories, the event log, and the inventory provider.
 
 ``doctor_plugins`` (:mod:`metabrowser.cli.plugins`) validates the plugins, reports where
 ``--present`` opens a target (``open_in``) and GitHub CLI's sign-in (``github``), and
@@ -29,15 +29,19 @@ changes nothing.
 ``event_log``  Whether a server writes its event log, where, and what it leaves    warning
                out; an environment that turns it off, or a state directory that
                cannot hold it, is a warning
+``inventory``  The inventory provider a server walks a folder with, where it was   problem
+               chosen, and whether each provider this build knows is installed; a
+               name no provider has, or one not installed, is a problem
 =============  ==================================================================  =========
 
 A ``problem`` is one ``metab`` cannot serve a folder with: it makes the doctor exit 1, and
 the report's ``problems`` lists it, the plugins' and ``open_in``'s one by one. A
 ``warning`` is a setup some work needs, cloning or the app, and never changes the exit
 status, as GitHub's state does not. A configuration directory that is a problem is
-reported once, by ``config``: ``open_in``, which reads its settings there, notes that it
-could not. uv has no check: ``metab`` never runs it, and the ``metab`` check names it only
-in the step that upgrades a uv install. No check opens a network connection.
+reported once, by ``config``: ``open_in`` and ``inventory``, which read their settings
+there, note that they could not. uv has no check: ``metab`` never runs it, and the
+``metab`` check names it only in the step that upgrades a uv install. No check opens a
+network connection.
 
 The text output prints the plugin verdict and ``open_in`` as its first lines and the
 other checks after GitHub's section.
@@ -85,6 +89,7 @@ from metabrowser.tool_install import Remedy
 
 if TYPE_CHECKING:
     from metabrowser.cli.present import DoctorOpenIn
+    from metabrowser.inventory_engine.selection import ProviderAvailability
 
 type CheckState = Literal["ok", "warning", "problem"]
 type MetabInstallMethod = Literal["uv_tool", "pipx", "checkout", "environment"]
@@ -402,6 +407,59 @@ def git_check() -> Check:
     else:
         return Check("git", "Git", "ok", f"{line}, which meets every floor", details)
     return Check("git", "Git", "warning", summary, details, git_upgrade_remedy(executable))
+
+
+def _availability(availability: ProviderAvailability) -> str:
+    if not availability.installed:
+        return "not installed"
+    return "installed" if availability.optional else "part of every install"
+
+
+def inventory_check(*, config_unreadable: bool) -> Check:
+    """The inventory provider a server walks a folder with, and where it was chosen, as
+    ``inventory_engine/selection.py`` resolves it without a flag.
+
+    Each provider this build knows is a detail saying whether it is installed. A choice
+    that names no provider, or one this environment cannot construct, stops every mode
+    that opens an inventory, so it is a problem, with the step that installs a missing
+    provider. With *config_unreadable*, a choice ``config.yml`` could not give is a
+    warning that notes it: the ``config`` check reports the file.
+    """
+
+    from metabrowser.inventory_engine.selection import (
+        INVENTORY_PROVIDER_ENV,
+        InventoryProvider,
+        InventoryProviderError,
+        InventoryProviderUnavailableError,
+        provider_availability,
+        resolve_provider_selection,
+    )
+
+    heading = "Inventory provider"
+    known = tuple(
+        (provider.value, _availability(provider_availability(provider)))
+        for provider in InventoryProvider
+    )
+    try:
+        selection = resolve_provider_selection()
+    except InventoryProviderUnavailableError as exc:
+        step = exc.availability.remedy
+        remedy = Remedy("Install it:", command=step) if step else None
+        return Check("inventory", heading, "problem", str(exc), known, remedy)
+    except InventoryProviderError as exc:
+        # Without the variable, it is config.yml's setting that could not be read.
+        if config_unreadable and not os.environ.get(INVENTORY_PROVIDER_ENV):
+            summary = "config.yml could not be read, so its inventory_provider is unknown"
+            return Check("inventory", heading, "warning", summary, (("not read", str(exc)), *known))
+        return Check("inventory", heading, "problem", str(exc), known)
+    name = selection.provider.value
+    return Check(
+        "inventory",
+        heading,
+        "ok",
+        f"a server walks a folder with the {name} provider, {selection.origin}",
+        (("provider", f"{name} ({selection.source})"), *known),
+    )
 
 
 def _directory_source(override: str, xdg: str) -> str:
@@ -750,6 +808,7 @@ def doctor_checks(
         config,
         cache_check(app_path=app_path),
         event_log_check(),
+        inventory_check(config_unreadable=config.state == "problem"),
     )
 
 
@@ -768,6 +827,7 @@ __all__ = [
     "declares_this_project",
     "doctor_checks",
     "event_log_check",
+    "inventory_check",
     "meets_release",
     "metab_check",
     "metab_install",

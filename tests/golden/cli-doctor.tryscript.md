@@ -15,6 +15,7 @@ env:
   METABROWSER_STATE_DIR: "/tmp/metabrowser-doctor-golden-never-created/state"
   METABROWSER_EVENT_LOG: "1"
   METABROWSER_CACHE_RESERVE_MB: "0"
+  METABROWSER_INVENTORY_PROVIDER: ""
   SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
@@ -34,8 +35,9 @@ before: >-
 # Golden tests: the setup checks of `metab --doctor`
 
 After the plugin verdict, where `--present` opens a target, and GitHub CLI’s sign-in,
-`metab --doctor` checks the setup: this `metab`, the `git` on `PATH`, and the
-configuration and cache directories, and the event log.
+`metab --doctor` checks the setup: this `metab`, the `git` on `PATH`, the configuration
+and cache directories, the event log, and the inventory provider a server walks a folder
+with.
 `--doctor --json` serves all of them, the plugins and `open_in` first, as `checks`,
 which the macOS app’s Help > Check Setup… decodes into one row each;
 `src/metabrowser/cli/doctor.py` documents the shape and each check.
@@ -55,6 +57,8 @@ Python, the install location, and the free space.
 A source checkout may keep its Python virtual environment on an external scratch volume.
 `METABROWSER_CACHE_RESERVE_MB` is 0, so the cache check never warns of low free space;
 `tests/test_doctor.py` covers that warning.
+`METABROWSER_INVENTORY_PROVIDER` is empty, which counts as unset, so a provider exported
+where the goldens run does not choose the one the inventory check reports.
 
 ## Test: a clean setup, as text
 
@@ -102,6 +106,9 @@ event_log: ok: no event log is written yet; the first server creates its directo
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
   not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+inventory: ok: a server walks a folder with the python provider, the default
+  provider: python (default)
+  python: part of every install
 ? 0
 ```
 
@@ -290,6 +297,23 @@ $ metab --doctor --json
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "inventory",
+      "title": "Inventory provider",
+      "state": "ok",
+      "summary": "a server walks a folder with the python provider, the default",
+      "details": [
+        {
+          "name": "provider",
+          "value": "python (default)"
+        },
+        {
+          "name": "python",
+          "value": "part of every install"
+        }
+      ],
+      "remedy": null
     }
   ]
 }
@@ -345,6 +369,9 @@ event_log: ok: no event log is written yet; the first server creates its directo
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
   not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+inventory: ok: a server walks a folder with the python provider, the default
+  provider: python (default)
+  python: part of every install
 ? 1
 ```
 
@@ -469,6 +496,9 @@ event_log: ok: no event log is written yet; the first server creates its directo
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
   not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+inventory: warning: config.yml could not be read, so its inventory_provider is unknown
+  not read: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. Or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER.
+  python: part of every install
 ? 1
 ```
 
@@ -483,6 +513,34 @@ config: problem: config.yml cannot be read: config.yml is not portable YAML
   config.yml: unreadable
   fix: Move [SANDBOX]/badconfig/config.yml aside; metab writes a fresh one.
 cache: ok: the cache directory is private and writable
+? 0
+```
+
+## Test: an inventory provider config.yml cannot give is noted once
+
+The `config` check reports the file; the inventory check, which reads its
+`inventory_provider` there, notes that it could not, as `open_in` does.
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A2 '^inventory:' doctor.txt
+exit: 1
+inventory: warning: config.yml could not be read, so its inventory_provider is unknown
+  not read: [SANDBOX]/badconfig/config.yml is not YAML; fix inventory_provider there, or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER, which are read first
+  python: part of every install
+? 0
+```
+
+## Test: an inventory provider no build knows is a problem
+
+Every mode that opens an inventory would refuse it, so it is a problem and makes the
+exit status 1.
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER=nope METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep '• inventory' doctor.txt; grep -A1 '^inventory:' doctor.txt
+exit: 1
+  • inventory: METABROWSER_INVENTORY_PROVIDER is not an inventory provider this build knows; set it to python, or unset it
+inventory: problem: METABROWSER_INVENTORY_PROVIDER is not an inventory provider this build knows; set it to python, or unset it
+  python: part of every install
 ? 0
 ```
 
@@ -660,6 +718,23 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
         {
           "name": "not recorded",
           "value": "a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "inventory",
+      "title": "Inventory provider",
+      "state": "ok",
+      "summary": "a server walks a folder with the python provider, the default",
+      "details": [
+        {
+          "name": "provider",
+          "value": "python (default)"
+        },
+        {
+          "name": "python",
+          "value": "part of every install"
         }
       ],
       "remedy": null

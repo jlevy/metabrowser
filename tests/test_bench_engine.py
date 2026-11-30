@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from devtools import bench_engine
-from metabrowser.inventory_engine.factory import InventoryProvider
+from metabrowser.inventory_engine.selection import InventoryProvider
 from tests.inventory_harness import selected_inventory_provider
 
 

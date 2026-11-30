@@ -95,6 +95,8 @@ status: 200
     "max_files": 500000,
     "truncated": false,
     "provider": "[PROVIDER]",
+    "provider_requested": "[PROVIDER]",
+    "provider_source": "[..]",
     "contract": "inventory-provider-v1",
     "issues": []
   },
@@ -371,11 +373,12 @@ status: 200
 ## Test: index metadata
 
 `watch_reason` is the same host fact the capabilities transcript elides, so it is elided
-here too. `provider` and `contract` name which engine answered.
-The contract is pinned; the provider is matched as `[PROVIDER]` here and in every
-transcript, so the goldens run against whichever provider
-`METABROWSER_INVENTORY_PROVIDER` selects, and `cli-api-provider-python.tryscript.md`
-pins the shipped provider’s name.
+here too. `provider` and `contract` name which engine answered, and `provider_requested`
+and `provider_source` which one this process was asked for and where that was chosen.
+The contract is pinned; the provider and the request are matched as `[PROVIDER]` here
+and in every transcript, and the source as `[..]`, so the goldens run against whichever
+provider `METABROWSER_INVENTORY_PROVIDER` or a `config.yml` selects, and
+`cli-api-provider-python.tryscript.md` pins the shipped provider’s name and each source.
 
 ```console
 $ metab shellroot --api /api/index/meta
@@ -401,6 +404,8 @@ status: 200
     }
   ],
   "provider": "[PROVIDER]",
+  "provider_requested": "[PROVIDER]",
+  "provider_source": "[..]",
   "contract": "inventory-provider-v1",
   "watch_mode": "[..]",
   "watch_state": "[..]",

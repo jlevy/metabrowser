@@ -175,11 +175,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result))
         return 0
 
-    from metabrowser.inventory_engine.factory import resolve_inventory_provider
+    from metabrowser.inventory_engine.selection import (
+        DEFAULT_INVENTORY_PROVIDER,
+        resolve_inventory_provider,
+    )
 
     providers = [
         resolve_inventory_provider(name).value for name in cast("list[str]", args.provider)
-    ] or ["python"]
+    ] or [DEFAULT_INVENTORY_PROVIDER.value]
     results = [digest_in_fresh_process(root, name, routes, timeout) for name in providers]
     mismatched = mismatched_routes(results)
     report = {"root": str(root), "results": results, "mismatched_routes": mismatched}

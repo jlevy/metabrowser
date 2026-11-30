@@ -61,12 +61,10 @@ from metabrowser.inventory_engine.coordinator import (
     InventoryPublicationError,
     InventoryReadSession,
 )
-from metabrowser.inventory_engine.factory import (
-    InventoryProvider,
-    create_inventory_backend,
-)
+from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.overlay import InventoryDecoration
 from metabrowser.inventory_engine.providers.python_inventory import PythonInventoryBackend
+from metabrowser.inventory_engine.selection import InventoryProvider, UnknownInventoryProviderError
 from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
@@ -297,7 +295,7 @@ def test_factory_is_sealed_to_the_real_python_provider() -> None:
     assert isinstance(backend, PythonInventoryBackend)
     assert isinstance(backend, InventoryBackend)
     assert isinstance(create_inventory_backend(" PYTHON "), PythonInventoryBackend)
-    with pytest.raises(ValueError, match="unknown inventory provider"):
+    with pytest.raises(UnknownInventoryProviderError, match="'fdu' is not an inventory provider"):
         create_inventory_backend("fdu")
 
     source = inspect.getsource(__import__("metabrowser.inventory_engine.factory", fromlist=["*"]))

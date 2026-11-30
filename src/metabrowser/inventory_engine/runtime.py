@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 
 from metabrowser.constants import LOGS_DIR, STATE_DIR
@@ -19,8 +18,9 @@ from metabrowser.inventory_engine.coordinator import (
     HostVersion,
     InventoryCoordinator,
 )
-from metabrowser.inventory_engine.factory import InventoryProvider, create_inventory_backend
+from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.seams import ProviderSeams
+from metabrowser.inventory_engine.selection import ProviderSelection, default_provider_selection
 from metabrowser.projections import (
     invalidate_all_projection_caches,
 )
@@ -45,37 +45,37 @@ def default_inventory_config() -> InventoryConfig:
     )
 
 
-def inventory_provider_from_environment() -> str:
-    """Return the configured provider spelling for the sealed factory."""
-
-    return os.environ.get("METABROWSER_INVENTORY_PROVIDER", InventoryProvider.PYTHON.value)
-
-
 class InventoryRuntime:
     """Own one coordinator for one application lifespan.
 
-    *seams* reach the provider through the sealed factory for tests and measurement
-    harnesses (`inventory_engine/seams.py`). *backend*, when given, is served instead of
-    the one *provider* names: a harness that wraps the selected backend, such as
-    `tests/perturbed_provider.py`, passes it here. The application lifespan passes
+    *selection* is the provider to serve and where it was chosen
+    (`inventory_engine/selection.py`), the default when not given; the application
+    lifespan and `--walk` pass the process's, and the inventory routes report it as what
+    was requested. *seams* reach the provider through the sealed factory for tests and
+    measurement harnesses (`inventory_engine/seams.py`). *backend*, when given, is served
+    instead of the one *selection* names: a harness that wraps the selected backend, such
+    as `tests/perturbed_provider.py`, passes it here. The application lifespan passes
     neither.
     """
 
     def __init__(
         self,
         *,
-        provider: InventoryProvider | str = InventoryProvider.PYTHON,
+        selection: ProviderSelection | None = None,
         config: InventoryConfig | None = None,
         seams: ProviderSeams | None = None,
         backend: InventoryBackend | None = None,
     ) -> None:
         if backend is not None and seams is not None:
             raise ValueError("give seams to the backend being supplied, not beside it")
+        self.selection: ProviderSelection = (
+            selection if selection is not None else default_provider_selection()
+        )
         self.config = config if config is not None else default_inventory_config()
         self.coordinator = InventoryCoordinator(
             backend=backend
             if backend is not None
-            else create_inventory_backend(provider, seams=seams),
+            else create_inventory_backend(self.selection.provider, seams=seams),
             config=self.config,
         )
         self._root: Path | None = None
@@ -153,5 +153,4 @@ class InventoryRuntime:
 __all__ = [
     "InventoryRuntime",
     "default_inventory_config",
-    "inventory_provider_from_environment",
 ]

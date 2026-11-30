@@ -61,6 +61,15 @@ A server whose folder is the log’s directory opens no log of its own
 says why; a server whose folder only holds the directory logs, and skips the requests
 for what is inside it (`event_log.quiet_request`).
 
+Every mode that opens an inventory (serve, `--walk`, `--api`, `--show`, and
+`--check-api`, `_INVENTORY_MODES`) resolves the inventory provider in `_metab` before it
+starts anything, from `--inventory-provider`, `METABROWSER_INVENTORY_PROVIDER`, or
+`config.yml` (`_select_inventory_provider`, over `inventory_engine/selection.py`), and
+installs it for the command; serving does so once its stdin is watched.
+A name no provider has, or one not installed, is then one `Error:` line, and never a
+traceback from the lifespan;
+[Selecting a Provider](arch-inventory-provider.md#selecting-a-provider) has the rules.
+
 `--present` is a client mode, and reads ROOT without `_classified_root`, because a
 target it cannot present is a refusal it reports as data, with
 `PRESENT_REFUSED_EXIT_CODE`, rather than an `Error:` line;

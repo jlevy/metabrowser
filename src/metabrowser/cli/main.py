@@ -56,6 +56,16 @@ from metabrowser.cli.walk_cli import (
     validate_min_size,
 )
 from metabrowser.errors import CLIError
+from metabrowser.inventory_engine.selection import (
+    DEFAULT_INVENTORY_PROVIDER,
+    INVENTORY_PROVIDER_ENV,
+    INVENTORY_PROVIDER_FLAG,
+    INVENTORY_PROVIDER_SETTING,
+    apply_provider_selection,
+    parse_inventory_provider,
+    provider_choices,
+    set_provider_selection,
+)
 from metabrowser.open_in import OPEN_IN_CHOICES, OPEN_IN_ENV
 from metabrowser.server_utils import MAX_TCP_PORT
 from metabrowser.settings import DEFAULT_BROWSER_PORT
@@ -93,6 +103,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
             "checkout",
             "ref",
             "open_event_log",
+            "inventory_provider",
         }
     ),
     "walk": frozenset(
@@ -101,6 +112,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
             "stream",
             "path",
             "open_event_log",
+            "inventory_provider",
             "detail",
             "max_depth",
             "max_files",
@@ -125,6 +137,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
             "checkout",
             "ref",
             "open_event_log",
+            "inventory_provider",
         }
     ),
     "show": frozenset(
@@ -139,6 +152,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
             "checkout",
             "ref",
             "open_event_log",
+            "inventory_provider",
         }
     ),
     "check-api": frozenset(
@@ -152,6 +166,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
             "checkout",
             "ref",
             "open_event_log",
+            "inventory_provider",
         }
     ),
     "no-serve": frozenset({"log_level", "checkout"}),
@@ -221,7 +236,14 @@ _OPTION_LABELS: dict[str, str] = {
     "app_bundle_id": "--app-bundle-id",
     "open_in": "--open-in",
     "open_event_log": "--event-log",
+    "inventory_provider": INVENTORY_PROVIDER_FLAG,
 }
+
+# The modes that open an inventory, and so serve the provider `--inventory-provider`
+# chooses: each resolves the choice before its server starts (`_select_inventory_provider`).
+_INVENTORY_MODES: frozenset[str] = frozenset(
+    mode for mode, options in _MODE_OPTIONS.items() if "inventory_provider" in options
+)
 
 
 def _version_callback(ctx: typer.Context, value: bool) -> None:
@@ -239,6 +261,29 @@ def _validate_open_in(value: str | None) -> str | None:
             f"{value!r} is not one of {', '.join(OPEN_IN_CHOICES)}", param_hint="--open-in"
         )
     return value
+
+
+def _validate_inventory_provider(value: str | None) -> str | None:
+    # A name no provider has is a usage error here, as an --open-in that is no choice is;
+    # one from the environment or config.yml is the selection's typed error.
+    if value is not None and parse_inventory_provider(value) is None:
+        raise typer.BadParameter(
+            f"{value!r} is not an inventory provider this build knows; choose {provider_choices()}",
+            param_hint=INVENTORY_PROVIDER_FLAG,
+        )
+    return value
+
+
+def _select_inventory_provider(ctx: typer.Context, flag: str | None) -> None:
+    """Resolve the inventory provider this command serves and install it until it closes.
+
+    Before any server starts, so a name that no provider has, or one this environment
+    cannot construct, stops the command with one ``Error:`` line
+    (``inventory_engine/selection.py``) rather than a traceback from the server's startup.
+    """
+
+    apply_provider_selection(flag)
+    ctx.call_on_close(lambda: set_provider_selection(None))
 
 
 def _explicit_params(ctx: typer.Context) -> frozenset[str]:
@@ -609,6 +654,19 @@ def _metab(
         "~/.local/state/metabrowser), and serving opens its newest segment as spans and "
         "latencies. Applies when serving and to --api, --show, --walk, and --check-api.",
         rich_help_panel=_PANEL_SHARED,
+    ),
+    inventory_provider: str | None = typer.Option(
+        None,
+        INVENTORY_PROVIDER_FLAG,
+        metavar="NAME",
+        callback=_validate_inventory_provider,
+        help=f"The inventory engine that walks and watches ROOT: {provider_choices()}. "
+        f"Without it, the variable {INVENTORY_PROVIDER_ENV} chooses, then "
+        f"{INVENTORY_PROVIDER_SETTING} in config.yml, then the default, "
+        f"{DEFAULT_INVENTORY_PROVIDER.value}. Applies when serving, walking, and to --api, "
+        "--show, and --check-api.",
+        rich_help_panel=_PANEL_SHARED,
+        show_default=False,
     ),
     # ── Mode selectors ─────────────────────────────────────────────
     walk: bool = typer.Option(
@@ -1063,6 +1121,10 @@ def _metab(
         if mode == "serve" and not path:
             path = newest_segment(log_directory)
 
+    # Serving resolves it below, once its stdin is watched, since reading config.yml can
+    # block on a slow disk too.
+    if mode in _INVENTORY_MODES and mode != "serve":
+        _select_inventory_provider(ctx, inventory_provider)
     if mode == "serve":
         # Only the macOS app's start, held by its stdin, says the client is on this machine;
         # a browser metab opens can be a laptop's through $BROWSER, and every release's
@@ -1077,6 +1139,7 @@ def _metab(
             # startup is held on a slow disk must still stop the server. A missing ROOT
             # is a usage error found without the disk, so it is reported first.
             stop_when_stdin_closes()
+        _select_inventory_provider(ctx, inventory_provider)
         classified = _classified_root(ctx, root, mode)
         if isinstance(classified, Path):
             _refuse_checkout_on_folder(checkout)

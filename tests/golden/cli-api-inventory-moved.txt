@@ -117,6 +117,8 @@ status: 200
   "newest_mtime_ns": 0,
   "suffixes": [],
   "provider": "perturbed",
+  "provider_requested": "[PROVIDER]",
+  "provider_source": "[..]",
   "contract": "inventory-provider-v1",
   "watch_mode": "off",
   "watch_state": "off",
@@ -154,6 +156,8 @@ status: 200
     "max_files": 500000,
     "truncated": false,
     "provider": "perturbed",
+    "provider_requested": "[PROVIDER]",
+    "provider_source": "[..]",
     "contract": "inventory-provider-v1",
     "issues": [
       {

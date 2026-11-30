@@ -51,8 +51,8 @@ from metabrowser.inventory_engine.coordinator import (
     InventoryNotOpenError,
     InventoryPublicationError,
 )
-from metabrowser.inventory_engine.factory import InventoryProvider
 from metabrowser.inventory_engine.seams import ProviderSeams
+from metabrowser.inventory_engine.selection import InventoryProvider
 from metabrowser.inventory_moved import (
     INVENTORY_RETRY_AFTER_S,
     InventoryOutcome,

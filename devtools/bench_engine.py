@@ -67,12 +67,13 @@ from metabrowser.inventory_engine.contract import (
     RollupQuery,
 )
 from metabrowser.inventory_engine.coordinator import DISCOVERY_PHASES
-from metabrowser.inventory_engine.factory import (
+from metabrowser.inventory_engine.factory import create_inventory_backend
+from metabrowser.inventory_engine.runtime import default_inventory_config
+from metabrowser.inventory_engine.selection import (
+    DEFAULT_INVENTORY_PROVIDER,
     InventoryProvider,
-    create_inventory_backend,
     resolve_inventory_provider,
 )
-from metabrowser.inventory_engine.runtime import default_inventory_config
 from metabrowser.settings import (
     INVENTORY_TREE_PAGE_ROWS,
     RECENT_DEFAULT_LIMIT,
@@ -304,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     providers = [resolve_inventory_provider(name) for name in cast("list[str]", args.provider)] or [
-        InventoryProvider.PYTHON
+        DEFAULT_INVENTORY_PROVIDER
     ]
     runs: list[dict[str, Any]] = []
     for trial in range(cast("int", args.trials)):

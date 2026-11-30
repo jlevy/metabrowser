@@ -134,8 +134,8 @@ from metabrowser.inventory_engine.coordinator import (
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
     default_inventory_config,
-    inventory_provider_from_environment,
 )
+from metabrowser.inventory_engine.selection import ProviderSelectionSource, provider_selection
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
 from metabrowser.inventory_moved import inventory_outcome
 from metabrowser.settings import (
@@ -203,10 +203,7 @@ async def build_lifespan(
     )
 
     config = default_inventory_config()
-    runtime = InventoryRuntime(
-        provider=inventory_provider_from_environment(),
-        config=config,
-    )
+    runtime = InventoryRuntime(selection=provider_selection(), config=config)
     app.state.inventory_runtime = runtime
     app.state.inventory_event_bus = None
     root = root_provider()
@@ -1015,6 +1012,11 @@ class IndexMeta:
     newest_mtime_ns: int
     suffixes: list[dict[str, int | str]]
     provider: str
+    # The host's, beside the name the provider reports for itself: the provider this
+    # process was asked for and where that was chosen (`ProviderSelection` in
+    # `inventory_engine/selection.py`).
+    provider_requested: str
+    provider_source: ProviderSelectionSource
     contract: str
     watch_mode: str
     watch_state: str
@@ -1213,6 +1215,8 @@ async def _read_index_meta(
         newest_mtime_ns=newest,
         suffixes=suffixes,
         provider=diagnostics.provider,
+        provider_requested=runtime.selection.requested,
+        provider_source=runtime.selection.source,
         contract=diagnostics.contract,
         watch_mode=diagnostics.watch_mode,
         watch_state=diagnostics.watch_state,
@@ -1246,6 +1250,8 @@ def _unserved_meta(
         newest_mtime_ns=0,
         suffixes=[],
         provider=outage.provider,
+        provider_requested=runtime.selection.requested,
+        provider_source=runtime.selection.source,
         contract=outage.contract,
         watch_mode="off",
         watch_state="off",
@@ -1760,6 +1766,8 @@ async def api_capabilities(request: Request) -> JSONResponse:
             "max_files": meta.max_files,
             "truncated": meta.truncated,
             "provider": meta.provider,
+            "provider_requested": meta.provider_requested,
+            "provider_source": meta.provider_source,
             "contract": meta.contract,
             "issues": meta.issues,
         },

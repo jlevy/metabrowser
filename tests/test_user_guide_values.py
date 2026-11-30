@@ -51,7 +51,7 @@ from metabrowser.git.log import TRUNK_BRANCH_NAMES, TRUNK_REMOTES
 from metabrowser.git.process import ACQUISITION_MINIMUM
 from metabrowser.gz_io import GZIP_SUFFIX, ZLIB_SUFFIX
 from metabrowser.home import application_cache, configuration_directory
-from metabrowser.inventory_engine.factory import InventoryProvider
+from metabrowser.inventory_engine.selection import InventoryProvider
 from metabrowser.logutil.parsing import registered_log_adapters
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 from metabrowser.settings import (
@@ -336,7 +336,7 @@ def stated_values() -> list[Stated]:
         Stated(
             "docs/command-line.md",
             "the inventory engines",
-            r"this build ships `(\w+)` alone, the default",
+            r"^This build knows `(\w+)` alone, the default\.$",
             tuple(provider.value for provider in InventoryProvider),
         ),
         Stated(

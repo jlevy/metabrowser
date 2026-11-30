@@ -95,8 +95,9 @@ from metabrowser.inventory_engine.contract import (
     native_inventory_name,
     require_canonical_inventory_path,
 )
-from metabrowser.inventory_engine.factory import InventoryProvider, create_inventory_backend
+from metabrowser.inventory_engine.factory import create_inventory_backend
 from metabrowser.inventory_engine.seams import DiscoveryGate, ProviderSeams
+from metabrowser.inventory_engine.selection import InventoryProvider, provider_availability
 from metabrowser.wire_models import validate_rollup_result
 from tests.inventory_harness import next_registry_revision, selected_inventory_provider
 from tests.perturbed_provider import Perturbation, PerturbedBackend
@@ -348,15 +349,31 @@ def _provider_pin_golden(provider: InventoryProvider) -> Path:
     return GOLDEN_DIR / f"cli-api-provider-{provider.value}.tryscript.md"
 
 
-def test_each_shipped_provider_has_the_one_golden_that_pins_its_name() -> None:
+def test_each_installed_provider_has_the_one_golden_that_pins_its_name() -> None:
     """The goldens match the provider as `[PROVIDER]`, so they pass against any provider.
 
     That leaves each name to one transcript per provider, which selects it and pins it.
     A literal name anywhere else would fail every run against another provider for a
     difference that is not a defect.
+
+    The rule for which providers must have that transcript: every provider in the default
+    install (`ProviderAvailability.optional` false in `inventory_engine/selection.py`),
+    whatever this environment holds, and an optional one, which a package extra adds,
+    only where it is installed. A transcript cannot pass without its provider, so an
+    optional provider's runs in the lane that installs it; the default environment does
+    not require one it cannot run.
     """
 
+    required: list[InventoryProvider] = []
     for provider in InventoryProvider:
+        availability = provider_availability(provider)
+        assert availability.installed or availability.optional, (
+            f"{provider.value} is part of every install, so it is always installed"
+        )
+        if availability.installed:
+            required.append(provider)
+    assert required, "the default install carries at least one provider"
+    for provider in required:
         text = _provider_pin_golden(provider).read_text(encoding="utf-8")
         assert f'  METABROWSER_INVENTORY_PROVIDER: "{provider.value}"\n' in text
         assert f'  "provider": "{provider.value}",\n' in text
@@ -366,8 +383,9 @@ def test_each_shipped_provider_has_the_one_golden_that_pins_its_name() -> None:
             continue
         text = path.read_text(encoding="utf-8")
         for provider in InventoryProvider:
-            for literal in (f'"provider": "{provider.value}"', f'"provider":"{provider.value}"'):
-                assert literal not in text, f"{path.name} pins {literal}; match [PROVIDER]"
+            for key in ("provider", "provider_requested"):
+                for literal in (f'"{key}": "{provider.value}"', f'"{key}":"{provider.value}"'):
+                    assert literal not in text, f"{path.name} pins {literal}; match [PROVIDER]"
 
 
 def test_lifecycle_transition_graph_is_explicit_and_terminal() -> None:

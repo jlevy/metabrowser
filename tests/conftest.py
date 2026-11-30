@@ -440,6 +440,18 @@ def _reset_capabilities() -> Generator[None, None, None]:  # pyright: ignore[rep
     set_capabilities(DEFAULT_CAPABILITIES)
 
 
+@pytest.fixture(autouse=True)
+def _reset_provider_selection() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Keep the inventory provider a mode installed from reaching the next test, which
+    then resolves its own from the environment, as an application started without the
+    command line does (`inventory_engine/selection.py`)."""
+    from metabrowser.inventory_engine.selection import set_provider_selection
+
+    set_provider_selection(None)
+    yield
+    set_provider_selection(None)
+
+
 @pytest.fixture
 def keeps_origin_store(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let an application in process keep a store of its checkout's origin, as one does

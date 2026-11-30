@@ -124,6 +124,30 @@
       "record": "config",
       "changes": [{ "path": ["present_browser"], "value": "no" }],
       "expect": "invalid"
+    },
+    {
+      "name": "config-inventory-provider-is-a-known-name",
+      "record": "config",
+      "changes": [{ "path": ["inventory_provider"], "value": "python" }],
+      "expect": "valid"
+    },
+    {
+      "name": "config-inventory-provider-may-be-null",
+      "record": "config",
+      "changes": [{ "path": ["inventory_provider"], "value": null }],
+      "expect": "valid"
+    },
+    {
+      "name": "config-inventory-provider-must-be-a-known-name",
+      "record": "config",
+      "changes": [{ "path": ["inventory_provider"], "value": "nope" }],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-inventory-provider-is-spelled-exactly",
+      "record": "config",
+      "changes": [{ "path": ["inventory_provider"], "value": "Python" }],
+      "expect": "invalid"
     }
   ]
 }

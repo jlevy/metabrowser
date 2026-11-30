@@ -50,8 +50,8 @@ from metabrowser.inventory_engine.contract import (
 from metabrowser.inventory_engine.runtime import (
     InventoryRuntime,
     default_inventory_config,
-    inventory_provider_from_environment,
 )
+from metabrowser.inventory_engine.selection import provider_selection
 from metabrowser.inventory_engine.tree_page_assembly import (
     TreePageQuery,
     assemble_tree_pages,
@@ -408,7 +408,7 @@ async def build_tree_envelope(
         budget=DiscoveryBudget(max_files=max_files),
         watch_mode="off",
     )
-    runtime = InventoryRuntime(provider=inventory_provider_from_environment(), config=config)
+    runtime = InventoryRuntime(selection=provider_selection(), config=config)
     await runtime.open(root)
     try:
         deadline = asyncio.get_running_loop().time() + timeout

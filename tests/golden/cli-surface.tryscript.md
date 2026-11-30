@@ -56,114 +56,133 @@ $ metab --help
 │ --help             Show this message and exit.                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Shared by multiple modes (each option names its modes) ─────────────────────╮
-│ --cache-dir                PATH              Exact cache directory;          │
-│                                              overrides METABROWSER_CACHE_DIR │
-│                                              and XDG_CACHE_HOME.             │
-│ --config-dir               PATH              Exact configuration directory;  │
-│                                              overrides                       │
-│                                              METABROWSER_CONFIG_DIR and      │
-│                                              XDG_CONFIG_HOME.                │
-│ --checkout                 PATH              Borrow objects from this        │
-│                                              checkout of the Git source      │
-│                                              instead of cloning, so only     │
-│                                              what it lacks is fetched.       │
-│                                              Remembered from then on; never  │
-│                                              written to. Applies when        │
-│                                              serving, --api, --show,         │
-│                                              --check-api, and --no-serve on  │
-│                                              a Git source.                   │
-│ --ref                      NAME              Open a local checkout on this   │
-│                                              branch, tag, remote-tracking    │
-│                                              branch, or commit ID, read from │
-│                                              its Git objects, where it would │
-│                                              open on its working tree.       │
-│                                              Nothing is checked out or       │
-│                                              written. ROOT must be the       │
-│                                              repository's root. Applies when │
-│                                              serving and to --api, --show,   │
-│                                              and --check-api.                │
-│ --event-log                                  Open Metabrowser's own event    │
-│                                              log: ROOT is the directory a    │
-│                                              served metab writes it to       │
-│                                              (under METABROWSER_STATE_DIR,   │
-│                                              else                            │
-│                                              XDG_STATE_HOME/metabrowser,     │
-│                                              else                            │
-│                                              ~/.local/state/metabrowser),    │
-│                                              and serving opens its newest    │
-│                                              segment as spans and latencies. │
-│                                              Applies when serving and to     │
-│                                              --api, --show, --walk, and      │
-│                                              --check-api.                    │
-│ --path                     TEXT              Serve and present: relative     │
-│                                              path from ROOT to select on     │
-│                                              launch. Walk: subtree for a     │
-│                                              JSON/YAML all-at-once tree      │
-│                                              envelope. Remote: remote        │
-│                                              directory to serve (required).  │
-│ --no-open                                    Don't auto-open the browser     │
-│                                              (serve and remote modes).       │
-│ --plugins-dir              PATH              Extra plugin directory; each    │
-│                                              subdirectory containing         │
-│                                              manifest.toml is loaded. May be │
-│                                              passed multiple times. Combines │
-│                                              additively with the             │
-│                                              METABROWSER_PLUGINS_DIRS env    │
-│                                              var (env-var dirs first, then   │
-│                                              CLI; deduped). Applies when     │
-│                                              serving, checking APIs, issuing │
-│                                              --api or --show, and to the     │
-│                                              plugin modes.                   │
-│ --log-level                LEVEL             Log verbosity: DEBUG, INFO,     │
-│                                              WARNING, ERROR, CRITICAL. DEBUG │
-│                                              traces the inventory walker     │
-│                                              (rewalk targets + resolved      │
-│                                              paths). Overrides               │
-│                                              METABROWSER_LOG_LEVEL. Applies  │
-│                                              when serving, walking, issuing  │
-│                                              --api or --show, checking APIs, │
-│                                              or acquiring with --no-serve.   │
-│ --untrusted                                  Conservative content-trust      │
-│                                              profile: turn active content    │
-│                                              off, as --no-active-content     │
-│                                              does, and keep mutations off.   │
-│                                              Individual flags override it.   │
-│                                              Env: METAB_UNTRUSTED=1. Applies │
-│                                              when serving and to --api,      │
-│                                              --show, and --check-api.        │
-│ --no-active-content                          Turn active content off:        │
-│                                              Markdown renders as inert       │
-│                                              markup, the page carries a      │
-│                                              strict Content-Security-Policy, │
-│                                              and /raw omits allow-scripts    │
-│                                              from its sandbox. Env:          │
-│                                              METAB_ACTIVE_CONTENT=0. Applies │
-│                                              when serving and to --api,      │
-│                                              --show, and --check-api.        │
-│ --allow-edits                                Publish the mutations           │
-│                                              capability as on. No write      │
-│                                              route consumes it yet. Env:     │
-│                                              METAB_ALLOW_EDITS=1. Overrides  │
-│                                              --untrusted for mutations.      │
-│                                              Applies when serving and to     │
-│                                              --api, --show, and --check-api. │
-│ --format                   FORMAT            Output format: text (human      │
-│                                              report) | json | yaml. Walk and │
-│                                              diff: json/yaml dump the exact  │
-│                                              data the browser consumes.      │
-│                                              Show: json reports the four     │
-│                                              layers as an object. Present:   │
-│                                              json prints the target or the   │
-│                                              report as one object. Api: json │
-│                                              or yaml prints the envelope     │
-│                                              alone, so stdout parses; unset  │
-│                                              prints the route and status     │
-│                                              above it, as JSON.              │
-│                                              [default: text]                 │
-│ --index-timeout            SECONDS [x>=0.1]  Maximum time to wait for the    │
-│                                              inventory to finish. Applies to │
-│                                              --api, --show, and --check-api. │
-│                                              [default: 60.0]                 │
+│ --cache-dir                 PATH              Exact cache directory;         │
+│                                               overrides                      │
+│                                               METABROWSER_CACHE_DIR and      │
+│                                               XDG_CACHE_HOME.                │
+│ --config-dir                PATH              Exact configuration directory; │
+│                                               overrides                      │
+│                                               METABROWSER_CONFIG_DIR and     │
+│                                               XDG_CONFIG_HOME.               │
+│ --checkout                  PATH              Borrow objects from this       │
+│                                               checkout of the Git source     │
+│                                               instead of cloning, so only    │
+│                                               what it lacks is fetched.      │
+│                                               Remembered from then on; never │
+│                                               written to. Applies when       │
+│                                               serving, --api, --show,        │
+│                                               --check-api, and --no-serve on │
+│                                               a Git source.                  │
+│ --ref                       NAME              Open a local checkout on this  │
+│                                               branch, tag, remote-tracking   │
+│                                               branch, or commit ID, read     │
+│                                               from its Git objects, where it │
+│                                               would open on its working      │
+│                                               tree. Nothing is checked out   │
+│                                               or written. ROOT must be the   │
+│                                               repository's root. Applies     │
+│                                               when serving and to --api,     │
+│                                               --show, and --check-api.       │
+│ --event-log                                   Open Metabrowser's own event   │
+│                                               log: ROOT is the directory a   │
+│                                               served metab writes it to      │
+│                                               (under METABROWSER_STATE_DIR,  │
+│                                               else                           │
+│                                               XDG_STATE_HOME/metabrowser,    │
+│                                               else                           │
+│                                               ~/.local/state/metabrowser),   │
+│                                               and serving opens its newest   │
+│                                               segment as spans and           │
+│                                               latencies. Applies when        │
+│                                               serving and to --api, --show,  │
+│                                               --walk, and --check-api.       │
+│ --inventory-provider        NAME              The inventory engine that      │
+│                                               walks and watches ROOT:        │
+│                                               python. Without it, the        │
+│                                               variable                       │
+│                                               METABROWSER_INVENTORY_PROVIDER │
+│                                               chooses, then                  │
+│                                               inventory_provider in          │
+│                                               config.yml, then the default,  │
+│                                               python. Applies when serving,  │
+│                                               walking, and to --api, --show, │
+│                                               and --check-api.               │
+│ --path                      TEXT              Serve and present: relative    │
+│                                               path from ROOT to select on    │
+│                                               launch. Walk: subtree for a    │
+│                                               JSON/YAML all-at-once tree     │
+│                                               envelope. Remote: remote       │
+│                                               directory to serve (required). │
+│ --no-open                                     Don't auto-open the browser    │
+│                                               (serve and remote modes).      │
+│ --plugins-dir               PATH              Extra plugin directory; each   │
+│                                               subdirectory containing        │
+│                                               manifest.toml is loaded. May   │
+│                                               be passed multiple times.      │
+│                                               Combines additively with the   │
+│                                               METABROWSER_PLUGINS_DIRS env   │
+│                                               var (env-var dirs first, then  │
+│                                               CLI; deduped). Applies when    │
+│                                               serving, checking APIs,        │
+│                                               issuing --api or --show, and   │
+│                                               to the plugin modes.           │
+│ --log-level                 LEVEL             Log verbosity: DEBUG, INFO,    │
+│                                               WARNING, ERROR, CRITICAL.      │
+│                                               DEBUG traces the inventory     │
+│                                               walker (rewalk targets +       │
+│                                               resolved paths). Overrides     │
+│                                               METABROWSER_LOG_LEVEL. Applies │
+│                                               when serving, walking, issuing │
+│                                               --api or --show, checking      │
+│                                               APIs, or acquiring with        │
+│                                               --no-serve.                    │
+│ --untrusted                                   Conservative content-trust     │
+│                                               profile: turn active content   │
+│                                               off, as --no-active-content    │
+│                                               does, and keep mutations off.  │
+│                                               Individual flags override it.  │
+│                                               Env: METAB_UNTRUSTED=1.        │
+│                                               Applies when serving and to    │
+│                                               --api, --show, and             │
+│                                               --check-api.                   │
+│ --no-active-content                           Turn active content off:       │
+│                                               Markdown renders as inert      │
+│                                               markup, the page carries a     │
+│                                               strict                         │
+│                                               Content-Security-Policy, and   │
+│                                               /raw omits allow-scripts from  │
+│                                               its sandbox. Env:              │
+│                                               METAB_ACTIVE_CONTENT=0.        │
+│                                               Applies when serving and to    │
+│                                               --api, --show, and             │
+│                                               --check-api.                   │
+│ --allow-edits                                 Publish the mutations          │
+│                                               capability as on. No write     │
+│                                               route consumes it yet. Env:    │
+│                                               METAB_ALLOW_EDITS=1. Overrides │
+│                                               --untrusted for mutations.     │
+│                                               Applies when serving and to    │
+│                                               --api, --show, and             │
+│                                               --check-api.                   │
+│ --format                    FORMAT            Output format: text (human     │
+│                                               report) | json | yaml. Walk    │
+│                                               and diff: json/yaml dump the   │
+│                                               exact data the browser         │
+│                                               consumes. Show: json reports   │
+│                                               the four layers as an object.  │
+│                                               Present: json prints the       │
+│                                               target or the report as one    │
+│                                               object. Api: json or yaml      │
+│                                               prints the envelope alone, so  │
+│                                               stdout parses; unset prints    │
+│                                               the route and status above it, │
+│                                               as JSON.                       │
+│                                               [default: text]                │
+│ --index-timeout             SECONDS [x>=0.1]  Maximum time to wait for the   │
+│                                               inventory to finish. Applies   │
+│                                               to --api, --show, and          │
+│                                               --check-api.                   │
+│                                               [default: 60.0]                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Modes (default: serve ROOT) ────────────────────────────────────────────────╮
 │ --walk                        Walk ROOT with the inventory walker and dump   │

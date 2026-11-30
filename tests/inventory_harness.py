@@ -1,7 +1,7 @@
 """Application-owned inventory runtime helpers for integration tests.
 
-The harness serves whichever provider `METABROWSER_INVENTORY_PROVIDER` selects, the
-variable the application lifespan reads, through the sealed factory, so every module
+The harness serves whichever provider `METABROWSER_INVENTORY_PROVIDER` selects, resolved
+as the application lifespan resolves it, through the sealed factory, so every module
 that opens inventory through it runs against any shipped provider unchanged. A test
 that needs to hold a provider at a known point passes `ProviderSeams`
 (`inventory_engine/seams.py`) rather than patching one provider's internals, and one
@@ -21,23 +21,20 @@ from types import SimpleNamespace
 
 from metabrowser.events_route import _EventBus
 from metabrowser.inventory_engine.contract import InventoryBackend, InventoryConfig, LifecyclePhase
-from metabrowser.inventory_engine.factory import (
-    InventoryProvider,
-    create_inventory_backend,
-    resolve_inventory_provider,
-)
-from metabrowser.inventory_engine.runtime import (
-    InventoryRuntime,
-    default_inventory_config,
-    inventory_provider_from_environment,
-)
+from metabrowser.inventory_engine.factory import create_inventory_backend
+from metabrowser.inventory_engine.runtime import InventoryRuntime, default_inventory_config
 from metabrowser.inventory_engine.seams import ProviderSeams
+from metabrowser.inventory_engine.selection import InventoryProvider, resolve_provider_selection
 
 
 def selected_inventory_provider() -> InventoryProvider:
-    """The provider the environment selects, resolved as the application lifespan does."""
+    """The provider the environment selects, resolved as the application lifespan does.
 
-    return resolve_inventory_provider(inventory_provider_from_environment())
+    Each test has a configuration directory of its own with no ``config.yml``
+    (``tests/conftest.py``), so only the variable chooses here.
+    """
+
+    return resolve_provider_selection().provider
 
 
 @dataclass(frozen=True, slots=True)

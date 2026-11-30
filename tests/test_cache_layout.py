@@ -40,7 +40,7 @@ from metabrowser.cache.layout import (
     read_layout,
 )
 from metabrowser.cache.locks import application_cache_lock
-from metabrowser.cache.paths import CONFIG_MAX_BYTES
+from metabrowser.cache.paths import CONFIG_MAX_BYTES, CONFIG_RECORD
 from metabrowser.cache.records import CacheLayout
 from metabrowser.cli.main import _app
 from metabrowser.home import (
@@ -232,8 +232,10 @@ def _home_variants(tmp_path: Path) -> dict[str, Path]:
 # Nothing a folder's server does may call these at all.
 _FORBIDDEN_CALLS = ("application_cache", "ensure_home", "validate_private_home")
 # These reach the cache and the configuration directory alike, and serving a folder uses
-# them for one thing: its entry in the recent targets list, in the configuration
-# directory. So each is refused only for the cache.
+# them for two things: its entry in the recent targets list, in the configuration
+# directory, and a read-only open of `config.yml` there for the inventory provider it
+# serves (`inventory_engine/selection.py`). So each is refused for the cache, and in the
+# configuration directory for anything else.
 # What a folder's serve may name in the configuration directory: the directory itself,
 # the list, its lock, and the temporary file an atomic write of the list renames.
 _RECENT_TARGET_ENTRY = re.compile(
@@ -291,10 +293,16 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
             if home == chosen or chosen in home.parents:
                 calls.append(name)
                 raise AssertionError(f"local browsing called metabrowser.home.{name} on the cache")
-            # In the configuration directory, only the list's own files: a read of
-            # `config.yml` fails here as it did when every such call was refused.
+            # In the configuration directory, only the list's own files, and a read of
+            # `config.yml` that can create nothing: the inventory provider's setting.
             entry = args[0] if args else kwargs.get("relative_path", "")
-            if home == config and not _RECENT_TARGET_ENTRY.fullmatch(entry):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            reads_config = (
+                name == "open_private_file"
+                and entry == CONFIG_RECORD
+                and not flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR | os.O_TRUNC)
+            )
+            if home == config and not (_RECENT_TARGET_ENTRY.fullmatch(entry) or reads_config):
                 calls.append(f"{name}:{entry}")
                 raise AssertionError(
                     f"local browsing called metabrowser.home.{name} for {entry!r} in the "
@@ -377,11 +385,13 @@ def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
     assert '"tree"' in result.stdout
     loaded = json.loads(result.stderr.rpartition("loaded-modules:")[2])
     # The server registers the /api/cache/ route table, which imports the rest of the
-    # cache and the application home only inside a cache request. A folder's serve
-    # loads nothing else of the cache: not the lender a mirror borrows through, whose
-    # reads of a checkout's files have no business on a plain folder.
+    # cache only inside a cache request. A folder's serve loads nothing else of the cache:
+    # not the lender a mirror borrows through, whose reads of a checkout's files have no
+    # business on a plain folder. It does load the owner-only helpers, which read the
+    # inventory provider from `config.yml` when no flag or variable chooses one
+    # (`inventory_engine/selection.py`), and create nothing.
     assert "metabrowser.cache.lender" not in loaded
-    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes"]
+    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes", "metabrowser.home"]
     assert _snapshot(tmp_path) == before
 
 

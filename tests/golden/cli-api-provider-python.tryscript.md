@@ -8,17 +8,31 @@ env:
   METABROWSER_PLUGINS_DIRS: ""
   METABROWSER_LOG_LEVEL: "WARNING"
   METABROWSER_INVENTORY_PROVIDER: "python"
+  METABROWSER_CONFIG_DIR: "/tmp/metabrowser-provider-golden-never-created/config"
+patterns:
+  ROOT_ARG: '\[ROOT\]'
 before: >-
   mkdir -p root &&
   printf 'one\n' > root/one.txt &&
-  touch -t 202311142213.20 root/one.txt root
+  touch -t 202311142213.20 root/one.txt root &&
+  mkdir -m 700 conf badconf &&
+  printf 'config:\n  inventory_provider: python\n' > conf/config.yml &&
+  printf 'config:\n  inventory_provider: nope\n' > badconf/config.yml &&
+  chmod 600 conf/config.yml badconf/config.yml
 ---
-# Golden tests: the Python provider names itself
+# Golden tests: the Python provider names itself, and how it was chosen
 
-Every other transcript matches the inventory provider’s name as `[PROVIDER]`, so the
-goldens run against whichever provider `METABROWSER_INVENTORY_PROVIDER` selects.
+Every other transcript matches the inventory provider’s name as `[PROVIDER]`, and where
+it was chosen as `[..]`, so the goldens run against whichever provider
+`METABROWSER_INVENTORY_PROVIDER` selects.
 This one selects the Python provider itself and pins the name the inventory routes
-report for it; each shipped provider has a transcript like it.
+report for it; each provider in the default install has a transcript like it.
+
+The frontmatter selects it with the variable and names a configuration directory that
+does not exist, so no `config.yml` is read unless a command names one: `conf` sets
+`inventory_provider: python`, and `badconf` sets a name no provider has.
+Only the `config` mapping is read for the choice, so these files hold nothing else.
+An empty variable counts as unset.
 
 ## Test: index progress names the provider
 
@@ -38,4 +52,292 @@ status: 200
   "issues": []
 }
 ? 0
+```
+
+## Test: index metadata names what was requested and where
+
+`provider` is the name the provider reports for itself; `provider_requested` and
+`provider_source` are the host’s, the provider this process was asked for and where that
+was chosen: `flag`, `environment`, `config`, or `default`.
+
+```console
+$ metab root --api /api/index/meta
+api: /api/index/meta
+status: 200
+{
+  "status": "done",
+  "indexed_files": 1,
+  "indexed_dirs": 1,
+  "max_files": 500000,
+  "truncated": false,
+  "complete": true,
+  "oldest_mtime_ns": 1700000000000000000,
+  "newest_mtime_ns": 1700000000000000000,
+  "suffixes": [
+    {
+      "ext": ".txt",
+      "count": 1
+    }
+  ],
+  "provider": "python",
+  "provider_requested": "python",
+  "provider_source": "environment",
+  "contract": "inventory-provider-v1",
+  "watch_mode": "[..]",
+  "watch_state": "[..]",
+  "watch_reason": "[..]",
+  "issues": []
+}
+? 0
+```
+
+## Test: the flag beats the variable
+
+```console
+$ metab root --api /api/capabilities --inventory-provider python
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "flag",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
+```
+
+## Test: config.yml chooses when no flag or variable does
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER= METABROWSER_CONFIG_DIR=$PWD/conf metab root --api /api/index/meta
+api: /api/index/meta
+status: 200
+{
+  "status": "done",
+  "indexed_files": 1,
+  "indexed_dirs": 1,
+  "max_files": 500000,
+  "truncated": false,
+  "complete": true,
+  "oldest_mtime_ns": 1700000000000000000,
+  "newest_mtime_ns": 1700000000000000000,
+  "suffixes": [
+    {
+      "ext": ".txt",
+      "count": 1
+    }
+  ],
+  "provider": "python",
+  "provider_requested": "python",
+  "provider_source": "config",
+  "contract": "inventory-provider-v1",
+  "watch_mode": "[..]",
+  "watch_state": "[..]",
+  "watch_reason": "[..]",
+  "issues": []
+}
+? 0
+```
+
+## Test: the variable beats config.yml, and the flag beats both
+
+The flag ignores case and surrounding space, as the variable does, and the request is
+reported in the provider names’ case.
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/conf metab root --api /api/capabilities
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "environment",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
+```
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/conf metab root --api /api/capabilities --inventory-provider PYTHON
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "flag",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
+```
+
+## Test: with nothing chosen, the default serves
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER= metab root --api /api/capabilities
+api: /api/capabilities
+status: 200
+{
+  "backends": [
+    {
+      "prefix": ".",
+      "mode": "[..]",
+      "reason": "[..]",
+      "state": "[..]"
+    }
+  ],
+  "index": {
+    "status": "done",
+    "complete": true,
+    "indexed_files": 1,
+    "max_files": 500000,
+    "truncated": false,
+    "provider": "python",
+    "provider_requested": "python",
+    "provider_source": "default",
+    "contract": "inventory-provider-v1",
+    "issues": []
+  },
+  "events": {
+    "stream": "live",
+    "reason": "[..]"
+  },
+  "capabilities": {
+    "active_content": true,
+    "mutations": false
+  }
+}
+? 0
+```
+
+## Test: a name no provider has is refused, never replaced
+
+A name from the variable or `config.yml` is one `Error:` line that names where it was
+read and the names this build knows, with status 1; one given to the flag is a usage
+error, with status 2. Nothing falls back to another provider.
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER=nope metab root --api /api/index/meta 2>&1
+Error: METABROWSER_INVENTORY_PROVIDER is not an inventory provider this build knows; set it to python, or unset it
+? 1
+```
+
+```console
+$ METABROWSER_INVENTORY_PROVIDER= METABROWSER_CONFIG_DIR=$PWD/badconf metab root --api /api/index/meta 2>&1
+Error: inventory_provider in [CWD]/badconf/config.yml is not an inventory provider this build knows (python); fix inventory_provider there, or choose with --inventory-provider or METABROWSER_INVENTORY_PROVIDER, which are read first
+? 1
+```
+
+```console
+$ metab root --api /api/index/meta --inventory-provider nope 2>&1
+Usage: metab [OPTIONS] [ROOT_ARG]
+Try 'metab --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Invalid value for --inventory-provider: 'nope' is not an inventory provider  │
+│ this build knows; choose python                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+? 2
+```
+
+## Test: the flag and the variable are read before config.yml
+
+So either one still chooses while the file names no provider.
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/badconf metab root --api /api/index/progress --format json
+{
+  "status": "done",
+  "indexed_files": 1,
+  "max_files": 500000,
+  "truncated": false,
+  "complete": true,
+  "active": false,
+  "provider": "python",
+  "contract": "inventory-provider-v1",
+  "issues": []
+}
+? 0
+```
+
+## Test: the flag applies only to a mode that opens an inventory
+
+```console
+$ metab --doctor --inventory-provider python 2>&1
+Usage: metab [OPTIONS] [ROOT_ARG]
+Try 'metab --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ --inventory-provider not valid with --doctor                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+? 2
 ```

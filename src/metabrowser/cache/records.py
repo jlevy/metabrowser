@@ -38,6 +38,7 @@ from metabrowser.cache.identity import (
     slug_matches_identity,
     source_identity,
 )
+from metabrowser.inventory_engine.selection import InventoryProviderName
 from metabrowser.open_in import OpenInChoice
 
 CONFIG_CONTRACT_ID: Final = "metabrowser.config:ApplicationConfig/v1"
@@ -196,11 +197,16 @@ class ApplicationConfig(_UserRecord):
     """Whether ``--present`` may start a server for a browser
     (:func:`metabrowser.open_in.browser_delivery_allowed`), a setting only the user
     writes and no flag overrides; absent, which allows it."""
+    inventory_provider: InventoryProviderName | None = None
+    """The inventory provider a mode that opens an inventory serves
+    (``inventory_engine/selection.py``), a setting only the user writes, which
+    ``--inventory-provider`` and ``METABROWSER_INVENTORY_PROVIDER`` override; absent,
+    which serves ``DEFAULT_INVENTORY_PROVIDER``."""
 
     @model_serializer(mode="wrap")
     def _unset_settings_have_no_key(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         dumped = cast(dict[str, Any], handler(self))
-        for setting in ("open_in", "present_browser"):
+        for setting in ("open_in", "present_browser", "inventory_provider"):
             if dumped.get(setting) is None:
                 dumped.pop(setting, None)
         return dumped

@@ -82,9 +82,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
 
+from metabrowser.inventory_engine.selection import DEFAULT_INVENTORY_PROVIDER, InventoryProvider
+
 REPO = Path(__file__).resolve().parent.parent
 PROBE_PATH = Path(__file__).resolve().parent / "bench-browser-probe.js"
-INVENTORY_PROVIDERS = ("python",)
+# The `--provider` choices: every provider this checkout knows, so registering one in the
+# enum registers it here.
+INVENTORY_PROVIDERS = tuple(provider.value for provider in InventoryProvider)
 INVENTORY_CONTRACT = "inventory-provider-v1"
 
 # The bounds the folder Overview actually asks for. Measuring a shape the
@@ -1533,8 +1537,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider",
         choices=INVENTORY_PROVIDERS,
-        default="python",
-        help="inventory provider under test (default python)",
+        default=DEFAULT_INVENTORY_PROVIDER.value,
+        help=f"inventory provider under test (default {DEFAULT_INVENTORY_PROVIDER.value})",
     )
     parser.add_argument("--corpus-dir", type=Path, default=None, help="where to build the tree")
     parser.add_argument("--clients", type=int, default=8, help="concurrent clients (default 8)")

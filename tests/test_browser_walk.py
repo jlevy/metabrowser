@@ -26,6 +26,7 @@ from metabrowser import walker
 from metabrowser.inventory_engine.providers.python_inventory import (
     _PythonInventoryStore as PythonInventoryStore,
 )
+from metabrowser.inventory_engine.selection import UnknownInventoryProviderError
 from metabrowser.walk import (
     build_tree_envelope,
     collect_stream,
@@ -417,5 +418,7 @@ def test_tree_dump_honors_inventory_provider_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("METABROWSER_INVENTORY_PROVIDER", "unavailable-provider")
-    with pytest.raises(ValueError, match="unavailable-provider"):
+    with pytest.raises(
+        UnknownInventoryProviderError, match="METABROWSER_INVENTORY_PROVIDER is not an inventory"
+    ):
         asyncio.run(build_tree_envelope(tmp_path))

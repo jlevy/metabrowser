@@ -159,10 +159,13 @@ The inventory provider is a value of this kind on purpose.
 The goldens, `tests/inventory_harness.py`, and the provider conformance registry all
 serve the provider `METABROWSER_INVENTORY_PROVIDER` selects, so one suite runs against
 each shipped provider.
-A transcript therefore matches the provider’s name as `[PROVIDER]`, and
-`cli-api-provider-<name>.tryscript.md` selects each provider and pins its name, which
-`tests/test_inventory_provider_contract.py::test_each_shipped_provider_has_the_one_golden_that_pins_its_name`
-checks.
+A transcript therefore matches the provider’s name, and the name the host reports was
+requested, as `[PROVIDER]`, and where it was chosen as `[..]`.
+`cli-api-provider-<name>.tryscript.md` selects each provider and pins its name and each
+source of the choice.
+`tests/test_inventory_provider_contract.py::test_each_installed_provider_has_the_one_golden_that_pins_its_name`
+checks that each provider in the default install has one, and an optional provider
+wherever it is installed, since its transcript cannot pass without it.
 
 A payload that repeats is shown once, and a marker stands where it repeats.
 Each marker is written after comparing, so what stopped repeating is printed.

@@ -49,9 +49,11 @@ uv --config-file uv.toml run --frozen python -m devtools.bench_serving \
     --markdown .bench/benchmark-python-100000.json .bench/benchmark-python-300000.json
 ```
 
-When another inventory provider is registered in `INVENTORY_PROVIDERS` (in
-`devtools/bench_serving.py`), `make benchmark BENCHMARK_PROVIDER=<name>` runs the same
-command with `--provider`, and its rows go beside the ones below.
+When another inventory provider is registered in `InventoryProvider`
+(`inventory_engine/selection.py`), from which `INVENTORY_PROVIDERS` in
+`devtools/bench_serving.py` takes its `--provider` choices,
+`make benchmark BENCHMARK_PROVIDER=<name>` runs the same command with `--provider`, and
+its rows go beside the ones below.
 
 ## Results
 

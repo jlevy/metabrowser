@@ -32,10 +32,11 @@ restores them so `make golden-update` is a single reviewable step:
   available, and how far selection had got when the request landed
 * `[COUNT]` for the engine sequence in the pending-tally diagnostic, which counts
   internal change batches
-* `[PROVIDER]` for the inventory provider's name, in a transcript whose frontmatter
+* `[PROVIDER]` for the inventory provider's name, and for the name the host reports was
+  requested, and `[..]` for where that was chosen, in a transcript whose frontmatter
   defines that pattern, so it passes against whichever provider
-  `METABROWSER_INVENTORY_PROVIDER` selects; a transcript that does not define it, such
-  as `cli-api-provider-python.tryscript.md`, pins the name
+  `METABROWSER_INVENTORY_PROVIDER` or a `config.yml` selects; a transcript that does not
+  define it, such as `cli-api-provider-python.tryscript.md`, pins all three
 
 Given files or glob patterns, it restores them in those alone, as
 `make golden-update ONLY=...` passes the transcripts it rewrote; given none, in every
@@ -192,11 +193,15 @@ FIXUPS: list[tuple[str, str]] = [
     ),
 ]
 
-# The inventory provider's name, in JSON and in the compact JSON of a log line. Applied
-# only to a transcript whose frontmatter defines `PROVIDER` (`_PROVIDER_PATTERN`), so the
-# per-provider transcripts that pin a name keep it literal.
+# The inventory provider's name, in JSON and in the compact JSON of a log line, and the
+# name the host reports was requested beside it. Applied only to a transcript whose
+# frontmatter defines `PROVIDER` (`_PROVIDER_PATTERN`), so the per-provider transcripts
+# that pin a name keep it literal. Where the request was chosen follows whatever chose
+# it, the variable in a lane that sets one and otherwise the default, so it is elided
+# there too.
 _PROVIDER_PATTERN = re.compile(r"^  PROVIDER: ", re.MULTILINE)
-_PROVIDER_NAME = re.compile(r'("provider": ?")[a-z][a-z0-9_-]*(")')
+_PROVIDER_NAME = re.compile(r'("provider(?:_requested)?": ?")[a-z][a-z0-9_-]*(")')
+_PROVIDER_SOURCE = re.compile(r'("provider_source": ?")[a-z]+(")')
 
 # Where a transcript shows a time taken from the wall clock, each with the lines that
 # place it. The time itself is the last group.
@@ -254,6 +259,7 @@ def fix_text(text: str, *, now: datetime | None = None) -> str:
         body = re.sub(pattern, replacement, body, flags=re.MULTILINE)
     if _PROVIDER_PATTERN.search(frontmatter):
         body = _PROVIDER_NAME.sub(r"\1[PROVIDER]\2", body)
+        body = _PROVIDER_SOURCE.sub(r"\1[..]\2", body)
     for site in WALL_CLOCK_SITES:
         body = re.sub(site, lambda found: _wall_clock(found, moment), body, flags=re.MULTILINE)
     body = re.sub(r"[ \t]+$", "", body, flags=re.MULTILINE)
