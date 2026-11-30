@@ -687,7 +687,7 @@ const rollupError = (status) =>
     const shown = view.read();
     noSkeleton(shown, "a capped index");
     assert(
-      shown.distribution.includes("Only the first 3 files were scanned"),
+      shown.distribution.includes("Index coverage is incomplete (configured file limit: 3 files)"),
       `capped: ${shown.distribution}`,
     );
     transcript["a capped index says its summary is partial"] = shown;
@@ -1212,11 +1212,14 @@ const rollupError = (status) =>
     const notes = { "3 files": note(3), "1 file": note(1), "no limit named": note(undefined) };
     assert(
       notes["3 files"] ===
-        "File list incomplete. Metabrowser stopped after 3 files, so some files and folders are not shown.",
+        "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
       `the capped note: ${notes["3 files"]}`,
     );
-    assert(notes["1 file"].includes("stopped after 1 file,"), `one file: ${notes["1 file"]}`);
-    assert(notes["no limit named"].includes("its file limit"), notes["no limit named"]);
+    assert(
+      notes["1 file"].includes("configured file limit is 1 file."),
+      `one file: ${notes["1 file"]}`,
+    );
+    assert(notes["no limit named"].includes("reached a resource limit"), notes["no limit named"]);
     transcript["the file list's note on a capped index"] = notes;
   }
 

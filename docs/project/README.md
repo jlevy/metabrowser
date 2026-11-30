@@ -190,6 +190,8 @@ page. Each subsystem document below identifies the implementation and its status
   meets
 - [Mermaid diagram rendering](specs/active/plan-2026-08-21-mermaid-diagram-rendering.md):
   a draft for rendering `mermaid` fences as diagrams
+- [Global CLI settings and inventory capacity](specs/active/plan-2026-11-30-global-cli-settings.md):
+  sparse operator settings, an adjustable file discovery budget, and how to verify it
 - [End-to-end load time, from the CLI to first paint](specs/active/plan-2026-08-21-load-time-performance.md):
   on-demand assets and progressive inventory are shipped; broader load-time goals remain
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the

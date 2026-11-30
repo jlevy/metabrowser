@@ -105,7 +105,7 @@ $ node tests/dom/file-overview-session.js
   },
   "a capped index says its summary is partial": {
     "totals": "Files 2 files Ignored 1 files Total 3 files",
-    "distribution": "Python 100% Details Only the first 3 files were scanned; percentages cover those files.",
+    "distribution": "Python 100% Details Index coverage is incomplete (configured file limit: 3 files); percentages cover indexed files.",
     "caption": "Share of Total (3 files)",
     "retry": false,
     "map": "skeleton",
@@ -472,9 +472,9 @@ $ node tests/dom/file-overview-session.js
     }
   },
   "the file list's note on a capped index": {
-    "3 files": "File list incomplete. Metabrowser stopped after 3 files, so some files and folders are not shown.",
-    "1 file": "File list incomplete. Metabrowser stopped after 1 file, so some files and folders are not shown.",
-    "no limit named": "File list incomplete. Metabrowser reached its file limit, so some files and folders are not shown."
+    "3 files": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
+    "1 file": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 1 file.",
+    "no limit named": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown."
   }
 }
 ? 0

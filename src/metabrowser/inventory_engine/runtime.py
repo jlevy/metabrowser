@@ -26,18 +26,18 @@ from metabrowser.projections import (
     invalidate_path as invalidate_projection_path,
 )
 from metabrowser.settings import (
-    INVENTORY_MAX_FILES,
     SSE_BUS_INVENTORY_QUEUE_SIZE,
 )
 from metabrowser.source import RepositorySubject
+from metabrowser.user_settings import inventory_max_files
 
 
-def default_inventory_config() -> InventoryConfig:
+def default_inventory_config(*, max_files: int | None = None) -> InventoryConfig:
     """Build the provider config matching Metabrowser's current inventory scope."""
 
     return InventoryConfig(
         registry_document=load_file_type_registry_document(),
-        budget=DiscoveryBudget(max_files=INVENTORY_MAX_FILES),
+        budget=DiscoveryBudget(max_files=inventory_max_files() if max_files is None else max_files),
         hidden_allowlist=tuple(sorted((LOGS_DIR, STATE_DIR))),
         change_queue_size=SSE_BUS_INVENTORY_QUEUE_SIZE,
     )

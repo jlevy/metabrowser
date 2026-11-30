@@ -81,7 +81,7 @@ from metabrowser.git.process import (
 )
 from metabrowser.git.wire import is_full_revision
 from metabrowser.invisible_chars import display_segment
-from metabrowser.settings import INVENTORY_MAX_FILES, TEXT_PREVIEW_REQUEST_MAX_BYTES
+from metabrowser.settings import TEXT_PREVIEW_REQUEST_MAX_BYTES
 from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
     ContentHandle,
@@ -92,6 +92,7 @@ from metabrowser.source import (
     RepositorySubjectKind,
     SourceCapabilities,
 )
+from metabrowser.user_settings import inventory_max_files
 
 _B64_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 _MAILMAP_ARGS = GIT_DISABLE_MAILMAP_ARGS
@@ -125,7 +126,7 @@ _STREAM_CHUNK_BYTES: Final[int] = 1024 * 1024
 _FULL_OID: Final = re.compile(r"\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b")
 # Facts memoized per pinned source: index chrome, index facts, extensions, the
 # catalog body, and one entry per recently used filter or rollup shape. Each is
-# at most linear in INVENTORY_MAX_FILES; the largest measured, the rendered
+# at most linear in the source's discovery coverage limit; the largest measured, the rendered
 # catalog body of a 100,000-blob tree, is 9.0 MB; a filter's running totals are
 # three 8-byte sums per blob. The bound keeps a client that cycles through
 # filters and rollup shapes from growing the process.
@@ -1115,7 +1116,7 @@ def iter_ls_tree_records(payload: bytes) -> tuple[tuple[str, GitEntryKind, str, 
     return tuple(records)
 
 
-def _index_blob_records(payload: bytes) -> list[tuple[bytes, str]] | None:
+def _index_blob_records(payload: bytes, max_files: int) -> list[tuple[bytes, str]] | None:
     """Blob names and OIDs of one ``ls-tree -r`` frame. ``None`` past the index bound."""
 
     blobs: list[tuple[bytes, str]] = []
@@ -1123,7 +1124,7 @@ def _index_blob_records(payload: bytes) -> list[tuple[bytes, str]] | None:
         if kind != "blob":
             continue
         blobs.append((name, oid))
-        if len(blobs) > INVENTORY_MAX_FILES:
+        if len(blobs) > max_files:
             return None
     return blobs
 
@@ -1171,17 +1172,24 @@ class GitTreeSource:
         *,
         target: RepositoryStoreTarget,
         root_tree_oid: str,
+        max_files: int,
         max_blob_bytes: int = TEXT_PREVIEW_REQUEST_MAX_BYTES,
     ) -> None:
         self._target = target
         self._root_tree_oid = require_full_oid(root_tree_oid)
         self._max_blob_bytes = max_blob_bytes
+        self._max_files = max_files
         self._pool = _retain_pool(target)
         self._pool_released = False
         self._trees: dict[str, _CachedTree] = {}
         self._indexes: dict[str, GitBlobIndex | None] = {}
         self._derived: OrderedDict[Hashable, object] = OrderedDict()
         self._deriving: dict[Hashable, asyncio.Future[Any]] = {}
+
+    @property
+    def max_files(self) -> int:
+        """The operator-selected coverage limit fixed for this source and its caches."""
+        return self._max_files
 
     @property
     def target(self) -> RepositoryStoreTarget:
@@ -1443,7 +1451,7 @@ class GitTreeSource:
                 raise unavailable from exc
             raise
         # Parsing and sorting a whole tree is synchronous work, so it leaves the loop.
-        blobs = await asyncio.to_thread(_index_blob_records, payload)
+        blobs = await asyncio.to_thread(_index_blob_records, payload, self._max_files)
         if blobs is None:
             self._indexes[tree_oid] = None
             return None
@@ -1773,7 +1781,11 @@ async def git_revision_subject(
         policy=STORE_READ_POLICY,
     )
     tree_oid = require_full_oid(raw.decode("ascii", errors="replace").strip())
-    source = GitTreeSource(target=target, root_tree_oid=tree_oid, max_blob_bytes=max_blob_bytes)
+    # Configuration I/O and portable parsing must not stall revision navigation.
+    max_files = await asyncio.to_thread(inventory_max_files)
+    source = GitTreeSource(
+        target=target, root_tree_oid=tree_oid, max_files=max_files, max_blob_bytes=max_blob_bytes
+    )
     try:
         await source.object_info(tree_oid)
     except BaseException:

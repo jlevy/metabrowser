@@ -42,6 +42,16 @@ serializers, and views independent of the inventory engine.
 A served Git revision reaches them through the source session
 ([Source Sessions and Pins](arch-source-sessions-and-pins.md)).
 
+## Operator Settings
+
+`user_settings.py` declares the global settings exposed by `metab --settings`, with
+values read from the existing operator config rather than a served repository.
+`cli/settings_cli.py` owns listing, intentional changes, and reset; these have no HTTP
+route because a served request must not change the operator’s discovery budget.
+The [Parity Registry](arch-parity-registry.md) registers the settings model and its CLI
+transcript. The [CLI guide](../../command-line.md#global-settings) documents the sparse
+override contract and restart behavior.
+
 ## Kinds and Their Views
 
 The built-in kinds, as the manifests in `src/metabrowser/builtin_plugins/` and the

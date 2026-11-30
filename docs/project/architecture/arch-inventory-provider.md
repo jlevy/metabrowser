@@ -140,9 +140,22 @@ boundary.
 
 `DiscoveryBudget.max_files` limits how many regular files a provider discovers;
 directory rows do not count against it.
-The application sets it from `INVENTORY_MAX_FILES` in `settings.py`
-(`default_inventory_config` in `inventory_engine/runtime.py`), and that comment is where
-the value and its reason live.
+The application sets it from the effective `inventory_max_files` operator setting
+(`default_inventory_config` in `inventory_engine/runtime.py`). `INVENTORY_LIMIT` in
+`user_settings.py` declares its default, validation, help, and scope, referencing the
+built-in `INVENTORY_MAX_FILES` in `settings.py`, whose comment records its reason.
+The independent `DEFAULT_DISCOVERY_MAX_FILES` in the provider contract applies only to
+standalone provider configurations, which do not read operator configuration.
+
+The [settings CLI](../../command-line.md#global-settings) saves only explicit nondefault
+overrides in the existing operator config.
+Inventories snapshot the value when constructed; changing it requires a new inventory or
+server restart. Git revision sources snapshot the same setting for their blob index,
+cached projections, and coverage envelopes.
+Per-read page/work budgets and browser view limits remain independent.
+A higher coverage budget permits more discovery, with increased retained memory and
+startup work; it does not promise that every projection or browser view can materialize
+the full index at once.
 
 When discovery reaches the budget, a provider guarantees:
 

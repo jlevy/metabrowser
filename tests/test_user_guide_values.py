@@ -155,9 +155,12 @@ def stated_values() -> list[Stated]:
     )
     cap = f"{INVENTORY_MAX_FILES:,}"
     return [
-        Stated("README.md", "the file cap", r"Indexing stops at ([\d,]+) files", (cap,)),
+        Stated("README.md", "the file cap", r"Indexing stops at ([\d,]+) files by default", (cap,)),
         Stated(
-            "docs/browsing-files.md", "the file cap", r"The index stops at ([\d,]+) files", (cap,)
+            "docs/browsing-files.md",
+            "the file cap",
+            r"The index stops at ([\d,]+) files by default",
+            (cap,),
         ),
         Stated(
             "docs/browsing-files.md",

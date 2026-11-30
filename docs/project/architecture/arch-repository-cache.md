@@ -32,9 +32,10 @@ user-facing order is in [Storage locations](../../command-line.md#storage-locati
   An environment override must be a nonempty absolute path without `..` components, and
   a relative flag is anchored to the working directory.
 - **No side effects:** resolution creates nothing.
-  Browsing a local folder never resolves, imports, or initializes the cache, and reads
-  no `config.yml`: the server imports only the cache route table at startup
-  (`cache/routes.py`), and each handler imports the rest when it is requested.
+  Browsing a local folder never resolves, imports, or initializes the cache.
+  Its inventory setting is read through the bounded lightweight config reader, without
+  importing the cache contracts: the server imports only the cache route table at
+  startup (`cache/routes.py`), and each handler imports the rest when it is requested.
   Serving a folder writes one file in the configuration directory, its entry among the
   [recent targets](arch-recent-targets.md), through `home.py` alone;
   `test_local_browsing_in_process_never_calls_the_application_cache` holds both.
@@ -42,8 +43,12 @@ user-facing order is in [Storage locations](../../command-line.md#storage-locati
   symlinked ancestors included, so deleting the cache cannot remove configuration.
 - **Configuration is the user’s:** `config.yml` is created once by atomic create-only
   publication and is never rewritten by cache creation or migration.
-  Unknown settings and comments survive, and a file that cannot be parsed is refused,
-  never replaced. Its format version is independent of the cache’s.
+  The [settings CLI](../../command-line.md#global-settings) deliberately updates one
+  override under a lock in the configuration directory, rereads the record while holding
+  that lock, preserves unrelated keys and comments, and publishes atomically.
+  Cache creation never rewrites configuration.
+  A file that cannot be parsed is refused, never replaced.
+  Its format version is independent of the cache’s.
 - **No durable data:** a feature that needs state that cannot be rebuilt chooses a data
   directory of its own; it does not put it in the cache.
 
