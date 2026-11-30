@@ -2348,10 +2348,7 @@ def test_provider_directory_times_are_their_newest_regular_file(
     any regular file below it, at any depth, and 0 when it holds none.
 
     Neither a symlink's time nor the directory's own counts, which is why each is set
-    newer than the file here. A live change moves `newest_mtime_ns` up the ancestors.
-    `mtime_ns` is pinned at discovery only, because the Python store keeps a
-    directory's discovered `mtime_ns` through a live change: an expected failure in
-    `tests/test_python_inventory_provider.py`.
+    newer than the file here. A live change moves both up the ancestors.
     """
 
     old_ns, new_ns = 100_000_000_000, 200_000_000_000
@@ -2408,12 +2405,12 @@ def test_provider_directory_times_are_their_newest_regular_file(
         "d/empty": (0, 0),
         "d/links": (0, 0),
     }
-    assert {path: newest for path, (_mtime, newest) in changed.items()} == {
-        "": new_ns,
-        "d": new_ns,
-        "d/sub": new_ns,
-        "d/empty": 0,
-        "d/links": 0,
+    assert changed == {
+        "": (new_ns, new_ns),
+        "d": (new_ns, new_ns),
+        "d/sub": (new_ns, new_ns),
+        "d/empty": (0, 0),
+        "d/links": (0, 0),
     }
 
 

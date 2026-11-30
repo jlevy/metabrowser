@@ -1559,3 +1559,38 @@ def test_a_continuation_page_is_charged_the_rows_it_returns(tmp_path: Path) -> N
             await handle.close()
 
     asyncio.run(run())
+
+
+def test_a_live_change_moves_a_directory_mtime_with_its_newest_file(tmp_path: Path) -> None:
+    """A directory's `mtime_ns` is its newest regular file's after a live change too.
+
+    `test_provider_directory_times_are_their_newest_regular_file` pins the rule at
+    discovery and after a live change for every provider; this pins the Python store's
+    ancestor update (`_update_ancestor_aggregates`), which once moved only
+    `newest_mtime_ns`.
+    """
+
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "old.txt").write_text("old", encoding="utf-8")
+    os.utime(folder / "old.txt", ns=(100_000_000_000, 100_000_000_000))
+
+    async def run() -> tuple[int, int | None]:
+        handle = await _open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        try:
+            (folder / "new.txt").write_text("new", encoding="utf-8")
+            os.utime(folder / "new.txt", ns=(200_000_000_000, 200_000_000_000))
+            await handle.refresh(
+                RefreshRequest(observations=(RefreshObservation(path="folder/new.txt"),))
+            )
+            result = await handle.read(
+                ReadRequest(queries=(EntryQuery(query_id="folder", path="folder"),))
+            )
+            entry = result.projection("folder")
+            assert isinstance(entry, EntryProjection)
+            assert entry.entry is not None
+            return entry.entry.mtime_ns, entry.entry.newest_mtime_ns
+        finally:
+            await handle.close()
+
+    assert asyncio.run(run()) == (200_000_000_000, 200_000_000_000)
