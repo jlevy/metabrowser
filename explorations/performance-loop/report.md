@@ -158,6 +158,7 @@ against one that did.
 | exp-134 | [CLI 0.15.0 Independent Release Comparison](experiments/exp-134-cli-0150-independent-release-comparison.md) | H57 | `browser_interaction_p95_ms` | unresolved |
 | exp-135 | [CLI 0.15.0 Same-Wheel Interaction Control](experiments/exp-135-cli-0150-same-wheel-interaction-control.md) | H57 | `browser_interaction_p95_ms` | diagnostic |
 | exp-136 | [CLI 0.15.0 Interaction Phase Diagnosis](experiments/exp-136-cli-0150-interaction-phase-diagnosis.md) | H57 | `browser_interaction_p95_ms` | diagnostic |
+| exp-139 | [Local Shell Responses During and After Inventory Scanning](experiments/exp-139-local-shell-active-settled.md) | H57 | `srv_ms` | diagnostic |
 
 ## Absolute numbers, per condition
 
