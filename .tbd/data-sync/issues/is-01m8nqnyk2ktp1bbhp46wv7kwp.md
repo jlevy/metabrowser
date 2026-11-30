@@ -5,7 +5,7 @@ title: Attribute repeated relative interaction timing in CLI 0.15.0
 kind: bug
 status: in_progress
 priority: 2
-version: 12
+version: 14
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46376113377
@@ -31,6 +31,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46396737071
     at: 2026-11-30T10:11:46.265Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46398929566
+    at: 2026-11-30T10:46:43.146Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46402939033
+    at: 2026-11-30T10:46:43.148Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -40,11 +46,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T08:03:29.505Z
-updated_at: 2026-11-30T10:11:46.266Z
+updated_at: 2026-11-30T10:46:43.484Z
 started_at: 2026-11-30T08:03:30.159Z
 ---
 Exp-133 passed hard budgets, exact row and tally comparison, and the relative first-byte checks. Synthetic sentinel interaction p95 crossed 1.3x twice at 16 to 32 ms. Use the independent exp-134 repeat, a same-wheel control, and an event-phase trace to distinguish product scheduling or rendering work from quantization and browser-phase variability before release.
 
 ## Notes
 
-Exp-133 and exp-134 reproduced interaction p95 crossings; exp-135 showed same-wheel frame-duration variation; exp-136 located excess after the handler without identifying the presentation stage. The reviewed Overview optimization is merged at 996b8c10b. Exact exp-137 clears the isolated interaction crossing on its matched retry, while independent exp-138 has two retained crossings, 16→32 and 16→24, despite equal p95 medians and ranges. Both exact runs pass candidate hard budgets and rows/tallies equivalence. The release comparison remains held pending a version-specific Chrome frame trace that distinguishes feedback and fallback, or required explicit acceptance.
+Exact merged product 996b8c10b passes complete verification. The independent exp-138 timing hold follows retained interaction crossings 16→32 and 16→24 ms. The Chrome calibration established an exact native endpoint and fallback classifier. Exp-141 retained all 16 standard profiles while refusing all sidecars because the diagnostic looked up the removed sentinel. Some traces also exceeded the limit after an empty startup category list. The first five aligned captures are exploratory only. The independently checked correction runs separately as exp-142 with explicit categories, pre-removal sentinel identity and snapshot/delivery timing.
