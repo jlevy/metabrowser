@@ -40,22 +40,15 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
         #/([0-9]+(?:\.[0-9]+)*)(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?/#
 }
 
-/// The oldest `metab` this app runs, and what it tells a user whose `metab` is older.
+/// The `metab` requirement for this app build.
 ///
-/// A CLI install updates independently of the app, so this is the app's side of a
-/// versioned boundary: below the minimum the app starts no server and shows
-/// the requirement. The host-protocol version replaces it once host mode exists.
-///
-/// The contract is at the minor release: `minimumRelease` is always `X.Y.0`, at most the
-/// next minor release after the latest one, and `isReleased` stays false until it is on
-/// PyPI. "Choosing a Version" in `docs/publishing.md` has the rule and its reason, and
-/// `tests/test_macos_app_pins.py` checks it.
+/// App release preparation selects the latest published CLI, including a patch release.
+/// Below this recorded minimum the app starts no server and shows the upgrade requirement.
+/// `isReleased` stays false while a required development version is pending on PyPI.
+/// "Choosing a Version" in `docs/publishing.md` describes the release process, and
+/// `tests/test_macos_app_pins.py` checks the declared values.
 public nonisolated enum MetabRequirement {
-    /// The first native release needs the file-opening contract in `metab-contract.toml`:
-    /// the PDF view marks Open links for the app, and `/raw` supplies the media type used
-    /// to name a downloaded copy. The 0.13 series already has the identity and source-link
-    /// routes and the launch flags below.
-    public static let minimumRelease = [0, 14, 0]
+    public static let minimumRelease = [0, 15, 0]
 
     /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
     /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`

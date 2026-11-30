@@ -440,10 +440,9 @@ as `MetabrowserMinimumMetab`, which the same test holds to `minimumRelease`, so 
 doctor in a terminal can compare its `metab` with the app `--present` would open, and
 Check Setup… with the app that runs it.
 
-The floor is a minor release, raised as
-[Choosing a Version](../../publishing.md#choosing-a-version) says.
-`accepts` compares only the release segments, so a checkout’s development build of the
-floor, `X.Y.0.devN`, counts as `X.Y.0`.
+During alpha, each app release uses the latest published CLI as its floor, as described
+in [Choosing a Version](../../publishing.md#choosing-a-version).
+`accepts` compares the release segments, so a development build can meet the floor.
 
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
 inode, size, modification time, and mode), compared every `SetupWatch.interval` and when
