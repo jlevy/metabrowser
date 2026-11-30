@@ -1,13 +1,18 @@
 # Feature: Inventory Provider Refactor and fdu Adoption
 
-**Date:** 2026-08-23 (last updated 2026-11-14)
+**Date:** 2026-08-23 (last updated 2026-11-30)
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
 **Status:** Phase 1 and Checkpoint 2B shipped in v0.10.0 through #74, #99, and #101;
 Checkpoint 2A was measured.
 Checkpoints 2C and 2D (`mb-hej8`) have not started: Python is the only provider the
-factory builds.
+factory builds. The
+[revisited fdu research](../../research/research-2026-11-17-fdu-backend-revisited.md)
+re-derived them against fdu 0.6.0 on 2026-11-17, and on 2026-11-30
+[fdu Integration Groundwork](plan-2026-11-30-fdu-integration-groundwork.md) replaced
+them: it plans the rest of Phase 2, and the checklists below stay as the record of the
+earlier plan.
 
 ## Overview
 
@@ -422,6 +427,10 @@ The provider admits one active change iterator, retains bounded replay, and leav
 fan-out to the coordinator’s host stream.
 
 #### Checkpoint 2C: Add Native Projections and the Thin Adapter
+
+Superseded on 2026-11-30 by
+[fdu Integration Groundwork](plan-2026-11-30-fdu-integration-groundwork.md), which
+tracks the remaining work of Checkpoints 2C and 2D.
 
 - [ ] Add only the maintained native structures justified by Checkpoint 2A: path order,
   timestamp and catalog order, registry dimensions, fixed partitions, and navigation

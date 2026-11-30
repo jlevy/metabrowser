@@ -74,6 +74,10 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [fdu integration groundwork](specs/active/plan-2026-11-30-fdu-integration-groundwork.md):
+  the rebuilt fdu effort in four phases: Metabrowser groundwork that is safe with fdu
+  disabled, fdu core improvements, fdu semantics and observation, and a deferred
+  native-first adapter
 - [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan
   for a concise tooltip on a link that opens a page in Metabrowser, naming the object,
   its title where known, and that it opens here, with prefetch on rest, and one
@@ -184,7 +188,8 @@ page. Each subsystem document below identifies the implementation and its status
 - [Git status and working-tree diffs](specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md):
   a draft for read-only status groups and working-tree comparisons
 - [Inventory provider refactor and fdu adoption](specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
-  the Python reference provider is shipped; the fdu provider is planned
+  the Python reference provider is shipped; the rest of Phase 2 moved to the fdu
+  integration groundwork plan
 - [Pluggable inventory engine](specs/active/plan-2026-08-23-pluggable-inventory-engine.md):
   the semantic contract, test oracles, and adoption gates that every inventory engine
   meets
@@ -333,6 +338,10 @@ A research record stays here while it informs open work, and moves to
 
 ## Reviews
 
+- [fdu integration retrospective](reviews/review-2026-11-30-fdu-integration-retrospective.md):
+  why the fdu stack is rebuilt from `main`, the verdict on each earlier pull request and
+  branch, the real gaps, and the evidence, which is kept under
+  `reviews/evidence/fdu-integration-2026-11-30/`
 - [fdu backend design, two rounds](reviews/review-2026-11-17-fdu-backend-design.md): the
   findings of both review rounds of the revisited fdu research, plan, and Linux spike,
   and where each was applied

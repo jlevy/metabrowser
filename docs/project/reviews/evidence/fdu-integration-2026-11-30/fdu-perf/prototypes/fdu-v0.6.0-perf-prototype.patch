@@ -1,0 +1,727 @@
+diff --git a/crates/fdu-core/examples/mb_probe.rs b/crates/fdu-core/examples/mb_probe.rs
+new file mode 100644
+index 00000000..ba7d1750
+--- /dev/null
++++ b/crates/fdu-core/examples/mb_probe.rs
+@@ -0,0 +1,367 @@
++//! fdu-perf measurement probe (private worktree; not upstream).
++//!
++//! Opens one root as an `OpenedIndex`, waits for it to settle, attributes retained heap
++//! to components with a live-byte counting allocator, and times the native read paths a
++//! Metabrowser catalog/image/directory read uses, in pure Rust (no Python, no PyO3).
++//!
++//! Usage: mb_probe ROOT [--observe] [--journal BYTES] [--detached] [--repeats N]
++#![allow(unsafe_code, missing_docs, clippy::pedantic)]
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::{Duration, Instant};
++
++use fdu_core::query::{EntrySelection, Selection, SizeMetric};
++use fdu_core::{
++    Coverage, EntryKind, LifecyclePhase, OpenOptions, OpenedIndex, PageRequest, ProjectionResult,
++    ReadProjection, ReadRequest, RowShape,
++};
++
++struct Live;
++static REQUESTED: AtomicUsize = AtomicUsize::new(0);
++static CHUNKED: AtomicUsize = AtomicUsize::new(0);
++static PEAK: AtomicUsize = AtomicUsize::new(0);
++static COUNT: AtomicUsize = AtomicUsize::new(0);
++static ALLOCS: AtomicUsize = AtomicUsize::new(0);
++
++/// glibc malloc chunk size for a request: 8-byte header, 16-byte alignment, 32 minimum.
++const fn chunk(size: usize) -> usize {
++    let padded = (size + 8 + 15) & !15;
++    if padded < 32 { 32 } else { padded }
++}
++
++unsafe impl GlobalAlloc for Live {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        let now = REQUESTED.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
++        CHUNKED.fetch_add(chunk(layout.size()), Ordering::Relaxed);
++        COUNT.fetch_add(1, Ordering::Relaxed);
++        ALLOCS.fetch_add(1, Ordering::Relaxed);
++        PEAK.fetch_max(now, Ordering::Relaxed);
++        unsafe { System.alloc(layout) }
++    }
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        REQUESTED.fetch_sub(layout.size(), Ordering::Relaxed);
++        CHUNKED.fetch_sub(chunk(layout.size()), Ordering::Relaxed);
++        COUNT.fetch_sub(1, Ordering::Relaxed);
++        unsafe { System.dealloc(ptr, layout) }
++    }
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        REQUESTED.fetch_sub(layout.size(), Ordering::Relaxed);
++        CHUNKED.fetch_sub(chunk(layout.size()), Ordering::Relaxed);
++        let now = REQUESTED.fetch_add(new_size, Ordering::Relaxed) + new_size;
++        CHUNKED.fetch_add(chunk(new_size), Ordering::Relaxed);
++        ALLOCS.fetch_add(1, Ordering::Relaxed);
++        PEAK.fetch_max(now, Ordering::Relaxed);
++        unsafe { System.realloc(ptr, layout, new_size) }
++    }
++}
++
++#[global_allocator]
++static GLOBAL: Live = Live;
++
++fn live() -> (usize, usize) {
++    (REQUESTED.load(Ordering::Relaxed), CHUNKED.load(Ordering::Relaxed))
++}
++
++fn rss_kib() -> (u64, u64) {
++    let text = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
++    let grab = |key: &str| {
++        text.lines()
++            .find(|line| line.starts_with(key))
++            .and_then(|line| line.split_whitespace().nth(1))
++            .and_then(|value| value.parse().ok())
++            .unwrap_or(0)
++    };
++    (grab("VmRSS:"), grab("VmHWM:"))
++}
++
++fn cpu_ms() -> f64 {
++    let text = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
++    let fields: Vec<&str> = text.rsplit(')').next().unwrap_or("").split_whitespace().collect();
++    let ticks: f64 = fields.get(11).and_then(|v| v.parse().ok()).unwrap_or(0.0)
++        + fields.get(12).and_then(|v| v.parse().ok()).unwrap_or(0.0);
++    ticks * 10.0
++}
++
++fn open_planned(root: &std::path::Path, options: OpenOptions) -> fdu_core::Result<OpenedIndex> {
++    let mut delivery = fdu_core::query::Delivery::new(fdu_core::CachePolicy::Off, None);
++    delivery.batch_size = options.batch_size;
++    let plan = options.plan(root, &delivery)?;
++    OpenedIndex::open(&plan, options)
++}
++
++fn timed<T>(label: &str, repeats: usize, mut run: impl FnMut() -> T) -> T {
++    let mut samples = Vec::new();
++    let mut allocs = 0;
++    let mut out = None;
++    for _ in 0..repeats {
++        let before = ALLOCS.load(Ordering::Relaxed);
++        let started = Instant::now();
++        out = Some(run());
++        samples.push(started.elapsed().as_secs_f64() * 1000.0);
++        allocs = ALLOCS.load(Ordering::Relaxed) - before;
++    }
++    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
++    println!(
++        "time {label}: median_ms={:.3} min_ms={:.3} max_ms={:.3} n={} allocs_per_run={}",
++        samples[samples.len() / 2],
++        samples[0],
++        samples[samples.len() - 1],
++        samples.len(),
++        allocs
++    );
++    out.unwrap()
++}
++
++fn files_selection() -> EntrySelection {
++    EntrySelection {
++        query: Selection {
++            kinds: vec![EntryKind::File],
++            size: SizeMetric::Apparent,
++            ..Selection::default()
++        },
++        exclude_ignored: true,
++        ..EntrySelection::default()
++    }
++}
++
++fn chain(opened: &OpenedIndex, selection: &EntrySelection, shape: RowShape, keep: bool) -> (usize, usize) {
++    let page = PageRequest { limit: 4096, max_work: 1_000_000 };
++    let mut projection = ReadProjection::Flat { selection: selection.clone(), shape, page };
++    let mut rows = 0;
++    let mut pages = 0;
++    let mut kept = Vec::new();
++    loop {
++        let response = opened.read(ReadRequest { projections: vec![projection], expected: None }).unwrap();
++        pages += 1;
++        let ProjectionResult::Flat(flat) = response.results.into_iter().next().unwrap() else {
++            panic!("not flat")
++        };
++        rows += flat.rows.len();
++        let next = flat.next;
++        if keep {
++            kept.push(flat.rows);
++        }
++        match next {
++            Some(continuation) => projection = ReadProjection::Continue { continuation, page },
++            None => break,
++        }
++    }
++    (rows, pages)
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let root = PathBuf::from(&args[0]);
++    let observe = args.iter().any(|a| a == "--observe");
++    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
++    let repeats: usize = value("--repeats").and_then(|v| v.parse().ok()).unwrap_or(7);
++    let journal: usize = value("--journal").and_then(|v| v.parse().ok()).unwrap_or(4 * 1024 * 1024);
++    println!("root={} observe={observe} journal_capacity={journal}", root.display());
++    println!("baseline live={:?} rss/hwm_kib={:?}", live(), rss_kib());
++
++    if args.iter().any(|a| a == "--detached") {
++        let before = live();
++        let started = Instant::now();
++        let scan = fdu_core::ScanConfig::default();
++        let (index, _report) = fdu_core::scan::scan_into_index(&root, &scan).unwrap();
++        let after = live();
++        println!(
++            "detached scan_into_index: ms={:.1} live_requested={} live_chunked={} peak_requested={} live_allocs={} rss/hwm_kib={:?}",
++            started.elapsed().as_secs_f64() * 1000.0,
++            after.0 - before.0,
++            after.1 - before.1,
++            PEAK.load(Ordering::Relaxed),
++            COUNT.load(Ordering::Relaxed),
++            rss_kib()
++        );
++        for (name, requested, chunked) in index.perf_memory_breakdown(&live) {
++            println!("mem {name}: requested={requested} chunked={chunked}");
++        }
++        return;
++    }
++
++    let mut options = OpenOptions::default();
++    options.exclude_special = true;
++    options.hidden = Some(std::sync::Arc::new(fdu_core::HiddenPolicy::prune_hidden(Vec::<std::ffi::OsString>::new())));
++    options.journal_capacity_bytes = journal;
++    if observe {
++        options.observation = Some(fdu_core::watch::WatchConfig::default());
++    }
++    let before = live();
++    let cpu0 = cpu_ms();
++    let started = Instant::now();
++    let opened = open_planned(&root, options).unwrap();
++    let mut settled_at = None;
++    loop {
++        let response = opened.read(ReadRequest::default()).unwrap();
++        let state = response.state;
++        let done = state.coverage == Coverage::Complete
++            && matches!(state.phase, LifecyclePhase::Ready | LifecyclePhase::Watching);
++        if done && settled_at.is_none() {
++            settled_at = Some(started.elapsed());
++            println!(
++                "first complete: ms={:.1} cpu_ms={:.0} phase={:?} live={:?} peak_requested={} rss/hwm_kib={:?}",
++                started.elapsed().as_secs_f64() * 1000.0,
++                cpu_ms() - cpu0,
++                state.phase,
++                live(),
++                PEAK.load(Ordering::Relaxed),
++                rss_kib()
++            );
++        }
++        let want = if observe { LifecyclePhase::Watching } else { LifecyclePhase::Ready };
++        if done && state.phase == want {
++            break;
++        }
++        if started.elapsed() > Duration::from_secs(600) {
++            println!("timeout waiting for {want:?}; phase={:?}", state.phase);
++            break;
++        }
++        std::thread::sleep(Duration::from_millis(5));
++    }
++    std::thread::sleep(Duration::from_millis(1500));
++    let after = live();
++    println!(
++        "settled: ms={:.1} cpu_ms={:.0} live_requested={} live_chunked={} peak_requested={} live_allocs={} rss/hwm_kib={:?}",
++        started.elapsed().as_secs_f64() * 1000.0,
++        cpu_ms() - cpu0,
++        after.0 - before.0,
++        after.1 - before.1,
++        PEAK.load(Ordering::Relaxed),
++        COUNT.load(Ordering::Relaxed),
++        rss_kib()
++    );
++    for (name, requested, chunked) in opened.perf_memory_breakdown(&live).unwrap() {
++        println!("mem {name}: requested={requested} chunked={chunked}");
++    }
++
++    // Read paths, pure Rust.
++    let files = files_selection();
++    let none = EntrySelection { terminal_extensions: vec![".zzzznotanext".to_string()], ..files_selection() };
++    let all = EntrySelection::default();
++    let agg = |selection: &EntrySelection| {
++        opened
++            .read(ReadRequest {
++                projections: vec![ReadProjection::Aggregate {
++                    selection: selection.clone(),
++                    count_cap: 1_000_000,
++                    max_work: 1_000_000,
++                }],
++                expected: None,
++            })
++            .unwrap()
++            .work
++            .rows_visited
++    };
++    if std::env::var_os("MB_SKIP_FLAT").is_none() {
++    let visited = timed("aggregate_none (traverse+select only)", repeats, || agg(&none));
++    println!("rows_visited={visited}");
++    timed("aggregate_files", repeats, || agg(&files));
++    timed("aggregate_unfiltered (maintained)", repeats, || agg(&all));
++    let r = timed("flat_compact_files chained (drop rows per page)", repeats, || chain(&opened, &files, RowShape::Compact, false));
++    println!("catalog rows,pages={r:?}");
++    let r = timed("flat_full_all chained (drop rows per page)", repeats, || chain(&opened, &all, RowShape::Full, false));
++    println!("image rows,pages={r:?}");
++    let peak_before = live().0;
++    PEAK.store(peak_before, Ordering::Relaxed);
++    chain(&opened, &all, RowShape::Full, true);
++    println!("flat_full_all holding every row: extra_peak_requested={}", PEAK.load(Ordering::Relaxed) - peak_before);
++    let tree = || {
++        let response = opened
++            .read(ReadRequest {
++                projections: vec![ReadProjection::Tree {
++                    path: PathBuf::new(),
++                    depth: fdu_core::query::Bound::Limit(1),
++                    include_ignored: true,
++                    page: PageRequest { limit: 4096, max_work: 1_000_000 },
++                }],
++                expected: None,
++            })
++            .unwrap();
++        match &response.results[0] {
++            ProjectionResult::Tree(fdu_core::Knowledge::Present(page)) => page.rows.len(),
++            _ => 0,
++        }
++    };
++    let rows = timed("tree_depth1_root", repeats * 20, tree);
++    println!("tree rows={rows}");
++    timed("lookup_root", repeats * 50, || {
++        opened
++            .read(ReadRequest { projections: vec![ReadProjection::Lookup { path: PathBuf::new() }], expected: None })
++            .unwrap()
++            .results
++            .len()
++    });
++
++    }
++    // Report projections.
++    if std::env::var_os("MB_REPORTS").is_some() {
++        use fdu_core::query::{IgnoredEntries, Pattern, Query, ShareThreshold, TimeBasis, TimeWindow, ViewSpec};
++        let now = std::time::SystemTime::now();
++        let now_ns = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i64;
++        let base = || Selection { size: SizeMetric::Apparent, time: TimeBasis::Modified, ..Selection::default() };
++        let all = Some(fdu_core::query::Bound::All);
++        let zero = ShareThreshold::parse("0%");
++        let cases: Vec<(&str, ViewSpec, Selection)> = vec![
++            ("summary", ViewSpec::Summary, base()),
++            ("summary since=7d kinds=file", ViewSpec::Summary, Selection {
++                kinds: vec![EntryKind::File],
++                window: TimeWindow { since: Some(now_ns - 7 * 86_400_000_000_000), before: None },
++                ..base()
++            }),
++            ("types", ViewSpec::Types, Selection { limit: all, min_share: zero.clone(), ..base() }),
++            ("types ignored=exclude", ViewSpec::Types, Selection {
++                limit: all, min_share: zero.clone(), ignored: IgnoredEntries::Exclude, ..base()
++            }),
++            ("extensions", ViewSpec::Extensions, Selection { limit: all, min_share: zero.clone(), ..base() }),
++            ("ages", ViewSpec::Ages, base()),
++            ("recent limit=50", ViewSpec::Recent, Selection { limit: Some(fdu_core::query::Bound::Limit(50)), ..base() }),
++            ("recent limit=50 ignored=exclude", ViewSpec::Recent, Selection {
++                limit: Some(fdu_core::query::Bound::Limit(50)),
++                ignored: IgnoredEntries::Exclude,
++                kinds: vec![EntryKind::File],
++                ..base()
++            }),
++            ("tree depth=2", ViewSpec::Tree, Selection {
++                depth: Some(fdu_core::query::Bound::Limit(2)), limit: all, breadth: all, min_share: zero.clone(), ..base()
++            }),
++            ("tree depth=2 include **/*.py", ViewSpec::Tree, Selection {
++                depth: Some(fdu_core::query::Bound::Limit(2)), limit: all, breadth: all, min_share: zero.clone(),
++                include: vec![Pattern::parse("**/*.py").unwrap()], kinds: vec![EntryKind::File], ..base()
++            }),
++            ("tree depth=2 ignored=exclude", ViewSpec::Tree, Selection {
++                depth: Some(fdu_core::query::Bound::Limit(2)), limit: all, breadth: all, min_share: zero.clone(),
++                ignored: IgnoredEntries::Exclude, ..base()
++            }),
++        ];
++        let only = std::env::var("MB_REPORT_ONLY").ok();
++        for (name, view, selection) in cases {
++            if only.as_deref().is_some_and(|wanted| wanted != name) {
++                continue;
++            }
++            let request = || ReadRequest {
++                projections: vec![ReadProjection::Report(fdu_core::ReportRequest {
++                    query: Query { views: vec![view], selection: selection.clone(), ..Query::default() },
++                    now,
++                    max_work: fdu_core::MAX_PAGE_WORK,
++                })],
++                expected: None,
++            };
++            let work = timed(&format!("report {name}"), repeats, || {
++                let response = opened.read(request()).unwrap();
++                let kind = match &response.results[0] {
++                    ProjectionResult::Report(_) => "report",
++                    ProjectionResult::Limit(_) => "LIMIT",
++                    ProjectionResult::Refused(_) => "REFUSED",
++                    _ => "other",
++                };
++                (kind, response.work.rows_visited, response.work.maintained_index_work, response.work.rows_returned)
++            });
++            println!("  -> {work:?}");
++        }
++    }
++    println!("end rss/hwm_kib={:?} live={:?}", rss_kib(), live());
++    opened.close().unwrap();
++}
+diff --git a/crates/fdu-core/src/index.rs b/crates/fdu-core/src/index.rs
+index bf547741..8a943f40 100644
+--- a/crates/fdu-core/src/index.rs
++++ b/crates/fdu-core/src/index.rs
+@@ -12550,3 +12550,175 @@ mod tests {
+         );
+     }
+ }
++
++// ---- fdu-perf measurement scaffolding (not for upstream as-is) ----------------------
++impl Index {
++    /// Measurement-only: attribute retained heap bytes to each component by cloning it
++    /// and reading the allocator's live-byte delta through `live`.
++    #[doc(hidden)]
++    #[allow(clippy::pedantic)]
++    pub fn perf_memory_breakdown(&self, live: &dyn Fn() -> (usize, usize)) -> Vec<(String, usize, usize)> {
++        fn measure<T>(live: &dyn Fn() -> (usize, usize), make: impl FnOnce() -> T) -> (usize, usize) {
++            let before = live();
++            let value = make();
++            let after = live();
++            drop(value);
++            (after.0.saturating_sub(before.0), after.1.saturating_sub(before.1))
++        }
++        let mut out: Vec<(String, usize, usize)> = Vec::new();
++        let mut push = |name: &str, v: (usize, usize)| out.push((name.to_string(), v.0, v.1));
++        push("sizeof_Slot", (std::mem::size_of::<Slot>(), 0));
++        push("sizeof_Entry", (std::mem::size_of::<Entry>(), 0));
++        push("sizeof_DirectoryEntry", (std::mem::size_of::<DirectoryEntry>(), 0));
++        push("sizeof_EntryId", (std::mem::size_of::<EntryId>(), 0));
++        push("sizeof_Option_EntryId", (std::mem::size_of::<Option<EntryId>>(), 0));
++        push("sizeof_Attrs", (std::mem::size_of::<Attrs>(), 0));
++        push("sizeof_RecentKey", (std::mem::size_of::<RecentKey>(), 0));
++        push("sizeof_InternedPartitionRollUp", (std::mem::size_of::<InternedPartitionRollUp>(), 0));
++        push("count_arena_len", (self.arena.len(), 0));
++        push("count_arena_capacity", (self.arena.capacity(), 0));
++        push("count_live", (self.live as usize, 0));
++        push("count_journal_commits", (self.journal.len(), 0));
++        push("count_journal_cost_estimate", (self.journal_cost, 0));
++        push("count_journal_capacity", (self.journal_capacity_bytes, 0));
++        let mut name_bytes = 0usize;
++        let mut name_cap = 0usize;
++        let mut dirs = 0usize;
++        let mut mutable_dirs = 0usize;
++        for slot in &self.arena {
++            if let Slot::Occupied { entry, .. } = slot {
++                name_bytes += entry.name.len();
++                name_cap += entry.name.capacity();
++                if let Some(directory) = entry.directory.as_deref() {
++                    dirs += 1;
++                    if matches!(directory.children, DirectoryChildren::Mutable(_)) {
++                        mutable_dirs += 1;
++                    }
++                }
++            }
++        }
++        push("count_dirs", (dirs, 0));
++        push("count_dirs_mutable_children", (mutable_dirs, 0));
++        push("count_name_bytes", (name_bytes, name_cap));
++        push("TOTAL_index_clone", measure(live, || self.clone()));
++        push("arena_deep(clone)", measure(live, || self.arena.clone()));
++        push("arena_slots_only(capacity*sizeof)", (self.arena.capacity() * std::mem::size_of::<Slot>(), 0));
++        // Names measured properly: clone all into a vec of boxed slices' sizes.
++        push(
++            "arena_names_heap(clone into Vec<OsString>)",
++            measure(live, || {
++                let mut names = Vec::new();
++                for slot in &self.arena {
++                    if let Slot::Occupied { entry, .. } = slot {
++                        names.push(entry.name.clone());
++                    }
++                }
++                names.shrink_to_fit();
++                names
++            }),
++        );
++        push(
++            "arena_directory_children_maps(clone)",
++            measure(live, || {
++                let mut maps = Vec::new();
++                for slot in &self.arena {
++                    if let Slot::Occupied { entry, .. } = slot {
++                        if let Some(directory) = entry.directory.as_deref() {
++                            maps.push(directory.children.clone());
++                        }
++                    }
++                }
++                maps
++            }),
++        );
++        push(
++            "arena_directory_rollups(clone)",
++            measure(live, || {
++                let mut rollups = Vec::new();
++                for slot in &self.arena {
++                    if let Slot::Occupied { entry, .. } = slot {
++                        if let Some(directory) = entry.directory.as_deref() {
++                            rollups.push(Box::new(directory.rollup.clone()));
++                        }
++                    }
++                }
++                rollups
++            }),
++        );
++        push("journal(clone)", measure(live, || self.journal.clone()));
++        if let Some(serving) = self.serving.as_deref() {
++            push("serving_TOTAL(clone)", measure(live, || serving.clone()));
++            push("serving.portable_entries(clone)", measure(live, || serving.portable_entries.clone()));
++            push("serving.portable_children(clone)", measure(live, || serving.portable_children.clone()));
++            push("serving.recent_files(clone)", measure(live, || serving.recent_files.clone()));
++            push("serving.semantic_by_directory(clone)", measure(live, || serving.semantic_by_directory.clone()));
++            push(
++                "serving.exact_name_by_directory(clone)",
++                measure(live, || serving.exact_name_by_directory.clone()),
++            );
++            push(
++                "serving.semantic+exact name interners(clone)",
++                measure(live, || {
++                    (
++                        serving.semantic_names.clone(),
++                        serving.semantic_ids.clone(),
++                        serving.exact_name_ids.clone(),
++                        serving.exact_names.clone(),
++                    )
++                }),
++            );
++            push("count_portable_entries", (serving.portable_entries.len(), 0));
++            push("count_recent_files", (serving.recent_files.len(), 0));
++            let portable_bytes: usize = serving.portable_entries.keys().map(|k| k.as_str().len()).sum();
++            push("count_portable_path_bytes", (portable_bytes, 0));
++        }
++        push("controls(clone)", measure(live, || self.controls.clone()));
++        push("content(clone)", measure(live, || self.content.clone()));
++        push(
++            "misc(verified,freshness,issues,ext interner)(clone)",
++            measure(live, || {
++                (
++                    self.verified.clone(),
++                    self.freshness_marks.clone(),
++                    self.issues.clone(),
++                    self.ext_names.clone(),
++                    self.ext_ids.clone(),
++                    self.active_reconciles.clone(),
++                )
++            }),
++        );
++        out
++    }
++}
++
++// ---- fdu-perf prototype P1: select before materializing ------------------------------
++impl Index {
++    /// The facts a selection reads about one retained entry, without building its row.
++    pub(crate) fn candidate_facts_of(&self, id: EntryId) -> (EntryKind, Attrs, bool) {
++        let entry = self.entry(id);
++        (entry.kind, entry.attrs, entry.ignored)
++    }
++
++    /// One retained entry's row from an owned native path and its already-retained
++    /// portable spelling, so neither is copied or re-escaped.
++    pub(crate) fn entry_value_owned(
++        &self,
++        id: EntryId,
++        path: PathBuf,
++        portable_path: crate::PortablePath,
++    ) -> crate::EntryValue {
++        let entry = self.entry(id);
++        let classification = (entry.kind == EntryKind::File && !crate::opened::read::perf_fast())
++            .then(|| self.types.classify_name(path.file_name().unwrap_or_default()));
++        crate::EntryValue {
++            path,
++            portable_path,
++            kind: entry.kind,
++            attrs: entry.attrs,
++            ignored: entry.ignored,
++            classification,
++            rollup: entry.kind.is_dir().then(|| partition_summary(entry.rollup())),
++            children_complete: entry.kind.is_dir().then(|| entry.directory().children_complete),
++        }
++    }
++}
+diff --git a/crates/fdu-core/src/opened.rs b/crates/fdu-core/src/opened.rs
+index c3e93836..7572b376 100644
+--- a/crates/fdu-core/src/opened.rs
++++ b/crates/fdu-core/src/opened.rs
+@@ -220,6 +220,17 @@ fn open_fixture(root: &Path, options: OpenOptions) -> Result<OpenedIndex> {
+     OpenedIndex::open(&plan, options)
+ }
+ 
++impl OpenedIndex {
++    /// Measurement-only: see [`crate::Index::perf_memory_breakdown`].
++    #[doc(hidden)]
++    pub fn perf_memory_breakdown(
++        &self,
++        live: &dyn Fn() -> (usize, usize),
++    ) -> Result<Vec<(String, usize, usize)>> {
++        self.state.index.read_with(|index| index.perf_memory_breakdown(live))
++    }
++}
++
+ impl OpenedIndex {
+     /// The basis every opened root holds, stated once for every route into one.
+     ///
+diff --git a/crates/fdu-core/src/opened/read.rs b/crates/fdu-core/src/opened/read.rs
+index d49aee60..fdd4bee1 100644
+--- a/crates/fdu-core/src/opened/read.rs
++++ b/crates/fdu-core/src/opened/read.rs
+@@ -502,6 +502,7 @@ fn validate_flat_selection(selection: &crate::query::EntrySelection) -> Result<(
+ ///
+ /// `Path::new` over the portable string splits components on `/` on every platform, and no
+ /// portable component holds a separator of the platform that produced it.
++#[allow(dead_code)]
+ fn portable_candidate<'a>(
+     portable: &'a crate::PortablePath,
+     row: &EntryValue,
+@@ -779,11 +780,12 @@ fn flat_projection(
+                 rows_visited: page.max_work,
+             }));
+         }
+-        let native = index.path_of(*id).unwrap_or_default();
+-        let mut row = index.entry_value_of(*id, &native);
+-        if !selection.admits(&portable_candidate(portable, &row)) {
++        let (kind, attrs, ignored) = index.candidate_facts_of(*id);
++        if !selection.admits(&portable_candidate_facts(portable, kind, attrs, ignored)) {
+             continue;
+         }
++        let native = if perf_fast() { PathBuf::from(portable.as_str()) } else { index.path_of(*id).unwrap_or_default() };
++        let mut row = index.entry_value_owned(*id, native, portable.clone());
+         if shape == crate::RowShape::Compact {
+             row.rollup = None;
+             row.children_complete = None;
+@@ -846,9 +848,8 @@ fn aggregate_projection(
+                 rows_visited: max_work,
+             });
+         }
+-        let native = index.path_of(*id).unwrap_or_default();
+-        let row = index.entry_value_of(*id, &native);
+-        if !selection.admits(&portable_candidate(portable, &row)) {
++        let (kind, attrs, ignored) = index.candidate_facts_of(*id);
++        if !selection.admits(&portable_candidate_facts(portable, kind, attrs, ignored)) {
+             continue;
+         }
+         if matches == count_cap {
+@@ -1360,3 +1361,29 @@ mod tests {
+         assert_eq!(report_work(&index, &filtered).total(), 2 + 2);
+     }
+ }
++
++/// [`portable_candidate`] from an entry's retained facts, before any row is built.
++fn portable_candidate_facts(
++    portable: &crate::PortablePath,
++    kind: crate::EntryKind,
++    attrs: crate::Attrs,
++    ignored: bool,
++) -> crate::query::Candidate<'_> {
++    let path = portable.as_str();
++    crate::query::Candidate {
++        relative: Path::new(path),
++        name: path.rsplit('/').next().unwrap_or(path),
++        kind,
++        bytes: attrs.size,
++        allocated: attrs.allocated,
++        times: attrs.times(),
++        ignored,
++    }
++}
++
++/// Measurement-only toggle (fdu-perf P1b): skip classification and path rebuild to bound
++/// what a row costs once neither allocates.
++pub(crate) fn perf_fast() -> bool {
++    static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *FAST.get_or_init(|| std::env::var_os("FDU_PERF_FAST").is_some())
++}
+diff --git a/crates/fdu-py/src/opened_binding.rs b/crates/fdu-py/src/opened_binding.rs
+index 55f65bab..5a21d18d 100644
+--- a/crates/fdu-py/src/opened_binding.rs
++++ b/crates/fdu-py/src/opened_binding.rs
+@@ -1248,6 +1248,77 @@ impl PyOpenedIndex {
+         read_response_dict(py, &response)
+     }
+ 
++    /// fdu-perf prototype: one `flat` (or `continue`) page as columns instead of one
++    /// nested dict per row. Any other result falls back to the ordinary result dict
++    /// under `"result"`.
++    #[pyo3(signature = (projection, *, expected = None))]
++    fn read_flat_columns<'py>(
++        &self,
++        py: Python<'py>,
++        projection: Bound<'py, PyAny>,
++        expected: Option<&Bound<'py, PyDict>>,
++    ) -> PyResult<Bound<'py, PyDict>> {
++        let projection = parse_projection(projection, SystemTime::now())?;
++        let expected = expected.map(parse_version).transpose()?;
++        let response = py
++            .detach(|| self.inner.read(ReadRequest { projections: vec![projection], expected }))
++            .map_err(opened_py_err)?;
++        let out = PyDict::new(py);
++        out.set_item("version", version_dict(py, response.version)?)?;
++        out.set_item("work", work_dict(py, response.work)?)?;
++        let Some(ProjectionResult::Flat(page)) = response.results.first() else {
++            if let Some(result) = response.results.first() {
++                out.set_item("result", projection_result_dict(py, result)?)?;
++            }
++            return Ok(out);
++        };
++        let count = page.rows.len();
++        let paths = PyList::empty(py);
++        let extensions = PyList::empty(py);
++        let mut sizes = Vec::with_capacity(count * 8);
++        let mut mtimes = Vec::with_capacity(count * 8);
++        let mut kinds = Vec::with_capacity(count);
++        let mut ignored = Vec::with_capacity(count);
++        let mut complete = Vec::with_capacity(count);
++        let mut rollups: Vec<u8> = Vec::new();
++        for row in &page.rows {
++            paths.append(row.portable_path.as_str())?;
++            extensions.append(
++                row.classification.as_ref().and_then(fdu_core::classify::NameClassification::logical_extension),
++            )?;
++            sizes.extend_from_slice(&row.attrs.size.to_le_bytes());
++            mtimes.extend_from_slice(&row.attrs.mtime_ns.to_le_bytes());
++            kinds.push(row.kind as u8);
++            ignored.push(u8::from(row.ignored));
++            complete.push(match row.children_complete {
++                Some(true) => 1,
++                Some(false) => 0,
++                None => 2,
++            });
++            if let Some(rollup) = row.rollup {
++                for value in [
++                    rollup.all.files,
++                    rollup.all.bytes,
++                    rollup.unignored.files,
++                    rollup.unignored.bytes,
++                ] {
++                    rollups.extend_from_slice(&value.to_le_bytes());
++                }
++                rollups.extend_from_slice(&rollup.all.newest_mtime_ns.unwrap_or(0).to_le_bytes());
++            }
++        }
++        out.set_item("portable_paths", paths)?;
++        out.set_item("logical_extensions", extensions)?;
++        out.set_item("sizes", pyo3::types::PyBytes::new(py, &sizes))?;
++        out.set_item("mtimes_ns", pyo3::types::PyBytes::new(py, &mtimes))?;
++        out.set_item("kinds", pyo3::types::PyBytes::new(py, &kinds))?;
++        out.set_item("ignored", pyo3::types::PyBytes::new(py, &ignored))?;
++        out.set_item("children_complete", pyo3::types::PyBytes::new(py, &complete))?;
++        out.set_item("directory_rollups", pyo3::types::PyBytes::new(py, &rollups))?;
++        out.set_item("next", page.next.map(|value| continuation_dict(py, value)).transpose()?)?;
++        Ok(out)
++    }
++
+     /// Return the current version and state without requesting a projection.
+     fn state<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+         let response =
