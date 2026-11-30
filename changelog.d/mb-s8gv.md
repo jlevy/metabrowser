@@ -1,2 +1,2 @@
-- Show valid YAML dates and timestamps in Values and Tree.
-  Source and copy preserve the original YAML spelling.
+- Display valid YAML dates and timestamps in Values and Tree and preserve their exact
+  tokens in Source.

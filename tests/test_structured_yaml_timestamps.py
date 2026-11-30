@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
+from ruamel.yaml import YAML
 from ruamel.yaml.constructor import SafeConstructor
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
@@ -40,6 +41,27 @@ def test_timestamp_values_retain_authored_spelling_and_exact_source(
     assert copied["copy_text"] == "when: " + token
     bounded = load_bounded_yaml(data.decode(), max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE)
     assert isinstance(bounded, dict) and isinstance(bounded["when"], str)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "!!timestamp 2031-5-7 9:08:07 +2:30",
+        "!!timestamp '2031-05-17 09:08:07Z'",
+        "!!timestamp 2031-05-17 09:08:07.1200 -05:30",
+    ],
+)
+def test_explicit_key_timestamp_row_copy_preserves_native_type_and_value(token: str) -> None:
+    data = ("? when\r\n: " + token + "\r\n").encode()
+    page = project_structured(data, "yaml", path=["when"], copy_row=True)
+    assert page["status"] == "ready", page
+    span = page["node"]["source_range"]
+    assert data[span["start_byte"] : span["end_byte"]] == token.encode()
+    original = YAML(typ="safe", pure=True).load(data)
+    copied = YAML(typ="safe", pure=True).load(page["copy_text"])
+    assert isinstance(original, dict) and isinstance(copied, dict)
+    assert type(copied["when"]) is type(original["when"])
+    assert copied == original
 
 
 @pytest.mark.parametrize(
