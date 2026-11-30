@@ -21,7 +21,7 @@ it, may read them, and an installed plugin uses the SDK.
 
 | Area | Modules |
 | --- | --- |
-| Loading and the SDK | `asset-loader.js`, `plugin-sdk.js`, `plugin-sdk-views.js`, `perf.js` |
+| Loading and the SDK | `asset-loader.js`, `plugin-sdk.js`, `plugin-sdk-views.js`, `perf.js`, `inventory-retry.js` (the retry an inventory route’s 503 asks for) |
 | Navigation and the pane | `navigation.js` (routes and the pane’s claim lifecycle), `view-composition.js`, `view-header.js`, `view-state.js`, `nav-collapse.js` (hiding the navigation pane) |
 | Stores | `resource-context.js`, `directory-totals-store.js`, `inventory-scope.js`, `known-file-catalog.js`, `catalog-feed.js` |
 | Tree and filters | `tree-expansion.js`, `tree-keyboard-navigation.js`, `tree-filter-model.js`, `filter-state.js`, `filter-controls.js`, `pending-tally-diagnostics.js` |
@@ -76,6 +76,56 @@ newest-first leaves pass the same other constraints, and `tree-filter-model.js` 
 them before the tree draws them.
 Live events are rechecked against the filter between those fetches, but they never
 decide a folder’s membership or counts.
+
+## Inventory Retry
+
+A route that reads the inventory answers 503 when it cannot answer now but asking again
+may. The body’s `code` starts with `inventory_`, its `error` is a sentence for the
+reader, and `Retry-After` says how long to wait when asking again can help
+([Version Pins](arch-inventory-provider.md#version-pins)). The shell and the SDK make
+each inventory-backed request through `fetchInventory` in `plugin-sdk.js`, which the
+shell reaches through `MetabrowserPluginHost`: the root, grouped, and lazily loaded tree
+reads, Recent, the index progress poll, a selection’s `/api/file`, and the SDK’s rollup
+and folder envelope.
+Any other answer passes through as `fetch` gave it.
+A 503 loads `inventory-retry.js` on demand.
+Its policy waits as long as `Retry-After` says, never longer than
+`INVENTORY_RETRY_MAX_WAIT_MS`, and asks again at most `INVENTORY_RETRY_MAX_ATTEMPTS`
+times. An answer with no `Retry-After`, or the last one, stands as `fetch` would have
+given it.
+
+- **What the reader sees.** The root tree’s load shows its status as a line in the Files
+  metadata band, beside the totals, and changes nothing else on screen.
+  A moved version’s or a replaced provider’s first wait says nothing, since the first
+  retry usually answers; a wait after a retry that did not answer says the index is
+  busy. A root left failed (`inventory_unavailable`) says at once that the index is
+  unavailable and when the page will ask again; a closed inventory’s answer has no
+  `Retry-After` and stands at once.
+  When the retries end, the panel shows the server’s sentence with the one remedy
+  (`failureHtml`). The other requests retry without a status and keep their own failure
+  copy.
+- **Ending a retry.** The request’s own signal ends its retries as it ends the request,
+  so a disposed folder view’s watch, a cancelled Group by load, or a newer Recent load
+  ends them. A root tree load ends the retries of the load before it (`_treeRetry` in
+  `app.js`). The timer is cleared, the status taken down, and the request rejects as an
+  aborted `fetch` does, so an older load paints nothing.
+- **A failed root’s progress.** The index progress poll gets no 503 for a root left
+  failed: `/api/index/progress` answers 200 with status `failed`, which ends the poll
+  and hides its row, as any inactive status does.
+  The reader learns of the failure from the next tree read, such as the one that
+  refreshes pending totals, whose `inventory_unavailable` answer the band reports.
+- **Loops with their own pacing.** The root summary refresh and the catalog feed already
+  ask again with their own backoff, so they keep a plain `fetch`.
+
+`tests/dom/inventory-retry-session.js` runs the policy, the SDK’s hook, the rollup
+watch, and app.js’s `loadTree` and progress poll; `cli-ui-inventory-retry.tryscript.md`
+pins its transcript, and `tests/test_inventory_retry_session.py` holds its invariants:
+bounded attempts, the clamp, a retry its view ends leaving nothing behind, an answer
+with no `Retry-After` standing at once, a failed root ending the progress poll, and each
+answer the session’s server gives being the server’s `InventoryOutcome` for its code.
+`tests/test_inventory_retry_chrome.py` runs the rest in Chrome against a live server:
+the bundle’s fetch through the asset loader, the status line’s paint, and the panel’s
+failure.
 
 ## The Preview Pane
 
@@ -343,6 +393,7 @@ them; the note beside the budget says why.
 | The plugin shortcut queue | Eager, since a plugin can attach a key before the registry exists | `queueShortcut` in `plugin-sdk.js` | The comment beside it |
 | Line gutter, SDK view helpers, and the syntax service | On demand, beside the view compositor and before any plugin code | `sdk-views` | [exp-037](../../../explorations/performance-loop/experiments/exp-037-startup-imports-and-loading-tiers-for-v012.md) |
 | A file’s and a folder’s view header | On demand, beside the view compositor and the SDK view helpers | `view-header` | The comment beside the bundle in `server.py` |
+| The retry an inventory route’s 503 asks for ([Inventory Retry](#inventory-retry)) | On demand, at a page’s first 503 from an inventory-backed request; only the hook that hands the answer over, `fetchInventory` in `plugin-sdk.js`, and its callers’ lines are startup code | `inventory-retry` in `on_demand_script_bundles` | The comment beside the bundle in `server.py` |
 | A page’s file watches on its event stream | On demand, at a view’s first `metabrowser.watchFile` (a table, or a container whose children the tree read); `app.js` keeps only the stream’s connection and forwards `file.changed` | `file-watches` in `on_demand_script_bundles` | The comment beside the bundle in `server.py`; the startup budget had 295 bytes left when it was written (2026-11-20) |
 | Structured Tree renderer and preview helpers | On demand when a view requests the Tree library | `loadStructuredTree` in `plugin-sdk.js` loads the `structured-tree` script bundle and stylesheet | The shared scripts and stylesheet measured 10.0 KiB gzipped on 2026-11-26. Folder startup uses none of them. |
 | Shared structured expansion planner | On demand at the first structured Values or Tree mount | `structured-node-table.js` imports the ES module; `loadStructuredTree` imports the same canonical URL and wraps the classic renderer | 1,820 bytes gzipped on 2026-11-29. `tests/test_structured_initial_expansion_chrome.py` checks one module fetch after both modes in the file and Markdown entry points. |

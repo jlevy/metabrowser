@@ -691,7 +691,13 @@ async function main() {
         announceScanCompletion() {},
         refreshTreeIfPendingTallies: async () => {},
         stopIndexProgressPolling() {},
+        // As in the shell, the SDK's fetchInventory is `fetch` for every answer but an
+        // inventory 503, which this session never gives (inventory-retry-session.js).
+        MetabrowserPluginHost: {
+          fetchInventory: (url, init) => progressSandbox.fetch(url, init),
+        },
       };
+      progressSandbox.window = progressSandbox;
       vm.createContext(progressSandbox);
       vm.runInContext(refreshSource, progressSandbox, { filename: "app.js:refreshIndexProgress" });
       await progressSandbox.refreshIndexProgress(false);

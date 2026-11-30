@@ -58,7 +58,9 @@ const context = vm.createContext({
   _removeRenderedRows() {},
   notifyFileStoreSubscribers() {},
   escapePathForSelector: (value) => value,
-  window: {},
+  // As in the shell, the SDK's fetchInventory is `fetch` for every answer but an
+  // inventory 503, which this session never gives (inventory-retry-session.js).
+  window: { MetabrowserPluginHost: { fetchInventory: (url, init) => context.fetch(url, init) } },
 });
 vm.runInContext(functions, context);
 

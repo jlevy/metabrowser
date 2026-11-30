@@ -217,6 +217,14 @@ function recoverySession(filtered = false) {
     _rootTreeRequestsInFlight: 0,
     _inlineTreeBaseline: null,
     reconcileMountedTree: () => calls.push("authoritative root reconciled"),
+    // A root tree load ends the inventory retries of the load before it, and shows
+    // its own in the Files band.
+    _treeRetry: null,
+    AbortController,
+    filesMetadataBand: () => null,
+    // As in the shell, the SDK's fetchInventory is `fetch` for every answer but an
+    // inventory 503, which this session never gives (inventory-retry-session.js).
+    MetabrowserPluginHost: { fetchInventory: (url, init) => context.fetch(url, init) },
   };
   context.window = context;
   vm.createContext(context);

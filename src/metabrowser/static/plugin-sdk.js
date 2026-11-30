@@ -493,6 +493,7 @@
   global.MetabrowserPluginHost = Object.freeze({
     attachFileCatalog,
     configureAssets,
+    fetchInventory,
     isOwnedDelegate,
     loadPluginsForKind,
     ownsElement,
@@ -898,7 +899,7 @@
         url.searchParams.set(key, String(value));
       }
     }
-    const resp = await fetch(url.toString(), { signal: options.signal });
+    const resp = await fetchInventory(url.toString(), { signal: options.signal });
     if (!resp.ok) {
       throw new global.MetabrowserRequestErrors.RequestError("Could not load folder totals.", {
         operation: "fetchRollup",
@@ -1753,10 +1754,21 @@
     }
   }
 
+  // `fetch`, and the retry an inventory 503 asks for (inventory-retry.js).
+  async function fetchInventory(url, init, retry) {
+    const resp = await fetch(url, init);
+    return resp.status === 503
+      ? ensureAsset("inventory-retry").then(
+          () => global.MetabrowserInventoryRetry.follow(resp, url, init, retry),
+          () => resp,
+        )
+      : resp;
+  }
+
   async function fetchFolderEnvelope(path, signal) {
     const url = new URL("/api/file", global.location.origin);
     url.searchParams.set("path", path);
-    const response = await fetch(url.toString(), { signal });
+    const response = await fetchInventory(url.toString(), { signal });
     if (!response.ok) {
       throw new global.MetabrowserRequestErrors.RequestError("Could not refresh this folder.", {
         operation: "fetchFolderEnvelope",

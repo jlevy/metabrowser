@@ -143,8 +143,10 @@ provider failure is the transient `inventory_provider_failed` outcome while the
 coordinator replaces the handle (D14), and a root left failed is
 `inventory_unavailable`, whose retry hint is the time until its next re-probe;
 `inventory_outcome` gives every inventory error one of the three.
-The protocol does not promise indefinite retention: a provider states its own eviction
-policy, and an unrelated old version-pinned request may expire.
+The browser waits as `Retry-After` says and asks again, a bounded number of times
+([Inventory Retry](arch-browser-shell.md#inventory-retry)). The protocol does not
+promise indefinite retention: a provider states its own eviction policy, and an
+unrelated old version-pinned request may expire.
 
 A provider may answer a repeated root-summary read from an earlier coherent boundary
 while its version moves, provided the version, cursor, state, and entry projection all

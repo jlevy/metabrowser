@@ -2402,6 +2402,18 @@ async def index(
         "file-watches": [
             {"src": _static_asset_url("file-watches.js"), "provides": "MetabrowserFileWatches"}
         ],
+        # The retry an inventory route's 503 asks for (static/inventory-retry.js), fetched
+        # by plugin-sdk.js's fetchInventory at a page's first such answer, before a wait
+        # the server asks for anyway. Most pages never meet one. Measured 2026-11-30 with
+        # devtools/check_startup_scripts.py: the startup scripts were 296 bytes under
+        # their budget, the hook and its callers' lines took 278 of them, and this file,
+        # 12,141 bytes (4,322 at `delivery.GZIP_LEVEL`), would have cost 4,622 more.
+        "inventory-retry": [
+            {
+                "src": _static_asset_url("inventory-retry.js"),
+                "provides": "MetabrowserInventoryRetry",
+            }
+        ],
         # What a view's renderer calls: the line-number gutter with its `#L` anchors,
         # and the SDK helpers a renderer builds its markup with (the Source surface,
         # the copy wrapper, the partial-content notice, the syntax service). Nothing

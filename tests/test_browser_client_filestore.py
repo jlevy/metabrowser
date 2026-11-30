@@ -468,7 +468,7 @@ def test_index_progress_polling_uses_lightweight_progress_endpoint() -> None:
     js = _read_app_js()
     fn_start = js.index("function refreshIndexProgress(force)")
     fn_block = js[fn_start : fn_start + 2000]
-    assert 'fetch("/api/index/progress"' in fn_block
+    assert 'fetchInventory("/api/index/progress"' in fn_block
     assert 'cache: "no-store"' in fn_block
     assert '"If-None-Match"' not in fn_block
     assert "indexProgressEtag" not in js

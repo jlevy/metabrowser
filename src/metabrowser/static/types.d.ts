@@ -740,6 +740,28 @@ type MetabrowserRequestErrorRuntime = Readonly<{
   isAbortError(error: unknown): boolean;
 }>;
 
+/** static/inventory-retry.js, the on-demand bundle plugin-sdk.js's `fetchInventory` fetches. */
+type MetabrowserInventoryRetryRuntime = Readonly<{
+  limits: Readonly<{ maxAttempts: number; maxWaitMs: number }>;
+  createRetryPolicy(): {
+    next(answer: {
+      code: string;
+      sentence: string;
+      waitMs: number | null;
+    }):
+      | { action: "wait"; attempt: number; waitMs: number; status: string | null }
+      | { action: "stop"; reason: "no-retry-after" | "attempts-used"; attempts: number };
+  };
+  follow(
+    first: Response,
+    url: string,
+    init: RequestInit | undefined,
+    retry?: MetabrowserInventoryRetryOptions,
+  ): Promise<Response>;
+  /** The Files panel's failure for an answer whose retries ended; null for anything else. */
+  failureHtml(answer: unknown): string | null;
+}>;
+
 type MetabrowserFormatterRuntime = Readonly<{
   /** Abbreviated age and its freshness class — the one age primitive. Its label is for words;
    *  a drawn age is `ageLabel`'s or `ageLabelHtml`'s. */
@@ -2869,6 +2891,12 @@ type MetabrowserPluginHostRuntime = Readonly<{
   isOwnedDelegate(element: Element | null | undefined): boolean;
   /** Whether `ownDelegate` marked this very element, not a copy of its mark. */
   ownsElement(element: Element | null | undefined): boolean;
+  /** `fetch`, and the retry an inventory route's 503 asks for (static/inventory-retry.js). */
+  fetchInventory(
+    url: string,
+    init?: RequestInit,
+    retry?: MetabrowserInventoryRetryOptions,
+  ): Promise<Response>;
   /** Keys still held from before static/plugin-shortcuts.js loaded; it empties this. */
   shortcutQueue: Set<MetabrowserQueuedShortcut>;
   /** Each plugin's assets by name, and the plugins each kind's views come from. */
@@ -3561,6 +3589,14 @@ declare global {
   type MetabrowserMenus = {
     dismissible(menu: MetabrowserDismissibleMenu): MetabrowserDismissibleHandle;
   };
+
+  /** How one request's inventory retries are shown and ended (static/inventory-retry.js). */
+  type MetabrowserInventoryRetryOptions = Readonly<{
+    /** Ends the retries, not the first request: a newer request for the same view aborts it. */
+    signal?: AbortSignal;
+    /** Where the retries' status line shows; with none they are silent. */
+    host?: Element | null;
+  }>;
 
   /** A watched file's new generation (`file.changed`); null when nothing readable is there. */
   type MetabrowserFileChange = { path: string; generation: string | null };
@@ -5471,6 +5507,7 @@ declare global {
     MetabrowserInventoryScope: MetabrowserInventoryScopeRuntime;
     MetabrowserPendingTallyDiagnostics: MetabrowserPendingTallyDiagnosticsRuntime;
     MetabrowserRequestErrors: MetabrowserRequestErrorRuntime;
+    MetabrowserInventoryRetry?: MetabrowserInventoryRetryRuntime;
     MetabrowserResourceContext: MetabrowserResourceContextRuntime;
     MetabrowserSearch: MetabrowserSearchRuntime;
     MetabrowserShell?: MetabrowserShellRuntime;

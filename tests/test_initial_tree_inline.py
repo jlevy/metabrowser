@@ -86,7 +86,7 @@ def test_the_inline_rows_are_painted_once_and_only_unfiltered() -> None:
     assert init.index("renderInitialTreeRows();") < init.index(
         'document.addEventListener("DOMContentLoaded"'
     )
-    assert "await fetch(treeUrl(" in load_tree
+    assert "await window.MetabrowserPluginHost.fetchInventory(treeUrl(" in load_tree
 
 
 def test_the_fetched_tree_reconciles_an_inline_paint_in_place() -> None:

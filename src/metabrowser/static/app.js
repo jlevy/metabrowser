@@ -1020,6 +1020,7 @@ let _rootTotals = null;
 // which preserves the first paint while still converging to the newer index.
 let _inlineTreeBaseline = null;
 let _rootTreeRequestsInFlight = 0;
+let _treeRetry = null;
 // Whether this server paints the tree's first rows from the page itself, as it does for a
 // folder (server.py, _INLINE_INITIAL_TREE_ROWS). A fresh load of `/view/` then paints the
 // root's rows alone and keeps them so through the fetch, so it opens no folder; a pin's
@@ -1092,6 +1093,9 @@ async function loadTree(options = {}) {
     return loadGroupedTree({ preserve: options.reconcileMountedRoot === true });
   }
   const reconcileMountedRoot = options.reconcileMountedRoot === true;
+  // A newer load ends this one's inventory retries.
+  _treeRetry?.abort();
+  _treeRetry = new AbortController();
   _rootTreeRequestsInFlight += 1;
   try {
     return await _perf.measureAsync("loadTree", async () => {
@@ -1100,10 +1104,14 @@ async function loadTree(options = {}) {
       /** Replace whatever is on screen with a failure the reader can act on. */
       /** @param {unknown} cause */
       function failTree(cause) {
+        if (window.MetabrowserRequestErrors.isAbortError(cause)) {
+          return;
+        }
         console.warn("loadTree: could not load the tree", cause);
         const treeEl = document.getElementById("tree-content");
         if (treeEl) {
           treeEl.innerHTML =
+            window.MetabrowserInventoryRetry?.failureHtml(cause) ??
             '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
         }
       }
@@ -1111,9 +1119,12 @@ async function loadTree(options = {}) {
       let resp;
       let data;
       try {
-        resp = await fetch(treeUrl(""));
+        resp = await window.MetabrowserPluginHost.fetchInventory(treeUrl(""), undefined, {
+          signal: _treeRetry.signal,
+          host: filesMetadataBand(),
+        });
         if (!resp.ok) {
-          failTree({ status: resp.status });
+          failTree(resp);
           return;
         }
         data = await _perf.measureAsync(
@@ -1438,12 +1449,14 @@ var GROUPS_PREFETCH_DWELL_MS = 300;
  * @param {AbortSignal} [signal]
  */
 function groupsRequest(url, signal) {
-  return fetch(url, { cache: "no-store", signal }).then((resp) => {
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    return _perf.measureAsync("apiTreeGroups:json", () => resp.json());
-  });
+  return window.MetabrowserPluginHost.fetchInventory(url, { cache: "no-store", signal }).then(
+    (resp) => {
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      return _perf.measureAsync("apiTreeGroups:json", () => resp.json());
+    },
+  );
 }
 
 var groupsPrefetch = treeFilterModel.createGroupsPrefetch({
@@ -2937,9 +2950,10 @@ function fetchSubtree(path, group) {
     return existing;
   }
   const request = (async () => {
-    const resp = await fetch(treeUrl(path, [`depth=${TREE_SUBTREE_FETCH_DEPTH}`], group), {
-      cache: "no-store",
-    });
+    const resp = await window.MetabrowserPluginHost.fetchInventory(
+      treeUrl(path, [`depth=${TREE_SUBTREE_FETCH_DEPTH}`], group),
+      { cache: "no-store" },
+    );
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);
     }
@@ -4637,7 +4651,7 @@ async function refreshIndexProgress(force) {
   }
   indexProgressInFlight = true;
   try {
-    var resp = await fetch("/api/index/progress", {
+    var resp = await window.MetabrowserPluginHost.fetchInventory("/api/index/progress", {
       cache: "no-store",
     });
     if (resp.status === 304) {
@@ -5360,7 +5374,7 @@ function fetchRecent(cursor, preserveRows) {
     .measureAsync(
       "apiRecent:fetch",
       () =>
-        fetch(url, fetchOpts).then((resp) => {
+        window.MetabrowserPluginHost.fetchInventory(url, fetchOpts).then((resp) => {
           if (!resp.ok) {
             throw new window.MetabrowserRequestErrors.RequestError(
               "Could not refresh recently modified files.",
@@ -6712,10 +6726,10 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           // A rejected fetch received no response at all: the server stopped or
           // the connection was refused. Mark it here, where it cannot be
           // confused with an HTTP error or a renderer exception.
-          const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, {
-            headers: headers,
-            signal: selectFileSignal,
-          }).catch((error) => {
+          const resp = await window.MetabrowserPluginHost.fetchInventory(
+            `/api/file?path=${encodeURIComponent(path)}`,
+            { headers: headers, signal: selectFileSignal },
+          ).catch((error) => {
             throw window.MetabrowserNavigationRoute.requestFailure(error);
           });
           if (resp.status === 304 && cached) {
