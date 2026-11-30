@@ -10,7 +10,10 @@ What answers what, every read at one fdu version:
 
 - **Native**: the checkpoint (``state()``), ``EntryQuery`` (``Lookup``),
   ``DirectoryQuery`` (``Tree`` and ``Continue``), ``CatalogQuery`` (``Flat`` and
-  ``Aggregate`` chained), state, changes, refresh, prioritize, and close.
+  ``Aggregate`` chained), state, changes, refresh, prioritize, and close. A catalog whose
+  chained pages find fdu's version gone is answered by the read's next attempts from the
+  composed image at their version, once discovery has ended, and counted as
+  ``fallback_catalog`` (decision D12 as amended).
 - **Composed** (decision D12 as amended): ``FilteredTreeQuery``, ``GroupedTreeQuery``,
   ``RollupQuery``, ``NavigationQuery``, and ``RecentQuery``, which fdu has no projection
   for. A read of one asks the Python provider's projections
@@ -279,6 +282,12 @@ class _VersionMovedError(Exception):
     """A follow-up native read at the first read's version found it gone."""
 
 
+class _CatalogMovedError(_VersionMovedError):
+    """A catalog's chain of native pages found the read's version gone: fdu did not hold
+    one version for as long as the pages took, which the read's next attempts answer
+    from the image instead (`_read_once`)."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Attempt:
     """One attempt at a read on a worker: its result, or the move that ended it, and the
@@ -508,6 +517,25 @@ def _without_frames[E: BaseException](error: E) -> E:
     return error
 
 
+def _first_catalog(query: ReadQuery) -> bool:
+    """Whether *query* is a catalog's first page, which the image may answer."""
+
+    return isinstance(query, CatalogQuery) and query.after is None
+
+
+def _projector_continuation(request: ReadRequest) -> bool:
+    """Whether *request* continues a page the projector retained: a composed tree's, or
+    a catalog's that the image answered. The adapter's own tokens, for fdu's
+    continuation records, name the kind after `fdu.` (`_token`); the projector's do not."""
+
+    return (
+        len(request.queries) == 1
+        and isinstance(request.queries[0], (FilteredTreeQuery, CatalogQuery))
+        and request.queries[0].after is not None
+        and not request.queries[0].after.startswith("fdu.")
+    )
+
+
 def _adjust(counts: dict[str, int], path: str, delta: int) -> None:
     value = counts.get(path, 0) + delta
     if value:
@@ -676,7 +704,9 @@ class FduInventoryHandle:
         """How many times this handle composed or worked around each thing, by name:
         images built, patched, and reused, their native reads, rows, and patched paths,
         the builds fdu moved during (`images_across_versions`), why a patch gave way to
-        a build (`image_rebuild_*`), each composed kind, retries, chained pages, chunked
+        a build (`image_rebuild_*`), each composed kind, the catalogs answered from the
+        image because fdu could not hold a version for their native pages
+        (`fallback_catalog`, and their continued pages), retries, chained pages, chunked
         reads, and `empty` probes. Logged at debug level when the handle closes."""
 
         with self._counts_lock:
@@ -1219,12 +1249,19 @@ class FduInventoryHandle:
         self._ensure_open()
         wall_started = time.monotonic_ns()
         deadline = time.monotonic() + RETRY_BUDGET_S
-        executor = self._executor_for(request)
         loop = asyncio.get_running_loop()
         delay = RETRY_FIRST_S
         cpu_ns = 0
+        # Set once a catalog's native chain has found its version gone: the attempts after
+        # it answer the catalog from the image.
+        catalog_from_image = False
         while True:
-            attempt = await loop.run_in_executor(executor, self._attempt, request)
+            attempt = await loop.run_in_executor(
+                self._executor_for(request, catalog_from_image=catalog_from_image),
+                self._attempt,
+                request,
+                catalog_from_image,
+            )
             cpu_ns += attempt.cpu_ns
             if attempt.result is not None:
                 result = attempt.result
@@ -1238,6 +1275,8 @@ class FduInventoryHandle:
                 raise VersionUnavailableError(
                     "fdu did not hold one version long enough to answer this read"
                 ) from attempt.moved
+            if isinstance(attempt.moved, _CatalogMovedError):
+                catalog_from_image = True
             self._count("read_retries")
             await asyncio.sleep(delay)
             delay = min(delay * 2, RETRY_MAX_S)
@@ -1253,9 +1292,15 @@ class FduInventoryHandle:
             self._cumulative_metrics = _sum_metrics(self._cumulative_metrics, metrics)
         return replace(result, metrics=metrics)
 
-    def _executor_for(self, request: ReadRequest) -> ThreadPoolExecutor:
-        if self._uses_image(request):
+    def _executor_for(
+        self, request: ReadRequest, *, catalog_from_image: bool = False
+    ) -> ThreadPoolExecutor:
+        if self._uses_image(request) or (
+            catalog_from_image and any(_first_catalog(query) for query in request.queries)
+        ):
             return self._compose_executor
+        if _projector_continuation(request):
+            return self._read_executor
         if any(
             isinstance(query, CatalogQuery)
             or (isinstance(query, DirectoryQuery) and query.max_rows > NATIVE_MAX_PAGE_ROWS)
@@ -1269,13 +1314,13 @@ class FduInventoryHandle:
             if self._closed or self._closing:
                 raise InventoryClosedError("the fdu inventory handle is closed")
 
-    def _attempt(self, request: ReadRequest) -> _Attempt:
+    def _attempt(self, request: ReadRequest, catalog_from_image: bool = False) -> _Attempt:
         started = time.thread_time_ns()
         # Checked on the worker too, so a read still queued when the handle starts closing
         # ends without touching the native handle.
         self._ensure_open()
         try:
-            result = self._read_once(request)
+            result = self._read_once(request, catalog_from_image=catalog_from_image)
         except _VersionMovedError as moved:
             return _Attempt(
                 result=None, moved=_without_frames(moved), cpu_ns=time.thread_time_ns() - started
@@ -1351,23 +1396,47 @@ class FduInventoryHandle:
             work=_work(response.work),
         )
 
-    def _read_once(self, request: ReadRequest) -> ReadResult:
+    def _read_once(self, request: ReadRequest, *, catalog_from_image: bool = False) -> ReadResult:
+        """*request* at one fdu version, or `_VersionMovedError`.
+
+        With *catalog_from_image*, a catalog's first page is answered from the image at
+        the read's version, as the composed kinds are, once discovery has ended: the
+        read's earlier attempt found that fdu did not hold one version for as long as
+        the catalog's native pages took (`_CatalogMovedError`). The answer is the Python
+        provider's catalog of the same entries, exact and at one version, and
+        `compositions()` counts it as `fallback_catalog`.
+        """
+
         if self._index is None and self._open_error is None:
             return self._read_held(request)
         index = self._require_index()
-        # A retained continuation of a composed tree is its image's rows at its version,
-        # so it answers although fdu's tip has moved: the pin is honoured, not relaxed.
-        continued = self._projector.continued(request)
-        if continued is not None:
-            self._count("composed_continuations")
-            return continued
+        # A retained continuation of a composed tree, or of a catalog answered from the
+        # image, is its image's rows at its version, so it answers although fdu's tip
+        # has moved: the pin is honoured, not relaxed.
+        if _projector_continuation(request):
+            continued = self._projector.continued(request)
+            if continued is not None:
+                catalog = isinstance(request.queries[0], CatalogQuery)
+                self._count(
+                    "fallback_catalog_continuations" if catalog else "composed_continuations"
+                )
+                return continued
         expected = self._native_expected(request.at_version)
         if not request.queries:
             return self._checkpoint(index, expected)
 
         composed = [query for query in request.queries if isinstance(query, COMPOSED_QUERY_TYPES)]
-        wants_root = bool(composed) or any(
-            isinstance(query, DiagnosticsQuery) for query in request.queries
+        # Catalogs the image may answer, decided once the first call says whether
+        # discovery has ended.
+        from_image = [
+            query
+            for query in request.queries
+            if catalog_from_image and isinstance(query, CatalogQuery) and query.after is None
+        ]
+        wants_root = (
+            bool(composed)
+            or bool(from_image)
+            or any(isinstance(query, DiagnosticsQuery) for query in request.queries)
         )
         catalogs = sum(isinstance(query, CatalogQuery) for query in request.queries)
         listings = any(isinstance(query, (EntryQuery, DirectoryQuery)) for query in request.queries)
@@ -1447,22 +1516,32 @@ class FduInventoryHandle:
                     query, answered, final=final, probe=probe
                 )
             elif isinstance(query, CatalogQuery):
-                projection, extra = self._catalog_read(
-                    index,
-                    query,
-                    version=version,
-                    first_page=None if answered is None else (answered, _work(first.work)),
-                )
+                if final and query in from_image:
+                    continue  # Answered from the image, below.
+                try:
+                    projection, extra = self._catalog_read(
+                        index,
+                        query,
+                        version=version,
+                        first_page=None if answered is None else (answered, _work(first.work)),
+                    )
+                except _CatalogMovedError:
+                    raise
+                except _VersionMovedError as moved:
+                    raise _CatalogMovedError() from moved
                 results[query.query_id] = projection
                 work = _sum_work(work, extra)
         if probe:
             results = self._with_probed_empty(results, self._probe_empty(index, probe, version))
 
         provider_diagnostics = self._diagnostics(first.state)
-        if composed:
+        imaged: list[ComposedQuery | CatalogQuery] = [*composed]
+        if final:
+            imaged += from_image
+        if imaged:
             composed_results, composed_work = self._compose(
                 index,
-                composed,
+                imaged,
                 version=version,
                 total_entries=diagnostics.entries if diagnostics is not None else 0,
                 final=final,
@@ -2435,7 +2514,7 @@ class FduInventoryHandle:
     def _compose(
         self,
         index: fdu.OpenedIndex,
-        queries: Sequence[ComposedQuery],
+        queries: Sequence[ComposedQuery | CatalogQuery],
         *,
         version: fdu.EngineVersion,
         total_entries: int,
@@ -2450,7 +2529,7 @@ class FduInventoryHandle:
 
         results: dict[str, ProjectionResult] = {}
         work = WorkCounters()
-        pending: list[ComposedQuery] = []
+        pending: list[ComposedQuery | CatalogQuery] = []
         for query in queries:
             # A composed read visits every retained entry, so a bound below that count is
             # the typed limit before any image is read, charged at the bound. This is
@@ -2483,7 +2562,10 @@ class FduInventoryHandle:
                 projection, spent = self._projector.project(query)
                 results[query.query_id] = projection
                 work = _sum_work(work, spent)
-                self._count(f"composed_{query.kind.value}")
+                if isinstance(query, CatalogQuery):
+                    self._count("fallback_catalog")
+                else:
+                    self._count(f"composed_{query.kind.value}")
         return results, work
 
     def _diagnostics(self, state: fdu.OpenedState | None) -> ProviderDiagnostics:

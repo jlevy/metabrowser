@@ -47,6 +47,10 @@ from fdu import opened as fdu_native
 
 from metabrowser.inventory_engine.contract import (
     DEFAULT_QUERY_MAX_WORK,
+    CatalogProjection,
+    CatalogQuery,
+    CatalogRecord,
+    CountResult,
     DiagnosticsProjection,
     DiagnosticsQuery,
     FilteredTreeProjection,
@@ -60,6 +64,7 @@ from metabrowser.inventory_engine.contract import (
     NavigationQuery,
     ProjectionResult,
     ReadRequest,
+    ReadResult,
     RecentQuery,
     RefreshObservation,
     RefreshRequest,
@@ -1152,3 +1157,175 @@ def test_composed_reads_answer_while_a_file_is_appended_to(tmp_path: Path) -> No
     assert counts["images"] == 1, counts
     assert counts["image_patches"] >= 2, counts
     assert_patched_is_whole(audit, "after reads under churn")
+
+
+# ── A catalog fdu cannot hold a version for ─────────────────────────────────────────────
+
+# More files than one native page holds, so a catalog of them is a chain of native
+# pages that needs fdu to hold one version between them.
+_CATALOG_FILES: Final = 6_000
+# What a catalog of them holds: the three in four that are not ignored `.log` files, and
+# the log the runs append to.
+_CATALOGED: Final = _CATALOG_FILES * 3 // 4 + 1
+
+
+def _catalog_corpus(root: Path) -> None:
+    (root / ".git").mkdir()
+    (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    for position in range(_CATALOG_FILES):
+        extension = (".py", ".md", ".log", ".txt")[position % 4]
+        _write(root / f"d{position // 100:02d}" / f"c{position}{extension}", position % 97, 60)
+    (root / ".logs").mkdir()
+    (root / ".logs/run.jsonl").write_text("{}\n")
+
+
+def _catalog(max_rows: int = 100_000, after: str | None = None) -> CatalogQuery:
+    return CatalogQuery(query_id="catalog", max_rows=max_rows, count_cap=4_000, after=after)
+
+
+async def _catalog_pages(
+    handle: FduInventoryHandle, query: CatalogQuery, first: ReadResult
+) -> tuple[list[CatalogRecord], CountResult]:
+    """Every record of the catalog whose first page *first* is, its later pages read at
+    its version, and the count its first page reported."""
+
+    (page,) = first.projections
+    assert isinstance(page, CatalogProjection), page
+    records = list(page.records)
+    count = page.total_matches
+    while page.next_page is not None:
+        following = await handle.read(
+            ReadRequest(queries=(replace(query, after=page.next_page),), at_version=first.version)
+        )
+        assert following.version == first.version
+        (page,) = following.projections
+        assert isinstance(page, CatalogProjection), page
+        records.extend(page.records)
+    return records, count
+
+
+@pytest.mark.parametrize("max_rows", [100_000, 1_500])
+def test_a_catalog_fdu_cannot_hold_a_version_for_is_answered_from_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_rows: int
+) -> None:
+    """fdu moves between the native pages of a catalog. The read's next attempt answers
+    it from the image at that attempt's version, counted as a fallback, and the answer,
+    paged through the projector's continuations, is the native catalog of the same
+    version: the same records, in the same order, with the same count."""
+
+    _catalog_corpus(tmp_path)
+    translate = fdu_inventory._translate
+    moved = 0
+
+    async def run() -> tuple[list[CatalogRecord], CountResult, list[CatalogRecord], CountResult]:
+        handle = await open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        index = handle._require_index()
+
+        def moving(function: Callable[..., object], /, *args: object, **kwargs: object):
+            nonlocal moved
+            # The catalog's first follow-up read: the next native page of a page as
+            # large as fdu allows, or the count of a page that stops short of the end.
+            if not moved and any(
+                isinstance(argument, (fdu_native.Continue, fdu_native.Aggregate))
+                for argument in args
+            ):
+                moved += 1
+                with (tmp_path / ".logs/run.jsonl").open("ab") as stream:
+                    stream.write(b'{"event": "tick"}\n')
+                index.refresh([".logs/run.jsonl"])
+            return translate(function, *args, **kwargs)
+
+        try:
+            monkeypatch.setattr(fdu_inventory, "_translate", moving)
+            query = _catalog(max_rows)
+            fallback = await handle.read(ReadRequest(queries=(query,)))
+            monkeypatch.setattr(fdu_inventory, "_translate", translate)
+            records, count = await _catalog_pages(handle, query, fallback)
+            counts = handle.compositions()
+            assert counts["fallback_catalog"] == 1, counts
+            assert counts.get("fallback_catalog_continuations", 0) == (
+                0 if max_rows >= _CATALOGED else -(-_CATALOGED // max_rows) - 1
+            )
+            # fdu holds the fallback's version now that nothing changes: the native
+            # catalog of that version, pinned to it, is the answer's oracle.
+            native = await handle.read(ReadRequest(queries=(query,), at_version=fallback.version))
+            native_records, native_count = await _catalog_pages(handle, query, native)
+            assert handle.compositions()["fallback_catalog"] == 1
+            return records, count, native_records, native_count
+        finally:
+            await handle.close()
+
+    records, count, native_records, native_count = asyncio.run(run())
+    assert moved == 1
+    assert len(records) == _CATALOGED
+    assert records == native_records
+    assert count == native_count
+
+
+def test_a_pinned_catalog_is_never_answered_from_an_image_of_another_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A catalog pinned to a version fdu leaves while its pages are read is refused,
+    as before: the image answers only a read that fdu's journal can bring it to, and
+    that is never an older version."""
+
+    _catalog_corpus(tmp_path)
+    translate = fdu_inventory._translate
+
+    async def run() -> dict[str, int]:
+        handle = await open_settled(tmp_path, InventoryConfig(watch_mode="off"))
+        index = handle._require_index()
+        pinned = await handle.read(ReadRequest())
+
+        def moving(function: Callable[..., object], /, *args: object, **kwargs: object):
+            if any(isinstance(argument, fdu_native.Continue) for argument in args):
+                with (tmp_path / ".logs/run.jsonl").open("ab") as stream:
+                    stream.write(b'{"event": "tick"}\n')
+                index.refresh([".logs/run.jsonl"])
+            return translate(function, *args, **kwargs)
+
+        try:
+            monkeypatch.setattr(fdu_inventory, "_translate", moving)
+            with pytest.raises(VersionUnavailableError):
+                await handle.read(ReadRequest(queries=(_catalog(),), at_version=pinned.version))
+            return handle.compositions()
+        finally:
+            monkeypatch.setattr(fdu_inventory, "_translate", translate)
+            await handle.close()
+
+    counts = asyncio.run(run())
+    assert "fallback_catalog" not in counts and "images" not in counts, counts
+
+
+def test_catalog_reads_answer_while_a_file_is_appended_to(tmp_path: Path) -> None:
+    """The catalog the host reads whole, as `/api/catalog` and the activity tracker do,
+    answers every time while fdu observes a file appended to many times a second."""
+
+    _catalog_corpus(tmp_path)
+    stop = threading.Event()
+
+    def append() -> None:
+        with (tmp_path / ".logs/run.jsonl").open("ab", buffering=0) as stream:
+            while not stop.is_set():
+                stream.write(b'{"event": "tick"}\n')
+                stop.wait(0.05)
+
+    async def run() -> tuple[dict[str, int], int]:
+        handle = await open_settled(tmp_path, InventoryConfig(watch_mode="native"))
+        appender = threading.Thread(target=append, daemon=True)
+        answered = 0
+        try:
+            appender.start()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                result = await handle.read(ReadRequest(queries=(_catalog(),)))
+                records, _count = await _catalog_pages(handle, _catalog(), result)
+                assert len(records) == _CATALOGED
+                answered += 1
+            return handle.compositions(), answered
+        finally:
+            stop.set()
+            await handle.close()
+
+    counts, answered = asyncio.run(run())
+    assert answered >= 2, counts

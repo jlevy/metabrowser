@@ -22,6 +22,9 @@ from typing import Final
 import pytest
 
 from metabrowser.inventory_engine.contract import (
+    CatalogProjection,
+    CatalogQuery,
+    CatalogRecord,
     DiagnosticsProjection,
     DiagnosticsQuery,
     DirectoryProjection,
@@ -137,7 +140,7 @@ async def _image(handle: InventoryHandle) -> tuple[ProjectorImage, EngineVersion
     return image, first.version, ReadRequest(at_version=first.version)
 
 
-def _queries() -> Sequence[ComposedQuery]:
+def _queries() -> Sequence[ComposedQuery | CatalogQuery]:
     unfiltered = InventoryFilter(as_of_ns=_AS_OF_NS)
     return (
         FilteredTreeQuery(query_id="tree", max_depth=4, filter=unfiltered),
@@ -202,6 +205,18 @@ def _queries() -> Sequence[ComposedQuery]:
             filter=InventoryFilter(include_ignored=True, as_of_ns=_AS_OF_NS),
         ),
         FilteredTreeQuery(query_id="limited", max_depth=4, max_work=3, filter=unfiltered),
+        # The catalog, which a provider whose native catalog cannot hold a version asks
+        # of the image instead.
+        CatalogQuery(query_id="catalog", max_rows=100),
+        CatalogQuery(query_id="catalog-paged", max_rows=2, count_cap=3),
+        CatalogQuery(
+            query_id="catalog-selected",
+            max_rows=100,
+            include_ignored=True,
+            terminal_extensions=(".py", ".md", ".gz"),
+            ancestor_names=("src", "docs"),
+            size_less_than=5_000,
+        ),
     )
 
 
@@ -218,12 +233,14 @@ def _without_tokens(projection: ProjectionResult) -> ProjectionResult:
                 for group in projection.groups
             ),
         )
+    if isinstance(projection, CatalogProjection):
+        return replace(projection, next_page=None if projection.next_page is None else "next")
     return projection
 
 
 @pytest.mark.parametrize("query", _queries(), ids=lambda query: query.query_id)
 def test_the_projector_answers_as_the_python_provider_over_its_own_entries(
-    tmp_path: Path, query: ComposedQuery
+    tmp_path: Path, query: ComposedQuery | CatalogQuery
 ) -> None:
     _corpus(tmp_path)
 
@@ -483,3 +500,61 @@ def test_a_patch_needs_a_loaded_image() -> None:
     with pytest.raises(RuntimeError):
         projector.patch(sequence=1, removals=("a",))
     assert projector.loaded_sequence is None
+
+
+def test_a_catalog_continuation_pages_the_records_the_provider_pages(tmp_path: Path) -> None:
+    """A catalog the projector answered pages through its retained continuations, at
+    the supplying provider's version, exactly as the provider that holds the entries
+    pages its own."""
+
+    _corpus(tmp_path)
+    query = CatalogQuery(query_id="paged", max_rows=2, include_ignored=True)
+
+    async def run() -> None:
+        handle = await _settled(tmp_path)
+        try:
+            image, version, _pinned = await _image(handle)
+            state = (await handle.read(ReadRequest(at_version=version))).state
+            diagnostics = (
+                await handle.read(ReadRequest(queries=(DiagnosticsQuery(query_id="d"),)))
+            ).projections[0]
+            assert isinstance(diagnostics, DiagnosticsProjection)
+            projector = ImageProjector(
+                config=InventoryConfig(watch_mode="off"), version_for=lambda _sequence: version
+            )
+            projector.load(image, state=state, diagnostics=diagnostics.payload)
+
+            async def records(
+                first: ProjectionResult,
+                follow: Callable[[ReadRequest], Awaitable[ReadResult | None]],
+            ) -> list[CatalogRecord]:
+                assert isinstance(first, CatalogProjection)
+                page, rows = first, list(first.records)
+                while page.next_page is not None:
+                    result = await follow(
+                        ReadRequest(
+                            queries=(replace(query, after=page.next_page),), at_version=version
+                        )
+                    )
+                    assert result is not None
+                    (page,) = result.projections
+                    assert isinstance(page, CatalogProjection)
+                    rows.extend(page.records)
+                return rows
+
+            async def projector_continued(request: ReadRequest) -> ReadResult | None:
+                return projector.continued(request)
+
+            projected = await records(projector.project(query)[0], projector_continued)
+            expected = await records(
+                (await handle.read(ReadRequest(queries=(query,), at_version=version))).projections[
+                    0
+                ],
+                handle.read,
+            )
+            assert projected == expected
+            assert len(projected) > 2
+        finally:
+            await handle.close()
+
+    asyncio.run(run())

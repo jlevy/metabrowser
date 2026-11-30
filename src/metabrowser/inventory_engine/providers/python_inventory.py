@@ -4781,7 +4781,7 @@ class _ImageStore(_PythonInventoryStore):
         self._image_state = None
         self._image_diagnostics = None
 
-    def project(self, query: ComposedQuery) -> tuple[ProjectionResult, WorkCounters]:
+    def project(self, query: ComposedQuery | CatalogQuery) -> tuple[ProjectionResult, WorkCounters]:
         result = self._read_snapshot_sync(ReadRequest(queries=(query,)))
         return result.projections[0], result.work
 
@@ -4802,6 +4802,10 @@ class ImageProjector:
     that provider's versions, and *max_retained_rows* bounds them as
     ``ProviderSeams.max_retained_rows`` bounds this provider's (``MAX_ASSEMBLED_ROWS``
     when ``None``).
+
+    It answers a :class:`CatalogQuery` too, and continues one, for a provider that answers
+    its catalog natively and falls back to the image only when its engine cannot hold one
+    version for as long as its native pages take.
 
     One image is loaded at a time, and the projector is its only holder: :meth:`load`
     keeps the entries as the store's own records and nothing of the image it was given.
@@ -4885,11 +4889,13 @@ class ImageProjector:
 
         return self._store.image_counts()
 
-    def project(self, query: ComposedQuery) -> tuple[ProjectionResult, WorkCounters]:
+    def project(self, query: ComposedQuery | CatalogQuery) -> tuple[ProjectionResult, WorkCounters]:
         """*query*'s projection over the loaded image, and the work it took.
 
         A query whose ``max_work`` is below the image's entry count answers the typed
-        limit, as this provider's own reads do.
+        limit, as this provider's own reads do. A catalog is answered too, for a
+        provider that answers its catalog natively and falls back to the image only
+        when its engine cannot hold a version for as long as the native pages take.
         """
 
         if self._sequence is None:
@@ -4897,8 +4903,9 @@ class ImageProjector:
         return self._store.project(query)
 
     def continued(self, request: ReadRequest) -> ReadResult | None:
-        """The next page of a filtered tree a projection retained, at the version it was
-        projected at, or ``None`` when *request* is no such continuation.
+        """The next page of a filtered tree or a catalog a projection retained, at the
+        version it was projected at, or ``None`` when *request* is no such
+        continuation.
 
         A continuation that was consumed or evicted raises ``VersionUnavailableError``.
         """
@@ -4906,7 +4913,7 @@ class ImageProjector:
         if (
             len(request.queries) != 1
             or request.at_version is None
-            or not isinstance(request.queries[0], FilteredTreeQuery)
+            or not isinstance(request.queries[0], (FilteredTreeQuery, CatalogQuery))
             or request.queries[0].after is None
         ):
             return None
