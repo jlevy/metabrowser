@@ -502,6 +502,13 @@ class FduInventoryHandle:
         # `None`. Set once at open and never cleared: the handle is degraded for life (D5).
         self._observer_gap: str | None = None
         self._observing = False
+        # The observer as the Python provider words it (`watch_backends`): why this mode
+        # was chosen, as `select_watch_mode` says or `override` for an explicit choice; and,
+        # for a root served unobserved, the mode that failed (`none` where fdu has no
+        # observer of the kind the root needs) and why.
+        self._watch_reason = "disabled"
+        self._gap_mode = WatchMode.NONE
+        self._gap_reason = "watch-failed"
         self._counts_lock = threading.Lock()
         self._counts: dict[str, int] = {}
 
@@ -547,13 +554,17 @@ class FduInventoryHandle:
 
         mode = self._config.watch_mode
         observe = mode in {"auto", "native"}
+        if mode == "native":
+            self._watch_reason = "override"
         if mode == "poll":
             # fdu has no polling observer (F20). Not a silent downgrade: the gap is an
             # issue on every state this handle reports.
             self._observer_gap = "fdu has no polling observer; this root is not observed"
+            self._gap_reason = "polling-unavailable"
             observe = False
         elif mode == "auto":
             selected, reason = select_watch_mode(self._root)
+            self._watch_reason = reason
             if selected != "native":
                 # D21: native events are not trusted on a remote or unknown filesystem,
                 # and `WATCHFILES_FORCE_POLLING` asks for polling, which fdu lacks.
@@ -561,6 +572,7 @@ class FduInventoryHandle:
                     f"native observation is not trusted here ({reason}) and fdu has no "
                     "polling observer; this root is not observed"
                 )
+                self._gap_reason = "polling-unavailable"
                 observe = False
         index: fdu.OpenedIndex
         try:
@@ -578,6 +590,7 @@ class FduInventoryHandle:
             self._observer_gap = (
                 f"fdu could not observe this root ({cause.strerror or cause}); it is not observed"
             )
+            self._gap_mode = WatchMode.NATIVE
             self._count("observer_fallback")
             LOG.warning("fdu inventory: %s", self._observer_gap)
             observe = False
@@ -700,19 +713,53 @@ class FduInventoryHandle:
             code=IssueCode.OBSERVATION_GAP, detail=bounded_issue_detail(detail), transient=True
         )
 
-    def _state(self, state: fdu.OpenedState, diagnostics: fdu.ReadDiagnostics | None) -> IndexState:
+    def _current_issues(
+        self, state: fdu.OpenedState, diagnostics: fdu.ReadDiagnostics | None
+    ) -> tuple[InventoryIssue, ...]:
+        """The issues *state* has now, from the ones fdu retains.
+
+        fdu retains an issue for the root's life once it meets one, and the retained
+        issues are capped, the rest counted as omitted. Among them is an `observation_gap`
+        at each directory it could not watch in time (`WatchSetupRace`) or whose files it
+        saw before the directory (`UnknownAncestry`), which it then verifies by reading
+        it; such a gap stays retained after that, and after the directory is deleted. So
+        once fdu reports itself watching and fresh with complete coverage, nothing a
+        path's gap names is unverified, and the gaps are history rather than issues: they
+        are reported only until then. Every other issue is reported while fdu retains it,
+        with the count fdu omitted beside the last, unless only gaps were retained, which
+        a fresh and complete root then has none of.
+        """
+
         issues = self._issues(diagnostics)
-        if state.issues.omitted and issues:
+        omitted = state.issues.omitted
+        if (
+            state.phase is fdu.LifecyclePhase.WATCHING
+            and state.freshness.value == Freshness.FRESH.value
+            and state.coverage.kind is fdu.CoverageKind.COMPLETE
+        ):
+            current = tuple(
+                issue
+                for issue in issues
+                if issue.code is not IssueCode.OBSERVATION_GAP or issue.path is None
+            )
+            if len(current) < len(issues) and not current:
+                omitted = 0
+            issues = current
+        if omitted and issues:
             last = issues[-1]
             issues = (
                 *issues[:-1],
                 replace(
                     last,
                     detail=bounded_issue_detail(
-                        f"{last.detail} (+{state.issues.omitted} further issues omitted by fdu)"
+                        f"{last.detail} (+{omitted} further issues omitted by fdu)"
                     ),
                 ),
             )
+        return issues
+
+    def _state(self, state: fdu.OpenedState, diagnostics: fdu.ReadDiagnostics | None) -> IndexState:
+        issues = self._current_issues(state, diagnostics)
         phase = _PHASES[state.phase.value]
         freshness = Freshness(state.freshness.value)
         complete = state.coverage.kind is fdu.CoverageKind.COMPLETE
@@ -767,11 +814,14 @@ class FduInventoryHandle:
 
     def _watch_facts(self, state: fdu.OpenedState | None) -> tuple[WatchMode, WatchState, str]:
         """`watch_mode` and `watch_state` in the contract's words, and `watch_reason` in
-        the adapter's own, from the native state of the same read.
+        the Python provider's (`watch_backends`), from the native state of the same read.
 
         fdu's observer is live exactly while fdu reports `watching`, so the state agrees
-        with the phase the same read reports. A root served unobserved although the
-        configuration asked for observation (D5, D21, F20) has no observer, which failed.
+        with the phase the same read reports, and its reason is why native observation
+        was chosen. A failed observer reports the mode it ran with and `watch-failed`, as
+        a failed Python watcher does: an observed open that fell back to an unobserved
+        one (D5) is native, and a root fdu cannot observe at all, since it has no polling
+        observer (D21, F20), has no mode and `polling-unavailable`.
         """
 
         if self._config.watch_mode == "off":
@@ -781,16 +831,16 @@ class FduInventoryHandle:
                 return WatchMode.NONE, WatchState.OFF, "resource_budget"
             return WatchMode.NONE, WatchState.OFF, "stopped"
         if self._observer_gap is not None:
-            return WatchMode.NONE, WatchState.FAILED, "observer_unavailable"
+            return self._gap_mode, WatchState.FAILED, self._gap_reason
         if state is None:
-            return WatchMode.NONE, WatchState.STARTING, "discovery"
+            return WatchMode.NONE, WatchState.STARTING, "selecting"
         if state.phase is fdu.LifecyclePhase.FAILED:
             if state.coverage.kind is fdu.CoverageKind.COMPLETE:
-                return WatchMode.NATIVE, WatchState.FAILED, "observer_failed"
+                return WatchMode.NATIVE, WatchState.FAILED, "watch-failed"
             return WatchMode.NONE, WatchState.FAILED, "provider_failure"
         if state.phase is fdu.LifecyclePhase.WATCHING:
-            return WatchMode.NATIVE, WatchState.RUNNING, "fdu-notify"
-        return WatchMode.NATIVE, WatchState.STARTING, "discovery"
+            return WatchMode.NATIVE, WatchState.RUNNING, self._watch_reason
+        return WatchMode.NATIVE, WatchState.STARTING, self._watch_reason
 
     # Entry conversion ---------------------------------------------------------------
 
@@ -1068,9 +1118,7 @@ class FduInventoryHandle:
             work=WorkCounters(),
         )
 
-    def _checkpoint(
-        self, index: fdu.OpenedIndex, expected: fdu.EngineVersion | None
-    ) -> ReadResult:
+    def _checkpoint(self, index: fdu.OpenedIndex, expected: fdu.EngineVersion | None) -> ReadResult:
         # `Diagnostics()` costs no work and carries the state's issues, so one native call
         # answers the checkpoint at whatever version it reads.
         response = _translate(index.read, fdu.Diagnostics(), expected=expected)

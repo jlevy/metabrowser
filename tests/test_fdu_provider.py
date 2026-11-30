@@ -52,6 +52,7 @@ from metabrowser.inventory_engine.contract import (
     DiagnosticsQuery,
     DirectoryProjection,
     DirectoryQuery,
+    EntryProjection,
     EntryQuery,
     EntryType,
     FilteredTreeProjection,
@@ -92,6 +93,7 @@ from metabrowser.inventory_engine.providers.fdu_inventory import (
     FduInventoryHandle,
     classification_profile,
 )
+from metabrowser.inventory_engine.seams import ProviderSeams
 from metabrowser.inventory_engine.selection import InventoryProvider
 from tests import test_inventory_provider_contract as contract_cases
 
@@ -397,9 +399,131 @@ def test_a_directory_fdu_cannot_read_is_a_reported_hole_and_observation_degrades
     observed = report["auto"]
     assert observed["freshness"] == "stale"
     assert ["observation_gap", None] in observed["issues"]
-    assert observed["watch"] == ["none", "failed", "observer_unavailable"]
+    assert observed["watch"] == ["native", "failed", "watch-failed"]
     assert observed["compositions"].get("observer_fallback") == 1
     assert not any(code == "observation_gap" for code, _path in report["off"]["issues"])
+
+
+# ── Issues fdu retains ───────────────────────────────────────────────────────────────────
+
+
+def _settled_native(root: Path) -> tuple[fdu.OpenedState, fdu.ReadDiagnostics]:
+    index = fdu.OpenedIndex.open(root, fdu.OpenedOptions())
+    try:
+        _settle(index)
+        response = index.read(fdu.Diagnostics())
+    finally:
+        index.close()
+    (found,) = response.results
+    assert isinstance(found, fdu.DiagnosticsResult)
+    return response.state, found.value
+
+
+def test_reconciled_observation_gaps_are_history_not_issues(tmp_path: Path) -> None:
+    """fdu retains an `observation_gap` at every directory it could not watch in time for
+    the root's life, after it has read the directory and after the directory is gone.
+    Once fdu is watching and fresh with complete coverage those gaps are reconciled, so
+    they are not reported; until then they are, and every other issue stands with the
+    count fdu omitted beside it."""
+
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    state, diagnostics = _settled_native(tmp_path)
+    handle = FduInventoryHandle(root=tmp_path, config=_CONFIG, seams=ProviderSeams())
+    gap = fdu.Issue(
+        kind=fdu.IssueKind.OBSERVATION_GAP,
+        path=Path("gone"),
+        message="filesystem observation lost precision at gone: WatchSetupRace",
+        os_error=None,
+    )
+    rooted = replace(gap, path=None, message="filesystem observation failed")
+    odd = fdu.Issue(
+        kind=fdu.IssueKind.INVALID_METADATA, path=Path("a.txt"), message="odd", os_error=None
+    )
+    freshness = type(state.freshness)
+    watching = replace(
+        state,
+        phase=fdu.LifecyclePhase.WATCHING,
+        freshness=freshness.FRESH,
+        issues=fdu.IssueSummary(retained=3, omitted=5),
+    )
+    reconciling = replace(watching, freshness=freshness.RECONCILING)
+
+    def reported(native: fdu.OpenedState, *issues: fdu.Issue) -> list[tuple[str, str | None]]:
+        held = replace(diagnostics, issues=issues)
+        return [(issue.code.value, issue.path) for issue in handle._state(native, held).issues]
+
+    assert reported(watching, gap) == []
+    assert reported(watching, gap, rooted, odd) == [
+        ("observation_gap", None),
+        ("invalid_metadata", "a.txt"),
+    ]
+    omitted = handle._state(watching, replace(diagnostics, issues=(gap, odd))).issues
+    assert omitted[-1].detail.endswith("(+5 further issues omitted by fdu)")
+    assert reported(reconciling, gap) == [("observation_gap", "gone")]
+
+
+def test_a_directory_made_and_removed_while_observed_leaves_no_issue(tmp_path: Path) -> None:
+    """End to end: directories created while fdu observes the root leave it gaps it keeps
+    for the root's life, and once fdu has read them, and after they are removed, the
+    state the provider reports has no issue."""
+
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    made = (tmp_path / "single", tmp_path / "nested" / "deeper")
+
+    async def run() -> tuple[IndexState, int]:
+        handle = await create_inventory_backend(InventoryProvider.FDU).open(
+            tmp_path, InventoryConfig(watch_mode="auto")
+        )
+        assert isinstance(handle, FduInventoryHandle)
+        try:
+            await _until(handle, lambda result: result.state.phase is LifecyclePhase.WATCHING)
+            for folder in made:
+                folder.mkdir(parents=True)
+                (folder / "f.txt").write_text("f", encoding="utf-8")
+            await _until(handle, _deepest_present)
+            shutil.rmtree(tmp_path / "single")
+            shutil.rmtree(tmp_path / "nested")
+            result = await _until(
+                handle,
+                lambda result: (
+                    not _deepest_present(result) and result.state.freshness is Freshness.FRESH
+                ),
+            )
+            index = handle._require_index()
+            (native,) = (await asyncio.to_thread(index.read, fdu.Diagnostics())).results
+            assert isinstance(native, fdu.DiagnosticsResult)
+            gaps = sum(
+                issue.kind is fdu.IssueKind.OBSERVATION_GAP and issue.path is not None
+                for issue in native.value.issues
+            )
+            return result.state, gaps
+        finally:
+            await handle.close()
+
+    state, retained = asyncio.run(run())
+    if not retained:
+        pytest.skip("fdu watched every new directory in time, so it kept no gap to clear")
+    assert (state.phase, state.issues) == (LifecyclePhase.WATCHING, ())
+
+
+_DEEPEST: Final = "nested/deeper/f.txt"
+
+
+def _deepest_present(result: ReadResult) -> bool:
+    (projection,) = result.projections
+    return isinstance(projection, EntryProjection) and projection.entry is not None
+
+
+async def _until(handle: InventoryHandle, done: Callable[[ReadResult], bool]) -> ReadResult:
+    """Read the deepest file the test makes until *done*, or fail."""
+
+    query = EntryQuery(query_id="e", path=_DEEPEST)
+    for _attempt in range(400):
+        result = await handle.read(ReadRequest(queries=(query,)))
+        if done(result):
+            return result
+        await asyncio.sleep(0.025)
+    raise AssertionError("fdu did not reach the state in time")
 
 
 # ── Composed reads ───────────────────────────────────────────────────────────────────────
