@@ -226,6 +226,9 @@ _DATA_DOMAINS = frozenset(
 _SETTLED = frozenset(
     {fdu.LifecyclePhase.READY, fdu.LifecyclePhase.WATCHING, fdu.LifecyclePhase.STOPPED}
 )
+# Partial coverage that is not done yet, or that a budget stop ended: the index holds
+# less than the root, so it is `partial`.
+_UNFINISHED = frozenset({fdu.CoverageReason.BUILDING, fdu.CoverageReason.BUDGET})
 # What a read answers before a gated root has opened its native index.
 _EMPTY_IMAGE: Final = ProjectorImage(sequence=0, entries=(), files=0, directories=0)
 
@@ -805,6 +808,11 @@ class FduInventoryHandle:
         phase = _PHASES[state.phase.value]
         freshness = Freshness(state.freshness.value)
         complete = state.coverage.kind is fdu.CoverageKind.COMPLETE
+        if not complete and state.coverage.reason in _UNFINISHED:
+            # fdu calls what it holds fresh while it discovers and after a budget stop,
+            # since every entry it retains is verified; the index does not hold the root,
+            # which the Python provider, and so the host, call `partial`.
+            freshness = Freshness.PARTIAL
         if self._observing and state.phase is fdu.LifecyclePhase.READY:
             # With observation on, fdu passes through `ready` between discovery and its
             # pre-watch reconcile. An observer failure is `failed`, never `ready`, so this
@@ -840,7 +848,14 @@ class FduInventoryHandle:
             freshness=freshness,
             source=SourceKind(state.source.value),
             progress=IndexProgress(
-                entries_observed=state.progress.files_retained,
+                # Every entry retained, as the Python provider counts, from the same read's
+                # diagnostics; a change batch, which reads them only when fdu has issues,
+                # counts the files and listed directories fdu's progress has.
+                entries_observed=(
+                    diagnostics.entries
+                    if diagnostics is not None
+                    else state.progress.files_retained + state.progress.directories_complete
+                ),
                 directories_observed=state.progress.directories_complete,
             ),
             issues=issues,
