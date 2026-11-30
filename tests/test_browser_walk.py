@@ -17,7 +17,7 @@ import json as _json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
@@ -431,14 +431,15 @@ def test_tree_dump_honors_inventory_provider_selection(
 
 
 @pytest.mark.parametrize(
-    ("fmt", "stream", "types", "warned"),
+    ("fmt", "stream", "types", "source", "warned"),
     [
-        ("text", False, (), True),
-        ("json", True, (), True),
-        ("json", False, (), False),
-        ("text", False, ("md",), False),
+        ("text", False, (), "flag", True),
+        ("json", True, (), "flag", True),
+        ("json", False, (), "flag", False),
+        ("text", False, ("md",), "flag", False),
+        ("text", False, (), "environment", False),
     ],
-    ids=["text", "stream", "json", "filtered-text"],
+    ids=["text", "stream", "json", "filtered-text", "chosen-by-the-environment"],
 )
 def test_walk_says_when_its_output_is_the_python_walkers_not_the_chosen_engine(
     tmp_path: Path,
@@ -447,15 +448,17 @@ def test_walk_says_when_its_output_is_the_python_walkers_not_the_chosen_engine(
     fmt: str,
     stream: bool,
     types: tuple[str, ...],
+    source: Literal["flag", "environment"],
     warned: bool,
 ) -> None:
     """The unfiltered text report and the record stream are the Python walker's output
-    whichever engine was chosen (mb-iyu7), so a walk that chose another says so on
-    stderr; JSON, YAML, and a filtered report come from the chosen engine and say
-    nothing."""
+    whichever engine was chosen (mb-iyu7), so a walk whose own `--inventory-provider`
+    names another says so on stderr; JSON, YAML, and a filtered report come from the
+    chosen engine, and a choice the environment makes stands for every walk there, so
+    neither says anything."""
 
     (tmp_path / "notes.md").write_text("notes\n")
-    chosen = ProviderSelection(requested="fdu", source="flag", provider=InventoryProvider.FDU)
+    chosen = ProviderSelection(requested="fdu", source=source, provider=InventoryProvider.FDU)
     monkeypatch.setattr(walk_cli, "provider_selection", lambda: chosen)
     # Only what the warning says is under test; the walk itself runs on the Python provider.
     monkeypatch.setattr(walk_cli, "dump_tree", lambda *_args, **_kwargs: "{}\n")

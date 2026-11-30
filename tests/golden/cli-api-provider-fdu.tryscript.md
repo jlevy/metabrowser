@@ -157,3 +157,23 @@ status: 200
 }
 ? 0
 ```
+
+## Test: a text walk says it is the Python walker’s when the flag names fdu
+
+`--walk`’s plain text report and `--stream` are the Python walker’s output whatever
+engine is chosen (`mb-iyu7`); a walk whose `--inventory-provider` names fdu says so, and
+JSON or YAML walk with fdu.
+
+```console
+$ metab root --walk --inventory-provider fdu
+Warning: --walk prints its text report from the Python walker, not the fdu engine chosen from --inventory-provider; --format json or yaml walks with fdu.
+walk: root
+status: done
+counts: files=1 dirs=1 symlinks=0
+totals: total_files=1 total_size=4
+
+entries:
+  . [dir] files=1 size=4
+  one.txt [file] size=4
+? 0
+```

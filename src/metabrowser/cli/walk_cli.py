@@ -129,17 +129,20 @@ def run_walk(
 
 
 def _note_python_walker(*, stream: bool) -> None:
-    """Say, as one `Warning:` line, that this walk is the Python walker's whatever engine
-    was chosen, when one other than the Python provider was.
+    """Say, as one `Warning:` line, that this walk is the Python walker's, when the
+    command's own `--inventory-provider` names another engine.
 
     The text report without a filter and the record stream are the Python walker's own
     output (`walk.walk_report`, `walk.stream_dump_lines`), not a provider's projection,
     until they are routed through the inventory runtime (mb-iyu7); JSON and YAML, and a
-    filtered report, are the chosen provider's.
+    filtered report, are the chosen provider's. A choice the environment or `config.yml`
+    makes stands for every command there, scripts and probes that walk a folder
+    included, so the flag's help and the command-line guide say this rather than a line
+    on each such walk.
     """
 
     selection = provider_selection()
-    if selection.provider is InventoryProvider.PYTHON:
+    if selection.provider is InventoryProvider.PYTHON or selection.source != "flag":
         return
     output = "--walk --stream prints its records" if stream else "--walk prints its text report"
     engine = selection.provider.value
