@@ -5,7 +5,7 @@ title: Use consistent notices and loading progress on GitHub stack pages
 kind: bug
 status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/design-system.md
 refs:
   - kind: pr
@@ -18,7 +18,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-01T01:08:58.277Z
-updated_at: 2026-12-01T03:42:19.910Z
+updated_at: 2026-12-01T03:57:34.423Z
 started_at: 2026-12-01T01:08:59.039Z
 ---
 On real fdu PR stacks, skipped-member and comparison-fetching messages appear as colored document text. Use shared, boxed notice styling for actionable stack-integrity and comparison notices. Render transient fetching with the shared delayed loading pattern and a progress bar when work is in flight. Audit the other stack status variants for the same inline-message pattern. Preserve current comparison semantics, member information and accessible actions. Prove the observed fdu case and the generic variants with the production browserless transcript and focused browser checks.
@@ -36,3 +36,5 @@ Exact implementation a97ab3e1f1c4464f2490c60f4301efeccfa94a57 on codex/stack-sta
 Full verification on a97ab3e1f found one undefined CSS token, with 11,364 other unit cases passing. Corrected head a051cdbb50b8a00da1d56877b1a24e58e75682ad uses the shared square chrome radius. All 100 focused design/notice checks and the focused Chrome lifecycle passed. Astra re-reviewed the exact corrected head, confirmed unchanged computed geometry and found no outstanding issue. The exact full gate is rerunning.
 
 Exact a051cdbb50b8a00da1d56877b1a24e58e75682ad fully passed make verify: 11,365 parallel cases, 84 serial cases, 101 Chrome cases, 168 golden files and 1,241 commands, locked audits, distribution checks, and isolated installed wheel. The normal push gate has started. The restored isolated fdu preview on the same commit shows a current comparison omitting #219, with #220 pending at the latest read. Adjacent PR/Guided Review and sidebar findings are tracked under mb-anjb and mb-33dm.
+
+The combined local release rehearsal at 1e210aa78e7bcd8647ecf33f8149fdd8033ca96f contains all three reviewed notice fixes, the test-only rendered typography fix, and the existing CLI/native release candidates. All five affected UI goldens, 19 commands, four focused Chrome scenarios, and the app contract check passed. This is isolated rehearsal evidence, separate from the exact branch gates.
