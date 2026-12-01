@@ -1300,14 +1300,21 @@ async function searchingQuietPeriod() {
   }
   typedSpinner ||= await spinnerShownWithin(pause + answerMs + 150);
   check("typing a number shows no spinner", !typedSpinner);
-  check("only the typed number is looked up", sent.length === 1 && sent[0].endsWith("%23974"), JSON.stringify(sent));
+  check(
+    "only the typed number is looked up",
+    sent.length === 1 && sent[0].endsWith("%23974"),
+    JSON.stringify(sent),
+  );
 
   // A slow lookup still says it is searching, once the pause and the quiet period pass.
   answerMs = 400;
   type("#97");
   check("a slow lookup says it is searching", await spinnerShownWithin(pause + 300));
   await waitMs(answerMs);
-  check("the spinner clears when the slow lookup answers", status.querySelector(".spinner") === null);
+  check(
+    "the spinner clears when the slow lookup answers",
+    status.querySelector(".spinner") === null,
+  );
 
   palette.dispose();
   controller.dispose();

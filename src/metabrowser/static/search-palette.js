@@ -318,7 +318,8 @@
     // one frame in the gui-demo audit of 2026-12-01, and it showed while a number was still
     // being typed.
     const searchingQuietMs =
-      SEARCHING_STATUS_DELAY_MS + (includesPulls ? window.MetabrowserSearch.PULL_QUERY_DELAY_MS : 0);
+      SEARCHING_STATUS_DELAY_MS +
+      (includesPulls ? window.MetabrowserSearch.PULL_QUERY_DELAY_MS : 0);
 
     /** Start the quiet period over for the query just sent, as the lookup's pause does. */
     function scheduleSearchingStatus() {
