@@ -138,6 +138,9 @@ export const PREFETCH_RESTED = 2;
 // pauses inside one scroll, and under the seconds a reader spends reading rows before
 // expanding one. A one-page list took about 1.1 s with its two account checks (github.com,
 // 2026-11-13), and the lane reads one at a time, so the wait is the reader's, not the dwell.
+// Rows landed on, not scrolled to, wait for none (`prepareVisible`): in the quick demo the
+// rows around a pull request opened by number pended 0.9 s, 0.6 s of it this dwell and its
+// timer, while lists the store gives took 0.15 to 0.3 s (2026-12-01).
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
@@ -951,11 +954,9 @@ export function createPullsController(deps, options = {}) {
   let prefetching = false;
   /** @type {{changed: boolean, files: boolean} | null} */
   let prefetchPending = null;
-  // The lane's report is followed while it works: its next read, and the row it is reading.
+  // The lane's report is followed while it works, for the lists it makes and its holds.
   /** @type {unknown} */
   let prefetchTimer = null;
-  /** @type {number[]} */
-  let prefetchRows = [];
   /** The lane's files outcomes already passed on, to the stack lines and the rows' change
    * lines, by number and time. @type {Set<string>} */
   const listedSeen = new Set();
@@ -967,6 +968,9 @@ export function createPullsController(deps, options = {}) {
   let restedRows = [];
   /** @type {number[]} */
   let viewRows = [];
+  // The next rows in view were landed on, not scrolled to: the list was replaced by a
+  // filter, or a navigation placed the pull request it named (`revealRow`).
+  let landed = false;
   /** @type {unknown} */
   let filesTimer = null;
   let lastAsk = "";
@@ -1620,10 +1624,14 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (numbers.join(",") !== viewRows.join(",")) {
-      // Their changed files are asked for once they stay put, after their own metadata.
+      // Their changed files are asked for after their own metadata: at once for rows landed
+      // on, the tab's first or those a navigation or filter put in view, which the reader
+      // is not scrolling past, and for rows scrolled to once they stay put.
+      const atOnce = landed || viewRows.length === 0;
       viewRows = numbers.slice();
       if (numbers.length > 0) {
-        askFiles(FILES_DWELL_MS);
+        landed = false;
+        askFiles(atOnce ? 0 : FILES_DWELL_MS);
       }
     }
     const list = held();
@@ -1672,7 +1680,7 @@ export function createPullsController(deps, options = {}) {
       checkout,
       online: online(),
       requesting: refreshReads.size > 0,
-      refreshingRows: [...new Set([...coreRefreshing(), ...prefetchRefreshing()])],
+      refreshingRows: coreRefreshing(),
     });
   }
 
@@ -2043,6 +2051,7 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     revealPending = false;
+    landed = true;
     if (refocus) {
       refocus = false;
       if (deps.focusPlace?.() !== "elsewhere") {
@@ -2479,9 +2488,7 @@ export function createPullsController(deps, options = {}) {
     scheduleNext();
     askIfDue();
     prefetchAfterScan();
-    if (!shown && (filesHeldUntil === null || deps.now() >= filesHeldUntil)) {
-      prefetch(false, true);
-    }
+    askAhead();
     if (
       warmPaused &&
       list.envelope !== null &&
@@ -2817,8 +2824,8 @@ export function createPullsController(deps, options = {}) {
         body: ahead ? { records, files, changed, local: true } : { records, files, changed },
       })
       .then((response) => {
-        // A lane started or joined: follow it, so the row it reads breathes while it does,
-        // and a row whose files it will list waits for them on its change line.
+        // A lane started or joined: follow it, so a row whose files it will list waits for
+        // them on its change line.
         if (response.status === 202) {
           filesHeldUntil = null;
           deps.listingFiles?.(files);
@@ -2849,6 +2856,16 @@ export function createPullsController(deps, options = {}) {
     return true;
   }
 
+  /**
+   * Hidden, ask for the files of the rows the tab draws first (`prefetch`, read ahead), unless
+   * the server holds files asks; one that would repeat the last is not sent.
+   */
+  function askAhead() {
+    if (!shown && (filesHeldUntil === null || deps.now() >= filesHeldUntil)) {
+      prefetch(false, true);
+    }
+  }
+
   /** Read the lane's report once a fast poll from now, while it has work. */
   function watchPrefetch() {
     if (prefetchTimer !== null || disposed) {
@@ -2861,14 +2878,14 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
-   * The row whose record the lane is reading now breathes, as a core batch's rows do; the
-   * report is read again while the lane runs or holds a queue, and only while shown.
+   * The lane's report, read again while the lane runs or holds a queue: the lists it made
+   * reach the rows' change lines, and its holds stop the next ask. A record it reads
+   * breathes no row: a read ahead nobody asked for is a refresh the clock asks for, which
+   * runs without a word (Refreshing Content in docs/design-system.md). Hidden, an ask read
+   * ahead of the tab is followed too, so the lines it lists are read again.
    */
   async function readPrefetch() {
-    // Hidden, an ask read ahead of the tab is followed too, so the lines it lists are read
-    // again; only a shown row breathes.
     if (!coreLive()) {
-      setPrefetchRows([]);
       return;
     }
     /** @type {{running?: {kind?: string, number?: number} | null, queued?: unknown[], recent?: {kind?: string, number?: number, outcome?: string, at?: string}[], governor?: {admits?: unknown}, files?: {per_hour?: unknown, hour_used?: unknown}} | null} */
@@ -2885,8 +2902,8 @@ export function createPullsController(deps, options = {}) {
     const running = report?.running ?? null;
     const files = report?.files;
     // A list the lane refreshed reaches the stack headings that wait for it (B1 of review B
-    // on #484), as a running record's row breathes below; and every files outcome the lane
-    // reports, a list or none, reaches the rows' change lines, which read their lines again.
+    // on #484), and every files outcome the lane reports, a list or none, reaches the rows'
+    // change lines, which read their lines again.
     /** @type {number[]} */
     const listed = [];
     for (const done of Array.isArray(report?.recent) ? report.recent : []) {
@@ -2912,11 +2929,6 @@ export function createPullsController(deps, options = {}) {
       // speculative work's share of it, or the hour's cap of lists.
       holdFiles();
     }
-    setPrefetchRows(
-      shown && running?.kind === "record" && typeof running.number === "number"
-        ? [running.number]
-        : [],
-    );
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
     // Idle, every row still waiting for the lane reads its line again.
     if (report !== null && (listed.length > 0 || !busy)) {
@@ -2927,28 +2939,11 @@ export function createPullsController(deps, options = {}) {
     }
   }
 
-  /** @param {number[]} rows */
-  function setPrefetchRows(rows) {
-    if (rows.join(",") !== prefetchRows.join(",")) {
-      prefetchRows = rows;
-      render();
-    }
-  }
-
-  /**
-   * The rows the lane is reading, under the rule a core batch's rows breathe by: only while
-   * the panel is live and online, so an offline panel breathes nothing it cannot finish.
-   */
-  function prefetchRefreshing() {
-    return coreLive() ? prefetchRows : [];
-  }
-
   function stopPrefetchWatch() {
     if (prefetchTimer !== null) {
       deps.cancel(prefetchTimer);
       prefetchTimer = null;
     }
-    prefetchRows = [];
     prefetchPending = null;
     if (filesTimer !== null) {
       deps.cancel(filesTimer);
@@ -3430,6 +3425,7 @@ export function createPullsController(deps, options = {}) {
     }
     cancelReads();
     filter = name;
+    landed = true;
     prioritizeFilter = shown;
     settleAnchor(true);
     painted = null;
@@ -3804,8 +3800,10 @@ export function createPullsController(deps, options = {}) {
       if (!disposed && index !== stackIndex) {
         stackIndex = index;
         regroup();
-        // The open pull request's stack neighbours may be known only now.
+        // The open pull request's stack neighbours may be known only now, and a hidden tab's
+        // first rows may be others now that stacks group them.
         warmAhead();
+        askAhead();
       }
     },
     setStackOpen,
@@ -6428,14 +6426,18 @@ export function mountPullsPanel(container, ctx, mb) {
   /** The tree a file row with focus is in. */
   const focused = () => (focusedTree === null ? undefined : trees.get(focusedTree)?.controller);
 
-  const stacks = watchStacks((index) => {
-    const hadMembership = stackIndex.byPull.size > 0;
-    stackIndex = index;
-    controller.setStacks(index);
-    if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
-      queueWindow();
-    }
-  }, nav.shown);
+  const stacks = watchStacks(
+    (index) => {
+      const hadMembership = stackIndex.byPull.size > 0;
+      stackIndex = index;
+      controller.setStacks(index);
+      if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
+        queueWindow();
+      }
+    },
+    nav.shown,
+    nav.refreshAhead === true,
+  );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);

@@ -361,10 +361,10 @@ function rig({
 /** Each story, by name, with the facts it pins; `node <this> <name>` runs one alone. */
 const stories = {
   // ── A visible row's files are prefetched ─────────────────────
-  // The panel shows its first twenty rows. Once they stay put, it names their files, up to
-  // the sixteen one ask may name, and the lane reads them one at a time behind the reader.
-  // The pointer then rests on the eighteenth row, past what that ask named: it is asked for
-  // at once, first, and read as soon as the list being read ends.
+  // The panel shows its first twenty rows, landed on rather than scrolled to: it names their
+  // files at once, up to the sixteen one ask may name, and the lane reads them one at a time
+  // behind the reader. The pointer then rests on the eighteenth row, past what that ask
+  // named: it is asked for at once, first, and read as soon as the list being read ends.
   async visible({ panel, inView }, facts) {
     const seen = rig();
     const controller = panel.createPullsController(seen.deps, { filter: "open" });
@@ -373,14 +373,11 @@ const stories = {
     const shownAt = seen.now();
     const shownMark = seen.mark();
     controller.prepareVisible(inView);
-    await seen.advance(panel.FILES_DWELL_MS - 1);
-    facts.asksBeforeDwell = seen.asks(shownMark).length;
-    await seen.advance(1);
+    await seen.advance(0);
     const visibleAsk = seen.asks(shownMark)[0];
     assert(visibleAsk !== undefined, "the rows in view have their files asked for");
     facts.visibleAsk = { afterMs: visibleAsk.at - shownAt, files: visibleAsk.files };
-    assert.equal(facts.asksBeforeDwell, 0);
-    assert.equal(visibleAsk.at - shownAt, panel.FILES_DWELL_MS);
+    assert.equal(visibleAsk.at - shownAt, 0);
     assert.equal(visibleAsk.files.length, panel.PREFETCH_FILES);
     assert(visibleAsk.files.every((number) => inView.includes(number)));
     await seen.advance(2 * LIST_MS);
@@ -407,6 +404,34 @@ const stories = {
       "the rested row is read as soon as the list being read ends",
     );
     assert.equal(seen.server.lane.running, null, "the lane ends with the rows asked for");
+    controller.dispose();
+  },
+
+  // ── Rows scrolled to wait until they stay put ────────────────
+  // The tab's first rows are asked for at once. Rows the reader scrolls to are not, so a
+  // scroll past rows starts no list for them: they are asked for once they stay put. A
+  // scroll that moves on before then asks for none of the rows it passed.
+  async scrolled({ panel, inView }, facts) {
+    const seen = rig();
+    const controller = panel.createPullsController(seen.deps, { filter: "open" });
+    await controller.start({ shown: true });
+    await seen.advance(0);
+    controller.prepareVisible(inView.slice(0, 10));
+    await seen.advance(0);
+    await seen.advance(20 * LIST_MS);
+    const from = seen.mark();
+    controller.prepareVisible(inView.slice(2, 12));
+    await seen.advance(panel.FILES_DWELL_MS - 100);
+    controller.prepareVisible(inView.slice(10, 20));
+    await seen.advance(panel.FILES_DWELL_MS - 1);
+    const beforeDwell = seen.asks(from).length;
+    await seen.advance(1);
+    const asked = seen.asks(from);
+    facts.scrolled = { asksBeforeDwell: beforeDwell, asks: asked.length };
+    assert.equal(beforeDwell, 0, "rows scrolled to wait until they stay put");
+    assert.equal(asked.length, 1);
+    assert(inView.slice(10, 20).every((number) => asked[0].files.includes(number)));
+    assert(!asked[0].files.includes(inView[2]), "rows scrolled past are not asked for");
     controller.dispose();
   },
 

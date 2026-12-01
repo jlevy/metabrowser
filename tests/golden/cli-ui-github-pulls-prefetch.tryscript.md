@@ -66,9 +66,7 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
     ],
     "changed": false
   },
-  "breathingWhileRead": [
-    111
-  ],
+  "breathingWhileRead": [],
   "breathingOffline": [],
   "breathingAfter": [],
   "walkAsksInFlight": 1,
@@ -113,7 +111,48 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
       ],
       "changed": false,
       "local": true
+    },
+    {
+      "records": [],
+      "files": [
+        119,
+        118,
+        117,
+        116,
+        115,
+        114,
+        113,
+        112,
+        111,
+        110,
+        109,
+        108,
+        107,
+        106,
+        105,
+        104
+      ],
+      "changed": false,
+      "local": true
     }
+  ],
+  "readAheadRegrouped": [
+    119,
+    118,
+    117,
+    116,
+    115,
+    114,
+    113,
+    112,
+    111,
+    110,
+    109,
+    108,
+    107,
+    106,
+    105,
+    104
   ],
   "hiddenNotReadAhead": 0,
   "firstRead": [
@@ -199,9 +238,8 @@ virtual clock against a stand-in server whose GitHub list takes 1.5 s.
 ```console
 $ node tests/dom/github-pulls-files-prefetch-behavior.js
 {
-  "asksBeforeDwell": 0,
   "visibleAsk": {
-    "afterMs": 500,
+    "afterMs": 0,
     "files": [
       105,
       106,
@@ -243,6 +281,10 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
     "93 by prefetch",
     "92 by prefetch"
   ],
+  "scrolled": {
+    "asksBeforeDwell": 0,
+    "asks": 1
+  },
   "stackAsk": [
     105,
     106,
@@ -303,7 +345,7 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
   },
   "behindMetadata": {
     "metadataSettledMs": 5000,
-    "filesAskedMs": 5500,
+    "filesAskedMs": 5000,
     "listsBeforeSettled": 0
   },
   "asksDuringWalk": 0,

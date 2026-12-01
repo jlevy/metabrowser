@@ -8685,7 +8685,9 @@ their breathing is paint alone and nothing marks them busy.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
   tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows whose own data GitHub is being read for.
+  rows in view whose own data GitHub is being read for.
+  A record the background prefetch reads ahead of the reader is a refresh the clock asks
+  for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a
   muted line does.
 - **Opacity only**, so the compositor runs it with no main-thread style, layout, or
