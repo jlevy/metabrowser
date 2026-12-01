@@ -155,6 +155,14 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
     104
   ],
   "topPull": 119,
+  "landedOnTop": [
+    {
+      "number": 120,
+      "tab": "",
+      "replace": true
+    }
+  ],
+  "shownWithoutLanding": 0,
   "hiddenNotReadAhead": 0,
   "firstRead": [
     "GET /api/plugin/github/pull?number=7"

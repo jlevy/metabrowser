@@ -116,6 +116,11 @@ type MetabrowserPullRoute = {
 
 type MetabrowserPullsNavHost = Readonly<{
   filter: string;
+  /**
+   * Whether the address is a switch's landing on the list, which the list replaces with its
+   * top pull request once it draws one (main-tabs.js, `openMainTab`).
+   */
+  landing?: () => boolean;
   current: number | null;
   /** The changed file the address names, or null. */
   file: string | null;

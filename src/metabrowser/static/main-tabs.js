@@ -394,19 +394,25 @@
       // A switch to Pulls that would land on the list, which shows no pull request, lands
       // on the top pull request instead, as Commits lands on the newest commit: a pane that
       // only said to choose one read as a page that had not loaded. While the list holds no
-      // pull request yet, it lands on the list.
+      // pull request yet, it lands on the list with its entry marked as a landing, and the
+      // list replaces the entry with its top pull request once it draws one
+      // (pulls-panel.js, landOnTop).
       const listed = saved?.href ?? (panelId === "pulls" ? "/pulls" : "/view/");
-      const top =
-        panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"))
-          ? (window.MetabrowserPullsNav?.landingHref?.() ?? null)
-          : null;
+      const onList = panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"));
+      const top = onList ? (window.MetabrowserPullsNav?.landingHref?.() ?? null) : null;
       const href = top ?? listed;
       // A switch to Commits names no commit, so it pushes the neutral history entry, which
       // has no route of its own, and the Git panel selects the newest commit there,
       // replacing the entry with that commit's address (git-panel.js, landOnNewestCommit).
       // The newest commit is the top row, so the panel starts from its top.
       const state =
-        panelId === "git" ? { gitLanding: true } : top !== null ? null : (saved?.state ?? null);
+        panelId === "git"
+          ? { gitLanding: true }
+          : top !== null
+            ? null
+            : onList
+              ? { pullsLanding: true }
+              : (saved?.state ?? null);
       if (panelId === "git") {
         navPanelScroll.delete("git");
       }

@@ -74,6 +74,7 @@ function panelRig(panel, { current = null } = {}) {
   // While `state.holdPrefetch` is set, a prefetch POST waits here until `release()`.
   const held = [];
   const opened = [];
+  const openRoutes = [];
   const timers = new Map();
   let model = null;
   // What the lane reports when the panel follows it: the item running, and the queue.
@@ -119,7 +120,12 @@ function panelRig(panel, { current = null } = {}) {
       reveal() {},
       open(route) {
         opened.push(route.number);
+        openRoutes.push(route);
+        // Opening a pull request replaces the address, which ends a landing.
+        state.landing = false;
       },
+      // Whether the address is a switch's landing on the list (main-tabs.js, openMainTab).
+      landing: () => state.landing === true,
       filterChanged() {},
     },
     { filter: "open", current },
@@ -128,6 +134,7 @@ function panelRig(panel, { current = null } = {}) {
     state,
     prefetches,
     opened,
+    openRoutes,
     controller,
     model: () => model,
     async release() {
@@ -412,6 +419,29 @@ function pageRig(page, envelope) {
     "the newest row, drawn with its stack further down, gives way to the next",
   );
   ahead.controller.dispose();
+  // A switch made before the list held a pull request landed on the list as a landing:
+  // the first paint with a pull request lands on the top one, replacing the list's address,
+  // once. A list shown without a landing opens nothing.
+  const landing = panelRig(panel);
+  landing.state.landing = true;
+  await landing.controller.start({ shown: true });
+  await settle();
+  facts.landedOnTop = landing.openRoutes.map(({ number, tab, replace }) => ({
+    number,
+    tab,
+    replace,
+  }));
+  assert.deepEqual(facts.landedOnTop, [{ number: 120, tab: "", replace: true }]);
+  await landing.controller.refresh?.();
+  await settle();
+  assert.equal(landing.opened.length, 1, "the landing replaces the list's address once");
+  landing.controller.dispose();
+  const unlanded = panelRig(panel);
+  await unlanded.controller.start({ shown: true });
+  await settle();
+  facts.shownWithoutLanding = unlanded.opened.length;
+  assert.equal(facts.shownWithoutLanding, 0);
+  unlanded.controller.dispose();
   const parked = panelRig(panel);
   assert.equal(parked.controller.topPull(), null, "a list not read yet lands on none");
   await parked.controller.start({ shown: false });

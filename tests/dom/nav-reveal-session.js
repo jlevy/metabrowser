@@ -559,7 +559,13 @@ async function landingStory() {
     await settle();
     mainTabs.open("pulls");
     await settle();
-    return { address: context.location.pathname + context.location.search, tab: mainTabs.active() };
+    return {
+      address: context.location.pathname + context.location.search,
+      tab: mainTabs.active(),
+      // The list's entry is marked as a landing, which the list replaces with its top pull
+      // request once it draws one (pulls-panel.js, landOnTop).
+      landing: context.history.state?.pullsLanding === true,
+    };
   };
   const story = {
     "the list holds pull requests: the top one's page": await switchToPulls(() => "/pull/9"),
@@ -568,8 +574,13 @@ async function landingStory() {
   assert.deepEqual(story["the list holds pull requests: the top one's page"], {
     address: "/pull/9",
     tab: "pulls",
+    landing: false,
   });
-  assert.equal(story["the list holds none yet: the list"].address, "/pulls");
+  assert.deepEqual(story["the list holds none yet: the list"], {
+    address: "/pulls",
+    tab: "pulls",
+    landing: true,
+  });
   return story;
 }
 
