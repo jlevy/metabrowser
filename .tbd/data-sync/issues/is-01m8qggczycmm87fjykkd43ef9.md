@@ -3,14 +3,20 @@ type: is
 id: is-01m8qggczycmm87fjykkd43ef9
 title: Verify current main and the CLI release choice before the first macOS alpha
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 8
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46542797383
     at: 2026-12-01T00:38:26.002Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46618209107
+    at: 2026-12-01T15:39:01.399Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1000
+    at: 2026-12-01T15:39:01.400Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -22,8 +28,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:36:36.477Z
-updated_at: 2026-12-01T15:25:47.627Z
+updated_at: 2026-12-01T15:39:01.900Z
 started_at: 2026-12-01T00:38:20.816Z
+closed_at: 2026-12-01T15:39:01.899Z
+close_reason: Verified current green main aa2069e82 and its reviewed integration rehearsal de0827b8. The combined regression run passed 229 focused tests and all three browser TypeScript configurations. Earlier native and installed-wheel rehearsals covered both published CLI 0.15.0 and the integrated runtime, including cached SoftSchema tables. Choose 0.16.0 for the reviewed app contract and new CLI capabilities. The exact candidate gates and publication are tracked separately in mb-a32r.
+resolution: null
+duplicate_of: null
 ---
 Rehearse the first app from current merged main plus the reviewed stability candidates. Compare the published CLI and the integrated wheel in an isolated native runtime and cached collection smoke. Determine which fixes can ship as a patch under the app-contract version gate and which product capabilities need the next minor. Preserve the installed preview and global CLI during the rehearsal.
 
