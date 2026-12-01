@@ -5,7 +5,7 @@ title: Prefetch what each view shows first
 kind: epic
 status: in_progress
 priority: 1
-version: 11
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md
 delegate: claude-code@spud10
 labels: []
@@ -18,10 +18,12 @@ child_order_hints:
   - is-01m8qhb246d4n3tp7gmh7j5a4g
   - is-01m8qhb2r5qeedq5zn08c6snzs
   - is-01m8qhb3f0qk2y8p107g79fewx
+  - is-01m8qnvxyqhrc26pfrg0cekh1w
+  - is-01m8qqjj82gv72tsvkywn0v4nw
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:51:06.706Z
-updated_at: 2026-12-01T01:30:40.624Z
+updated_at: 2026-12-01T02:41:06.880Z
 started_at: 2026-12-01T00:51:17.167Z
 ---
 A reader never opens a pull request tab, or a visible pull request, and watches it load. Every read a tab draws its first screen from goes through an idempotent keep at the exact address the tab asks, prefetched by what each view shows at its top, then deeper while idle.
