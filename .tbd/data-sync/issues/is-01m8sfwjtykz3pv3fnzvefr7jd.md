@@ -3,9 +3,9 @@ type: is
 id: is-01m8sfwjtykz3pv3fnzvefr7jd
 title: Correct oversized inline code throughout pull request text
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 5
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/973
@@ -13,6 +13,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/991
     at: 2026-12-01T19:04:19.219Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1004
+    at: 2026-12-01T22:39:31.302Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -20,8 +23,12 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-12-01T19:04:15.964Z
-updated_at: 2026-12-01T20:12:39.595Z
+updated_at: 2026-12-01T22:39:56.148Z
 started_at: 2026-12-01T19:04:18.157Z
+closed_at: 2026-12-01T22:39:56.147Z
+close_reason: "PR #1004 merged after Astra review and green CI. Native WebKit on a rendered PR Docs case measured the inline code x-height at 0.95 of adjacent prose."
+resolution: null
+duplicate_of: null
 ---
 The owner still sees oversized monospace in pull request text with local build 6714, which contains merged PRs #973 and #991. Reproduce the exact rendering surface in native WebKit and Chrome, verify the actual apparent size of inline code, and fix the remaining shared typography path without affecting code blocks. Cover the observed case and attach the reviewed PR.
 
