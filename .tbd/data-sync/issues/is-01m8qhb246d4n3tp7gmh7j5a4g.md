@@ -5,16 +5,18 @@ title: Tiered prefetch ask and a lane that keeps up
 kind: task
 status: in_progress
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8qhaytkwcm6k9jdrtvh3ddq
+child_order_hints:
+  - is-01m8sk205sngya75azsx2nvg80
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:51:10.085Z
-updated_at: 2026-12-01T18:23:04.063Z
+updated_at: 2026-12-01T19:59:39.192Z
 started_at: 2026-12-01T05:06:10.572Z
 ---
 The lane runs one item at a time, records and files taking turns, and its caps count items started, not points charged. Tiers in the ask, files ahead of records within a tier, a few items at once, caps by points charged.
