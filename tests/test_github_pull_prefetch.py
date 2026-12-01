@@ -933,7 +933,8 @@ def test_lists_the_store_gives_are_not_refused_with_the_rest(
         3,
     )
     assert started == [(1, None), (2, None)]
-    assert _recent(host) == [
+    # The store's lists run side by side and GitHub's beside them, so they end in any order.
+    assert sorted(_recent(host)) == [
         ("files", 1, "refreshed"),
         ("files", 2, "refreshed"),
         ("files", 3, "deferred:self_ceiling"),
