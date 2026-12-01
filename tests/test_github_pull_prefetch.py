@@ -1026,8 +1026,8 @@ def test_an_open_pull_request_is_listed_from_its_branch_and_a_closed_one_from_it
     async def commits_present(_published: Any, shas: list[str]) -> set[str]:
         return held & set(shas)
 
-    async def fetch_pull_heads(_published: Any, _numbers: list[int], **_: Any) -> None:
-        return None
+    async def fetch_pull_heads(_published: Any, numbers: list[int], **kwargs: Any) -> None:
+        compared.append(("fetch", ",".join(map(str, numbers))))
 
     async def branch_endpoints(_published: Any, *, head: str, base_branch: str) -> Any:
         compared.append((head, base_branch))
@@ -1051,19 +1051,125 @@ def test_an_open_pull_request_is_listed_from_its_branch_and_a_closed_one_from_it
 
     @contextlib.asynccontextmanager
     async def store_turn(_cancel: Any) -> AsyncGenerator[None]:
+        compared.append(("turn", ""))
         yield
 
     published = SimpleNamespace(git_dir=tmp_path)
     host: Any = SimpleNamespace(store_turn=store_turn, pulls=SimpleNamespace(published=published))
     lane = pull_prefetch.Lane()
+    for number in heads:
+        lane.prepared[number] = None
     asyncio.run(pull_prefetch._prepare_at_turn(host, lane, sorted(heads)))  # pyright: ignore[reportPrivateUsage]
-    assert sorted(compared) == [("1" * 40, "main"), ("2" * 40, "b" * 40), ("4" * 40, "d" * 40)]
+    # The closed ones the store holds are listed first, with no fetch and no turn at the
+    # store, and the rest are left for the lane to come back for once those have gone.
+    assert compared == [("2" * 40, "b" * 40), ("4" * 40, "d" * 40)]
+    assert lane.prepared.keys() == {2, 4}
+    monkeypatch.setattr(
+        pull_prefetch,
+        "_listable_heads",
+        lambda *_: ({n: heads[n] for n in (1, 3)}, set[int]()),
+    )
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, [1, 3]))  # pyright: ignore[reportPrivateUsage]
+    # The fetch is for the rest, of which the store lacks no head.
+    assert compared[2:] == [("turn", ""), ("fetch", ""), ("1" * 40, "main")]
     assert lane.local_ready == {1, 2}
     assert {
         number: (prepared.base, prepared.head, prepared.base_ref)
         for number, prepared in lane.prepared.items()
         if prepared is not None
     } == {1: ("a" * 40, "1" * 40, "main"), 2: ("e" * 40, "2" * 40, "main")}
+
+
+def test_a_new_ask_cancels_a_preparation_still_waiting_for_the_store(
+    stand: tuple[_Host, dict[int, str], list[int]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A preparation waiting for the store's turn on lists the reader moved away from is
+    cancelled by the next ask, keeps what it made before the wait, and leaves that ask's
+    own state alone."""
+
+    from metabrowser.cache import pull_refs
+
+    stood, _verdicts, _revision = stand
+    host: Any = stood
+    _stub_files(stood, monkeypatch)
+    heads = {1: ("1" * 40, "main", "b" * 40), 2: ("2" * 40, "main", None)}
+
+    async def commits_present(_published: Any, shas: list[str]) -> set[str]:
+        return {"1" * 40, "b" * 40} & set(shas)
+
+    async def comparison_endpoints(_published: Any, *, head: str, **_: Any) -> Any:
+        return SimpleNamespace(base="a" * 40, head=head)
+
+    monkeypatch.setattr(pull_refs, "commits_present", commits_present)
+    monkeypatch.setattr(pull_refs, "comparison_endpoints", comparison_endpoints)
+    monkeypatch.setattr(
+        pull_prefetch,
+        "_listable_heads",
+        lambda _served, numbers: ({n: heads[n] for n in numbers if n in heads}, set[int]()),
+    )
+
+    arrived: list[asyncio.Event] = []
+
+    @contextlib.asynccontextmanager
+    async def never(_cancel: Any) -> AsyncGenerator[None]:
+        arrived[0].set()
+        await asyncio.Event().wait()
+        yield
+
+    host.store_turn = never
+    host.pulls = SimpleNamespace(published=SimpleNamespace(git_dir=tmp_path))
+    lane = pull_prefetch.Lane(queue=deque(Item("files", n) for n in (1, 2)))
+
+    async def scenario() -> None:
+        arrived.append(asyncio.Event())
+        # The closed one the store held is made, and the open one left for the turn.
+        await pull_prefetch._prepare_lists(host, lane)  # pyright: ignore[reportPrivateUsage]
+        assert lane.prepared.keys() == {1} and lane.local_ready == {1}
+        waiting = asyncio.create_task(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+        await arrived[0].wait()
+        assert lane.waiting_for_turn is not None
+        # What `request_prefetch` does with a lane already running.
+        lane.waiting_for_turn.cancel()
+        made = lane.prepared
+        lane.prepared, lane.local_ready, lane.preempted = {}, set(), 0
+        lane.queue = deque([Item("files", 3)])
+        await waiting
+        assert made.keys() == {1, 2} and made[1] is not None and made[2] is None
+
+    asyncio.run(scenario())
+    assert (lane.prepared, lane.preempted, lane.waiting_for_turn) == ({}, 0, None)
+    assert [item.number for item in lane.queue] == [3]
+
+
+def test_a_preparation_a_reader_preempts_keeps_what_it_made_and_tries_the_rest_again(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader's job at the store cancels the preparation; the lists it had not reached
+    wait for the store's next turn rather than go to GitHub, up to a bound."""
+
+    stood, _verdicts, _revision = stand
+    host: Any = stood
+    _stub_files(stood, monkeypatch)
+    lane = pull_prefetch.Lane(queue=deque(Item("files", n) for n in (1, 2, 3)))
+    attempts: list[list[int]] = []
+
+    async def at_turn(_host: Any, lane: Any, numbers: list[int]) -> None:
+        attempts.append(numbers)
+        if len(numbers) > 1:
+            lane.local_ready.add(numbers[0])
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(pull_prefetch, "_prepare_at_turn", at_turn)
+    host.store_turn = object()
+    for _ in range(pull_prefetch.PREPARE_PREEMPTIONS + 1):
+        asyncio.run(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+    assert attempts == [[1, 2, 3], [2, 3], [3]]
+    # What each made stays, and goes first; past the bound the rest are not tried again.
+    assert lane.local_ready == {1, 2}
+    assert [item.number for item in lane.queue] == [1, 2, 3]
+    asyncio.run(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+    assert len(attempts) == 3
+    assert lane.prepared.keys() == {1, 2, 3}
 
 
 @pytest.mark.parametrize(
