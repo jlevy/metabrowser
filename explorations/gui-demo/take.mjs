@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { openBrowser } from "./backends/chrome/browser.mjs";
 import { screencastCamera } from "./backends/chrome/camera-screencast.mjs";
 import { steppedCamera } from "./backends/chrome/camera-virtual-time.mjs";
-import { ChromeDriver } from "./backends/chrome/driver.mjs";
+import { COLD_WAIT_BOUND_MS, ChromeDriver, WAIT_BOUND_MS } from "./backends/chrome/driver.mjs";
 import { snapshotCamera } from "./backends/macos/camera-snapshot.mjs";
 import { windowCamera } from "./backends/macos/camera-window.mjs";
 import { openHost } from "./backends/macos/host.mjs";
@@ -169,6 +169,8 @@ export async function runTake({
     pointerSeed: scenario.pointer.seed,
     typingSeed: scenario.typing.seed,
     wpm: scenario.typing.wpm,
+    // The setup's run reads from GitHub what a take reads from the cache.
+    waitBoundMs: fresh ? COLD_WAIT_BOUND_MS : WAIT_BOUND_MS,
   });
   /** @type {string[]} */
   const failures = [];

@@ -20,6 +20,12 @@ export const STILL_FRAMES = 4;
 // The bound on one wait. The slowest wait in the spike's takes was a pull request's
 // Changes tab at 1.9 s, at a load average of 14 to 17; a wait this long has failed.
 export const WAIT_BOUND_MS = 20000;
+// The bound on one wait in the setup's run from an empty cache (setup.mjs), which reads
+// from GitHub what every take then reads from the cache. On 2026-12-01, at a load average of
+// 20, pull request #974's Changes tab read cold took 35.5 s, and its comparison
+// fetches the pull request's commits. The setup films nothing, so a slow read costs only
+// time, and the bound is there to end a run that has stopped, not to judge it.
+export const COLD_WAIT_BOUND_MS = 120000;
 // How long a wheel gesture lasts, and how far one wheel event turns at most, CSS pixels.
 const SCROLL_SECONDS = 0.5;
 const SCROLL_TICK_PX = 40;
@@ -156,10 +162,12 @@ export class ChromeDriver {
    *   pointerSeed: number,
    *   typingSeed: number,
    *   wpm?: number,
-   * }} options
+   *   waitBoundMs?: number,
+   * }} options `waitBoundMs` is WAIT_BOUND_MS, or COLD_WAIT_BOUND_MS for the setup's run.
    */
-  constructor(browser, { map, pointerSeed, typingSeed, wpm }) {
+  constructor(browser, { map, pointerSeed, typingSeed, wpm, waitBoundMs = WAIT_BOUND_MS }) {
     this.browser = browser;
+    this.waitBoundMs = waitBoundMs;
     this.map = map;
     this.pointerRng = new Rng(pointerSeed);
     this.typingRng = new Rng(typingSeed);
@@ -388,8 +396,8 @@ export class ChromeDriver {
    */
   wait(reference, mark) {
     const { name, args } = parseReference(reference);
-    const call = `wait(${JSON.stringify(name)}, ${JSON.stringify(args)}, ${mark ?? -1}, ${WAIT_BOUND_MS})`;
-    return this.clock.until(this.helper(call, WAIT_BOUND_MS + 10000));
+    const call = `wait(${JSON.stringify(name)}, ${JSON.stringify(args)}, ${mark ?? -1}, ${this.waitBoundMs})`;
+    return this.clock.until(this.helper(call, this.waitBoundMs + 10000));
   }
 
   /** Everything the helper logged since the last drain, and everything sent since. */
