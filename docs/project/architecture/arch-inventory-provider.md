@@ -381,8 +381,9 @@ The serving benchmark records the same identities, so runs on two providers diff
 declared provider axis rather than by separate harnesses;
 [Scale Benchmark](../../scale-benchmark.md) says what it measures and how to run it.
 The performance gate shared by every provider is in the
-[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and the
-[provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md).
+[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and in Phase
+3 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md#phase-3-decide-the-default).
 
 ## Consumer Mapping
 
@@ -397,6 +398,10 @@ The performance gate shared by every provider is in the
 | Live browser stream | `changes()` plus coherent rereads |
 | Activity discovery | Provider-filtered catalog reads by terminal extension, ancestor name, and size, repeated only when the engine version moves; each tick probes a bounded part of the result (`ACTIVE_TRACKER_SWEEP_FILES` in `settings.py`) and updates the host overlay |
 | Index metadata and capabilities | `NavigationQuery`, lifecycle state, engine identity, and `DiagnosticsQuery` |
+| `/api/diagnostics/pending-tallies` | One read of `DiagnosticsQuery` and, for each sampled path (`PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` in `settings.py`), an `EntryQuery` and a one-level `DirectoryQuery` of `budget.max_files` rows |
+| The shell page’s first tree | One read of one-level `DirectoryQuery` listings of the root and of a landing’s folders (`_INLINE_LANDING_DEPTH` in `server.py`), with an `EntryQuery` for the root’s totals |
+| `metab --walk` | JSON and YAML: the `/api/tree` queries, through the coordinator; text and `--stream`: the Python walker directly, not the provider (`mb-iyu7`) |
+| `/_debug/inventory` | `DiagnosticsQuery` |
 
 Safe-path validation and file-content reads remain above the engine.
 No inventory-serving route performs a second filesystem walk or reads a concrete
