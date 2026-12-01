@@ -1101,8 +1101,9 @@ def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_gove
         gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=NOW)
     # Refused, the lane says why, counts nothing, and the next list the store gives goes.
     assert _run(host, PrefetchRequest(files=(1, 2))) == ("started", "self_ceiling", 2)
-    assert started[1:] == [(1, False), (2, False)]
-    assert _recent(host)[-2:] == [
+    # The two run side by side, so they end in any order.
+    assert sorted(started[1:]) == [(1, False), (2, False)]
+    assert sorted(_recent(host)[-2:]) == [
         ("files", 1, "deferred:self_ceiling"),
         ("files", 2, "deferred:self_ceiling"),
     ]
