@@ -5,7 +5,7 @@ title: Rebuild the swappable inventory backend on fdu from first principles
 kind: epic
 status: in_progress
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 refs:
   - kind: pr
@@ -24,7 +24,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:36.680Z
-updated_at: 2026-12-01T23:10:54.354Z
+updated_at: 2026-12-01T23:12:11.214Z
 started_at: 2026-12-01T23:10:54.354Z
 ---
-Rebuild the second inventory provider on fdu after the focused fdu fixes land, per docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md. Supersedes the 2026-08-23 plans for everything not yet built and the old fdu-swap stack (#498 to #986). Phases: 0 vendor fdu and align the contract with fdu's decided rules; 1 a native, opt-in fdu provider gated on fdu's pre-rebuild items plus U9; 2 close each expected difference as its fdu item ships; 3 decide the default. No compatibility layers and no workarounds for fdu gaps.
+Rebuild the second inventory provider on fdu after the focused fdu fixes land, per docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md. Supersedes the 2026-08-23 plans for everything not yet built and the old fdu-swap stack's 17 pull requests (#498, #501, #502, #503, #507, #508, #518, #519, #520, #975, #976, #981 to #986). Phases: 0 align the contract with fdu's rules on the Python provider (starts now), then vendor fdu at stack #228's merge; 1 a native, opt-in fdu provider gated on fdu's must-land list plus U9, U4, G11, and U3's strict half; 2 close each expected difference as its fdu item ships; 3 decide the default. No compatibility layers and no workarounds for fdu gaps.
