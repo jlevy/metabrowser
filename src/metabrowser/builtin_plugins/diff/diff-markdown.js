@@ -23,6 +23,11 @@
 import { afterHeightTransition, foldExpander } from "./diff-fold.js";
 import { isStructuredProjection, mountStructuredDiff } from "./diff-structured.js";
 
+// The document's keep of rendered files, which the layer's loader reads through (index.js,
+// `markdownLayer`): here, in the on-demand tier, since only a comparison with a rendered
+// route asks for them.
+export { documentRendered, renderedKey } from "./rendered-keep.js";
+
 // The formats a changed file renders as, by its extension, as the server's route admits
 // them (github/pull_rendered_diff.py), each with the name its chooser and progress use.
 // An extension follows at least one character of its name, as Python's `Path.suffix`

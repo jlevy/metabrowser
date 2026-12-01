@@ -163,8 +163,9 @@ plugins ship together), so it changes everywhere in one commit, with its golden.
 - [x] Docs reads its narrowed comparison through the keep, prefetched once the page
   knows the comparison changes a document: a second visit to Docs shows no spinner and
   sends no comparison request.
-- [ ] The rendered documents through a keep, prefetched at the view each tab opens with:
+- [x] The rendered documents through a keep, prefetched at the view each tab opens with:
   Concise for Changes and `prefer-full` for Docs.
+  A first visit to Docs shows no spinner and sends no request for its documents.
 - [ ] Add the loading audit: a gui-demo scenario that opens the Pulls list, opens
   several visible pull requests, and visits every tab, with every loading class above in
   the target map’s `busy` list, and a report of each loading state seen and for how

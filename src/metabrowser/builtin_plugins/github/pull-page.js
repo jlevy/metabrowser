@@ -8208,12 +8208,16 @@ export function mountPullPage(container, ctx, mb) {
   // Docs reads the comparison narrowed to its documents (`DOCS_GROUP`), another answer at
   // another address, kept in the document's keep under its own key. It is read once the
   // page knows the comparison changes a document, while the reader is on another tab, so
-  // Docs is drawn from it at once, as Changes is from the whole comparison. It is not the
-  // page's Diff summary, which is the whole comparison's, so it reports nothing.
+  // Docs is drawn from it at once, as Changes is from the whole comparison, and so is its
+  // first screen's Markdown, asked for in the view Docs opens a document in. It is not the
+  // page's Diff summary, which is the whole comparison's, so it reports nothing more.
   const docsPrefetch = createComparisonPrefetch({
     load: diffComparisonLoader(mb),
     warm() {
       void mb.ensureKindAssets("diff").catch(() => {});
+    },
+    loaded(comparison, payload) {
+      askMarkdown(comparison, payload, "prefer-full");
     },
     schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
     cancel: (cancel) => /** @type {() => void} */ (cancel)(),
@@ -8345,35 +8349,43 @@ export function mountPullPage(container, ctx, mb) {
     }
     return briefShown.node;
   }
-  /** The comparison whose first screen's Markdown this page asked for, and how to stop it. */
-  let markdownAsked = { key: "", controller: /** @type {AbortController | null} */ (null) };
+  /**
+   * The comparison whose first screen's Markdown this page asked for, and how to stop it, for
+   * Changes' view and for Docs'.
+   *
+   * @type {Record<"concise" | "prefer-full", {key: string, controller: AbortController | null}>}
+   */
+  const markdownAsked = {
+    concise: { key: "", controller: null },
+    "prefer-full": { key: "", controller: null },
+  };
 
   /**
    * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
-   * whose answer is *raw*, so Changes finds it computed. It is asked apart from the
-   * comparison, which the document keeps for later pages and whose request outlives this
-   * one, under a controller of this page's: a page that goes, or a newer comparison, stops
-   * the rest. A comparison with no rendered route asks for nothing.
+   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
+   * kept: Changes' Concise for the whole comparison, Docs' `prefer-full` for its documents.
+   * It is asked apart from the comparison, which the document keeps for later pages and
+   * whose request outlives this one, under a controller of this page's: a page that goes,
+   * or a newer comparison, stops the rest. A comparison with no rendered route asks for
+   * nothing.
    *
    * @param {{left: string, right: string, route?: string, rendered_route?: string}} comparison
    * @param {unknown} raw
+   * @param {"concise" | "prefer-full"} [opens]
    */
-  function askMarkdown(comparison, raw) {
+  function askMarkdown(comparison, raw, opens = "concise") {
     const key = comparisonKey(comparison);
-    if (
-      listening.signal.aborted ||
-      comparison.rendered_route === undefined ||
-      markdownAsked.key === key
-    ) {
+    const slot = markdownAsked[opens];
+    if (listening.signal.aborted || comparison.rendered_route === undefined || slot.key === key) {
       return;
     }
-    markdownAsked.controller?.abort();
+    slot.controller?.abort();
     const controller = new AbortController();
-    markdownAsked = { key, controller };
+    markdownAsked[opens] = { key, controller };
     const cancel = mb.whenIdle(
       () => {
         const view =
-          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal) => Promise<void>} | null} */ (
+          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
             mb.getRegisteredView("diff", "diff")
           );
         if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
@@ -8384,7 +8396,7 @@ export function mountPullPage(container, ctx, mb) {
             ...(comparison.route === undefined ? {} : { route: comparison.route }),
             rendered_route: comparison.rendered_route,
           };
-          void view.prefetchMarkdown(asked, raw, controller.signal).catch(() => {});
+          void view.prefetchMarkdown(asked, raw, controller.signal, opens).catch(() => {});
         }
       },
       { timeout: PREFETCH_IDLE_TIMEOUT_MS },
@@ -10505,7 +10517,8 @@ export function mountPullPage(container, ctx, mb) {
     controller.dispose();
     prefetch.dispose();
     docsPrefetch.dispose();
-    markdownAsked.controller?.abort();
+    markdownAsked.concise.controller?.abort();
+    markdownAsked["prefer-full"].controller?.abort();
     summaryShown.handle?.dispose();
     summaryShown = { key: "", claim: summaryShown.claim + 1, handle: null };
     // A wait the reader left before it ended never completed for them (reported if late).
