@@ -21,7 +21,8 @@ for the lists the store gives, a few at once (:data:`LOCAL_LISTS_AT_ONCE`).
 First it makes the queued lists local where it can (:func:`_prepare_lists`): a list the
 store can give, from a record's comparison of the newest known head or, for an open pull
 request, from the head and base branch the list of pull requests names, compared with the
-mirror's base branch, takes tens of milliseconds and no GitHub request, where a record takes
+mirror's base branch, or for a closed or merged one with the ``base.sha`` GitHub compares it
+from, when the fetch of its base branch brought that commit, takes tens of milliseconds and no GitHub request, where a record takes
 seconds. The heads the store lacks and the base branches arrive in one Git fetch for the
 whole ask, at the store's turn as background work a reader's job preempts, and a served
 checkout attaches its store for it if no reader has yet. A list already current is left
@@ -512,13 +513,14 @@ def _free(lane: Lane, item: Item) -> bool:
 
 def _listable_heads(
     served: ServedPulls, numbers: list[int]
-) -> tuple[dict[int, tuple[str, str]], set[int]]:
-    """Which of *numbers* to list from a head and base branch, and which a record's comparison
-    lists. Blocking and bounded: a record and a catalog row each, through their caches."""
+) -> tuple[dict[int, tuple[str, str, str | None]], set[int]]:
+    """Which of *numbers* to list from a head and base branch, with a closed one's
+    ``base.sha``, and which a record's comparison lists. Blocking and bounded: a record, a
+    catalog row, and a cached core each, through their caches."""
 
     from metabrowser.builtin_plugins.github.pull_files_route import list_source
 
-    heads: dict[int, tuple[str, str]] = {}
+    heads: dict[int, tuple[str, str, str | None]] = {}
     recorded: set[int] = set()
     for number in numbers:
         source = list_source(served.home, served.slug, number)
@@ -533,11 +535,11 @@ async def _prepare_lists(host: PullHost, lane: Lane) -> None:
     """Make the queued lists local where the store can give them, then queue those first.
 
     A list is made only for a pull request whose cached list is not current
-    (:func:`~.pull_files_route.list_source`). For an open pull request whose record has no
-    comparison of its newest known head, the heads the store lacks and every base branch
-    named arrive in one fetch (:func:`~metabrowser.cache.pull_refs.fetch_pull_heads`), so
-    each is compared from its base branch as the origin has it now, as GitHub's list is, and
-    its list is the store's manifest with no GitHub request (:mod:`.pull_files_refresh`).
+    (:func:`~.pull_files_route.list_source`). For one whose record has no comparison of its
+    newest known head, the heads the store lacks and every base branch named arrive in one
+    fetch (:func:`~metabrowser.cache.pull_refs.fetch_pull_heads`), so an open one is
+    compared from its base branch as the origin has it now, and a closed or merged one from
+    its ``base.sha`` when the store holds it, as GitHub's list is, and its list is the store's manifest with no GitHub request (:mod:`.pull_files_refresh`).
     The fetch, and attaching a served checkout's store, run at the store's turn as
     background work, which a reader's job preempts (:class:`~metabrowser.mirror_refresh.
     StoreTurn`); preempted, or with a fetch that failed, the lists go to GitHub as before.
@@ -590,6 +592,7 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
         PullRefError,
         branch_endpoints,
         commits_present,
+        comparison_endpoints,
         fetch_pull_heads,
     )
     from metabrowser.git.process import GitError
@@ -614,10 +617,10 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             return
         started = time.monotonic()
         try:
-            held = await commits_present(published, [head for head, _ in heads.values()])
-            missing = [number for number, (head, _) in heads.items() if head not in held]
+            held = await commits_present(published, [head for head, _, _ in heads.values()])
+            missing = [number for number, (head, _, _) in heads.items() if head not in held]
             await fetch_pull_heads(
-                published, missing, base_branches=sorted({base for _, base in heads.values()})
+                published, missing, base_branches=sorted({base for _, base, _ in heads.values()})
             )
         except (PullRefError, GitError) as exc:
             # A list from a base branch the origin has since moved would be wrong, so none is
@@ -630,16 +633,30 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             len(missing),
             (time.monotonic() - started) * 1000,
         )
-        if missing:
-            held = await commits_present(published, [head for head, _ in heads.values()])
+        # A closed pull request's base commit is its base branch's as it was, which the
+        # fetch of that branch brings when it is still on it; one that is not is listed
+        # from GitHub rather than fetched alone here.
+        held = await commits_present(
+            published, [sha for head, _, base in heads.values() for sha in (head, base) if sha]
+        )
         gate = asyncio.Semaphore(MERGE_BASES_AT_ONCE)
 
-        async def prepare(number: int, head: str, base_ref: str) -> None:
+        async def prepare(number: int, head: str, base_ref: str, base_sha: str | None) -> None:
             async with gate:
                 try:
-                    if head not in held:
+                    if head not in held or (base_sha is not None and base_sha not in held):
                         return
-                    endpoints = await branch_endpoints(published, head=head, base_branch=base_ref)
+                    endpoints = (
+                        await branch_endpoints(published, head=head, base_branch=base_ref)
+                        if base_sha is None
+                        else await comparison_endpoints(
+                            published,
+                            head=head,
+                            base_sha=base_sha,
+                            base_branch=None,
+                            open_pull=False,
+                        )
+                    )
                 except (PullRefError, GitError) as exc:
                     log.debug("pull request %s is listed from GitHub: %r", number, exc)
                     return

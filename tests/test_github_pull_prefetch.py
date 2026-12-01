@@ -12,7 +12,7 @@ import contextlib
 import logging
 import re
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1002,6 +1002,68 @@ def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_gove
         ("files", 2, "deferred:self_ceiling"),
     ]
     assert _report(host)["files"]["hour_used"] == 1
+
+
+def test_an_open_pull_request_is_listed_from_its_branch_and_a_closed_one_from_its_base_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A merged pull request's list is the store's too, from the ``base.sha`` GitHub
+    compares it from, when the fetch of its base branch brought that commit."""
+
+    from metabrowser.cache import pull_refs
+
+    heads = {
+        1: ("1" * 40, "main", None),
+        2: ("2" * 40, "main", "b" * 40),
+        # A base commit no longer on its branch: GitHub's list, not a fetch of its own.
+        3: ("3" * 40, "main", "c" * 40),
+        # Merged into a base it is now compared from: nothing to list, so GitHub's.
+        4: ("4" * 40, "main", "d" * 40),
+    }
+    held = {"1" * 40, "2" * 40, "3" * 40, "4" * 40, "b" * 40, "d" * 40}
+    compared: list[tuple[str, str]] = []
+
+    async def commits_present(_published: Any, shas: list[str]) -> set[str]:
+        return held & set(shas)
+
+    async def fetch_pull_heads(_published: Any, _numbers: list[int], **_: Any) -> None:
+        return None
+
+    async def branch_endpoints(_published: Any, *, head: str, base_branch: str) -> Any:
+        compared.append((head, base_branch))
+        return SimpleNamespace(base="a" * 40, head=head)
+
+    async def comparison_endpoints(
+        _published: Any, *, head: str, base_sha: str, base_branch: None, open_pull: bool
+    ) -> Any:
+        assert base_branch is None and not open_pull
+        compared.append((head, base_sha))
+        return SimpleNamespace(base=head if base_sha == "d" * 40 else "e" * 40, head=head)
+
+    for name, stub in {
+        "commits_present": commits_present,
+        "fetch_pull_heads": fetch_pull_heads,
+        "branch_endpoints": branch_endpoints,
+        "comparison_endpoints": comparison_endpoints,
+    }.items():
+        monkeypatch.setattr(pull_refs, name, stub)
+    monkeypatch.setattr(pull_prefetch, "_listable_heads", lambda *_: (heads, set[int]()))
+
+    @contextlib.asynccontextmanager
+    async def store_turn(_cancel: Any) -> AsyncGenerator[None]:
+        yield
+
+    published = SimpleNamespace(git_dir=tmp_path)
+    host: Any = SimpleNamespace(store_turn=store_turn, pulls=SimpleNamespace(published=published))
+    lane = pull_prefetch.Lane()
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, sorted(heads)))  # pyright: ignore[reportPrivateUsage]
+    assert sorted(compared) == [("1" * 40, "main"), ("2" * 40, "b" * 40), ("4" * 40, "d" * 40)]
+    assert lane.local_ready == {1, 2}
+    assert {
+        number: (prepared.base, prepared.head, prepared.base_ref)
+        for number, prepared in lane.prepared.items()
+        if prepared is not None
+    } == {1: ("a" * 40, "1" * 40, "main"), 2: ("e" * 40, "2" * 40, "main")}
 
 
 @pytest.mark.parametrize(
