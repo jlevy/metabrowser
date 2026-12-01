@@ -980,7 +980,7 @@ def test_the_lists_the_store_gives_run_a_few_at_once_and_github_lists_one_at_a_t
     assert max(len(at) for at in together) == LOCAL_LISTS_AT_ONCE
     assert all(len(at) <= LOCAL_LISTS_AT_ONCE for at in together)
     assert [at for at in together if github in at] == [{github}]
-    assert {outcome for kind, _number, outcome in _recent(host)} == {"refreshed"}
+    assert {outcome for _kind, _number, outcome in _recent(host)} == {"refreshed"}
 
 
 def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_governor(
