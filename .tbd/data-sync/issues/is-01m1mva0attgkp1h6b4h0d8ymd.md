@@ -3,11 +3,11 @@ type: is
 id: is-01m1mva0attgkp1h6b4h0d8ymd
 title: "PR #101 R3.5: metab --walk bypasses the coordinator in both modes"
 kind: bug
-status: in_progress
+status: open
 priority: 1
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
-delegate: claude-code@vm
+delegate: null
 labels: []
 dependencies:
   - type: blocks
@@ -18,7 +18,7 @@ parent_id: is-01m8skpf742kp874gwbn3yf6qf
 hold: null
 hold_until: null
 created_at: 2026-09-03T23:57:45.177Z
-updated_at: 2026-12-01T23:12:43.860Z
+updated_at: 2026-12-01T23:13:28.214Z
 started_at: 2026-12-01T23:10:54.335Z
 ---
 Text-mode metab --walk (walk_collect, src/metabrowser/walk.py:110) and metab --walk --stream (stream_entries, walk.py:556) drive walk_tree directly and bypass the coordinator, so with a second provider they would describe an engine that is not running. walk_collect also omits hidden_allowlist, agreeing with the provider only by coincidence of defaults. JSON and YAML walk already select the configured provider through inventory_provider_from_environment (walk.py:411). Settle the text and stream provider semantics before native adoption, and do not describe the whole CLI as provider-selectable until then.
