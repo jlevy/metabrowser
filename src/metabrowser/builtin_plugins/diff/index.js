@@ -864,13 +864,20 @@ const diffView = {
    *
    * The comparison alone: a page that keeps the answer for later pages shares its request,
    * so the first screen's Markdown is asked for apart from it (`prefetchMarkdown`).
+   * A comparison that names a `group` is the narrowed answer `render` asks for with that
+   * `ctx.group`: a pull request's Docs tab.
    *
-   * @param {Comparison} comparison
+   * @param {Comparison & {group?: string}} comparison
    * @param {AbortSignal} [signal]
    * @returns {Promise<unknown>}
    */
   prefetch: (comparison, signal) =>
-    fetchComparison(comparisonKey(comparison), signal === undefined ? undefined : { signal }),
+    fetchComparison(
+      comparisonKey(comparison),
+      signal === undefined ? undefined : { signal },
+      undefined,
+      comparison.group ? { group: comparison.group } : {},
+    ),
   /**
    * A comparison's File type counts, the route's `view=types` answer at the address
    * `prefetch` asks, for a page that decides what to offer by them: a pull request's page

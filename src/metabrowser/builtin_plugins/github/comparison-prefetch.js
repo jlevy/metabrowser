@@ -49,7 +49,7 @@
 // page's own to ask for, with its own signal (`prefetchMarkdown` on the diff view).
 
 /**
- * @typedef {{left: string, right: string, route?: string, rendered_route?: string}} ComparisonEnds
+ * @typedef {{left: string, right: string, route?: string, rendered_route?: string, group?: string}} ComparisonEnds
  *
  * @typedef {{
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
@@ -79,12 +79,15 @@
 /**
  * The comparison's identity: its route names the pull request, both commits, the build and
  * the store, so an answer kept under it is the answer for as long as the record names it. A
- * record whose head or base moved names another route, and so another key.
+ * record whose head or base moved names another route, and so another key. A comparison
+ * narrowed to a File type group, as a pull request's Docs tab reads it, is another answer,
+ * kept under its own key.
  *
  * @param {ComparisonEnds} comparison
  */
 export const comparisonKey = (comparison) =>
-  comparison.route ?? `${comparison.left}...${comparison.right}`;
+  (comparison.route ?? `${comparison.left}...${comparison.right}`) +
+  (comparison.group ? `#group=${comparison.group}` : "");
 
 // Characters of comparison JSON the keep holds, least recently used out first. Measured
 // 2026-11-16 over this repository's 192 merged pull requests, #1 to #475, with the route's
@@ -334,6 +337,7 @@ export function diffComparisonLoader(mb) {
         right: comparison.right,
         base_policy: "merge_base",
         ...(comparison.route === undefined ? {} : { route: comparison.route }),
+        ...(comparison.group === undefined ? {} : { group: comparison.group }),
       },
       signal,
     );

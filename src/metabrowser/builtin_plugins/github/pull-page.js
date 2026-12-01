@@ -8205,6 +8205,21 @@ export function mountPullPage(container, ctx, mb) {
     isVisible: () => document.visibilityState === "visible",
   });
 
+  // Docs reads the comparison narrowed to its documents (`DOCS_GROUP`), another answer at
+  // another address, kept in the document's keep under its own key. It is read once the
+  // page knows the comparison changes a document, while the reader is on another tab, so
+  // Docs is drawn from it at once, as Changes is from the whole comparison. It is not the
+  // page's Diff summary, which is the whole comparison's, so it reports nothing.
+  const docsPrefetch = createComparisonPrefetch({
+    load: diffComparisonLoader(mb),
+    warm() {
+      void mb.ensureKindAssets("diff").catch(() => {});
+    },
+    schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+    cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+    isVisible: () => document.visibilityState === "visible",
+  });
+
   /**
    * A changed file at its address, `/pull/<n>/files/<path>`, the route a press on it in the
    * Pulls tab's tree takes, so the address names it and Back returns to where the reader was.
@@ -8799,8 +8814,17 @@ export function mountPullPage(container, ctx, mb) {
    */
   function wantComparison(model) {
     if (model.pull !== null && model.tab !== "files" && model.comparison !== null) {
-      // Docs reads its narrowed diff itself, and the summary is the whole comparison's.
+      // The summary is the whole comparison's, on Docs too.
       prefetch.want(model.comparison);
+    }
+    // Docs, once the comparison is known to change a document.
+    if (
+      model.pull !== null &&
+      model.tab !== "docs" &&
+      model.comparison !== null &&
+      docsChanged === true
+    ) {
+      docsPrefetch.want({ ...model.comparison, group: DOCS_GROUP });
     }
   }
 
@@ -8866,6 +8890,7 @@ export function mountPullPage(container, ctx, mb) {
           docsChanged = changesDocuments(counts);
           if (shown !== null) {
             showDocsTab(shown);
+            wantComparison(shown);
           }
         },
         // A count that did not come leaves Docs shown, as before it was asked.
@@ -9017,7 +9042,9 @@ export function mountPullPage(container, ctx, mb) {
     // Whether Docs found no document, which then points the reader to Changes.
     let emptied = false;
     try {
-      const raw = docs ? Promise.resolve(undefined) : prefetch.take(comparison);
+      const raw = docs
+        ? docsPrefetch.take({ ...comparison, group: DOCS_GROUP })
+        : prefetch.take(comparison);
       await mb.ensureKindAssets("diff");
       if (!owns()) {
         return;
@@ -10477,6 +10504,7 @@ export function mountPullPage(container, ctx, mb) {
     place?.dispose();
     controller.dispose();
     prefetch.dispose();
+    docsPrefetch.dispose();
     markdownAsked.controller?.abort();
     summaryShown.handle?.dispose();
     summaryShown = { key: "", claim: summaryShown.claim + 1, handle: null };

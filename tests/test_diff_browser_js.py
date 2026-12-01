@@ -53,7 +53,9 @@ def test_the_comparison_address_is_spelled_by_the_diff_plugin_alone() -> None:
     prefetch = (plugins / "github/comparison-prefetch.js").read_text(encoding="utf-8")
     assert "prefetch: (comparison, signal) =>" in diff
     assert "function fetchComparison(" in diff
-    assert diff.count("fetchComparison(comparisonKey(comparison)") == 1
+    # `prefetch` and `typeCounts`, the one spelling `render` asks with, a group or
+    # `view=types` added as the narrowing.
+    assert len(re.findall(r"fetchComparison\(\s*comparisonKey\(comparison\),", diff)) == 2
     assert "? await (ctx.raw" in diff
     assert 'getRegisteredView("diff", "diff")' in prefetch and ".prefetch(" in prefetch
     assert "load: diffComparisonLoader(mb)" in page and "load: diffComparisonLoader(mb)" in panel

@@ -216,6 +216,8 @@ type MetabrowserViewSpec = {
       right: string;
       base_policy: "direct" | "merge_base";
       route?: string;
+      /** A fixed File type group, `type:<id>`, the narrowed answer `render` reads for that `ctx.group`. */
+      group?: string;
     },
     signal?: AbortSignal,
   ) => Promise<unknown>;
