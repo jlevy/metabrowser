@@ -77,12 +77,17 @@ export function audit(records) {
   const steps = windows.map((window) => {
     /** @type {Record<string, number>} */
     const shown = {};
+    // The elements that were busy (helper.js, `busyWhere`), each once, in the order seen.
+    const where = new Set();
     busy.forEach((state, index) => {
       const from = Math.max(state.t, window.from);
       const to = Math.min(busy[index + 1]?.t ?? end, window.to);
       if (to > from) {
         for (const selector of state.busy) {
           shown[selector] = (shown[selector] ?? 0) + (to - from) * 1000;
+        }
+        for (const element of state.where ?? []) {
+          where.add(element);
         }
       }
     });
@@ -95,6 +100,7 @@ export function audit(records) {
           .map(([selector, ms]) => [selector, Math.round(ms)])
           .sort((a, b) => Number(b[1]) - Number(a[1])),
       ),
+      busy_where: [...where],
       reads: readsIn.get(window.step) ?? 0,
       again: againIn.get(window.step) ?? [],
     };
@@ -138,6 +144,9 @@ export function describeAudit(report) {
     lines.push(
       `${head}${ready}  reads ${step.reads}${busy.length ? `\n     busy: ${busy.join(", ")}` : ""}`,
     );
+    for (const element of step.busy_where) {
+      lines.push(`       ${element}`);
+    }
     const again = new Map();
     for (const repeat of step.again) {
       again.set(repeat.url, (again.get(repeat.url) ?? 0) + 1);

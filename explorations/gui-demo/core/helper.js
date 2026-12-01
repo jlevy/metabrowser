@@ -213,6 +213,36 @@
   };
   /** The busy selectors that match something a person could see now. */
   const busyNow = () => config.busy.filter(anyShown);
+  // The busy elements a record names, at most this many: enough to tell a row's title from
+  // the connection line's age, and few enough that a list of breathing rows stays one line.
+  const BUSY_WHERE = 6;
+  /**
+   * What each shown busy element is, so an audit can say which: its selector, the pull
+   * request or path the nearest row names, and the start of its text.
+   */
+  const busyWhere = () => {
+    const out = [];
+    for (const selector of config.busy) {
+      for (const element of document.querySelectorAll(selector)) {
+        if (out.length >= BUSY_WHERE) {
+          return out;
+        }
+        if (!shown(element)) {
+          continue;
+        }
+        const row = element.closest("[data-number], [data-path], [aria-label], [id]");
+        const name =
+          row?.getAttribute("data-number") ??
+          row?.getAttribute("data-path") ??
+          row?.getAttribute("aria-label") ??
+          row?.id ??
+          "";
+        const text = (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+        out.push(`${selector} ${element.className} [${name}] ${text}`.trim());
+      }
+    }
+    return out;
+  };
 
   /** A finite animation or transition in progress; a spinner's endless turn is not one. */
   const animating = () => {
@@ -391,7 +421,7 @@
     const busyKey = busy.join("\n");
     if (busyKey !== lastBusy) {
       lastBusy = busyKey;
-      busyLog.push({ t, busy });
+      busyLog.push({ t, busy, where: busy.length > 0 ? busyWhere() : [] });
     }
     frames.push({ t, read: now, mutations: changes, moved, animating: running, busy: busy.length });
     const quiet = changes === 0 && !moved && running === 0;
