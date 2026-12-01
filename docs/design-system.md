@@ -658,7 +658,7 @@ themselves, under a toggle above its Diff summary.
 | Author | The [actor identity](#actor-identity) | The actor identity and its sentence, “wants to merge 2 commits” | Every member’s author, each once, and the sentence, “want to merge 12 commits”, or every merger’s once all are merged |
 | Where it lives | The revision, its copy button, and its refs | The branches, head → base | The top member’s head → the stack’s base |
 | Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …” and Browse code, and at the end the stack chip’s slot | A state badge for each state a member is in, “2 Pulls Open”, then “Last opened 3d ago · Last update 1h ago” |
-| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; the status line, while it has something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
+| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; boxed status notices, while there is something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
 | Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” | “12 commits · 4 files changed · 2.1 MB compressed (7.0 MB raw diff)”, the commits and sizes of the members the top contains, and the files of the stack’s combined comparison |
 | Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison | The last line, drawn from the stack’s comparison |
 | Under the header | The description, a card | The tab bar | The tab bar |
@@ -4614,15 +4614,24 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   paint. Where the snapshot does not know every member’s labels the row is held a line
   tall, empty, as a pull request’s is while its record is on its way, and an answer that
   says the stack has none takes it away, as a pull request’s record does.
-- **Status line:** kept.
-  The pull request’s status line and text actions: a failed read, a new comparison
+- **Status notices:** adapted.
+  Each condition has its own [notice box](#notices): a failed read, a new comparison
   offered, members the top does not contain, and members being fetched or that could not
-  be, with Retry. Retry and Show the new comparison are numbered, as a pull request’s
-  status line’s controls are (`numberHeaderControls`). A new comparison is offered only
-  when it would change what the reader sees, the two commits or the files the comparison
-  keeps, and only once the reader has done something on the page: before then, the page
-  is catching up as members’ records arrive, and draws the new one with no notice
-  ([A New Comparison](#a-new-comparison)).
+  be. An omitted pull request’s number links to its Changes.
+  Retry and Show the new comparison sit beside their own messages in a wrapping
+  `.notice-row`, numbered in that order (`numberHeaderControls`). Fetching has a neutral
+  indeterminate [progress bar](#loading-chrome) after the quiet period; a failed fetch
+  and its Retry remain visible while other members load.
+  Polls keep the loading node and its quiet period.
+  Pending members between attempts or while offline have a waiting notice without an
+  animated bar; reconnecting waits for a fresh read before claiming activity.
+  One live region announces only changed messages.
+  The omission warning belongs to the comparison on screen and stays with it while a
+  replacement is pending, unavailable, or offered.
+  A new comparison is offered only when it would change what the reader sees, the two
+  commits or the files the comparison keeps, and only once the reader has done something
+  on the page: before then, the page is catching up as members’ records arrive, and
+  draws the new one with no notice ([A New Comparison](#a-new-comparison)).
 - **Size line:** adapted.
   The pull request’s [change size line](#change-size-line), said of the comparison drawn
   (`stackSizeInput`): the commits the sentence counts, the comparison’s files, and the
@@ -4677,9 +4686,9 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   sentence, and the labels come with the answer alone: an answer within the quiet period
   is the first header the reader sees.
 - **Details for a late or failed read:** dropped for now.
-  The page offers no Details; its failures are said on the status line.
+  The page offers no Details; its failures are said in notice boxes.
 
-Every header row but the status line and the labels is decided at first paint
+Every header row but the notices and the labels is decided at first paint
 (`stackHeader`): the row of ages and the author’s row stand empty at their heights until
 the stack’s answer fills them, the members come from the repository’s stack snapshot
 before it, and the size line and the Diff summary hold the shell’s pending placeholder
@@ -4703,8 +4712,11 @@ closed at first, opens its card under it with the Diff summary below, and closes
 its words and hover ground at the Diff summary’s edges; that the tally’s badges are a
 pull request’s state badges in their states’ ink; that the size line says the commits
 and the files; and that View on GitHub opens the whole stack.
-On a stack still being fetched, the status line says what is being fetched and then
-goes, moving the lines under it; that is not measured.
+A stack still being fetched names its pending members in a delayed notice with a
+progress bar, then removes it when they arrive.
+`github-stack-status-chrome.mjs`, run by the same test module, checks the bar’s native
+progress semantics and lifetime across polls, its quiet period, reduced motion, boxed
+messages and action links, and wrapping in both themes at desktop and phone widths.
 A member row is not measured either: the page draws it with the stack menu’s builder,
 `stackMemberRow` in `stack-member-row.js`, so it is the menu’s row by construction.
 The guide’s ages are a pull request’s page’s, `pullAge` in `pull-page.js`, in their
@@ -4730,10 +4742,10 @@ to a redraw. One rule decides each answer (`answerAction` in `stack-page.js`):
   (no `moved`), and the page draws the new one in its place if it looks the same and
   otherwise offers it at once, so a refusal of what the page draws always has a remedy
   in reach.
-- **While a member it waits on is fetched**, it is held, and the status line says
-  “Fetching #10 before its new comparison can be shown.”
-- **Otherwise it is offered** on the status line, with Show the new comparison, which
-  draws it and clears the notice.
+- **While a member it waits on is fetched**, it is held, and a notice with a progress
+  bar says “Fetching #10 before its new comparison can be shown…”.
+- **Otherwise it is offered** in a notice box, with Show the new comparison, which draws
+  it and clears the notice.
 
 The notice says what became of each member since the comparison drawn, top first, in one
 sentence (`changeText`): “#845 has 2 new commits, #843 was merged, and #848 joined the
@@ -4770,7 +4782,7 @@ stylesheet’s stack page section.
 | Tab bar | In the reading column, its first tab on the header’s content edge |
 | Body | `.github-pull-body`’s padding and gap; in the reading column on Guided Review, for a notice, and before anything is drawn, and across the pane on Docs and Changes, so a diff has room for Split (`bodyInColumn` in `stack-page.js`, as `diffTab` decides it in `pull-page.js`) |
 | Guided Review | `guided-review.js`’s step list and step card ([Guided Review](#guided-review)), their heads, a step’s note, and its references inset by `--github-pull-text-inset` |
-| Notices | `.notice.github-pull-notice`, in the body or the diff’s host |
+| Notices | `.notice.github-pull-notice`, in the header, body, or diff’s host; action buttons beside their own message in `.notice-row` |
 
 The stack’s page before it was rebuilt as a pull request’s was outside the
 `.github-pull` scope, so every part that reads the card inset had none: Guided Review’s
@@ -8584,6 +8596,15 @@ transition so the visible answer does not ease in behind the input.
 Motion belongs on the single incoming preview, not on each row crossed while scrolling.
 
 ### Progress Spinners Stay Neutral
+
+A notice that reports active work can contain a native
+`<progress class="notice-progress">`. Omit `value` when no fraction is measured and give
+the element an accessible name.
+The shared bar uses `--spinner-track` and `--spinner-accent`; its indeterminate motion
+stops under reduced motion, leaving the activity mark visible.
+Put a transient loading notice inside `.mb-delayed-loading` and keep that node for the
+whole wait so polling does not restart the quiet period.
+A failure and its remedy do not wait for loading chrome.
 
 Loading and progress spinners use the shared neutral-gray track and accent tokens.
 They must not borrow link, status, file-type, or chart colors because a spinner conveys

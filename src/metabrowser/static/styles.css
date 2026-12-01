@@ -6201,6 +6201,53 @@ a.tab-btn {
   border-color: var(--status-error);
 }
 
+/* A notice's accessible, indeterminate activity bar. No value means work is active with
+   no measured fraction. The neutral spinner tokens describe activity, not severity. */
+.notice-progress {
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.375rem;
+  margin-block-start: var(--nav-toolbar-gap);
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--spinner-track);
+  color: var(--spinner-accent);
+}
+.notice-progress:indeterminate {
+  background: linear-gradient(
+    90deg,
+    var(--spinner-track) 0% 35%,
+    var(--spinner-accent) 35% 65%,
+    var(--spinner-track) 65% 100%
+  );
+  background-size: 200% 100%;
+  animation: notice-progress-travel var(--refreshing-text-period) ease-in-out infinite alternate;
+}
+.notice-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.notice-progress::-webkit-progress-value {
+  background: var(--spinner-accent);
+}
+.notice-progress::-moz-progress-bar {
+  background: var(--spinner-accent);
+}
+@keyframes notice-progress-travel {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 100% 0%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice-progress:indeterminate {
+    animation: none;
+  }
+}
+
 /* A KPress render failure: the document could not be rendered at all. */
 .metabrowser-kpress-render-error {
   margin: 0 0 12px;
