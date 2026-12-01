@@ -81,6 +81,7 @@ Each step can also run alone:
 | `node explorations/gui-demo/take.mjs [SCENARIO]` | Film a take as the scenario says: `track.jsonl`, `frames/`, and `receipt.json` |
 | `node explorations/gui-demo/render.mjs` | Compose the take on the stage; write the master, the web MP4, and the GIF |
 | `node explorations/gui-demo/verify.mjs` | Run every check; exit nonzero on a failure |
+| `node explorations/gui-demo/audit.mjs [SCENARIO]` | Run the scenario’s journey with no camera and report what a person would have seen wait: each step’s busy states and for how long, and each read the page made again |
 | `node explorations/gui-demo/exp1.mjs` | Experiment 1: five takes with no camera |
 | `node explorations/gui-demo/exp2.mjs` | Experiment 2: the two Chrome cameras side by side |
 | `node explorations/gui-demo/exp4.mjs` | Experiment 4: the native backend with the ScreenCaptureKit window camera |
@@ -93,6 +94,8 @@ The demo home lives outside the checkout, in the user’s cache directory (`DEMO
 `corpus.mjs`), and holds the corpus, a clone of this repository at its HEAD, and the
 server’s cache, configuration, and state.
 Rerunning `setup.mjs` recreates all of it.
+`GUI_DEMO_METAB` names another `metab` to serve the take, such as another worktree’s
+`.venv/bin/metab`, so a branch’s server can be filmed or audited before it merges.
 Takes never touch the developer’s own cache, configuration, or recent targets.
 
 ## Layout
@@ -110,6 +113,7 @@ Takes never touch the developer’s own cache, configuration, or recent targets.
 | `stage/` | The compositor page, with cli-animate’s seek contract |
 | `corpus.mjs` | The application half: the corpus, the demo home, and the server |
 | `take.mjs`, `render.mjs`, `verify.mjs`, `setup.mjs`, `make.mjs` | The pipeline |
+| `audit.mjs` | The loading audit, over a take’s `busy` and `fetch` records |
 | `exp*.mjs`, `native-pairs.mjs`, `results/` | The experiments and their committed results |
 | `tests/` | Tests of the pure core, run by `make test` (`tests/test_gui_demo_js.py`, `tests/test_gui_demo_softschema.py`) |
 

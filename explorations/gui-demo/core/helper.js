@@ -292,6 +292,49 @@
   /** @type {object[]} */
   let busyLog = [];
   let lastBusy = "";
+  // The page's own requests, as it makes them: the audit's repeated reads (audit.mjs). Each
+  // is logged with its method, its address, and its body's hash, so a POST that asks for
+  // something new is not a repeat of the last; and when it ends, its status and how long it
+  // took. The helper runs before the page's scripts, so it sees every `fetch` they make.
+  /** @type {object[]} */
+  let fetchLog = [];
+  /** FNV-1a of a string, enough to tell two bodies apart. @param {string} value */
+  const hash = (value) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < value.length; i += 1) {
+      h = Math.imul(h ^ value.charCodeAt(i), 0x01000193) >>> 0;
+    }
+    return h.toString(16);
+  };
+  const pageFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const t = epoch();
+    const request = input instanceof Request ? input : null;
+    const raw = request?.url ?? String(input);
+    const url = raw.startsWith(location.origin) ? raw.slice(location.origin.length) : raw;
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    const body = typeof init?.body === "string" ? hash(init.body) : init?.body ? "binary" : "";
+    const entry = { t, method, url, body, status: 0, ms: 0 };
+    fetchLog.push(entry);
+    const answer = pageFetch(input, init);
+    answer.then(
+      (response) => {
+        entry.status = response.status;
+        entry.ms = Math.round((epoch() - t) * 10) / 10;
+      },
+      () => {
+        entry.status = -1;
+        entry.ms = Math.round((epoch() - t) * 10) / 10;
+      },
+    );
+    return answer;
+  };
+  /** The requests that ended since the last drain; one still on its way waits for the next. */
+  const fetchesSince = () => {
+    const out = fetchLog.filter((entry) => entry.status !== 0);
+    fetchLog = fetchLog.filter((entry) => entry.status === 0);
+    return out;
+  };
   let frameCount = 0;
 
   /**
@@ -445,7 +488,7 @@
     mark: () => discrete.length,
     /** Everything logged since the last drain. */
     drain() {
-      const out = { inputs, frames, regions: regionLog, busy: busyLog };
+      const out = { inputs, frames, regions: regionLog, busy: busyLog, fetches: fetchesSince() };
       inputs = [];
       frames = [];
       regionLog = [];

@@ -222,6 +222,9 @@ export async function runTake({
       for (const { t, ...busy } of logged.busy) {
         track?.add(t, "busy", busy);
       }
+      for (const { t, ...fetched } of logged.fetches ?? []) {
+        track?.add(t, "fetch", fetched);
+      }
     };
     /** @param {number} step @param {string} when */
     const noteText = async (step, when) => {

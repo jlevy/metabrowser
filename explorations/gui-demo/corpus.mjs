@@ -52,7 +52,7 @@ export const DEMO_HOME =
         "home",
       ));
 export const CORPUS = path.join(DEMO_HOME, "src", "metabrowser");
-export const METAB = path.join(REPO, ".venv", "bin", "metab");
+export const METAB = process.env.GUI_DEMO_METAB ?? path.join(REPO, ".venv", "bin", "metab");
 const CACHE = path.join(DEMO_HOME, ".cache", "metabrowser");
 const CONFIG = path.join(DEMO_HOME, ".config", "metabrowser");
 const STATE = path.join(DEMO_HOME, ".local", "state", "metabrowser");

@@ -172,11 +172,15 @@ regions:
 # so a row of a closed pull request scrolled into view shows a placeholder for its counts
 # while everything the step opened is drawn.
 busy:
-  - '#preview-pane[aria-busy="true"]'
-  - '#tab-files[aria-busy="true"]'
-  - "#preview-pane .mb-delayed-loading"
-  - "#preview-pane .spinner"
-  - "#tab-files .mb-delayed-loading"
-  - '#tab-git .git-graph-list[aria-busy="true"]'
-  - '#preview-pane [data-tone="refreshing"]'
-  - ".search-palette-overlay .spinner"
+  # Anything that says it is loading, waiting, or refreshing, anywhere a person could see
+  # it: the shell's own states, and each placeholder a GitHub view draws while it reads.
+  - '[aria-busy="true"]'
+  - ".mb-delayed-loading"
+  - ".spinner"
+  - '[data-tone="refreshing"]'
+  - ".mb-refreshing"
+  - ".recent-loading"
+  - ".github-pull-summary-pending"
+  - ".tally-pending"
+  - ".github-pulls-change-pending"
+  - '[class*="skeleton"]'

@@ -21,6 +21,7 @@
 // | `page` | page helper | one page frame: DOM changes, whether a region moved, running animations, busy states shown |
 // | `region` | page helper | a named region's box, when it changes |
 // | `busy` | page helper | the busy selectors shown, when the set changes |
+// | `fetch` | page helper | one request the page made with `fetch`, where it started: its method, address, body hash, status, and how long it took |
 // | `text` | page helper | the visible text and title, for the hygiene scan |
 // | `frame` | camera | one captured frame: its file under `frames/` and its size |
 // | `end` | take.mjs, last line | whether every step and wait succeeded, and the take's length |
