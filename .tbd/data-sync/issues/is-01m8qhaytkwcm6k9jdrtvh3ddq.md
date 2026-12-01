@@ -5,7 +5,7 @@ title: Prefetch what each view shows first
 kind: epic
 status: in_progress
 priority: 1
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md
 delegate: claude-code@spud10
 labels: []
@@ -21,11 +21,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:51:06.706Z
-updated_at: 2026-12-01T00:52:12.114Z
+updated_at: 2026-12-01T01:30:40.624Z
 started_at: 2026-12-01T00:51:17.167Z
 ---
 A reader never opens a pull request tab, or a visible pull request, and watches it load. Every read a tab draws its first screen from goes through an idempotent keep at the exact address the tab asks, prefetched by what each view shows at its top, then deeper while idle.
 
 ## Notes
 
-PR #993 (plan + mb-mf9k). Next layer: mb-zgoc.
+PR #993 (plan + mb-mf9k), #994 (mb-zgoc) stacked. Next: mb-8x43 audit.
