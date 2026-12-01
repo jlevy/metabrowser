@@ -4,7 +4,11 @@
 
 **Author:** Metabrowser maintainers with OpenAI Codex research assistance
 
-**Status:** Complete
+**Status:** Complete.
+Superseded on 2026-12-01: the fdu adoption it informed is replanned in
+[Rebuild the Swappable Inventory Backend on fdu](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md),
+against an fdu release that carries the fixes fdu’s own 2026-11-30 plans list.
+The text below is the research as it was.
 
 ## Implementation Update
 

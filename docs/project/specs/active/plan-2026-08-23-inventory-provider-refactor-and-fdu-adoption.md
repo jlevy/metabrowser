@@ -1,13 +1,15 @@
 # Feature: Inventory Provider Refactor and fdu Adoption
 
-**Date:** 2026-08-23 (last updated 2026-11-14)
+**Date:** 2026-08-23 (last updated 2026-12-01)
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
-**Status:** Phase 1 and Checkpoint 2B shipped in v0.10.0 through #74, #99, and #101;
-Checkpoint 2A was measured.
-Checkpoints 2C and 2D (`mb-hej8`) have not started: Python is the only provider the
-factory builds.
+**Status:** Superseded on 2026-12-01 by
+[Rebuild the Swappable Inventory Backend on fdu](plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+for everything not yet built; the text below is the plan as it was.
+Phase 1 and Checkpoint 2B shipped in v0.10.0 through #74, #99, and #101; Checkpoint 2A
+was measured. Checkpoints 2C and 2D (`mb-hej8`) have not started: Python is the only
+provider the factory builds.
 
 ## Overview
 

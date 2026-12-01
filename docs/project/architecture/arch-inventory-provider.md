@@ -4,8 +4,7 @@
 one provider, the Python reference engine
 ([Python Inventory Engine](arch-inventory-engine-python.md)). Planned: a native fdu
 provider behind this same contract
-([provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
-Phase 2).
+([rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)).
 
 Metabrowser owns a sealed interface between application behavior and the engine that
 walks, retains, aggregates, and watches one served root.
