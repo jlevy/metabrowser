@@ -6,9 +6,10 @@
 
 **Status:** Draft, for the maintainer’s review.
 No phase has started.
-Phase 0 starts when fdu’s stack #228 merges.
-Phase 1 waits for the fdu items named under it, Phase 2 closes one difference per fdu
-item as each lands, and Phase 3 is a decision.
+Phase 0 can start now: its steps need nothing from fdu, except the last, vendoring,
+which waits for fdu’s stack #228 to merge.
+Phase 1 waits for one fdu release carrying the items named under it, Phase 2 closes one
+difference per fdu item as each lands, and Phase 3 is a decision.
 The epic is `mb-14ro`.
 
 This plan supersedes
@@ -35,7 +36,8 @@ Every place where the old stack worked around fdu now has an fdu item that remov
 need, and the [workaround map](#what-metabrowser-no-longer-builds) names each one.
 What remains for Metabrowser is small:
 
-- align its contract with the rules fdu has shown to be better;
+- align its contract with the rules fdu has shown to be better, on the Python provider
+  first;
 - vendor fdu’s source at the commit it builds against;
 - write a provider that only translates, one fdu `read()` per request;
 - run the same goldens and conformance cases against both providers.
@@ -49,9 +51,10 @@ What remains for Metabrowser is small:
   typed unsupported answer that names the fdu item it waits for.
 - One answer from both providers.
   Where fdu’s rule is the better design, Metabrowser’s contract and its Python provider
-  adopt it (fdu decisions Q7 and Q8, and the complete-or-limit filtered tree).
+  adopt it: the complete-or-limit filtered tree, type groups that hold files only, fdu’s
+  per-read bound and `prioritize` rule, its discovery-budget edge, and decision Q7.
 - The same golden transcripts pass under both providers, apart from a shrink-only list
-  of expected differences.
+  of expected differences, kept per command.
 - A seam small enough that swapping the backend costs one factory entry and one provider
   module.
 
@@ -62,9 +65,10 @@ What remains for Metabrowser is small:
   time; the contract changes everywhere in one commit, as
   [AGENTS.md](../../../../AGENTS.md#compatibility-and-legacy-code) requires.
 - **No workarounds for fdu gaps.** Metabrowser adds no composition, mirror, image, retry
-  loop, merge of two reads, identity re-escaping, hard-coded fdu bound, or recovery
-  policy around fdu. A gap gets an fdu item; until it lands, the affected shape answers
-  typed unsupported under fdu.
+  loop, merge of two reads, identity re-escaping, hard-coded fdu bound in the provider,
+  or recovery policy around fdu.
+  A gap gets an fdu item; until it lands, the affected shape answers typed unsupported
+  under fdu.
 - **No change of default provider.** Python stays the default until the decision in
   [Phase 3](#phase-3-decide-the-default).
 - **No selection surface beyond the variable.** A command-line flag, a `config.yml` key,
@@ -73,7 +77,9 @@ What remains for Metabrowser is small:
   the neutral lane, and the discovery-signal harness of the old stack are not rebuilt:
   fdu is the second implementation, and the conformance registry runs against it
   directly.
-- **No Python-provider defect fixes.** The fixes prepared on the
+- **No Python-provider defect fixes beyond the one Phase 1 needs.** The typed-503 fix is
+  step 0.1, because a failed fdu root needs its answer
+  ([A Failed Root](#a-failed-root)). The other fixes prepared on the
   `claude/mb-groundwork-*` branches stand or fall on their own; see
   [Salvage From the Old Stack](#salvage-from-the-old-stack).
 
@@ -105,23 +111,27 @@ cited here at `359e9474`):
 - [the upstream gap ledger](https://github.com/jlevy/fdu/blob/359e947413a2bf63318fa8e9164a999565f8e968/docs/project/reviews/review-2026-11-30-embedder-gap-ledger.md),
   gaps G1 to G38, each mapped to a plan item.
 
-Where fdu stood on 2026-12-01, checked against jlevy/fdu:
+Where fdu stood on 2026-12-01, checked against jlevy/fdu and fdu’s
+[item states](https://github.com/jlevy/fdu/blob/359e947413a2bf63318fa8e9164a999565f8e968/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md#item-states):
 
 - **Merged into `main`** (`6f90fac0`): #218 (registry schema 5; a refused watch names
   its path and keeps errno), the cost and accounting fixes #222 and #224 to #227, the
   toolchain and sdist fix #236, its follow-ups #238, and faster CI #237.
-- **Approved, open as drafts, in formal stack #228:** #219 and #220 (observe around an
+- **Open in formal stack #228, approved in review:** #219 and #220 (observe around an
   unreadable directory; retire reconciled gaps; the watch-limit loss G21), #230 (stated
   contracts, including that a resumed tree page always has a row), #231 (exported
   bounds, G35), #232 (a cancellable change wait, G7), #233 (a refresh that finds nothing
   commits at most once, G8), #234 (`OpenedIndexPanicError`, G26), and #235 (recency
   ranking, G9: an explicit sort is strict, and `recent` with no sort ranks gitignored
   files last and reports `ignored_demoted`; report schema `fdu.report/13`).
-- **In progress:** the public-types step (Q3, `fdu-o7xt`) and pinned reports
-  (`fdu-p7q1`, on `claude/wip-wt-fdu-lock`, 80 commits behind `main`).
-- **Decided, not started:** G12, U1, U2 (committed on a branch on the old selection
-  type), U6, G1, bounded polls, G2, G19 and G20, G16, U8, U9, and the items fdu lists as
-  able to follow.
+- **Open in stack #228, not yet reviewed:** #242, the public-types step (Q3,
+  `fdu-o7xt`), layer 7 above #235.
+- **In progress, with no pull request:** pinned reports (`fdu-p7q1`, on
+  `claude/wip-wt-fdu-lock`, 80 commits behind `main`); U2 (`fdu-ab6j`, committed on a
+  branch on the old selection type); the memory items A4 to A6.
+- **Not started:** G12, U1, U6, G1, bounded polls (`fdu-bxrr`), G2, G19 and G20, G16,
+  U8, U9, U4, G11, U3, and the rest of the items fdu lists as able to follow.
+  fdu’s item states name the decision, if any, that settles each one’s design.
 
 ## Design
 
@@ -131,41 +141,40 @@ Where fdu stood on 2026-12-01, checked against jlevy/fdu:
   in a release. The provider then translates a contract query into fdu projections and an
   fdu answer into contract records, and does nothing else.
 - **One request, one read.** Each `ReadRequest` becomes one `OpenedIndex.read()` at one
-  version. Single-shot kinds cannot move, so the provider has no retry loop; paged kinds
-  resume by position once U9 lands (fdu decision Q5).
+  version, and every request a route builds fits fdu’s per-read bound (step 0.5).
+  Single-shot kinds cannot move, so the provider has no retry loop; paged kinds resume
+  by position (U9, fdu decision Q5).
 - **Native or typed unsupported.** A shape fdu cannot answer exactly returns a typed
   unsupported answer naming its fdu item, never a composed or approximate one.
-  Each such shape is one entry in a shrink-only list of expected differences.
+  Two other kinds of entry are allowed, and only these two.
+  A *known* difference is a shape whose difference the provider cannot detect, so it
+  cannot refuse it: the ignore rules above a served subdirectory of a repository (G14).
+  An *accepted* difference is one the maintainer decided to keep: the treemap’s
+  per-folder colouring (decision 3). Every entry, of each kind, is one line in a
+  shrink-only list of expected differences.
+  Phase 3 needs every unsupported and every known entry gone.
 - **Adopt the better rule.** fdu’s decisions say that the embedder adapts where fdu’s
   rule is better (Q7, Q8) and fdu changes where Metabrowser’s is (Q9). Metabrowser’s
   contract follows those decisions for both providers, so the providers agree by
   construction rather than by translation.
 - **Bounds come from fdu.** The provider reads fdu’s exported bounds (#231) and never
-  copies one.
+  copies one. Where the contract adopts an fdu bound for both providers (step 0.5), it
+  keeps its own constant, names fdu’s as the source beside it, and the fdu job holds the
+  two equal.
 
 ### The Provider Seam
 
-The seam is derived from what the routes and the browser consume.
-Every inventory-serving route reaches the engine through the coordinator
-(`inventory_engine/coordinator.py`), and only the sealed factory
-(`inventory_engine/factory.py`) imports a provider.
-The route rows below are those the
-[Views, Models, and Routes](../../architecture/arch-views-models-routes.md#data-routes)
-map lists against the provider contract, and the
-[Parity Registry](../../architecture/arch-parity-registry.md) gives each one a golden.
-
-| Consumer | Query kinds it reads | Handle operations |
-| --- | --- | --- |
-| `/api/tree`: Files, its filters, and Group by | `directory` pages, `filtered_tree`, `grouped_tree`, and `navigation` for the root summary | `read`, and `prioritize` under an undiscovered parent |
-| `/api/index/meta`, `/api/index/progress`, `/api/capabilities` | `navigation`, `diagnostics`, and the lifecycle state | `read` |
-| `/api/rollup`: Overview and Treemap | `rollup`, `entry`, `diagnostics` | `read` |
-| `/api/recent` | `recent` | `read` |
-| `/api/catalog`: Quick File, wiki links, Markdown reconciliation | `catalog` pages | `read` |
-| `/api/file`: the folder envelope | `entry` | `read` |
-| `/api/events`: snapshot and live stream | `directory` pages, `entry` rereads, `catalog` changes, `diagnostics` | `read`, `changes` |
-| `/api/activity` and the active tracker | `catalog` by predicates | `read`, `refresh` |
-| `/_debug/inventory` | `diagnostics` | `read` |
-| `metab --walk` | `directory`, `filtered_tree`, `entry`, `diagnostics` | `read` |
+The seam is derived from what the routes, the shell page, and the command line consume.
+The contract’s
+[Consumer Mapping](../../architecture/arch-inventory-provider.md#consumer-mapping) lists
+every one of them, with the queries each sends, and is the one table of record: this
+plan links it rather than keeping a second copy.
+It includes the two consumers that are easy to miss because no browser view is named for
+them: `/api/diagnostics/pending-tallies`, which reads an entry and a one-level listing
+for each sampled path in one request, and the shell page’s first tree, which inlines the
+root’s listing and those of a landing’s folders in one request.
+Each step below that changes what a consumer sends updates the mapping in the same
+commit.
 
 Every kind in the contract’s closed algebra has a consumer, and every handle operation
 is called, so the seam is the existing contract: `InventoryBackend.open` returning an
@@ -173,15 +182,22 @@ is called, so the seam is the existing contract: `InventoryBackend.open` returni
 nine registered query kinds.
 The rebuild narrows it in Phase 0 and adds one outcome in Phase 1:
 
-- **Narrowed:** a filtered or grouped tree is complete or limited, never paged, as fdu
-  also decided (its query-semantics plan lists a tree that pages under a filter as a
-  non-goal). Their continuation fields, the Python provider’s filtered-page memo, and
-  `grouped_tree_admission` go.
-  Any contract field Phase 0 finds no consumer reading goes too.
-- **Added:** one typed unsupported projection, for a shape a provider cannot answer
-  exactly. Routes answer it through the existing `UnsupportedSourceCapabilityError`
-  handler (`source.py`), so the browser and the parity registry gain no new wire
-  vocabulary.
+- **Narrowed in Phase 0:**
+  - A filtered or grouped tree is complete or limited, never paged, as fdu also decided
+    (its query-semantics plan lists a tree that pages under a filter as a non-goal).
+    Their continuation fields, the Python provider’s filtered-page memo, and
+    `grouped_tree_admission` go, and `GroupedTreeQuery` goes too if measurement shows it
+    saves nothing (step 0.3). Any contract field Phase 0 finds no consumer reading goes
+    too.
+  - A type group holds files only, and the contract names a group by its registry id
+    rather than as an `(id, values)` preset (step 0.4).
+  - A read holds no more than fdu’s per-read bound allows, and each `prioritize` call
+    replaces the priority set and carries no more paths than fdu takes (step 0.5).
+- **Added in Phase 1:** one typed unsupported projection, for a shape a provider cannot
+  answer exactly. Routes answer it through the existing
+  `UnsupportedSourceCapabilityError` handler (`source.py`), so the browser and the
+  parity registry gain no new wire vocabulary; Open Question 2 asks whether that reuse
+  is right.
 
 Nothing else crosses the seam: no provider options map, no recovery policy, and no
 provider name in any route except the diagnostics that already report it.
@@ -193,11 +209,11 @@ provider name in any route except the diagnostics that already report it.
 | `entry` | `Lookup` | G12 (portable identity); G1 for many paths in one read |
 | `directory` | `Tree`, `Continue` | G12; U8 (emptiness) and G16 (completeness) for folder rows; U9 to finish under commits |
 | `catalog` | `Flat`, `Aggregate` | G12; U1 (one filter); U9 to finish under commits |
-| `filtered_tree` | `Report(tree)` | U1, U2, U6, pinned reports; U3 for filters that keep symlinks |
-| `grouped_tree` | `Report(tree)` per group | U1, U2, pinned reports; G15 for type groups; U3 |
+| `filtered_tree` | `Report(tree)` | U1, U2, U6, pinned reports; U3’s strict half for the filters that keep symlinks (“Hide ignored” alone, and an age band) |
+| `grouped_tree`, if step 0.3 keeps it | `Report(tree)` per group: a type group under U2’s `group_ids`, the symlinks’ group under `kinds = [symlink]` | U1, U2, pinned reports; U3’s strict half for the symlinks’ group and the age bands |
 | `recent` | `Report(recent)` with no sort | G9 (#235), U1, U6 (prefix), pinned reports; G11 for the ignored folders it lists |
-| `navigation` | `Report` with the summary, extensions, and types views | U1, pinned reports; U4 (logical extension level); G15 (preset tallies) |
-| `rollup` | `Report` with the tree, extensions, and types views, under a node | U6, U8, G16, pinned reports; U4; the node budget (Q16); a dominant key per node (U10, parked) |
+| `navigation` | `Report` with the summary, extensions, and types views, and one `summary` per preset group (U2) and per recency window | U1, U2, pinned reports; U4 (logical extension level) |
+| `rollup` | `Report` with the tree, extensions, and types views, under a node | U6, U8, G16, pinned reports; U4; the node budget (Q16). No dominant key per node: an accepted difference (decision 3) |
 | `diagnostics` | `Diagnostics`, `state()` | None |
 
 Change following uses fdu’s journal: impact polls bounded by the caller (core item 6),
@@ -206,52 +222,78 @@ cancelled wait (G7). Observation uses fdu’s own watcher; after G19 and G20 an 
 loss leaves the root readable and stale, which the contract already describes as `ready`
 with an `observation_gap` issue.
 
+### A Failed Root
+
+On `main`, a route that meets an inventory error other than a work limit answers 500:
+the server registers handlers only for `QueryWorkLimitError` and
+`UnsupportedSourceCapabilityError` (the `exception_handlers` of `server.py`’s `app`),
+and the contract has no error for a failed provider.
+Step 0.1 ports the typed-503 fix from `claude/mb-groundwork-5-typed-503` (`614d4eff2`):
+one handler for `InventoryContractError` answers 503 with a stable code,
+`inventory_version_moved` with a `Retry-After` header or `inventory_unavailable` without
+one; `/api/events` asks the browser to resynchronize with the code as the reason; and
+`metab --walk` stops with an error naming it.
+It fixes a defect the Python provider has today, and it is the answer Phase 1 needs.
+
+Under fdu, a root whose engine panicked fails closed, and every later call raises
+`OpenedIndexError`; G26 (#234) makes the first one `OpenedIndexPanicError`, a subclass.
+The provider catches `OpenedIndexError`, reports lifecycle phase `failed` from
+`state()`, and raises an `InventoryContractError` from every read, so each route on that
+root answers 503 `inventory_unavailable` with no retry hint, the live stream
+resynchronizes with that reason, and `metab --walk` stops naming it.
+It stays failed until the server restarts, unless Open Question 3 decides a reopen.
+G26 is not on fdu’s must-land list, which places it among the items that can follow, but
+#234 sits below #235 in stack #228, so a release carrying G9 carries it as the stack
+stands; step 1.1’s release review confirms it.
+
 ### What Metabrowser No Longer Builds
 
 Every workaround the retrospective and the old stack record, with the fdu change that
-removes it. States are as of 2026-12-01: *merged* into fdu `main`; *approved*, an open
-draft in stack #228 whose latest review approves it; *in progress*; *decided*, with a
-recorded decision and no pull request; *parked* by decision.
+removes it. States are fdu’s own as of 2026-12-01: *merged* into fdu `main`; *approved*,
+open in stack #228 with a latest review that approves it; *in progress*, committed on a
+branch with no pull request yet; *not started*, followed by the fdu decision that
+settles its design where fdu records one; *parked* by decision.
 
 | Workaround in the old stack | fdu fix | State | What Metabrowser does not build |
 | --- | --- | --- | --- |
-| Five kinds composed from a whole-index `Flat` image: `ImageProjector`, `_build_image`, `COMPOSED_QUERY_TYPES` (#985), and the adapter’s mirror | Native `Report` answers; U1 `fdu-2lvx` (one filter, portable report rows), U2 `fdu-ab6j`, U6 `fdu-uan9` | Decided; U2 in progress on a branch | No image, mirror, or composed kind |
-| The journal-patched image (layer 4i, `fd47844cb`) | G1 `fdu-x510`, bounded and impact polls `fdu-bxrr`, G2 `fdu-toux` | Decided | No second incremental engine |
-| The adapter’s retry loop, its `RETRY_*` constants, and three worker pools | Single-shot reads cannot move; pinned reports `fdu-p7q1`; U9 `fdu-ciw9` for pages | Pinned reports in progress; U9 decided | One worker pool, no retry loop |
+| Five kinds composed from a whole-index `Flat` image: `ImageProjector`, `_build_image`, `COMPOSED_QUERY_TYPES` (#985), and the adapter’s mirror | Native `Report` answers; U1 `fdu-2lvx` (one filter, portable report rows), U2 `fdu-ab6j`, U6 `fdu-uan9` | U1 and U6 not started (Q1); U2 in progress | No image, mirror, or composed kind |
+| The journal-patched image (layer 4i, `fd47844cb`) | G1 `fdu-x510`, bounded and impact polls `fdu-bxrr`, G2 `fdu-toux` | G1 and the polls not started; G2 not started (Q4) | No second incremental engine |
+| The adapter’s retry loop, its `RETRY_*` constants, and three worker pools | Single-shot reads cannot move; pinned reports `fdu-p7q1`; U9 `fdu-ciw9` for pages | Pinned reports in progress; U9 not started (Q5) | One worker pool, no retry loop |
 | The rule that an unpinned first read is not retried (`577c34f23`) | None needed: an unpinned `read()` sees one version | fdu 0.6.0 | Nothing |
-| A browser retry machine, `static/inventory-retry.js` (#981), and a three-outcome 503 vocabulary (#976) | U9 (resume by position, Q5) | Decided; fdu lists its implementation as able to follow | No retry machine and no new 503 outcomes |
-| A supervisor, reopen budget, episodes, healthy window, and re-probe schedule (#519, #975) | G19 and G20 `fdu-61o0` (observation degrades, Q6); G26 #234 `fdu-e0dm` | G19 and G20 decided; #234 approved | No supervisor; a root that panics reports `failed` |
+| A browser retry machine, `static/inventory-retry.js` (#981), and a three-outcome 503 vocabulary (#976) | U9 (resume by position, Q5) | Not started (Q5) | No retry machine; a route answers the two outcomes of step 0.1, not #976’s vocabulary |
+| A supervisor, reopen budget, episodes, healthy window, and re-probe schedule (#519, #975) | G19 and G20 `fdu-61o0` (observation degrades, Q6); G26 #234 `fdu-e0dm` | G19 and G20 not started (Q6); #234 approved | No supervisor; a failed root answers 503 `inventory_unavailable` ([A Failed Root](#a-failed-root)) |
 | Catching `BaseException` around a native panic | G26 #234 | Approved | Catches `OpenedIndexError` |
 | A reconciling hold and host read-your-writes on refresh (D8, #518) | G8 #233 `fdu-37a3`, and `RefreshReceipt` | Approved | No hold |
 | Short-timeout polls, so a cancelled task does not wait out its timeout | G7 #232 `fdu-ete1` | Approved | Uses `ChangeCancel` |
-| Rereads split across reads at different versions when a batch exceeds fdu’s projection bound | G1 | Decided | One read per dirty batch |
-| An all-dirty reset whenever a removal or `.gitignore` edit touches more paths, with ancestors, than fdu’s dirty-path bound | G2 (Q4) | Decided | No snapshot rebuild for a large removal |
+| Rereads split across reads at different versions when a batch exceeds fdu’s projection bound | G1 | Not started | One read per dirty batch |
+| An all-dirty reset whenever a removal or `.gitignore` edit touches more paths, with ancestors, than fdu’s dirty-path bound | G2 (Q4) | Not started (Q4) | No snapshot rebuild for a large removal |
 | Bounds copied into the adapter | G35 #231 `fdu-bosc` | Approved | Reads `fdu.opened`’s exported bounds |
 | Recent as two reports, `ignored=exclude` then `ignored=only`, merged (layer 4l, `13d12fbdf`) | G9 #235 `fdu-lzxo` (Q2) | Approved | One `recent` report with no sort |
-| Recent’s `prefix` spelled as anchored globs with every escape continuation (4l) | G10, folded into U6 | Decided | No glob translation |
-| Window edges spelled as `@seconds.nanoseconds` strings because Python’s `datetime` floors to microseconds (4l) | U1: nanosecond instants in Python | Decided | No instant formatting |
-| Native report paths escaped again into portable identities | U1: `portable_path` on report rows | Decided | No re-escaping |
-| A POSIX backslash spelled differently by the two providers | G12 `fdu-q4qg` (Q9): fdu escapes it as Metabrowser’s `canonical_inventory_name` does | Decided | No identity translation |
-| Ignored folders above Recent rows read in unpinned follow-up lookups checked against the journal (`_ignored_ancestors`, 4l) | G11 `fdu-u5x5` (Q12) | Decided; fdu lists it as able to follow | No follow-up read; see [Open Questions](#open-questions) |
-| `InventoryFilter.rejects_symlinks` routing filters that keep symlinks away from fdu (layer 4n, `28b3b7a44`) | U3 `fdu-15ie` (Q11) | Decided; able to follow | No routing |
-| Type groups composed in the host (none of them mapped) | U2, and the groups tally G15 `fdu-xgkg` (Q19) | U2 in progress; G15 decided | No registry parsing in the host |
-| Logical extension tallies composed (raw and logical rows differ) | U4 `fdu-dkrn` (Q15) | Decided; able to follow | Nothing |
-| A second read to learn that a folder holds no files | U8 `fdu-faqv` | Decided | No emptiness probe |
-| Folder totals shown as exact over an unreadable descendant | G16 `fdu-0gyj` | Decided | No withheld totals |
-| A rollup that walks the subtree per request, and an open node-budget decision (D22) | U6, the node budget `fdu-g27f` (Q16), U4 | Decided; able to follow | No host rollup cache over fdu |
-| The treemap’s dominant extension per node | U10 `fdu-v6cq` | Parked (Q18) | See [Open Questions](#open-questions) |
-| Report walks that hold the index guard and stall every commit | Pinned reports `fdu-p7q1`; pinned pages `fdu-v19o` | In progress; pinned pages able to follow | No host throttling of reads |
-| A fallback to composition when a report hits the work ceiling (`recent_ceiling_fallbacks`) | #224 (charge what was read); A3 `fdu-6wo3`; the report maximum `fdu-9q1b` (Q10) | #224 merged; the rest decided | A refused report answers `QueryLimitProjection` |
+| Recent’s `prefix` spelled as anchored globs with every escape continuation (4l) | G10, folded into U6 | Not started (Q1) | No glob translation |
+| Window edges spelled as `@seconds.nanoseconds` strings because Python’s `datetime` floors to microseconds (4l) | U1: nanosecond instants in Python | Not started (Q1) | No instant formatting |
+| Native report paths escaped again into portable identities | U1: `portable_path` on report rows | Not started (Q1) | No re-escaping |
+| A POSIX backslash spelled differently by the two providers | G12 `fdu-q4qg` (Q9): fdu escapes it as Metabrowser’s `canonical_inventory_name` does | Not started (Q9) | No identity translation |
+| Ignored folders above Recent rows read in unpinned follow-up lookups checked against the journal (`_ignored_ancestors`, 4l) | G11 `fdu-u5x5` (Q12) | Not started (Q12) | No follow-up read |
+| `InventoryFilter.rejects_symlinks` routing filters that keep symlinks away from fdu (layer 4n, `28b3b7a44`) | U3 `fdu-15ie`: its strict half, a selection that names leaf kinds lists them | Not started; its default listing decided separately (Q11) | No routing: the provider names the kinds it lists |
+| Type groups composed in the host (none of them mapped), with every symlink in Other | U2: only a file has a classification; Metabrowser adopts that rule (step 0.4) | U2 in progress | No registry parsing in the host, and no symlink in any type group |
+| Logical extension tallies composed (raw and logical rows differ) | U4 `fdu-dkrn` (Q15) | Not started (Q15) | Nothing |
+| A second read to learn that a folder holds no files | U8 `fdu-faqv` | Not started | No emptiness probe |
+| Folder totals shown as exact over an unreadable descendant | G16 `fdu-0gyj` | Not started | No withheld totals |
+| A rollup that walks the subtree per request, and an open node-budget decision (D22) | U6, the node budget `fdu-g27f` (Q16), U4 | Not started (Q1, Q16, Q15) | No host rollup cache over fdu |
+| The treemap’s dominant extension per node | U10 `fdu-v6cq` | Parked (Q18) | No per-folder colouring under fdu: an accepted difference ([decision 3](#decisions)) |
+| Report walks that hold the index guard and stall every commit | Pinned reports `fdu-p7q1`; pinned pages `fdu-v19o` | Pinned reports in progress; pinned pages not started | No host throttling of reads |
+| A fallback to composition when a report hits the work ceiling (`recent_ceiling_fallbacks`) | #224 (charge what was read); A3 `fdu-6wo3`; the report maximum `fdu-9q1b` (Q10) | #224 merged; A3 not started (Q13); the report maximum not started (Q10) | A refused report answers `QueryLimitProjection` |
 | Per-row cost and the binding validating rows it built | #222, #225, #226, #227; the columnar accessor `fdu-g20s` | Merged; the accessor parked (Q18) | No host row cache |
-| The memory of the opened index | A4 `fdu-moka`, A5 `fdu-xp09`, A6 `fdu-5d6e`, A3 | In progress on branches | Nothing |
+| The memory of the opened index | A4 `fdu-moka`, A5 `fdu-xp09`, A6 `fdu-5d6e`; A3 | A4 to A6 in progress on branches; A3 not started (Q13) | Nothing |
 | Rewriting the registry to schema 4 (a 4g shim) | #218 `fdu-qz8h` | Merged | Passes its registry as it is |
 | A refused watch that named the root and dropped errno | #218 `fdu-b827` | Merged | Nothing |
-| Reopening unobserved after `EACCES` (a 4g shim) | #219 `fdu-idcf`; G20 for kqueue and link-following scopes; `fdu-e5z2` for a directory made readable outside Linux | #219 approved; the rest decided | Nothing |
+| Reopening unobserved after `EACCES` (a 4g shim) | #219 `fdu-idcf`; G20 for kqueue and link-following scopes; `fdu-e5z2` for a directory made readable outside Linux | #219 approved; G20 not started (Q6); `fdu-e5z2` not started | Nothing |
 | Hiding reconciled observation gaps (a 4g shim) | #220 `fdu-vcr1` | Approved | Nothing |
 | A directory that arrives after the watch limit is silently unwatched (G21) | #220 (`c676f62d`, `fdu-30of`) | Approved | Nothing |
-| The budget edge: #508 pinned the Python provider’s `>=` (`mb-8lc3`) | Q8: fdu stays complete until work is refused; #230 states it | Approved | The Python provider adopts fdu’s rule |
-| No `.gitignore` applied outside a repository, where fdu applies every one below the root | Q7: fdu’s rule; #230 states it | Approved | The Python provider adopts fdu’s rule, if the maintainer confirms |
-| Rules above a served subdirectory of a repository | G14 `fdu-qxjo` | Decided; able to follow | An expected difference until it lands |
+| The discovery budget’s edge: the Python provider stops at `max_files` retained files although none was refused (`mb-8lc3`), and #508 pinned that | fdu’s discovery rule: a stop only when an admissible file is refused after retaining `max_files` (its `resource_budget` issue, `engine_contract.rs`) | Merged | The Python provider adopts fdu’s rule (step 0.6) |
+| A query’s work-budget edge | Q8: fdu stays complete until work is refused; #230 states it | Approved | Nothing: the Python provider already answers whole at equality; step 0.6 pins it with one conformance case |
+| No `.gitignore` applied outside a repository, where fdu applies every one below the root | Q7: fdu’s rule; #230 states it | Approved | The Python provider adopts fdu’s rule, if the maintainer confirms (Open Question 1) |
+| Rules above a served subdirectory of a repository | G14 `fdu-qxjo` | Not started (Q7) | A known difference until it lands: the provider cannot detect it |
 | The sdist failing on current stable Rust, and `no-build-package` to stop the fallback build | #236 | Merged | Nothing new; whether to keep the guard is an open question |
 | A provider selection surface: a flag, a `config.yml` key, availability checks (#982) | Not an fdu gap | — | The existing variable only |
 
@@ -259,38 +301,59 @@ recorded decision and no pull request; *parked* by decision.
 
 **Metabrowser:**
 
-- `inventory_engine/contract.py`: the narrowed filtered and grouped kinds, fdu’s rules
-  for the budget edge and ignore rules, and the typed unsupported projection.
-- `inventory_engine/providers/python_inventory.py`: the same rules, and no filtered-page
-  memo.
+- `inventory_engine/contract.py`: complete-or-limit filtered trees, type groups by
+  registry id that hold files only, the per-read and `prioritize` bounds and the
+  replacement rule from fdu, the discovery-budget edge and the ignore rule outside a
+  repository, and, in Phase 1, the typed unsupported projection.
+- `inventory_engine/providers/python_inventory.py`: the same rules; no filtered-page
+  memo; no symlink in Other.
+- `inventory_moved.py` (from the typed-503 branch) and `server.py`’s handler: the typed
+  503 answers.
+- `tree_groups.py`, `file_type_filters.py`, and `server.py`’s navigation query: the
+  symlinks’ group, and presets by registry group id.
+- `events_route.py`: a pending-tally sample that fits one read.
+- `walk.py`: text-mode `metab --walk` through the coordinator.
 - `inventory_engine/providers/fdu_inventory.py` (new): translation only.
   A structural test asserts that it imports nothing from the Python provider.
 - `inventory_engine/factory.py`: one `InventoryProvider` entry, imported only inside its
   branch.
 - `tests/test_inventory_provider_contract.py`: semantic conformance for every factory.
-- `tests/provider_differences.py` (new): the shrink-only expected differences.
-- `pyproject.toml`, `uv.lock`, `SUPPLY-CHAIN-SECURITY.md`, and `vendor/fdu`: the
-  optional `fdu` extra and its source reference.
+- `tests/provider_differences.py` (new): the shrink-only expected differences, one entry
+  per golden command.
+- `pyproject.toml`, `uv.lock`, `uv.toml`, `SUPPLY-CHAIN-SECURITY.md`, and `vendor/fdu`:
+  the optional `fdu` extra and its source reference.
 - `docs/project/architecture/arch-inventory-engine-fdu.md` (new), as
   [Adding a Provider](../../architecture/arch-inventory-provider.md#adding-a-provider)
-  requires.
+  requires, and the contract’s Consumer Mapping, which each step keeps current.
 
 **fdu:** nothing beyond its own plans.
-This plan asks fdu only to order some items earlier; see
-[Open Questions](#open-questions).
+The four items Metabrowser asked fdu to move into its must-land list are recorded under
+[Decisions](#decisions).
 
 ### API Changes
 
 All of these are internal contracts that change everywhere in one commit:
 
-- **Phase 0:** `FilteredTreeQuery` and `GroupedTreeQuery` lose their continuations, and
-  their projections are complete or `QueryLimitProjection`. The budget edge and the
-  ignore rule outside a repository follow fdu, which changes what a Python-served folder
-  shows in the cases those rules cover; each change gets a changelog fragment.
-- **Phase 1:** the typed unsupported projection, and `fdu` as a value of
-  `METABROWSER_INVENTORY_PROVIDER`.
-- **After U9:** `directory` and `catalog` continuations resume by position, for both
-  providers, and the host’s whole-assembly restart goes.
+- **Phase 0:**
+  - A route that meets an inventory error answers a typed 503, `inventory_version_moved`
+    or `inventory_unavailable`, instead of 500 (step 0.1).
+  - `FilteredTreeQuery` and `GroupedTreeQuery` lose their continuations, and their
+    projections are complete or `QueryLimitProjection`; `GroupedTreeQuery` may go (step
+    0.3).
+  - Group by type lists symlinks in a group of their own, and `NavigationQuery.presets`
+    names registry groups (step 0.4).
+  - A `ReadRequest` and a `PriorityRequest` are bounded as fdu bounds them, and
+    `prioritize` replaces the priority set (step 0.5).
+  - The discovery-budget edge and the ignore rule outside a repository follow fdu (step
+    0.6).
+  - Text-mode `metab --walk` reads through the coordinator (step 0.7).
+
+  Each change a user can see gets a changelog fragment.
+
+- **Phase 1:** the typed unsupported projection; `fdu` as a value of
+  `METABROWSER_INVENTORY_PROVIDER`; and, with U9, `directory` and `catalog`
+  continuations that resume by position for both providers, so the host’s whole-assembly
+  restart goes.
 
 No change reaches the macOS app’s contract
 ([arch-app-contract.md](../../architecture/arch-app-contract.md)).
@@ -301,110 +364,239 @@ Each phase is one stack of at most eight pull requests.
 Every pull request passes `make verify` and carries the changelog fragments of the beads
 it closes.
 
-### Phase 0: Vendor fdu and Align the Contract
+### Phase 0: Align the Contract, Then Vendor fdu
 
-**Starts when** fdu’s stack #228 merges into fdu `main`. Python is the only provider.
-Each layer after 0.1 is justified by the Python provider alone.
+**Starts now.** Python is the only provider, and steps 0.1 to 0.7 need nothing from fdu:
+each is justified by the Python provider alone or by a rule fdu has decided.
+Step 0.8 waits for fdu’s stack #228 to merge into fdu `main`. The steps are one stack,
+in this order, one pull request each.
 Bead `mb-n6ih`.
 
-- [ ] **0.1 Vendor fdu at stack #228’s merge** (`mb-gkaf`). Land `vendor/fdu` as a
-  source reference that nothing builds, imports, or ships, ported from
-  `claude/mb-groundwork-vendor-fdu` (`8963dd16e`) with its pin test, tool exclusions,
-  and documentation, but pinned to the fdu `main` commit where #235 lands rather than to
-  `v0.6.0`. No tag names that commit, so the pin test records the commit alone until
-  Phase 1 ties it to a release.
-- [ ] **0.2 Filtered and grouped trees are complete or limited** (`mb-r6b0`). Delete
-  their paging, the filtered-page memo, grouped page assembly, and
-  `grouped_tree_admission`, ported from `claude/mb-groundwork-3-contract-filters`
-  (`d4b11b248`) without its symlink routing.
-  Confirm first that no route returns such a continuation to a client.
-  Delete any contract field no consumer reads.
-- [ ] **0.3 The contract adopts fdu’s decided rules** (`mb-bxty`). The budget edge per
-  Q8, closing `mb-8lc3`; the ignore rule outside a repository per Q7, once the
-  maintainer confirms it.
-  Each rule is a contract statement with one conformance case, and the Python provider
-  follows it.
-- [ ] **0.4 Conformance asserts semantics, and goldens name no provider** (`mb-1q35`).
+- [ ] **0.1 An inventory error answers a typed 503** (`mb-afth`). Port
+  `claude/mb-groundwork-5-typed-503` (`614d4eff2`) onto `main`, with its changelog
+  fragment, its golden `cli-api-inventory-moved.txt`, and its documentation:
+  [A Failed Root](#a-failed-root) says what it answers.
+  It adds none of #976’s other outcomes, no re-probe hint, and no browser retry machine.
+- [ ] **0.2 Conformance asserts semantics, and goldens name no provider** (`mb-1q35`).
   Python-exact values move to `tests/test_python_inventory_provider.py`; the registry
   asserts meaning and bounds (#508’s idea, rebuilt).
   The two goldens that print the provider’s name match it as `[PROVIDER]`, and one pin
   golden per installed provider prints it (`claude/mb-groundwork-2-test-provider`,
-  `f3b17e199`).
+  `f3b17e199`). This comes early so that every later step adds semantic cases.
+- [ ] **0.3 Filtered and grouped trees are complete or limited** (`mb-r6b0`). Delete
+  their paging, the filtered-page memo, grouped page assembly, and
+  `grouped_tree_admission`, ported from `claude/mb-groundwork-3-contract-filters`
+  (`d4b11b248`) without its symlink routing.
+  Confirm first that no route returns such a continuation to a client.
+  Then measure Group by as one `filtered_tree` query per group in one read against one
+  `grouped_tree`, on the tree the measurement beside `MAX_TREE_GROUPS` used, and delete
+  `GroupedTreeQuery` and its bound if the difference is within that measurement’s
+  spread, which leaves eight kinds; record the figures beside the decision either way.
+  Delete any contract field no consumer reads.
+- [ ] **0.4 Type groups hold files only, and are named by registry id** (`mb-pxgs`).
+  Decision 2: a type group holds the files the registry classifies into it, Other
+  holding the files it does not recognize and no symlink, and Group by type lists the
+  symlinks the filter keeps in a group of their own, after Other, with its own count, so
+  every kept entry still lands in exactly one group.
+  `NavigationQuery.presets` becomes a tuple of registry group ids, since
+  `FILTER_TYPE_PRESETS` is already built from the registry’s groups
+  (`file_type_filters.py`), so no provider reads a preset as `(id, values)`. Under fdu a
+  type group is U2’s `group_ids`, the symlinks’ group is `kinds = [symlink]`, and each
+  preset tally is one `summary` under its group.
+  A changelog fragment, and the `cli-api-tree-groups.tryscript.md` diff read.
+- [ ] **0.5 One read fits fdu’s bound, and `prioritize` replaces** (`mb-ta8h`). A read
+  holds at most `MAX_QUERIES_PER_READ` entry queries, which fdu answers as one lookup
+  (G1), and at most a new contract constant of projections in all, counted as fdu counts
+  them: that lookup as one, each group of a grouped tree and each preset and recency
+  window of a navigation query as one, and every other query as one; the constant names
+  fdu’s `MAX_READ_PROJECTIONS` as its source.
+  `/api/diagnostics/pending-tallies` samples only as many paths as fit one read, so
+  `PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` falls to fit, and the step checks every other
+  consumer’s request against the bound, the shell page’s first tree among them.
+  `PriorityRequest` takes at most a contract constant of paths, sourced from fdu’s
+  `MAX_PRIORITY_PATHS`, and refresh keeps `MAX_COMMAND_PATHS`, which equals fdu’s
+  `MAX_REFRESH_PATHS`. Each `prioritize` call replaces the provider’s priority set, the
+  rule #230 states for fdu; a hint changes when work happens, never an answer.
+  `max_depth` stays: fdu ignores it until G37 adds a depth, which is a cost difference.
+  Phase 1’s job holds each constant equal to its fdu source.
+- [ ] **0.6 The budget edges and the ignore rule follow fdu** (`mb-bxty`). The Python
+  provider reports `truncated`, `budget` coverage, and a `resource_budget` issue only
+  when discovery refused an admissible file after retaining `max_files`, as fdu’s
+  `resource_budget` issue states its rule, closing `mb-8lc3`, where a tree of exactly
+  `max_files` files reports a stop (`python_inventory.py`, after the boot walk).
+  A query’s `max_work` edge already matches Q8, which #230 states: the Python provider
+  answers whole at equality and refuses only past it, and one conformance case pins it.
+  The ignore rule outside a repository follows Q7, once the maintainer confirms it (Open
+  Question 1). Each rule is a contract statement with one conformance case.
+- [ ] **0.7 `metab --walk` reads through the coordinator** (`mb-iyu7`). JSON and YAML
+  already do (`walk.py`, through `inventory_provider_from_environment`); text mode
+  (`walk_report`, through `walk_collect`) still drives the Python walker, so under a
+  second provider it would describe an engine that is not serving.
+  Text mode renders from the same coordinator read as JSON. `--stream`, whose surface is
+  the walker’s own record sequence as it yields (`cli/walk_cli.py`), stays on the walker
+  by design; the Consumer Mapping says so, and its goldens are evidence for neither
+  provider. The walk goldens’ diffs are read.
+- [ ] **0.8 Vendor fdu at stack #228’s merge** (`mb-gkaf`). Waits for stack #228, now
+  #219 to #235 and #242, to merge into fdu `main`. Land `vendor/fdu` as a source
+  reference that nothing builds, imports, or ships, for reading the engine and preparing
+  upstream fixes against the commit Phase 1 will build on, which is the reason
+  `8963dd16e` gives. Port `claude/mb-groundwork-vendor-fdu` (`8963dd16e`) with its pin
+  test, tool exclusions, and documentation, pinned to that merge commit rather than to
+  `v0.6.0`. No tag names that commit, so the pin test records the commit alone until 1.1
+  ties it to a release.
 
 ### Phase 1: A Native fdu Provider, Opt-In
 
 **Starts when** one fdu release carries every item on fdu’s list
-[Must Land Before an Embedder Integration Is Rebuilt](https://github.com/jlevy/fdu/blob/359e947413a2bf63318fa8e9164a999565f8e968/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md#must-land-before-an-embedder-integration-is-rebuilt):
-stack #228; the public-types step (`fdu-o7xt`); pinned reports (`fdu-p7q1`); G12
-(`fdu-q4qg`); U1, U2, and U6; G1, bounded polls (`fdu-bxrr`), and G2; G19 and G20
-(`fdu-61o0`); G16 and U8. It also needs U9 (`fdu-ciw9`), which fdu lists as able to
-follow; see [Open Questions](#open-questions).
+[Must Land Before an Embedder Integration Is Rebuilt](https://github.com/jlevy/fdu/blob/359e947413a2bf63318fa8e9164a999565f8e968/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md#must-land-before-an-embedder-integration-is-rebuilt),
+and the four items [decision 1](#decisions) added to it.
+That is exactly:
+
+- stack #228 through #220: #219 and #220, above the six layers already merged;
+- decisions Q1 to Q9, all taken, with #230 stating Q7’s and Q8’s rules;
+- the public-types step (`fdu-o7xt`, #242);
+- pinned reports (`fdu-p7q1`);
+- G12 (`fdu-q4qg`);
+- U1 (`fdu-2lvx`), U2 (`fdu-ab6j`), and U6 (`fdu-uan9`);
+- G9 (#235, `fdu-lzxo`);
+- G1 (`fdu-x510`), bounded and impact-only polls (`fdu-bxrr`), G2 (`fdu-toux`), G7
+  (#232, `fdu-ete1`), and G8 (#233, `fdu-37a3`);
+- G19 and G20 (`fdu-61o0`);
+- G16 (`fdu-0gyj`) and U8 (`fdu-faqv`);
+- G35 (#231, `fdu-bosc`);
+- added by decision 1: U9 (`fdu-ciw9`), U4 (`fdu-dkrn`), G11 (`fdu-u5x5`), and U3’s
+  strict half (`fdu-15ie`: a selection that names leaf kinds lists them).
+
 Bead `mb-8ujo`.
 
 - [ ] **1.1 The `fdu` extra.** An optional, CPython-only extra pinned to that release;
-  `uv.lock`; the `SUPPLY-CHAIN-SECURITY.md` record with the release’s SBOM reviewed;
-  `vendor/fdu` moved to the release’s tag, with the pin test holding the submodule, the
-  extra’s pin, and the release equal.
+  `uv.lock`; while the release is younger than the cool-off, its
+  `[exclude-newer-package]` entry in `uv.toml`, as `kpress` and `softschema` have; a row
+  in
+  [Audited First-Party Exceptions](../../../../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions)
+  with the release’s SBOM reviewed; `vendor/fdu` moved to the release’s tag, with the
+  pin test holding the submodule, the extra’s pin, and the release equal.
   Ported from 4g (`663fe42b9`) and the install-cost evidence’s recommendations.
 - [ ] **1.2 The handle.** `InventoryProvider` gains `fdu`. Open, state, `changes` over
   impact polls with `ChangeCancel`, `refresh` through `RefreshReceipt`, `prioritize`,
-  and `close`; the `entry`, `directory`, `catalog`, and `diagnostics` kinds.
-- [ ] **1.3 The report kinds.** `filtered_tree`, `grouped_tree`, `recent`, `navigation`,
-  and `rollup`, each from one read.
+  and `close`; a failed root as [A Failed Root](#a-failed-root) describes; the `entry`,
+  `directory`, `catalog`, and `diagnostics` kinds.
+- [ ] **1.3 Resume by position.** With U9, a `directory` or `catalog` continuation
+  resumes by position for both providers, and the host’s whole-assembly restart
+  (`_MAX_ASSEMBLY_ATTEMPTS`, `_CATALOG_ASSEMBLY_ATTEMPTS`) goes.
+  An assembly reports its chain’s first version, so the live stream’s changes after it
+  cover every path that may differ.
+  `inventory_version_moved` goes too if nothing raises it any longer.
+- [ ] **1.4 The report kinds.** `filtered_tree`, `grouped_tree` if step 0.3 kept it,
+  `recent`, `navigation`, and `rollup`, each from one read.
   A shape whose fdu item has not landed answers the typed unsupported projection.
-- [ ] **1.4 Conformance and goldens under fdu.** `tests/provider_differences.py`, each
-  entry naming its fdu bead, the cases and goldens it covers, and whether the shape is
-  unsupported or a known difference.
-  A CI job installs the extra and runs the conformance registry and every golden with
-  `METABROWSER_INVENTORY_PROVIDER=fdu`.
-- [ ] **1.5 The engine document and a benchmark.** `arch-inventory-engine-fdu.md`, and a
+- [ ] **1.5 Conformance and goldens under fdu.** `tests/provider_differences.py` and a
+  CI job that installs the extra and runs the conformance registry, every golden, and
+  the route tests named under [Testing Strategy](#testing-strategy) with
+  `METABROWSER_INVENTORY_PROVIDER=fdu`; it also holds each contract bound equal to its
+  fdu source.
+- [ ] **1.6 The engine document and a benchmark.** `arch-inventory-engine-fdu.md`, and a
   serving-benchmark run with `--provider fdu` recorded in
-  [Scale Benchmark](../../../scale-benchmark.md), as Adding a Provider requires.
+  [Scale Benchmark](../../../scale-benchmark.md), as Adding a Provider requires; the run
+  records the cost of a dirty batch’s reread, which closes `mb-l2eh`.
 
 ### Phase 2: Close the Differences
 
 **Each step starts when** its fdu item is released.
-Each fdu bump moves the extra, `uv.lock`, `vendor/fdu`, and the supply-chain record in
-one commit, removes the entries the release closes, and lets a strict check fail on any
-entry that now passes.
+Each fdu bump moves, in one commit, the extra, `uv.lock`, the `uv.toml` entry while the
+release is younger than the cool-off, `vendor/fdu`, and the Audited First-Party
+Exceptions row; removes the entries the release closes; and lets the strict check fail
+on any entry that now passes.
 Bead `mb-9umv`.
 
-- [ ] U3: filters that keep symlinks, and the tree’s symlink leaves.
-- [ ] U4 and G15: navigation’s extension and preset tallies, and grouped trees by type
-  group.
-- [ ] G11: Recent’s ignored folders.
-- [ ] The node budget and the dominant key: the rollup and the treemap.
+- [ ] The node budget (Q16, `fdu-g27f`): the rollup under a node.
 - [ ] G14: rules above a served subdirectory.
-- [ ] U9, if it was not in Phase 1’s release: resume by position.
-- [ ] Cost items (A3, A4 to A6, pinned pages): no code here, a benchmark rerun each.
+- [ ] Cost items, each a benchmark rerun, with code only where the provider can then ask
+  fdu for less: G15 (one `groups` view in place of a `summary` per preset), G37 (the
+  `prioritize` depth), A3, A4 to A6, pinned pages, and the report maximum (Q10).
 
 ### Phase 3: Decide the Default
 
-**Starts when** the expected-differences list is empty, fdu publishes wheels for every
-target Metabrowser installs on (musl Linux, Windows ARM64, and free-threaded CPython are
-missing; `fdu-8fu0` covers the last), and the serving benchmark shows no regression
-against Python. It is a decision, recorded here, not a stack.
+**Starts when** no unsupported or known difference remains, so that only accepted ones
+are listed; fdu publishes wheels for every target Metabrowser installs on (musl Linux,
+Windows ARM64, and free-threaded CPython are missing; `fdu-8fu0` covers the last); and
+the serving benchmark shows no regression against Python.
+It is a decision, recorded here, not a stack, and it weighs each accepted difference.
 Bead `mb-gnqu`.
+
+## Decisions
+
+The maintainer decided these on 2026-12-01, on review A of this plan’s pull request.
+
+1. **fdu’s must-land list gains U9, U4, G11, and U3’s strict half.** Without them the
+   fdu provider cannot serve what the shell reads first or a default view.
+   U9: `/api/catalog` asks for `INVENTORY_MAX_FILES` rows, fdu’s `MAX_PAGE_ROWS` caps a
+   page, and any commit fails a page chain, so the catalog cannot finish while discovery
+   runs. U4: navigation is read by the root `/api/tree`, `/api/index/meta`, and
+   `/api/capabilities`, and raw extension tallies would disagree with the filter
+   vocabulary, which matches logical extensions.
+   G11: Recent includes ignored files by default (`include_ignored` defaults on in
+   `server.py`), and the browser marks their ignored folders.
+   U3’s strict half: “Hide ignored” alone, and Group by’s age bands and symlinks’ group,
+   keep symlinks; the default Files view reads `directory` pages, which need no U3. G15
+   is not needed: with U2, each preset tally is one `summary` under `group_ids = [g]` in
+   the same read, which fdu’s G15 section states equals its `groups` row, so G15 is a
+   cost item in Phase 2. fdu’s plan records the change on #223, and Phase 1’s gate is
+   fdu’s list plus these four.
+2. **Type groups classify files only, and symlinks are listed and counted on their
+   own.** This is fdu’s rule (U2: only a file has a classification).
+   The Python provider stops placing every symlink in Other in step 0.4, so both
+   providers agree before the shared golden corpus runs.
+3. **Under fdu, the treemap does not colour a folder by its dominant extension.** U10
+   stays parked in fdu (Q18). This is an accepted difference, not a workaround: under
+   fdu every folder node’s `dominant_ext` is empty, so a solid folder’s treemap cell
+   draws with no type colour, and folders of equal size no longer sit together by type
+   (`extensionOf` and `typeKey` in `treemap-layout.js`). The Python provider keeps both.
+   The differences list carries it as an accepted entry, and Phase 3 weighs it rather
+   than waiting on it.
 
 ## Testing Strategy
 
 - **One golden corpus, two providers.** The goldens are the parity evidence for every
-  inventory route. They run unchanged under each provider: the default jobs on Python,
-  one job on fdu. A golden may differ under fdu only where
-  `tests/provider_differences.py` lists it, with its fdu bead.
-  A listed golden that passes fails the job, so the list only shrinks.
-  A rule both providers adopt changes the golden in the same commit, and its diff is
-  read, never regenerated blind.
+  inventory route the
+  [Parity Registry](../../architecture/arch-parity-registry.md#routes) covers.
+  They run unchanged under each provider: the default jobs on Python, one job on fdu.
+  `tests/provider_differences.py` keys each entry by golden and command, never by whole
+  golden, and gives its fdu bead and its kind:
+  - *unsupported*: the command must print the typed unsupported answer naming that bead;
+  - *known*: the command’s output differs, for a shape the provider cannot detect (G14);
+  - *accepted*: the command’s output differs, by decision (decision 3).
+
+  The fdu job requires every unlisted command to pass and every listed one to answer as
+  its entry says, so a listed command that passes fails the job, and the list only
+  shrinks. A rule both providers adopt changes the golden in the same commit, and its
+  diff is read, never regenerated blind.
+
+- **The routes no golden covers.** The Parity Registry exempts `/api/events`, because
+  the stream never ends and leaves no envelope to pin, and `/_debug/inventory`, because
+  its work counters carry wall and CPU times; both exemptions stand under fdu.
+  Their fdu evidence is the conformance registry’s change cases (changes after a
+  version, a cancelled wait, a dirty batch reread in one read, `all_dirty` past G2’s
+  bounds, and an observer loss as `observation_gap`) and the route tests
+  `tests/test_browser_events_route.py` and `tests/test_inventory_debug_route.py`, which
+  the fdu job runs too.
+
 - **Conformance is semantic.** Every case in the
   [conformance registry](../../architecture/arch-inventory-provider.md#provider-conformance-registry)
   runs against every factory, and asserts meaning and bounds rather than one provider’s
   values.
+
 - **The provider only translates.** A structural test that the fdu provider imports
   nothing from the Python provider; one that it reads every bound from `fdu.opened`; and
   one that a request makes exactly one `read()`.
+
 - **Churn.** A writer that commits while reads run: every single-shot read answers, and
   after U9 every paged assembly completes.
+  U9 guarantees each stable entry exactly once, not one version’s answer, so the test
+  also rereads every path `changes(first..last)` names at the last version and asserts
+  that the assembled answer, so corrected, equals one version’s answer.
   The retrospective’s churn probe becomes this test.
+
 - **Observation.** fdu’s own tests own its watcher; Metabrowser’s cases check that an
   observer loss shows as `ready` with an `observation_gap` issue and that the stream
   keeps serving reads.
@@ -412,68 +604,72 @@ Bead `mb-gnqu`.
 ## Rollout Plan
 
 - **Phase 0** changes nothing for fdu users: there are none.
-  Python users see the two rule changes in the changelog.
+  Python users see its changes in the changelog: a typed 503 where a route answered 500,
+  symlinks in a group of their own under Group by type, the budget edge, and the ignore
+  rule outside a repository if the maintainer confirms it.
 - **Phase 1** ships fdu behind the variable and the extra.
   Nothing installs fdu unless a person asks for the extra, and nothing imports it unless
   the variable selects it.
-- **`vendor/fdu`** moves in three steps: to fdu `main` at #235’s merge (Phase 0), to the
-  release tag Phase 1 installs, and to each later release in the commit that bumps the
-  extra. It always names the source of the fdu that Metabrowser builds against.
+- **`vendor/fdu`** lands in step 0.8 at the fdu `main` commit where stack #228 merged,
+  moves to the release tag Phase 1 installs, and then to each later release in the
+  commit that bumps the extra.
+  It always names the source of the fdu that Metabrowser builds against.
 - **The default** changes only by the Phase 3 decision.
 
 ## Salvage From the Old Stack
 
 Ideas and files worth carrying, each into the step named.
-Everything else in #498 to #986 and the unpublished layers 4i to 4n is superseded by an
-fdu item above or not needed.
+Everything else in the old stack’s 17 pull requests, listed under
+[References](#references), and the unpublished layers 4i to 4n is superseded by an fdu
+item above or not needed.
 
 | Source | File or commit | Idea | Goes into |
 | --- | --- | --- | --- |
-| `claude/mb-groundwork-vendor-fdu` | `8963dd16e`: `.gitmodules`, `tests/test_vendored_source.py`, the tool exclusions | Vendored source that nothing builds, with a pin test | 0.1 |
-| `claude/mb-groundwork-3-contract-filters` | `d4b11b248` | Complete-or-limit filtered and grouped trees, and the contract owning the time-window edges and suffix rule | 0.2, without `rejects_symlinks` |
-| #508 | `tests/test_inventory_provider_contract.py` | Conformance that asserts semantics and bounds | 0.4 |
-| `claude/mb-groundwork-2-test-provider` | `f3b17e199` | Goldens that match the provider name, and one pin golden per provider | 0.4 |
-| #985 (4g) | `inventory_engine/providers/fdu_inventory.py`, `tests/provider_differences.py`, the `fdu` extra and CI job | The native core, the expected-differences list, packaging | Phase 1, without composition, retries, or pools |
-| 4l, 4n | `13d12fbdf`, `28b3b7a44`, `tests/test_fdu_native.py` | Native Recent and filtered trees; the combination test comparing them with Python | 1.3, without the follow-up read and the symlink routing |
+| `claude/mb-groundwork-5-typed-503` | `614d4eff2` | Typed 503 answers for a moved version or an unavailable inventory, and the live stream’s resynchronization | 0.1 |
+| #508 | `tests/test_inventory_provider_contract.py` | Conformance that asserts semantics and bounds | 0.2 |
+| `claude/mb-groundwork-2-test-provider` | `f3b17e199` | Goldens that match the provider name, and one pin golden per provider | 0.2 |
+| `claude/mb-groundwork-3-contract-filters` | `d4b11b248` | Complete-or-limit filtered and grouped trees, and the contract owning the time-window edges and suffix rule | 0.3, without `rejects_symlinks` |
+| `claude/mb-groundwork-vendor-fdu` | `8963dd16e`: `.gitmodules`, `tests/test_vendored_source.py`, the tool exclusions | Vendored source that nothing builds, with a pin test | 0.8 |
+| #985 (4g) | `inventory_engine/providers/fdu_inventory.py`, `tests/provider_differences.py`, the `fdu` extra and CI job | The native core, the expected-differences list, packaging | Phase 1, without composition, retries, or pools, and with the list kept per command |
+| 4l, 4n | `13d12fbdf`, `28b3b7a44`, `tests/test_fdu_native.py` | Native Recent and filtered trees; the combination test comparing them with Python | 1.4, without the follow-up read and the symlink routing |
 | Retrospective evidence | `install-cost.md` at `c03b53ecf` | Installation cost, platform coverage, and the extra’s workflows | 1.1 |
 
-Four branches carry Python-provider defect fixes that are independent of fdu and of this
-plan: `claude/mb-groundwork-5-typed-503` (a moved version answers 500 on `main`),
-`claude/mb-groundwork-6-watch-words`, `claude/mb-groundwork-7-watcher-races`, and
-`claude/mb-groundwork-8-gitignore-dir-contents`. Each can land on its own merits.
+Three branches carry Python-provider defect fixes that are independent of fdu and of
+this plan: `claude/mb-groundwork-6-watch-words`, `claude/mb-groundwork-7-watcher-races`,
+and `claude/mb-groundwork-8-gitignore-dir-contents`. Each can land on its own merits.
+The fourth, `claude/mb-groundwork-5-typed-503`, is step 0.1.
 
 ## Open Questions
 
-1. **Items Metabrowser needs that fdu lists as able to follow.** The consumer map shows
-   that U9 (the catalog is many fdu pages, since fdu’s `MAX_PAGE_ROWS` is below
-   `INVENTORY_MAX_FILES`), U4 and G15 (navigation is read on every shell load), U3 (the
-   commonest filter keeps symlinks), and G11 (Recent lists ignored folders) decide
-   whether the fdu provider is usable at all.
-   Should fdu move them into its must-land-before list?
-   The recommendation is yes for all five, which leaves only the rollup’s cost and the
-   dominant key for Phase 2.
-2. **The dominant key.** U10 is parked until a second caller, and fdu’s decision says a
-   dominant key composes from one `extensions` report per row.
-   For a treemap that is one report per node, which fdu’s projection bound splits across
-   reads. Should U10 be unparked for Metabrowser, or the tree report carry each node’s
-   extension tally?
-3. **Ignore rules outside a repository (Q7).** Adopting fdu’s rule changes what
+1. **Ignore rules outside a repository (Q7).** Adopting fdu’s rule changes what
    Metabrowser shows in a folder that is not a Git repository but holds `.gitignore`
-   files. Confirm before 0.3 does it.
-4. **The typed unsupported answer.** Reuse `UnsupportedSourceCapabilityError`, as this
+   files. Confirm before step 0.6 does it.
+2. **The typed unsupported answer.** Reuse `UnsupportedSourceCapabilityError`, as this
    plan proposes, or give inventory its own outcome?
-5. **A root that panics.** After G26 it fails closed.
-   Leave it failed until the server restarts, as this plan proposes, or reopen it once?
-6. **The Python provider’s future.** If fdu becomes the default, is Python kept as the
+   That error means that the active subject does not implement the named capability
+   (`source.py`), its reader sentence is “This is not available here.”, and
+   `/api/capabilities` would still advertise the feature.
+   If it is reused, each provider gap needs a capability name the browser and a
+   transcript can tell from a subject gap, and `/api/capabilities` needs to report the
+   gap.
+3. **A root that panics.** After G26 it fails closed and answers 503
+   `inventory_unavailable` ([A Failed Root](#a-failed-root)). Leave it failed until the
+   server restarts, as this plan proposes, or reopen it once?
+   Bead `mb-6o0l`, under Phase 1, holds the question.
+4. **The Python provider’s future.** If fdu becomes the default, is Python kept as the
    reference and fallback where fdu has no wheel?
-   The answer decides whether the independent Python fixes are worth landing.
-7. **The records.** Should the retrospective and its evidence come to `main` in a
+   The answer decides whether the three independent Python fixes are worth landing.
+5. **The records.** Should the retrospective and its evidence come to `main` in a
    records-only pull request, or stay cited by commit as here?
-8. **`no-build-package`.** #236 makes the sdist build on stable Rust.
+6. **`no-build-package`.** #236 makes the sdist build on stable Rust.
    Keep the guard in `uv.toml`, so a target with no wheel fails fast instead of
    compiling?
-9. **Existing beads.** The trees under `mb-hej8` and `mb-r75q` track the old stack and
-   its follow-ups. Close or re-parent them under this plan’s epic?
+7. **Existing beads.** The trees under `mb-hej8` and `mb-r75q` track the old stack and
+   its follow-ups. Close them, or re-parent them under this plan’s epic?
+   The three adoption gates the superseded pluggable-engine plan named already have a
+   home here: `mb-iyu7` is step 0.7; `mb-6o0l` is Open Question 3, under Phase 1; and
+   `mb-l2eh`, the host’s cost of rereading facts after a change, is answered by fdu’s G1
+   and G2 and closes when step 1.6’s benchmark records that cost.
 
 ## References
 
@@ -489,11 +685,13 @@ plan: `claude/mb-groundwork-5-typed-503` (a moved version answers 500 on `main`)
   `c03b53ecf`, under `docs/project/reviews/`
 - fdu: plan pull request [#223](https://github.com/jlevy/fdu/pull/223), stack #228
   ([#219](https://github.com/jlevy/fdu/pull/219) to
-  [#235](https://github.com/jlevy/fdu/pull/235)), and
+  [#235](https://github.com/jlevy/fdu/pull/235), and
+  [#242](https://github.com/jlevy/fdu/pull/242)), and
   [jlevy/fdu#215](https://github.com/jlevy/fdu/issues/215), Metabrowser’s integration
   proposal
-- The old stack: jlevy/metabrowser #498, #501 to #503, #507, #508, #518 to #520, and
-  #975 to #986, on branches `claude/cool-edison-avg57h-*`
+- The old stack’s 17 pull requests: jlevy/metabrowser #498, #501, #502, #503, #507,
+  #508, #518, #519, #520, #975, #976, #981, #982, #983, #984, #985, and #986, on
+  `claude/cool-edison-avg57h` and the branches named `claude/cool-edison-avg57h-*`
 - Beads: the epic `mb-14ro`, under the effort `mb-8127`
 
 <!-- This document follows common-doc-guidelines.md.

@@ -9,7 +9,8 @@
 for everything not yet built, Phase 2 included; the text below is the plan as it was.
 Phase 1, the Python reference provider, shipped in v0.10.0 through #74, #99, and #101.
 Phase 2, the fdu provider (`mb-hej8`), was not built as planned here; the adoption gates
-it named, `mb-6o0l`, `mb-iyu7`, and `mb-l2eh`, are still open beads.
+it named, `mb-6o0l`, `mb-iyu7`, and `mb-l2eh`, are still open beads, and the rebuild
+plan’s Open Question 7 says where each now belongs.
 
 ## Overview
 
