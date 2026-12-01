@@ -932,7 +932,7 @@ def test_lists_the_store_gives_are_not_refused_with_the_rest(
         "self_ceiling",
         3,
     )
-    assert started == [(1, None), (2, None)]
+    assert sorted(started) == [(1, None), (2, None)]
     # The store's lists run side by side and GitHub's beside them, so they end in any order.
     assert sorted(_recent(host)) == [
         ("files", 1, "refreshed"),
@@ -943,6 +943,40 @@ def test_lists_the_store_gives_are_not_refused_with_the_rest(
     # With no list in the ask, the refusal is the answer.
     assert _run(host, PrefetchRequest(records=(9,))) == ("deferred", "self_ceiling", 0)
     assert 9 not in host.started
+
+
+def test_an_ask_for_what_the_store_gives_reads_nothing_from_github(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page reading ahead of a hidden tab asks only for the lists the store gives
+    (``local``): it names no record, and a list the store cannot give, or Git fails to make,
+    is skipped rather than read from GitHub. Before, each page load of the reveal test's
+    hidden Pulls tab had the lane read 16 lists from GitHub, one of them 30 pages long."""
+
+    host, verdicts, _revision = stand
+    started = _store_lists(host, monkeypatch, {1, 2})
+    verdicts[9] = "changed"
+    ask = PrefetchRequest(records=(9,), files=(3, 1, 2), local=True)
+    assert _run(host, ask) == ("started", None, 3)
+    assert sorted(started) == [(1, None), (2, None)]
+    assert sorted(_recent(host)) == [
+        ("files", 1, "refreshed"),
+        ("files", 2, "refreshed"),
+        ("files", 3, "skipped:not_local"),
+    ]
+    assert 9 not in host.started
+    assert _report(host)["files"]["hour_used"] == 0
+
+
+def test_a_local_ask_whose_list_git_cannot_make_reads_none_from_github(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, _verdicts, _revision = stand
+    started = _store_lists(host, monkeypatch, {1}, git_fails=True)
+    assert _run(host, PrefetchRequest(files=(1,), local=True)) == ("started", None, 1)
+    assert started == [(1, False)]
+    assert _recent(host) == [("files", 1, "skipped:not_local")]
+    assert _report(host)["files"]["hour_used"] == 0
 
 
 def test_the_lists_the_store_gives_run_a_few_at_once_and_github_lists_one_at_a_time(
@@ -1025,6 +1059,7 @@ def test_a_slow_list_the_store_gives_holds_up_none_behind_it(
     last = max(given)
     reached = asyncio.Event()
     ended: list[int] = []
+    first: list[str] = []
 
     def start_files_refresh(
         _view: Any, ask: Any, *, wanted: bool, local: Any, background: bool, fallback: Any
@@ -1033,8 +1068,11 @@ def test_a_slow_list_the_store_gives_holds_up_none_behind_it(
             if ask.number == 1:
                 # Slow until the last list has started, which a lane waiting for the
                 # slowest of each batch never does.
-                with contextlib.suppress(TimeoutError):
+                try:
                     await asyncio.wait_for(reached.wait(), 2)
+                    first.append("woken by the last")
+                except TimeoutError:
+                    first.append("timed out")
             elif ask.number == last:
                 reached.set()
             ended.append(ask.number)
@@ -1044,7 +1082,10 @@ def test_a_slow_list_the_store_gives_holds_up_none_behind_it(
     monkeypatch.setattr(pull_files_route, "start_files_refresh", start_files_refresh)
     numbers = tuple(sorted(given))
     assert _run(host, PrefetchRequest(files=numbers)) == ("started", None, len(numbers))
-    assert ended[-1] == 1 and reached.is_set()
+    # Only that the last started while the first was slow: each list's check runs in a
+    # thread first, so the lists behind it start, and end, in any order (3.14t on #999).
+    assert first == ["woken by the last"]
+    assert sorted(ended) == list(numbers)
 
 
 def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_governor(
@@ -1284,6 +1325,7 @@ def test_a_preparation_a_reader_preempts_keeps_what_it_made_and_tries_the_rest_a
         {"records": ["7"]},
         {"files": [True]},
         {"changed": "yes"},
+        {"local": "yes"},
     ],
 )
 def test_a_request_outside_its_shape_is_refused(body: dict[str, Any]) -> None:
@@ -1298,6 +1340,9 @@ def test_nothing_named_starts_nothing(stand: tuple[_Host, dict[int, str], list[i
 
     host, _verdicts, _revision = stand
     assert prefetch_request({}) == PrefetchRequest()
+    assert prefetch_request({"files": [3], "local": True}) == PrefetchRequest(
+        files=(3,), local=True
+    )
     assert pull_prefetch.reserved(NOW) == 0
     assert _run(host, PrefetchRequest()) == ("not_due", None, 0)
     assert pull_prefetch.reserved(NOW) == RECORDS_PER_SCAN * POINTS_PER_RECORD

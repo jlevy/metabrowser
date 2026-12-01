@@ -2749,9 +2749,9 @@ export function createPullsController(deps, options = {}) {
    * and, waiting behind the one on its way, it is checked again when that one answers.
    *
    * Read ahead of the tab (`warming` while hidden but visible and online), a files ask names
-   * the rows the tab draws first, in its order, and no records: their lists are local work
-   * the repository store gives, so a reader who opens the tab finds the rows' change lines
-   * drawn. In the quick demo the tab's rows were asked for only once it was shown, and their
+   * the rows the tab draws first, in its order, and no records, and asks only for the lists
+   * the repository store gives (`local`): a hidden tab spends no GitHub request, and a
+   * reader who opens it finds the rows' change lines drawn. In the quick demo the tab's rows were asked for only once it was shown, and their
    * lines pended 0.3 to 1.3 s while the lane made them (2026-12-01).
    *
    * @param {boolean} changed
@@ -2813,7 +2813,9 @@ export function createPullsController(deps, options = {}) {
     askChanged = changed;
     prefetching = true;
     void deps
-      .request("POST", PREFETCH_ROUTE, { body: { records, files, changed } })
+      .request("POST", PREFETCH_ROUTE, {
+        body: ahead ? { records, files, changed, local: true } : { records, files, changed },
+      })
       .then((response) => {
         // A lane started or joined: follow it, so the row it reads breathes while it does,
         // and a row whose files it will list waits for them on its change line.

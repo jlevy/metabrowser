@@ -266,7 +266,63 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-## It asks for 8's. `topic` already holds 8's head, so their merge base is the head and the store would list nothing. 8's list is asked of GitHub instead, which this stand-in does not answer.
+## A page reading ahead of its hidden Pulls tab asks for 8's, for what the store gives only. `topic` already holds 8's head, so their merge base is the head and the store would list nothing: the list is skipped, and nothing is asked of GitHub.
+# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls-prefetch
+status: 202
+{
+  "prefetch": "started",
+  "queued": 1,
+  "status_route": "/api/plugin/github/pulls-prefetch"
+}
+after: /api/plugin/github/pulls-prefetch
+status: 200
+{
+  "source": "https://github.com/octo/demo",
+  "running": null,
+  "queued": [],
+  "records": {
+    "per_scan": 8,
+    "scan": null,
+    "scan_used": 0,
+    "per_hour": 12,
+    "hour_used": 0
+  },
+  "files": {
+    "per_hour": 20,
+    "hour_used": 0
+  },
+  "governor": {
+    "floor": 0.25,
+    "admits": true,
+    "reason": null,
+    "held_until": null,
+    "observed": {},
+    "ceiling": {
+      "per_hour": 300,
+      "hour_used": 0,
+      "speculative_per_hour": 100,
+      "speculative_hour_used": 0,
+      "prefetch_reserved": 32,
+      "walk_hour_used": 0
+    }
+  },
+  "recent": [
+    {
+      "kind": "files",
+      "number": 8,
+      "outcome": "skipped:not_local",
+      "at": "2026-09-17T12:00:00Z"
+    }
+  ]
+}
+--- stderr ---
+--- body ---
+{"files": [8], "local": true}
+--- gh ---
+## A visible page asks for 8's. `topic` already holds 8's head, so their merge base is the head and the store would list nothing. 8's list is asked of GitHub instead, which this stand-in does not answer.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
 exit: 0
 --- stdout ---

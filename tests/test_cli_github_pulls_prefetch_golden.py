@@ -612,7 +612,23 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
     assert [row["state"] for row in summary.payload()["rows"]] == ["listed", "listed"]
 
     session.say(
-        "It asks for 8's. `topic` already holds 8's head, so their merge base is the head and "
+        "A page reading ahead of its hidden Pulls tab asks for 8's, for what the store gives "
+        "only. `topic` already holds 8's head, so their merge base is the head and the store "
+        "would list nothing: the list is skipped, and nothing is asked of GitHub."
+    )
+    hidden = session.run(
+        CANONICAL, "--api", PREFETCH, body={"files": [8], "local": True}, full=True
+    )
+    report = json.loads(hidden.stdout[hidden.stdout.rindex("status: 200\n{") + 12 :])
+    assert [(entry["number"], entry["outcome"]) for entry in report["recent"]][-1] == (
+        8,
+        "skipped:not_local",
+    )
+    assert report["files"]["hour_used"] == 0
+    assert not session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip()
+
+    session.say(
+        "A visible page asks for 8's. `topic` already holds 8's head, so their merge base is the head and "
         "the store would list nothing. 8's list is asked of GitHub instead, which this "
         "stand-in does not answer."
     )
