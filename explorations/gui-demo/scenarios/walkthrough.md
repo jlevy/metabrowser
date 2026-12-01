@@ -85,7 +85,7 @@ scenario:
     - type: "974"
       wait: "palette.selected(#974)"
     - key: Enter
-      wait: pull.header
+      wait: pull.header(974)
       hold: 1.8
     - key: C # Conversation
       wait: pull.on(Conversation)

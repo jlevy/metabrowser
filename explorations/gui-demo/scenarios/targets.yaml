@@ -139,11 +139,15 @@ waits:
       - "#preview-pane .spinner"
       - '#preview-pane [data-tone="refreshing"]'
       - "#preview-pane .mb-refreshing"
-  # A pull request's page has its header.
+  # This pull request's page has its header: its number, since the page a switch to Pulls
+  # lands on, the top pull request's, also has a header, and a wait for any header resolved
+  # on it before the page asked for replaced it.
   # A refresh from GitHub, which opening a pull request starts, is waited out: its row
   # says "Refreshing…" until it ends (source-freshness.js, `data-tone`).
   pull.header:
     present: ["#preview-pane > .pull-request-host > .github-pull-header"]
+    text:
+      - ["#preview-pane > .pull-request-host > .github-pull-header .github-pull-number", "#$1"]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"

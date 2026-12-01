@@ -90,7 +90,7 @@ scenario:
     - type: "974"
       wait: "palette.selected(#974)"
     - key: Enter
-      wait: pull.header
+      wait: pull.header(974)
       hold: 1.0
     - key: G # Changes
       wait: pull.on(Changes)
