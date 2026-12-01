@@ -5536,6 +5536,8 @@ declare global {
       dispose(): void;
       init(): Promise<void>;
       routeChanged(options?: { preserveScroll?: boolean }): void;
+      /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
+      landingHref?(): string | null;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */

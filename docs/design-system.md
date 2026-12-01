@@ -6600,8 +6600,13 @@ tab.
 
 Files and Pulls each keep their last selection and navigation scroll position.
 A reader who switches to one returns to that tab’s destination, or to its default on the
-first visit. A direct URL or a browser history step selects the tab that owns the
-destination and reveals the item there, as every route to an item does
+first visit. Pulls’ default is its top pull request, the first row its list draws, as
+Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
+that only said to choose one read as a page that had not loaded.
+A switch that would land on the list lands there instead, and only while the list holds
+no pull request yet does it land on the list.
+A direct URL or a browser history step selects the tab that owns the destination and
+reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
 Switching to Commits always selects the newest commit, the top row, and shows its

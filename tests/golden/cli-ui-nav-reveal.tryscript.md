@@ -306,6 +306,16 @@ $ node tests/dom/nav-reveal-session.js
     ],
     "tab switches restored the address": 3
   },
+  "tab landing": {
+    "the list holds pull requests: the top one's page": {
+      "address": "/pull/9",
+      "tab": "pulls"
+    },
+    "the list holds none yet: the list": {
+      "address": "/pulls",
+      "tab": "pulls"
+    }
+  },
   "files tree": [
     {
       "step": "a file three folders down: its folders open",

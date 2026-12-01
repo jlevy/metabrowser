@@ -525,6 +525,54 @@ async function tabsStory() {
  * controller's `restore` runs), the Commits panel's landing (git-panel.js's
  * `restoreCommitLanding`, the one Back runs), and what the Pulls tab's view was told.
  */
+/**
+ * A switch to Pulls that would land on the list lands on the top pull request instead, as
+ * Commits lands on the newest commit (main-tabs.js, `openMainTab`): a pane that only said
+ * to choose one read as a page that had not loaded. While the list holds no pull request,
+ * it lands on the list.
+ */
+async function landingStory() {
+  /** @param {() => string | null} landingHref */
+  const switchToPulls = async (landingHref) => {
+    const document = new FakeDocument();
+    const context = createContext(document, "/view/README.md", [
+      "navigation.js",
+      "pull-route.js",
+      "main-tabs.js",
+    ]);
+    navigationPane(document);
+    const mainTabs = context.MetabrowserMainTabs.create({
+      cancelPreview() {},
+      filesShown() {},
+      filesHidden() {},
+      flushPull() {},
+      focusFilesRow: () => false,
+      isGitHistoryLanding: () => false,
+      isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
+      openHome: () => Promise.resolve(),
+      restore: () => Promise.resolve(),
+      async revealFile() {},
+      scrollShadow() {},
+    });
+    context.MetabrowserPullsNav = Object.freeze({ routeChanged() {}, landingHref });
+    mainTabs.register({ id: "pulls", label: "Pulls", onFirstShow: null, reveal() {} });
+    await settle();
+    mainTabs.open("pulls");
+    await settle();
+    return { address: context.location.pathname + context.location.search, tab: mainTabs.active() };
+  };
+  const story = {
+    "the list holds pull requests: the top one's page": await switchToPulls(() => "/pull/9"),
+    "the list holds none yet: the list": await switchToPulls(() => null),
+  };
+  assert.deepEqual(story["the list holds pull requests: the top one's page"], {
+    address: "/pull/9",
+    tab: "pulls",
+  });
+  assert.equal(story["the list holds none yet: the list"].address, "/pulls");
+  return story;
+}
+
 async function linksStory() {
   const document = new FakeDocument();
   const context = createContext(document, "/view/README.md", [
@@ -1806,6 +1854,7 @@ async function main(part = process.argv[2] ?? null) {
   const transcript = {
     ...ruleStory(),
     tabs: await tabsStory(),
+    "tab landing": await landingStory(),
     "files tree": await filesStory(),
     "pulls list": await pullsStory(),
   };

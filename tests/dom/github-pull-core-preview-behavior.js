@@ -1242,6 +1242,7 @@ async function run() {
   const functions = [
     "claimPreview",
     "finishRetainedPullPage",
+    "startPreviewAtTop",
     "renderPreviewHtml",
     "renderPreviewNode",
   ].map(
@@ -1261,7 +1262,8 @@ async function run() {
     oldCancelled = 0,
     active = null;
   const shell = {
-    window: {},
+    // startPreviewAtTop reads the address each install commits.
+    window: { location: { pathname: "/pulls/1" } },
     document: { getElementById: () => pane },
     pullPageHost: {
       release() {

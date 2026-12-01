@@ -512,7 +512,10 @@ async function checkProfile(label, anchorPrefix) {
 
     // Arriving in-app: the file stays in the pane while the shell lays the Overview out in
     // its stage, and the two hold the same heading ids.
+    // The file is read partway down first: the Overview it opens starts at its own top, not
+    // at the scroll the file was read to, since the pane is one scroller every page shares.
     await open(page, "/view/README.md");
+    const readTo = (await scrollTo(page, 600)).scrollTop;
     await page.evaluate(`window.metabrowser.navigation.open({ path: "" }).then(() => true)`);
     await page.waitFor(`location.pathname === "/view/"`, 20000);
     const arrived = await ready(page);
@@ -520,6 +523,11 @@ async function checkProfile(label, anchorPrefix) {
       `${label} narrow: in-app navigation shows the folder's Overview`,
       arrived.overview && arrived.path === "/view/",
       arrived,
+    );
+    check(
+      `${label} narrow: a page opened from a file read partway down starts at its top`,
+      readTo > 0 && arrived.scrollTop === 0,
+      { readTo, arrived: arrived.scrollTop },
     );
     const inApp = await scrollToSection(page, sectionId);
     check(
