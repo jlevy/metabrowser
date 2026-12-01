@@ -1116,3 +1116,11 @@ def test_background_freshness_asks_only_while_visible_and_names_one_fetch_age() 
     assert facts["headStill"] is None
     assert facts["breathingWhileRead"] == [111] and facts["breathingAfter"] == []
     assert facts["breathingOffline"] == []
+
+
+def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
+    """The Pulls tab's warmer reads the front page of a guided pull request (mb-8x43): once
+    for the document, and only for a record whose description carries a guide."""
+
+    facts = run_session("github-warm-guide-behavior.js")
+    assert facts["asked"] == ["/api/plugin/github/guided-review?number=7&step=1"]

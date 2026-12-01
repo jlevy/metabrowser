@@ -63,6 +63,7 @@ import {
   pullComparison,
   REFRESH_ASK_MS,
   SLOW_POLL_MS,
+  warmGuide,
 } from "./pull-page.js";
 import {
   createStackIndex,
@@ -5965,7 +5966,8 @@ export function mountPullsPanel(container, ctx, mb) {
     { filter: nav.filter, current: nav.current, checkout: nav.checkout === true },
   );
   // The comparisons of the pull requests a reader opens next, kept for the document so their
-  // pages draw the Diff summary at once (comparison-prefetch.js). A record is the peek's when
+  // pages draw the Diff summary at once (comparison-prefetch.js), and the first step of the
+  // guide of one that has a guide, which is its front page (`warmGuide`). A record is the peek's when
   // a peek read it, and otherwise one cache read, which never asks GitHub and, marked
   // `warm=1`, is not counted as a view: the server's prefetch lane refreshes the records a
   // reader viewed last, and a warm is not one. Warming is idle work, so an SDK without
@@ -5989,6 +5991,8 @@ export function mountPullsPanel(container, ctx, mb) {
             if (!isPullEnvelope(envelope) || envelope.number !== number) {
               throw new Error(`no record of pull request ${number}`);
             }
+            // A pull request with a guide opens on it, so its first step is warmed too.
+            warmGuide(envelope);
             return {
               comparison: pullComparison(envelope),
               // The record's own freshness window, past which its head may have moved.

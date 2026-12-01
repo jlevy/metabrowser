@@ -355,6 +355,28 @@ const GUIDED_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*guided-review[ \t]*$/m;
 const STACK_GUIDE_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*stack-review[ \t]*$/m;
 
 /**
+ * Read the guide's first step of the pull request *envelope* holds the record of, when its
+ * description carries a guide: the front page such a pull request opens on (`shownTabFor`),
+ * so a pull request the reader is likely to open next draws its guide at once. The page's
+ * own read of the step joins this one, or finds it kept (guide-reads.js).
+ *
+ * @param {PullEnvelope} envelope
+ */
+export function warmGuide(envelope) {
+  const revision = envelope.record_revision;
+  const description = envelope.record?.pull?.body;
+  if (revision === null || typeof description !== "string" || !GUIDED_FENCE.test(description)) {
+    return;
+  }
+  guideReads.prefetch(
+    guideAsks({ kind: "pull", number: envelope.number }),
+    1,
+    revision,
+    envelope.head_moved === true,
+  );
+}
+
+/**
  * The tab a route shows, by its id in `PULL_TABS`. `/pull/<n>` is the pull request's front
  * page: Guided Review when the description has a guide, by the same hint the tab bar reads,
  * and Conversation otherwise. `/pull/<n>/conversation` names Conversation, whose id is "",
