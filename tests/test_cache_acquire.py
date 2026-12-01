@@ -277,6 +277,7 @@ def test_several_pull_heads_arrive_in_one_fetch_and_compare_from_the_base_branch
 
     async def scenario() -> list[pull_refs.PullEndpoints | None]:
         assert not any([await pull_refs.has_commit(published, head) for head in heads.values()])
+        assert await pull_refs.commits_present(published, [*heads.values(), base]) == {base}
         real_git = pull_refs.run_git
         fetches: list[list[str]] = []
 
@@ -288,6 +289,10 @@ def test_several_pull_heads_arrive_in_one_fetch_and_compare_from_the_base_branch
         monkeypatch.setattr(pull_refs, "run_git", counted)
         await pull_refs.fetch_pull_heads(published, [7, 9, 7], base_branches=[branch, branch])
         assert len(fetches) == 1
+        # One process answers for every head, and a name that is not a full ID is no commit.
+        assert await pull_refs.commits_present(
+            published, [*heads.values(), heads[7], "HEAD", "0" * 40]
+        ) == set(heads.values())
         assert fetches[0][-3:] == [
             "+refs/pull/7/head:refs/pull/7/head",
             "+refs/pull/9/head:refs/pull/9/head",

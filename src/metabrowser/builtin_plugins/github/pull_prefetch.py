@@ -16,7 +16,8 @@ Nothing on the server starts this by itself, so it runs only while a page is vis
 online, and a hidden or offline page asks for nothing. The request replaces the lane's
 queue, so a walk that moved on drops what it no longer needs.
 
-Each served repository has one lane, a coordinator job that runs one item at a time.
+Each served repository has one lane, a coordinator job that runs one item at a time, but
+for the lists the store gives, a few at once (:data:`LOCAL_LISTS_AT_ONCE`).
 First it makes the queued lists local where it can (:func:`_prepare_lists`): a list the
 store can give, from a record's comparison of the newest known head or, for an open pull
 request, from the head and base branch the list of pull requests names, compared with the
@@ -24,7 +25,9 @@ mirror's base branch, takes tens of milliseconds and no GitHub request, where a 
 seconds. The heads the store lacks and the base branches arrive in one Git fetch for the
 whole ask, at the store's turn as background work a reader's job preempts, and a served
 checkout attaches its store for it if no reader has yet. A list already current is left
-out, so an ask with nothing to list fetches nothing. Those lists go first; then the two
+out, so an ask with nothing to list fetches nothing; which heads the store already has
+is one Git process for them all (:func:`~metabrowser.cache.pull_refs.commits_present`).
+Those lists go first; then the two
 kinds take turns, a record and then a files list from GitHub, each in its own order, so
 neither waits for the whole of the other: a cold server's missing records would otherwise
 hold every list back for as long as they take. Measured 2026-11-17 on this repository's own
@@ -115,6 +118,14 @@ MAX_PREFETCH_NUMBERS: Final = 16
 # Measured 2026-11-17 on this repository's checkout store, 11 open heads at a load average
 # of 12 to 13: 1.3 s one at a time, 0.42 s four at a time.
 MERGE_BASES_AT_ONCE: Final = 4
+# The lists the store gives that the lane makes at once, each a background job of its own
+# (`start_files_refresh`), which a reader's job preempts as it does one alone. They cost
+# GitHub nothing, so only the host bounds them. Measured 2026-11-30 on this repository's
+# Pulls tab, served from a clone with 16 rows in view at a load average of 50: one at a
+# time, each list took about 265 ms and the last row's change line was drawn 6.3 s after
+# the rows were; four at once, the event log showed four `git diff`s side by side at 126 to
+# 141 ms each, the four in about the time one took alone.
+LOCAL_LISTS_AT_ONCE: Final = 4
 # The hour's caps are priced to fit speculative work's share of the process's own ceiling
 # (``gh_budget.SPECULATIVE_CORE_PER_HOUR``), which refuses the lane whatever its items turn
 # out to cost. At one page a part a record costs at most :data:`POINTS_PER_RECORD` and a
@@ -440,6 +451,19 @@ async def _run_lane(app: Any, host: PullHost, lane: Lane) -> None:
         lane.queue.clear()
 
 
+async def _run_item(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcome:
+    try:
+        if item.kind == "record":
+            return await _record(host, lane, item)
+        return await _files(app, host, lane, item)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # A bug, which the log names; the lane stops rather than repeat it.
+        log.exception("a prefetch item failed")
+        return "failed:unexpected"
+
+
 async def _work_lane(app: Any, host: PullHost, lane: Lane) -> None:
     while lane.queue:
         if any(item.kind == "files" and item.number not in lane.prepared for item in lane.queue):
@@ -452,31 +476,32 @@ async def _work_lane(app: Any, host: PullHost, lane: Lane) -> None:
                 log.exception("preparing the prefetch's local lists failed")
             if not lane.queue:
                 break
-        item = lane.queue.popleft()
-        lane.running = item
+        # One item, or the lists the store gives at the head of the queue, a few at once
+        # (`LOCAL_LISTS_AT_ONCE`); `running` reports the first of them.
+        batch = [lane.queue.popleft()]
+        while (
+            len(batch) < LOCAL_LISTS_AT_ONCE
+            and _free(lane, batch[0])
+            and lane.queue
+            and _free(lane, lane.queue[0])
+        ):
+            batch.append(lane.queue.popleft())
+        lane.running = batch[0]
         try:
-            if item.kind == "record":
-                outcome = await _record(host, lane, item)
-            else:
-                outcome = await _files(app, host, lane, item)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            # A bug, which the log names; the lane stops rather than repeat it.
-            log.exception("a prefetch item failed")
-            outcome = "failed:unexpected"
+            outcomes = await asyncio.gather(*(_run_item(app, host, lane, item) for item in batch))
         finally:
             lane.running = None
-        lane.note(item, outcome)
-        # A list the store gives costs GitHub nothing, so neither the governor's refusal nor
-        # the cap of lists drops one queued; anything else that stops the lane does.
-        if outcome in _STOPS:
-            governor = outcome.startswith("deferred:")
-            lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
-        elif outcome in _KIND_STOPS:
-            lane.queue = deque(
-                other for other in lane.queue if other.kind != item.kind or _free(lane, other)
-            )
+        for item, outcome in zip(batch, outcomes, strict=True):
+            lane.note(item, outcome)
+            # A list the store gives costs GitHub nothing, so neither the governor's refusal
+            # nor the cap of lists drops one queued; anything else that stops the lane does.
+            if outcome in _STOPS:
+                governor = outcome.startswith("deferred:")
+                lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
+            elif outcome in _KIND_STOPS:
+                lane.queue = deque(
+                    other for other in lane.queue if other.kind != item.kind or _free(lane, other)
+                )
 
 
 def _free(lane: Lane, item: Item) -> bool:
@@ -564,8 +589,8 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
     from metabrowser.cache.pull_refs import (
         PullRefError,
         branch_endpoints,
+        commits_present,
         fetch_pull_heads,
-        has_commit,
     )
     from metabrowser.git.process import GitError
 
@@ -589,11 +614,8 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             return
         started = time.monotonic()
         try:
-            missing = [
-                number
-                for number, (head, _) in heads.items()
-                if not await has_commit(published, head)
-            ]
+            held = await commits_present(published, [head for head, _ in heads.values()])
+            missing = [number for number, (head, _) in heads.items() if head not in held]
             await fetch_pull_heads(
                 published, missing, base_branches=sorted({base for _, base in heads.values()})
             )
@@ -608,12 +630,14 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             len(missing),
             (time.monotonic() - started) * 1000,
         )
+        if missing:
+            held = await commits_present(published, [head for head, _ in heads.values()])
         gate = asyncio.Semaphore(MERGE_BASES_AT_ONCE)
 
         async def prepare(number: int, head: str, base_ref: str) -> None:
             async with gate:
                 try:
-                    if not await has_commit(published, head):
+                    if head not in held:
                         return
                     endpoints = await branch_endpoints(published, head=head, base_branch=base_ref)
                 except (PullRefError, GitError) as exc:

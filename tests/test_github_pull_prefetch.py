@@ -8,6 +8,7 @@ the governor, a reader's work, and preemption are each pinned without Git.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from collections import deque
@@ -31,6 +32,7 @@ from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_prefetch import (
     ASKED_WITHIN_S,
     FILES_PER_HOUR,
+    LOCAL_LISTS_AT_ONCE,
     POINTS_PER_FILES_LIST,
     POINTS_PER_RECORD,
     RECORDS_PER_HOUR,
@@ -939,6 +941,46 @@ def test_lists_the_store_gives_are_not_refused_with_the_rest(
     # With no list in the ask, the refusal is the answer.
     assert _run(host, PrefetchRequest(records=(9,))) == ("deferred", "self_ceiling", 0)
     assert 9 not in host.started
+
+
+def test_the_lists_the_store_gives_run_a_few_at_once_and_github_lists_one_at_a_time(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list the store gives costs GitHub nothing, so the lane runs up to
+    ``LOCAL_LISTS_AT_ONCE`` side by side; a list read from GitHub still runs alone."""
+
+    host, _verdicts, _revision = stand
+    given = set(range(1, 2 * LOCAL_LISTS_AT_ONCE + 2))
+    _store_lists(host, monkeypatch, given)
+    running: set[int] = set()
+    together: list[set[int]] = []
+    # Each list waits, briefly, for the most the lane may run, so a batch is seen whole.
+    full = asyncio.Event()
+
+    def start_files_refresh(
+        _view: Any, ask: Any, *, wanted: bool, local: Any, background: bool, fallback: Any
+    ) -> str:
+        async def work() -> None:
+            running.add(ask.number)
+            together.append(set(running))
+            if len(running) == LOCAL_LISTS_AT_ONCE:
+                full.set()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(full.wait(), 0.2)
+            running.discard(ask.number)
+            if not running:
+                full.clear()
+
+        return host.coordinator.start(f"files/{ask.number}", work, network=False)
+
+    monkeypatch.setattr(pull_files_route, "start_files_refresh", start_files_refresh)
+    github = max(given) + 1
+    numbers = (*sorted(given), github)
+    assert _run(host, PrefetchRequest(files=numbers)) == ("started", None, len(numbers))
+    assert max(len(at) for at in together) == LOCAL_LISTS_AT_ONCE
+    assert all(len(at) <= LOCAL_LISTS_AT_ONCE for at in together)
+    assert [at for at in together if github in at] == [{github}]
+    assert {outcome for kind, _number, outcome in _recent(host)} == {"refreshed"}
 
 
 def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_governor(
