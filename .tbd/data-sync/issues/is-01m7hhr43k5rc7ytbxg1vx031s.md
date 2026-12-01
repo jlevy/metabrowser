@@ -1,15 +1,21 @@
 ---
 type: is
 id: is-01m7hhr43k5rc7ytbxg1vx031s
-title: Prepare the first signed macOS 0.1.0 app release on CLI 0.14.0
+title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 13
+version: 15
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
     at: 2026-11-29T04:04:11.241Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1000
+    at: 2026-12-01T15:27:11.175Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.15.0/
+    at: 2026-12-01T15:27:11.176Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -19,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-11-29T05:02:59.471Z
+updated_at: 2026-12-01T15:27:11.176Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -46,3 +52,5 @@ The current desktop baseline is CLI 0.14.0. The earlier version-floor and isRele
 The current proposed 0.1.0 desktop source is main at 2cde5c676d3bde493049d46458a67c73cdd86abd. The version is already 0.1.0, the published 0.14.0 CLI is installed, the exact main CI and macOS workflow passed, and the native baseline full gate passed on its identical tree. The desktop tag is absent. The first release should stay on this qualified baseline while the navigation, plugin and inventory changes are reviewed independently. Cached Universe tables follow a separate dependency chain starting with SoftSchema #81.
 
 The read-only signing doctor found Xcode 26.6 and notarytool available. The dedicated release keychain, installed Developer ID G2 intermediate and metabrowser-notary profile are missing. GitHub reports immutable releases disabled and no repository rulesets. The Mac is on AC, with Low Power Mode enabled and a one-minute load average over 120 at preflight. This is unsuitable for interpreting the live WebKit release benchmark.
+
+2026-12-01 preflight: CLI 0.15.0 is published and validated. The fixed and reviewed Setup and resize layers are preparing for the formal stack. The planned 0.16.0 CLI cut is tracked in mb-a32r. The macOS package will pin the new published CLI after its PyPI checks. An arm64 ad hoc DMG rehearsal and installed-runtime native checks succeeded. The dedicated release keychain, Developer ID G2 intermediate, and notary profile remain missing from the offline signing check.
