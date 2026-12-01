@@ -5,7 +5,7 @@ title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
 status: in_progress
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 delegate: codex@spud10
 labels: []
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-01T02:32:29.040Z
+updated_at: 2026-12-01T03:36:08.276Z
 started_at: 2026-11-30T19:19:52.664Z
 ---
 Make Setup and Check Setup a usable entry point for developers and agents. The CLI reports effective configuration, checked capabilities, feature impact, and actionable remedies. The native app runs the same Doctor and opens logs and built-in plugins in Metabrowser. Ship one guided PR and verify the rebuilt development app.
@@ -30,3 +30,5 @@ Make Setup and Check Setup a usable entry point for developers and agents. The C
 ## Notes
 
 Exact Setup commit b7b00651280d2c393abbc5c634b427c139cbc41f passed make verify, including 11,386 parallel cases, 84 serial cases, 100 Chrome cases, all goldens, both audits, built-distribution inspection and installed-wheel smoke. The duplicate normal push gate timed out waiting for a rendered paragraph in the unchanged Chrome typography probe tracked in mb-r266; the single case passed again in 11.98 seconds on the exact Setup commit. A serialized ordinary push retry is waiting for stack status verification so both runs do not contend.
+
+The second exact ordinary push completed with 99 Chrome cases passing and a different type-scale fixture timing out before any typography assertion (mb-vxt6). The exact same fixture immediately passed alone. Its failure overlapped the stack Chrome suite, so the next ordinary push is serialized after the stack runner publishes or exits.
