@@ -331,7 +331,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "70",
       "notices": [
-        "The top of this stack does not contain #7, so this view leaves out its changes. Open it to see them."
+        "This comparison omits changes from #7."
       ],
       "since": "70"
     },
@@ -354,7 +354,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "70",
       "notices": [
-        "The top of this stack does not contain #7, so this view leaves out its changes. Open it to see them."
+        "This comparison omits changes from #7."
       ],
       "since": "70"
     },
@@ -370,7 +370,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "70",
       "notices": [
-        "Fetching #10 before its new comparison can be shown."
+        "Waiting for #10 before its new comparison can be shown…"
       ],
       "since": "70"
     },
@@ -402,7 +402,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "mount changes",
       "drawn": "71",
       "notices": [
-        "The top of this stack does not contain #7, so this view leaves out its changes. Open it to see them."
+        "This comparison omits changes from #7."
       ],
       "since": "71"
     },
@@ -430,6 +430,224 @@ $ node tests/dom/github-stack-page-session.js
       "since": "70 without 8"
     }
   ],
+  "activity": {
+    "waiting": {
+      "do": "notice",
+      "notices": [
+        {
+          "kind": "waiting",
+          "text": "Waiting for #8 and #10 before the stack can be shown…",
+          "severity": null,
+          "action": null,
+          "delayed": true
+        }
+      ]
+    },
+    "fetching_and_waiting": {
+      "do": "notice",
+      "notices": [
+        {
+          "kind": "fetching",
+          "text": "Fetching #8 before the stack can be shown…",
+          "severity": null,
+          "action": null,
+          "loading": true
+        },
+        {
+          "kind": "waiting",
+          "text": "Waiting for #10 before the stack can be shown…",
+          "severity": null,
+          "action": null,
+          "delayed": true
+        }
+      ]
+    },
+    "fetching_and_failed": [
+      {
+        "kind": "fetching",
+        "text": "Fetching #8 before its new comparison can be shown…",
+        "severity": null,
+        "action": null,
+        "loading": true
+      },
+      {
+        "kind": "failed",
+        "text": "Could not fetch #10 from GitHub.",
+        "severity": "warning",
+        "action": "retry"
+      }
+    ],
+    "offline": [
+      {
+        "kind": "waiting",
+        "text": "Waiting for #8 before its new comparison can be shown…",
+        "severity": null,
+        "action": null,
+        "delayed": true
+      },
+      {
+        "kind": "failed",
+        "text": "Could not fetch #10 from GitHub.",
+        "severity": "warning",
+        "action": "retry"
+      }
+    ],
+    "unreadable": [
+      {
+        "kind": "read",
+        "text": "Could not read this stack.",
+        "severity": "warning",
+        "action": null
+      },
+      {
+        "kind": "waiting",
+        "text": "Waiting for #8 before its new comparison can be shown…",
+        "severity": null,
+        "action": null,
+        "delayed": true
+      },
+      {
+        "kind": "failed",
+        "text": "Could not fetch #10 from GitHub.",
+        "severity": "warning",
+        "action": "retry"
+      }
+    ],
+    "six_omissions": [
+      {
+        "kind": "lacking",
+        "text": "This comparison omits changes from #218, #222, #224, #225, #226, and #227.",
+        "severity": "warning",
+        "action": null,
+        "pulls": [
+          218,
+          222,
+          224,
+          225,
+          226,
+          227
+        ]
+      }
+    ],
+    "retained_omissions": [
+      {
+        "step": "pending",
+        "notices": [
+          {
+            "kind": "lacking",
+            "text": "This comparison omits changes from #7.",
+            "severity": "warning",
+            "action": null,
+            "pulls": [
+              7
+            ]
+          },
+          {
+            "kind": "waiting",
+            "text": "Waiting for #8 and #10 before its new comparison can be shown…",
+            "severity": null,
+            "action": null,
+            "delayed": true
+          }
+        ]
+      },
+      {
+        "step": "held",
+        "notices": [
+          {
+            "kind": "lacking",
+            "text": "This comparison omits changes from #7.",
+            "severity": "warning",
+            "action": null,
+            "pulls": [
+              7
+            ]
+          },
+          {
+            "kind": "waiting",
+            "text": "Waiting for #10 before its new comparison can be shown…",
+            "severity": null,
+            "action": null,
+            "delayed": true
+          }
+        ]
+      },
+      {
+        "step": "offered",
+        "notices": [
+          {
+            "kind": "change",
+            "text": "#8 left the stack.",
+            "severity": null,
+            "action": "take"
+          },
+          {
+            "kind": "lacking",
+            "text": "This comparison omits changes from #7.",
+            "severity": "warning",
+            "action": null,
+            "pulls": [
+              7
+            ]
+          }
+        ]
+      },
+      {
+        "step": "absent",
+        "notices": [
+          {
+            "kind": "lacking",
+            "text": "This comparison omits changes from #7.",
+            "severity": "warning",
+            "action": null,
+            "pulls": [
+              7
+            ]
+          },
+          {
+            "kind": "absent",
+            "text": "This stack’s changes cannot be shown together. Open each pull request for its changes.",
+            "severity": "warning",
+            "action": null
+          }
+        ]
+      }
+    ],
+    "accepted_omissions": [
+      {
+        "kind": "lacking",
+        "text": "This comparison omits changes from #8.",
+        "severity": "warning",
+        "action": null,
+        "pulls": [
+          8
+        ]
+      }
+    ],
+    "expired_with_failure": [
+      {
+        "kind": "change",
+        "text": "#10 was updated and #8 was reopened.",
+        "severity": null,
+        "action": "take"
+      },
+      {
+        "kind": "lacking",
+        "text": "This comparison omits changes from #7.",
+        "severity": "warning",
+        "action": null,
+        "pulls": [
+          7
+        ]
+      },
+      {
+        "kind": "failed",
+        "text": "Could not fetch #10 from GitHub.",
+        "severity": "warning",
+        "action": "retry"
+      }
+    ]
+  },
   "caught_up": [
     {
       "step": "70, drawn",
@@ -579,7 +797,7 @@ $ node tests/dom/github-stack-page-session.js
       ],
       "merge": "wip → topic",
       "status": [
-        "The top of this stack does not contain #7, so this view leaves out its changes. Open it to see them."
+        "This comparison omits changes from #7."
       ],
       "comparison": "drawn"
     },
@@ -837,9 +1055,9 @@ $ node tests/dom/github-stack-page-session.js
     "docs_empty": "No documents changed in this stack."
   },
   "said": {
-    "lacking": "The top of this stack does not contain #7, so this view leaves out its changes. Open it to see them.",
+    "lacking": "This comparison omits changes from #7.",
     "lacking_none": null,
-    "two_lacking": "The top of this stack does not contain #7 and #9, so this view leaves out each one’s changes. Open each to see them.",
+    "two_lacking": "This comparison omits changes from #7 and #9.",
     "not_linear": "This stack’s changes cannot be shown together. Open each pull request for its changes.",
     "unknown": "This stack cannot be shown."
   },
@@ -1160,7 +1378,15 @@ $ node tests/dom/github-stack-page-session.js
     {
       "step": "pending",
       "do": "notice",
-      "text": "Fetching #8 and #10 before the stack can be shown.",
+      "messages": [
+        {
+          "kind": "waiting",
+          "text": "Waiting for #8 and #10 before the stack can be shown…",
+          "severity": null,
+          "action": null,
+          "delayed": true
+        }
+      ],
       "drawn": null,
       "column": "reading",
       "notices": []
@@ -1201,7 +1427,7 @@ $ node tests/dom/github-stack-page-session.js
       "drawn": "current",
       "column": "full pane",
       "notices": [
-        "Fetching #11 before its new comparison can be shown."
+        "Waiting for #11 before its new comparison can be shown…"
       ]
     },
     {
@@ -1250,8 +1476,21 @@ $ node tests/dom/github-stack-page-session.js
     {
       "step": "nothing drawn, a member's fetch failed",
       "do": "notice",
-      "text": "Fetching #8 before the stack can be shown. Could not fetch #10 from GitHub.",
-      "retry": true,
+      "messages": [
+        {
+          "kind": "waiting",
+          "text": "Waiting for #8 before the stack can be shown…",
+          "severity": null,
+          "action": null,
+          "delayed": true
+        },
+        {
+          "kind": "failed",
+          "text": "Could not fetch #10 from GitHub.",
+          "severity": "warning",
+          "action": "retry"
+        }
+      ],
       "drawn": null,
       "column": "reading",
       "notices": []
@@ -1259,7 +1498,14 @@ $ node tests/dom/github-stack-page-session.js
     {
       "step": "nothing drawn, not linear",
       "do": "notice",
-      "text": "This stack’s changes cannot be shown together. Open each pull request for its changes.",
+      "messages": [
+        {
+          "kind": "absent",
+          "text": "This stack’s changes cannot be shown together. Open each pull request for its changes.",
+          "severity": "warning",
+          "action": null
+        }
+      ],
       "drawn": null,
       "column": "reading",
       "notices": []
