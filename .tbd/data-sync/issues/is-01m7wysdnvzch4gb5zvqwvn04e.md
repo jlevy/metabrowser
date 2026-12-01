@@ -5,7 +5,7 @@ title: "Markdown and structured-text rendering: front matter, diagrams, untruste
 kind: epic
 status: in_progress
 priority: 2
-version: 60
+version: 61
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/511
@@ -104,8 +104,9 @@ child_order_hints:
   - is-01m8q6qe46kpt3qbj3cj3bj5g7
   - is-01m8q7f4m8b5kqam3nvnz1qfn9
   - is-01m8sfwjtykz3pv3fnzvefr7jd
+  - is-01m8sxggkvjfj1msxq1ztaf5qf
 created_at: 2026-11-20T17:06:42.489Z
-updated_at: 2026-12-01T22:39:31.759Z
+updated_at: 2026-12-01T23:02:20.535Z
 extensions:
   linear:
     id: c23452d1-8d76-491e-86d9-3278c87bdb31
