@@ -29,7 +29,7 @@ if (!base || !profileDir || !plan) {
   throw new Error("usage: folder-overview-alignment-chrome.mjs <base URL> <profile dir> <plan>");
 }
 // The widths put the preview pane, beside the navigation column, in each of the three
-// KPress document bands: under 48 rem, 48 to 75 rem, and 75 rem or more. The labels
+// KPress document bands: under 48 rem, 48 to 70 rem, and 70 rem or more. The labels
 // drifted in the two wider bands, so each band is measured at least once, and the run
 // fails if a change to the navigation's width leaves one unmeasured.
 const { widths: WIDTHS, budgets } = JSON.parse(plan);
@@ -105,7 +105,7 @@ const MEASURE = `(() => {
     paneX: pane.getBoundingClientRect().x,
     // The main view's gutter at this window, which steps up in wider ones (styles.css).
     gutter: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x")),
-    band: paneRem < 48 ? "narrow" : paneRem < 75 ? "regular" : "wide",
+    band: paneRem < 48 ? "narrow" : paneRem < 70 ? "regular" : "wide",
     tab: { name: tab.textContent.trim(), x: textX(tab) },
     labels,
     headings,

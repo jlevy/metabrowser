@@ -44,7 +44,7 @@ const STEP_MS = 30000;
 // The DevTools input domain's Shift bit.
 const SHIFT = 8;
 // Windows in the wide band, where a column is centered, and one below it, where it is not
-// (the band starts at a 75rem pane, `@container kpress-doc (min-width: 75rem)`).
+// (the band starts at a 70 rem pane).
 const WIDE = [1920, 2560];
 const NARROW = 1100;
 
@@ -319,7 +319,16 @@ async function checkTables() {
 
   await resize(1450);
   const medium = await chrome.evaluate(TABLE_LAYOUT);
-  check("medium table stays within prose", near(medium.wrap.width, medium.prose.width), medium);
+  check(
+    "the rail docks in the earlier band and the table fits before it",
+    medium.pane.width >= 1120 &&
+      medium.pane.width < 1200 &&
+      medium.rail &&
+      medium.wrap.right < medium.rail.left &&
+      medium.rail.right <= medium.pane.right &&
+      medium.wrap.width < wide.wrap.width,
+    medium,
+  );
   check(
     "medium pane keeps the same prose measure",
     near(medium.prose.width, wide.prose.width),

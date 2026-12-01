@@ -2954,7 +2954,7 @@ html.theme-anim .menu {
     scale: 0.85;
   }
 }
-@keyframes key-reveal-fade-in {
+@keyframes chrome-reveal-fade-in {
   from {
     opacity: 0;
   }
@@ -3116,7 +3116,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   border-top: 1px solid var(--kbd-badge-border);
   background: var(--key-reveal-bg);
   color: var(--text);
-  animation: key-reveal-fade-in var(--motion-reveal);
+  animation: chrome-reveal-fade-in var(--motion-reveal);
 }
 .nav-shortcut-reveal[hidden] {
   display: none;
@@ -5895,16 +5895,60 @@ a.tab-btn {
   margin-block-start: 1rem;
 }
 
+/* The drawer's open state stays defined while its element serves as the rail.
+   Resizing to a closed drawer then paints it at zero opacity immediately,
+   while toggling the drawer in place can transition that state. */
+@property --toc-drawer-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.metabrowser-kpress-host .kpress-toc.kpress-mobile-visible {
+  --toc-drawer-opacity: 1;
+}
+
+.metabrowser-kpress-host :is(.kpress-toc, .kpress-toc-toggle, .kpress-toc-backdrop) {
+  --kpress-transition-fade: var(--transition-disclosure);
+}
+
+@container kpress-doc (width < 70rem) {
+  .metabrowser-kpress-host .kpress-doc-layout > .kpress-toc {
+    opacity: var(--toc-drawer-opacity, 0);
+    transition:
+      --toc-drawer-opacity var(--transition-disclosure),
+      transform var(--transition-disclosure),
+      visibility var(--transition-disclosure);
+  }
+}
+
+/* A toggle already in scroll range can return from display: none when the
+   pane switches to the drawer. Give it the same fade as a scroll reveal. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .metabrowser-kpress-host .kpress-toc-toggle.show-toggle {
+      opacity: 0;
+    }
+  }
+}
+
 /* The docked TOC is a quiet navigation rail beside the document, not another
    panel. Keep it scrollable without box chrome; KPress's narrow overlay drawer
    stays bordered and retains its scrollbar for definition. */
-@container kpress-doc (min-width: 75rem) {
+@container kpress-doc (width >= 70rem) {
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;
+    transition-property: none;
   }
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
+  }
+
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .metabrowser-kpress-host .kpress-toc {
+      animation: chrome-reveal-fade-in var(--motion-reveal);
+    }
   }
 }
 
