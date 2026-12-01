@@ -517,6 +517,7 @@ const TRUNCATED = Object.freeze({
  *   verified_at?: string | null,
  *   verified_by?: "catalog" | "fetch" | "probe" | null,
  *   head_moved?: boolean,
+ *   changed?: boolean,
  *   checks_pending?: boolean,
  *   fresh_for_s: number,
  *   probe_every_s: number | null,
@@ -1848,7 +1849,8 @@ export function rateLimitLifts(envelope) {
  * is whether the address names Changes, which an automatic comparison needs (see
  * `comparisonQueued`); *comparisonRefusal* is why the page's last comparison request
  * was refused, kept until it asks again. *refreshDue* is the page's own automatic refresh of
- * a stale record, scheduled or on its way; *online* is false when the browser reports no
+ * a stale record, scheduled or on its way, and *readerRefresh* a refresh the reader asked
+ * for that the server is still running; *online* is false when the browser reports no
  * network, and *formatHold* says when a rate limit lifts, `holdLiftText` in the reader's
  * locale where it is not given.
  *
@@ -1874,7 +1876,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -1924,10 +1926,21 @@ export function describePull(envelope, page) {
     return model;
   }
   model.status = envelope.state;
+  // A refresh is said while it runs only when it is news: GitHub changed the pull request
+  // since the record (`changed`, `head_moved`), the reader asked for it (`readerRefresh`), or
+  // there is no record yet. One the clock alone asks for, of a record nothing says changed,
+  // runs without a word, and a record it brings is painted when it comes: measured
+  // 2026-11-30 in headless Chrome, a pull request merged a day earlier said "Refreshing…"
+  // for 1.3 s on open and 3.4 s more on Changes, and the refresh changed nothing.
+  const news =
+    envelope.record === null ||
+    envelope.changed === true ||
+    envelope.head_moved === true ||
+    page.readerRefresh === true;
   model.refreshing =
-    (envelope.refreshing && (diffTab(page.tab) || !envelope.preparing_comparison)) ||
+    (envelope.refreshing && news && (diffTab(page.tab) || !envelope.preparing_comparison)) ||
     page.refreshPending === true;
-  model.revalidating = model.refreshing || page.refreshDue === true;
+  model.revalidating = model.refreshing || (page.refreshDue === true && news);
   const offline = page.online === false;
   const last = envelope.last_refresh;
   // What the last attempt said stays until a refresh actually runs, so an automatic ask that
@@ -2043,8 +2056,10 @@ export function describePull(envelope, page) {
   // 27 px between tabs (B5 of review B on #506). Any other error is the header's, on every
   // tab, a refused Refresh's among them, whatever its words (C3 of review C).
   model.message = page.error && page.errorFromComparison !== true ? page.error : null;
-  model.canRefresh = !envelope.refreshing && !model.revalidating && !held && !offline;
-  if (model.failure === null && (model.revalidating || envelope.refreshing)) {
+  // A refresh the page is about to ask for, said or not, is not offered as well.
+  model.canRefresh =
+    !envelope.refreshing && !model.revalidating && page.refreshDue !== true && !held && !offline;
+  if (model.failure === null && (model.revalidating || (envelope.refreshing && news))) {
     model.freshness = REFRESH_PROGRESS;
   } else if (offline && envelope.state === "stale") {
     model.freshness = offlineFetchNote(relativeAge(record.fetched_at ?? null, page.nowMs));
@@ -2630,6 +2645,9 @@ export function createPullController(deps, options) {
   /** Asked for by a reader's selection, and the ask is on its way. */
   let fetching = false;
   let refreshPending = false;
+  // A refresh the reader asked for started, and no answer has said it ended: it is said
+  // while it runs whatever it brings (`describePull`).
+  let readerRefresh = false;
   // A refused automatic comparison stays a retry, even when later GETs clear the error.
   let comparisonAttempted = false;
   /** @type {string | null} */
@@ -2914,6 +2932,7 @@ export function createPullController(deps, options) {
       fetching: fetching || refreshPending,
       fetchQueued: fetchQueued(),
       refreshPending,
+      readerRefresh,
       refreshDue: autoAsk !== "none" && autoAskStale,
       online: online(),
       ...(deps.formatHold === undefined ? {} : { formatHold: deps.formatHold }),
@@ -3109,6 +3128,9 @@ export function createPullController(deps, options) {
     catalogBacked = catalogBacked || next.verified_by === "catalog";
     if (next.record !== null || !next.refreshing) {
       waitForFull = false;
+    }
+    if (!next.refreshing) {
+      readerRefresh = false;
     }
     const revision = textRevision(next);
     if (revision !== markdownFor) {
@@ -3478,6 +3500,7 @@ export function createPullController(deps, options) {
         isEnvelope(pull)
       ) {
         if (accept(pull, request)) {
+          readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
             ask.wait_core === true &&

@@ -179,7 +179,7 @@ plugins ship together), so it changes everywhere in one commit, with its golden.
 - [ ] The tiered prefetch ask, client and server, with the lane’s concurrency, order,
   and caps; goldens for the new body.
 - [ ] The Docs tab’s first document and the guided review’s first steps in tier 1.
-- [ ] “Refreshing…” only when the catalog says the record changed.
+- [x] “Refreshing…” only when the catalog says the record changed.
 - [ ] Rerun the audit: no loading state after the page has settled, on any tab or any
   visible row, and the cold-open times recorded against the baseline.
 

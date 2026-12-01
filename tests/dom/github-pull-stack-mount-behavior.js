@@ -211,6 +211,8 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   const warm = new Element("main");
   const current = structuredClone(recorded.current);
   current.body.refreshing = true;
+  // GitHub changed it since the record, so its refresh is news the page says.
+  current.body.changed = true;
   // The page notes its record back over an older list's word for it (mb-as06): the list said
   // draft, earlier than GitHub's last update of the record, which says open.
   const pullState = await import(

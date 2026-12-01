@@ -951,12 +951,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       }
     },
     {
@@ -972,12 +972,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       }
     },
     {
@@ -992,19 +992,19 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "once let go": {
         "asked": [
           "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
         ],
         "message": null,
-        "revalidating": true
+        "revalidating": false
       }
     }
   ],

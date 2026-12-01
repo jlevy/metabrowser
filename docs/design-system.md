@@ -8689,6 +8689,11 @@ It names a problem only when no refresh can run: offline, held by GitHub’s rat
 until a stated time, a failure with Retry or Refresh, or a setup message.
 A page left open refreshes again each time its data goes stale, at most once a freshness
 window, rather than settling into a stale state.
+A pull request page breathes its age line only for a refresh that is news: GitHub
+changed the pull request since the record (the envelope’s `changed` or `head_moved`),
+the reader asked for it, or nothing is cached yet.
+A refresh the clock alone asks for runs without a word, and the page repaints if it
+brings anything, since a record nothing says changed almost never has.
 The skeleton and spinner forms above remain for content with nothing usable cached.
 `test_refreshing_text_breathes_on_the_compositor_and_keeps_its_contrast` holds the
 utility, its tokens, and its contrast, and
