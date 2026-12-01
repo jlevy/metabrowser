@@ -61,8 +61,8 @@ scenario:
     # tooltip under a resting pointer.
     - hover: preview.rest
       hold: 0.2
-    # The zoom stays on through Enter, so the file that opens is seen under the search
-    # that found it; it eases out on the next step.
+    # The zoom is on the search while it is typed and eases out on Enter, so the file that
+    # opens is seen whole, from its top.
     - chapter: Quick Search
       key: T
       wait: palette.open
@@ -74,13 +74,14 @@ scenario:
       hold: 0.7
     - key: Enter
       wait: preview.shows(docs/browsing-history.md)
-      hold: 0.9
+      zoom: out
+      hold: 1.2
+    # P lands on the top pull request, so the pane shows a page, not a prompt to choose one.
     - chapter: Pull requests
       key: P
-      wait: pulls.listed
-      zoom: out
-      caption: "P lists pull requests; # opens one by number."
-      hold: 0.8
+      wait: pulls.landed
+      caption: "P opens the pull requests; # finds one by number."
+      hold: 1.0
     # A fixed, merged pull request, opened by number, so every take shows the same one. The
     # newest row of the list changes from day to day.
     - key: "#" # Quick Search with the pull request prefix entered
@@ -118,11 +119,12 @@ enough to read.
   The pointer then moves off the tree, because from there on only the keyboard is used
   and a resting pointer over the tree shows a tooltip.
 - **Quick Search.** `T` and a few letters find a file anywhere.
-  The zoom stays on through `Enter`, so the viewer sees the file that matched open under
-  the search, and it eases out on the next step.
-- **Pull requests.** `P` lists the repository’s pull requests; `#` with a number opens
-  one. Pull request 974 is fixed and merged, so every take shows the same page, whereas
-  the newest row of the list changes from day to day.
+  The zoom is on the search while it is typed and eases out on `Enter`, so the file that
+  matched is seen whole as it opens.
+- **Pull requests.** `P` lists the repository’s pull requests and opens the top one, so
+  the pane shows a page from the start; `#` with a number opens another.
+  Pull request 974 is fixed and merged, so every take shows the same page, whereas the
+  newest row of the list changes from day to day.
   `G` shows its changes.
 
 ## Editing the Script

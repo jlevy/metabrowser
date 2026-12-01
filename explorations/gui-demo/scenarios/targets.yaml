@@ -126,6 +126,19 @@ waits:
   # The Pulls list shows pull requests.
   pulls.listed:
     present: ['.nav-tab-bar .tab-btn.active[data-tab="pulls"]', ".github-pulls-row[data-number]"]
+  # A switch to Pulls lands on the top pull request (main-tabs.js, `openMainTab`): the list
+  # is drawn and that pull request's page has its header, with nothing still loading and
+  # no refresh it says it runs, which it says only for news (pull-page.js, `news`).
+  pulls.landed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="pulls"]'
+      - ".github-pulls-row[data-number]"
+      - "#preview-pane > .pull-request-host > .github-pull-header"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
   # A pull request's page has its header.
   # A refresh from GitHub, which opening a pull request starts, is waited out: its row
   # says "Refreshing…" until it ends (source-freshness.js, `data-tone`).
