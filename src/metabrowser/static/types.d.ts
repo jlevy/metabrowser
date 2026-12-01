@@ -3046,6 +3046,7 @@ type MetabrowserSearchController = Readonly<{
 
 type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
+  PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {

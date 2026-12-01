@@ -1202,11 +1202,116 @@ async function main() {
   check("dispose removes the global shortcut", input.focusCalls === focusCallsBefore);
   shortcuts.dispose();
 
+  await searchingQuietPeriod();
+
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);
     process.exit(1);
   }
   process.stdout.write("OK accessible search palette\n");
+}
+
+/**
+ * "Searching…" and its spinner wait out the pull request lookup's pause for typing
+ * (PULL_QUERY_DELAY_MS) before their own quiet period, which a query typed again starts
+ * over. A lookup answered soon after it is sent shows no spinner, a number typed a key at
+ * a time shows none while it is typed, and a slow lookup still says it is searching.
+ * The status is sampled every few milliseconds against real timers.
+ */
+async function searchingQuietPeriod() {
+  const catalog = sandbox.MetabrowserKnownFileCatalog.create();
+  catalog.observeRecent([{ path: "render.js", type: "file" }]);
+  const runtime = sandbox.MetabrowserSearch;
+  const pause = runtime.PULL_QUERY_DELAY_MS;
+  const controller = runtime.createController();
+  controller.registerProvider(
+    runtime.createLocalFileProvider({ catalog, matcher: sandbox.MetabrowserFileFuzzyMatch }),
+  );
+  /** How long the server takes to answer a lookup once it is sent. */
+  let answerMs = 0;
+  const sent = [];
+  controller.registerProvider(
+    runtime.createPullProvider({
+      fetch: (url, init) => {
+        if (init.method === "POST") {
+          return Promise.resolve({ status: 200 });
+        }
+        sent.push(url);
+        const body = {
+          complete: true,
+          limited: false,
+          refreshing: false,
+          rows: [{ number: 974, title: "Speed up Quick Search", state: "merged" }],
+          truncated: false,
+        };
+        return new Promise((resolve) =>
+          setTimeout(() => resolve({ ok: true, json: async () => body }), answerMs),
+        );
+      },
+    }),
+  );
+  const shortcuts = sandbox.MetabrowserKeyboardShortcuts.create({ document });
+  const palette = sandbox.MetabrowserSearchPalette.create({
+    controller,
+    document,
+    describeOpenFailure: sandbox.MetabrowserNavigationRoute.openFailureOutcome,
+    getCatalogSnapshot: () => catalog.snapshot(),
+    subscribeCatalog: (listener) => catalog.subscribe(listener),
+    openFile: () => ({ status: "opened" }),
+    openPull: () => ({ status: "opened" }),
+    overlay: sandbox.MetabrowserOverlay,
+    shortcuts,
+  });
+  const dialog = palette.element.querySelector('[role="dialog"]');
+  const input = dialog.querySelector('[role="combobox"]');
+  const status = dialog.querySelector('[role="status"]');
+  const type = (query) => {
+    input.value = query;
+    input.dispatchEvent(fakeEvent("input", { target: input }));
+  };
+  /** Sample the status for *ms*, and say whether its spinner was ever shown. */
+  const spinnerShownWithin = async (ms) => {
+    let shown = false;
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+      shown ||= status.querySelector(".spinner") !== null;
+      await waitMs(5);
+    }
+    return shown || status.querySelector(".spinner") !== null;
+  };
+
+  // `#` alone, answered 30 ms after the lookup is sent: past the shell's 120 ms quiet
+  // period from the keystroke, which once put the spinner up for one frame.
+  palette.open();
+  answerMs = 30;
+  type("#");
+  check(
+    "a lookup answered soon after its pause shows no spinner",
+    !(await spinnerShownWithin(pause + answerMs + 150)),
+  );
+  check("the quick lookup was sent", sent.length === 1);
+
+  // A number typed a key every 100 ms: each key starts the lookup's pause over, so nothing
+  // is searched until the typing stops, and nothing says so.
+  sent.length = 0;
+  let typedSpinner = false;
+  for (const query of ["#9", "#97", "#974"]) {
+    type(query);
+    typedSpinner ||= await spinnerShownWithin(100);
+  }
+  typedSpinner ||= await spinnerShownWithin(pause + answerMs + 150);
+  check("typing a number shows no spinner", !typedSpinner);
+  check("only the typed number is looked up", sent.length === 1 && sent[0].endsWith("%23974"), JSON.stringify(sent));
+
+  // A slow lookup still says it is searching, once the pause and the quiet period pass.
+  answerMs = 400;
+  type("#97");
+  check("a slow lookup says it is searching", await spinnerShownWithin(pause + 300));
+  await waitMs(answerMs);
+  check("the spinner clears when the slow lookup answers", status.querySelector(".spinner") === null);
+
+  palette.dispose();
+  controller.dispose();
+  shortcuts.dispose();
 }
 
 async function pullSearchSession() {

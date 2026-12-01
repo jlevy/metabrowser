@@ -311,16 +311,25 @@
     // announcing it would only flash a line of text that is immediately
     // replaced. Mirrors LOADING_INDICATOR_DELAY_MS in app.js.
     const SEARCHING_STATUS_DELAY_MS = 120;
+    // The quiet period counts from when the search does its work. A search that includes
+    // pull requests first pauses for the reader's typing (search-controller.js,
+    // PULL_QUERY_DELAY_MS), and counting that pause as slowness put "Searching…" up the
+    // moment the lookup was sent: `#` alone, answered 17 ms later, flashed the spinner for
+    // one frame in the gui-demo audit of 2026-12-01, and it showed while a number was still
+    // being typed.
+    const searchingQuietMs =
+      SEARCHING_STATUS_DELAY_MS + (includesPulls ? window.MetabrowserSearch.PULL_QUERY_DELAY_MS : 0);
 
+    /** Start the quiet period over for the query just sent, as the lookup's pause does. */
     function scheduleSearchingStatus() {
       if (searchingStatusTimer !== null) {
-        return;
+        clearTimeout(searchingStatusTimer);
       }
       searchingStatusTimer = setTimeout(() => {
         searchingStatusTimer = null;
         announceSearching = true;
         renderStatus();
-      }, SEARCHING_STATUS_DELAY_MS);
+      }, searchingQuietMs);
     }
 
     function clearSearchingStatus() {
