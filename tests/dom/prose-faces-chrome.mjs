@@ -113,13 +113,18 @@ const MARK = `async (probes, waitMs, pollMs) => {
     sample.remove();
     return height;
   };
+  const scale = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--inline-code-scale"),
+  );
+  if (!(scale > 0 && scale < 1)) throw new Error("inline code's optical scale must be below one");
   const codeStyle = (scope, selector, blockToken) => {
     const code = scope.querySelector(selector);
     if (!code) return null;
-    const { fontSize, fontFamily } = getComputedStyle(code);
+    const style = getComputedStyle(code);
+    const { fontSize, fontFamily } = style;
     const parent = code.parentElement;
     if (!blockToken) {
-      return { fontFamily, size: xHeight(code), expected: xHeight(parent) };
+      return { fontFamily, size: xHeight(code), expected: xHeight(parent) * scale };
     }
     const sample = document.createElement("span");
     sample.style.fontSize = "var(" + blockToken + ")";
@@ -429,7 +434,7 @@ async function main() {
               continue;
             }
             for (const [index, [selector, blockToken]] of (probe.code ?? []).entries()) {
-              const role = blockToken ? "block font size" : "surrounding text x-height";
+              const role = blockToken ? "block font size" : "shared optical x-height";
               const code = found.code[index];
               check(
                 `${label}: ${selector} matches the ${role} and uses the mono face`,
