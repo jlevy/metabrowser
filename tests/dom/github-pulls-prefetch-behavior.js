@@ -270,8 +270,8 @@ function pageRig(page, envelope) {
   assert.equal(facts.afterLanding.changed, false);
   assert.deepEqual(facts.afterLanding.files, [110, 111, 109]);
 
-  // The panel follows the lane it started: the row whose record it reads breathes, until
-  // the lane has nothing left.
+  // The panel follows the lane it started until the lane has nothing left, and the row
+  // whose record it reads stays still: a read ahead nobody asked for runs without a word.
   const { PREFETCH_WATCH_MS } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
   );
@@ -281,7 +281,7 @@ function pageRig(page, envelope) {
   };
   await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingWhileRead = shown.model().refreshingRows ?? [];
-  // Offline, nothing breathes that cannot finish, and the panel stops following the lane.
+  // Offline, the panel stops following the lane.
   shown.state.online = false;
   shown.controller.onOffline();
   await settle();
@@ -290,7 +290,7 @@ function pageRig(page, envelope) {
   shown.state.report = { running: null, queued: [] };
   await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingAfter = shown.model().refreshingRows ?? [];
-  assert.deepEqual(facts.breathingWhileRead, [111]);
+  assert.deepEqual(facts.breathingWhileRead, []);
   assert.deepEqual(facts.breathingOffline, []);
   assert.deepEqual(facts.breathingAfter, []);
   shown.controller.dispose();
@@ -367,6 +367,45 @@ function pageRig(page, envelope) {
   assert.deepEqual(
     ahead.prefetches[0].files,
     Array.from({ length: panel.PREFETCH_FILES }, (_, index) => 120 - index),
+  );
+  // The stacks index arrives while the tab is still hidden (pull-stacks.js, `readAhead`):
+  // a stack of the newest row and the two at the list's end draws the three together at
+  // its end, so the rows the tab draws first are others, asked for again in the new order.
+  const { createStackIndex } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
+  );
+  ahead.controller.setStacks(
+    createStackIndex({
+      source: "https://github.com/octo/demo",
+      reader: "gh:octo-reader",
+      state: "current",
+      reason: null,
+      fetched_at: "2026-09-17T12:00:00Z",
+      fresh_for_s: 300,
+      refreshing: false,
+      last_refresh: null,
+      complete: true,
+      stacks: [
+        {
+          number: 101,
+          base_ref: "main",
+          open: true,
+          pulls: [101, 102, 120],
+          titles: ["Base", "Middle", "Top"],
+          authors: [null, null, null],
+          avatars: [null, null, null],
+        },
+      ],
+    }),
+  );
+  await settle();
+  facts.readAheadRegrouped = ahead.prefetches.at(-1).files;
+  assert.equal(ahead.prefetches.length, 2, "regrouped, the tab's first rows are asked again");
+  assert.equal(ahead.prefetches[1].local, true);
+  assert.deepEqual(
+    ahead.prefetches[1].files,
+    Array.from({ length: panel.PREFETCH_FILES }, (_, index) => 119 - index),
+    "the newest row, drawn with its stack further down, gives way to the next",
   );
   ahead.controller.dispose();
   const parked = panelRig(panel);

@@ -755,6 +755,7 @@ def test_optional_native_stack_state_is_shared_and_owned() -> None:
         "disposal": True,
         "lateOwnerGuard": True,
         "initialFailureRetry": True,
+        "hiddenReadAhead": True,
     }
 
 
@@ -1048,12 +1049,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
     another; an unanswered ask holds up none of the reader's reads."""
 
     facts = run_session("github-pulls-files-prefetch-behavior.js")
-    assert facts["asksBeforeDwell"] == 0
+    # Rows landed on are asked for at once; rows scrolled to once they stay put.
+    assert facts["scrolled"] == {"asksBeforeDwell": 0, "asks": 1}
     # A drawn stack's members whose lists its change line waits for take the last places,
     # and each list the lane refreshes reaches the stack lines (review B of #484, B1, B2).
     assert facts["stackAsk"][-4:] == [9001, 9002, 9003, 9004]
     assert sorted(facts["listedForStacks"]) == sorted(facts["stackAsk"])
-    assert facts["visibleAsk"]["afterMs"] == 500
+    assert facts["visibleAsk"]["afterMs"] == 0
     assert len(facts["visibleAsk"]["files"]) == 16
     assert facts["restedAsk"] == {"afterMs": 0, "first": 89}
     assert all(entry.endswith(" by prefetch") for entry in facts["listed"])
@@ -1114,7 +1116,7 @@ def test_background_freshness_asks_only_while_visible_and_names_one_fetch_age() 
     assert facts["pendingFreshness"] is None
     assert facts["headMoved"] == "New commits were pushed; updating."
     assert facts["headStill"] is None
-    assert facts["breathingWhileRead"] == [111] and facts["breathingAfter"] == []
+    assert facts["breathingWhileRead"] == [] and facts["breathingAfter"] == []
     assert facts["breathingOffline"] == []
 
 

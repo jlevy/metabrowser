@@ -1282,7 +1282,7 @@ overwrite a new owner.
 
 ```console
 $ node tests/dom/github-pull-stacks-behavior.js
-{"rowCaptions":{"single":{"text":"2/3","hint":"Stack #286, position 2 of 3","parts":[{"position":"2/3","stack":null}]},"shared":{"text":"3/3 · 900 1/2","hint":"Stack #286, position 3 of 3; Stack #900, position 1 of 2","parts":[{"position":"3/3","stack":null},{"position":"1/2","stack":900}]},"foreign":null},"authoritativeMembership":true,"multipleStacks":true,"identityGuard":true,"tabAndReaderIntent":true,"sharedRead":true,"failureRetention":true,"retryWindow":true,"disposal":true,"lateOwnerGuard":true,"initialFailureRetry":true}
+{"rowCaptions":{"single":{"text":"2/3","hint":"Stack #286, position 2 of 3","parts":[{"position":"2/3","stack":null}]},"shared":{"text":"3/3 · 900 1/2","hint":"Stack #286, position 3 of 3; Stack #900, position 1 of 2","parts":[{"position":"3/3","stack":null},{"position":"1/2","stack":900}]},"foreign":null},"authoritativeMembership":true,"multipleStacks":true,"identityGuard":true,"tabAndReaderIntent":true,"sharedRead":true,"failureRetention":true,"retryWindow":true,"disposal":true,"lateOwnerGuard":true,"initialFailureRetry":true,"hiddenReadAhead":true}
 ? 0
 ```
 

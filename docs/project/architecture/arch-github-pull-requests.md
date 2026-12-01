@@ -1089,9 +1089,15 @@ starts that work by itself, so a hidden or offline page spends nothing.
 A Pulls tab read ahead while hidden names the rows it draws first with `local`, which
 asks only for the lists the store gives: it names no record, and a list the store cannot
 give is skipped (`skipped:not_local`), so it spends no GitHub request either.
-The lane is one coordinator job per served repository that runs one item at a time, and
-every `gh` call it makes, the records and lists it starts among them, serves the
-`prefetch` lane of `gh_lanes.py` until a reader’s ask promotes the job.
+It reads the held stacks snapshot once for that (`readAhead` in `pull-stacks.js`), with
+no refresh, so the rows it names are the ones stacks group to the top when it is shown.
+A record the lane reads breathes no row: a read nobody asked for runs without a word
+([Refreshing Content](../../design-system.md#refreshing-content)). The rows a reader
+lands on, the tab’s first and those a navigation or filter puts in view, are asked for
+at once; rows scrolled to wait until they stay put (`FILES_DWELL_MS` in
+`pulls-panel.js`). The lane is one coordinator job per served repository that runs one
+item at a time, and every `gh` call it makes, the records and lists it starts among
+them, serves the `prefetch` lane of `gh_lanes.py` until a reader’s ask promotes the job.
 It first makes the queued file lists local where the store can give them: an open pull
 request with no current comparison is listed from the head and base branch the list of
 pull requests names, with every head the store lacks fetched in one Git command
