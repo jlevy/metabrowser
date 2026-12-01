@@ -5,8 +5,8 @@ base:
     - linear
     - Improvement
   priority: 2
-  slot: todo
-  status: open
+  slot: in_progress
+  status: in_progress
   title: "Design system: icon catalog, shared view header, and visual consistency"
 bead_id: is-01m7wysf407hkpj5n35r533gzc
 external_id: 011c03c5-06d7-4b08-aaf2-fe9aa920e54d
@@ -14,7 +14,7 @@ external_key: OS-623
 external_url: https://linear.app/finterm-ai/issue/OS-623/design-system-icon-catalog-shared-view-header-and-visual-consistency
 refinement_slot: todo
 refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
-remote_updated_at: 2026-11-25T03:56:05.908Z
+remote_updated_at: 2026-12-01T02:44:40.623Z
 state: linked
-synced_at: 2026-11-25T03:56:06.204Z
+synced_at: 2026-12-01T02:44:40.880Z
 type: lk
