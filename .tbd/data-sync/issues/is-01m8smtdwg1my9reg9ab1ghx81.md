@@ -3,13 +3,17 @@ type: is
 id: is-01m8smtdwg1my9reg9ab1ghx81
 title: "Quick Search flashes its Searching spinner for one frame after #"
 kind: bug
-status: open
+status: in_progress
 priority: 3
-version: 2
+version: 3
+delegate: claude-code@spud10.local
 labels: []
 dependencies: []
+hold: null
+hold_until: null
 created_at: 2026-12-01T20:30:28.239Z
-updated_at: 2026-12-01T20:30:33.176Z
+updated_at: 2026-12-01T22:22:56.510Z
+started_at: 2026-12-01T22:22:56.509Z
 ---
 
 ## Notes
