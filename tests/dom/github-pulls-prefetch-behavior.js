@@ -400,6 +400,10 @@ function pageRig(page, envelope) {
   );
   await settle();
   facts.readAheadRegrouped = ahead.prefetches.at(-1).files;
+  // A switch to the tab lands on the first pull request it draws (`topPull`), which the
+  // stack moved: #120 is drawn with its stack at the end, so #119 is first.
+  facts.topPull = ahead.controller.topPull();
+  assert.equal(facts.topPull, 119);
   assert.equal(ahead.prefetches.length, 2, "regrouped, the tab's first rows are asked again");
   assert.equal(ahead.prefetches[1].local, true);
   assert.deepEqual(
@@ -409,6 +413,7 @@ function pageRig(page, envelope) {
   );
   ahead.controller.dispose();
   const parked = panelRig(panel);
+  assert.equal(parked.controller.topPull(), null, "a list not read yet lands on none");
   await parked.controller.start({ shown: false });
   await settle();
   facts.hiddenNotReadAhead = parked.prefetches.length;

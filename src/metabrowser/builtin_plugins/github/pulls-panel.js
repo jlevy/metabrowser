@@ -3609,6 +3609,19 @@ export function createPullsController(deps, options = {}) {
 
   return Object.freeze({
     /**
+     * The pull request a switch to the tab lands on (main-tabs.js, `openMainTab`): the
+     * first pull request row the list draws, under its filter and grouping, or null while
+     * the list holds none.
+     *
+     * @returns {number | null}
+     */
+    topPull() {
+      if (disposed || held().rows.length === 0) {
+        return null;
+      }
+      return grouping().keys.find((key) => key > 0) ?? null;
+    },
+    /**
      * Read metadata after the first tree settles, in both repository modes. The one-pass
      * detail queue can continue in Files while the browser remains visible (*refreshAhead*).
      *
@@ -6444,6 +6457,7 @@ export function mountPullsPanel(container, ctx, mb) {
   followCurrentFile();
 
   return Object.freeze({
+    topPull: () => controller.topPull(),
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;

@@ -369,6 +369,14 @@
     }
 
     return Object.freeze({
+      /**
+       * The address a switch to the tab lands on when it would land on the list: the top
+       * pull request's page, or null while the list holds none or the view is not mounted.
+       */
+      landingHref() {
+        const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
+        return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
+      },
       /** Register the tab, show it where the address asks, and read ahead where it does not. */
       start() {
         deps.registerPanel({
@@ -855,6 +863,7 @@
     registerKeys,
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),
+    landingHref: () => current?.landingHref() ?? null,
     tabForAddress,
   });
 })();

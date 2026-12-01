@@ -377,8 +377,11 @@ try {
   await frames();
 
   // 5. Quick Search to a pull request in a stack the reader closed, from the Pulls tab
-  // scrolled away from it.
+  // scrolled away from it. The switch lands on the top pull request (main-tabs.js,
+  // `openMainTab`), whose address Back and Forward step through below.
   await evaluate(`document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`);
+  await waitFor(`location.pathname.startsWith("/pull/")`, "Pulls lands on a pull request");
+  const landed = await evaluate("location.pathname");
   await waitFor(
     `document.querySelector('#tab-pulls .github-pulls-stack-row[data-stack="286"]') !== null`,
     "Stack #286 in the Pulls tab",
@@ -403,9 +406,10 @@ try {
   );
   await shot("pull-in-stack");
 
-  // 6. Back, twice: to the list, then to the file the reader left scrolled away.
+  // 6. Back, twice: to the pull request the tab landed on, then to the file the reader
+  // left scrolled away.
   await evaluate("history.back()");
-  await waitFor(`location.pathname === "/pulls"`, "Back to the list");
+  await waitFor(`location.pathname === ${JSON.stringify(landed)}`, "Back to the landing");
   await evaluate("history.back()");
   await waitFor(`location.pathname === "/view/long/f605.txt"`, "Back to the file");
   phase("back");
@@ -413,7 +417,7 @@ try {
 
   // 7. Forward, twice: to the pull request.
   await evaluate("history.forward()");
-  await waitFor(`location.pathname === "/pulls"`, "Forward to the list");
+  await waitFor(`location.pathname === ${JSON.stringify(landed)}`, "Forward to the landing");
   await evaluate("history.forward()");
   await waitFor(`location.pathname === "/pull/7"`, "Forward to the pull request");
   phase("forward");

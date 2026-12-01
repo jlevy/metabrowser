@@ -154,6 +154,7 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
     105,
     104
   ],
+  "topPull": 119,
   "hiddenNotReadAhead": 0,
   "firstRead": [
     "GET /api/plugin/github/pull?number=7"
