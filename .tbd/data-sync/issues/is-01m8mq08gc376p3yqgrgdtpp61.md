@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-11-30T21:58:10.236Z
+updated_at: 2026-12-01T00:05:13.481Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -32,3 +32,5 @@ Run the first-release checklist after the CLI candidate is fully verified. Confi
 CLI 0.15.0 is published and verified. The installed development app restarted on the released CLI with four local servers verified. The app source still has published minimum CLI 0.14.0. The first native release notes and independent product history are being prepared in mb-2qva. Read-only preflight on November 30 found Xcode and notarytool available, with the release keychain, Developer ID G2 intermediate, and notary credential profile still missing. GitHub reports immutable releases disabled, no tag rulesets, and no app release tags. A signed desktop artifact still needs those prerequisites plus the published-image and exact release approval gates.
 
 The native Setup candidate 409cb09c3 passed 860 Swift tests, release script checks, 40 Node tests, and an ad hoc arm64 DMG rehearsal using published metab 0.15.0. The read-only signing doctor still reports the missing release keychain, Apple Developer ID G2 intermediate, and notarization profile. The official tag and publication remain pending.
+
+PR #990 subsequently merged the CLI 0.15.0 floor and distinct native release notes. The Settings resize stack at 6abf839f7 passed 862 Swift and 40 WebKit driver tests against the published CLI, plus 13 focused native window checks within that suite. The integrated developer build d7d8eb092, build 6693, is running with the pre-existing Contents update and selected runtime preserved. Astra found no integration issues against the published CLI. The first signed public app artifact remains gated on the release keychain and identity, Developer ID G2 intermediate, notary profile, and the published-image checks.
