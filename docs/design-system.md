@@ -366,9 +366,10 @@ blocks from `--kpress-host-font-size-base` on `:root`. Its graded families prese
 size differences among these contexts.
 The Contents label uses `--label-font-size` to match app labels.
 
-Inline code uses the shared monospace face and matches the surrounding text’s x-height,
-the height of a lowercase x. Code follows the size of its heading, paragraph, or table
-cell, including when it sits inside a link.
+Inline code uses the shared monospace face and follows the surrounding text’s x-height,
+the height of a lowercase x. The shared `--inline-code-scale` in `static/styles.css`
+keeps fixed-width glyphs slightly smaller than the text around them.
+Code follows the size of its heading, paragraph, or table cell, including inside a link.
 The same rule applies to rendered Markdown in pull request descriptions, comparisons,
 commit bodies, and plugin prose.
 
