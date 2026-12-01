@@ -367,6 +367,7 @@ const SHELL_FUNCTIONS = [
   "beginPreviewNavigation",
   "endPreviewNavigation",
   "finishRetainedPullPage",
+  "startPreviewAtTop",
   "stagePreviewNode",
   "createFilePreviewStage",
   "isGitHistoryLanding",

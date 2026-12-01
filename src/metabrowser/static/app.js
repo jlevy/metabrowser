@@ -5070,26 +5070,22 @@ function finishRetainedPullPage() {
   shellKeymap?.syncPane();
 }
 
-/** The address whose content the preview pane last committed (startPreviewAtTop). */
-var previewScrollAddress = "";
-
 /**
  * Open a different page at its top. `#preview-pane` is the one scroller every page shares,
  * so without this a newly opened file kept the scroll the previous one was read to, and
  * opened mid-document. A commit for the address already shown (a refresh, a placeholder
  * replaced by its page, a view tab) keeps the reader's place. Every address change pushes
- * or replaces the URL before its content commits, so the address names what arrives.
+ * or replaces the URL before its content commits, so the address names what arrives; the
+ * pane keeps the one it last committed in `data-scroll-address`.
  */
 function startPreviewAtTop() {
+  const preview = document.getElementById("preview-pane");
   const address = window.location.pathname;
-  if (address === previewScrollAddress) {
+  if (!preview || preview.dataset.scrollAddress === address) {
     return;
   }
-  previewScrollAddress = address;
-  const preview = document.getElementById("preview-pane");
-  if (preview) {
-    preview.scrollTop = 0;
-  }
+  preview.dataset.scrollAddress = address;
+  preview.scrollTop = 0;
 }
 
 /** Stage a route-backed plugin in the existing connected, inert preview staging layer.
