@@ -5,7 +5,7 @@ title: Use consistent notices and loading progress on GitHub stack pages
 kind: bug
 status: in_progress
 priority: 2
-version: 5
+version: 6
 spec_path: docs/design-system.md
 refs:
   - kind: pr
@@ -17,7 +17,7 @@ dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-01T01:08:58.277Z
-updated_at: 2026-12-01T01:25:13.967Z
+updated_at: 2026-12-01T01:34:08.912Z
 started_at: 2026-12-01T01:08:59.039Z
 ---
 On real fdu PR stacks, skipped-member and comparison-fetching messages appear as colored document text. Use shared, boxed notice styling for actionable stack-integrity and comparison notices. Render transient fetching with the shared delayed loading pattern and a progress bar when work is in flight. Audit the other stack status variants for the same inline-message pattern. Preserve current comparison semantics, member information and accessible actions. Prove the observed fdu case and the generic variants with the production browserless transcript and focused browser checks.
@@ -27,3 +27,5 @@ On real fdu PR stacks, skipped-member and comparison-fetching messages appear as
 Confirmed GitHub stack 228 in public jlevy/fdu for the reported #218, #219 and #220. Implementation is isolated in codex/stack-status-notices. Astra reviewed the shared notice and loading conventions, recommended boxed notices and direct links to each omitted pull request Changes tab, and specified accessible indeterminate progress after the shared quiet delay. The existing stack semantics and retained comparison remain part of the acceptance tests.
 
 Published metab 0.15.0 hydrated the real public stack 228. It moved from twelve pending members to five and then to a current comparison with thirteen members. Newer layers left no omitted changes once settled. The regression fixture preserves the reported six omitted links, and the public stack verifies clearing as more layers arrive.
+
+The implementation team's subsequent live read at 01:32 UTC showed the mutable public stack current with all thirteen member records, no pending work, and one omitted layer, #219. The candidate displayed a single boxed notice with its linked Changes action. Also reviewed corrected light-mode 375px and dark-mode desktop screenshots, with the normal navigation and overlays closed.
