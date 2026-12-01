@@ -6607,12 +6607,24 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* In font-size, ex reads the parent's x-height. The same ratio converts
-   that height to a font size and scales the mono face back to it. */
+/* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
+   In the native PR Docs probe, equal x-height made two inline samples 5–7% wider
+   than the same text in prose. The scale stays relative to each code span's parent. */
+:root {
+  --inline-code-scale: 0.95;
+  --inline-code-font-size: calc(1em * var(--inline-code-scale));
+}
+
+/* In font-size, ex reads the parent's x-height. The ratio converts the optical
+   target to a font size and adjusts the monospace face to the same target. */
 @supports (font-size-adjust: 0.5) {
   :root {
     --inline-code-x-height-ratio: 0.5;
-    --inline-code-font-size: calc(1ex / var(--inline-code-x-height-ratio));
+    --inline-code-font-size: calc(
+      1ex *
+      var(--inline-code-scale) /
+      var(--inline-code-x-height-ratio)
+    );
   }
 }
 
