@@ -284,9 +284,22 @@ class Lane:
     )
     # Numbers whose list the store gives with no GitHub, which the lane lists first.
     local_ready: set[int] = field(default_factory=set[int])
-    # The lists made from a closed pull request's base commit, which no fetch since can
-    # change: the next ask keeps those it names rather than make them again.
-    settled: dict[int, LocalComparison] = field(default_factory=dict[int, "LocalComparison"])
+    # The lists the next ask keeps for the numbers it names rather than make them again,
+    # each with when its base branch was fetched: ``None`` for one from a closed pull
+    # request's base commit, which no fetch changes, and kept while it is named; one from a
+    # base branch is kept for :data:`FRESHNESS_WINDOW_S` after that fetch, as a reader's
+    # page keeps a mirror fetched that recently. Either one's head is checked again when it
+    # is listed (`files_refresh_wanted`).
+    settled: dict[int, tuple[LocalComparison, datetime | None]] = field(
+        default_factory=dict[int, "tuple[LocalComparison, datetime | None]"]
+    )
+    # When the lane last fetched each base branch, which with the store's own last fetch
+    # says whether an open pull request's list can start from the branch as the store has
+    # it (`_fresh_since`).
+    bases_fetched: dict[str, datetime] = field(default_factory=dict[str, datetime])
+    # Set when an ask replaces the queue, which wakes a lane waiting on an item from GitHub
+    # to start the lists the store gives beside it.
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
     # How many times a reader's job preempted this ask's preparation; past
     # `PREPARE_PREEMPTIONS`, the lists it had not reached go to GitHub.
     preempted: int = 0
@@ -437,22 +450,37 @@ async def request_prefetch(
             return "deferred", verdict.reason, 0
     # Each ask prepares its lists again, as the heads and base branches are then: a list
     # already current is left out, so this costs a fetch only when there is a list to make.
-    # A list made from a closed pull request's base commit is kept for the numbers this ask
-    # names, since no fetch changes it and its head is checked again when it is listed.
+    # A list made lately is kept for the numbers this ask names (`Lane.settled`).
     if lane.waiting_for_turn is not None:
         lane.waiting_for_turn.cancel()
-    named = {item.number for item in items if item.kind == "files"}
-    lane.settled = {number: made for number, made in lane.settled.items() if number in named}
-    lane.prepared = dict[int, "LocalComparison | None"](lane.settled)
+    lane.settled = _still_settled(
+        lane.settled, {item.number for item in items if item.kind == "files"}, pulls.utc_now()
+    )
+    lane.prepared = {number: made for number, (made, _) in lane.settled.items()}
     lane.local_ready = set(lane.settled)
     lane.preempted = 0
     # Stable: each kind keeps its own order, and the lists the store gives come first.
     lane.queue = deque(sorted(items, key=lambda item: not _free(lane, item)))
+    lane.changed.set()
     started = host.coordinator.start(
         _key(host.pulls), partial(_run_lane, app, host, lane), network=False
     )
     # A reason beside a start says the lane lists only what the store gives.
     return started, verdict.reason, len(items)
+
+
+def _still_settled(
+    settled: dict[int, tuple[LocalComparison, datetime | None]], named: set[int], now: datetime
+) -> dict[int, tuple[LocalComparison, datetime | None]]:
+    """The lists a new ask naming *named* keeps (`Lane.settled`): a closed pull request's
+    while named, and a base branch's for :data:`FRESHNESS_WINDOW_S` after its fetch."""
+
+    window = timedelta(seconds=FRESHNESS_WINDOW_S)
+    return {
+        number: (made, fetched_at)
+        for number, (made, fetched_at) in settled.items()
+        if number in named and (fetched_at is None or now - fetched_at < window)
+    }
 
 
 _STOPS: Final = frozenset(
@@ -497,48 +525,105 @@ async def _run_item(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOut
 
 
 async def _work_lane(app: Any, host: PullHost, lane: Lane) -> None:
-    while lane.queue:
-        # The lists already made local go before another wait for the store's turn, which a
-        # preempted preparation asks for while a reader's job holds the store.
-        if not _free(lane, lane.queue[0]) and any(
-            item.kind == "files" and item.number not in lane.prepared for item in lane.queue
-        ):
-            try:
-                await _prepare_lists(host, lane)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # A bug, which the log names; each list then goes as it would have.
-                log.exception("preparing the prefetch's local lists failed")
-            # Again from the top: what it made local goes first, and a preparation a reader
-            # preempted waits for the store's next turn before anything else is read.
-            continue
-        # One item, or the lists the store gives at the head of the queue, a few at once
-        # (`LOCAL_LISTS_AT_ONCE`); `running` reports the first of them.
-        batch = [lane.queue.popleft()]
-        while (
-            len(batch) < LOCAL_LISTS_AT_ONCE
-            and _free(lane, batch[0])
-            and lane.queue
-            and _free(lane, lane.queue[0])
-        ):
-            batch.append(lane.queue.popleft())
-        lane.running = batch[0]
-        try:
-            outcomes = await asyncio.gather(*(_run_item(app, host, lane, item) for item in batch))
-        finally:
-            lane.running = None
-        for item, outcome in zip(batch, outcomes, strict=True):
-            lane.note(item, outcome)
-            # A list the store gives costs GitHub nothing, so neither the governor's refusal
-            # nor the cap of lists drops one queued; anything else that stops the lane does.
-            if outcome in _STOPS:
-                governor = outcome.startswith("deferred:")
-                lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
-            elif outcome in _KIND_STOPS:
-                lane.queue = deque(
-                    other for other in lane.queue if other.kind != item.kind or _free(lane, other)
+    """Run the queue: one item from GitHub at a time, and beside it what costs GitHub
+    nothing, the store's lists and their preparation, so a record that takes seconds holds
+    up none of them. `running` reports the item from GitHub while one runs, else the first
+    of the store's lists running."""
+
+    github: asyncio.Task[ItemOutcome] | None = None
+    reading: Item | None = None
+    try:
+        while lane.queue or github is not None:
+            # The lists already made local go before another wait for the store's turn,
+            # which a preempted preparation asks for while a reader's job holds the store.
+            if (
+                lane.queue
+                and not _free(lane, lane.queue[0])
+                and any(
+                    item.kind == "files" and item.number not in lane.prepared for item in lane.queue
                 )
+            ):
+                try:
+                    await _prepare_lists(host, lane)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # A bug, which the log names; each list then goes as it would have.
+                    log.exception("preparing the prefetch's local lists failed")
+                # Again from the top: what it made local goes first, and a preparation a
+                # reader preempted waits for the store's next turn before anything else.
+                continue
+            if lane.queue and _free(lane, lane.queue[0]):
+                first = lane.queue.popleft()
+                lane.running = reading or first
+                try:
+                    await _run_local(app, host, lane, first)
+                finally:
+                    lane.running = reading
+                continue
+            if github is None and lane.queue:
+                reading = lane.queue.popleft()
+                lane.running = reading
+                github = asyncio.create_task(_run_item(app, host, lane, reading))
+                continue
+            # The item from GitHub runs, and nothing else may start until it ends or a new
+            # ask brings lists the store can give.
+            assert github is not None and reading is not None
+            lane.changed.clear()
+            changed = asyncio.create_task(lane.changed.wait())
+            try:
+                await asyncio.wait((github, changed), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                changed.cancel()
+            if github.done():
+                item, outcome = reading, github.result()
+                github, reading = None, None
+                lane.running = None
+                _after(lane, item, outcome)
+    finally:
+        if github is not None:
+            github.cancel()
+            await asyncio.wait((github,))
+        lane.running = None
+
+
+async def _run_local(app: Any, host: PullHost, lane: Lane, first: Item) -> None:
+    """The lists the store gives from the queue's head, up to :data:`LOCAL_LISTS_AT_ONCE`
+    at once: each that ends lets the next one start, so a slow diff holds up none behind
+    it, as waiting for the slowest of each four did (#972's 1.1 s kept #977 pending through
+    the quick demo's last hold, 2026-11-30)."""
+
+    running: dict[asyncio.Task[ItemOutcome], Item] = {}
+
+    def start(item: Item) -> None:
+        running[asyncio.create_task(_run_item(app, host, lane, item))] = item
+
+    start(first)
+    try:
+        while running:
+            while len(running) < LOCAL_LISTS_AT_ONCE and lane.queue and _free(lane, lane.queue[0]):
+                start(lane.queue.popleft())
+            done, _pending = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                _after(lane, running.pop(task), task.result())
+    finally:
+        for task in running:
+            task.cancel()
+        if running:
+            await asyncio.wait(running)
+
+
+def _after(lane: Lane, item: Item, outcome: ItemOutcome) -> None:
+    lane.note(item, outcome)
+    # A list the store gives costs GitHub nothing, so neither the governor's refusal nor
+    # the cap of lists drops one queued; anything else that stops the lane does.
+    if outcome in _STOPS:
+        governor = outcome.startswith("deferred:")
+        lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
+    elif outcome in _KIND_STOPS:
+        lane.queue = deque(
+            other for other in lane.queue if other.kind != item.kind or _free(lane, other)
+        )
 
 
 def _free(lane: Lane, item: Item) -> bool:
@@ -606,6 +691,14 @@ async def _prepare_lists(host: PullHost, lane: Lane) -> None:
         work.cancel()
         await asyncio.wait((work,))
         raise
+    # Stable: each kind keeps its own order, and the lists the store gives come first,
+    # whichever ask's queue this is now, since what this made is the lane's.
+    lane.queue = deque(
+        sorted(
+            lane.queue,
+            key=lambda item: not (item.kind == "files" and item.number in lane.local_ready),
+        )
+    )
     if lane.prepared is not prepared:
         # A newer ask replaced this one's queue and cancelled what was left of this; the
         # lists this made stay made, and the newer ask's are prepared next.
@@ -621,13 +714,6 @@ async def _prepare_lists(host: PullHost, lane: Lane) -> None:
         log.debug("a reader's job preempted the prefetch's local lists")
     else:
         work.result()
-    # Stable: each kind keeps its own order, and the lists the store gives come first.
-    lane.queue = deque(
-        sorted(
-            lane.queue,
-            key=lambda item: not (item.kind == "files" and item.number in lane.local_ready),
-        )
-    )
 
 
 async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> None:
@@ -648,6 +734,7 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
         number: int,
         source: tuple[str, str, str | None],
         held: set[str],
+        fetched_at: datetime | None,
     ) -> None:
         head, base_ref, base_sha = source
         async with gate:
@@ -670,8 +757,7 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             made = LocalComparison(published.git_dir, endpoints.base, head, base_ref=base_ref)
             lane.prepared[number] = made
             lane.local_ready.add(number)
-            if base_sha is not None:
-                lane.settled[number] = made
+            lane.settled[number] = (made, None if base_sha is not None else fetched_at)
 
     def shas(chosen: dict[int, tuple[str, str, str | None]]) -> list[str]:
         return [sha for head, _, base in chosen.values() for sha in (head, base) if sha]
@@ -699,9 +785,25 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             for number, source in heads.items()
             if source[2] is not None and source[0] in held and source[2] in held
         }
-        await asyncio.gather(*(prepare(held_now, n, source, held) for n, source in closed.items()))
+        await asyncio.gather(
+            *(prepare(held_now, n, source, held, None) for n, source in closed.items())
+        )
         rest = {number: source for number, source in heads.items() if number not in closed}
-        event_log.current().set(held_closed=len(closed))
+        # An open one whose head the store holds is listed from its base branch as the store
+        # has it while that was fetched inside FRESHNESS_WINDOW_S, as a reader's page
+        # takes a mirror fetched that recently as fresh; older, it waits for the fetch.
+        opened = {
+            n: source for n, source in rest.items() if source[2] is None and source[0] in held
+        }
+        since = await _fresh_since(held_now, lane, {base for _, base, _ in opened.values()})
+        if since is not None:
+            await asyncio.gather(
+                *(prepare(held_now, n, source, held, since) for n, source in opened.items())
+            )
+            rest = {number: source for number, source in rest.items() if number not in opened}
+        event_log.current().set(
+            held_closed=len(closed), held_open=len(opened) if since is not None else 0
+        )
     event_log.current().set(to_fetch=len(rest))
     if not rest:
         return
@@ -724,12 +826,32 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             lane.waiting_for_turn = None
 
 
+async def _fresh_since(published: PublishedSource, lane: Lane, bases: set[str]) -> datetime | None:
+    """The oldest of *bases*' last fetches, by the store's refresh of every branch or the
+    lane's own, when each is inside :data:`FRESHNESS_WINDOW_S`; else ``None``."""
+
+    from metabrowser.cache.acquire import store_last_fetch_at
+
+    if not bases:
+        return None
+    stamp = await asyncio.to_thread(store_last_fetch_at, published)
+    stored = None if stamp is None else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    now = pulls.utc_now()
+    times = [
+        max(filter(None, (stored, lane.bases_fetched.get(base))), default=None) for base in bases
+    ]
+    if any(at is None or now - at >= timedelta(seconds=FRESHNESS_WINDOW_S) for at in times):
+        return None
+    return min(at for at in times if at is not None)
+
+
 async def _fetch_and_prepare(
     host: PullHost,
     lane: Lane,
     rest: dict[int, tuple[str, str, str | None]],
     prepare: Callable[
-        [PublishedSource, int, tuple[str, str, str | None], set[str]], Awaitable[None]
+        [PublishedSource, int, tuple[str, str, str | None], set[str], datetime | None],
+        Awaitable[None],
     ],
     shas: Callable[[dict[int, tuple[str, str, str | None]]], list[str]],
 ) -> None:
@@ -770,11 +892,13 @@ async def _fetch_and_prepare(
         len(missing),
         (time.monotonic() - started) * 1000,
     )
+    for base in {base for _, base, _ in rest.values()}:
+        lane.bases_fetched[base] = now
     # A closed pull request's base commit is its base branch's as it was, which the
     # fetch of that branch brings when it is still on it; one that is not is listed
     # from GitHub rather than fetched alone here.
     held = await commits_present(published, shas(rest))
-    await asyncio.gather(*(prepare(published, n, source, held) for n, source in rest.items()))
+    await asyncio.gather(*(prepare(published, n, source, held, now) for n, source in rest.items()))
 
 
 def _refund(starts: deque[datetime], at: datetime) -> None:

@@ -1013,3 +1013,22 @@ def test_a_cold_open_waits_out_the_owners_worst_case_and_names_the_lock(
         held.release()
     assert source_acquisition_lock_name(source_id) in str(refused.value)
     assert len(notes) == 1 and notes[0].startswith("waiting for another Metabrowser process")
+
+
+@posix_only
+def test_a_store_says_when_it_last_fetched_and_falls_back_to_what_it_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from metabrowser.cache.acquire import store_last_fetch_at
+
+    _allow_installed_git(monkeypatch)
+    published = asyncio.run(acquire_source(_file_source(_origin(tmp_path)), home=tmp_path / "home"))
+    stamp = store_last_fetch_at(published)
+    assert stamp is not None and stamp == published.last_fetch_at
+    # A store whose state cannot be read answers with the time it was published with.
+    elsewhere = replace(
+        published, home=tmp_path / "elsewhere", last_fetch_at="2000-01-01T00:00:00Z"
+    )
+    assert store_last_fetch_at(elsewhere) == "2000-01-01T00:00:00Z"

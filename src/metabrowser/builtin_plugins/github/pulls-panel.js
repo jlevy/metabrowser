@@ -108,6 +108,12 @@ export const PREFETCH_TOP_ROWS = 5;
 // The changed-files lists a prefetch names, the server's MAX_PREFETCH_NUMBERS: the rows the
 // pointer or focus last rested on, the open row, its neighbours, then the rows in view.
 export const PREFETCH_FILES = 16;
+// How often the panel reads the lane's report while it has work (`watchPrefetch`). The report
+// answers from server memory in 1 to 20 ms, and a list the store gives is written 0.15 to
+// 0.4 s after the lane starts it (the quick demo's event log, 2026-11-30): at the page's
+// one-second poll, rows whose lists were written sat 0.3 to 0.8 s longer as placeholders.
+// A quarter second is four small requests a second, and only while the lane runs.
+export const PREFETCH_WATCH_MS = 250;
 // Of those, the places kept for the members whose lists the drawn stacks' change lines wait
 // for (stack-lines.js, `unsettled`), after the reader's own rows: a stack's line is its
 // members' lists accumulated, and a collapsed stack's members are no rows in view. Each is
@@ -2834,7 +2840,7 @@ export function createPullsController(deps, options = {}) {
     prefetchTimer = deps.schedule(() => {
       prefetchTimer = null;
       void readPrefetch();
-    }, FAST_POLL_MS);
+    }, PREFETCH_WATCH_MS);
   }
 
   /**
