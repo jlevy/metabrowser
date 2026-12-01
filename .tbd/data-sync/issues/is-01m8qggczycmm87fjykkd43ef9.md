@@ -5,7 +5,7 @@ title: Verify current main and the CLI release choice before the first macOS alp
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: other
@@ -13,14 +13,16 @@ refs:
     at: 2026-12-01T00:38:26.002Z
 delegate: codex@spud10
 labels: []
-dependencies: []
+dependencies:
+  - type: blocks
+    target: is-01m8s3chqd6ywj42jg434p2gnj
 parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 child_order_hints:
   - is-01m8qhwdxrsqcjym8wvahfv6na
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:36:36.477Z
-updated_at: 2026-12-01T01:00:39.222Z
+updated_at: 2026-12-01T15:25:47.627Z
 started_at: 2026-12-01T00:38:20.816Z
 ---
 Rehearse the first app from current merged main plus the reviewed stability candidates. Compare the published CLI and the integrated wheel in an isolated native runtime and cached collection smoke. Determine which fixes can ship as a patch under the app-contract version gate and which product capabilities need the next minor. Preserve the installed preview and global CLI during the rehearsal.
