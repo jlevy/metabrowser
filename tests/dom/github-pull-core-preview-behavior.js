@@ -120,9 +120,10 @@ async function heldPostCadence(page, full) {
     await settle();
     if (!waitCore) {
       // A stale cached record is already refreshing itself, so it offers no Refresh and
-      // the reader's press sends nothing; the automatic ask, held below, is the POST.
-      assert.equal(shown.freshness, "Refreshing…");
-      assert.equal(shown.revalidating, true);
+      // the reader's press sends nothing; the automatic ask, held below, is the POST. Stale
+      // by the clock alone, it is no news, and the page says nothing of it.
+      assert.equal(shown.freshness, null);
+      assert.equal(shown.revalidating, false);
       assert.equal(shown.canRefresh, false);
     }
     await advance(heldMs);

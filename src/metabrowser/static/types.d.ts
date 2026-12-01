@@ -216,6 +216,8 @@ type MetabrowserViewSpec = {
       right: string;
       base_policy: "direct" | "merge_base";
       route?: string;
+      /** A fixed File type group, `type:<id>`, the narrowed answer `render` reads for that `ctx.group`. */
+      group?: string;
     },
     signal?: AbortSignal,
   ) => Promise<unknown>;
@@ -247,6 +249,8 @@ type MetabrowserViewSpec = {
     },
     raw: unknown,
     signal: AbortSignal,
+    /** The view the tab opens a document in: Changes' `concise`, or Docs' `prefer-full`. */
+    view?: "concise" | "prefer-full",
   ) => Promise<void>;
   /**
    * A comparison's Diff summary on its own, drawn in *slot* from what `prefetch` or `render`

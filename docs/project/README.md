@@ -74,6 +74,9 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Prefetch what each view shows first](specs/active/plan-2026-11-30-prefetch-visible-first.md):
+  no loading after a click on a tab or a visible pull request, through idempotent keeps
+  prefetched in order of what each view shows at its top
 - [Directory content for plugins](specs/active/plan-2026-11-30-directory-content-for-plugins.md):
   bounded reads for multi-file visualizations and shared folder view selection
 - [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan

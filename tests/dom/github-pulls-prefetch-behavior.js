@@ -272,14 +272,14 @@ function pageRig(page, envelope) {
 
   // The panel follows the lane it started: the row whose record it reads breathes, until
   // the lane has nothing left.
-  const { FAST_POLL_MS } = await import(
-    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
+  const { PREFETCH_WATCH_MS } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
   );
   shown.state.report = {
     running: { kind: "record", number: 111 },
     queued: [{ kind: "record", number: 109 }],
   };
-  await shown.fire(FAST_POLL_MS);
+  await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingWhileRead = shown.model().refreshingRows ?? [];
   // Offline, nothing breathes that cannot finish, and the panel stops following the lane.
   shown.state.online = false;
@@ -288,7 +288,7 @@ function pageRig(page, envelope) {
   facts.breathingOffline = shown.model().refreshingRows ?? [];
   shown.state.online = true;
   shown.state.report = { running: null, queued: [] };
-  await shown.fire(FAST_POLL_MS);
+  await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingAfter = shown.model().refreshingRows ?? [];
   assert.deepEqual(facts.breathingWhileRead, [111]);
   assert.deepEqual(facts.breathingOffline, []);

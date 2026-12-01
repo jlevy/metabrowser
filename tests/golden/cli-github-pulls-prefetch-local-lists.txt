@@ -41,7 +41,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=open cursor=open-100
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## A visible page asks for open 10's changed files. Its head is on the mirrored `wip`, so the one fetch brings only its base branch, `topic`, as the origin has it now, and the list is the store's comparison of the head with it: no request goes to GitHub, and the hour's cap of lists is not charged.
+## The store last fetched its branches over a minute ago. A visible page asks for open 10's changed files. Its head is on the mirrored `wip`, so the one fetch brings only its base branch, `topic`, as the origin has it now, and the list is the store's comparison of the head with it: no request goes to GitHub, and the hour's cap of lists is not charged.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
 exit: 0
 --- stdout ---

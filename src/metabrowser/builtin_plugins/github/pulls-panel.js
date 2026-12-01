@@ -63,6 +63,7 @@ import {
   pullComparison,
   REFRESH_ASK_MS,
   SLOW_POLL_MS,
+  warmGuide,
 } from "./pull-page.js";
 import {
   createStackIndex,
@@ -107,6 +108,12 @@ export const PREFETCH_TOP_ROWS = 5;
 // The changed-files lists a prefetch names, the server's MAX_PREFETCH_NUMBERS: the rows the
 // pointer or focus last rested on, the open row, its neighbours, then the rows in view.
 export const PREFETCH_FILES = 16;
+// How often the panel reads the lane's report while it has work (`watchPrefetch`). The report
+// answers from server memory in 1 to 20 ms, and a list the store gives is written 0.15 to
+// 0.4 s after the lane starts it (the quick demo's event log, 2026-11-30): at the page's
+// one-second poll, rows whose lists were written sat 0.3 to 0.8 s longer as placeholders.
+// A quarter second is four small requests a second, and only while the lane runs.
+export const PREFETCH_WATCH_MS = 250;
 // Of those, the places kept for the members whose lists the drawn stacks' change lines wait
 // for (stack-lines.js, `unsettled`), after the reader's own rows: a stack's line is its
 // members' lists accumulated, and a collapsed stack's members are no rows in view. Each is
@@ -2833,7 +2840,7 @@ export function createPullsController(deps, options = {}) {
     prefetchTimer = deps.schedule(() => {
       prefetchTimer = null;
       void readPrefetch();
-    }, FAST_POLL_MS);
+    }, PREFETCH_WATCH_MS);
   }
 
   /**
@@ -5965,7 +5972,8 @@ export function mountPullsPanel(container, ctx, mb) {
     { filter: nav.filter, current: nav.current, checkout: nav.checkout === true },
   );
   // The comparisons of the pull requests a reader opens next, kept for the document so their
-  // pages draw the Diff summary at once (comparison-prefetch.js). A record is the peek's when
+  // pages draw the Diff summary at once (comparison-prefetch.js), and the first step of the
+  // guide of one that has a guide, which is its front page (`warmGuide`). A record is the peek's when
   // a peek read it, and otherwise one cache read, which never asks GitHub and, marked
   // `warm=1`, is not counted as a view: the server's prefetch lane refreshes the records a
   // reader viewed last, and a warm is not one. Warming is idle work, so an SDK without
@@ -5989,6 +5997,8 @@ export function mountPullsPanel(container, ctx, mb) {
             if (!isPullEnvelope(envelope) || envelope.number !== number) {
               throw new Error(`no record of pull request ${number}`);
             }
+            // A pull request with a guide opens on it, so its first step is warmed too.
+            warmGuide(envelope);
             return {
               comparison: pullComparison(envelope),
               // The record's own freshness window, past which its head may have moved.

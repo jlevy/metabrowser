@@ -1406,9 +1406,11 @@ async function pullSearchSession() {
   await started.promise;
   const firstPaint = choices();
   const progress = dialog.querySelector('[role="status"]');
+  // The files' results are shown, so the PR lookup still on its way spins nothing over
+  // them: the status line says what is shown, and the PR rows join when they come.
   check(
-    "the shared spinner marks a pending PR lookup",
-    progress.querySelector(".spinner") !== null,
+    "no spinner over results shown while the PR lookup settles",
+    progress.querySelector(".spinner") === null && progress.textContent !== "",
   );
   equal("file results paint before the PR lookup settles", firstPaint, [
     "render.js",

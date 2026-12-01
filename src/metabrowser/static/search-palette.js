@@ -351,7 +351,12 @@
           : `Search includes ${scope}.${coverage}`;
         return;
       }
-      if (!searchState || searchState.phase === "searching") {
+      // Results of this query already shown are never covered by progress: a mixed search
+      // whose files have answered says what it shows while its pull requests are checked,
+      // which with no match can take a catalog read, 1.9 s of spinner over the files'
+      // rows in the gui-demo audit of 2026-11-30.
+      const shown = (searchState?.results.length ?? 0) > 0 && rowsMatchQuery();
+      if (!searchState || (searchState.phase === "searching" && !shown)) {
         // Leave the previous line in place until the search is slow enough to
         // be worth reporting; scheduleSearchingStatus re-renders if it is.
         if (!announceSearching) {

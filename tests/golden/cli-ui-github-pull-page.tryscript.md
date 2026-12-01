@@ -466,8 +466,7 @@ $ node tests/dom/github-pull-page-session.js
         "tab": "conversation",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "header": "Count to two in the app #7 [Open] forker wants to merge 2 commits: forker:count-to-two → octo:topic",
         "labels": [
@@ -504,42 +503,7 @@ $ node tests/dom/github-pull-page-session.js
         "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
       ],
       "timer": "fast",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "tab": "conversation",
-        "message": null,
-        "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
-        "failure": null,
-        "header": "Count to two in the app #7 [Open] forker wants to merge 2 commits: forker:count-to-two → octo:topic",
-        "labels": [
-          "enhancement #2700af --github-label-r:39;--github-label-g:0;--github-label-b:175;--github-label-h:253;--github-label-s:100;--github-label-l:34 tip: A label's description is its chip's tooltip"
-        ],
-        "readiness": "[attention: Checks pending]",
-        "timeline": [
-          "review maintainer 2026-09-16T12:32:50Z review/3274109685",
-          "comment maintainer 2026-09-16T17:34:17Z issue_comment/3341937855",
-          "review maintainer [approved] 2026-09-16T17:36:02Z review/3279967139"
-        ],
-        "reviewComments": [
-          "src/app.txt:outdated maintainer +hunk",
-          "src/app.txt:2 forker (reply) +hunk"
-        ],
-        "checks": {
-          "summary": "Some checks are still pending: 2 successful · 1 pending",
-          "items": [
-            "[pending: in progress] docs -> View action on GitHub https://github.com/octo/demo/actions/runs/18062895276/job/51401654788",
-            "[pass: success] tests (3.13) -> View action on GitHub https://github.com/octo/demo/actions/runs/18062895276/job/51401654787",
-            "[pass: success] docs/readthedocs.org:demo (Read the Docs build succeeded!) -> View details https://demo--7.org.readthedocs.build/en/7/"
-          ]
-        },
-        "notes": [],
-        "browse": "link to the root",
-        "comparison": "f92fd713acd5...85fcb2fa9e77"
-      },
-      "conversation": "keep",
+      "paints": 0,
       "markdown": []
     },
     {
@@ -715,8 +679,7 @@ $ node tests/dom/github-pull-page-session.js
         "status": "stale",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "browse": "link to the root"
       },
@@ -728,16 +691,7 @@ $ node tests/dom/github-pull-page-session.js
         "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
       ],
       "timer": "fast",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "message": null,
-        "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
-        "failure": null,
-        "browse": "link to the root"
-      },
+      "paints": 0,
       "markdown": []
     },
     {
@@ -752,8 +706,7 @@ $ node tests/dom/github-pull-page-session.js
         "status": "stale",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "browse": "link to the root"
       },
@@ -972,17 +925,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
       ],
       "timer": "fast",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "message": null,
-        "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
-        "failure": null,
-        "browse": "link to the root"
-      },
-      "conversation": "repaint",
+      "paints": 0,
       "markdown": []
     },
     {
@@ -1015,8 +958,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "status": "stale",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "browse": "link to the root"
       },
@@ -1029,17 +971,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
       ],
       "timer": "fast",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "message": null,
-        "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
-        "failure": null,
-        "browse": "link to the root"
-      },
-      "conversation": "keep",
+      "paints": 0,
       "markdown": []
     }
   ],
@@ -1141,8 +1073,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "status": "current",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "browse": "link to the root"
       },
@@ -1199,7 +1130,6 @@ $ node tests/dom/github-pull-page-second-session.js
         "message": null,
         "canRefresh": false,
         "freshness": null,
-        "revalidating": true,
         "failure": "Could not reach GitHub.",
         "browse": "switches to refs/pull/8/head"
       },
@@ -1251,17 +1181,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
       ],
       "timer": "fast",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "message": null,
-        "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
-        "failure": null,
-        "browse": "link to the root"
-      },
-      "conversation": "repaint",
+      "paints": 0,
       "markdown": []
     },
     {
@@ -1279,7 +1199,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "failure": "GitHub rate limit reached. Next attempt after 12:06 PM.",
         "browse": "link to the root"
       },
-      "conversation": "keep",
+      "conversation": "repaint",
       "markdown": []
     },
     {
@@ -1297,17 +1217,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "GET /api/plugin/github/pull?number=7 (If-None-Match)"
       ],
       "timer": "slow",
-      "paints": 1,
-      "paint": {
-        "status": "stale",
-        "message": null,
-        "canRefresh": false,
-        "freshness": null,
-        "revalidating": true,
-        "failure": "GitHub rate limit reached. Next attempt after 12:06 PM.",
-        "browse": "link to the root"
-      },
-      "conversation": "keep",
+      "paints": 0,
       "markdown": []
     },
     {
@@ -1321,8 +1231,7 @@ $ node tests/dom/github-pull-page-second-session.js
         "status": "stale",
         "message": null,
         "canRefresh": false,
-        "freshness": "Refreshing…",
-        "revalidating": true,
+        "freshness": null,
         "failure": null,
         "browse": "link to the root"
       },

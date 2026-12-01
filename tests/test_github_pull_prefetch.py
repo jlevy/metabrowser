@@ -8,10 +8,11 @@ the governor, a reader's work, and preemption are each pinned without Git.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,11 +27,13 @@ from metabrowser.builtin_plugins.github import (
     pull_route,
     pulls,
 )
+from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
 from metabrowser.builtin_plugins.github.pull_freshness import RecordFreshness
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_prefetch import (
     ASKED_WITHIN_S,
     FILES_PER_HOUR,
+    LOCAL_LISTS_AT_ONCE,
     POINTS_PER_FILES_LIST,
     POINTS_PER_RECORD,
     RECORDS_PER_HOUR,
@@ -941,6 +944,108 @@ def test_lists_the_store_gives_are_not_refused_with_the_rest(
     assert 9 not in host.started
 
 
+def test_the_lists_the_store_gives_run_a_few_at_once_and_github_lists_one_at_a_time(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list the store gives costs GitHub nothing, so the lane runs up to
+    ``LOCAL_LISTS_AT_ONCE`` side by side; a list read from GitHub still runs alone."""
+
+    host, _verdicts, _revision = stand
+    given = set(range(1, 2 * LOCAL_LISTS_AT_ONCE + 2))
+    _store_lists(host, monkeypatch, given)
+    running: set[int] = set()
+    together: list[set[int]] = []
+    # Each list waits, briefly, for the most the lane may run, so a batch is seen whole.
+    full = asyncio.Event()
+
+    def start_files_refresh(
+        _view: Any, ask: Any, *, wanted: bool, local: Any, background: bool, fallback: Any
+    ) -> str:
+        async def work() -> None:
+            running.add(ask.number)
+            together.append(set(running))
+            if len(running) == LOCAL_LISTS_AT_ONCE:
+                full.set()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(full.wait(), 0.2)
+            running.discard(ask.number)
+            if not running:
+                full.clear()
+
+        return host.coordinator.start(f"files/{ask.number}", work, network=False)
+
+    monkeypatch.setattr(pull_files_route, "start_files_refresh", start_files_refresh)
+    github = max(given) + 1
+    numbers = (*sorted(given), github)
+    assert _run(host, PrefetchRequest(files=numbers)) == ("started", None, len(numbers))
+    assert max(len(at) for at in together) == LOCAL_LISTS_AT_ONCE
+    assert all(len(at) <= LOCAL_LISTS_AT_ONCE for at in together)
+    assert [at for at in together if github in at] == [{github}]
+    assert {outcome for _kind, _number, outcome in _recent(host)} == {"refreshed"}
+
+
+def test_a_record_from_github_holds_up_none_of_the_lists_the_store_gives(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new ask's lists the store gives start while the lane still reads a record, which
+    took 1.9 s in the quick demo and kept the rows of the ask after it pending."""
+
+    host, verdicts, _revision = stand
+    started = _store_lists(host, monkeypatch, {1, 2})
+    verdicts[300] = "changed"
+
+    async def scenario() -> list[int]:
+        host.gates[300], host.entered[300] = asyncio.Event(), asyncio.Event()
+        await request_prefetch(None, host, PrefetchRequest(records=(300,)))  # pyright: ignore[reportArgumentType]
+        await host.entered[300].wait()
+        await request_prefetch(None, host, PrefetchRequest(files=(1, 2)))  # pyright: ignore[reportArgumentType]
+        for _ in range(200):
+            if len(started) == 2:
+                break
+            await asyncio.sleep(0.01)
+        while_read = sorted(number for number, _fallback in started)
+        host.gates[300].set()
+        await host.coordinator.drain(timeout_s=10)
+        await host.coordinator.drain(timeout_s=10)
+        return while_read
+
+    assert asyncio.run(scenario()) == [1, 2]
+    assert host.started[0] == 300
+
+
+def test_a_slow_list_the_store_gives_holds_up_none_behind_it(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each list that ends lets the next start: the rest run while the first is slow."""
+
+    host, _verdicts, _revision = stand
+    given = set(range(1, LOCAL_LISTS_AT_ONCE + 3))
+    _store_lists(host, monkeypatch, given)
+    last = max(given)
+    reached = asyncio.Event()
+    ended: list[int] = []
+
+    def start_files_refresh(
+        _view: Any, ask: Any, *, wanted: bool, local: Any, background: bool, fallback: Any
+    ) -> str:
+        async def work() -> None:
+            if ask.number == 1:
+                # Slow until the last list has started, which a lane waiting for the
+                # slowest of each batch never does.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(reached.wait(), 2)
+            elif ask.number == last:
+                reached.set()
+            ended.append(ask.number)
+
+        return host.coordinator.start(f"files/{ask.number}", work, network=False)
+
+    monkeypatch.setattr(pull_files_route, "start_files_refresh", start_files_refresh)
+    numbers = tuple(sorted(given))
+    assert _run(host, PrefetchRequest(files=numbers)) == ("started", None, len(numbers))
+    assert ended[-1] == 1 and reached.is_set()
+
+
 def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_governor(
     stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -960,6 +1065,212 @@ def test_a_list_git_cannot_give_after_all_is_read_from_github_only_past_the_gove
         ("files", 2, "deferred:self_ceiling"),
     ]
     assert _report(host)["files"]["hour_used"] == 1
+
+
+def test_an_open_pull_request_is_listed_from_its_branch_and_a_closed_one_from_its_base_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A merged pull request's list is the store's too, from the ``base.sha`` GitHub
+    compares it from, when the fetch of its base branch brought that commit."""
+
+    from metabrowser.cache import pull_refs
+
+    heads = {
+        1: ("1" * 40, "main", None),
+        2: ("2" * 40, "main", "b" * 40),
+        # A base commit no longer on its branch: GitHub's list, not a fetch of its own.
+        3: ("3" * 40, "main", "c" * 40),
+        # Merged into a base it is now compared from: nothing to list, so GitHub's.
+        4: ("4" * 40, "main", "d" * 40),
+    }
+    held = {"1" * 40, "2" * 40, "3" * 40, "4" * 40, "b" * 40, "d" * 40}
+    compared: list[tuple[str, str]] = []
+
+    async def commits_present(_published: Any, shas: list[str]) -> set[str]:
+        return held & set(shas)
+
+    async def fetch_pull_heads(_published: Any, numbers: list[int], **kwargs: Any) -> None:
+        compared.append(("fetch", ",".join(map(str, numbers))))
+
+    async def branch_endpoints(_published: Any, *, head: str, base_branch: str) -> Any:
+        compared.append((head, base_branch))
+        return SimpleNamespace(base="a" * 40, head=head)
+
+    async def comparison_endpoints(
+        _published: Any, *, head: str, base_sha: str, base_branch: None, open_pull: bool
+    ) -> Any:
+        assert base_branch is None and not open_pull
+        compared.append((head, base_sha))
+        return SimpleNamespace(base=head if base_sha == "d" * 40 else "e" * 40, head=head)
+
+    for name, stub in {
+        "commits_present": commits_present,
+        "fetch_pull_heads": fetch_pull_heads,
+        "branch_endpoints": branch_endpoints,
+        "comparison_endpoints": comparison_endpoints,
+    }.items():
+        monkeypatch.setattr(pull_refs, name, stub)
+    # The store last fetched its branches longer ago than the window.
+    stamp: list[str | None] = [None]
+    monkeypatch.setattr(
+        "metabrowser.cache.acquire.store_last_fetch_at", lambda _published: stamp[0]
+    )
+    monkeypatch.setattr(pull_prefetch, "_listable_heads", lambda *_: (heads, set[int]()))
+
+    @contextlib.asynccontextmanager
+    async def store_turn(_cancel: Any) -> AsyncGenerator[None]:
+        compared.append(("turn", ""))
+        yield
+
+    published = SimpleNamespace(git_dir=tmp_path)
+    host: Any = SimpleNamespace(store_turn=store_turn, pulls=SimpleNamespace(published=published))
+    lane = pull_prefetch.Lane()
+    for number in heads:
+        lane.prepared[number] = None
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, sorted(heads)))  # pyright: ignore[reportPrivateUsage]
+    # The closed ones the store holds are listed first, with no fetch and no turn at the
+    # store, and the rest are left for the lane to come back for once those have gone.
+    assert compared == [("2" * 40, "b" * 40), ("4" * 40, "d" * 40)]
+    assert lane.prepared.keys() == {2, 4}
+    monkeypatch.setattr(
+        pull_prefetch,
+        "_listable_heads",
+        lambda *_: ({n: heads[n] for n in (1, 3)}, set[int]()),
+    )
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, [1, 3]))  # pyright: ignore[reportPrivateUsage]
+    # The fetch is for the rest, of which the store lacks no head.
+    assert compared[2:] == [("turn", ""), ("fetch", ""), ("1" * 40, "main")]
+    assert lane.local_ready == {1, 2}
+    assert {
+        number: (prepared.base, prepared.head, prepared.base_ref)
+        for number, prepared in lane.prepared.items()
+        if prepared is not None
+    } == {1: ("a" * 40, "1" * 40, "main"), 2: ("e" * 40, "2" * 40, "main")}
+    # The lane fetched `main` just now, so the open one is listed from it at once.
+    del compared[:]
+    lane.prepared = {1: None}
+    monkeypatch.setattr(pull_prefetch, "_listable_heads", lambda *_: ({1: heads[1]}, set[int]()))
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, [1]))  # pyright: ignore[reportPrivateUsage]
+    assert compared == [("1" * 40, "main")]
+    # As it is when the store's own refresh of every branch was inside the window.
+    del compared[:]
+    lane.prepared, lane.bases_fetched = {1: None}, {}
+    stamp[0] = utc_stamp(pulls.utc_now() - timedelta(seconds=FRESHNESS_WINDOW_S - 5))
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, [1]))  # pyright: ignore[reportPrivateUsage]
+    assert compared == [("1" * 40, "main")]
+    # And not when it was outside.
+    del compared[:]
+    lane.prepared = {1: None}
+    stamp[0] = utc_stamp(pulls.utc_now() - timedelta(seconds=FRESHNESS_WINDOW_S + 5))
+    asyncio.run(pull_prefetch._prepare_at_turn(host, lane, [1]))  # pyright: ignore[reportPrivateUsage]
+    assert compared == [("turn", ""), ("fetch", ""), ("1" * 40, "main")]
+
+
+def test_a_new_ask_keeps_a_closed_pull_requests_list_and_a_fresh_branchs() -> None:
+    made: Any = object()
+    window = timedelta(seconds=FRESHNESS_WINDOW_S)
+    settled: dict[int, tuple[Any, datetime | None]] = {
+        1: (made, None),
+        2: (made, NOW - window + timedelta(seconds=1)),
+        3: (made, NOW - window),
+        4: (made, None),
+    }
+    kept = pull_prefetch._still_settled(settled, {1, 2, 3}, NOW)  # pyright: ignore[reportPrivateUsage]
+    # A base commit's list while named, a base branch's inside the window, nothing unnamed.
+    assert kept.keys() == {1, 2}
+
+
+def test_a_new_ask_cancels_a_preparation_still_waiting_for_the_store(
+    stand: tuple[_Host, dict[int, str], list[int]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A preparation waiting for the store's turn on lists the reader moved away from is
+    cancelled by the next ask, keeps what it made before the wait, and leaves that ask's
+    own state alone."""
+
+    from metabrowser.cache import pull_refs
+
+    stood, _verdicts, _revision = stand
+    host: Any = stood
+    _stub_files(stood, monkeypatch)
+    heads = {1: ("1" * 40, "main", "b" * 40), 2: ("2" * 40, "main", None)}
+
+    async def commits_present(_published: Any, shas: list[str]) -> set[str]:
+        return {"1" * 40, "b" * 40} & set(shas)
+
+    async def comparison_endpoints(_published: Any, *, head: str, **_: Any) -> Any:
+        return SimpleNamespace(base="a" * 40, head=head)
+
+    monkeypatch.setattr(pull_refs, "commits_present", commits_present)
+    monkeypatch.setattr(pull_refs, "comparison_endpoints", comparison_endpoints)
+    monkeypatch.setattr("metabrowser.cache.acquire.store_last_fetch_at", lambda _p: None)
+    monkeypatch.setattr(
+        pull_prefetch,
+        "_listable_heads",
+        lambda _served, numbers: ({n: heads[n] for n in numbers if n in heads}, set[int]()),
+    )
+
+    arrived: list[asyncio.Event] = []
+
+    @contextlib.asynccontextmanager
+    async def never(_cancel: Any) -> AsyncGenerator[None]:
+        arrived[0].set()
+        await asyncio.Event().wait()
+        yield
+
+    host.store_turn = never
+    host.pulls = SimpleNamespace(published=SimpleNamespace(git_dir=tmp_path))
+    lane = pull_prefetch.Lane(queue=deque(Item("files", n) for n in (1, 2)))
+
+    async def scenario() -> None:
+        arrived.append(asyncio.Event())
+        # The closed one the store held is made, and the open one left for the turn.
+        await pull_prefetch._prepare_lists(host, lane)  # pyright: ignore[reportPrivateUsage]
+        assert lane.prepared.keys() == {1} and lane.local_ready == {1}
+        waiting = asyncio.create_task(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+        await arrived[0].wait()
+        assert lane.waiting_for_turn is not None
+        # What `request_prefetch` does with a lane already running.
+        lane.waiting_for_turn.cancel()
+        made = lane.prepared
+        lane.prepared, lane.local_ready, lane.preempted = {}, set(), 0
+        lane.queue = deque([Item("files", 3)])
+        await waiting
+        assert made.keys() == {1, 2} and made[1] is not None and made[2] is None
+
+    asyncio.run(scenario())
+    assert (lane.prepared, lane.preempted, lane.waiting_for_turn) == ({}, 0, None)
+    assert [item.number for item in lane.queue] == [3]
+
+
+def test_a_preparation_a_reader_preempts_keeps_what_it_made_and_tries_the_rest_again(
+    stand: tuple[_Host, dict[int, str], list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader's job at the store cancels the preparation; the lists it had not reached
+    wait for the store's next turn rather than go to GitHub, up to a bound."""
+
+    stood, _verdicts, _revision = stand
+    host: Any = stood
+    _stub_files(stood, monkeypatch)
+    lane = pull_prefetch.Lane(queue=deque(Item("files", n) for n in (1, 2, 3)))
+    attempts: list[list[int]] = []
+
+    async def at_turn(_host: Any, lane: Any, numbers: list[int]) -> None:
+        attempts.append(numbers)
+        if len(numbers) > 1:
+            lane.local_ready.add(numbers[0])
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(pull_prefetch, "_prepare_at_turn", at_turn)
+    host.store_turn = object()
+    for _ in range(pull_prefetch.PREPARE_PREEMPTIONS + 1):
+        asyncio.run(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+    assert attempts == [[1, 2, 3], [2, 3], [3]]
+    # What each made stays, and goes first; past the bound the rest are not tried again.
+    assert lane.local_ready == {1, 2}
+    assert [item.number for item in lane.queue] == [1, 2, 3]
+    asyncio.run(pull_prefetch._prepare_lists(host, lane))  # pyright: ignore[reportPrivateUsage]
+    assert len(attempts) == 3
+    assert lane.prepared.keys() == {1, 2, 3}
 
 
 @pytest.mark.parametrize(

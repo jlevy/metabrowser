@@ -1055,6 +1055,25 @@ def _find_published(source: GitSource, home: Path) -> PublishedSource | None:
     )
 
 
+def store_last_fetch_at(published: PublishedSource) -> str | None:
+    """When *published*'s store last fetched its origin's branches, as its state records
+    it now; the time it had when it was published if the state cannot be read. Blocking and
+    bounded: one small record."""
+
+    try:
+        state = read_record(
+            published.home,
+            store_record(published.store_key, "state.yml"),
+            REPOSITORY_STORE_STATE_CONTRACT_ID,
+            shared="keep",
+        )
+    except (OSError, RecordError):
+        return published.last_fetch_at
+    if not isinstance(state, RepositoryStoreState):
+        return published.last_fetch_at
+    return state.last_fetch_at
+
+
 def cached_source(source: GitSource, home: Path) -> PublishedSource | None:
     """Read a healthy published source without a fetch, a Git process, or any cache write.
 
