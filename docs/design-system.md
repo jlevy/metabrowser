@@ -6604,10 +6604,12 @@ A reader who switches to one returns to that tab’s destination, or to its defa
 first visit. Pulls’ default is its top pull request, the first row its list draws, as
 Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
 that only said to choose one read as a page that had not loaded.
-A switch that would land on the list lands there instead, and only while the list holds
-no pull request yet does it land on the list.
-A direct URL or a browser history step selects the tab that owns the destination and
-reveals the item there, as every route to an item does
+A switch that would land on the list lands there instead.
+While the list holds no pull request yet, the switch lands on the list, marked as a
+landing, and the list replaces that entry with its top pull request once it draws one,
+as Commits replaces its landing with the newest commit, so the pane never stays on a
+prompt to choose. A direct URL or a browser history step selects the tab that owns the
+destination and reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
 Switching to Commits always selects the newest commit, the top row, and shows its

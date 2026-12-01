@@ -691,6 +691,7 @@ function pinChanged(response) {
  *   markAnchor(previous: number | null, next: number | null, focus: boolean): void,
  *   reveal(number: number): void,
  *   openStack?(number: number, replace: boolean): void,
+ *   landing?(): boolean,
  *   markOutside?(text: string | null): void,
  *   focusPlace?(): "list" | "body" | "elsewhere",
  *   open(route: {
@@ -1707,6 +1708,40 @@ export function createPullsController(deps, options = {}) {
       deps.retellAges?.();
     }
     noteOutside();
+    landOnTop();
+  }
+
+  /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
+  /** @type {number | null} */
+  let landingTo = null;
+
+  /** The first pull request row the list draws, under its filter and grouping, or null. */
+  function topPull() {
+    if (disposed || held().rows.length === 0) {
+      return null;
+    }
+    return grouping().keys.find((key) => key > 0) ?? null;
+  }
+
+  /**
+   * A switch to the tab made before the list held a pull request landed on the list
+   * (main-tabs.js, `openMainTab`), marked as a landing; the first paint with a pull request
+   * in it lands on that one, replacing the list's entry, as Commits replaces its landing
+   * with the newest commit. Replacing ends the landing, and so does any open of the reader's.
+   */
+  function landOnTop() {
+    if (deps.landing?.() !== true) {
+      landingTo = null;
+      return;
+    }
+    const top = topPull();
+    // A paint before the open replaces the address asks for the same landing again.
+    if (top === null || top === landingTo) {
+      return;
+    }
+    landingTo = top;
+    // Opened as a row is, so the page joins the record read the list already has.
+    void openRow(top, 0, true);
   }
 
   function clearTimer() {
@@ -3615,12 +3650,7 @@ export function createPullsController(deps, options = {}) {
      *
      * @returns {number | null}
      */
-    topPull() {
-      if (disposed || held().rows.length === 0) {
-        return null;
-      }
-      return grouping().keys.find((key) => key > 0) ?? null;
-    },
+    topPull,
     /**
      * Read metadata after the first tree settles, in both repository modes. The one-pass
      * detail queue can continue in Files while the browser remains visible (*refreshAhead*).
@@ -5987,6 +6017,7 @@ export function mountPullsPanel(container, ctx, mb) {
         return list.contains(active) ? "list" : "elsewhere";
       },
       open: (route) => nav.open(route),
+      landing: () => nav.landing?.() === true,
       openStack: (number, replace) => nav.open({ number, tab: "", stack: true, replace }),
       filterChanged: (state) => nav.filterChanged(state),
       warmComparisons: (numbers) => warmer?.want(numbers),

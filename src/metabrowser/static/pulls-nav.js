@@ -73,6 +73,7 @@
    *   routes: MetabrowserPublicPullRouteRuntime,
    *   location(): {pathname: string, search: string},
    *   pushHref(href: string): void,
+   *   landing?(): boolean,
    *   activeTab(): string | null,
    *   registerPanel(panel: {id: string, label: string, focusRow: () => boolean, onFirstShow: null, onShow: () => void, onHide: () => void, reveal: (how: {scroll: "nearest" | "keep", again?: boolean}) => void, home: () => void}): void,
    *   activate(panelId: string): void,
@@ -143,6 +144,7 @@
               kind: KIND,
               pullsNav: Object.freeze({
                 filter,
+                landing: () => deps.landing?.() === true,
                 current: here?.page ?? null,
                 file: here?.file ?? null,
                 shown,
@@ -771,6 +773,9 @@
       routes,
       checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
       location: () => window.location,
+      // A switch to the tab before the list held a pull request (main-tabs.js, openMainTab).
+      landing: () =>
+        window.location.pathname === "/pulls" && window.history.state?.pullsLanding === true,
       pushHref: (href) => {
         window.history.pushState(null, "", href);
         shell.rememberMainTabAddress();
