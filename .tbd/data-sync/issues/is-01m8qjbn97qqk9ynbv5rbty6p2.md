@@ -3,9 +3,9 @@ type: is
 id: is-01m8qjbn97qqk9ynbv5rbty6p2
 title: Use consistent notices and loading progress on GitHub stack pages
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 13
+version: 15
 spec_path: docs/design-system.md
 refs:
   - kind: pr
@@ -21,8 +21,12 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-01T01:08:58.277Z
-updated_at: 2026-12-01T04:46:48.725Z
+updated_at: 2026-12-01T05:11:04.268Z
 started_at: 2026-12-01T01:08:59.039Z
+closed_at: 2026-12-01T05:11:04.265Z
+close_reason: null
+resolution: null
+duplicate_of: null
 ---
 On real fdu PR stacks, skipped-member and comparison-fetching messages appear as colored document text. Use shared, boxed notice styling for actionable stack-integrity and comparison notices. Render transient fetching with the shared delayed loading pattern and a progress bar when work is in flight. Audit the other stack status variants for the same inline-message pattern. Preserve current comparison semantics, member information and accessible actions. Prove the observed fdu case and the generic variants with the production browserless transcript and focused browser checks.
 
@@ -43,3 +47,5 @@ Exact a051cdbb50b8a00da1d56877b1a24e58e75682ad fully passed make verify: 11,365 
 The combined local release rehearsal at 1e210aa78e7bcd8647ecf33f8149fdd8033ca96f contains all three reviewed notice fixes, the test-only rendered typography fix, and the existing CLI/native release candidates. All five affected UI goldens, 19 commands, four focused Chrome scenarios, and the app contract check passed. This is isolated rehearsal evidence, separate from the exact branch gates.
 
 Guided PR https://github.com/jlevy/metabrowser/pull/997 passed the ordinary push hook (168 goldens and 1,241 commands), verified all three published review steps through metab, and passed exact hosted CI run https://github.com/jlevy/metabrowser/actions/runs/46577190303. Merged with the usual merge commit after the preceding main run was green. Merge commit 8008980ab8545a0096e2d9c08ef93044afb8267f is on main.
+
+Main CI attempt 2 passed at the feature merge commit. The only failure in attempt 1 was reproduced as a newly tracked Chrome test interception race in mb-off2, whose reviewed test-only correction is still going through its exact gate. The stack behavior is merged and the live fdu preview remains available.
