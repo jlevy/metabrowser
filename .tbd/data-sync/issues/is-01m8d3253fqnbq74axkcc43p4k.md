@@ -5,7 +5,7 @@ title: Prioritize selected Conversation at the provider handoff
 kind: task
 status: closed
 priority: 1
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: pr
@@ -16,8 +16,9 @@ dependencies: []
 parent_id: is-01m8cs8jdw8yh0hvdy6449jm9j
 child_order_hints:
   - is-01m8d4b4wmv9ckytczde13v0hb
+  - is-01m8svzfs36pjqxkk7h3bwd0t3
 created_at: 2026-11-26T23:29:13.834Z
-updated_at: 2026-11-27T11:22:32.746Z
+updated_at: 2026-12-01T22:35:34.048Z
 closed_at: 2026-11-27T11:22:32.746Z
 close_reason: "Merged in the exact reviewed performance stack #899 at main 4313286. Each owning layer passed its hosted workflow."
 resolution: null
