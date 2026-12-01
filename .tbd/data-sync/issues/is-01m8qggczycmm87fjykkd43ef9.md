@@ -5,8 +5,12 @@ title: Verify current main and the CLI release choice before the first macOS alp
 kind: task
 status: in_progress
 priority: 1
-version: 2
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
+refs:
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46542797383
+    at: 2026-12-01T00:38:26.002Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +18,11 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T00:36:36.477Z
-updated_at: 2026-12-01T00:38:20.821Z
+updated_at: 2026-12-01T00:38:26.524Z
 started_at: 2026-12-01T00:38:20.816Z
 ---
 Rehearse the first app from current merged main plus the reviewed stability candidates. Compare the published CLI and the integrated wheel in an isolated native runtime and cached collection smoke. Determine which fixes can ship as a patch under the app-contract version gate and which product capabilities need the next minor. Preserve the installed preview and global CLI during the rehearsal.
+
+## Notes
+
+Latest merged main 234449b670da40afed50e0f4848d22ff9f8c9342 passes CI. The isolated rehearsal c886567ce2b01e2e6bac79d4f3dcf0e72c5b8ae8 combines that main with Setup and resize, sparse settings, cached SoftSchema progress, and oversized YAML fallback. Locked dependency audits, wheel and sdist inspection, and installed-wheel smoke checks passed. Published 0.15.0 returned unsupported_for_subject on the real pinned Universe collection. Astra confirmed 0.15.0 supplies the native shell fields and can run the app, while directory plugin APIs and cached collection product scope need a newer CLI. The Setup App contract change requires the next minor by policy. Keep 0.15.1 available for a targeted patch if a separate stable-release defect needs it. Test both installed runtimes before choosing the exact publish candidate.
