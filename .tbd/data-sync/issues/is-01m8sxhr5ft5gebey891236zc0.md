@@ -3,9 +3,9 @@ type: is
 id: is-01m8sxhr5ft5gebey891236zc0
 title: "Address PR #1003 review A: fdu rebuild plan gate, seam, Phase 0 order, and parity"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 23
+version: 24
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 delegate: claude-code@vm
 labels: []
@@ -36,7 +36,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T23:03:01.039Z
-updated_at: 2026-12-01T23:03:35.603Z
+updated_at: 2026-12-01T23:16:08.739Z
 started_at: 2026-12-01T23:03:35.603Z
+closed_at: 2026-12-01T23:16:08.739Z
+close_reason: "Review A on #1003 addressed in b506e5f46 and 1982203a1 (head 1982203a1cfebe0e7accb04aae7b1db2ecda6457); all 21 findings fixed; CI run 46767092755 green; dispositions https://github.com/jlevy/metabrowser/pull/1003#issuecomment-7329112525"
+resolution: null
+duplicate_of: null
 ---
 Review A (senior, round 1) on jlevy/metabrowser#1003 at 7a853510c: https://github.com/jlevy/metabrowser/pull/1003#issuecomment-7325462255. 1 High, 6 Medium, 10 Low, 4 suggestions (A1-A21). Maintainer decisions of 2026-12-01 apply: fdu's must-land list gains U9, U4, G11, U3's strict half (G15 not needed); type groups classify files only with symlinks on their own (Phase 0); U10 stays parked and the treemap drops per-folder colouring under fdu (accepted difference).
