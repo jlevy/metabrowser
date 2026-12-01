@@ -595,6 +595,10 @@ export function createStackController(deps) {
   let timer = null;
   /** @type {AbortController | null} */
   let owner = null;
+  // The read ahead on its way (`readAhead`), which a pause leaves to finish: it is one cache
+  // read, and abandoned it would show as a failed request.
+  /** @type {AbortController | null} */
+  let readingAhead = null;
   let epoch = 0;
   let askedAt = Number.NEGATIVE_INFINITY;
   let freshUntil = 0;
@@ -610,7 +614,9 @@ export function createStackController(deps) {
   }
   function pause() {
     epoch += 1;
-    owner?.abort();
+    if (owner !== readingAhead) {
+      owner?.abort();
+    }
     owner = null;
     clearTimer();
   }
@@ -723,22 +729,22 @@ export function createStackController(deps) {
       return;
     }
     const mine = new AbortController();
-    const ticket = epoch;
     owner = mine;
+    readingAhead = mine;
     try {
       const answer = await deps.request("GET", "/api/plugin/github/stacks", {
         etag,
         signal: mine.signal,
       });
-      if (ticket === epoch && !mine.signal.aborted && answer.status === 200) {
-        if (isEnvelope(answer.body)) {
-          etag = answer.etag;
-          hold(answer.body);
-        }
+      // Held unless a reader's own read held one first.
+      if (envelope === null && answer.status === 200 && isEnvelope(answer.body)) {
+        etag = answer.etag;
+        hold(answer.body);
       }
     } catch {
       // Enrichment failure never replaces core PR data; a reader shown later reads again.
     } finally {
+      readingAhead = null;
       if (owner === mine) {
         owner = null;
         if (live()) {

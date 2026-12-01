@@ -305,6 +305,31 @@ const { pathToFileURL } = require("node:url");
   );
   assert.equal(aheadTimers.size, 1, "and polls");
   warmed.dispose();
+  // A pause, another reader hidden while the read ahead is on its way, leaves it to finish:
+  // abandoned, it would show as a failed request, and it is one cache read.
+  const slowSignals = [];
+  const slowAnswers = [];
+  const slow = createStackController({
+    request(_method, _route, options) {
+      slowSignals.push(options.signal);
+      return new Promise((resolve) => slowAnswers.push(resolve));
+    },
+    now: () => clock,
+    schedule: () => 0,
+    cancel() {},
+    isVisible: () => true,
+  });
+  const slowSeen = [];
+  const slowAhead = slow.watch((value) => slowSeen.push(value), false, true);
+  const other = slow.watch(() => {}, false);
+  other.setShown(false);
+  await settle();
+  assert.equal(slowSignals[0].aborted, false, "a pause leaves the read ahead to finish");
+  slowAnswers[0]({ status: 200, body: cached, etag: "v1" });
+  await settle();
+  assert.equal(slowSeen.at(-1).byPull.get(8)[0].number, 286, "and holds what it read");
+  other.dispose();
+  slowAhead.dispose();
   const noRepository = controller.watch(() => {});
   pending.shift()({
     status: 200,
