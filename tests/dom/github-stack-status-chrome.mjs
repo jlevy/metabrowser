@@ -61,8 +61,10 @@ try {
     })),
   };
   let answer = pending;
+  const intercepted = new Set();
 
   chrome.on("Fetch.requestPaused", ({ requestId, request }) => {
+    intercepted.add(request.url);
     const route = new URL(request.url).pathname;
     if (route !== "/api/plugin/github/stack" && route !== "/api/plugin/github/pull-refresh") {
       void send("Fetch.continueRequest", { requestId }).catch((error) =>
@@ -83,10 +85,21 @@ try {
   });
   await send("Fetch.enable", {
     patterns: [
-      { urlPattern: "*/api/plugin/github/stack?*", requestStage: "Request" },
-      { urlPattern: "*/api/plugin/github/pull-refresh", requestStage: "Request" },
+      // CDP treats a bare ? as a wildcard, which also catches sibling stacks routes.
+      { urlPattern: `${base}/api/plugin/github/stack\\?number=70`, requestStage: "Request" },
+      {
+        urlPattern: `${base}/api/plugin/github/stack\\?number=70&since=*`,
+        requestStage: "Request",
+      },
+      { urlPattern: `${base}/api/plugin/github/pull-refresh`, requestStage: "Request" },
     ],
   });
+  const siblingStacks = await evaluate("fetch('/api/plugin/github/stacks').then(r => r.json())");
+  check(
+    "the sibling stacks route reaches the real server without interception",
+    Array.isArray(siblingStacks.stacks) && !intercepted.has(`${base}/api/plugin/github/stacks`),
+    JSON.stringify(siblingStacks),
+  );
   await send("Page.addScriptToEvaluateOnNewDocument", {
     source: `window.stackLoadingFirstPaint = null;
       new MutationObserver(() => {
@@ -200,6 +213,11 @@ try {
   // The first comparison arrives, then a refresh holds it while members are fetched again.
   const fork = await evaluate(
     "fetch('/api/plugin/github/stack?number=71').then(r => r.json()).then(e => e.members.find(m => m.number === 7))",
+  );
+  check(
+    "another stack reaches the real server without interception",
+    fork?.number === 7 && !intercepted.has(`${base}/api/plugin/github/stack?number=71`),
+    JSON.stringify(fork),
   );
   const omissions = [7, 11, 12, 13, 14, 15];
   const omittedMembers = omissions.map((number, index) => ({ ...fork, number, place: index + 2 }));
