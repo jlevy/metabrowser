@@ -673,6 +673,13 @@ try {
     `document.querySelector('#tab-pulls .github-pulls-item[data-number="106"] .github-pull-file-row') !== null`,
     "#106's changed files are read",
   );
+  // The Pulls tab landed on #106 above, so its changed files are already read and Right
+  // draws them at once, under the open's animation: a row scrolled into view while it runs
+  // ends some 1,100 px from where it was put once the animation ends.
+  await waitFor(
+    `!document.querySelector('#tab-pulls .github-pulls-item[data-number="106"] .github-pull-files')?.getAnimations().some((animation) => animation.playState === "running")`,
+    "#106's changed files have opened",
+  );
   // The file tree draws the rows near the view, so the list is scrolled down to the file.
   await waitFor(
     `(async () => {
