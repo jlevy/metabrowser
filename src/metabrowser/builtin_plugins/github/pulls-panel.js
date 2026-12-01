@@ -2479,6 +2479,9 @@ export function createPullsController(deps, options = {}) {
     scheduleNext();
     askIfDue();
     prefetchAfterScan();
+    if (!shown && (filesHeldUntil === null || deps.now() >= filesHeldUntil)) {
+      prefetch(false, true);
+    }
     if (
       warmPaused &&
       list.envelope !== null &&
@@ -2745,14 +2748,21 @@ export function createPullsController(deps, options = {}) {
    * *filesAsk* is `sendFiles`'s: it sends nothing when it would repeat the last ask sent,
    * and, waiting behind the one on its way, it is checked again when that one answers.
    *
+   * Read ahead of the tab (`warming` while hidden but visible and online), a files ask names
+   * the rows the tab draws first, in its order, and no records, and asks only for the lists
+   * the repository store gives (`local`): a hidden tab spends no GitHub request, and a
+   * reader who opens it finds the rows' change lines drawn. In the quick demo the tab's rows were asked for only once it was shown, and their
+   * lines pended 0.3 to 1.3 s while the lane made them (2026-12-01).
+   *
    * @param {boolean} changed
    * @param {boolean} [filesAsk]
    * @returns {boolean} Whether a request was sent, or waits behind the one on its way.
    */
   function prefetch(changed, filesAsk = false) {
     const list = held();
+    const ahead = filesAsk && !shown && warming && !disposed && visible();
     if (
-      !live() ||
+      (!live() && !ahead) ||
       !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
@@ -2775,16 +2785,21 @@ export function createPullsController(deps, options = {}) {
     const near = neighbours();
     const top = pulls.slice(0, PREFETCH_TOP_ROWS);
     // The open row's record is the page's own refresh; its files are the tree under its row.
-    const records = [...new Set([...near, ...top])].filter((number) => number !== current);
+    const records = ahead
+      ? []
+      : [...new Set([...near, ...top])].filter((number) => number !== current);
     const listed = (/** @type {number} */ number) => rowFor(number) !== undefined;
-    const own = [
-      ...new Set([
-        ...restedRows.filter(listed),
-        ...(current === null ? [] : [current]),
-        ...near,
-        ...viewRows.filter(listed),
-      ]),
-    ];
+    // Read ahead, no row has been rested on or measured: the open row, then the tab's order.
+    const own = ahead
+      ? [...new Set([...(current === null ? [] : [current]), ...pulls])]
+      : [
+          ...new Set([
+            ...restedRows.filter(listed),
+            ...(current === null ? [] : [current]),
+            ...near,
+            ...viewRows.filter(listed),
+          ]),
+        ];
     // After the reader's own rows, the members the drawn stacks' lines wait for, which keep
     // a few places of their own (B2 of review B on #484).
     const members = (deps.stackFiles?.() ?? []).filter((number) => !own.includes(number));
@@ -2798,7 +2813,9 @@ export function createPullsController(deps, options = {}) {
     askChanged = changed;
     prefetching = true;
     void deps
-      .request("POST", PREFETCH_ROUTE, { body: { records, files, changed } })
+      .request("POST", PREFETCH_ROUTE, {
+        body: ahead ? { records, files, changed, local: true } : { records, files, changed },
+      })
       .then((response) => {
         // A lane started or joined: follow it, so the row it reads breathes while it does,
         // and a row whose files it will list waits for them on its change line.
@@ -2848,7 +2865,9 @@ export function createPullsController(deps, options = {}) {
    * report is read again while the lane runs or holds a queue, and only while shown.
    */
   async function readPrefetch() {
-    if (!coreLive() || !shown) {
+    // Hidden, an ask read ahead of the tab is followed too, so the lines it lists are read
+    // again; only a shown row breathes.
+    if (!coreLive()) {
       setPrefetchRows([]);
       return;
     }
@@ -2894,7 +2913,9 @@ export function createPullsController(deps, options = {}) {
       holdFiles();
     }
     setPrefetchRows(
-      running?.kind === "record" && typeof running.number === "number" ? [running.number] : [],
+      shown && running?.kind === "record" && typeof running.number === "number"
+        ? [running.number]
+        : [],
     );
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
     // Idle, every row still waiting for the lane reads its line again.
@@ -3008,6 +3029,7 @@ export function createPullsController(deps, options = {}) {
   function prefetchAfterScan() {
     const envelope = held().envelope;
     if (
+      !live() ||
       envelope === null ||
       envelope.state !== "current" ||
       envelope.refreshing ||

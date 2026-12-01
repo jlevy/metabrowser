@@ -1086,6 +1086,9 @@ that the click actually uses.
 A visible page names what the reader is likely to open next with `POST pulls-prefetch`
 (`pull_prefetch.py`), which replaces the repository’s lane queue; nothing on the server
 starts that work by itself, so a hidden or offline page spends nothing.
+A Pulls tab read ahead while hidden names the rows it draws first with `local`, which
+asks only for the lists the store gives: it names no record, and a list the store cannot
+give is skipped (`skipped:not_local`), so it spends no GitHub request either.
 The lane is one coordinator job per served repository that runs one item at a time, and
 every `gh` call it makes, the records and lists it starts among them, serves the
 `prefetch` lane of `gh_lanes.py` until a reader’s ask promotes the job.

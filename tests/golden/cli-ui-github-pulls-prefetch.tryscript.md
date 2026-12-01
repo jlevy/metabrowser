@@ -90,6 +90,32 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
     "hidden": 0,
     "offline": 0
   },
+  "readAhead": [
+    {
+      "records": [],
+      "files": [
+        120,
+        119,
+        118,
+        117,
+        116,
+        115,
+        114,
+        113,
+        112,
+        111,
+        110,
+        109,
+        108,
+        107,
+        106,
+        105
+      ],
+      "changed": false,
+      "local": true
+    }
+  ],
+  "hiddenNotReadAhead": 0,
   "firstRead": [
     "GET /api/plugin/github/pull?number=7"
   ],

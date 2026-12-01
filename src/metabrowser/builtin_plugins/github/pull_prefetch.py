@@ -192,7 +192,7 @@ MAX_RECENT: Final = 16
 # The numbers ``GET pull`` most recently answered, which ``changed`` adds.
 MAX_VIEWED: Final = 16
 _HOUR: Final = timedelta(hours=1)
-_FIELDS: Final = frozenset({"records", "files", "changed"})
+_FIELDS: Final = frozenset({"records", "files", "changed", "local"})
 
 type ItemKind = Literal["record", "files"]
 type PrefetchStart = Literal["started", "joined", "not_due", "deferred"]
@@ -210,6 +210,9 @@ class PrefetchRequest:
     records: tuple[int, ...] = ()
     files: tuple[int, ...] = ()
     changed: bool = False
+    # Only the lists the store gives: a page that reads ahead of a hidden tab asks for these,
+    # and spends no GitHub request on a list the store cannot give (`skipped:not_local`).
+    local: bool = False
 
 
 def _numbers(body: Mapping[str, object], name: str) -> tuple[int, ...]:
@@ -234,21 +237,26 @@ def prefetch_request(body: Mapping[str, object]) -> PrefetchRequest:
 
     if set(body) - _FIELDS:
         raise PrefetchRequestError(
-            'a prefetch request names only "records", "files", and "changed"'
+            'a prefetch request names only "records", "files", "changed", and "local"'
         )
     changed = body.get("changed", False)
     if not isinstance(changed, bool):
         raise PrefetchRequestError('"changed" is true or false')
-    return PrefetchRequest(_numbers(body, "records"), _numbers(body, "files"), changed)
+    local = body.get("local", False)
+    if not isinstance(local, bool):
+        raise PrefetchRequestError('"local" is true or false')
+    return PrefetchRequest(_numbers(body, "records"), _numbers(body, "files"), changed, local)
 
 
 @dataclass(frozen=True, slots=True)
 class Item:
-    """One thing to refresh. *named* says the page named it, so a missing record is read."""
+    """One thing to refresh. *named* says the page named it, so a missing record is read;
+    *local*, that only a list the store gives is wanted (`PrefetchRequest.local`)."""
 
     kind: ItemKind
     number: int
     named: bool = True
+    local: bool = False
 
 
 class ItemWire(TypedDict):
@@ -399,6 +407,9 @@ def _key(served: ServedPulls) -> str:
 
 
 def _items(lane: Lane, ask: PrefetchRequest) -> list[Item]:
+    if ask.local:
+        # Records come from GitHub, so an ask for what the store gives names none.
+        return [Item("files", number, local=True) for number in ask.files]
     records = [Item("record", number) for number in ask.records]
     if ask.changed:
         named = set(ask.records)
@@ -999,9 +1010,12 @@ async def _files(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcom
         return "skipped:not_due"
     # A list the store gives needs no GitHub and is not counted, so the governor is not
     # asked for it (review B1 of #737). One Git cannot give after all falls through to
-    # GitHub's, which `may_ask_github` admits as any list from GitHub is admitted.
+    # GitHub's, which `may_ask_github` admits as any list from GitHub is admitted, unless
+    # the ask wanted only what the store gives.
     # When the list was counted toward the hour's cap, which a preempted job gives back.
     counted: list[datetime] = []
+    if local is None and item.local:
+        return "skipped:not_local"
     if local is None:
         admitted = await _admit_from_github(host, lane)
         if isinstance(admitted, str):
@@ -1011,6 +1025,9 @@ async def _files(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcom
     refused: list[ItemOutcome] = []
 
     async def may_ask_github() -> bool:
+        if item.local:
+            refused.append("skipped:not_local")
+            return False
         admitted = await _admit_from_github(host, lane)
         if isinstance(admitted, str):
             refused.append(admitted)

@@ -351,6 +351,31 @@ function pageRig(page, envelope) {
   // A scan still running asks nothing of its own, but a reader's landing still does.
   assert.deepEqual(quiet, { refreshing: 1, failed: 0, hidden: 0, offline: 0 });
 
+  // Read ahead of the tab while it is hidden: one files ask for the rows it draws first, in
+  // its order, with no records, and the same ask is not sent again by the next poll. A
+  // hidden panel not read ahead asks nothing.
+  const ahead = panelRig(panel);
+  await ahead.controller.start({ shown: false, refreshAhead: true });
+  await settle();
+  await ahead.controller.onVisibilityChange();
+  await settle();
+  facts.readAhead = ahead.prefetches;
+  assert.equal(ahead.prefetches.length, 1, "read ahead, the tab's first rows are asked for once");
+  assert.deepEqual(ahead.prefetches[0].records, []);
+  assert.equal(ahead.prefetches[0].changed, false);
+  assert.equal(ahead.prefetches[0].local, true, "a hidden tab spends no GitHub request");
+  assert.deepEqual(
+    ahead.prefetches[0].files,
+    Array.from({ length: panel.PREFETCH_FILES }, (_, index) => 120 - index),
+  );
+  ahead.controller.dispose();
+  const parked = panelRig(panel);
+  await parked.controller.start({ shown: false });
+  await settle();
+  facts.hiddenNotReadAhead = parked.prefetches.length;
+  assert.equal(facts.hiddenNotReadAhead, 0);
+  parked.controller.dispose();
+
   // ── The pull-request page ───────────────────────────────────
 
   const { describePull, SLOW_POLL_MS } = pageModule;

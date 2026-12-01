@@ -1006,7 +1006,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "cachedPastPartialCohort": 24,
         "cachedAfterReconnect": 24,
         "completedBeforeDisconnect": 8,
-        "backgroundRequestsAfterCompletion": 17,
+        "backgroundRequestsAfterCompletion": 18,
         # A batch no answer ever comes for: each lane passes over it after two attempts,
         # 1 s apart, which once stalled at 8 of 24 rows. The walk returns to it after its
         # pass once its 30 s have passed: at 41 s, not at the visible lane's 34 s.
