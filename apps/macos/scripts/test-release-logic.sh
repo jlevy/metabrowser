@@ -966,7 +966,8 @@ fi
 for change in '.assets += [{name: "Unexpected.dmg"}]' '.assets |= .[:1]' '.assets[1] = .assets[0]' \
   '.assets += [{name: "metabrowser-demo.gif"}]' \
   '.assets += [{name: "metabrowser-demo.mp4"}]' \
-  '.assets += [{name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.mp4"}, {name: "Unexpected.dmg"}]'; do
+  '.assets += [{name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.mp4"}, {name: "Unexpected.dmg"}]' \
+  '.assets += [{name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.webp"}, {name: "metabrowser-demo.mp4"}]'; do
   run release_facts "$release_tag" "$image_name" "$image_name.sha256" \
     <<<"$(release_json "$release_tag" true false "sha256:$image_sha" | jq "$change")"
   if ((status != 0)) && said "must attach exactly $image_name and $image_name.sha256"; then
@@ -975,14 +976,16 @@ for change in '.assets += [{name: "Unexpected.dmg"}]' '.assets |= .[:1]' '.asset
     fail "an unexpected asset set passed ($change): $(cat "$work/out")"
   fi
 done
-demo_change='.assets += [{name: "metabrowser-demo.mp4", digest: "sha256:1"}, {name: "metabrowser-demo.gif", digest: "sha256:2"}]'
-run release_facts "$release_tag" "$image_name" "$image_name.sha256" \
-  <<<"$(release_json "$release_tag" true false "sha256:$image_sha" | jq "$demo_change")"
-if ((status == 0)) && grep -q "digest $image_name=sha256:$image_sha" "$work/out"; then
-  pass "a draft that also attaches the README's demo, both its assets, is admitted"
-else
-  fail "the demo's two assets were refused: $(cat "$work/out")"
-fi
+for demo_image in metabrowser-demo.gif metabrowser-demo.webp; do
+  demo_change=".assets += [{name: \"metabrowser-demo.mp4\", digest: \"sha256:1\"}, {name: \"$demo_image\", digest: \"sha256:2\"}]"
+  run release_facts "$release_tag" "$image_name" "$image_name.sha256" \
+    <<<"$(release_json "$release_tag" true false "sha256:$image_sha" | jq "$demo_change")"
+  if ((status == 0)) && grep -q "digest $image_name=sha256:$image_sha" "$work/out"; then
+    pass "a draft that also attaches the README's demo ($demo_image and its video) is admitted"
+  else
+    fail "the demo's two assets ($demo_image) were refused: $(cat "$work/out")"
+  fi
+done
 
 sums_digest="sha256:$(shasum -a 256 "$downloads/$image_name.sha256" | cut -d' ' -f1)"
 if [[ -z "$(github_digest_problem "$downloads/$image_name.sha256" "$sums_digest")" &&

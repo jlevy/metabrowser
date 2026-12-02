@@ -16,7 +16,7 @@ import pytest
 from devtools import demo_video
 from devtools.demo_video import (
     DECLARATION,
-    IMAGE_NAME,
+    IMAGE_NAMES,
     README,
     VIDEO_NAME,
     Asset,
@@ -32,6 +32,8 @@ from devtools.demo_video import (
 ROOT = Path(__file__).resolve().parents[1]
 GIF = b"GIF89a" + bytes(range(200))
 MP4 = b"\x00\x00\x00\x18ftypisom" + bytes(range(150))
+WEBP = b"RIFF\x00\x01\x00\x00WEBPVP8X" + bytes(range(100))
+IMAGE_NAME = IMAGE_NAMES[".gif"]
 TAG = "macos-v0.1.0"
 
 
@@ -112,9 +114,10 @@ def test_a_declaration_round_trips() -> None:
         (lambda d: d.pop("release"), "missing release"),
         (lambda d: d.update(note="x"), "extra note"),
         (lambda d: d.update(release="0.1.0"), "must be a tag"),
-        (lambda d: d.update(release="v0.1.0"), "must be a tag"),
+        (lambda d: d.update(release="v0.1"), "must be a tag"),
         (lambda d: d["assets"].pop("video"), "missing video"),
-        (lambda d: d["assets"]["image"].update(name="demo.gif"), "must be 'metabrowser-demo.gif'"),
+        (lambda d: d["assets"]["image"].update(name="demo.gif"), "must be one of"),
+        (lambda d: d["assets"]["video"].update(name="metabrowser-demo.gif"), "must be one of"),
         (lambda d: d["assets"]["video"].update(size=True), "positive integer"),
         (lambda d: d["assets"]["video"].update(size=0), "positive integer"),
         (lambda d: d["assets"]["image"].update(sha256="ABC"), "64 lowercase hex"),
@@ -132,8 +135,8 @@ def test_a_declaration_is_parsed_strictly(
 
 def test_the_app_release_check_admits_the_same_asset_names() -> None:
     script = (ROOT / "apps/macos/scripts/check-release-lib.sh").read_text(encoding="utf-8")
-    names = dict(re.findall(r"^demo_(image|video)=(\S+)$", script, re.MULTILINE))
-    assert names == {"image": IMAGE_NAME, "video": VIDEO_NAME}
+    names = dict(re.findall(r"^demo_(gif|webp|video)=(\S+)$", script, re.MULTILINE))
+    assert names == {"gif": IMAGE_NAMES[".gif"], "webp": IMAGE_NAMES[".webp"], "video": VIDEO_NAME}
 
 
 # ── The README ──────────────────────────────────────────────────────────────────────────
@@ -232,6 +235,27 @@ def test_publish_attaches_to_the_draft_and_writes_the_declaration(checkout: Path
     assert readme_problems((checkout / README).read_text(), DEMO) == []
 
 
+def test_publish_attaches_to_a_published_cli_release(checkout: Path) -> None:
+    gh = FakeGh({"v0.15.0": draft(is_draft=False)})
+    declaration = publish(checkout, "v0.15.0", checkout / "take.gif", checkout / "take.mp4", gh=gh)
+    assert declaration == Declaration("v0.15.0", DEMO.image, DEMO.video)
+    assert sorted(gh.uploads) == [IMAGE_NAME, VIDEO_NAME]
+    assert demo_video.main(["check", "--release"], root=checkout, gh=gh) == 1  # no embed yet
+    (checkout / README).write_text(embed_markdown(declaration) + "\n")
+    assert demo_video.main(["check", "--release"], root=checkout, gh=gh) == 0
+
+
+def test_publish_takes_a_webp_and_points_the_readme_at_it(checkout: Path) -> None:
+    (checkout / "take.webp").write_bytes(WEBP)
+    (checkout / README).write_text(embed_markdown(DEMO) + "\n")
+    gh = FakeGh({TAG: draft()})
+    declaration = publish(checkout, TAG, checkout / "take.webp", checkout / "take.mp4", gh=gh)
+    assert declaration.image == asset(IMAGE_NAMES[".webp"], WEBP)
+    assert sorted(gh.uploads) == [VIDEO_NAME, IMAGE_NAMES[".webp"]]
+    assert parse_declaration((checkout / DECLARATION).read_text()) == declaration
+    assert readme_problems((checkout / README).read_text(), declaration) == []
+
+
 def test_publish_again_uploads_nothing(checkout: Path) -> None:
     gh = FakeGh({TAG: draft(attached(DEMO.image), attached(DEMO.video))})
     assert publish(checkout, TAG, checkout / "take.gif", checkout / "take.mp4", gh=gh) == DEMO
@@ -247,7 +271,6 @@ def test_publish_leaves_a_readme_without_a_demo_for_a_person(checkout: Path) -> 
 @pytest.mark.parametrize(
     ("releases", "message"),
     [
-        ({TAG: draft(is_draft=False)}, "is published"),
         (
             {TAG: draft({**attached(DEMO.image), "size": 7})},
             "already holds metabrowser-demo.gif with other bytes",
@@ -271,7 +294,13 @@ def test_publish_refuses_what_it_must_not_change(
 
 def test_publish_refuses_a_file_of_the_wrong_kind(checkout: Path) -> None:
     gh = FakeGh({TAG: draft()})
+    (checkout / "wrong.gif").write_bytes(MP4)
+    (checkout / "wrong.webp").write_bytes(GIF)
     with pytest.raises(DemoError, match="is not a GIF"):
+        publish(checkout, TAG, checkout / "wrong.gif", checkout / "take.mp4", gh=gh)
+    with pytest.raises(DemoError, match="is not a WebP"):
+        publish(checkout, TAG, checkout / "wrong.webp", checkout / "take.mp4", gh=gh)
+    with pytest.raises(DemoError, match="must be one of"):
         publish(checkout, TAG, checkout / "take.mp4", checkout / "take.mp4", gh=gh)
     with pytest.raises(DemoError, match="no ftyp box"):
         publish(checkout, TAG, checkout / "take.gif", checkout / "take.gif", gh=gh)

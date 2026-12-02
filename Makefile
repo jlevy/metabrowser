@@ -207,10 +207,10 @@ ci-report:
 
 # The README's demo video, hosted on a release and declared in images/metabrowser-demo.json
 # (devtools/demo_video.py; docs/publishing.md, "The Demo Video"). `release-demo` attaches
-# a recording to the draft release RELEASE and writes the declaration; `demo-check`, which
+# a recording to the release RELEASE and writes the declaration; `demo-check`, which
 # lint runs, holds the README to the declaration offline; `demo-check-release` reads the
-# release and requires the declared bytes:
-#   make release-demo RELEASE=macos-v0.1.0 DEMO_IMAGE=<the GIF> DEMO_VIDEO=<the MP4>
+# published release and requires the declared bytes:
+#   make release-demo RELEASE=v0.15.0 DEMO_IMAGE=<the .gif or .webp> DEMO_VIDEO=<the MP4>
 .PHONY: release-demo demo-check demo-check-release
 release-demo:
 	$(UV_RUN) python -m devtools.demo_video publish --release "$(RELEASE)" \

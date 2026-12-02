@@ -306,29 +306,34 @@ checklist names in order; the runbook has the commands.
 ### The Demo Video
 
 The README opens with a demo of the app, and neither of its files is committed.
-The GIF the README shows and the MP4 it links to are assets of the app release that
-recorded them, `metabrowser-demo.gif` and `metabrowser-demo.mp4`.
+The image the README shows (`metabrowser-demo.gif` or `metabrowser-demo.webp`) and the
+MP4 it links to (`metabrowser-demo.mp4`) are assets of the release that holds the
+recording: the first recording is on the CLI’s `v0.15.0`, and a re-record goes on the
+release it is made for.
 `images/metabrowser-demo.json` declares that release and each asset’s size and SHA-256,
 and the README names the tag in both URLs, so an old commit’s README keeps its own
 recording. GitHub serves a release asset as a download, which a README can show as an
-image but cannot play as a video, so the GIF is embedded and the MP4 only linked.
+image but cannot play as a video, so the image is embedded and the MP4 only linked.
 [The plan](project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md)
 has the reasons.
 
-A release that records a new demo attaches it to its draft, before the owner publishes
-it, so the flow holds once releases are immutable:
+Attach a recording to the release by its tag, with the owner’s yes:
 
 ```shell
-make release-demo RELEASE=macos-vX.Y.Z DEMO_IMAGE=<the GIF> DEMO_VIDEO=<the MP4>
+make release-demo RELEASE=<the tag> DEMO_IMAGE=<the .gif or .webp> DEMO_VIDEO=<the MP4>
 ```
 
-It refuses a release that is not a draft, and an asset of the same name with other
-bytes, which `gh release delete-asset` removes from a draft.
+An app release takes it on its draft, before the owner publishes it, so the flow holds
+once releases are immutable.
+A CLI release is created published, so it takes the recording only while it is mutable.
+The command never creates, publishes, or deletes a release, and never replaces an asset:
+it refuses one of the same name with other bytes, which `gh release delete-asset`
+removes from a mutable release.
 It uploads the files under their asset names, requires GitHub’s recorded size and digest
 to match, writes the declaration, and points the README’s demo URLs at the release; for
 the first demo it prints the embed to put in the README instead.
-`make macos-check-release` admits the two demo assets, both or neither, and leaves their
-bytes to `make demo-check-release`, which reads the declared release.
+`make macos-check-release` admits the demo’s image and video, both or neither, and
+leaves their bytes to `make demo-check-release`, which reads the declared release.
 That check fails while the release is a draft, whose assets nobody else can read: commit
 the declaration and the README once the owner has published it, so `main` never shows a
 broken image. `make lint-check` runs `make demo-check`, which needs no network: the
