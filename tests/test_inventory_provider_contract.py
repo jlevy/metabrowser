@@ -213,6 +213,58 @@ def test_architecture_document_registers_every_provider_conformance_case() -> No
     assert documented - registry == set(), "documented rows that are not conformance cases"
 
 
+def _registering_decorator(node: ast.expr) -> bool:
+    """Whether `node` is `@pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)`."""
+
+    return (
+        isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "pytest.mark.parametrize"
+        and not node.keywords
+        and len(node.args) == 2
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "provider_factory"
+        and isinstance(node.args[1], ast.Name)
+        and node.args[1].id == "PROVIDER_FACTORIES"
+    )
+
+
+def test_every_use_of_the_provider_factories_registers_a_conformance_case() -> None:
+    """Only the registering decorator, on a module-level `test_` function, may name
+    `PROVIDER_FACTORIES`, so no case can run against every provider without registering.
+
+    A keyword or unpacked parametrization, a method on a test class, or a fixture over
+    the factories would each run against every provider while the registry, which reads
+    module-level functions' marks, missed it.
+    """
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    allowed: set[int] = set()
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign | ast.Assign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "PROVIDER_FACTORIES" for t in targets):
+                allowed.update(id(t) for t in targets)
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            for decorator in node.decorator_list:
+                if _registering_decorator(decorator):
+                    assert isinstance(decorator, ast.Call)
+                    allowed.add(id(decorator.args[1]))
+        if isinstance(node, ast.FunctionDef) and node.name == "_is_factory_parametrized":
+            allowed.update(
+                id(name)
+                for name in ast.walk(node)
+                if isinstance(name, ast.Name) and name.id == "PROVIDER_FACTORIES"
+            )
+    stray = sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id == "PROVIDER_FACTORIES"
+        and id(node) not in allowed
+    )
+    assert stray == [], f"PROVIDER_FACTORIES used outside the registering decorator: {stray}"
+
+
 def test_lifecycle_transition_graph_is_explicit_and_terminal() -> None:
     assert set(ALLOWED_PHASE_TRANSITIONS) == set(LifecyclePhase)
     assert ALLOWED_PHASE_TRANSITIONS[LifecyclePhase.STOPPED] == frozenset()
@@ -1305,6 +1357,7 @@ def test_provider_budget_stop_is_explicit_and_absence_remains_unknown(
             presence = {
                 name: cast("EntryProjection", result.projection(name)).presence for name in names
             }
+            assert retained, "a budget-stopped catalog retained no file to refresh"
             (tmp_path / min(retained)).write_text("updated", encoding="utf-8")
             retained_receipt = await handle.refresh(
                 RefreshRequest(observations=(RefreshObservation(path=min(retained)),))
@@ -1328,7 +1381,7 @@ def test_provider_budget_stop_is_explicit_and_absence_remains_unknown(
     )
     assert state.phase is LifecyclePhase.STOPPED
     assert state.coverage == Coverage(complete=False, reason=CoverageReason.BUDGET)
-    assert IssueCode.RESOURCE_BUDGET in {issue.code for issue in state.issues}
+    assert {issue.code for issue in state.issues} == {IssueCode.RESOURCE_BUDGET}
     assert len(retained) == files_indexed == max_files
     assert presence == {
         name: EntryPresence.PRESENT if name in retained else EntryPresence.UNKNOWN for name in names
@@ -1634,7 +1687,30 @@ def test_provider_applies_work_bounds_to_continuation_pages(
                 assert isinstance(
                     whole, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
                 )
-                assert whole.next_page is None
+                whole_rows = list(_page_rows(whole))
+                whole_after = whole.next_page
+                for _page in range(files):
+                    if whole_after is None:
+                        break
+                    more = await handle.read(
+                        ReadRequest(
+                            queries=(
+                                replace(
+                                    _page_query(kind, max_rows=files + 1, after=whole_after),
+                                    query_id="whole",
+                                ),
+                            ),
+                            at_version=first.version,
+                        )
+                    )
+                    more_page = more.projection("whole")
+                    assert isinstance(
+                        more_page,
+                        (DirectoryProjection, FilteredTreeProjection, CatalogProjection),
+                    )
+                    whole_rows.extend(_page_rows(more_page))
+                    whole_after = more_page.next_page
+                assert whole_after is None, f"the {kind} unpaged answer did not end"
                 after = first_page.next_page
                 assert after is not None
 
@@ -1669,7 +1745,7 @@ def test_provider_applies_work_bounds_to_continuation_pages(
                     rows.extend(page_rows)
                     after = page.next_page
                 assert after is None, f"the {kind} pages did not end"
-                assert rows == list(_page_rows(whole)), kind
+                assert rows == whole_rows, kind
         finally:
             await handle.close()
 
@@ -1684,9 +1760,12 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
     """A query that cannot finish within `max_work` answers the typed limit, never a
     partial value of its ordinary type, and the read reports what the refusals charged.
 
-    How much a refusal is charged is the provider's, within its bound, which
-    `QueryLimitProjection` enforces; the Python provider's charges are pinned in
-    `tests/test_python_inventory_provider.py`.
+    Each query here must return all six files, so no provider can answer it within two
+    rows of work: the refusal follows from `rows_returned <= rows_visited`, not from what
+    a query is charged. How much a refusal is charged is the provider's, within its
+    bound, which `QueryLimitProjection` enforces; the contract states no charge for a
+    roll-up or navigation tally, so their refusals, and the Python provider's charges,
+    are pinned in `tests/test_python_inventory_provider.py`.
     """
 
     for index in range(6):
@@ -1701,10 +1780,8 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
         queries = (
             DirectoryQuery(query_id="directory", max_depth=1, max_work=2),
             FilteredTreeQuery(query_id="filtered", max_depth=1, max_work=2),
-            RollupQuery(query_id="rollup", max_work=2),
-            NavigationQuery(query_id="navigation", max_work=2),
-            RecentQuery(query_id="recent", max_rows=1, as_of_ns=1, max_work=2),
-            CatalogQuery(query_id="catalog", max_rows=1, max_work=2),
+            RecentQuery(query_id="recent", max_rows=6, as_of_ns=1, max_work=2),
+            CatalogQuery(query_id="catalog", max_rows=6, max_work=2),
         )
         try:
             result = await handle.read(ReadRequest(queries=queries))
