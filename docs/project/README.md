@@ -74,6 +74,9 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
+  cache size and recorded age, preview selected removals, and clean an idle cache from
+  the CLI.
 - [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
   a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
   repositories’ demo release paths, into one standalone toolkit that keeps demo media

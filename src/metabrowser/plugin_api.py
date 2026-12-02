@@ -61,6 +61,7 @@ from metabrowser.source import (
     source_capabilities,
     stat_content,
 )
+from metabrowser.storage_lease import bound_cache_worker
 from metabrowser.table_source import (
     MAX_SAFE_INTEGER,
     TABLE_CARD_MAX_FIELDS,
@@ -215,9 +216,9 @@ def plugin_cache_directory(plugin_name: str) -> Path:
 
     The directory is ``plugins/<plugin_name>`` under the application cache root
     (``METABROWSER_CACHE_DIR``, ``XDG_CACHE_HOME/metabrowser``, or
-    ``~/.cache/metabrowser``). It is a cache: Metabrowser never reads it, a user may
-    delete it at any time, and a plugin keys what it stores by what it was computed
-    from, so a stale or missing entry is recomputed rather than trusted. Raises
+    ``~/.cache/metabrowser``). A plugin keys what it stores by what it was computed
+    from, so a stale or missing entry is recomputed. The runtime retains the shared
+    cache lease after this call, including while the plugin is idle. Raises
     ``ValueError`` for a name that is not a plugin name, and
     :class:`PluginCacheUnavailableError` when no cache root is configured or it cannot
     be kept owner-only. Blocking: call it off the event loop.
@@ -226,20 +227,27 @@ def plugin_cache_directory(plugin_name: str) -> Path:
         raise ValueError(f"not a plugin name: {plugin_name!r}")
     # Imported here: a bare ``import metabrowser`` does not otherwise load the storage
     # helpers, and the CLI's startup-import tests hold it to that.
+    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, open_plugin_cache
     from metabrowser.home import (
         PrivateStorageError,
         StorageDirectoryError,
         application_cache,
         ensure_private_directory,
-        ensure_storage_root,
     )
 
     try:
         home = application_cache()
-        ensure_storage_root(home)
+        open_plugin_cache(home)
         return ensure_private_directory(home, f"plugins/{plugin_name}")
-    except (PrivateStorageError, StorageDirectoryError) as exc:
+    except (
+        FutureLayoutFormatError,
+        LayoutError,
+        PrivateStorageError,
+        StorageDirectoryError,
+    ) as exc:
         raise PluginCacheUnavailableError(str(exc)) from exc
+    except OSError as exc:
+        raise PluginCacheUnavailableError("could not open the plugin cache directory") from exc
 
 
 __all__ = [
@@ -301,6 +309,7 @@ __all__ = [
     "TableSourceError",
     "UnsupportedSourceCapabilityError",
     "blob_cell",
+    "bound_cache_worker",
     "coerce_filter_value",
     "content_generation",
     "create_parser",

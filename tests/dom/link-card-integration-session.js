@@ -171,13 +171,10 @@ async function unlistedFiles() {
     await page.point(time + 800, page.body);
     time += 1000;
   }
-  const [listed] = links.filter((link) => link.name.startsWith("listed "));
-  const where = cards[listed.name]?.split(" | ").slice(1).join(" | ");
-  assert(where, `a listed file's card said nothing of where it opens: ${cards[listed.name]}`);
   for (const link of links) {
     assert(
-      cards[link.name] === `${link.target.target.path} | ${where}`,
-      `${link.name}'s card is not a listed file's: ${cards[link.name]}`,
+      cards[link.name] === link.target.target.path,
+      `${link.name}'s card did not identify its file: ${cards[link.name]}`,
     );
   }
   return page.log;
@@ -241,13 +238,13 @@ async function imageInLink() {
   return page.log;
 }
 
-/** A link to another site: one line saying where it goes, in a new tab as the text opens it. */
+/** A link to another site shows its destination. */
 async function outside() {
   const page = createPage();
   const { anchors } = page.text(["elsewhere", "https://example.com/elsewhere"]);
   await page.point(0, anchors.elsewhere);
   const seen = await page.look(320);
-  assert(seen === "Opens example.com in a new tab", `an outside link's card said ${seen}`);
+  assert(seen === "example.com/elsewhere", `an outside link's card said ${seen}`);
   assert(!page.log.some((entry) => entry.read), "a rest on an outside link read something");
   return page.log;
 }

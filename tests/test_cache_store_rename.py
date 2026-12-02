@@ -100,7 +100,7 @@ OLD_NAMES: dict[str, Callable[[str], bool]] = {
     "f02": is_f02_store_key,
 }
 # What a home of each format migrates through to reach the current one.
-CHAINS: dict[str, tuple[str, ...]] = {"f01": ("f02", "f03"), "f02": ("f03",)}
+CHAINS: dict[str, tuple[str, ...]] = {"f01": ("f02", "f03", "f04"), "f02": ("f03", "f04")}
 SOURCES_OF_THE_HOME = (FLASK_HTTPS, FLASK_SSH, CLICK)
 
 
@@ -196,7 +196,7 @@ def test_an_old_home_has_its_stores_renamed_and_moved_where_they_stand(
     assert outcome.previous_format == old_format
     assert outcome.migrated_through == CHAINS[old_format]
     layout = read_layout(home)
-    assert layout is not None and layout.format == "f03"
+    assert layout is not None and layout.format == "f04"
     flask = home / store_directory(FLASK_STORE.key)
     assert flask.is_dir()
     assert (flask / pack).read_bytes() == b"PACK"
@@ -330,7 +330,7 @@ def test_an_entry_the_migration_cannot_read_is_named_and_skipped(
     with caplog.at_level(logging.WARNING, logger="metabrowser.cache.store_rename"):
         outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
     assert FLASK_STORE.key in _names(home)
     # The stray file is kept, under the name it had, with the entries nothing recognises.
     assert stray in _names(home) and (home / REPOSITORY_STORES / stray).is_file()
@@ -363,7 +363,7 @@ def test_two_opens_of_an_old_home_at_once_migrate_it_once(tmp_path: Path, old_fo
     with ThreadPoolExecutor(2) as pool:
         formats = list(pool.map(open_together, range(2)))
 
-    assert formats == ["f03", "f03"]
+    assert formats == ["f04", "f04"]
     assert _names(home) == {FLASK_STORE.key, ORPHAN_STORE.key}
     assert (home / store_directory(FLASK_STORE.key)).stat().st_ino == inode
 
@@ -406,7 +406,7 @@ def test_an_interrupted_migration_resumes_with_what_is_left(
 
     outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
     assert _names(home) == {FLASK_STORE.key, ORPHAN_STORE.key}
     assert _source_names(home) == {source.slug for source in SOURCES_OF_THE_HOME}
     assert not (home / LEGACY_REPOSITORY_STORES).exists()
@@ -431,7 +431,7 @@ def test_a_chain_interrupted_between_its_two_steps_resumes(tmp_path: Path) -> No
 
     outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.previous_format == "f02" and outcome.migrated_through == ("f03",)
+    assert outcome.previous_format == "f02" and outcome.migrated_through == ("f03", "f04")
     assert _names(home) == {FLASK_STORE.key, ORPHAN_STORE.key}
     assert _source_names(home) == {source.slug for source in SOURCES_OF_THE_HOME}
 
@@ -551,7 +551,7 @@ def test_a_migration_waits_while_an_earlier_release_fetches_into_a_store(
 
     outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
     assert _names(home) == {FLASK_STORE.key, ORPHAN_STORE.key}
 
 
@@ -563,7 +563,7 @@ def test_an_old_lock_file_nobody_holds_does_not_stop_the_migration(
 
     outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
 
 
 @posix_only
@@ -673,7 +673,7 @@ def test_a_source_every_name_of_which_another_holds_is_left_and_the_rest_migrate
     with caplog.at_level(logging.WARNING, logger="metabrowser.cache.store_rename"):
         outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
     assert (home / SOURCES / legacy_slug(FLASK_HTTPS)).is_dir()
     assert f"every slug of which another source holds: {legacy_slug(FLASK_HTTPS)}" in caplog.text
     assert {FLASK_SSH.slug, CLICK.slug} <= _source_names(home)
@@ -723,7 +723,7 @@ def test_an_entry_the_filesystem_refuses_to_move_is_left_and_the_rest_migrate(
     with caplog.at_level(logging.WARNING, logger="metabrowser.cache.store_rename"):
         outcome = migrate_layout(home, version="0.13.0")
 
-    assert outcome.layout.format == "f03"
+    assert outcome.layout.format == "f04"
     assert (home / LEGACY_REPOSITORY_STORES / refused).is_dir()
     assert ORPHAN_STORE.key in _names(home)
     assert f"could not move: {refused}" in caplog.text
@@ -776,7 +776,7 @@ def test_a_migration_run_alone_makes_the_repos_directory_it_moves_into(
 
 
 @posix_only
-def test_a_home_already_at_f03_is_left_as_it_is(tmp_path: Path) -> None:
+def test_current_store_names_are_left_as_they_are(tmp_path: Path) -> None:
     home = tmp_path / "home"
     build_populated_home(home)
     before = (_names(home), _source_names(home))
@@ -827,7 +827,7 @@ def test_a_released_home_is_a_cache_hit_after_the_migration_and_never_a_new_clon
     assert second.git_dir == first.git_dir and second.git_dir.is_dir()
     assert second.git_dir.stat().st_ino == inode
     assert not second.fetched
-    assert read_layout(home) == CacheLayout(format="f03", created_by="0.12.0")
+    assert read_layout(home) == CacheLayout(format="f04", created_by="0.12.0")
     assert old[first.store_key] not in _names(home)
     git(second.git_dir, "rev-parse", "HEAD")
     found = cached_source(source, home)

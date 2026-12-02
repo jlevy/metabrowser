@@ -131,8 +131,8 @@ $ node tests/dom/link-preview-loader-session.js
    "sees": null
   },
   {
-   "at": 1350,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 1570,
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
@@ -145,7 +145,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 2200,
-   "sees": "Opens example.com | “A page elsewhere”",
+   "sees": "example.com/elsewhere | “A page elsewhere”",
    "on": "elsewhere"
   },
   {
@@ -158,7 +158,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 3000,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs folder"
   },
   {
@@ -197,7 +197,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 420,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens",
    "on": "#12"
   }
  ],
@@ -232,8 +232,8 @@ $ node tests/dom/link-preview-loader-session.js
    "pointer": "the guide"
   },
   {
-   "at": 1400,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 1570,
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -272,8 +272,8 @@ $ node tests/dom/link-preview-loader-session.js
    "pointer": "the guide"
   },
   {
-   "at": 1600,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 1770,
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -319,8 +319,8 @@ $ node tests/dom/link-preview-loader-session.js
    "loaded": "link-previews"
   },
   {
-   "at": 1400,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 1570,
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
@@ -431,8 +431,8 @@ $ node tests/dom/link-preview-loader-session.js
    "loaded": "link-previews"
   },
   {
-   "at": 1600,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 1770,
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -486,7 +486,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 350,
-   "sees": "Opens example.com | “About elsewhere”",
+   "sees": "example.com/elsewhere | “About elsewhere”",
    "on": "elsewhere"
   },
   {
@@ -546,7 +546,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1600,
-   "sees": "Opens example.com | “About a scheme-relative address”",
+   "sees": "example.com/docs | “About a scheme-relative address”",
    "on": "a scheme-relative address"
   },
   {
@@ -559,7 +559,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 2600,
-   "sees": "Opens example.com | “About another scheme and no slashes”",
+   "sees": "example.com | “About another scheme and no slashes”",
    "on": "another scheme and no slashes"
   }
  ],
@@ -597,7 +597,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1350,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs folder"
   }
  ],
@@ -629,21 +629,21 @@ $ node tests/dom/link-preview-loader-session.js
    "loaded": "link-previews"
   },
   {
-   "at": 400,
-   "sees": "docs/guide.md | “How to start” | Opens here in Metabrowser",
+   "at": 595,
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
-   "at": 400,
+   "at": 595,
    "listeners": 2
   },
   {
-   "at": 400,
+   "at": 595,
    "registered": "elsewhere",
    "card": true
   },
   {
-   "at": 400,
+   "at": 595,
    "listeners": 2
   },
   {
@@ -656,7 +656,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1200,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs folder"
   },
   {
@@ -665,7 +665,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1800,
-   "sees": "Opens example.com",
+   "sees": "example.com/elsewhere",
    "on": "elsewhere"
   }
  ],
@@ -855,7 +855,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1600,
-   "sees": "docs/guide.md | “How to set it up” | Opens here in Metabrowser",
+   "sees": "docs/guide.md",
    "on": "Setup"
   },
   {
@@ -1048,6 +1048,7 @@ $ node tests/dom/link-preview-loader-session.js
   }
  ]
 }
+? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

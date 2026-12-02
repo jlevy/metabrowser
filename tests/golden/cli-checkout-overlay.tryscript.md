@@ -131,7 +131,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -192,7 +192,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -673,7 +673,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",

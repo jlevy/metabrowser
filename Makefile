@@ -249,6 +249,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cache_store_rename.py \
 	tests/test_cli_acquire.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_git_pin_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cache_update.py \
@@ -392,6 +393,7 @@ GOLDEN_DRIVERS := \
 	tests/test_cli_inventory_moved_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_cache_recovery_golden.py \
 	tests/test_cli_live_acquire_golden.py \
 	tests/test_cli_git_pin_golden.py \
