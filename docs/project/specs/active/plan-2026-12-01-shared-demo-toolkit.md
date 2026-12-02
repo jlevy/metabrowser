@@ -111,16 +111,46 @@ These were checked on 2026-12-01 and set the publishing design:
 - GitHub’s Markdown render leaves `github.com` image URLs unproxied, so camo’s 5 MiB
   limit on proxied images does not apply.
   github.com’s content security policy allows that host for images but not for media.
-- A GIF served with those headers plays inside `<img>` in Chromium (tested).
-  For WebP, Chromium’s, Gecko’s, and WebKit’s image decoders choose the format from the
-  bytes, so it should play the same way; that is still to test, with Safari and Firefox.
+- An animated WebP and a GIF served with those headers both play inside `<img>` in
+  Chromium, in WebKit (a `WKWebView` on macOS 26), and in Firefox 160. This was tested
+  with the demo uploaded to Metabrowser’s `v0.15.0` release.
+- npm renders READMEs with GitHub’s pipeline, which leaves `github.com` URLs unproxied,
+  and its image policy allows any host, so release assets load there too.
+  PyPI proxies every README image through pypi-camo, a fork of go-camo
+  ([pypi/camo](https://github.com/pypi/camo), `pkg/camo/proxy.go`), which answers 400 to
+  any response whose type is not `image/*`. So a release-asset image is broken on PyPI:
+  read from the source, not tested live.
 - A `<video>` that points at a release asset is removed, and GitHub never autoplays
   video, so the MP4 is a link.
-- GitHub keeps `<picture>` with a `type="image/webp"` source and a GIF `<img>`. Every
-  current browser plays animated WebP, and the GIF covers the rest.
-- Most popular projects still embed a GIF, often 2–11 MB; animated WebP is rare but
-  works. A draft release’s assets are not public, so a declaration names assets only on a
+- GitHub keeps `<picture>`, `<source type>`, and `<source media>` with
+  `prefers-color-scheme` and `prefers-reduced-motion`. It strips `srcset` descriptors,
+  `sizes`, `loading`, and `style`, and turns `height` into `max-height`.
+- GitHub adds its play and pause control only to a bare GIF `<img>`, never to WebP or to
+  an image inside `<picture>`.
+- Outside a repository page, as on npm, GitHub’s render wraps an `<img>` in a link.
+  An `<a>` around a `<picture>` then moves the `<img>` out of it, which orphans the WebP
+  source, so the embed never sits inside a link.
+- PyPI keeps `<picture>` but strips `<source>`, so it always shows the `<img>`.
+- A draft release’s assets are not public, so a declaration names assets only on a
   published release.
+- Files attached through the web editor or `gh … --attach` (gh 2.99 and later) are
+  served from `github.com/user-attachments/assets/<id>` with their real `image/*` type,
+  so they pass pypi-camo.
+  Images are capped at 10 MB, video at 10 MB on Free plans and 100 MB on paid plans.
+  They take no repository space but belong to an issue or comment, not to a version.
+
+What other projects do, from a survey of 37 notable repositories’ READMEs on 2026-12-01:
+- **GIF still dominates:** it leads 16 of the 20 animated demos.
+  One uses WebP (atuin, with dark and light variants), one uses an attached MP4
+  (lazygit), and two use animated SVG.
+- **15 of the 37 lead with a static screenshot**, including ripgrep, bat, fzf, helix,
+  codex and Warp.
+- **Animated demos range from 103 KB to 11 MB**, with a median of about 1.35 MB; only
+  three exceed 5 MB. Most run 6–20 s at 10–25 fps, and charm’s run at 50 fps.
+- **Nobody hosts demos on release assets** or offers a reduced-motion still.
+- **The README column on a github.com repository page is 838 CSS px wide** at viewports
+  of 1440 px and wider, 823 at 1280, and 294–364 on phones.
+  `width` is honored, and `max-width: 100%` shrinks the image on narrow screens.
 
 ## Design
 
@@ -300,16 +330,66 @@ vidtk is a self-installing CLI (L2 in `cli-agent-skill-patterns`):
   `gh release upload`, never with `--clobber`. It reads them back, checks size and
   SHA-256, and only then writes the declaration and the README embed.
   It refuses a same-named asset with other bytes, and skips one with identical bytes.
-- The README embed is a `<picture>`: an animated WebP source and a GIF `<img>` as its
-  fallback, both from the tagged release, wrapped in a link to the release’s MP4.
+
+- The README embed is a `<picture>`:
+  - a reduced-motion source naming a still PNG;
+  - an animated WebP source;
+  - an `<img>` fallback.
+
+  It is not wrapped in a link (see the facts above).
+  A line under it links the MP4.
+  [Delivering to a GitHub README](#delivering-to-a-github-readme) sets the defaults.
+
+- `--host release` (the default) uploads to a tagged release.
+  `--host attachments` attaches the files to a named issue with
+  `gh issue comment --attach`, so they are served with an image type.
+  Use it when the README is also a PyPI long description.
+
 - `check` runs offline in each repository’s lint: the declaration is well formed, the
   README embeds the declared images and links the declared MP4 by tagged URL, and no
   demo media is tracked in Git.
   Embeds in comments or code fences don’t count.
+
 - `check --release` runs online: the release is published, and every declared asset is
   uploaded with the declared size and digest.
 
 Which release carries a demo stays each repository’s choice.
+
+### Delivering to a GitHub README
+
+Every value below is settable by a flag or in the scenario, and these are the defaults.
+vidtk’s encoding guide documents each one, with a typical range, a heuristic for
+choosing it, and measurements.
+
+The measurements all come from one demo: a framed macOS window, 25.8 s long, 1200 px
+wide at 1×, a `libwebp_anim` encode, with duplicate frames dropped (`mpdecimate`,
+variable frame durations).
+
+| Frames per second | Quality | Width | Size |
+| --- | --- | --- | --- |
+| 25 | q80 | 1200 | 4.0 MB |
+| 50 | q80 | 1200 | 6.0 MB |
+| 50 | q90 | 1200 | 8.1 MB |
+| 50 | q80 | 1600 | 8.8 MB |
+
+Dropping duplicate frames saved only 3%, because `libwebp_anim` already merges identical
+frames, and it made the 50 fps GIF slightly larger (15.8 MB against 15.4 MB).
+
+| Setting | Default | Why |
+| --- | --- | --- |
+| Primary image | Animated WebP, q80 | At the same frame rate it is about 40% of the GIF’s size. q80 and q90 showed UI text without visible fringing. |
+| Fallback `<img>` | GIF at 1× and 25 fps, or the still when the GIF is over budget | github.com never downloads the fallback. npm and PyPI always show it, so it is what package-page readers see. |
+| Reduced motion | `<source media="(prefers-reduced-motion: reduce)">` naming a still PNG, first | GitHub’s own pause control never reaches WebP or `<picture>`. |
+| Frame rate | 25 fps; 50 for scroll- or animation-heavy UI | 25 fps costs two thirds of 50. Most surveyed loops run 10–25 fps. |
+| Width | 1200 px source shown with `width="800"`; 1600 px for loops of about 12 s or less | The README column is 838 px wide, so 1200 px is about 1.5× on a desktop and over 3× on a phone. |
+| Length | 6–20 s | It keeps the image within budget at 25 fps. |
+| Size budget | Warn over 5 MiB, target 3 MB | The surveyed median is about 1.35 MB. 5 MiB is camo’s limit on proxied images. `verify` names which setting to lower first: frame rate, then width, then length. |
+| Host | A tagged release, or attachments when the README is also published to PyPI | A release ties the media to a version and takes no repository space. Only attachments pass pypi-camo. |
+| Dark and light | Off; a `prefers-color-scheme` source pair when the app has both themes | Each theme doubles the media. |
+| MP4 | 2× and 60 fps, CRF 16, linked under the image | It is for readers who want full resolution. GitHub never plays video inline. |
+
+When one frame shows the value, as with search output or a diff, use a still screenshot.
+When the walkthrough runs over about 30 s, link the MP4 or an attached video.
 
 ### API Changes
 
@@ -357,7 +437,9 @@ consumer repository that adopts it.
 
 - [ ] Add `publish`, `check`, and `check --release`, from #1012’s logic and fdu’s
   `attach_demo` and `demo_check`, with their tests.
-- [ ] Test a WebP and a GIF served from a release in Chromium, Safari, and Firefox.
+- [x] Test a WebP and a GIF served from a release in Chromium, WebKit, and Firefox.
+- [ ] Add `--host attachments`, and test that its URLs pass pypi-camo on a real PyPI
+  page.
 - [ ] Metabrowser’s Make targets call them, and `devtools/demo_video.py` goes.
 - [ ] fdu’s release flow calls them, and its README embeds its demo from its release in
   place of `docs/media/fdu-demo.gif`.
@@ -405,6 +487,17 @@ consumer repository that adopts it.
    to Git sooner?
 6. **Fonts.** Fetch the stage fonts on first use (the plan), or bundle them in the
    package if their licence allows it, which removes the only first-run download?
+7. **Metabrowser’s README host.** Its README is also its PyPI page, where release-asset
+   images are broken. Options:
+   - host its demo on attachments;
+   - keep the release and accept a broken image on PyPI;
+   - make the fallback a still from attachments while the WebP stays on the release.
+8. **Metabrowser’s demo length and frame rate.** At 25.8 s and 50 fps its WebP is 6–8
+   MB, over the 5 MiB budget.
+   Options:
+   - keep 50 fps for smoothness, as first chosen;
+   - drop to 25 fps at about 4 MB;
+   - trim the loop.
 
 ## References
 
