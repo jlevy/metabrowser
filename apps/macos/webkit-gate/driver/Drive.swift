@@ -2,12 +2,14 @@
 //
 //   webkit-driver drive about:blank WIDTHxHEIGHT light|dark
 //
-// explorations/gui-demo/backends/macos/host.mjs starts it. The window holds the app's web
-// view class built from the app's configuration, as every mode here does, and is shown,
-// sized to the scenario, and kept above other windows. Commands arrive one JSON object a
-// line on stdin, each with an `id`, and each is answered by one line on stdout with the
-// same `id`: `{"id", "ok": true, "value"}` or `{"id", "ok": false, "error"}`. The first line
-// out, before any command, is `{"event": "ready", ...}`. Closing stdin ends the process.
+// gui-demo's host.mjs started it, before vidtk replaced that toolkit; vidtk's macOS backend
+// is to start it through vidtk's host protocol, as the shared demo toolkit plan says. The
+// window holds the app's web view class built from the app's configuration, as every mode
+// here does, and is shown, sized to the scenario, and kept above other windows. Commands
+// arrive one JSON object a line on stdin, each with an `id`, and each is answered by one
+// line on stdout with the same `id`: `{"id", "ok": true, "value"}` or
+// `{"id", "ok": false, "error"}`. The first line out, before any command, is
+// `{"event": "ready", ...}`. Closing stdin ends the process.
 //
 // Input is in-process: each event is an NSEvent made here and handed to the web view (a
 // press, a release, or a move) or to the window (a key), so WebKit makes trusted DOM events
