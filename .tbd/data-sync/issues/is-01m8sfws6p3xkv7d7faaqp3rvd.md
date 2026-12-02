@@ -5,7 +5,7 @@ title: Shorten Metabrowser development and CI feedback cycles
 kind: task
 status: in_progress
 priority: 2
-version: 5
+version: 6
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/46618209107
@@ -17,10 +17,12 @@ delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
+child_order_hints:
+  - is-01m8t37gwkj48c23ybmwcdbery
 hold: null
 hold_until: null
 created_at: 2026-12-01T19:04:22.480Z
-updated_at: 2026-12-01T20:24:27.836Z
+updated_at: 2026-12-02T00:42:17.362Z
 started_at: 2026-12-01T19:04:25.328Z
 ---
 Measure latest comparable local and hosted CI phases. Remove proven duplicate work and speed focused feedback while preserving exact-head release and merge evidence. Audit timing, local reuse, runner caches, and applicable security boundaries in parallel. Ship measured isolated fixes as separate PRs.
