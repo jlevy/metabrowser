@@ -5,7 +5,7 @@ title: Fix a macOS Git process group that survives shutdown during helper startu
 kind: bug
 status: in_progress
 priority: 1
-version: 15
+version: 16
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -25,7 +25,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-30T10:10:30.020Z
-updated_at: 2026-12-02T01:48:32.444Z
+updated_at: 2026-12-02T01:55:03.315Z
 started_at: 2026-11-30T10:11:45.282Z
 ---
 On the docs-only CLI 0.15.0 prep commit 6fee314a5, the parallel macOS pre-push suite reported one failure in test_git_process_group.py::test_a_stop_knows_git_launched_by_a_relative_path while 11,337 other tests passed. The exact isolated test passed in 0.77 s, and exact current product 996b8c10b passed full hosted verification. The retained helper PID proves launch reached the helper, while the timeout records no information about owned-group recognition, signal delivery, or remaining process state. Capture those phases before altering process ownership or timing.
@@ -51,3 +51,5 @@ Expanded guardian falsification. The original experiment incorrectly tied cleanu
 Exact final macOS CPython 3.14.7 focused run: 117 passed, four legacy child-list registry cases skipped on Darwin. Includes real post-reap cancellation and hard exit, lock release, unrelated sibling survival, normal streaming with inherited pipes, timeout/cancellation and late abandonment with paused output, target exec errors, and the FD collision. CPython 3.13.7 passed the same inherited-pipe streaming driver. Ordinary commit hooks and strict production Pyright passed. The final py3-none-any wheel built, installed, reported its matching CLI version, exposed the route inventory and contained both guardian modules. Focused proof: /Volumes/spud-ext2/agent-evidence/mb-dhfy-guardian-fix-38d5abe8f. Wheel and scenario proof: /Volumes/spud-ext2/agent-evidence/mb-dhfy-production-review.
 
 Six alternating busy-host pairs on c3aa7a284 measured a median paired increase of 17.54 ms for a local acquisition fetch and 166.62 ms for a sequence of three real GitHub API reads. Outliers varied with host load. The later change only rejects invalid inherited FD numbers; those timings belong to c3aa7a284. Repeat both scenarios on a quiet host to characterize user-visible cost. Full make verify for 38d5abe8f is queued, Linux/hosted verification and merge are pending. Keep this issue in progress.
+
+The final documentation-only follow-up 86b29b59aa7c5e59332e6fc19b2f11383291527a updates the two CLI entry points to describe ownership correctly. AST comparison confirmed executable statements were unchanged. The exact installed wheel passed dependency checks and a real HTTP server stdin-close smoke (HTTP 200, exit 0). Independent technical clearance includes both lifecycle findings and the stale descriptor collision. Exact full verification, the per-request scenario timing repeat, and normal draft publication are queued.
