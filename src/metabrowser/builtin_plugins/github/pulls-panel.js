@@ -3001,6 +3001,25 @@ export function createPullsController(deps, options = {}) {
         for (let i = 0; i < REVEAL_ROWS; i += 1) {
           numbers.push(...[after[i], before[i]].filter((number) => number !== undefined));
         }
+        // The reveal draws a stack's members together, wherever the list's own order puts
+        // them (`groupByStack`), so each row's stack mates are read with it. In the quick
+        // demo, #994 was drawn beside its stack mate #993 above #974, though the list's own
+        // order put it outside these rows, and its tally showed a placeholder (2026-12-01).
+        const mates =
+          source === null
+            ? null
+            : { source, reader: /** @type {string | null} */ (reader ?? null) };
+        if (mates !== null) {
+          for (const number of [...numbers]) {
+            for (const stack of stackMembership(stackIndex, mates, number)) {
+              for (const member of stack.pulls) {
+                if (heads.has(member) && !numbers.includes(member)) {
+                  numbers.push(member);
+                }
+              }
+            }
+          }
+        }
         rows = numbers.map((number) => ({ number, head: heads.get(number) ?? null }));
       }
     }
