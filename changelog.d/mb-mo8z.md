@@ -1,8 +1,9 @@
 - Show a readable destination URL when hovering over an external link, including the
   domain and the part of the URL that identifies the page.
 
-- In-app link tooltips show a title when available and use the file header’s size and
-  age styling.
+- File link tooltips always show the full path within the served root.
+  They show a document title from front matter and use the file header’s size and age
+  styling.
 
 - Resolved file links use the navigation row’s file icon color and spacing.
   Destination icons stay beside their labels as links wrap.

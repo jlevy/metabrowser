@@ -7491,7 +7491,8 @@ tooltip does:
    A link to a tab or a changed file names it after the identity: “Pull request #12 ·
    Changes · docs/guide.md”.
 2. **Its title**, when the app knows it: a pull request’s title, a commit’s subject, a
-   stack’s top member’s title, drawn as every title is ([Titles](#titles)).
+   stack’s top member’s title, or a document’s nonblank `title` in front matter, drawn
+   as every title is ([Titles](#titles)).
 3. **The author’s title**, when the author gave the link one, in quotation marks, as the
    author’s words and never the app’s.
 4. **A detail**, in `.tip-detail`, when its data has one.
@@ -7507,10 +7508,10 @@ tooltip does:
    still opens, and a pin’s lists no folder, though a link with no closing slash can
    name one (`knownPath` in `static/link-preview-providers.js`).
 
-A line that is the link’s own text, in any case and spacing, or a line above it, is left
-out: a card never says its link’s words again, as a Files row’s tooltip leaves out the
-row’s name. The first line the card keeps leads with the object’s mark, so a card whose
-identity is its link’s text still shows its state.
+File cards always show the full path relative to the served root, followed by the
+front-matter title when one is available.
+Other cards leave out a line that repeats the link’s own text, in any case and spacing,
+or a line above it. The first line the card keeps leads with the object’s mark.
 A card that quotes its author keeps its identity first even then, so the author’s words
 never stand where the app says what the link opens.
 
@@ -7530,14 +7531,14 @@ ends in `/` and a commit is its ID, as the catalog draws neither.
 `title`, an in-app link’s or an outside link’s, and so can an image inside it, as
 `[![d](d.png "Its title")](x.md)` writes one.
 The surface that registers the link takes every title off the link and what it holds,
-and hands the link’s own, or else the image’s, to the card, which quotes it on its own
-line after the identity and the object’s title, and never twice.
-A title is also what assistive technology reads of a link, its name where nothing else
-names it and otherwise its description, so the titles leave through the SDK alone
-(`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the card’s for it: as
-the link’s `aria-label` where it has no words, `aria-label`, or image `alt` of its own,
-and otherwise as its `aria-description`, unless that says its name again, never in place
-of one the link already has.
+and hands the link’s own, or else the image’s, to the card.
+For destinations other than files, the card can quote this hint after the identity and
+the object’s title. A title is also what assistive technology reads of a link, its name
+where nothing else names it and otherwise its description, so the titles leave through
+the SDK alone (`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the
+card’s for it: as the link’s `aria-label` where it has no words, `aria-label`, or image
+`alt` of its own, and otherwise as its `aria-description`, unless that says its name
+again, never in place of one the link already has.
 When an image’s title supplies its accessible name, that name stays on the image as
 `aria-label`. Wherever the link’s card ends, when it is forgotten, its text disposed, a
 later registration gives it none, or the card’s code does not load, the SDK gives back

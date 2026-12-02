@@ -223,10 +223,7 @@ async function theFirstRestLoadsIt() {
   await page.point(1000, anchors[GUIDE.name]);
   await page.look(1000 + LOAD_MS + page.appearDelay - 1);
   const guide = await page.look(1570);
-  assert(
-    guide?.startsWith("docs/guide.md") && guide.includes("How to start"),
-    `the first rest showed no card for its link: ${guide}`,
-  );
+  assert(guide === "docs/guide.md", `the first rest showed an unexpected card: ${guide}`);
   assert(page.log.at(-1).on === GUIDE.name, "the first rest's card is not on its link");
   await page.point(1600, page.body);
   await page.point(1800, anchors[ELSEWHERE.name]);
@@ -395,7 +392,7 @@ async function authorTitlesForAssistiveTechnology() {
   );
   await page.point(1000, anchors.Setup);
   const card = await page.look(1600);
-  assert(card?.includes("How to set it up"), `the card did not say the title: ${card}`);
+  assert(card === "docs/guide.md", `the card showed an authored link title: ${card}`);
   for (const link of links) {
     page.register(prose, anchors[link.name], link, link.title ?? link.image?.title ?? null);
   }

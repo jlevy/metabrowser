@@ -48,13 +48,13 @@ if (!url || !said || !process.env.CHROME_BIN || !process.env.CHROME_PROFILES) {
 }
 /**
  * What the cards say: on the checkout's page, its pull request's, its commit's, and the
- * author's title on the guide; on the plain folder's (`plain`), the file its document links,
- * with its author's title.
+ * author's link title on the guide; on the plain folder's (`plain`), the linked file and
+ * its front-matter title.
  *
  * @type {{
  *   plain?: false, pull: number, pullTitle: string, pullState: string,
  *   commit: string, commitSubject: string, authorTitle: string,
- * } | {plain: true, file: string, fileText: string, authorTitle: string}}
+ * } | {plain: true, file: string, fileText: string, authorTitle: string, documentTitle: string}}
  */
 const expected = JSON.parse(said);
 // The card's own bundle and the resolver's (server.py, `link-previews` and
@@ -505,7 +505,7 @@ try {
 
   /**
    * A plain folder's page, with no GitHub identity: no resolver is asked for, the first rest
-   * on the document's link to another file shows its card with its author's title, and the
+   * on the document's link to another file shows its card with its front-matter title, and the
    * link to another site has the card that says where it goes.
    */
   async function plainFolder() {
@@ -513,8 +513,13 @@ try {
     await away();
     const card = await rest(expected.fileText);
     check(
-      "the plain folder's file link says its author's title",
-      card?.lines.some((line) => line.text === `“${expected.authorTitle}”`) === true,
+      "the file card shows the document's front-matter title",
+      card?.lines.some((line) => line.text === expected.documentTitle) === true,
+      JSON.stringify(card?.lines),
+    );
+    check(
+      "the file card omits the authored link hint",
+      card?.lines.every((line) => !line.text.includes(expected.authorTitle)) === true,
       JSON.stringify(card?.lines),
     );
     const fileAppearance = await evaluate(`(() => {
@@ -688,8 +693,8 @@ try {
       {
         text: "The guide",
         identity: viewPath,
-        // The author's own words, quoted as theirs, after the path the app names.
-        lines: [`“${expected.authorTitle}”`],
+        lines: [],
+        omitsTitle: true,
         first: "at once",
       },
       {
@@ -812,6 +817,13 @@ try {
       const last = cards[cards.length - 1];
       if (last !== undefined) {
         const label = `${JSON.stringify(link.text)}, by its last rest`;
+        if (link.omitsTitle) {
+          check(
+            `${label}: no title line without a front-matter title`,
+            last.lines.every((line) => !line.classes.includes("link-card-title")),
+            JSON.stringify(last.lines),
+          );
+        }
         for (const line of link.lines) {
           check(
             `${label}: it says ${JSON.stringify(line)}`,

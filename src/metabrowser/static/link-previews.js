@@ -349,15 +349,14 @@
 
   /**
    * The link card's markup: data in, markup out, every value escaped. Its lines, in order,
-   * each left out when it says what the reader already sees, the link's own text or a line
-   * above, after case and whitespace folding (docs/design-system.md, "Tooltips Add
-   * Information"):
+   * deduplicated against the link's text and previous lines after case and whitespace
+   * folding. File cards always give the complete path and any front-matter title
+   * (docs/design-system.md, "Tooltips on Links"):
    *
    * 1. `.tip-name`: the object's identity, "Pull request #12 · Changes · src/app.py",
    *    "Stack #3", "Commit a1b2c3d", a path, or "Pull requests";
    * 2. the object's title, as every title is drawn (`titleHtml`, static/formatters.js);
-   * 3. the author's title, which the surface took off the link, in quotation marks, since
-   *    it is the author's words and never the app's;
+   * 3. the author's link title, in quotation marks on cards for destinations other than files;
    * 4. `.tip-detail`: the provider's detail, then, for each image inside the link the page
    *    did not load, the address it would have loaded, which its chip's tooltip said;
    * 5. `.tip-detail`: the served revision or working tree when relevant, or the provider's `missing`.
@@ -405,16 +404,18 @@
     /** @type {Array<[string, string]>} Each line's class and markup. */
     const lines = [];
     const name = identity(target);
+    const file = target.kind === "file";
     const authored = fold(options.authorTitle);
     // Whether the card says the author's title: words of its own, not the link's text, its
     // identity, or the object's title.
     const speaks =
+      !file &&
       authored !== "" &&
       ![options.linkText, name.text, answer?.title].some((said) => fold(said) === authored);
-    if (adds(name.text) || speaks) {
+    if (adds(name.text) || file || speaks) {
       lines.push(["tip-name", name.html]);
     }
-    if (answer?.title && adds(answer.title)) {
+    if (answer?.title && (adds(answer.title) || file)) {
       lines.push(["link-card-title", titleHtml(answer.title)]);
     }
     if (speaks && adds(options.authorTitle)) {

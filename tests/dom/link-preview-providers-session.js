@@ -133,7 +133,16 @@ const sandbox = {
       answer =
         size === undefined
           ? { status: 404, body: { error: "Not found" } }
-          : { status: 200, body: name.startsWith("g1-") ? { size } : { size, mtime: modified } };
+          : {
+              status: 200,
+              body: {
+                size,
+                ...(name.startsWith("g1-") ? {} : { mtime: modified }),
+                ...(["docs/guide.md", "g1-ZG9jcw/g1-Z3VpZGUubWQ"].includes(name)
+                  ? { title: "Getting Started" }
+                  : {}),
+              },
+            };
     }
     if (answer === undefined) {
       throw new Error(`no recorded answer for ${url}`);

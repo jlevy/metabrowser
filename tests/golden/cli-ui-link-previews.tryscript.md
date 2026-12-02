@@ -534,6 +534,21 @@ $ node tests/dom/link-previews-session.js
    "repository": null
   },
   {
+   "label": "the link already says the full path",
+   "fileLinkText": "docs/guide.md",
+   "text": "[md] docs/guide.md"
+  },
+  {
+   "label": "the link says only the filename",
+   "fileLinkText": "guide.md",
+   "text": "[md] docs/guide.md | Getting Started"
+  },
+  {
+   "label": "the link already says the document title",
+   "fileLinkText": "Getting Started",
+   "text": "[md] docs/guide.md | Getting Started"
+  },
+  {
    "label": "an author's title, no object title",
    "linkText": "#12",
    "preview": null,
@@ -559,12 +574,6 @@ $ node tests/dom/link-previews-session.js
    "text": "[pull] Pull request #12 | fix(parser): keep a heading's trailing text"
   },
   {
-   "label": "an author's title in the app's words",
-   "linkText": "docs/guide.md",
-   "authorTitle": "Not in this repository",
-   "text": "[md] docs/guide.md | “Not in this repository”"
-  },
-  {
    "label": "an author's title where the link's text is its identity",
    "linkText": "Pull request #12",
    "authorTitle": "Go",
@@ -574,11 +583,6 @@ $ node tests/dom/link-previews-session.js
    "label": "the link's text is the title",
    "linkText": "  FIX(parser): keep a heading's\ntrailing text ",
    "text": "[pull] Pull request #12"
-  },
-  {
-   "label": "the link's text is the path",
-   "linkText": "docs/guide.md",
-   "text": "[md] The Guide"
   },
   {
    "label": "the link's text is the identity",

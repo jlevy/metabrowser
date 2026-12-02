@@ -406,6 +406,7 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
+        "title": "Getting Started",
         "bytes": 48,
         "timestamp": 1795608000
       },
@@ -425,6 +426,7 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
+        "title": "Getting Started",
         "bytes": 48,
         "timestamp": 1795608000
       },
@@ -587,6 +589,7 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
+        "title": "Getting Started",
         "bytes": 48
       },
       "asked": [

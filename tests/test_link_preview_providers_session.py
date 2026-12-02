@@ -268,8 +268,12 @@ def test_file_metadata_uses_the_view_size_and_age_when_available() -> None:
     assert summaries["a file the served tree holds"]["summary"] == {
         "bytes": 48,
         "timestamp": 1795608000,
+        "title": "Getting Started",
     }
-    assert summaries["a file of a pinned revision"]["summary"] == {"bytes": 48}
+    assert summaries["a file of a pinned revision"]["summary"] == {
+        "bytes": 48,
+        "title": "Getting Started",
+    }
     assert summaries["a file the served folder lacks"]["summary"] is None
 
 

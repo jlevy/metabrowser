@@ -8,10 +8,11 @@ env:
   METABROWSER_PLUGINS_DIRS: ""
   METABROWSER_LOG_LEVEL: "WARNING"
 before: >-
-  mkdir -p apiroot &&
+  mkdir -p apiroot titledroot &&
   printf '# Sample\n\nHello.\n' > apiroot/README.md &&
   printf 'plain\n' > apiroot/notes.txt &&
-  touch -t 202311142213.20 apiroot/README.md apiroot/notes.txt apiroot
+  printf '%s\n' '---' 'title: A document title' 'author: Ada' '---' '# A heading' > titledroot/titled.md &&
+  touch -t 202311142213.20 apiroot/README.md apiroot/notes.txt apiroot titledroot/titled.md
 ---
 # Golden tests: `--api` wire parity
 
@@ -64,13 +65,25 @@ status: 200
 ? 0
 ```
 
-## Test: file metadata without opening the contents
+## Test: file link metadata when no title is declared
 
 ```console
 $ metab apiroot --api '/api/file?path=README.md&metadata=1' --format json
 {
   "size": 17,
   "mtime": 1700000000.0
+}
+? 0
+```
+
+## Test: file link metadata for a titled document
+
+```console
+$ metab titledroot --api '/api/file?path=titled.md&metadata=1' --format json
+{
+  "size": 56,
+  "mtime": 1700000000.0,
+  "title": "A document title"
 }
 ? 0
 ```

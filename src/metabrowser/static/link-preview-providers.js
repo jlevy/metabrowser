@@ -492,11 +492,13 @@
       if (!response.ok) {
         return null;
       }
-      const { size, mtime } = /** @type {{size?: unknown, mtime?: unknown}} */ (
-        await response.json()
-      );
-      /** @type {{bytes?: number, timestamp?: number}} */
+      const { size, mtime, title } =
+        /** @type {{size?: unknown, mtime?: unknown, title?: unknown}} */ (await response.json());
+      /** @type {{bytes?: number, timestamp?: number, title?: string}} */
       const metadata = {};
+      if (typeof title === "string" && title.trim()) {
+        metadata.title = title.trim();
+      }
       if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
         metadata.bytes = size;
       }

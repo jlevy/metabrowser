@@ -132,7 +132,11 @@ from metabrowser.file_kinds import (
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
-from metabrowser.frontmatter_yaml import frontmatter_error_fields, shown_frontmatter_error
+from metabrowser.frontmatter_yaml import (
+    frontmatter_error_fields,
+    frontmatter_title,
+    shown_frontmatter_error,
+)
 from metabrowser.fs_paths import is_visible_segment
 from metabrowser.git.history import lifespan_history_sessions
 from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
@@ -4123,18 +4127,32 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
     )
 
 
+def _file_link_metadata(target: Path) -> dict[str, int | float | str] | None:
+    """Read filesystem facts and any bounded Markdown front matter for a link card."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    if not S_ISREG(stat.st_mode):
+        return None
+    metadata: dict[str, int | float | str] = {"size": stat.st_size, "mtime": stat.st_mtime}
+    ext = ArtifactPath(target).logical_ext
+    if classify_by_ext(ext) == "markdown" and (
+        title := frontmatter_title(FileContext(target, ".md").frontmatter)
+    ):
+        metadata["title"] = title
+    return metadata
+
+
 async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
     if request.query_params.get("metadata") == "1":
-        if target is not None:
-            try:
-                stat = await asyncio.to_thread(target.stat)
-            except OSError:
-                pass
-            else:
-                if S_ISREG(stat.st_mode):
-                    return JSONResponse({"size": stat.st_size, "mtime": stat.st_mtime})
+        metadata = (
+            await asyncio.to_thread(_file_link_metadata, target) if target is not None else None
+        )
+        if metadata is not None:
+            return JSONResponse(metadata)
         return JSONResponse({"error": "Not found"}, status_code=404)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
         # Before declaring the path unavailable: a missing path whose

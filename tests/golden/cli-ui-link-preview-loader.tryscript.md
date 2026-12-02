@@ -132,7 +132,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1570,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
@@ -233,7 +233,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1570,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -273,7 +273,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1770,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -320,7 +320,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1570,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
@@ -432,7 +432,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1770,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   }
  ],
@@ -630,7 +630,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 595,
-   "sees": "docs/guide.md | “How to start”",
+   "sees": "docs/guide.md",
    "on": "the guide"
   },
   {
@@ -855,7 +855,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1600,
-   "sees": "docs/guide.md | “How to set it up”",
+   "sees": "docs/guide.md",
    "on": "Setup"
   },
   {

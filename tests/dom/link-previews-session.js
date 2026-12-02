@@ -652,10 +652,6 @@ function cards(page) {
   const view = (path, localization) =>
     previews.subject({ kind: "view", target: { path }, localization }, "filesystem");
   const file = view("docs/guide.md", "revision");
-  assert(
-    previews.card(file, null, { linkText: "docs/guide.md" }) === "",
-    "a card repeated a file path without metadata",
-  );
   const branchFile = view("docs/guide.md", "working-tree");
   const docs = view("docs/", "revision");
   const root = view("", "working-tree");
@@ -729,6 +725,20 @@ function cards(page) {
   }
   page.mb.repository = repository;
   page.heading.dataset.servedRoot = served;
+  for (const [label, linkText, title] of [
+    ["the link already says the full path", "docs/guide.md", null],
+    ["the link says only the filename", "guide.md", "Getting Started"],
+    ["the link already says the document title", "Getting Started", "Getting Started"],
+  ]) {
+    const html = previews.card(file, title ? { title } : null, {
+      linkText,
+      authorTitle: "An authored link hint",
+    });
+    const said = lines(html).split(" | ");
+    assert(said[0] === "[md] docs/guide.md", `full path absent: ${html}`);
+    assert(said.slice(1).join("") === (title ?? ""), `unexpected title: ${html}`);
+    rows.push({ label, fileLinkText: linkText, text: lines(html) });
+  }
   // An author's title: in place of an object's, beside it, and never twice.
   for (const [name, preview, authorTitle] of [
     ["an author's title, no object title", null, "Read this first"],
@@ -743,7 +753,6 @@ function cards(page) {
   // never in place of what the link opens, even where the link's text is that identity and
   // the title says what the app would.
   for (const [name, subject, linkText, authorTitle] of [
-    ["an author's title in the app's words", file, "docs/guide.md", "Not in this repository"],
     ["an author's title where the link's text is its identity", pull, "Pull request #12", "Go"],
   ]) {
     const html = previews.card(subject, null, { linkText, authorTitle });
@@ -767,7 +776,6 @@ function cards(page) {
       { title },
       `  FIX(parser): keep a heading's\ntrailing text `,
     ],
-    ["the link's text is the path", file, { title: "The Guide" }, "docs/guide.md"],
     ["the link's text is the identity", pull, { title, state: "draft" }, "Pull request #12"],
     ["the link's text is the subject", commit, { title }, title],
   ]) {

@@ -118,7 +118,11 @@ from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.file_type_match import name_matches_types, semantic_extension_tokens, type_tally
 from metabrowser.file_type_registry import load_file_type_registry
 from metabrowser.folder_discovery import choose_readme_name
-from metabrowser.frontmatter_yaml import frontmatter_error_fields
+from metabrowser.frontmatter_yaml import (
+    FRONTMATTER_MAX_BYTES,
+    frontmatter_error_fields,
+    frontmatter_title,
+)
 from metabrowser.fs_paths import derive_ext
 from metabrowser.git.file_ages import (
     UNDATED,
@@ -2330,7 +2334,18 @@ async def _git_revision_file(
         source = subject.tree_source
         size = entry.size if entry.size is not None else (await source.object_info(entry.oid)).size
         if metadata:
-            return _json(_with_requested_path({"size": size}, entry, path, ages))
+            facts: dict[str, int | str] = {"size": size}
+            if classify_by_ext(blob_logical_ext(entry.path)) == "markdown":
+                from metabrowser.plugin_loader.classify import frontmatter_from_bytes
+
+                head, _ = await source.read_blob_window(
+                    entry.oid, offset=0, max_bytes=FRONTMATTER_MAX_BYTES + 1
+                )
+                if title := frontmatter_title(
+                    await asyncio.to_thread(frontmatter_from_bytes, head)
+                ):
+                    facts["title"] = title
+            return _json(_with_requested_path(facts, entry, path, ages))
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
                 request, source, entry, size, requested=path, wire=wire, ages=ages

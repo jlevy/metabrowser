@@ -130,7 +130,7 @@ def add_card_document(checkout: Path, pull: dict[str, Any]) -> dict[str, object]
     }
 
 
-# The plain folder's document, the file it links with its author's title, and that title.
+# The plain folder's document and its linked document's title.
 PLAIN_DOCUMENT = "notes/index.md"
 PLAIN_FILE = "notes/other.md"
 PLAIN_TITLE = "The note after this one"
@@ -142,11 +142,13 @@ def add_plain_folder(folder: Path) -> dict[str, object]:
 
     notes = folder / "notes"
     notes.mkdir(parents=True)
-    (notes / "other.md").write_text("# Other\n\nThe next note.\n", encoding="utf-8")
+    (notes / "other.md").write_text(
+        f"---\ntitle: {PLAIN_TITLE}\n---\n\n# Other\n\nThe next note.\n", encoding="utf-8"
+    )
     (folder / PLAIN_DOCUMENT).write_text(
         "# Notes\n\n"
         "Plain words, where the pointer waits between links.\n\n"
-        f'- [The other note](other.md "{PLAIN_TITLE}")\n'
+        f'- [The other note](other.md "{AUTHOR_TITLE}")\n'
         "- [Another site](https://example.com/elsewhere)\n"
         "- [An external issue](https://github.com/octo/demo/issues/12)\n\n"
         "Some preceding words [**Document** links continue across several words](other.md).\n\n"
@@ -158,7 +160,8 @@ def add_plain_folder(folder: Path) -> dict[str, object]:
         "plain": True,
         "file": PLAIN_FILE,
         "fileText": "The other note",
-        "authorTitle": PLAIN_TITLE,
+        "authorTitle": AUTHOR_TITLE,
+        "documentTitle": PLAIN_TITLE,
     }
 
 
