@@ -571,12 +571,15 @@ function pullFilesLabel(number) {
  * before its count; `read` answers a window of the list, *query* the one `holdFileList`
  * asks for, with a `FilesEnvelope` as its body on a 200; `refresh` asks for the list to be
  * listed again, a reader's Retry when *retry*, and answers `{files: FilesEnvelope}` with no
- * rows on a 200 or a 202, and `{code}` when it was refused.
+ * rows on a 200 or a 202, and `{code}` when it was refused. Its signal belongs to the
+ * open tree and stops refresh requests that have not yet been sent. A source can supply
+ * `refreshDue` when its own admission rule replaces the list freshness window.
  *
  * @typedef {{
  *   label: string,
  *   read(query: string, signal: AbortSignal): Promise<{status: number, body: unknown}>,
- *   refresh(retry: boolean): Promise<{status: number, body: unknown}>,
+ *   refresh(retry: boolean, signal: AbortSignal): Promise<{status: number, body: unknown}>,
+ *   refreshDue?(): boolean,
  * }} FileListSource
  */
 
@@ -706,12 +709,12 @@ export function createFileTreeController(deps, options) {
   let timer = null;
   /** @type {AbortController | null} */
   let inflight = null;
+  /** @type {AbortController | null} */
+  let refreshRequest = null;
   let polling = false;
-  let generation = 0;
   /** When this asked for a refresh of its own, a reader's or one a window. */
   /** @type {number | null} */
   let askedAt = null;
-  let asking = false;
   // An owned POST that started nothing ends the recent-attempt grace period.
   let missingSettled = false;
   /** @type {string | null} */
@@ -752,7 +755,7 @@ export function createFileTreeController(deps, options) {
       expanded,
       rows,
       rowsVersion: version,
-      asking,
+      asking: refreshRequest !== null,
       recentMissing: recentMissing(),
       error,
       formatTime: deps.formatTime,
@@ -920,11 +923,11 @@ export function createFileTreeController(deps, options) {
   // Replies belong to one visible visit. Cancellation releases the GET immediately even
   // when its transport takes time to abort; an old finally cannot release a newer read.
   function cancelRequests() {
-    generation += 1;
     inflight?.abort();
     inflight = null;
+    refreshRequest?.abort();
+    refreshRequest = null;
     polling = false;
-    asking = false;
   }
 
   // A previous visible visit may still be awaiting its POST response. Its reply
@@ -1073,17 +1076,17 @@ export function createFileTreeController(deps, options) {
    * @param {boolean} retry A press of Retry, which the server's window does not hold.
    */
   async function ask(retry) {
-    if (!live() || asking) {
+    if (!live() || refreshRequest !== null) {
       return;
     }
-    const mine = generation;
-    asking = true;
+    const controller = new AbortController();
+    refreshRequest = controller;
     missingSettled = false;
     askedAt = deps.now();
     render();
     try {
-      const response = await source.refresh(retry);
-      if (mine !== generation || !live()) {
+      const response = await source.refresh(retry, controller.signal);
+      if (controller.signal.aborted || !live()) {
         return;
       }
       const answer = /** @type {{files?: unknown, code?: unknown} | null} */ (response.body);
@@ -1107,13 +1110,13 @@ export function createFileTreeController(deps, options) {
         error = refreshRefusedText("The refresh of the list of files", code);
       }
     } catch {
-      if (mine !== generation || !live()) {
+      if (controller.signal.aborted || !live()) {
         return;
       }
       error = "The request to list the files failed.";
     } finally {
-      if (mine === generation) {
-        asking = false;
+      if (refreshRequest === controller) {
+        refreshRequest = null;
       }
     }
     render();
@@ -1122,10 +1125,11 @@ export function createFileTreeController(deps, options) {
   }
 
   /**
-   * Expansion reads the cache first, then asks once a window for a missing or stale list.
+   * Expansion reads the cache first. A plain list refreshes once per freshness window.
+   * A stack owns admission for the individual member jobs its list still needs.
    */
   function askIfDue() {
-    if (!live() || error !== null || envelope === null || envelope.refreshing) {
+    if (!live() || error !== null || envelope === null) {
       return;
     }
     if (envelope.reason === "not_github") {
@@ -1135,10 +1139,12 @@ export function createFileTreeController(deps, options) {
       return;
     }
     const windowMs = envelope.fresh_for_s * 1000;
-    if (askedAt !== null && deps.now() - askedAt < windowMs) {
-      return;
+    const due =
+      source.refreshDue?.() ??
+      (!envelope.refreshing && (askedAt === null || deps.now() - askedAt >= windowMs));
+    if (due) {
+      void ask(false);
     }
-    void ask(false);
   }
 
   /**

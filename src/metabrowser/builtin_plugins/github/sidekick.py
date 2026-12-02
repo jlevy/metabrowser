@@ -581,6 +581,7 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
     adds ``preparing_comparison`` while it remains optional.
     """
 
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_list_route import (
         DEFAULT_LIST,
         attend_list,
@@ -606,9 +607,12 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
         ask = refresh_request(body)
     except PullRequestError as exc:
         return _invalid_request(str(exc))
+    span = event_log.current()
+    span.set(pull_number=ask.number, retry=ask.retry, comparison=ask.comparison)
     await _resolve(request)
     host = pull_host(request.app)
     if host is None:
+        span.set(refresh="not_github")
         return JSONResponse(
             {"error": "this server serves no GitHub repository", "code": "not_github"},
             status_code=409,
@@ -626,7 +630,9 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
     try:
         with _whose(ask.retry):
             started = await start_refresh(host, ask)
+        span.set(refresh=started)
     except PullRequestError as exc:
+        span.set(refresh="invalid_request")
         return _invalid_request(str(exc))
     finally:
         if attending is not None:
@@ -1032,6 +1038,7 @@ async def stack_change_handler(request: Request) -> Response:
     Its members' own changed files accumulated, each file once and their lines summed, from
     the cache alone (:mod:`.pull_stack_change`): no GitHub call, no fetch, and no Git.
     """
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_list_route import served_repository
     from metabrowser.builtin_plugins.github.pull_route import PullRequestError, requested_number
     from metabrowser.builtin_plugins.github.pull_stack_change import envelope_etag, stack_change
@@ -1042,8 +1049,11 @@ async def stack_change_handler(request: Request) -> Response:
         number = requested_number(request.query_params)
     except PullRequestError:
         return _invalid_request('"number" is a native stack number')
+    span = event_log.current()
+    span.set(stack_number=number)
     await _resolve(request)
     envelope = await stack_change(served_repository(request.app), number)
+    span.set(state=envelope["state"], reason=envelope["reason"], pending=len(envelope["pending"]))
     etag = envelope_etag(envelope)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
@@ -1081,6 +1091,7 @@ async def stack_handler(request: Request) -> Response:
     how each member's head moved from it (``moved``). No GitHub call and no fetch; the
     first read after a member moves lists the comparison in the store.
     """
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_route import (
         PullRequestError,
         pull_host,
@@ -1097,6 +1108,8 @@ async def stack_handler(request: Request) -> Response:
     since = request.query_params.get("since")
     if since is not None and re.fullmatch(r"[0-9a-f]{32}", since) is None:
         return _invalid_request('"since" is a stack comparison\'s key')
+    span = event_log.current()
+    span.set(stack_number=number)
     repository, published, reader = await _stack_sources(request)
     host = pull_host(request.app)
     answer = await unless_disconnected(
@@ -1112,6 +1125,12 @@ async def stack_handler(request: Request) -> Response:
     )
     if answer is None:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
+    span.set(
+        state=answer["state"],
+        reason=answer["reason"],
+        pending=len(answer["pending"]),
+        fetching=sum(member["fetching"] for member in answer["members"]),
+    )
     etag = envelope_etag(answer)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
