@@ -3,11 +3,11 @@ type: is
 id: is-01m8skph5xngnkcrrm5z4q9xqd
 title: Conformance asserts semantics and bounds
 kind: task
-status: open
+status: in_progress
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
-delegate: null
+delegate: claude-code@vm
 labels: []
 dependencies:
   - type: blocks
@@ -18,7 +18,7 @@ parent_id: is-01m8skpf742kp874gwbn3yf6qf
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:51.965Z
-updated_at: 2026-12-02T00:31:24.097Z
+updated_at: 2026-12-02T01:06:03.373Z
 started_at: 2026-12-01T23:10:54.328Z
 ---
 Plan step 0.2. Python-exact values move to tests/test_python_inventory_provider.py; tests/test_inventory_provider_contract.py asserts meaning and bounds for every factory (#508's idea, rebuilt), and its registration check runs in both directions, which registers the age-band case that was never registered (from f3b17e199). Comes before 0.3 and 0.6, so each rule they change lands once, as a semantic case. Needs nothing from fdu and no other step.
