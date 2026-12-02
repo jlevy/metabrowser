@@ -5,18 +5,19 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 const root = path.resolve(__dirname, "../..");
-const context = {
-  window: {},
-  DOMException,
-  get AbortSignal() {
-    return globalThis.AbortSignal;
-  },
-};
-vm.runInNewContext(
-  fs.readFileSync(path.join(root, "src/metabrowser/static/request-error.js"), "utf8"),
-  context,
-);
-const errors = context.window.MetabrowserRequestErrors;
+function requestErrors(signalType = () => globalThis.AbortSignal) {
+  const file = path.join(root, "src/metabrowser/static/request-error.js");
+  const context = {
+    window: {},
+    DOMException,
+    get AbortSignal() {
+      return signalType();
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  return context.window.MetabrowserRequestErrors;
+}
+const errors = requestErrors();
 const policy = import(
   pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/operational-requests.js"))
     .href
@@ -60,4 +61,4 @@ async function withOperationalRequests(module) {
   }
   return result;
 }
-module.exports = { errors, withOperationalRequests };
+module.exports = { errors, requestErrors, withOperationalRequests };

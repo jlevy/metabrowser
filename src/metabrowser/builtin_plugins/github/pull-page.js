@@ -317,6 +317,10 @@ export function textRouteOpening(route) {
 
 const PULL_ROUTE = "/api/plugin/github/pull";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
+// A 26 KiB local record took 7.8 ms; decoding a synthetic 16 MiB response took
+// 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
+// time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
+const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
 // The repository's list of pull requests, whose scan says which records GitHub changed.
 const CATALOG_REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
 const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
@@ -696,6 +700,7 @@ const TRUNCATED = Object.freeze({
  *   refreshing: boolean,
  *   revalidating: boolean,
  *   canRefresh: boolean,
+ *   retryRead?: true,
  *   canRetryComparison: boolean,
  *   canFetchComparison: boolean,
  *   freshness: string | null,
@@ -2518,7 +2523,8 @@ export function renderedTextsHeld() {
 /**
  * @typedef {{status: number, etag: string | null, body: unknown, verified?: string | null}} PullResponse
  * @typedef {{
- *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown}): Promise<PullResponse>,
+ *   errors: Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline" | "waitForSignal">,
+ *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<PullResponse>,
  *   schedule(callback: () => void, delayMs: number, kind?: "ask"): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
@@ -2561,6 +2567,15 @@ export function renderedTextsHeld() {
  */
 export function createPullController(deps, options) {
   const pullRoute = `${PULL_ROUTE}?number=${options.number}`;
+  const owner = new AbortController();
+  /** @param {string} route @param {Record<string, unknown>} body */
+  function acknowledge(route, body) {
+    const reply = deps.errors.withRequestDeadline(
+      (signal) => deps.request("POST", route, { body, signal }),
+      { timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },
+    );
+    return deps.errors.waitForSignal(reply, owner.signal);
+  }
   /** @type {PullEnvelope | null} */
   let envelope = null;
   /** @type {string | null} */
@@ -2582,6 +2597,7 @@ export function createPullController(deps, options) {
   // (`pollNow`): the page reads again as soon as that read answers.
   let readAgain = false;
   let hasPolled = false;
+  let failedRead = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
 
@@ -2657,8 +2673,7 @@ export function createPullController(deps, options) {
   // Refresh says the same words, and the header must say those (C3 of review C on #506).
   let errorFromComparison = false;
   // Whether `error` is a reader's refresh that was refused or failed, which the status row
-  // offers Retry for (mb-ablv): a failed read or a failed switch to the head says what failed
-  // with nothing for Retry to ask again.
+  // offers Retry for. A record read has its own retry and never starts a refresh.
   let errorFromRefresh = false;
   /** @type {string | null} */
   let painted = null;
@@ -2972,6 +2987,11 @@ export function createPullController(deps, options) {
 
   function model() {
     const next = describePull(envelope, pageState());
+    if (failedRead) {
+      next.canRefresh = !polling;
+      next.retryRead = true;
+      next.revalidating = polling;
+    }
     if (inFlightRefreshes > 0) {
       // A click waits for no refresh, so no button is shown until this one answers.
       next.canRetryComparison = false;
@@ -3236,14 +3256,15 @@ export function createPullController(deps, options) {
       return;
     }
     polling = true;
+    if (failedRead) {
+      render();
+    }
     if (!first && catalogScanDue()) {
       // Asked first, so the read below already sees the scan running and the record current.
       // The list is read for this page's record, not shown on it: the attended lane.
       catalogAskedAt = deps.now();
       try {
-        await deps.request("POST", CATALOG_REFRESH_ROUTE, {
-          body: { background: true, lane: "attended" },
-        });
+        await acknowledge(CATALOG_REFRESH_ROUTE, { background: true, lane: "attended" });
       } catch {
         // The read below still answers; the next window asks again.
       }
@@ -3261,16 +3282,22 @@ export function createPullController(deps, options) {
       coreRevision === undefined ? pullRoute : `${pullRoute}&wait_full_after=${coreRevision}`;
     const waitStarted = coreRevision === undefined ? null : deps.now();
     try {
-      const response = await deps.request("GET", route, { etag });
+      const response = await deps.errors.withRequestDeadline(
+        (signal) => deps.request("GET", route, { etag, signal }),
+        { owner: owner.signal, timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },
+      );
       if (disposed) {
         return;
       }
       take(response, request);
     } catch {
-      catalogScanning = false;
-      error = "The server did not answer.";
-      errorFromComparison = false;
-      errorFromRefresh = false;
+      if (!disposed && request >= shownRequest) {
+        failedRead = request;
+        catalogScanning = false;
+        error = "The server did not answer.";
+        errorFromComparison = false;
+        errorFromRefresh = false;
+      }
     } finally {
       polling = false;
       hasPolled = true;
@@ -3282,12 +3309,13 @@ export function createPullController(deps, options) {
     readAgain = false;
     // A waiting read spent part (or all) of the interval already.
     afterRead(
-      again
-        ? 0
-        : waitStarted === null
-          ? FAST_POLL_MS
-          : Math.max(0, FAST_POLL_MS - Math.max(0, deps.now() - waitStarted)),
+      waitStarted === null
+        ? FAST_POLL_MS
+        : Math.max(0, FAST_POLL_MS - Math.max(0, deps.now() - waitStarted)),
     );
+    if (again) {
+      pollNow();
+    }
   }
 
   /**
@@ -3297,8 +3325,12 @@ export function createPullController(deps, options) {
    * @param {number} request
    */
   function take(response, request) {
+    if (request < shownRequest) {
+      return;
+    }
     catalogScanning = false;
     labelsComing = false;
+    failedRead = 0;
     if (response.status === 200 && isEnvelope(response.body)) {
       if (accept(response.body, request)) {
         etag = response.etag;
@@ -3316,6 +3348,7 @@ export function createPullController(deps, options) {
       errorFromComparison = false;
       errorFromRefresh = false;
     } else {
+      failedRead = request;
       error = unavailableText("The pull request");
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3342,8 +3375,15 @@ export function createPullController(deps, options) {
       /** @type {{etag: string | null, body: unknown, verified?: string | null, at?: number} | null} */
       let joined = null;
       try {
-        joined = await reader.pending;
+        const pending = reader.pending;
+        joined = await deps.errors.withRequestDeadline(() => pending, {
+          owner: owner.signal,
+          timeoutMs: RECORD_RESPONSE_TIMEOUT_MS,
+        });
       } catch {
+        if (!disposed) {
+          reader.abandon?.();
+        }
         joined = null;
       } finally {
         polling = false;
@@ -3502,10 +3542,15 @@ export function createPullController(deps, options) {
     // The answer left out a record the page no longer holds: the route is read at once.
     let reread = false;
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, { body: ask });
+      const response = await acknowledge(REFRESH_ROUTE, ask);
+      if (disposed) {
+        return;
+      }
       const body = /** @type {{pull?: unknown, code?: unknown} | null} */ (response.body);
       const pull = body === null ? null : withHeldRecord(body.pull);
-      if (
+      if (request < failedRead) {
+        reread = true;
+      } else if (
         (response.status === 202 || response.status === 200) &&
         body !== null &&
         pull === null &&
@@ -3524,6 +3569,7 @@ export function createPullController(deps, options) {
         isEnvelope(pull)
       ) {
         if (accept(pull, request)) {
+          failedRead = 0;
           readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
@@ -3550,7 +3596,17 @@ export function createPullController(deps, options) {
           comparisonRefusal = error;
         }
       }
-    } catch {
+    } catch (failure) {
+      if (disposed) {
+        return;
+      }
+      // A sent manual ask or expired reply can already have admitted a refresh.
+      // A fast failure of a background probe keeps the ordinary polling backoff.
+      if (ask.retry || (failure instanceof DOMException && failure.name === "TimeoutError")) {
+        shownRequest = Math.max(shownRequest, request);
+        etag = null;
+        reread = true;
+      }
       if (automatic) {
         // As a failed poll is: the server did not answer this page's own ask.
         error = "The server did not answer.";
@@ -3558,19 +3614,21 @@ export function createPullController(deps, options) {
         errorFromRefresh = false;
       }
       if (ask.retry) {
-        error = "The refresh request failed.";
+        readerRefresh = true;
+        error = "The refresh request could not be confirmed.";
         errorFromComparison = ask.comparison === true;
         errorFromRefresh = ask.comparison !== true;
         if (ask.comparison) {
           comparisonRefusal = error;
         }
       }
-    }
-    if (!idle) {
-      inFlightRefreshes -= 1;
-    }
-    if (ask.retry) {
-      refreshPending = false;
+    } finally {
+      if (!idle) {
+        inFlightRefreshes -= 1;
+      }
+      if (ask.retry) {
+        refreshPending = false;
+      }
     }
     if (!disposed) {
       fetchSelectedChanges();
@@ -3602,6 +3660,10 @@ export function createPullController(deps, options) {
    */
   async function requestRefresh(recovery) {
     if (!disposed && model().canRefresh) {
+      if (failedRead) {
+        await poll(true);
+        return;
+      }
       await askForRefresh({
         number: options.number,
         retry: true,
@@ -4012,7 +4074,7 @@ export function createPullController(deps, options) {
       }
       return;
     }
-    void poll();
+    return poll();
   }
 
   /** The browser's network came or went: online, read and ask if due; offline, say so. */
@@ -4029,6 +4091,7 @@ export function createPullController(deps, options) {
 
   function dispose() {
     disposed = true;
+    owner.abort();
     // The Pulls tab's read this page joined is its own now: a page that goes ends it.
     if (joining) {
       reader?.abandon?.();
@@ -7508,13 +7571,13 @@ export function mountPullPage(container, ctx, mb) {
     // record, after the word that the pull request has not been fetched. The Pulls tab's
     // Refresh does the same and refreshes the list too; this one is beside the sentence that
     // names its cause, so a reader with the navigation pane hidden, where the Pulls tab's keys
-    // do nothing, still has it. A failed read or a failed switch to the head has nothing for
-    // Retry to ask again.
+    // do nothing, still has it. A failed record read offers its own GET again.
     const asks =
-      pull === null
+      model.retryRead ||
+      (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
-        : model.refreshFailed;
-    const remedyLabel = model.status === "absent" ? "Fetch" : "Retry";
+        : model.refreshFailed);
+    const remedyLabel = model.status === "absent" && !model.retryRead ? "Fetch" : "Retry";
     const remedy = headerPart("remedy", remedyLabel, () => {
       const button = statusLine.action(remedyLabel);
       // Held until a paint offers it, so a refresh already running as the page mounts shows
@@ -10402,6 +10465,7 @@ export function mountPullPage(container, ctx, mb) {
   const refreshDetailListeners = new Set();
   const controller = createPullController(
     {
+      errors: mb.errors,
       async request(method, route, options) {
         /** @type {Record<string, string>} */
         const headers = {};
@@ -10416,7 +10480,7 @@ export function mountPullPage(container, ctx, mb) {
           headers,
           cache: "no-store",
           body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: listening.signal,
+          signal: options.signal ?? listening.signal,
         });
         let decoded = null;
         if (response.status !== 304) {
