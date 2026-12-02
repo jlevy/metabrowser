@@ -17,18 +17,27 @@ version_of_tag() {
   echo "${BASH_REMATCH[1]}"
 }
 
+# The README's demo, which a release may also attach: the GIF the README shows and the
+# MP4 it links to. Their bytes are checked by `make demo-check-release`
+# (devtools/demo_video.py, whose IMAGE_NAME and VIDEO_NAME tests/test_demo_video.py pins
+# to these), not here.
+demo_image=metabrowser-demo.gif
+demo_video=metabrowser-demo.mp4
+
 # Reads `gh release view TAG --json tagName,isDraft,isImmutable,assets` on stdin and
 # prints "draft=true|false", "immutable=true|false", and one "digest NAME=VALUE" line
 # for each asset. Requires the release for tag "$1" with exactly the image "$2" and
-# checksum "$3" attached.
+# checksum "$3" attached, and the demo's two assets either both or neither.
 release_facts() {
   local tag="$1" image="$2" sums="$3" json
   json="$(cat)"
   jq -e --arg tag "$tag" '.tagName == $tag' <<<"$json" >/dev/null 2>&1 ||
     die "the release read is not $tag's: $(head -c 200 <<<"$json")"
-  jq -e --arg image "$image" --arg sums "$sums" \
-    '([.assets[].name] | sort) == ([$image, $sums] | sort)' <<<"$json" >/dev/null ||
-    die "$tag must attach exactly $image and $sums"
+  jq -e --arg image "$image" --arg sums "$sums" --arg gif "$demo_image" --arg mp4 "$demo_video" \
+    '([.assets[].name] | sort) as $names
+     | $names == ([$image, $sums] | sort) or $names == ([$image, $sums, $gif, $mp4] | sort)' \
+    <<<"$json" >/dev/null ||
+    die "$tag must attach exactly $image and $sums, and the demo's $demo_image and $demo_video both or neither"
   jq -r '"draft=\(.isDraft)", "immutable=\(.isImmutable)", (.assets[] | "digest \(.name)=\(.digest // "")")' <<<"$json"
 }
 

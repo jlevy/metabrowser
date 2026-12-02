@@ -70,6 +70,7 @@ lint:
 	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_goldens
 	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
+	$(UV_RUN) python -m devtools.demo_video check
 
 format:
 	$(MAKE) format-markdown
@@ -102,6 +103,7 @@ lint-check:
 	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_goldens
 	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
+	$(UV_RUN) python -m devtools.demo_video check
 	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
@@ -202,6 +204,23 @@ test-report:
 .PHONY: ci-report
 ci-report:
 	$(UV_RUN) python -m devtools.ci_report $(CI_REPORT_FLAGS)
+
+# The README's demo video, hosted on a release and declared in images/metabrowser-demo.json
+# (devtools/demo_video.py; docs/publishing.md, "The Demo Video"). `release-demo` attaches
+# a recording to the draft release RELEASE and writes the declaration; `demo-check`, which
+# lint runs, holds the README to the declaration offline; `demo-check-release` reads the
+# release and requires the declared bytes:
+#   make release-demo RELEASE=macos-v0.1.0 DEMO_IMAGE=<the GIF> DEMO_VIDEO=<the MP4>
+.PHONY: release-demo demo-check demo-check-release
+release-demo:
+	$(UV_RUN) python -m devtools.demo_video publish --release "$(RELEASE)" \
+		--image "$(DEMO_IMAGE)" --video "$(DEMO_VIDEO)"
+
+demo-check:
+	$(UV_RUN) python -m devtools.demo_video check
+
+demo-check-release:
+	$(UV_RUN) python -m devtools.demo_video check --release
 
 # Rewrite devtools/shard_weights.json, the seconds SHARD's parts are dealt by, from the
 # newest green CI run on main as gh reads its job logs; SHARD_WEIGHTS_FLAGS passes

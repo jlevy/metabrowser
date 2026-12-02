@@ -292,12 +292,49 @@ checklist names in order; the runbook has the commands.
 4. The owner unlocked the release keychain, and `make macos-release` built, signed,
    notarized, and checked the image; the owner locked the keychain again.
 5. The draft holds the image and its checksum, with the notes, not as Latest.
+   A release that records a new demo also holds it, attached by `make release-demo`
+   ([The Demo Video](#the-demo-video)).
 6. `make macos-check-release` with `BUILT=local` and `EXPECTED_TEAM_ID` passes on the
    draft, and passes with `LAUNCH=1` at the Mac.
 7. The owner opened the draft’s download on a Mac or VM that has not run the app.
 8. The owner approved the image’s SHA-256 and the notes; the draft is published with
    `--latest=false`, and the check passes again on the published release.
 9. The release’s approval record holds what the runbook lists.
+10. A release that recorded a new demo: `make demo-check-release` passes, and a pull
+    request commits the declaration and the README that step 5 wrote.
+
+### The Demo Video
+
+The README opens with a demo of the app, and neither of its files is committed.
+The GIF the README shows and the MP4 it links to are assets of the app release that
+recorded them, `metabrowser-demo.gif` and `metabrowser-demo.mp4`.
+`images/metabrowser-demo.json` declares that release and each asset’s size and SHA-256,
+and the README names the tag in both URLs, so an old commit’s README keeps its own
+recording. GitHub serves a release asset as a download, which a README can show as an
+image but cannot play as a video, so the GIF is embedded and the MP4 only linked.
+[The plan](project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md)
+has the reasons.
+
+A release that records a new demo attaches it to its draft, before the owner publishes
+it, so the flow holds once releases are immutable:
+
+```shell
+make release-demo RELEASE=macos-vX.Y.Z DEMO_IMAGE=<the GIF> DEMO_VIDEO=<the MP4>
+```
+
+It refuses a release that is not a draft, and an asset of the same name with other
+bytes, which `gh release delete-asset` removes from a draft.
+It uploads the files under their asset names, requires GitHub’s recorded size and digest
+to match, writes the declaration, and points the README’s demo URLs at the release; for
+the first demo it prints the embed to put in the README instead.
+`make macos-check-release` admits the two demo assets, both or neither, and leaves their
+bytes to `make demo-check-release`, which reads the declared release.
+Commit the declaration and the README once the release is public, so `main` never names
+an asset nobody can read yet.
+`make lint-check` runs `make demo-check`, which needs no network: the README’s demo URLs
+are exactly the declared ones.
+A release that keeps the recording does nothing: the README keeps naming the release
+that recorded it.
 
 ## Release Notes
 

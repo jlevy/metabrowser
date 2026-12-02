@@ -359,13 +359,13 @@ apply.
 
 ### Phase 1: The Publish Path
 
-- [ ] `devtools/demo_video.py` with `publish`, `check`, and `check --release`, and its
+- [x] `devtools/demo_video.py` with `publish`, `check`, and `check --release`, and its
   tests.
-- [ ] `make release-demo`, `make demo-check` in `make lint-check`, and
+- [x] `make release-demo`, `make demo-check` in `make lint-check`, and
   `make demo-check-release`.
-- [ ] `release_facts` admits the demo’s assets, with cases in
+- [x] `release_facts` admits the demo’s assets, with cases in
   `apps/macos/scripts/test-release-logic.sh`.
-- [ ] [Publishing](../../../publishing.md): the demo steps of an app release.
+- [x] [Publishing](../../../publishing.md): the demo steps of an app release.
 
 ### Phase 2: Graduate the Toolkit
 
