@@ -355,6 +355,17 @@ to another process.
 kills every group this process leads, each with every helper in it.
 A fetch holds its store’s lock, and a group would outlive the server, so each must go.
 
+On macOS, each acquisition Git or GitHub CLI launch starts a private session.
+Before running the tool, the launcher places a guardian in a second process group in
+that session. The guardian keeps the session ID reserved after the kernel reaps Git.
+Closing the job’s pipe, including when the server exits, tells the guardian to signal
+the tool’s group until it disappears or cleanup times out.
+The server can therefore stop a helper that forks during shutdown without signalling a
+group that has reused Git’s ID. `tests/test_git_process_group.py` runs this case through
+cancellation and a real server-process exit and checks the inherited fetch lock.
+
+Other POSIX systems use the subprocess registry and the kernel’s child list:
+
 - **Finding them.** The stop reads the kernel’s list of this process’s children, so it
   also kills a group whose spawn has not returned.
   A look costs a few system calls per child; on a Linux kernel without per-thread child
@@ -365,8 +376,8 @@ A fetch holds its store’s lock, and a group would outlive the server, so each 
   Ctrl-C or a hangup, a child the interrupted thread had forked that had not yet begun
   running Git, since that thread gets no wait; and the helpers of a Git whose start
   failed, which asyncio kills alone.
-  On systems other than macOS and Linux, which cannot list a process’s children this
-  way, a spawn under way is not covered.
+  On systems other than Linux that cannot list a process’s children this way, a spawn
+  under way is not covered.
 - **Reuse of process IDs.** Each child is confirmed to be this process’s own and not yet
   reaped just before it is signalled.
   `_unreaped_child` records why the remaining window, in which another thread could reap

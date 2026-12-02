@@ -49,10 +49,11 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from metabrowser import event_log, network_cause, server_timing
 from metabrowser.content_errors import ContentReadError
+from metabrowser.git import darwin_group
 from metabrowser.git.children import child_pids, executable, prepare_child_listing
 from metabrowser.settings import GIT_SUBPROCESS_MAX_BYTES, GIT_SUBPROCESS_TIMEOUT_S
 
@@ -850,9 +851,10 @@ _SPAWN_POLL_S: Final[float] = 0.005
 
 @dataclass(slots=True)
 class _GroupStop:
-    """What a stop shares with the spawns of process groups (:func:`start_process_group`).
+    """What a stop shares with the spawns of process groups (:func:`_start_listed_process_group`).
 
-    Once a stop begins, no group is spawned. A spawn already under way is counted by the
+    Darwin retains each guardian from admission until cleanup.
+    Elsewhere a spawn already under way is counted by the
     thread it runs on, so a stop on another thread can wait, within a bound, for it to
     fork. Nothing here waits for a spawn to *return*: the stop finds its groups from the
     kernel's list of this process's children (:mod:`metabrowser.git.children`), which
@@ -868,6 +870,7 @@ class _GroupStop:
     requested: bool = False
     in_flight: dict[int, int] = field(default_factory=lambda: {})
     programs: set[str] = field(default_factory=lambda: set())
+    guardians: set[darwin_group.Guardian] = field(default_factory=set)
 
 
 _GROUP_STOP = _GroupStop()
@@ -894,6 +897,9 @@ def kill_live_process_groups() -> None:
     returned is not in the registry; :func:`stop_process_groups` finds those too.
     """
 
+    if sys.platform == "darwin":
+        _close_guardian_lifelines(_GROUP_STOP)
+        return
     for pid, proc in tuple(_LIVE_PROCESS_GROUPS.items()):
         if proc.returncode is not None or not _unreaped_child(pid):
             continue
@@ -938,7 +944,9 @@ def stop_process_groups(*, wait_s: float = SPAWN_WAIT_S) -> None:
     For a command that must stop at once and then exits without unwinding. It does not
     need the event loop to make progress:
 
-    * From now on :func:`start_process_group` refuses.
+    * On Darwin each admitted job already has a lifeline. Closing it authorizes its
+      guardian to sweep the private group until it is absent, even after this server exits.
+    * Other POSIX systems use the child listing below. New group spawns are refused.
     * Every group this process leads is killed: each child the kernel lists that the
       registry holds, or that leads its own group and runs a file a group spawn ran,
       whether or not its spawn ever returned (see :func:`_kill_owned_groups`).
@@ -965,6 +973,8 @@ def stop_process_groups(*, wait_s: float = SPAWN_WAIT_S) -> None:
     with stop.lock:
         stop.requested = True
     _kill_owned_groups(stop)
+    if sys.platform == "darwin":
+        return
     deadline = time.monotonic() + wait_s
     while _spawns_elsewhere(stop, me) and time.monotonic() < deadline:
         time.sleep(_SPAWN_POLL_S)
@@ -994,6 +1004,9 @@ def _kill_owned_groups(stop: _GroupStop) -> None:
     a group leader, would take the signal; :func:`_unreaped_child` gives the numbers.
     """
 
+    if sys.platform == "darwin":
+        _close_guardian_lifelines(stop)
+        return
     children = child_pids()
     if children is None:
         kill_live_process_groups()
@@ -1015,7 +1028,117 @@ def _kill_owned_groups(stop: _GroupStop) -> None:
             os.killpg(pid, signal.SIGKILL)
 
 
-async def start_process_group(
+def _close_guardian_lifelines(stop: _GroupStop) -> None:
+    with stop.lock:
+        guardians = tuple(stop.guardians)
+    for guardian in guardians:
+        guardian.stop()
+
+
+async def _start_darwin_process_group(
+    guardian: darwin_group.Guardian,
+    argv: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    **kwargs: Any,
+) -> asyncio.subprocess.Process:
+    """Admit a guardian before its first possible fork; no executable/PID inference."""
+    stop = _GROUP_STOP
+    try:
+        with stop.lock:
+            if stop.requested:
+                raise ProcessGroupsStoppedError
+            stop.guardians.add(guardian)
+            # A signal handler can reenter this RLock during admission.
+            if stop.requested:
+                guardian.stop()
+
+        def retire(proc: asyncio.subprocess.Process | None) -> None:
+            with stop.lock:
+                if proc is not None:
+                    _reaped(proc)
+                stop.guardians.discard(guardian)
+
+        guardian.retire = retire
+        proc = await guardian.start(argv, cwd=cwd, env=env, **kwargs)
+        with stop.lock:
+            _register_group(proc)
+        return proc
+    except BaseException:
+        guardian.stop()
+        with stop.lock:
+            stop.guardians.discard(guardian)
+        raise
+
+
+async def spawn_tool(
+    argv: Sequence[str],
+    *,
+    own_group: bool,
+    cwd: Path | None,
+    env: Mapping[str, str],
+    stdin: int | None,
+    umask: int = -1,
+    pass_fds: Sequence[int] = (),
+    on_started: Callable[[], None] | None = None,
+) -> asyncio.subprocess.Process:
+    """Start a tool with pipes, and take ownership before a cancellation or hard stop."""
+    guardian = darwin_group.Guardian() if own_group and sys.platform == "darwin" else None
+
+    async def spawn() -> asyncio.subprocess.Process:
+        if guardian is not None:
+            proc = await _start_darwin_process_group(
+                guardian,
+                argv,
+                cwd=cwd,
+                env=env,
+                stdin=stdin,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                umask=umask,
+                pass_fds=pass_fds,
+            )
+        else:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=cwd,
+                env=env,
+                stdin=stdin,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                umask=umask,
+                pass_fds=pass_fds,
+                start_new_session=own_group,
+            )
+        if on_started is not None:
+            on_started()
+        return proc
+
+    starting = asyncio.create_task(
+        _start_listed_process_group(spawn, program=argv[0], cwd=cwd, env=env)
+        if own_group and guardian is None
+        else spawn()
+    )
+    try:
+        return await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        if guardian is not None:
+            guardian.stop()
+        await kill_when_spawned(starting)
+        raise
+
+
+async def complete_process_group(proc: asyncio.subprocess.Process) -> None:
+    """Confirm guardian cleanup even when its actual leader was already reaped."""
+    guardian = darwin_group.owner(proc)
+    if guardian is not None:
+        await guardian.finish()
+    else:
+        _reaped(proc)
+
+
+async def _start_listed_process_group(
     start: Callable[[], Awaitable[asyncio.subprocess.Process]],
     *,
     program: str,
@@ -1024,18 +1147,16 @@ async def start_process_group(
 ) -> asyncio.subprocess.Process:
     """Spawn, with *start*, a process that leads its own group, and track that group.
 
-    Every such spawn goes through here, Git's and another tool's run the same way, such
-    as ``gh``, so a stop can account for it. *program*, *cwd*, and *env* are what *start*
+    Non-Darwin POSIX uses the child list to recognize a pending group. *program*, *cwd*, and *env* are what *start*
     launches with; the file that resolves to is how a stop knows the group from the
     fork on (see :func:`stop_process_groups`). The group is also registered for
     :func:`kill_live_process_groups` once the spawn returns, and its owner calls
-    :func:`forget_process_group` once it is reaped. Raises
+    :func:`complete_process_group` once it is reaped. Raises
     :class:`ProcessGroupsStoppedError`, and starts nothing, once a stop has begun.
     """
 
     prepare_child_listing()
-    # Before admission and off the event loop: it reads the file system and may run
-    # ``xcrun``, which a stop, possibly in a signal handler, never does.
+    # Resolve the executable off the event loop, before admission.
     launched = await asyncio.to_thread(_launched_files, program, cwd=cwd, env=env)
     stop = _GROUP_STOP
     me = threading.get_ident()
@@ -1068,10 +1189,6 @@ def _launched_files(
     relative candidate needs it and no *cwd* is given: it may have been removed, which
     stops neither an absolute launch nor this.
 
-    On macOS a launch from ``/usr/bin`` may be an Apple developer-tool shim, as
-    ``/usr/bin/git`` is: within milliseconds it executes the tool of the selected
-    developer directory in the same process, which the kernel then names instead. That
-    tool is added as ``xcrun`` finds it (:func:`_apple_shim_tool`).
     """
 
     base = os.fspath(cwd) if cwd is not None else None
@@ -1087,60 +1204,8 @@ def _launched_files(
                 continue
         path = candidate if base is None else os.path.join(base, candidate)
         if os.path.isfile(path) and os.access(path, os.X_OK):
-            launched = os.path.realpath(path)
-            if sys.platform != "darwin" or os.path.dirname(launched) != _APPLE_SHIM_DIR:
-                return frozenset({launched})
-            developer_dir = (env if env is not None else os.environ).get("DEVELOPER_DIR")
-            tool = _apple_shim_tool(os.path.basename(launched), developer_dir)
-            return frozenset({launched} if tool is None else {launched, tool})
+            return frozenset({os.path.realpath(path)})
     return frozenset()
-
-
-# Where Apple's developer-tool shims are, and how long ``xcrun`` gets to name the tool one
-# runs. It answered in about 10 ms (2026-11-12), on a worker thread, once per spawn of a
-# shim with no ``DEVELOPER_DIR``; the bound covers only one that hangs.
-_APPLE_SHIM_DIR: Final[str] = "/usr/bin"
-_XCRUN_TIMEOUT_S: Final[float] = 2.0
-
-
-# Answers ``xcrun`` gave for an explicit developer directory, which do not change.
-_SHIM_TOOLS: dict[tuple[str, str], str] = {}
-
-
-def _apple_shim_tool(name: str, developer_dir: str | None) -> str | None:
-    """The tool Apple's ``/usr/bin/<name>`` shim runs, as ``xcrun`` finds it, or ``None``.
-
-    With no ``DEVELOPER_DIR`` the shim runs the system's selection, which
-    ``xcode-select -s`` can change while the server runs, so that is asked each time.
-    An explicit directory's answer is kept once found. A failure is never kept, so a
-    later spawn can still learn the tool.
-    """
-
-    if developer_dir is not None and (name, developer_dir) in _SHIM_TOOLS:
-        return _SHIM_TOOLS[name, developer_dir]
-    tool = _xcrun_find(name, developer_dir)
-    if tool is not None and developer_dir is not None:
-        _SHIM_TOOLS[name, developer_dir] = tool
-    return tool
-
-
-def _xcrun_find(name: str, developer_dir: str | None) -> str | None:
-    env = {key: value for key, value in os.environ.items() if key != "DEVELOPER_DIR"}
-    if developer_dir is not None:
-        env["DEVELOPER_DIR"] = developer_dir
-    try:
-        found = subprocess.run(
-            ["/usr/bin/xcrun", "--find", name],
-            capture_output=True,
-            text=True,
-            timeout=_XCRUN_TIMEOUT_S,
-            env=env,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    path = found.stdout.strip()
-    return os.path.realpath(path) if found.returncode == 0 and path else None
 
 
 def _end_group_spawn(stop: _GroupStop, me: int, proc: asyncio.subprocess.Process | None) -> None:
@@ -1173,12 +1238,6 @@ def _register_group(proc: asyncio.subprocess.Process) -> None:
 def _reaped(proc: asyncio.subprocess.Process) -> None:
     if _LIVE_PROCESS_GROUPS.get(proc.pid) is proc:
         del _LIVE_PROCESS_GROUPS[proc.pid]
-
-
-def forget_process_group(proc: asyncio.subprocess.Process) -> None:
-    """Stop tracking a group :func:`start_process_group` registered."""
-
-    _reaped(proc)
 
 
 def git_environment(
@@ -1456,6 +1515,7 @@ async def _run_git(
     chosen = policy if policy is not None else _default_policy(target)
     proc = await spawn_git_process(
         args,
+        release_on_exit=False,
         cwd=cwd,
         target=target,
         policy=chosen,
@@ -1493,11 +1553,14 @@ async def _run_git(
             asyncio.gather(feed_stdin(), stdout_task, stderr_task, proc.wait()),
             timeout=timeout,
         )
-        _reaped(proc)
+        try:
+            await complete_process_group(proc)
+        except OSError as failure:
+            raise GitUnavailableError("could not confirm git process cleanup") from failure
     except TimeoutError:
         stdout_task.cancel()
         stderr_task.cancel()
-        await terminate_git_process(proc)
+        await terminate_git_process(proc, preserve_error=True)
         raise GitTimeoutError(
             f"git {' '.join(args)} exceeded {timeout:g}s and was terminated"
         ) from None
@@ -1509,7 +1572,7 @@ async def _run_git(
         # would swallow the shutdown signal.
         stdout_task.cancel()
         stderr_task.cancel()
-        await terminate_git_process(proc)
+        await terminate_git_process(proc, preserve_error=True)
         raise
     finally:
         if stopper is not None:
@@ -1565,6 +1628,7 @@ async def spawn_git_process(
     policy: GitProcessPolicy | None = None,
     pipe_stdin: bool = False,
     pass_fds: Sequence[int] = (),
+    release_on_exit: bool = True,
 ) -> asyncio.subprocess.Process:
     """Start a sanitized Git process whose streams the caller owns.
 
@@ -1573,7 +1637,8 @@ async def spawn_git_process(
     executable lookup, environment isolation, fixed arguments, and
     spawn-failure translation remain identical to ordinary requests.
     ``pipe_stdin`` is reserved for bounded, validated input such as a
-    resolved history scope.
+    resolved history scope. A streaming caller can wait on the process directly;
+    the bounded runner instead owns cleanup until its output readers have finished.
     """
     if target is not None and cwd is not None:
         raise TypeError("pass target or cwd, not both")
@@ -1604,37 +1669,20 @@ async def spawn_git_process(
         # the parent: Git looks at the working directory and no higher. Resolved,
         # because Git compares the ceiling against its physical working directory.
         env["GIT_CEILING_DIRECTORIES"] = str(Path(work_cwd).resolve().parent)
-    own_group = chosen.own_process_group and os.name == "posix"
-
-    async def spawn() -> asyncio.subprocess.Process:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=work_cwd,
-            stdin=_stdin_for_policy(chosen, pipe_stdin=pipe_stdin),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            umask=child_umask,
-            start_new_session=own_group,
-            pass_fds=tuple(pass_fds),
-        )
-        # Every process the request started, a spawn its cancellation then kills included.
-        server_timing.git_process_started()
-        return proc
-
-    # A group is registered as soon as it exists, so a stop that cannot unwind kills it
-    # too, and a stop that begins while it is starting waits for it.
-    spawning = asyncio.ensure_future(
-        start_process_group(spawn, program=exe, cwd=work_cwd, env=env) if own_group else spawn()
-    )
     try:
-        return await asyncio.shield(spawning)
-    except asyncio.CancelledError:
-        # Cancelled while the child was starting. The child may already have forked
-        # helpers, and asyncio's own cleanup would kill only ``git``; finish the
-        # spawn, then kill the whole group before the cancellation continues.
-        await kill_when_spawned(spawning)
-        raise
+        proc = await spawn_tool(
+            argv,
+            own_group=chosen.own_process_group and os.name == "posix",
+            cwd=work_cwd,
+            env=env,
+            stdin=_stdin_for_policy(chosen, pipe_stdin=pipe_stdin),
+            umask=child_umask,
+            pass_fds=tuple(pass_fds),
+            on_started=server_timing.git_process_started,
+        )
+        if release_on_exit and (guardian := darwin_group.owner(proc)) is not None:
+            guardian.release_on_exit(proc)
+        return proc
     except ProcessGroupsStoppedError as exc:
         # Not a failed spawn: none was tried, and the words are this module's own.
         raise GitUnavailableError(f"could not run git: {exc}") from exc
@@ -1656,7 +1704,7 @@ async def kill_when_spawned(spawn: asyncio.Future[asyncio.subprocess.Process]) -
             await asyncio.wait({spawn})
     if spawn.cancelled() or spawn.exception() is not None:
         return
-    await terminate_git_process(spawn.result())
+    await terminate_git_process(spawn.result(), preserve_error=True)
 
 
 async def run_git_at(
@@ -1704,12 +1752,23 @@ async def spawn_git_at(
     )
 
 
-async def terminate_git_process(proc: asyncio.subprocess.Process) -> None:
+async def terminate_git_process(
+    proc: asyncio.subprocess.Process, *, preserve_error: bool = False
+) -> None:
     """Kill *proc* and reap it, so a timeout cannot leak a child.
 
     ``proc.wait()`` after ``kill()`` is what actually reaps; skipping it
     leaves a zombie for the lifetime of the server.
     """
+    guardian = darwin_group.owner(proc)
+    if guardian is not None:
+        try:
+            await guardian.finish(preserve_cancellation=False, discard=proc)
+        except OSError as failure:
+            if not preserve_error:
+                raise
+            log.error("Darwin cleanup while unwinding was not confirmed: %s", failure)
+        return
     if proc.returncode is not None:
         _reaped(proc)
         return
@@ -1728,6 +1787,10 @@ def _kill(proc: asyncio.subprocess.Process) -> None:
 
 
 def _signal(proc: asyncio.subprocess.Process, signum: int) -> None:
+    guardian = darwin_group.owner(proc)
+    if guardian is not None:
+        guardian.stop()
+        return
     if proc.returncode is not None:
         return
     # The process may exit between the returncode check and the signal.
@@ -1763,7 +1826,7 @@ class _Stop:
         if self._sent:
             return
         self._sent = True
-        if _leads_its_own_group(self._proc.pid):
+        if darwin_group.owner(self._proc) is not None or _leads_its_own_group(self._proc.pid):
             _kill(self._proc)
             return
         _signal(self._proc, _STOP_SIGNAL)
@@ -1955,7 +2018,7 @@ __all__ = [
     "git_environment",
     "git_executable",
     "git_upgrade_remedy",
-    "forget_process_group",
+    "complete_process_group",
     "kill_live_process_groups",
     "kill_when_spawned",
     "loggable",
@@ -1968,7 +2031,7 @@ __all__ = [
     "run_git_at",
     "spawn_git_at",
     "spawn_git_process",
-    "start_process_group",
+    "spawn_tool",
     "stop_process_groups",
     "terminate_git_process",
 ]
