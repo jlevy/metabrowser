@@ -292,60 +292,12 @@ checklist names in order; the runbook has the commands.
 4. The owner unlocked the release keychain, and `make macos-release` built, signed,
    notarized, and checked the image; the owner locked the keychain again.
 5. The draft holds the image and its checksum, with the notes, not as Latest.
-   A release that records a new demo also holds it, attached by `make release-demo`
-   ([The Demo Video](#the-demo-video)).
 6. `make macos-check-release` with `BUILT=local` and `EXPECTED_TEAM_ID` passes on the
    draft, and passes with `LAUNCH=1` at the Mac.
 7. The owner opened the draft’s download on a Mac or VM that has not run the app.
 8. The owner approved the image’s SHA-256 and the notes; the draft is published with
    `--latest=false`, and the check passes again on the published release.
 9. The release’s approval record holds what the runbook lists.
-10. A release that recorded a new demo: `make demo-check-release` passes, and a pull
-    request commits the declaration and the README that step 5 wrote.
-
-### The Demo Video
-
-The README opens with a demo of the app, and none of its files is committed.
-The animated WebP the README shows (`metabrowser-demo.webp`), the GIF that browsers
-without WebP fall back to (`metabrowser-demo.gif`), the still shown to a reader who asks
-for reduced motion (`metabrowser-demo.png`), and the MP4 linked below the image
-(`metabrowser-demo.mp4`) are assets of the release that holds the recording: the first
-recording is on the CLI’s `v0.15.0`, and a re-record goes on the release it is made for.
-`images/metabrowser-demo.json` declares that release and each asset’s size and SHA-256,
-and the README names the tag in each URL, so an old commit’s README keeps its own
-recording. GitHub serves a release asset as a download, which a README can show as an
-image but cannot play as a video, so the README embeds a `<picture>` of the still, the
-WebP, and the GIF, and links the MP4 on its own line below it.
-A link around the picture would make a click on the image download the video.
-[The plan](project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md)
-has the reasons.
-
-Attach a recording to the release by its tag, with the owner’s yes:
-
-```shell
-make release-demo RELEASE=<the tag> DEMO_WEBP=<the WebP> DEMO_GIF=<the GIF> \
-  DEMO_STILL=<the PNG> DEMO_VIDEO=<the MP4>
-```
-
-An app release takes it on its draft, before the owner publishes it, so the flow holds
-once releases are immutable.
-A CLI release is created published, so it takes the recording only while it is mutable.
-The command never creates, publishes, or deletes a release, and never replaces an asset:
-it refuses one of the same name with other bytes, which `gh release delete-asset`
-removes from a mutable release.
-It uploads the files under their asset names, requires GitHub’s recorded size and digest
-to match, writes the declaration, and points the README’s demo URLs at the release; for
-the first demo it prints the embed to put in the README instead.
-`make macos-check-release` admits the demo’s four files, all or none, and leaves their
-bytes to `make demo-check-release`, which reads the declared release.
-That check fails while the release is a draft, whose assets nobody else can read: commit
-the declaration and the README once the owner has published it, so `main` never shows a
-broken image. `make lint-check` runs `make demo-check`, which needs no network: the
-README’s demo references, outside comments and code blocks, are exactly the declared
-URLs, the images in one `<picture>` and the MP4 in one link, and git tracks no
-`metabrowser-demo` media file.
-A release that keeps the recording does nothing: the README keeps naming the release
-that recorded it.
 
 ## Release Notes
 

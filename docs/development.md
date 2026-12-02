@@ -338,21 +338,29 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
    offline, and print the steps below as commands.
    The README demo’s scenario names the set and the declaration (`publish` in
    `quick.md`), and its title is the image’s alt text.
-3. Publish it: `make release-demo` uploads the set with `gh release upload`, has vidtk
-   check it over HTTP, and only then switches the README’s embed and the committed
-   declaration, `images/metabrowser-demo.json`, to it.
-   New content has new names, so nothing on the release is overwritten.
+3. Publish it: `make release-demo` prepares the set again (a no-op for files already
+   there), uploads whichever of its files the release lacks with `gh release upload`,
+   has vidtk read the whole set back over HTTP, and only then switches the README’s
+   embed and the committed declaration, `images/metabrowser-demo.json`, to it.
+   It never passes `--clobber`: new content has new names, so nothing on the release is
+   overwritten, and it refuses a file of the set’s name that holds other bytes.
+   Rerun it after a failed upload to finish the same set.
+   Commit the README and the declaration together.
 4. Check it: `make demo-check-release` has vidtk check every declared file on the
    release over HTTP, and `make demo-check` holds the README’s embed to the declaration
    offline, through `vidtk check` with no base URL.
-5. Prune: `make release-demo-prune` has vidtk list the sets the README still references
-   and deletes every other set’s files with `gh release delete-asset`.
+5. Prune, once `main` embeds the new set: `make release-demo-prune` has vidtk list the
+   sets on the release that neither `main`’s README nor the checkout’s names, and
+   `make release-demo-prune CONFIRM=1` deletes their files with
+   `gh release delete-asset`. Run it from a checkout of any branch whose README still
+   names an older set, or wait until that branch is merged or closed.
 
-An immutable release takes no new assets, so a demo goes on a release of its own, never
-on an immutable one.
-Until the README demo change adds `release-demo`, `demo-check-release`, and
-`release-demo-prune`, the GitHub entry points, run the commands `make demo-prepare`
-prints.
+The release is `demos` on `jlevy/metabrowser` (`README_RELEASE` in
+[demo.mjs](../explorations/gui-demo/demo.mjs)), a published release of its own that
+holds only demo sets and is never immutable, since an immutable release takes no new
+files and a draft’s files are not public.
+`make release-demo` refuses one that is either, and names the `gh release create`
+command when the release does not exist.
 
 ### Leaving the Submodule
 

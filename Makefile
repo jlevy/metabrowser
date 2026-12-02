@@ -72,7 +72,6 @@ lint:
 	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_goldens
 	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
-	$(UV_RUN) python -m devtools.demo_video check
 
 format:
 	$(MAKE) format-markdown
@@ -105,7 +104,6 @@ lint-check:
 	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_goldens
 	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
-	$(UV_RUN) python -m devtools.demo_video check
 	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
@@ -206,24 +204,6 @@ test-report:
 .PHONY: ci-report
 ci-report:
 	$(UV_RUN) python -m devtools.ci_report $(CI_REPORT_FLAGS)
-
-# The README's demo video, hosted on a release and declared in images/metabrowser-demo.json
-# (devtools/demo_video.py; docs/publishing.md, "The Demo Video"). `release-demo` attaches
-# a recording to the release RELEASE and writes the declaration; `demo-check`, which
-# lint runs, holds the README to the declaration offline; `demo-check-release` reads the
-# published release and requires the declared bytes:
-#   make release-demo RELEASE=v0.15.0 DEMO_WEBP=<the WebP> DEMO_GIF=<the GIF> \
-#     DEMO_STILL=<the PNG> DEMO_VIDEO=<the MP4>
-.PHONY: release-demo demo-check demo-check-release
-release-demo:
-	$(UV_RUN) python -m devtools.demo_video publish --release "$(RELEASE)" \
-		--webp "$(DEMO_WEBP)" --gif "$(DEMO_GIF)" --still "$(DEMO_STILL)" --video "$(DEMO_VIDEO)"
-
-demo-check:
-	$(UV_RUN) python -m devtools.demo_video check
-
-demo-check-release:
-	$(UV_RUN) python -m devtools.demo_video check --release
 
 # Rewrite devtools/shard_weights.json, the seconds SHARD's parts are dealt by, from the
 # newest green CI run on main as gh reads its job logs; SHARD_WEIGHTS_FLAGS passes
@@ -504,11 +484,20 @@ verify: install lint-check test audit build
 # `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
 # the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
 #   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
+# The README demo's GitHub steps, which vidtk leaves to this repository, on the release
+# that demo.mjs's README_RELEASE names (docs/development.md, "Publishing a Demo From a
+# Release"): `release-demo` uploads its prepared set and, once vidtk reads every file back
+# over HTTP, switches the README and its declaration to it; `demo-check-release` reads the
+# declared set from the release; `release-demo-prune` lists the sets no README names, and
+# deletes their files only with CONFIRM=1.
+#   make release-demo
+#   make release-demo-prune CONFIRM=1
 VIDTK_DIR := vendor/vidtk
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: vidtk demo demo-check demo-audit demo-prepare
+.PHONY: vidtk demo demo-check demo-audit demo-prepare release-demo demo-check-release \
+	release-demo-prune
 vidtk:
 	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
 	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
@@ -524,6 +513,15 @@ demo: vidtk
 
 demo-prepare: vidtk
 	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
+
+release-demo: vidtk
+	node explorations/gui-demo/demo.mjs --release
+
+demo-check-release: vidtk
+	node explorations/gui-demo/demo.mjs --check-release
+
+release-demo-prune: vidtk
+	node explorations/gui-demo/demo.mjs --prune $(if $(filter 1,$(CONFIRM)),--confirm)
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.
