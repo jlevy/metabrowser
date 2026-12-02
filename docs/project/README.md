@@ -74,6 +74,9 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Operational logging and status](specs/active/plan-2026-12-02-operational-logging-and-status.md):
+  truthful recording health, scoped operational outcomes, and consistent existing status
+  surfaces across the app, browser, and CLI
 - [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
   cache size and recorded age, preview selected removals, and clean an idle cache from
   the CLI.
