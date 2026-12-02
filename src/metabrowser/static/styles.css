@@ -6608,10 +6608,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
 /* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
-   In the native PR Docs probe, equal x-height made two inline samples 5–7% wider
-   than the same text in prose. The scale stays relative to each code span's parent. */
+   WebKit and Chrome on macOS (2026-12-01) measured six representative inline
+   samples across the standard font sets. The reader chose this scale after
+   comparing the rendered heading, prose, and table samples. */
 :root {
-  --inline-code-scale: 0.95;
+  --inline-code-scale: 0.92;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
 }
 
@@ -6630,10 +6631,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 /* Documents, messages, rendered diffs, and fallback Markdown share the
    inline role. Code under pre uses the code block's typography. */
-.kpress-prose code:not(pre *),
-.md-body:not(.metabrowser-kpress-host) code:not(pre *) {
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
   font-size: var(--inline-code-font-size, inherit);
   font-size-adjust: var(--inline-code-x-height-ratio, none);
+  /* Keep the typographic baseline and center the background on the capital
+     letters. WebKit and Chrome showed the symmetric box about 1px low. */
+  padding-block: 0.15em 0.05em;
 }
 
 /* A KPress document carries md-body as well as the host class. Scope the
