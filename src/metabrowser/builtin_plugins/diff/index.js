@@ -900,6 +900,22 @@ const diffView = {
       comparison.group ? { group: comparison.group } : {},
     ),
   /**
+   * The modules a diff of this comparison mounts with, for a page whose reader is about to
+   * open it (a pull request's page before Changes): diff-view-file.js and diff-type-filter.js,
+   * which `render` imports on demand and awaits before it draws. Opened with the diff, they
+   * were two local requests after the key, 7 to 25 ms of it the diff's whole wait, serial
+   * with the mount (docs/development.md, Asset Loading Tiers). Nothing is read from the
+   * server; each import is the one `render` would make, so it finds the module in hand. A
+   * failure is `render`'s to report when it asks again.
+   *
+   * @param {Comparison} comparison
+   * @returns {void}
+   */
+  preloadChanges: (comparison) => {
+    viewFileOpener(comparison).catch(() => {});
+    typeFilterModule(comparisonKey(comparison), undefined)?.catch(() => {});
+  },
+  /**
    * A comparison's File type counts, the route's `view=types` answer at the address
    * `prefetch` asks, for a page that decides what to offer by them: a pull request's page
    * shows its Docs tab only where the comparison changes a document.

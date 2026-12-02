@@ -258,6 +258,20 @@ type MetabrowserViewSpec = {
     view?: "concise" | "prefer-full",
   ) => Promise<void>;
   /**
+   * Load the modules this comparison's diff mounts with, which `render` otherwise imports on
+   * demand and awaits before it draws: the View file controls and the File type filter. For
+   * a page whose reader is about to open the diff, as a pull request's page is before
+   * Changes. Nothing is read from the server, and a module that fails to load is `render`'s
+   * to report. The diff view has one.
+   */
+  preloadChanges?: (comparison: {
+    left: string;
+    right: string;
+    base_policy: "direct" | "merge_base";
+    route?: string;
+    branch?: { ref: string | null } | null;
+  }) => void;
+  /**
    * A comparison's Diff summary on its own, drawn in *slot* from what `prefetch` or `render`
    * read, for a page that keeps it at its top while the view comes and goes, as a pull
    * request's page does. The diff view has one; null for a comparison it cannot read.
