@@ -29,7 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { composeStage } from "./core/composition.mjs";
+import { captionMinSeconds, composeStage } from "./core/composition.mjs";
 import { changedFramesByHash, expectedChangeFrames, firstFrameAtOrAfter } from "./core/frames.mjs";
 import { cursorAt, eventTimes, stageSize, zoomAt } from "./core/overlays.mjs";
 import { h264Level } from "./core/profiles.mjs";
@@ -324,7 +324,7 @@ function checkCursor(records, data, composite, fps) {
  * @param {number} minSeconds
  * @returns {Check}
  */
-function checkCaptions(data, composite, minSeconds) {
+export function checkCaptions(data, composite, minSeconds) {
   if (!data.overlays) {
     // No text overlays (scenario.mjs, `overlays`): no caption may be drawn at all.
     const drawn = composite.filter((entry) => entry.caption !== null).length;
@@ -356,10 +356,12 @@ function checkCaptions(data, composite, minSeconds) {
     }
   }
   for (const caption of data.captions) {
-    // A caption may be cut short only by the next one or by the end of the take.
-    const cut =
-      data.captions.some((other) => other.t0 === caption.t1) || caption.t1 === data.duration;
-    if (caption.t1 - caption.t0 < minSeconds - 1e-6 && !cut) {
+    // The stage gives a caption way to the next one and to the end of the take
+    // (core/composition.mjs). Only the end may cut one short: a caption the next replaces
+    // before a viewer can read it is the scenario's to fix, by a longer hold or a later
+    // caption.
+    const cutByEnd = caption.t1 === data.duration;
+    if (caption.t1 - caption.t0 < minSeconds - 1e-6 && !cutByEnd) {
       details.add(`"${caption.text}" shows for ${(caption.t1 - caption.t0).toFixed(2)} s`);
     }
   }
@@ -542,7 +544,7 @@ export function verify(takeDir, out, options = {}) {
     checkLoading(records),
     checkFrames(data, master, captured.fps, captured.frames),
     checkCursor(records, data, composite, captured.fps),
-    checkCaptions(data, composite, take.captions?.min_seconds ?? 0),
+    checkCaptions(data, composite, captionMinSeconds(take)),
     checkHygiene(records, data, scenario.hygiene?.deny ?? []),
     checkDelivery(out),
   ];

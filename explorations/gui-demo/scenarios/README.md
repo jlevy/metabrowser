@@ -104,7 +104,7 @@ Every field is optional, and a step with none of the action verbs only waits and
 | `scroll` | `{over: target reference, by: pixels}` | Wheels over the target. |
 | `wait` | wait reference | What must hold before the step ends. Without one, an action waits for `settled`: the page showed a change and then stood still. |
 | `hold` | seconds | The one timed pause, after the wait, so the viewer can read. |
-| `caption` | text | A caption shown from the step’s start, for at least `captions.min_seconds`. |
+| `caption` | text | A caption shown from the step’s start, for at least `captions.min_seconds`; `verify` fails one the next caption replaces sooner. |
 | `chapter` | title | Starts a named chapter at the step. |
 | `zoom` | `{to: target reference, scale: 1 to 4}` or `out` | Zooms the video onto a target after the wait, or back out. `out` needs an earlier zoom in. |
 | `label` | text | A name for the step in the receipt and for the scenario’s tests. |
