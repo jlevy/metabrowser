@@ -1,0 +1,199 @@
+# Generated from the zod model in core/scenario.mjs by core/scenario-schema.mjs.
+# Do not edit: change the model, then run that script with --write.
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: metabrowser.guidemo:Scenario/v1
+title: Scenario
+type: object
+properties:
+  title:
+    type: string
+    minLength: 1
+  video:
+    type: object
+    properties:
+      backend:
+        type: string
+        enum:
+          - chrome
+          - macos
+      camera:
+        type: string
+        minLength: 1
+      frame:
+        type: boolean
+      overlays:
+        type: boolean
+      output:
+        type: string
+        pattern: ^[A-Za-z0-9][\w.-]*$
+      still:
+        type: string
+        pattern: ^[\w-]+(\/[\w-][\w.-]*)*\.png$
+    additionalProperties: false
+  target:
+    type: object
+    properties:
+      open:
+        type: string
+        minLength: 1
+      window:
+        type: object
+        properties:
+          width:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 9007199254740991
+          height:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 9007199254740991
+          scale:
+            type: number
+            exclusiveMinimum: 0
+          theme:
+            type: string
+            enum:
+              - light
+              - dark
+        required:
+          - width
+          - height
+          - scale
+          - theme
+        additionalProperties: false
+    required:
+      - open
+      - window
+    additionalProperties: false
+  targets:
+    type: string
+    minLength: 1
+  pointer:
+    type: object
+    properties:
+      seed:
+        type: integer
+        minimum: -9007199254740991
+        maximum: 9007199254740991
+    required:
+      - seed
+    additionalProperties: false
+  typing:
+    type: object
+    properties:
+      seed:
+        type: integer
+        minimum: -9007199254740991
+        maximum: 9007199254740991
+      wpm:
+        type: number
+        exclusiveMinimum: 0
+    required:
+      - seed
+    additionalProperties: false
+  captions:
+    type: object
+    properties:
+      min_seconds:
+        type: number
+        exclusiveMinimum: 0
+    required:
+      - min_seconds
+    additionalProperties: false
+  hygiene:
+    type: object
+    properties:
+      deny:
+        type: array
+        items:
+          type: string
+          minLength: 1
+      allow:
+        type: array
+        items:
+          type: object
+          properties:
+            text:
+              type: string
+              minLength: 1
+            reason:
+              type: string
+              minLength: 1
+          required:
+            - text
+            - reason
+          additionalProperties: false
+    additionalProperties: false
+  lead_in:
+    type: number
+    minimum: 0
+  tail:
+    type: number
+    minimum: 0
+  steps:
+    minItems: 1
+    type: array
+    items:
+      type: object
+      properties:
+        label:
+          type: string
+        chapter:
+          type: string
+        caption:
+          type: string
+        click:
+          type: string
+        hover:
+          type: string
+        type:
+          type: string
+          minLength: 1
+        key:
+          type: string
+          minLength: 1
+        scroll:
+          type: object
+          properties:
+            over:
+              type: string
+              minLength: 1
+            by:
+              type: number
+          required:
+            - over
+            - by
+          additionalProperties: false
+        wait:
+          type: string
+        hold:
+          type: number
+          minimum: 0
+        zoom:
+          anyOf:
+            - type: string
+              const: out
+            - type: object
+              properties:
+                to:
+                  type: string
+                  minLength: 1
+                scale:
+                  type: number
+                  minimum: 1
+                  maximum: 4
+              required:
+                - to
+                - scale
+              additionalProperties: false
+        only:
+          type: string
+      additionalProperties: false
+required:
+  - title
+  - target
+  - targets
+  - pointer
+  - typing
+  - steps
+additionalProperties: false
