@@ -1,0 +1,20 @@
+---
+type: is
+id: is-01m8w9xqwd8s9v5qm2p9v6pc84
+title: Isolate the root-kind Chrome test from the user's repository cache
+kind: bug
+status: in_progress
+priority: 2
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-01-cache-cleanup-cli.md
+delegate: codex@spud10
+labels: []
+dependencies: []
+parent_id: is-01m8tqbmhvtrxqb1fkasgrtp3h
+hold: null
+hold_until: null
+created_at: 2026-12-02T21:17:45.735Z
+updated_at: 2026-12-02T21:18:05.842Z
+started_at: 2026-12-02T21:18:05.841Z
+---
+The root-kind Chrome test set a temporary configuration directory but inherited the repository cache for its checkout server. GitHub pull-list prefetch could initialize or migrate the user's real cache. Give each server an explicit fixture cache, and verify the surrounding cache remains unchanged.
