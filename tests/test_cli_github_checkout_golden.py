@@ -33,6 +33,7 @@ import pytest
 from metabrowser.builtin_plugins.github import pull_files_refresh, pull_list, pulls
 from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
 from metabrowser.cache.urls import GitSource
+from metabrowser.storage_lease import cache_use_scope
 from tests.checkout_replica import fingerprint
 from tests.github_pull_fixture import (
     CANONICAL,
@@ -154,6 +155,7 @@ def _answered(result: Invocation) -> dict[str, Any]:
     return json.JSONDecoder().raw_decode(result.stdout[start:])[0]
 
 
+@cache_use_scope()
 def test_golden_a_checkouts_pull_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
@@ -292,6 +294,7 @@ def test_golden_a_checkouts_pull_requests(
     check_golden("cli-github-checkout.txt", operational_once(rendered))
 
 
+@cache_use_scope()
 def test_golden_idle_comparison_preparation_on_a_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:

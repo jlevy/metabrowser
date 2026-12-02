@@ -290,6 +290,18 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
     "93 by prefetch",
     "92 by prefetch"
   ],
+  "revealAsk": {
+    "first": 66,
+    "count": 25,
+    "aroundPicked": true
+  },
+  "revealUnknown": [],
+  "farReads": [
+    "state=all&limit=500&at=700001",
+    "state=all&limit=100",
+    "state=all&limit=100&after=c1",
+    "state=all&limit=100&after=c2"
+  ],
   "scrolled": {
     "asksBeforeDwell": 0,
     "asks": 1
@@ -415,6 +427,16 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
       []
     ]
   },
+  "warmHidden": {
+    "landing": 106,
+    "named": [
+      106
+    ]
+  },
+  "warmHiddenPicked": [
+    106,
+    101
+  ],
   "admissionHeld": {
     "asks": 0
   },

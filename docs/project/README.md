@@ -79,6 +79,9 @@ page. Each subsystem document below identifies the implementation and its status
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
   below it, all hosted on a release (first `v0.15.0`) and declared in the tree by
   digest, with no media committed
+- [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
+  cache size and recorded age, preview selected removals, and clean an idle cache from
+  the CLI.
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
   a draft for a second, native fdu provider built after fdu’s own fixes land, with no
   compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the

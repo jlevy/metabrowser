@@ -44,6 +44,7 @@ import {
   comparisonKey,
   createComparisonPrefetch,
   diffComparisonLoader,
+  documentComparisons,
 } from "./comparison-prefetch.js";
 import {
   rateLimitText,
@@ -5103,8 +5104,10 @@ export const statusLine = Object.freeze({
  * that stays; `release` takes the block away and shows the diff.
  *
  * @param {HTMLElement} body
+ * @param {{inHand?: boolean}} [options] *inHand*: every read the diff needs is in hand, so
+ *   the block shows only after `CHANGES_FIRST_SCREEN_MS` and then the usual quiet period.
  */
-export function holdDiff(body) {
+export function holdDiff(body, { inHand = false } = {}) {
   const host = h("div", { class: "github-pull-diff metabrowser-diff-host" });
   const loading = h(
     "div",
@@ -5115,6 +5118,19 @@ export function holdDiff(body) {
     },
     [h("span", { class: "spinner", "aria-hidden": "true" })],
   );
+  if (inHand) {
+    // Nothing is on its way: the comparison is read and the first screen's Markdown, if it is
+    // not, is bounded by `CHANGES_FIRST_SCREEN_MS`, so what remains is drawing, whose cost is
+    // the machine's. Measured 2026-12-01 in headless Chrome 152 on the GitHub stand-in, `g`
+    // from a settled pull request page with every read in hand: first paint 39 to 74 ms after
+    // the key, 93 to 290 ms at twice the CPU cost, where the usual 50 ms quiet period showed
+    // the block on 11 of 20 opens. Progress is for a wait on something; the same bound that
+    // ends the hold, then the usual quiet period, is what it waits.
+    loading.setAttribute(
+      "style",
+      `animation-delay: calc(${CHANGES_FIRST_SCREEN_MS}ms + var(--loading-state-delay))`,
+    );
+  }
   body.replaceChildren(host, loading);
   return {
     host,
@@ -8216,11 +8232,26 @@ export function mountPullPage(container, ctx, mb) {
     // The diff plugin spells the address, so the request `mountDiff` would make is this
     // one, byte for byte, and the browser's cache answers a Back from it.
     load: diffComparisonLoader(mb),
-    warm() {
-      void mb.ensureKindAssets("diff").catch(() => {});
+    warm(comparison) {
       // The shared changed-files tree every diff draws its paths and summary with, so Changes
       // never waits for it after its comparison (docs/development.md, Asset Loading Tiers).
       void mb.loadChangedFilesTree().catch(() => {});
+      // The diff's own on-demand modules too, the View file controls and the File type
+      // filter, which its render otherwise imports and awaits after the key opens Changes.
+      mb.ensureKindAssets("diff").then(
+        () => {
+          const view = /** @type {{preloadChanges?: (comparison: object) => void} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+          view?.preloadChanges?.({
+            left: comparison.left,
+            right: comparison.right,
+            base_policy: "merge_base",
+            branch: /** @type {{branch?: object | null}} */ (comparison).branch ?? null,
+          });
+        },
+        () => {},
+      );
     },
     // What it read is the page's Diff summary too, on every tab (mb-pb35); a read on its way
     // holds the summary's placeholder, and one that failed leaves its row empty (mb-onr2). A
@@ -9076,15 +9107,22 @@ export function mountPullPage(container, ctx, mb) {
     disposeDiff();
     // The diff's host, with progress kept below it so it cannot move the diff's first row
     // (`holdDiff`, which a stack's page holds its diff with too).
-    const held = holdDiff(body);
+    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
+    // the page's Diff summary describes, is read apart from it, as on Conversation.
+    const docs = tab === "docs";
+    // A comparison the document keeps is in hand, and what the diff then waits on is the
+    // browser's own drawing, which the progress block waits longer for (`holdDiff`).
+    const held = holdDiff(body, {
+      inHand:
+        documentComparisons.held(
+          comparisonKey(docs ? { ...comparison, group: DOCS_GROUP } : comparison),
+        ) !== undefined,
+    });
     const { host, loading } = held;
     diffHost = host;
     diffFor = comparison;
     changesShown = shownComparison(comparison);
     rememberChanges();
-    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
-    // the page's Diff summary describes, is read apart from it, as on Conversation.
-    const docs = tab === "docs";
     diffShows = docs ? "docs" : "files";
     if (docs) {
       prefetch.want(comparison);

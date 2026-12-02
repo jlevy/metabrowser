@@ -1,0 +1,177 @@
+"""Local CLI entry points for inspecting or cleaning the repository cache."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+
+import typer
+
+from metabrowser.cache.identity import is_slug, is_store_key
+from metabrowser.cli.cache_maintenance import (
+    CacheMaintenanceError,
+    CacheResult,
+    CleanupResult,
+    EntryResult,
+    SizeResult,
+    cache_cleanup,
+    cache_inventory,
+)
+from metabrowser.cli.walk_cli import parse_min_size
+from metabrowser.errors import CLIError
+from metabrowser.home import PrivateStorageError, StorageDirectoryError, application_cache
+
+
+def _age_cutoff(ctx: typer.Context, value: str | None) -> str | None:
+    if value is None:
+        return None
+    if re.fullmatch(r"[1-9][0-9]*d", value, flags=re.ASCII) is None:
+        ctx.fail("--older-than takes a positive number of whole days, such as 30d")
+    try:
+        cutoff = datetime.now(UTC) - timedelta(days=int(value[:-1]))
+    except (OverflowError, ValueError):
+        ctx.fail("--older-than exceeds the supported date range")
+    return cutoff.isoformat().replace("+00:00", "Z")
+
+
+def _validate_selection(
+    ctx: typer.Context,
+    *,
+    sources: Sequence[str],
+    stores: Sequence[str],
+    threshold: bool,
+    all_entries: bool,
+    apply: bool,
+    admit_legacy: bool,
+) -> None:
+    if sum((bool(sources or stores), threshold, all_entries)) != 1:
+        ctx.fail(
+            "--cache-clean requires one selection: --source/--store, "
+            "--older-than/--min-size, or --all"
+        )
+    if admit_legacy and not (all_entries and apply):
+        ctx.fail("--admit-legacy requires --all --apply")
+    for source in sources:
+        if not is_slug(source):
+            ctx.fail("--source requires an exact source slug from --cache-list")
+    for store in stores:
+        if not is_store_key(store):
+            ctx.fail("--store requires an exact store key from --cache-list")
+
+
+def _metric(summary: SizeResult) -> str:
+    allocated = summary["allocated_bytes"]
+    return "unknown allocation" if allocated is None else f"{allocated:,} bytes allocated"
+
+
+def _echo_relationships(row: EntryResult) -> None:
+    if row["kind"] == "source" and row["store_key"]:
+        typer.echo(f"  Store: {row['store_key']}")
+    if row["source_slugs"]:
+        typer.echo(f"  Sources: {', '.join(row['source_slugs'])}")
+
+
+def _echo_cache_report(report: CacheResult, *, cleanup: CleanupResult | None) -> None:
+    typer.echo(f"Cache: {report['cache_root']}")
+    typer.echo(f"Status: {report['status']}")
+    typer.echo(f"Layout: {report['layout'] or 'none'} ({report['admission']})")
+    typer.echo(f"Total: {_metric(report['total'])}")
+    typer.echo(f"Matching: {_metric(report['matching'])}")
+    typer.echo(f"Staging: {_metric(report['staging'])}")
+    typer.echo(f"Plugins: {_metric(report['plugins'])}")
+    typer.echo(f"Pending cleanup: {_metric(report['pending_cleanup'])}")
+    if cleanup is None:
+        for row in report["entries"]:
+            timestamp = row["timestamp"] or "unknown activity"
+            basis = f" ({row['timestamp_basis']})" if row["timestamp_basis"] else ""
+            typer.echo(
+                f"{row['kind']} {row['key']}  {_metric(row)}  {timestamp}{basis}"
+                f"  {row['health']}, {row['attachment']}"
+            )
+            if row["display_url"]:
+                typer.echo(f"  {row['display_url']}")
+            _echo_relationships(row)
+            for detail in row["diagnostics"]:
+                typer.echo(f"  {detail}")
+    else:
+        entries: dict[tuple[str, str], EntryResult] = {
+            (row["kind"], row["key"]): row for row in report["entries"]
+        }
+        for target in cleanup["selected"]:
+            typer.echo(f"Selected: {target['kind']} {target['key']}  {_metric(target)}")
+            entry = entries.get((target["kind"], target["key"]))
+            if entry is not None and not target["detached"]:
+                _echo_relationships(entry)
+        for rows, label in (
+            (cleanup["excluded"], "Excluded"),
+            (cleanup["removed"], "Removed"),
+            (cleanup["remaining"], "Remaining"),
+        ):
+            for row in rows:
+                typer.echo(f"{label}: {row['kind']} {row['key']}  {_metric(row)}")
+        for consequence in cleanup["consequences"]:
+            typer.echo(consequence)
+        if cleanup["error"]:
+            prefix = "Apply blocked" if report["status"] == "preview" else "Error"
+            typer.echo(f"{prefix}: {cleanup['error']}")
+        elif report["status"] == "preview":
+            typer.echo("Preview only. Use --apply to permanently remove the selection.")
+    for diagnostic in report["diagnostics"]:
+        typer.echo(diagnostic)
+    if report["incomplete"]:
+        typer.echo("Some cache information could not be verified.")
+
+
+def run_cache_command(
+    ctx: typer.Context,
+    *,
+    clean: bool,
+    older_than: str | None,
+    min_size: str | None,
+    sources: Sequence[str],
+    stores: Sequence[str],
+    all_entries: bool,
+    apply: bool,
+    admit_legacy: bool,
+    as_json: bool,
+) -> None:
+    if min_size is not None and not min_size.strip():
+        ctx.fail("--min-size requires bytes or a k/m/g suffix")
+    cutoff = _age_cutoff(ctx, older_than)
+    minimum = parse_min_size(min_size) if min_size is not None else None
+    cleanup: CleanupResult | None = None
+    result: CacheResult
+    try:
+        if clean:
+            _validate_selection(
+                ctx,
+                sources=sources,
+                stores=stores,
+                threshold=cutoff is not None or minimum is not None,
+                all_entries=all_entries,
+                apply=apply,
+                admit_legacy=admit_legacy,
+            )
+            cleanup = cache_cleanup(
+                application_cache(),
+                sources=sources,
+                stores=stores,
+                cutoff=cutoff,
+                min_size=minimum,
+                all_entries=all_entries,
+                apply=apply,
+                admit_legacy=admit_legacy,
+            )
+            result = cleanup
+        else:
+            result = cache_inventory(application_cache(), cutoff=cutoff, min_size=minimum)
+    except (CacheMaintenanceError, PrivateStorageError, StorageDirectoryError) as error:
+        raise CLIError(str(error)) from error
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        _echo_cache_report(result, cleanup=cleanup)
+    if result["status"] == "incomplete":
+        raise typer.Exit(1)

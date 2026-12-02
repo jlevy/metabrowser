@@ -379,6 +379,10 @@
         const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
         return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
       },
+      /** Quick Search selected it: warm its page (pulls-panel.js, `pick`). @param {number} number */
+      pickPull(number) {
+        /** @type {{pick?: (number: number) => void} | null} */ (handle)?.pick?.(number);
+      },
       /** Register the tab, show it where the address asks, and read ahead where it does not. */
       start() {
         deps.registerPanel({
@@ -869,6 +873,7 @@
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),
     landingHref: () => current?.landingHref() ?? null,
+    pickPull: (/** @type {number} */ number) => current?.pickPull(number),
     tabForAddress,
   });
 })();

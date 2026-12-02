@@ -46,6 +46,7 @@ async function main() {
     const requests = [];
     const scheduled = [];
     let warmed = 0;
+    const warmedFor = [];
     const summarized = [];
     const failedTold = [];
     const readingTold = [];
@@ -66,8 +67,9 @@ async function main() {
           signal.addEventListener("abort", () => reject(new DOMException("gone", "AbortError")));
         });
       },
-      warm() {
+      warm(comparison) {
         warmed += 1;
+        warmedFor.push(comparison.right);
       },
       reading(comparison) {
         readingTold.push(comparison.right);
@@ -110,6 +112,7 @@ async function main() {
             (request) => `${request.comparison}${request.signal.aborted ? " (cancelled)" : ""}`,
           ),
           assetsWarmed: warmed,
+          warmedFor: [...warmedFor],
           summarized: [...summarized],
           failedTold: [...failedTold],
         };

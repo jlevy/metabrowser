@@ -18,6 +18,7 @@ from softschema.compile import compile_model
 
 from metabrowser.builtin_plugins.github import guided_review
 from metabrowser.builtin_plugins.github.guided_review import (
+    _WARM_GUIDE,  # pyright: ignore[reportPrivateUsage]
     CONTRACT_ID,
     MAX_EXCERPT_BYTES,
     MAX_ITEMS,
@@ -39,6 +40,7 @@ from metabrowser.builtin_plugins.github.guided_review import (
     parse_guide,
     parse_stack_guide,
     read_guide,
+    warm,
     without_guide,
 )
 from metabrowser.builtin_plugins.github.pull_record import MAX_BODY_BYTES
@@ -1102,3 +1104,11 @@ def test_a_range_of_an_added_file_starts_its_old_side_at_zero(
     assert state == "ready"
     (hunk,) = hunks
     assert (hunk["old_start"], hunk["old_count"], hunk["new_start"], hunk["new_count"]) == header
+
+
+def test_warm_parses_its_sample_guide() -> None:
+    """The server's warm runs in a worker thread, where a refusal would be lost, so the
+    sample it parses is pinned as a guide here."""
+    guide = parse_guide(_WARM_GUIDE)
+    assert guide is not None
+    warm()
