@@ -1,0 +1,17 @@
+created_at: 2026-12-02T22:39:04.893Z
+ops:
+  - bead_id: is-01m7wysgm9rg3fdch55nst1wrn
+    block: |-
+      ⟦tbd⟧
+      `mb-3mqe` · epic · open · P2
+      Spec: [plan-2026-11-16-fast-ci.md](https://github.com/jlevy/metabrowser/blob/main/docs/project/specs/active/plan-2026-11-16-fast-ci.md)
+      Children: 15 (9 ready)
+      Bead: `tbd show mb-3mqe`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
+    kind: splice_description
+provider: linear
+run_id: 01m8wejmnvn3cqddae8gj53ayr
+type: in
