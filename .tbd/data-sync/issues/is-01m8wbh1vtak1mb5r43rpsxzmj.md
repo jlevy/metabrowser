@@ -1,0 +1,16 @@
+---
+type: is
+id: is-01m8wbh1vtak1mb5r43rpsxzmj
+title: Keep external link preview pages inside the isolated native pane
+kind: bug
+status: open
+priority: 2
+version: 1
+spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
+labels: []
+dependencies: []
+parent_id: is-01m8w0kr1rr414p0pz3ja464p6
+created_at: 2026-12-02T21:45:47.126Z
+updated_at: 2026-12-02T21:45:47.126Z
+---
+An arbitrary external preview must not launch the default browser through unverified page navigation or present app-modal JavaScript dialogs. Keep same-origin navigation inside the temporary preview and retain the native Open in Browser action and existing known-site panes. Track the policy and regression checks as part of PR #1017.
