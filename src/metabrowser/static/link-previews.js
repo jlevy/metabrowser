@@ -376,8 +376,8 @@
    * needs the page's SDK and is left out without it. Empty for a subject that is not one.
    *
    * A page on another site has one line of its own, in the tooltip's own ink: where it
-   * goes, such as "example.com/guide". The author's title comes after it. The outside
-   * card has no mark or provider.
+   * goes, such as "example.com/guide", with the external-link arrow and an emphasized
+   * host. The author's title comes after it.
    *
    * @param {Subject} target
    * @param {Preview | null | undefined} preview
@@ -450,8 +450,11 @@
    */
   function outsideCard(target, options) {
     const goes = window.MetabrowserOutsideLinks?.label(target.url) ?? target.host;
+    const destination = `<strong>${escapeHtml(target.host)}</strong>${escapeHtml(goes.slice(target.host.length))}`;
     const authored = fold(options.authorTitle);
-    const lines = [`<div>${escapeHtml(goes)}</div>`];
+    const lines = [
+      `<div class="link-card-name">${mark(target, null)}<span>${destination}</span></div>`,
+    ];
     if (authored !== "" && authored !== fold(options.linkText) && authored !== fold(goes)) {
       const words = String(options.authorTitle).trim();
       lines.push(
@@ -542,6 +545,8 @@
       markup = pullMark(target.number, answer?.state ?? null);
     } else if (target.kind === "stack") {
       markup = window.MetabrowserIcons?.layers ?? "";
+    } else if (target.kind === "external") {
+      markup = window.MetabrowserOutsideLinks?.glyph ?? "";
     } else if (target.kind === "file" && typeof sdk?.fileTypeIcon === "function") {
       const icon = sdk.fileTypeIcon(target.path);
       markup = icon.svg;

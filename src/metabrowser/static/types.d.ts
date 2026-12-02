@@ -5598,6 +5598,7 @@ declare global {
     MetabrowserOutsideLinks?: Readonly<{
       address(url: unknown): URL | null;
       label(url: string): string | null;
+      glyph: string;
     }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;

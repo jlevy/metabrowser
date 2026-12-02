@@ -805,6 +805,14 @@ function cards(page) {
     const html = previews.card(outside, null, options);
     const said = lines(html).split(" | ");
     assert(said[0] === expected, `expected ${expected}, got ${said[0]}`);
+    assert(
+      html.includes(`<strong>${outside.host}</strong>`),
+      `the host was not emphasized: ${html}`,
+    );
+    assert(
+      html.includes(page.sandbox.MetabrowserOutsideLinks.glyph),
+      `the external-link arrow was absent: ${html}`,
+    );
     rows.push({ label: name, ...options, text: lines(html) });
   }
   const invalid = previews.card({ kind: "issue", number: 1 }, null, {});

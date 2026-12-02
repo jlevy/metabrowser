@@ -3188,7 +3188,7 @@
     }
   }
   /**
-   * A compact URL for a tooltip. Keep the full authority and the ends of a long
+   * A compact URL for a tooltip. Keep the host, optional port, and ends of a long
    * destination. Decode readable escapes while keeping URL delimiters and unsafe
    * Unicode characters escaped.
    * @param {string} url The absolute destination.
@@ -3220,6 +3220,7 @@
   global.MetabrowserOutsideLinks = Object.freeze({
     address: outsideAddress,
     label: outsideUrlLabel,
+    glyph: destinationGlyphs.arrowUpRight,
   });
 
   /** @param {Element} root @returns {PendingRoot} */

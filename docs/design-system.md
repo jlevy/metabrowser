@@ -7503,9 +7503,8 @@ identity is its link’s text still shows its state.
 A card that quotes its author keeps its identity first even then, so the author’s words
 never stand where the app says what the link opens.
 
-**An outside link’s card** is one line in the tooltip’s own ink, where it goes, then its
-author’s title, quoted, and no mark: its object is another site’s, of which the app
-knows nothing more.
+**An outside link’s card** shows the external-link arrow and the destination, with its
+host in bold. The author’s title follows when supplied.
 
 **The mark** is the [icon catalog](design-system-icons.md#git-and-github-objects)’s for
 the object: a pull request’s state glyph only where its data gives the state, and the
