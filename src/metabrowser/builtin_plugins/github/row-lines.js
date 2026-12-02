@@ -411,7 +411,7 @@ export function createRowLines(deps) {
     },
     /**
      * The rows the list draws, in its order, of *rowsSource*'s list. An ask replaces the last;
-     * the read on its way goes on. An empty ask, as a panel hidden asks, reads nothing more.
+     * the read on its way goes on. An empty ask, as a list with no rows drawn asks, reads nothing more.
      *
      * @param {LineRow[]} rows
      * @param {string | null} rowsSource

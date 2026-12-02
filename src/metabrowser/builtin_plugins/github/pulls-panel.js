@@ -5561,31 +5561,29 @@ export function mountPullsPanel(container, ctx, mb) {
       }
     }
     // The stacks drawn, in the list's order, whose change lines are read, for their Stack
-    // Overview rows; a hidden panel reads none. A stack is drawn where its own row or its Stack
-    // Overview row is: a closed stack's line is read too, so the row has it when the stack
-    // opens, and so is one whose own row is scrolled out of the window above its Stack
-    // Overview row.
+    // Overview rows. A stack is drawn where its own row or its Stack Overview row is: a closed
+    // stack's line is read too, so the row has it when the stack opens, and so is one whose own
+    // row is scrolled out of the window above its Stack Overview row. A hidden panel reads the
+    // lines of the window it keeps too, the rows the tab shows first, so a switch to Pulls
+    // paints them with their lines rather than a placeholder for each line's first read: one
+    // stack's took 331 ms in a demo take at a load average of 36, past the quiet period, and
+    // showed pending through the take's hold (mb-8x43). Each read is the cache's alone, when
+    // the browser is idle, under its lane's hourly cap.
     stackLines?.want(
-      panelShown
-        ? [
-            ...new Map(
-              [...paintedStacks.entries(), ...paintedWholes.entries()]
-                .sort(
-                  ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-                )
-                .map(([, entry]) => [entry.stack.number, entry.stack]),
-            ).values(),
-          ].map(stackMembers)
-        : [],
+      [
+        ...new Map(
+          [...paintedStacks.entries(), ...paintedWholes.entries()]
+            .sort(([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0))
+            .map(([, entry]) => [entry.stack.number, entry.stack]),
+        ).values(),
+      ].map(stackMembers),
       stackIdentity?.source ?? null,
     );
     // The pull requests drawn, in the list's order, whose runs read their change lines and
-    // their readiness.
-    const drawnPulls = panelShown
-      ? [...painted.entries()].sort(
-          ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-        )
-      : [];
+    // their readiness, shown or hidden, as the stacks' are.
+    const drawnPulls = [...painted.entries()].sort(
+      ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
+    );
     rowLines?.want(
       drawnPulls.map(([number, entry]) => ({ number, head: entry.info.head })),
       stackIdentity?.source ?? null,
@@ -6094,7 +6092,7 @@ export function mountPullsPanel(container, ctx, mb) {
             }),
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6116,7 +6114,7 @@ export function mountPullsPanel(container, ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6138,7 +6136,7 @@ export function mountPullsPanel(container, ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
