@@ -130,7 +130,7 @@ Where fdu stood on 2026-12-02, checked against jlevy/fdu and fdu’s
   strict, and `recent` with no sort ranks gitignored files last and reports
   `ignored_demoted`; report schema `fdu.report/13`).
 - **Open in stack #228, a draft under review:** #242, the public-types step (Q3,
-  `fdu-o7xt`), layer 7 above #235, at `84b42ac8`.
+  `fdu-o7xt`), layer 7 above #235.
   [Review A](https://github.com/jlevy/fdu/pull/242#issuecomment-7328900401) is addressed
   at `3c100e9b`, and
   [review B](https://github.com/jlevy/fdu/pull/242#issuecomment-7331018714) approves it
@@ -403,9 +403,10 @@ No change reaches the macOS app’s contract
 
 ## Implementation Plan
 
-Each phase is at most eight pull requests, stacked where one step needs another.
-Every pull request passes `make verify` and carries the changelog fragments of the beads
-it closes.
+Each phase is at most eight pull requests.
+A step that needs another either stacks on it in one formal stack or starts from `main`
+once it merges. Every pull request passes `make verify` and carries the changelog
+fragments of the beads it closes.
 
 ### Phase 0: Align the Contract, Then Vendor fdu
 
