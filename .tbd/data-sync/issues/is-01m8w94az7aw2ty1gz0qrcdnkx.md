@@ -5,7 +5,7 @@ title: Keep destination icons with wrapping link labels
 kind: bug
 status: in_progress
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -20,7 +20,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-02T21:03:53.318Z
-updated_at: 2026-12-02T21:44:12.697Z
+updated_at: 2026-12-02T21:58:22.214Z
 started_at: 2026-12-02T21:03:58.992Z
 ---
 Keep a destination mark with its adjacent link text while preserving normal prose wrapping. Reuse the file identity icon for resolved file links.
@@ -28,3 +28,5 @@ Keep a destination mark with its adjacent link text while preserving normal pros
 ## Notes
 
 Use the navigation gap token and shared file identity colors. Render link-card sizes and ages through the same builders as the file header.
+
+The wrapping, shared icon spacing and color, and measurement styling passed Chrome and macOS CI at 49c1d28a1. The child issue tracks the separate tooltip-loading follow-up.
