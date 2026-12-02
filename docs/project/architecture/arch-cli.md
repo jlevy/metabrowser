@@ -149,6 +149,15 @@ keys, and status codes, rather than only the library beneath a route; the parity
   every job those start in turn, such as the status scan a list’s look at the mirror
   starts, under one deadline for all of them (`_REFRESH_DRAIN_S`,
   `RefreshCoordinator.drain`), and follows a `202` answer to the status route it names.
+- **Log records.** While the client runs the application, the stderr handler `server.py`
+  attaches at import is the command’s console, not a served server’s log
+  (`command_console` in `cli/common.py`). A record that carries `ANSWERED_LOG_KEY`
+  (`settings.py`) is a condition the application gave a typed answer of its own, such as
+  an inventory read it answered with a `503` (`InventoryOutcome.log`). The command
+  states that answer in its `Error:` line, so the record shows as its line, naming its
+  exception, and leaves its traceback to `--log-level debug`. Every other record keeps
+  its traceback, a warning as well as an error.
+  The record itself is unchanged, so a served server’s log still gets the traceback.
 - **Output.** With no `--format`, the output is the transcript every golden pins: the
   route, the status, and the envelope.
   An explicit format prints the document alone, for a tool to parse.

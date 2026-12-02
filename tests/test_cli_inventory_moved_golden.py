@@ -9,8 +9,11 @@ provider behind `tests/test_inventory_outcome.py`'s `FaultingBackend`, which fai
 reads each consumer makes. Each root names its fault: every command on ``movedroot``
 finds the version moved on each read it makes, and every command on ``closedroot`` finds
 the inventory closed. What it pins is everything a caller sees of both outcomes: each
-route's 503 status and body, the command-line error and exit status, and the traceback
-an unavailable inventory leaves on stderr, its frames elided (`_elide_frames`).
+route's 503 status and body, and the command-line error and exit status. No traceback
+reaches stderr: a command shows the server's warning for an unavailable inventory as its
+line (`command_console` in ``cli/common.py``). `run_metab` removes log lines, which are
+not the console contract, so the rule that line follows is pinned in
+`tests/test_cli_asgi_client.py` instead.
 ``/api/rollup`` is the route that falls back from its pinned read to an unpinned one, so
 its block is the fallback failing too. `tests/test_inventory_outcome.py` asserts the
 ``Retry-After`` header, which ``--api`` does not print, and the event stream's resync.
@@ -18,9 +21,7 @@ its block is the fallback failing too. `tests/test_inventory_outcome.py` asserts
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-from typing import Final
 
 import pytest
 
@@ -39,20 +40,6 @@ from tests.test_inventory_outcome import (
     route_catalog,
     serve_faulting,
 )
-
-_FRAMES: Final = re.compile(
-    r"^(Traceback \(most recent call last\):\n)(?:[ \t].*\n)+", re.MULTILINE
-)
-
-
-def _elide_frames(text: str) -> str:
-    """*text* with each traceback's frames elided, and the exception line under them kept.
-
-    The frames name this checkout's paths and this interpreter's lines and markers; the
-    exception line is what a reader of the log needs and what the transcript pins.
-    """
-
-    return _FRAMES.sub(r"\1  <frames>\n", text)
 
 
 def _any(*faults: ReadFault) -> ReadFault:
@@ -116,7 +103,7 @@ def test_golden_inventory_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
                     f"metab <ROOT>/{name} {shown}",
                     result.exit_code,
                     normalize_console(result.stdout, tmp_path),
-                    _elide_frames(normalize_console(result.stderr, tmp_path)),
+                    normalize_console(result.stderr, tmp_path),
                 )
             )
     check_golden("cli-api-inventory-moved.txt", "\n".join(blocks))

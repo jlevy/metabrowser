@@ -37,6 +37,8 @@ outcome in its own form, and logs it with `InventoryOutcome.log`:
 
 ``metab --api`` and ``metab --show`` reach the routes in process: ``--api`` prints the
 503 body and exits non-zero, and ``--show`` stops with the body's code and sentence.
+Their console shows the logged warning as its line, without the traceback a served
+server's log keeps (``command_console`` in ``cli/common.py``).
 `tests/golden/cli-api-inventory-moved.txt` pins both outcomes.
 """
 
@@ -51,6 +53,7 @@ from metabrowser.inventory_engine.contract import (
     QueryWorkLimitError,
     VersionUnavailableError,
 )
+from metabrowser.settings import ANSWERED_LOG_KEY
 
 INVENTORY_RETRY_AFTER_S: Final = 1
 """Seconds a client waits before it asks again after a moved version.
@@ -140,14 +143,18 @@ class InventoryOutcome(StrEnum):
         Anything else is not expected while the root is served: a closed inventory, or one
         that answered inconsistently, which breaks the provider contract. So it is a
         WARNING, where the default level shows it, with *error*'s traceback, so the fault
-        can be placed. The record names the consumer's line, not this one.
+        can be placed. The record names the consumer's line, not this one, and carries
+        ``ANSWERED_LOG_KEY`` with this outcome's code, since the consumer answers it: a
+        command that runs the application in process shows the line without the
+        traceback, and states the answer in its ``Error:`` line.
         """
 
+        answered = {ANSWERED_LOG_KEY: self.value}
         match self:
             case InventoryOutcome.VERSION_MOVED:
-                logger.info(message, *args, stacklevel=2)
+                logger.info(message, *args, stacklevel=2, extra=answered)
             case InventoryOutcome.UNAVAILABLE:
-                logger.warning(message, *args, exc_info=error, stacklevel=2)
+                logger.warning(message, *args, exc_info=error, stacklevel=2, extra=answered)
             case _:  # pragma: no cover - exhaustive
                 assert_never(self)
 

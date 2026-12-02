@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from typing import Any, cast
 
@@ -10,6 +11,8 @@ import pytest
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
+from metabrowser.inventory_engine.contract import InventoryClosedError
+from metabrowser.inventory_outcome import InventoryOutcome
 
 
 class _ProgressClient:
@@ -173,3 +176,102 @@ def test_a_route_raising_after_a_2xx_start_is_not_reported_as_success() -> None:
 
     assert response.status_code == 200
     assert response.incomplete is True
+
+
+class _KeptRecords(logging.Handler):
+    """Every record it is given, as it was given, for what another handler receives."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _raised[E: Exception](error: E) -> E:
+    """*error*, raised and caught, so it carries the frames a traceback prints."""
+
+    try:
+        raise error
+    except Exception:
+        return error
+
+
+async def _logging_app(scope: Scope, receive: Receive, send: Send) -> None:
+    """An application that logs, on each request, a condition it answers with a typed 503,
+    a warning it does not answer, and a fault, each with its error."""
+
+    if scope["type"] == "lifespan":
+        while (await receive())["type"] == "lifespan.startup":
+            await send({"type": "lifespan.startup.complete"})
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    probe = logging.getLogger("metabrowser.probe")
+    closed = _raised(InventoryClosedError("closed"))
+    InventoryOutcome.UNAVAILABLE.log(probe, closed, "answering 503: %s", closed)
+    probe.warning("could not read the cache", exc_info=_raised(OSError("unreadable")))
+    probe.error("fault", exc_info=_raised(RuntimeError("exploded")))
+    await send({"type": "http.response.start", "status": 503, "headers": []})
+    await send({"type": "http.response.body", "body": b"{}"})
+
+
+@pytest.mark.parametrize("level", (logging.INFO, logging.DEBUG), ids=("info", "debug"))
+def test_a_command_shows_an_answered_condition_on_its_line_and_every_other_traceback(
+    level: int,
+) -> None:
+    """What the application logs while a command drives it is that command's console.
+
+    A condition the application answered itself, such as an inventory read answered with
+    a typed 503, shows as its line naming its exception, and leaves the frames to
+    ``--log-level debug``, since the command states the answer in its ``Error:`` line.
+    Every other record keeps its traceback, a warning as well as an error. The record
+    stays whole for every other handler, as a served server's log needs, and each handler
+    gets its own formatter back when the client leaves.
+    """
+
+    logger = logging.getLogger("metabrowser")
+    console = io.StringIO()
+    handler = logging.StreamHandler(console)
+    layout = logging.Formatter("%(name)s | %(message)s")
+    handler.setFormatter(layout)
+    kept = _KeptRecords()
+    previous = logger.level
+
+    async def run() -> None:
+        async with InProcessClient(cast(ASGIApp, _logging_app)) as client:
+            await client.get("/api/probe")
+
+    logger.addHandler(handler)
+    logger.addHandler(kept)
+    logger.setLevel(level)
+    try:
+        asyncio.run(run())
+    finally:
+        logger.removeHandler(handler)
+        logger.removeHandler(kept)
+        logger.setLevel(previous)
+
+    shown = console.getvalue()
+    lines = shown.splitlines()
+    if level == logging.INFO:
+        assert lines[:3] == [
+            "metabrowser.probe | answering 503: closed (InventoryClosedError)",
+            "metabrowser.probe | could not read the cache",
+            "Traceback (most recent call last):",
+        ]
+        assert "OSError: unreadable" in lines
+        assert shown.count("Traceback (most recent call last):") == 2
+    else:
+        assert lines[:2] == [
+            "metabrowser.probe | answering 503: closed",
+            "Traceback (most recent call last):",
+        ]
+        assert shown.count("Traceback (most recent call last):") == 3
+    assert lines[-1] == "RuntimeError: exploded"
+    assert [str(record.exc_info[1]) for record in kept.records if record.exc_info] == [
+        "closed",
+        "unreadable",
+        "exploded",
+    ]
+    assert handler.formatter is layout

@@ -8,6 +8,7 @@ implementation modules can share them without import cycles.
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
 import os
 import threading
@@ -20,7 +21,7 @@ from typing import Any, Final, NoReturn, TextIO
 import typer
 
 from metabrowser.errors import CLIError
-from metabrowser.settings import VALID_LOG_LEVELS
+from metabrowser.settings import ANSWERED_LOG_KEY, VALID_LOG_LEVELS
 
 
 def validate_log_level(value: str | None) -> str:
@@ -252,3 +253,62 @@ def maybe_cli_logging(
     if os.environ.get("METABROWSER_LOG_LEVEL"):
         return cli_logging(before_record)
     return nullcontext()
+
+
+class _CommandConsoleFormatter(logging.Formatter):
+    """A record as a command's console shows it, laid out by the handler's own formatter.
+
+    A record that carries ``ANSWERED_LOG_KEY`` (``settings.py``) records a condition the
+    application gave a typed answer of its own, such as an inventory read it answered
+    with a typed 503, and the command states that answer itself, in its ``Error:`` line
+    and exit status (``docs/command-line.md``). So the console shows such a record as its
+    line, naming the exception it carries, and leaves the traceback to ``--log-level
+    debug``. Every other record shows as the handler's own formatter lays it out,
+    traceback and all, so no other diagnostic loses anything. The record itself is not
+    changed, so every other handler still gets the traceback.
+    """
+
+    def __init__(self, inner: logging.Formatter | None, logger: logging.Logger) -> None:
+        super().__init__()
+        self._inner = inner if inner is not None else logging.Formatter()
+        self._logger = logger
+
+    def format(self, record: logging.LogRecord) -> str:
+        answered = getattr(record, ANSWERED_LOG_KEY, None) is not None
+        if not answered or not record.exc_info or self._logger.isEnabledFor(logging.DEBUG):
+            return self._inner.format(record)
+        line = copy.copy(record)
+        line.exc_info = line.exc_text = line.stack_info = None
+        text = self._inner.format(line)
+        error = record.exc_info[1]
+        if error is None:
+            return text
+        # The type, and the message too unless the line already says it, as a typed 503's
+        # line does: what the traceback's last line would have said, without the frames.
+        cause, detail = type(error).__name__, str(error)
+        if detail and detail not in text:
+            cause = f"{cause}: {detail}"
+        return f"{text} ({cause})"
+
+
+@contextmanager
+def command_console() -> Generator[None]:
+    """Show what the package logs as one command's console output, for the scope.
+
+    For a command that runs the application in process (`InProcessClient` in
+    ``cli/asgi_client.py``, which ``--api``, ``--show``, and ``--check-api`` drive): the
+    stderr handler ``server._setup_perf_logging`` attaches is that command's console
+    then, not a served server's log, which keeps every traceback. The ``metabrowser``
+    logger's handlers are that one and :func:`cli_logging`'s, both stderr; each is shown
+    through :class:`_CommandConsoleFormatter` and gets its own formatter back after.
+    """
+
+    logger = logging.getLogger("metabrowser")
+    kept = [(handler, handler.formatter) for handler in logger.handlers]
+    for handler, formatter in kept:
+        handler.setFormatter(_CommandConsoleFormatter(formatter, logger))
+    try:
+        yield
+    finally:
+        for handler, formatter in kept:
+            handler.setFormatter(formatter)

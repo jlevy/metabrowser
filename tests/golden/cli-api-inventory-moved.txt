@@ -53,18 +53,12 @@ status: 503
   "code": "inventory_unavailable"
 }
 --- stderr ---
-Traceback (most recent call last):
-  <frames>
-metabrowser.inventory_engine.contract.InventoryClosedError: closed
 Error: /api/file?path=docs returned HTTP 503
 
 # metab <ROOT>/closedroot --show docs
 exit: 1
 --- stdout ---
 --- stderr ---
-Traceback (most recent call last):
-  <frames>
-metabrowser.inventory_engine.contract.InventoryClosedError: closed
 Error: docs: inventory_unavailable: The folder’s file list is unavailable.
 
 # metab <ROOT>/closedroot --api /api/recent
@@ -77,9 +71,6 @@ status: 503
   "code": "inventory_unavailable"
 }
 --- stderr ---
-Traceback (most recent call last):
-  <frames>
-metabrowser.inventory_engine.contract.InventoryClosedError: closed
 Error: /api/recent returned HTTP 503
 
 # metab <ROOT>/closedroot --walk --format json
