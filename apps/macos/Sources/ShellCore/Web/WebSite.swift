@@ -129,15 +129,14 @@ public nonisolated enum WebLocation {
 
 /// Which navigations stay in a web pane, for the site it shows.
 ///
-/// A main-frame `https` page on one of the site's domains stays (`WebSite.staysInView`).
-/// A link clicked or a form
-/// sent to anything else opens in the default browser, and the same URL reached any other
-/// way, by script or by a redirect the page started itself, is cancelled, as in a folder's
-/// window (`NavigationPolicy`). Command-click opens a link to the site in the default browser
-/// too, as a new tab would. Subframes are left to the page's own policy.
+/// A main-frame page on the site's origin or domains stays (`WebSite.staysInView`).
+/// Known-site panes hand links, forms, and downloads to the default browser. An ordinary
+/// external preview never hands a page request to another app: `WKNavigationType` describes
+/// the navigation, not a verified user gesture, and scripts can submit forms too. Its native
+/// Open in Browser button is the way out. Subframes are left to the page's own policy.
 ///
-/// A download goes to the default browser too, which keeps the user's downloads where
-/// their browser keeps them, rather than as a save panel over a pane.
+/// A known site's download goes to the default browser, which keeps the user's downloads
+/// where their browser keeps them, rather than as a save panel over a pane.
 public nonisolated struct WebViewPolicy: Equatable, Sendable {
     public let site: WebSite
 
@@ -146,43 +145,49 @@ public nonisolated struct WebViewPolicy: Equatable, Sendable {
     /// Whether a page at `url` shows in the pane (`WebSite.staysInView`).
     public func staysInView(_ url: URL) -> Bool { site.staysInView(url) }
 
+    /// Only known sites may present their JavaScript dialogs as app-owned panels.
+    public var allowsPageDialogs: Bool { site.previewOrigin == nil }
+
     /// - Parameters:
     ///   - isMainFrame: false for a subframe; a new-window request counts as main frame.
-    ///   - byUser: the user clicked a link or sent a form (`WKNavigationType`
-    ///     `linkActivated`, `formSubmitted`, or `formResubmitted`).
+    ///   - byUser: WebKit classified the request as a link or form navigation. This is not
+    ///     proof of a user gesture, so ordinary previews never use it to open another app.
     ///   - shouldDownload: the link carried a `download` attribute.
     ///   - wantsNewWindow: a Command-click on a link.
     public func decide(
         _ url: URL?, isMainFrame: Bool, byUser: Bool, shouldDownload: Bool = false, wantsNewWindow: Bool = false
     ) -> NavigationDecision {
         guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
-        if shouldDownload { return byUser && Self.isWeb(scheme) ? .openExternally(url) : .cancel }
+        if shouldDownload { return byUser && Self.isWeb(scheme) ? externalNavigation(url) : .cancel }
         if !isMainFrame { return .allow }
-        if staysInView(url) { return wantsNewWindow && byUser ? .openExternally(url) : .allow }
-        if NavigationPolicy.inWindowSchemes.contains(scheme) { return .allow }
-        if NavigationPolicy.externalSchemes.contains(scheme), byUser { return .openExternally(url) }
+        if staysInView(url) { return wantsNewWindow && byUser ? externalNavigation(url) : .allow }
+        if site.previewOrigin == nil, NavigationPolicy.inWindowSchemes.contains(scheme) { return .allow }
+        if NavigationPolicy.externalSchemes.contains(scheme), byUser { return externalNavigation(url) }
         return .cancel
     }
 
     /// For `target=_blank` and `window.open`, which WebKit asks about only on a user gesture
     /// (`WebConfiguration.restrict`): `.allow` loads a page of the site in this pane, in place,
-    /// rather than in a window of its own, and anything else on the web opens in the default
-    /// browser.
+    /// rather than in a window of its own. Anything else on the web opens in the default
+    /// browser for a known site, or is cancelled for an ordinary preview.
     public func decideNewWindow(_ url: URL?) -> NavigationDecision {
         guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
         if staysInView(url) { return .allow }
-        if NavigationPolicy.externalSchemes.contains(scheme) { return .openExternally(url) }
+        if NavigationPolicy.externalSchemes.contains(scheme) { return externalNavigation(url) }
         return .cancel
     }
 
     /// For a main-frame response, as `ResponsePolicy` sorts it: one the view can show
-    /// shows, and a download from the site's own domains, such as GitHub's Download ZIP,
-    /// opens in the default browser. Only the site's own pages load here (`decide`), so only
-    /// their scripts can start one.
+    /// shows, and a download from a known site's own domains, such as GitHub's Download ZIP,
+    /// opens in the default browser. Ordinary previews cancel downloads.
     public func decideResponse(_ url: URL?, _ response: ResponsePolicy) -> NavigationDecision {
         guard response == .download else { return .allow }
-        guard site.previewOrigin == nil, let url, staysInView(url) else { return .cancel }
-        return .openExternally(url)
+        guard let url, staysInView(url) else { return .cancel }
+        return externalNavigation(url)
+    }
+
+    private func externalNavigation(_ url: URL) -> NavigationDecision {
+        site.previewOrigin == nil ? .openExternally(url) : .cancel
     }
 
     private static func isWeb(_ scheme: String) -> Bool { scheme == "https" || scheme == "http" }

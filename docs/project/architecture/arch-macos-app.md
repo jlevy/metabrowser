@@ -741,8 +741,10 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   A link clicked or a form sent to anything else opens in the default browser, and the
   same URL reached by script is cancelled.
   An ordinary external preview keeps main-frame navigation on its original origin.
-  Its Open in Browser button follows the original URL if the page redirects to a
-  different origin or serves a download.
+  `WebViewPolicy` cancels automatic handoffs to the browser, and `WebViewUI` dismisses
+  JavaScript dialogs in these previews.
+  The native **Open in Browser** control opens the original URL, including when the
+  preview encounters an off-origin redirect or a download.
 - **Website data.** Ordinary external previews use temporary website data.
   Panes for known sites use `WebDataStore.shared`, a persistent `WKWebsiteDataStore`
   with a fixed identifier.

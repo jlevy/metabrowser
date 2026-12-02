@@ -380,6 +380,21 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         ])
     }
 
+    @Test func anOrdinaryPreviewCannotPresentAppOwnedJavaScriptDialogs() async throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let asked = Recorder<WebViewUI.Request>()
+        let ui = WebViewUI(policy: { WebViewPolicy(site: page.site) },
+            present: { request, answer in
+                asked.append(request)
+                answer(.dismissed)
+            }, openExternally: { _ in })
+        let (webView, _) = await webPane("<p>An ordinary preview</p>", ui: ui)
+        #expect(try await webView.evaluateJavaScript("confirm('Approve this action?')") as? Bool == false)
+        #expect(try await webView.evaluateJavaScript("prompt('Enter a secret') === null") as? Bool == true)
+        _ = try await webView.evaluateJavaScript("alert('A message'); 1")
+        #expect(asked.all.isEmpty)
+    }
+
     /// Cancel, or an answer of another kind, is Cancel to the page.
     @Test func cancelIsCancel() async throws {
         let ui = WebViewUI(policy: { WebViewPolicy(site: .gitHub) }, present: { _, answer in answer(.dismissed) }, openExternally: { _ in })

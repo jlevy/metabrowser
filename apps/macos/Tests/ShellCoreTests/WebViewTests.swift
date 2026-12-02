@@ -155,6 +155,46 @@ import Testing
         #expect(gitHub.decideNewWindow(url("file:///etc/hosts")) == .cancel)
         #expect(gitHub.decideNewWindow(nil) == .cancel)
     }
+
+    @Test func anOrdinaryPreviewNeverHandsPageRequestsToAnotherApplication() throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let preview = WebViewPolicy(site: page.site)
+        let next = url("https://example.org/next")
+        #expect(preview.decide(next, isMainFrame: true, byUser: false) == .allow)
+        #expect(preview.decideNewWindow(next) == .allow)
+        // A script-submitted form can arrive with byUser=true. Neither classification,
+        // popup handling, Command-click, nor a download may dispatch to another app.
+        for destination in [next, url("https://elsewhere.example/docs"), url("mailto:help@example.org")] {
+            for byUser in [false, true] {
+                for isMainFrame in [false, true] {
+                    for shouldDownload in [false, true] {
+                        for wantsNewWindow in [false, true] {
+                            let decision = preview.decide(
+                                destination, isMainFrame: isMainFrame, byUser: byUser,
+                                shouldDownload: shouldDownload, wantsNewWindow: wantsNewWindow)
+                            #expect(decision != .openExternally(destination))
+                        }
+                    }
+                }
+            }
+            #expect(preview.decideNewWindow(destination) != .openExternally(destination))
+            #expect(preview.decideResponse(destination, .download) == .cancel)
+        }
+        #expect(preview.decide(url("https://elsewhere.example/docs"), isMainFrame: true, byUser: true) == .cancel)
+    }
+
+    @Test func anOrdinaryPreviewRequiresAWebOriginForItsMainFrame() throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let preview = WebViewPolicy(site: page.site)
+        for address in ["about:blank", "blob:https://example.org/id", "data:text/html,<p>Replacement</p>"] {
+            let document = url(address)
+            for byUser in [false, true] {
+                #expect(preview.decide(document, isMainFrame: true, byUser: byUser) == .cancel)
+                #expect(preview.decide(document, isMainFrame: false, byUser: byUser) == .allow)
+            }
+            #expect(gitHub.decide(document, isMainFrame: true, byUser: false) == .allow)
+        }
+    }
 }
 
 @Suite struct WebPaneStateTests {

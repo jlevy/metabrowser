@@ -237,6 +237,7 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   Links to other sites open in your default browser.
   Turn on **External URL clicks open as preview popover** in Settings → General to
   preview those links in Metabrowser.
+  The preview keeps navigation on the original site and suppresses JavaScript dialogs.
   The preview’s **Open in Browser** button opens the original URL in your default
   browser. Hover over a link to see its destination.
   The **View on GitHub** button has its own popover.

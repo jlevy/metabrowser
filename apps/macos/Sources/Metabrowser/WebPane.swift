@@ -16,8 +16,8 @@ import WebKit
 /// in mb-4wqh).
 ///
 /// The web view for a known site uses `WebDataStore`, so sign-in holds across windows
-/// and relaunches. An ordinary external preview uses a temporary data store. Navigation follows the policy for the site it was opened on (`WebViewPolicy`):
-/// that site's own pages stay, and anything else opens in the default browser; opening it
+/// and relaunches. An ordinary external preview uses a temporary data store and its native
+/// Open in Browser button for navigation outside its origin (`WebViewPolicy`). Opening it
 /// on another site's page starts a new web view, with no history. A file dropped on it goes
 /// to the site, and its zoom is its own (`WebConfiguration.makeWebPaneView`).
 ///
@@ -26,8 +26,8 @@ import WebKit
 /// shows it at once, as it was left, and then lets it go with its WebContent process, unless
 /// the page holds text the user has not sent; `discard()` lets it go at once.
 ///
-/// The page's file panel and its `alert`, `confirm`, and `prompt` (`WebViewUI`) show as
-/// app-modal panels, while the host holds itself open behind them.
+/// File panels and known sites' JavaScript dialogs (`WebViewUI`) show as app-modal panels,
+/// while the host holds itself open behind them. Ordinary previews suppress JavaScript dialogs.
 ///
 /// While the pane has the keyboard, the main menu's actions reach this controller, in its
 /// host's responder chain, before the window behind it: Back, Forward, Reload Page, zoom,
