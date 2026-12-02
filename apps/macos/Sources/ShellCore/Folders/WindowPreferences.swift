@@ -7,10 +7,18 @@ import Foundation
 public final class WindowPreferences {
     public static let restoreKey = "restoresLastSession"
     public static let defaultRestoresLastSession = true
+    public static let externalLinkPreviewKey = "previewsExternalLinks"
+    public static let defaultPreviewsExternalLinks = false
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    /// Whether a plain click on an external web link opens a preview.
+    public var previewsExternalLinks: Bool {
+        get { defaults.object(forKey: Self.externalLinkPreviewKey) as? Bool ?? Self.defaultPreviewsExternalLinks }
+        set { defaults.set(newValue, forKey: Self.externalLinkPreviewKey) }
     }
 
     /// Whether a launch reopens the folder windows open at the last quit.

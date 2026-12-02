@@ -363,7 +363,7 @@ async function loadModule() {
   // into the link's card.
   const titled = new FakeElement("a", { href: "setup.md", title: "How to set it up" });
   const githubTitled = new FakeElement("a", {
-    href: "https://github.com/example/docs/blob/main/docs/guide.md",
+    href: "//github.com/example/docs/blob/main/docs/guide.md",
     title: "The guide on main",
     target: "_blank",
     rel: "noopener noreferrer",

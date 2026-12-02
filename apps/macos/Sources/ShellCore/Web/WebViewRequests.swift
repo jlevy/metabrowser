@@ -18,7 +18,10 @@ import WebKit
 /// left to WebKit, which opens the page in the default browser. A link marked
 /// `data-web-view="external"`, such as the View on GitHub menu's Open in Browser, is not
 /// the marker: it opens a new window, which the app hands to the default browser. The page
-/// itself only marks its links; nothing in it knows about the app.
+/// itself only marks its links; nothing in it knows about the app. A folder window also
+/// accepts plain clicks on unmarked links to another web origin, and reads the current
+/// preference to preview them or open them in the default browser. Same-origin links
+/// still follow the page's navigation.
 public final class WebViewRequests: NSObject, WKScriptMessageHandler {
     public static let handlerName = "metabrowserWebView"
     /// A link that opens in a web pane, as the page marks it.
@@ -48,27 +51,37 @@ public final class WebViewRequests: NSObject, WKScriptMessageHandler {
             .joined(separator: "|")
     }
 
-    static let source = """
+    private static func source(includesExternalLinks: Bool) -> String {
+        """
         window.addEventListener("click", (event) => {
             if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey
                 || event.shiftKey || event.altKey) {
                 return;
             }
-            const link = event.target instanceof Element ? event.target.closest('\(marker)') : null;
-            if (!(link instanceof HTMLAnchorElement) || !(\(opensHere))(link.href)) {
-                return;
+            const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+            if (!(link instanceof HTMLAnchorElement) || link.hasAttribute("download")) return;
+            const marked = link.getAttribute("data-web-view");
+            if (link.matches('\(marker)')) {
+                if (!(\(opensHere))(link.href)) return;
+            } else {
+                if (!\(includesExternalLinks) || marked !== null || window.origin === "null") return;
+                const url = URL.parse(link.href);
+                if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.origin === window.origin
+                    || url.username || url.password || url.href.length > \(WebSite.maximumPageLength)) return;
             }
             event.preventDefault();
             const box = link.getBoundingClientRect();
             window.webkit.messageHandlers.\(handlerName).postMessage({
                 href: link.href,
+                external: marked === null,
                 rect: [box.left, box.top, box.width, box.height],
                 viewportWidth: window.innerWidth,
             });
         }, true);
         """
+    }
 
-    /// One click on a marked link, as the script posts it.
+    /// One click on a link, as the script posts it.
     public struct Request: Equatable, Sendable {
         /// The page the link names, and its site (`WebSite.page`).
         public let page: WebSite.Page
@@ -80,7 +93,7 @@ public final class WebViewRequests: NSObject, WKScriptMessageHandler {
         /// Nil for a message of any other shape, or for a page on no known site.
         public init?(_ body: Any) {
             guard let body = body as? [String: Any], let href = body["href"] as? String,
-                  let page = WebSite.page(href),
+                  let page = (body["external"] as? Bool == true ? WebSite.preview(href) : WebSite.page(href)),
                   let numbers = body["rect"] as? [Any], numbers.count == 4,
                   let width = (body["viewportWidth"] as? NSNumber)?.doubleValue, width.isFinite, width > 0
             else { return nil }
@@ -92,18 +105,21 @@ public final class WebViewRequests: NSObject, WKScriptMessageHandler {
         }
     }
 
+    private let includesExternalLinks: Bool
     private let onRequest: (WKWebView, WKFrameInfo, Request) -> Void
 
     /// `onRequest` gets the web view, the frame that asked, and what it asked for. A
     /// message of another shape, or for a page on no known site, is dropped.
-    public init(onRequest: @escaping (WKWebView, WKFrameInfo, Request) -> Void) {
+    public init(includesExternalLinks: Bool = false, onRequest: @escaping (WKWebView, WKFrameInfo, Request) -> Void) {
+        self.includesExternalLinks = includesExternalLinks
         self.onRequest = onRequest
     }
 
     func install(in configuration: WKWebViewConfiguration) {
         let controller = configuration.userContentController
         controller.addUserScript(WKUserScript(
-            source: Self.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+            source: Self.source(includesExternalLinks: includesExternalLinks), injectionTime: .atDocumentStart,
+            forMainFrameOnly: true, in: Self.world))
         controller.add(self, contentWorld: Self.world, name: Self.handlerName)
     }
 

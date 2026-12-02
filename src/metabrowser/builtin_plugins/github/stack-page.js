@@ -404,6 +404,19 @@ export function changeText(drawn, envelope) {
  */
 
 /**
+ * A member without a usable comparison needs a reader's fetch. An automatic refresh
+ * can only refresh a record the server already holds.
+ * @param {StackMember} member
+ */
+export function stackMemberRefresh(member) {
+  return {
+    number: member.number,
+    key: `${member.number}:${member.head ?? ""}`,
+    retry: member.head === null,
+  };
+}
+
+/**
  * The members to ask `pull-refresh` for now: each that the answer names as pending and
  * that has no ask of its head yet, or whose refused ask is due again. *asks* holds each
  * member's ask by its key, its number and the head its record has (none, for a member
@@ -426,11 +439,7 @@ export function refreshAsks(envelope, asks, now) {
   }
   return envelope.members
     .filter((member) => member.pending)
-    .map((member) => ({
-      number: member.number,
-      key: `${member.number}:${member.head ?? ""}`,
-      retry: member.head === null,
-    }))
+    .map(stackMemberRefresh)
     .filter((due) => {
       const ask = asks.get(due.key);
       return ask === undefined || (ask.phase === "waiting" && now >= ask.due);
@@ -476,7 +485,7 @@ export function asksAfterRead(envelope, asks, read, now, reads) {
   /** @type {Map<string, MemberAsk>} */
   const next = new Map();
   for (const member of envelope?.members ?? []) {
-    const key = `${member.number}:${member.head ?? ""}`;
+    const { key } = stackMemberRefresh(member);
     const ask = asks.get(key);
     if (ask === undefined || !member.pending) {
       continue;
@@ -507,7 +516,7 @@ export function asksAfterRead(envelope, asks, read, now, reads) {
  */
 export function failedMembers(envelope, asks) {
   return (envelope?.members ?? []).flatMap((member) =>
-    asks.get(`${member.number}:${member.head ?? ""}`)?.phase === "failed" ? [member.number] : [],
+    asks.get(stackMemberRefresh(member).key)?.phase === "failed" ? [member.number] : [],
   );
 }
 

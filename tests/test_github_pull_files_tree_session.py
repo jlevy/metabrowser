@@ -318,11 +318,11 @@ def test_a_tree_opens_once_and_never_grows_without_input() -> None:
             "readsBy10s": 2,
             "readsByTwoWindows": 4,
             "notice": {"text": "The server did not answer.", "action": "retry"},
+            # Retry reads directly: an immediate answer paints rows in the same turn.
             "painted": [
                 "closed",
                 "loading line",
                 "notice: The server did not answer.",
-                "loading line",
                 "4 rows",
             ],
             "drawnAt": 121_000,

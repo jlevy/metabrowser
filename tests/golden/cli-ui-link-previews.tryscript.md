@@ -45,8 +45,7 @@ the session read the `tooltip` the reader would see.
 - `cards` is what `card` draws for each kind with and without a provider’s data.
   A line that is the link’s own text, in any case and spacing, or a line above is left
   out, and the first line kept leads with the mark.
-  The last line says where the link opens, in the module’s own words (`opens`), or what
-  the provider says is missing.
+  A card can add a served revision detail or the provider’s missing notice.
   The root is named as its view header’s title names it (`header`, the exact
   `static/view-header.js` over app.js’s own `servedRootName`, lifted), by the served
   folder’s own name: a served prefix’s last folder, a plain folder with no repository
@@ -54,8 +53,8 @@ the session read the `tooltip` the reader would see.
   `/` only where that title is.
   A provider’s text is escaped, and an answer that is not data is none.
   An author’s title is quoted, after the identity, which it never takes the place of.
-  A link to another site has one line, where it goes, and “in a new tab” only where the
-  link opens one, with its author’s title after it and no mark.
+  A link to another site shows its readable destination URL, followed by its author’s
+  title when supplied.
 - `states`: a pull request’s state glyph is drawn only where its summary gives the
   state, once the github plugin’s glyphs have loaded, which the first such summary asks
   for.
@@ -88,7 +87,7 @@ $ node tests/dom/link-previews-session.js
 {
  "intentMs": 250,
  "opens": {
-  "here": "Opens here in Metabrowser",
+  "here": "",
   "working-tree": "Opens in the served working tree",
   "served-revision": "Opens at the served revision"
  },
@@ -379,7 +378,7 @@ $ node tests/dom/link-previews-session.js
    "label": "a pull request, no data",
    "linkText": "#12",
    "preview": null,
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div>"
   },
   {
    "label": "a pull request, its title and state",
@@ -388,7 +387,7 @@ $ node tests/dom/link-previews-session.js
     "title": "fix(parser): keep a heading's trailing text",
     "state": "merged"
    },
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><span class=\"github-pull-state-icon\" data-state=\"merged\" aria-hidden=\"true\"><svg data-glyph=\"merged\"></svg></span></span><span>Pull request #12</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><span class=\"github-pull-state-icon\" data-state=\"merged\" aria-hidden=\"true\"><svg data-glyph=\"merged\"></svg></span></span><span>Pull request #12</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div>"
   },
   {
    "label": "its Changes at a file",
@@ -397,19 +396,19 @@ $ node tests/dom/link-previews-session.js
     "title": "fix(parser): keep a heading's trailing text",
     "state": "open"
    },
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><span class=\"github-pull-state-icon\" data-state=\"open\" aria-hidden=\"true\"><svg data-glyph=\"open\"></svg></span></span><span>Pull request #12 · Changes · docs/guide.md</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><span class=\"github-pull-state-icon\" data-state=\"open\" aria-hidden=\"true\"><svg data-glyph=\"open\"></svg></span></span><span>Pull request #12 · Changes · docs/guide.md</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div>"
   },
   {
    "label": "its Checks",
    "linkText": "the checks",
    "preview": null,
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12 · Checks</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12 · Checks</span></div>"
   },
   {
    "label": "a stack's changed file, no data",
    "linkText": "app.py",
    "preview": null,
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"layers\"></svg></span><span>Stack #3 · Changes · src/app.py</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"layers\"></svg></span><span>Stack #3 · Changes · src/app.py</span></div>"
   },
   {
    "label": "a stack's changed file, its top's title",
@@ -417,13 +416,13 @@ $ node tests/dom/link-previews-session.js
    "preview": {
     "title": "Stack the parser"
    },
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"layers\"></svg></span><span>Stack #3 · Changes · src/app.py</span></div><div class=\"link-card-title\">Stack the parser</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"layers\"></svg></span><span>Stack #3 · Changes · src/app.py</span></div><div class=\"link-card-title\">Stack the parser</div>"
   },
   {
    "label": "a commit, no data",
    "linkText": "this commit",
    "preview": null,
-   "html": "<div class=\"tip-name\">Commit <span class=\"git-commit-sha\">0123456</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name\">Commit <span class=\"git-commit-sha\">0123456</span></div>"
   },
   {
    "label": "a commit, its subject and author",
@@ -432,7 +431,7 @@ $ node tests/dom/link-previews-session.js
     "title": "fix(parser): keep a heading's trailing text",
     "detail": "Ada · 3 days ago"
    },
-   "html": "<div class=\"tip-name\">Commit <span class=\"git-commit-sha\">0123456</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div><div class=\"tip-detail\">Ada · 3 days ago</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name\">Commit <span class=\"git-commit-sha\">0123456</span></div><div class=\"link-card-title\"><span class=\"title-prefix\">fix(parser):</span> keep a heading&#39;s trailing text</div><div class=\"tip-detail\">Ada · 3 days ago</div>"
   },
   {
    "label": "a commit the repository lacks",
@@ -446,7 +445,7 @@ $ node tests/dom/link-previews-session.js
    "label": "a file, no data",
    "linkText": "the guide",
    "preview": null,
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark file-identity-icon ft-md\" aria-hidden=\"true\"><svg data-glyph=\"md\"></svg></span><span>docs/guide.md</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark file-identity-icon ft-md\" aria-hidden=\"true\"><svg data-glyph=\"md\"></svg></span><span>docs/guide.md</span></div>"
   },
   {
    "label": "a file, its title",
@@ -454,7 +453,7 @@ $ node tests/dom/link-previews-session.js
    "preview": {
     "title": "The Guide"
    },
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark file-identity-icon ft-md\" aria-hidden=\"true\"><svg data-glyph=\"md\"></svg></span><span>docs/guide.md</span></div><div class=\"link-card-title\">The Guide</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark file-identity-icon ft-md\" aria-hidden=\"true\"><svg data-glyph=\"md\"></svg></span><span>docs/guide.md</span></div><div class=\"link-card-title\">The Guide</div>"
   },
   {
    "label": "a file on the served branch",
@@ -468,7 +467,7 @@ $ node tests/dom/link-previews-session.js
    "preview": {
     "detail": "12 files · 3.4 KB"
    },
-   "html": "<div class=\"tip-name\">docs/</div><div class=\"tip-detail\">12 files · 3.4 KB</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name\">docs/</div><div class=\"tip-detail\">12 files · 3.4 KB</div>"
   },
   {
    "label": "the root, from a branch's link",
@@ -480,7 +479,7 @@ $ node tests/dom/link-previews-session.js
    "label": "the pull request list",
    "linkText": "open pull requests",
    "preview": null,
-   "html": "<div class=\"tip-name\">Pull requests</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name\">Pull requests</div>"
   },
   {
    "label": "a file on the served branch, on a pin",
@@ -494,13 +493,13 @@ $ node tests/dom/link-previews-session.js
    "preview": {
     "title": "<img src=x onerror=\"go()\"> & 'q'"
    },
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div><div class=\"link-card-title\">&lt;img src=x onerror=&quot;go()&quot;&gt; &amp; &#39;q&#39;</div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div><div class=\"link-card-title\">&lt;img src=x onerror=&quot;go()&quot;&gt; &amp; &#39;q&#39;</div>"
   },
   {
    "label": "an answer that is not data",
    "linkText": "#12",
    "preview": "<b>bold</b>",
-   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div><div class=\"tip-detail\">Opens here in Metabrowser</div>"
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><svg data-glyph=\"pull\"></svg></span><span>Pull request #12</span></div>"
   },
   {
    "label": "the root of a served folder",
@@ -535,11 +534,26 @@ $ node tests/dom/link-previews-session.js
    "repository": null
   },
   {
+   "label": "the link already says the full path",
+   "fileLinkText": "docs/guide.md",
+   "text": "[md] docs/guide.md"
+  },
+  {
+   "label": "the link says only the filename",
+   "fileLinkText": "guide.md",
+   "text": "[md] docs/guide.md | Getting Started"
+  },
+  {
+   "label": "the link already says the document title",
+   "fileLinkText": "Getting Started",
+   "text": "[md] docs/guide.md | Getting Started"
+  },
+  {
    "label": "an author's title, no object title",
    "linkText": "#12",
    "preview": null,
    "authorTitle": "Read this first",
-   "text": "[pull] Pull request #12 | “Read this first” | Opens here in Metabrowser"
+   "text": "[pull] Pull request #12 | “Read this first”"
   },
   {
    "label": "an author's title beside the object's",
@@ -548,7 +562,7 @@ $ node tests/dom/link-previews-session.js
     "title": "fix(parser): keep a heading's trailing text"
    },
    "authorTitle": "Read this first",
-   "text": "[pull] Pull request #12 | fix(parser): keep a heading's trailing text | “Read this first” | Opens here in Metabrowser"
+   "text": "[pull] Pull request #12 | fix(parser): keep a heading's trailing text | “Read this first”"
   },
   {
    "label": "an author's title that is the object's",
@@ -557,64 +571,49 @@ $ node tests/dom/link-previews-session.js
     "title": "fix(parser): keep a heading's trailing text"
    },
    "authorTitle": "FIX(PARSER): KEEP A HEADING'S TRAILING TEXT",
-   "text": "[pull] Pull request #12 | fix(parser): keep a heading's trailing text | Opens here in Metabrowser"
-  },
-  {
-   "label": "an author's title in the app's words",
-   "linkText": "docs/guide.md",
-   "authorTitle": "Not in this repository",
-   "text": "[md] docs/guide.md | “Not in this repository” | Opens here in Metabrowser"
+   "text": "[pull] Pull request #12 | fix(parser): keep a heading's trailing text"
   },
   {
    "label": "an author's title where the link's text is its identity",
    "linkText": "Pull request #12",
    "authorTitle": "Go",
-   "text": "[pull] Pull request #12 | “Go” | Opens here in Metabrowser"
+   "text": "[pull] Pull request #12 | “Go”"
   },
   {
    "label": "the link's text is the title",
    "linkText": "  FIX(parser): keep a heading's\ntrailing text ",
-   "text": "[pull] Pull request #12 | Opens here in Metabrowser"
-  },
-  {
-   "label": "the link's text is the path",
-   "linkText": "docs/guide.md",
-   "text": "[md] The Guide | Opens here in Metabrowser"
+   "text": "[pull] Pull request #12"
   },
   {
    "label": "the link's text is the identity",
    "linkText": "Pull request #12",
-   "text": "[draft] fix(parser): keep a heading's trailing text | Opens here in Metabrowser"
+   "text": "[draft] fix(parser): keep a heading's trailing text"
   },
   {
    "label": "the link's text is the subject",
    "linkText": "fix(parser): keep a heading's trailing text",
-   "text": "Commit 0123456 | Opens here in Metabrowser"
-  },
-  {
-   "label": "another site, in a new tab",
-   "linkText": "elsewhere",
-   "newTab": true,
-   "text": "Opens example.com in a new tab"
-  },
-  {
-   "label": "another site, in the same tab",
-   "linkText": "elsewhere",
-   "newTab": false,
-   "text": "Opens example.com"
+   "text": "Commit 0123456"
   },
   {
    "label": "another site, with its author's title",
    "linkText": "elsewhere",
-   "newTab": true,
    "authorTitle": "The other guide",
-   "text": "Opens example.com in a new tab | “The other guide”"
+   "text": "example.com/elsewhere | “The other guide”"
   },
   {
-   "label": "another site, whose link's text is its address",
-   "linkText": "https://example.com/elsewhere",
-   "newTab": true,
-   "text": "Opens example.com in a new tab"
+   "label": "a readable address with its port, query and fragment",
+   "linkText": "notes",
+   "text": "example.com:8443/docs/Design Notes.md?lang=en#load order"
+  },
+  {
+   "label": "escaped delimiters and directional controls",
+   "linkText": "guide",
+   "text": "example.com/docs/a%2Fb%23c#%E2%80%AEtext"
+  },
+  {
+   "label": "a long GitHub address keeps its repository and heading",
+   "linkText": "design",
+   "text": "github.com/octo/demo/blob/main/section/section/section/section/section/sec…section/section/design.md#decisions"
   },
   {
    "label": "not a subject",
@@ -622,12 +621,12 @@ $ node tests/dom/link-previews-session.js
   }
  ],
  "states": {
-  "beforeTheGlyphsLoad": "[pull] Pull request #12 | Opens here in Metabrowser",
+  "beforeTheGlyphsLoad": "[pull] Pull request #12",
   "rest": [
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -644,23 +643,23 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 251,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 256,
     "show": "twelve",
-    "card": "[merged] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[merged] Pull request #12 | Keep the tail"
    },
    {
     "at": 600,
-    "tooltip": "[merged] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[merged] Pull request #12 | Keep the tail"
    }
   ],
   "after": {
-   "no data": "[pull] Pull request #12 | Opens here in Metabrowser",
-   "a title alone": "[pull] Pull request #12 | Untold | Opens here in Metabrowser",
-   "a draft": "[draft] Pull request #12 | Opens here in Metabrowser",
-   "a state the card does not know": "[pull] Pull request #12 | Opens here in Metabrowser"
+   "no data": "[pull] Pull request #12",
+   "a title alone": "[pull] Pull request #12 | Untold",
+   "a draft": "[draft] Pull request #12",
+   "a state the card does not know": "[pull] Pull request #12"
   }
  },
  "timing": {
@@ -668,7 +667,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 299,
@@ -676,7 +675,7 @@ $ node tests/dom/link-previews-session.js
    },
    {
     "at": 320,
-    "tooltip": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12"
    },
    {
     "at": 400,
@@ -687,7 +686,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -700,15 +699,15 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 251,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 320,
-    "tooltip": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 570,
-    "tooltip": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 700,
@@ -719,7 +718,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -731,16 +730,16 @@ $ node tests/dom/link-previews-session.js
    },
    {
     "at": 320,
-    "tooltip": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12"
    },
    {
     "at": 350,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 400,
-    "tooltip": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12"
    },
    {
     "at": 450,
@@ -749,7 +748,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 600,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 850,
@@ -762,18 +761,46 @@ $ node tests/dom/link-previews-session.js
    },
    {
     "at": 920,
-    "tooltip": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 1000,
     "hide": "twelve"
    }
   ],
+  "slow file metadata: the destination still appears and holds still": [
+   {
+    "at": 250,
+    "show": "guide",
+    "card": "[md] docs/guide.md"
+   },
+   {
+    "at": 250,
+    "summary": "file docs/guide.md here [object Object]"
+   },
+   {
+    "at": 250,
+    "prefetch": "file docs/guide.md here [object Object]"
+   },
+   {
+    "at": 600,
+    "tooltip": "[md] docs/guide.md"
+   },
+   {
+    "at": 1150,
+    "show": "guide",
+    "card": "[md] docs/guide.md | A late title"
+   },
+   {
+    "at": 1300,
+    "tooltip": "[md] docs/guide.md"
+   }
+  ],
   "a pass across the link: nothing is read": [
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 100,
@@ -788,7 +815,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -801,11 +828,11 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 251,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 570,
-    "tooltip": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12 | Keep the tail"
    }
   ]
  },
@@ -815,7 +842,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "one",
-    "card": "[pull] Pull request #1 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #1"
    },
    {
     "at": 250,
@@ -832,7 +859,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 300,
     "show": "two",
-    "card": "[pull] Pull request #2 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #2"
    },
    {
     "at": 650,
@@ -844,7 +871,7 @@ $ node tests/dom/link-previews-session.js
    },
    {
     "at": 980,
-    "tooltip": "[pull] Pull request #2 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #2"
    },
    {
     "at": 1000,
@@ -853,7 +880,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 1000,
     "show": "three",
-    "card": "[pull] Pull request #3 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #3"
    },
    {
     "at": 1100,
@@ -876,7 +903,7 @@ $ node tests/dom/link-previews-session.js
   {
    "at": 0,
    "show": "elsewhere",
-   "card": "Opens example.com in a new tab"
+   "card": "example.com/elsewhere"
   },
   {
    "at": 299,
@@ -884,7 +911,7 @@ $ node tests/dom/link-previews-session.js
   },
   {
    "at": 320,
-   "tooltip": "Opens example.com in a new tab"
+   "tooltip": "example.com/elsewhere"
   },
   {
    "at": 700,
@@ -894,12 +921,12 @@ $ node tests/dom/link-previews-session.js
  "images": {
   "in a link that opens here": {
    "the chip's tooltip once registered": null,
-   "card": "[pull] Pull request #12 | Image from https://img.example/badge.svg | Opens here in Metabrowser",
+   "card": "[pull] Pull request #12 | Image from https://img.example/badge.svg",
    "the chip's tooltip once forgotten": "https://img.example/badge.svg"
   },
   "in a link to another site": {
    "the chip's tooltip once registered": null,
-   "card": "Opens example.com | Image from https://img.example/badge.svg",
+   "card": "example.com/build | Image from https://img.example/badge.svg",
    "the chip's tooltip once forgotten": "https://img.example/badge.svg"
   }
  },
@@ -914,7 +941,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 800,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 1050,
@@ -927,18 +954,18 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 1051,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 | Keep the tail"
    },
    {
     "at": 1400,
-    "tooltip": "[pull] Pull request #12 | Keep the tail | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12 | Keep the tail"
    }
   ],
   "focus during the read": [
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -969,7 +996,7 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 250,
@@ -1005,8 +1032,8 @@ $ node tests/dom/link-previews-session.js
   "a provider that throws": {
    "asked": 2,
    "cards": [
-    "Commit 0123456 | Opens here in Metabrowser",
-    "Commit 0123456 | Opens here in Metabrowser"
+    "Commit 0123456",
+    "Commit 0123456"
    ],
    "warnings": [
     "metabrowser: a link's summary was not read: no record",
@@ -1016,8 +1043,8 @@ $ node tests/dom/link-previews-session.js
   "a provider that rejects": {
    "asked": 2,
    "cards": [
-    "Commit 0123456 | Opens here in Metabrowser",
-    "Commit 0123456 | Opens here in Metabrowser"
+    "Commit 0123456",
+    "Commit 0123456"
    ],
    "warnings": [
     "metabrowser: a link's summary was not read: offline",
@@ -1027,16 +1054,16 @@ $ node tests/dom/link-previews-session.js
   "a provider that answers null": {
    "asked": 2,
    "cards": [
-    "Commit 0123456 | Opens here in Metabrowser",
-    "Commit 0123456 | Opens here in Metabrowser"
+    "Commit 0123456",
+    "Commit 0123456"
    ],
    "warnings": []
   },
   "a provider that answers null, then a subject": {
    "asked": 2,
    "cards": [
-    "Commit 0123456 | Opens here in Metabrowser",
-    "Commit 0123456 | Found at the second rest | Opens here in Metabrowser"
+    "Commit 0123456",
+    "Commit 0123456 | Found at the second rest"
    ],
    "warnings": []
   }
@@ -1046,11 +1073,11 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 0,
     "show": "guide",
-    "card": "[md] docs/guide.md | Opens here in Metabrowser"
+    "card": "[md] docs/guide.md"
    },
    {
     "at": 320,
-    "tooltip": "[md] docs/guide.md | Opens here in Metabrowser"
+    "tooltip": "[md] docs/guide.md"
    },
    {
     "at": 320,
@@ -1058,7 +1085,7 @@ $ node tests/dom/link-previews-session.js
    },
    {
     "at": 340,
-    "tooltip": "[md] docs/guide.md | Opens here in Metabrowser"
+    "tooltip": "[md] docs/guide.md"
    },
    {
     "at": 340,
@@ -1077,20 +1104,20 @@ $ node tests/dom/link-previews-session.js
    {
     "at": 1300,
     "show": "twelve",
-    "card": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12"
    },
    {
     "at": 1620,
-    "tooltip": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12"
    },
    {
     "at": 1620,
     "show": "twelve",
-    "card": "[pull] Pull request #12 · Checks | Opens here in Metabrowser"
+    "card": "[pull] Pull request #12 · Checks"
    },
    {
     "at": 1640,
-    "tooltip": "[pull] Pull request #12 | Opens here in Metabrowser"
+    "tooltip": "[pull] Pull request #12"
    },
    {
     "at": 1640,

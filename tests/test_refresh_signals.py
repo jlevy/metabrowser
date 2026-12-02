@@ -1,4 +1,4 @@
-"""A refresh's Git under real signals: Ctrl-C or a hangup kills it; a killed server's does not.
+"""A refresh's Git and fetch lock under real termination signals.
 
 A refresh's ``git fetch`` runs in its own process group, so exiting the server does
 not stop it by itself. These tests run the real ``metab`` command as a separate
@@ -9,9 +9,8 @@ arrives:
 - Ctrl-C (SIGINT) takes the immediate-exit path, which kills the fetch's process group
   before the interpreter exits, so no Git is left writing the store and its fetch lock
   is free. A terminal hangup (SIGHUP) takes the same path, exiting 129;
-- SIGKILL cannot run any handler, so the fetch outlives the server. It inherited the
-  fetch lock's descriptor, so the lock stays held until it exits and no other process
-  can start a refresh, or clean up files, under a live writer.
+- SIGKILL cannot run any handler. On macOS the guardian ends the fetch when its lifeline
+  closes. Elsewhere the fetch outlives the server and retains the fetch lock until exit.
 
 They need a Git the acquisition floor admits and skip below it; the admitted-Git CI job
 runs them unpatched.
@@ -141,7 +140,12 @@ def _fetch_group(stale: _Stale, server: subprocess.Popen[bytes]) -> int:
         ).stdout
         for line in listed.splitlines():
             pid, pgid, args = line.strip().split(None, 2)
-            if git_dir in args and " fetch " in f" {args} " and pid == pgid:
+            if (
+                "_darwin_group_bootstrap.py" not in args
+                and git_dir in args
+                and " fetch " in f" {args} "
+                and pid == pgid
+            ):
                 return int(pgid)
         time.sleep(0.005)
     raise AssertionError("the server never started its refresh fetch")
@@ -217,19 +221,21 @@ def test_ctrl_c_or_a_hangup_kills_the_refresh_fetch_and_frees_its_lock(
     assert _refresh(stale) is RefreshOutcome.succeeded
 
 
-def test_a_killed_servers_fetch_keeps_the_lock_until_it_exits(stale: _Stale) -> None:
+def test_a_killed_servers_fetch_releases_the_lock_when_it_exits(stale: _Stale) -> None:
     server = _serve(stale)
     pgid = _fetch_group(stale, server)
     server.kill()
     server.wait()
     home, key = stale.published.home, stale.published.store_key
-    assert _group_alive(pgid), "the fetch finished before the server was killed"
-    # The orphaned fetch still writes the store, so it still holds the fetch lock: no
-    # other process can refresh, or clean up, under it.
-    with pytest.raises(LockBusyError):
-        store_fetch_lock(home, key)
-    assert _refresh(stale) is RefreshOutcome.refreshing_elsewhere
+    if sys.platform != "darwin":
+        assert _group_alive(pgid), "the fetch finished before the server was killed"
+        # The orphaned fetch can still write the store, so it holds the fetch lock.
+        with pytest.raises(LockBusyError):
+            store_fetch_lock(home, key)
+        assert _refresh(stale) is RefreshOutcome.refreshing_elsewhere
     _wait_for_group_to_end(pgid, timeout_s=120)
+    if sys.platform == "darwin":
+        assert _mirror_tip(stale) == stale.published.default_revision
     with store_fetch_lock(home, key):
         pass
     assert _refresh(stale) is RefreshOutcome.succeeded

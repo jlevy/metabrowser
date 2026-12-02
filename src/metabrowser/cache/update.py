@@ -84,6 +84,7 @@ from metabrowser.cache.records import (
     StoreOperation,
     canonical_now,
 )
+from metabrowser.cache.repository_store import require_store_lease
 from metabrowser.cache.resolve import folded_refs, mirror_refs, ref_tip, store_ignores_case
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
@@ -652,6 +653,7 @@ async def update_store(home: Path, store_key: str, *, remote_url: str) -> StoreU
     """
 
     try:
+        await asyncio.to_thread(require_store_lease, home)
         target = repository_store_target(git_dir=home / store_git_directory(store_key))
     except GitUnavailableError as exc:
         log.debug("refresh skipped: %s", exc)

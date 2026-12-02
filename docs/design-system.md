@@ -1495,24 +1495,37 @@ the labels this replaced.
 It reads what a reader could see through the reader-message check’s extractor, so a
 console line or an error’s own text is not held to it.
 
-### External GitHub Links
+### Link Destination Icons
 
 An icon that identifies a link’s destination goes before its label in reading order.
-Keep the icon inline so the link’s text can wrap with the surrounding prose.
+The icon stays on the same line as the adjacent label text.
+The rest of the link wraps with the surrounding prose.
+Inline icons use their glyph’s natural width and a thin space beside the label.
+Link cards use the navigation row’s icon gap.
+A resolved file link, its tooltip, and the file’s navigation row use the same file-type
+glyph and theme-aware color.
+The icon is hidden from assistive technology, and the link keeps its authored label and
+navigation.
+
+The shared link decorator owns both kinds of inline icons.
+It groups the icon with the adjacent character and leaves the remaining label in the
+normal inline flow. The Chrome link-card test narrows a paragraph until the icon and
+first word move together and later words wrap.
+
+#### External GitHub Links
+
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
 The explicit **View on GitHub** action uses the GitHub brand mark even when its
 destination is a PR. Other PR references use their entity or state icon.
-The icon is hidden from assistive technology.
-The link keeps its label, focus behavior, and safe external navigation attributes.
+The link keeps its focus behavior and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
-sanitization.
-A link localized to a served file stays internal: it takes no mark, and its
-tooltip is the link card ([Tooltips on Links](#tooltips-on-links)). The decorator adds
-no metadata request, remote image or SVG fetch, observer, or document-wide scan.
+sanitization. The link card uses the same destination icon
+([Tooltips on Links](#tooltips-on-links)). The decorator adds no metadata request,
+remote image or SVG fetch, observer, or document-wide scan.
 It uses the existing on-demand SDK view bundle and app-owned icon markup; document
 sanitization keeps its allowlist.
 Rendered Markdown retains its existing enhancement budget; links beyond the admitted
@@ -7445,16 +7458,15 @@ makes such a link open here.
 
 | Link | Tooltip |
 | --- | --- |
-| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card**: what it opens, its title where known, and that it opens here |
-| Leaves for another site, in the same texts | The link card’s one line saying where it goes, “Opens example.com in a new tab”, with “in a new tab” only where the link opens one |
+| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card** shows the destination and its title or other metadata where available |
+| Leaves for another site, in the same texts | A readable destination URL such as `example.com/guide#installation` |
 | The app’s own chrome, whose text names what it opens (a Pulls row’s title, a crumb, a Files row) | None, as [Tooltips Add Information](#tooltips-add-information) says |
 
 An outside link has a card because its words do not say where it goes, and nothing else
 there does: the macOS app’s web view has no status bar to show its address, and the
 [External GitHub Links](#external-github-links) mark is only a GitHub address’s. The
-card names the host the address goes to, as the browser follows it from the page, so a
-link whose words or user name name another site still says which one it opens, and an
-in-app card’s “Opens here in Metabrowser” reads against it.
+card shows the actual host, port when present, and a readable path, query, and fragment.
+A long URL keeps its host and both ends of the rest of the address.
 An address the browser reads as one of the page’s own, such as `http:example.com` on an
 `http` page, leaves for no other site and has no such card.
 
@@ -7480,16 +7492,16 @@ tooltip does:
    A link to a tab or a changed file names it after the identity: “Pull request #12 ·
    Changes · docs/guide.md”.
 2. **Its title**, when the app knows it: a pull request’s title, a commit’s subject, a
-   stack’s top member’s title, drawn as every title is ([Titles](#titles)).
+   stack’s top member’s title, or a document’s nonblank `title` in front matter, drawn
+   as every title is ([Titles](#titles)).
 3. **The author’s title**, when the author gave the link one, in quotation marks, as the
    author’s words and never the app’s.
-4. **A detail**, in `.tip-detail`, when its data has one, and for each image inside the
-   link that the page did not load, “Image from” the address it would have loaded.
-5. **Where it opens**, in `.tip-detail`, always: “Opens here in Metabrowser”, or, for a
-   link to a branch, which opens whatever the page serves rather than what it named,
-   what that is: “Opens in the served working tree” on a folder’s page and “Opens at the
-   served revision” on a pin’s or a mirror’s; or, for a commit the Commits panel found
-   the repository lacks, “Not in this repository”.
+4. **A detail**, in `.tip-detail`, when its data has one.
+   A file link reports the same size and age as the file header, when available.
+   An image that did not load adds the address it would have loaded.
+5. **A revision or availability detail**, when relevant.
+   A branch link can open the served working tree or revision.
+   A missing commit can show “Not in this repository”.
    The words are `OPENS` in `static/link-previews.js`. Only a commit is ever called
    missing. A file’s or folder’s card says where it opens whether or not the page lists
    it, since nothing the page holds is every path a link can open: a served folder’s
@@ -7497,16 +7509,17 @@ tooltip does:
    still opens, and a pin’s lists no folder, though a link with no closing slash can
    name one (`knownPath` in `static/link-preview-providers.js`).
 
-A line that is the link’s own text, in any case and spacing, or a line above it, is left
-out: a card never says its link’s words again, as a Files row’s tooltip leaves out the
-row’s name. The first line the card keeps leads with the object’s mark, so a card whose
-identity is its link’s text still shows its state.
+File cards always show the full path relative to the served root, followed by the
+front-matter title when one is available.
+Other cards leave out a line that repeats the link’s own text, in any case and spacing,
+or a line above it. The first line the card keeps leads with the object’s mark.
 A card that quotes its author keeps its identity first even then, so the author’s words
 never stand where the app says what the link opens.
 
-**An outside link’s card** is one line in the tooltip’s own ink, where it goes, then its
-author’s title, quoted, and no mark: its object is another site’s, of which the app
-knows nothing more.
+**An outside link’s card** shows the destination with its host in bold.
+It uses the same destination mark that accompanies the link in the text, or the
+external-link arrow.
+The author’s title follows when supplied.
 
 **The mark** is the [icon catalog](design-system-icons.md#git-and-github-objects)’s for
 the object: a pull request’s state glyph only where its data gives the state, and the
@@ -7519,14 +7532,14 @@ ends in `/` and a commit is its ID, as the catalog draws neither.
 `title`, an in-app link’s or an outside link’s, and so can an image inside it, as
 `[![d](d.png "Its title")](x.md)` writes one.
 The surface that registers the link takes every title off the link and what it holds,
-and hands the link’s own, or else the image’s, to the card, which quotes it on its own
-line after the identity and the object’s title, and never twice.
-A title is also what assistive technology reads of a link, its name where nothing else
-names it and otherwise its description, so the titles leave through the SDK alone
-(`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the card’s for it: as
-the link’s `aria-label` where it has no words, `aria-label`, or image `alt` of its own,
-and otherwise as its `aria-description`, unless that says its name again, never in place
-of one the link already has.
+and hands the link’s own, or else the image’s, to the card.
+For destinations other than files, the card can quote this hint after the identity and
+the object’s title. A title is also what assistive technology reads of a link, its name
+where nothing else names it and otherwise its description, so the titles leave through
+the SDK alone (`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the
+card’s for it: as the link’s `aria-label` where it has no words, `aria-label`, or image
+`alt` of its own, and otherwise as its `aria-description`, unless that says its name
+again, never in place of one the link already has.
 When an image’s title supplies its accessible name, that name stays on the image as
 `aria-label`. Wherever the link’s card ends, when it is forgotten, its text disposed, a
 later registration gives it none, or the card’s code does not load, the SDK gives back
@@ -7543,10 +7556,12 @@ changes nothing.
 tooltip’s own appear delay, `TOOLTIP_APPEAR_DELAY` in `static/app.js`. Once the pointer
 has rested for the tree’s own hover delay (`INTENT_MS` in `static/link-previews.js`,
 equal to app.js’s `FILE_PREFETCH_HOVER_DELAY_MS`), the card’s data is read and what the
-link opens is prefetched, from reads the app already makes for that object, all from its
-caches.
-A title that arrives while the tooltip still waits is shown with it, on the delay
-the rest began; one that arrives after the card is up is its provider’s to keep
+link opens is prefetched.
+Providers use local metadata and repository caches for these reads.
+File cards start the tooltip’s appear delay at intent so that file metadata can arrive
+during the delay. The card still shows the destination if the metadata takes longer.
+A title that arrives while the tooltip still waits is shown with it, on the delay the
+rest began; one that arrives after the card is up is its provider’s to keep
 ([A Tooltip Holds Still](#a-tooltip-holds-still)). The card’s registry keeps no answer:
 each provider keeps what it reads for as long as that stays true, reads again what
 failed or was not yet known, and says what it keeps as the pointer arrives, so a card

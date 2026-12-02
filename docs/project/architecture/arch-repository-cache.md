@@ -1,12 +1,10 @@
 # Repository Cache
 
-**Status:** Built: the cache and configuration roots, the `f03` layout and its
-migrations from `f01` and `f02`, source and store identity, the SoftSchema record
-contracts, owner-only storage, the lock hierarchy and side locks, the runtime probe, the
-startup sweep of staging, and the read-only `/api/cache/` routes.
-Planned: size accounting and a purge command for repository stores, which the
-[thin-mirror plan](../specs/done/plan-2026-09-23-v012-thin-mirror.md) defers until after
-the alpha.
+**Status:** Built: owner-only cache and configuration roots, source and store identity,
+the `f04` layout, migrations from earlier layouts, the runtime filesystem probe, and
+read-only `/api/cache/` routes.
+The cache has a use lease and
+[local inspection and cleanup commands](../../command-line.md#repository-cache-cleanup).
 
 The repository cache holds what Metabrowser keeps about a Git source it browses from a
 URL: a worktree-free Git store for each repository, the records that name it, and the
@@ -71,8 +69,9 @@ an API envelope; the path stays on the exception for the CLI to print.
 A malformed environment override and a layout from a newer release are refused with
 remedies of their own.
 A root other users can read refuses cache hits as well as new acquisitions.
-A root the current user cannot write still serves cached sources, because reads take no
-lock, and refuses only new ones.
+A root the current user cannot write can still serve cached sources by opening the
+existing use lease without writing.
+It refuses acquisitions that need to write.
 `cli-cache-repair-guidance.txt` and `cli-cache-readonly-miss.txt` pin both.
 
 ## Layout
@@ -411,13 +410,13 @@ umask `077`. These invariants hold for every store:
   of its own, and deletes one only in an overlay’s sweep of refs whose objects the
   lender collected;
 - no operation runs `gc`, `prune`, or `repack`, so a commit in a store stays readable
-  and a reader needs no lock; and
+  and a reader needs only the shared cache-use lease; and
 - a **full** store holds every object it fetched, while an **overlay** store borrows a
   named checkout’s objects through `objects/info/alternates` and holds what that lacks
   ([The Lending Checkout](arch-mirror-acquisition-and-refresh.md#the-lending-checkout)).
 
 `open_revision` in `cache/repository_store.py` proves a commit is in a published store
-and returns its `GitRevisionSubject`, writing nothing and holding no lock.
+and returns its `GitRevisionSubject` under the shared cache-use lease.
 Every store read runs under `STORE_READ_POLICY` in `git/process.py`, which isolates the
 user’s configuration and attributes, takes attributes from the store’s empty tree, and
 sets `GIT_NO_LAZY_FETCH=1`, though a store has no promisor remote; and with
@@ -464,13 +463,21 @@ Side locks sit outside the order and are only tried without blocking:
   Git processes that write the store inherit its descriptor, so it stays held while any
   of them runs, even after the process that took it has died.
 
-Every acquisition is its own `open()` of the lock file, and descriptors are never shared
-or duplicated, because `flock` state belongs to the open file description and a request
-through a duplicate is granted rather than refused.
+Independent acquisitions each open the lock file themselves.
+A `flock` belongs to its open file description, so an attempt through a duplicate
+already owns the lock.
 No lock blocks a thread that runs an event loop (`_acquire` refuses it); blocking
-sections run in worker threads through `run_lock_section`. No lock protects a reader.
-A lock file found shared with another principal is replaced only while its old lock is
-held.
+sections run in worker threads through `run_lock_section`.
+
+The cache-use lease sits outside the writer hierarchy.
+A participating process holds it shared from its first cache use through the lifetime of
+its cache-backed work.
+Git children that read or write the cache can inherit the lease.
+Cleanup must acquire the same stable inode exclusively before applying.
+A read-only hit opens the existing lease and writes nothing.
+`f04` records admission to this protocol.
+Stop older clients before changing the cache and use separate roots for builds that lack
+the lease.
 
 `tests/fixtures/repository-cache/state-machines.json` freezes the hierarchy, the side
 locks, the lock sequences, and the startup sweep’s machine.
@@ -498,29 +505,35 @@ holding the lock every writer of that path takes, using the platform’s no-repl
 only visibility commit; acquisition holds the alias lock and then the store lock from
 the store’s rename through the alias write, which `tests/test_cache_publish.py` checks.
 
-Nothing deletes or moves a published store or source, except a layout migration.
-A store that no alias names, which a crash between the two renames leaves, stays until
-the next acquisition of its source reuses it (`cli-cache-orphan-kept.txt`). The only
-deletion is the startup sweep in `cache/reclaim.py`: under the home lock it lists the
-staging entries, releases the lock, and deletes each entry whose liveness lock is free,
-along with lock files whose entry is gone.
+A store that no alias names stays available for reuse until explicitly cleaned
+(`cli-cache-orphan-kept.txt`). The startup sweep in `cache/reclaim.py` lists staging
+entries under the home lock, then deletes entries whose liveness lock is free after
+releasing the home lock.
 Liveness is the lock, never age, since no age tells a slow clone from a dead one.
 The GitHub plugin removes its own records on request
 ([cache-clear](arch-github-pull-requests.md#clearing-the-cache)).
 
+An explicit cleanup verifies the requested payloads under the exclusive lease, moves
+them into a private area on the same volume, and removes the detached entries.
+An interrupted run leaves the detached payloads available for the next cleanup to
+finish. The root and its stable lock files remain in place.
+Removing a store keeps any source aliases, which appear dangling until reacquisition.
+Configuration and Open Recent live outside the cache.
+See the [cleanup plan](../specs/active/plan-2026-12-01-cache-cleanup-cli.md).
+
 ## Read-Only Cache Routes
 
 `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, and
-`/api/cache/stores` make the cache inspectable through `metab --api`, so it needs no
-inspection command of its own.
+`/api/cache/stores` expose logical cache state through `metab --api`. Use
+`metab --cache-list` for local disk-usage and activity information.
 A store row carries its `key`, the directory name below `repos`, which is also what a
 page continues after, and the `id` its `store.yml` records, which is `null` when that
 record cannot be read.
 `cache/projection.py` builds them:
 
 - each request resolves the roots and never creates them; a missing root is `absent`;
-- reads take no lock and ask for `shared="refuse"`, so a cache hit answers from a root
-  the process cannot write and nothing is tightened to answer a request;
+- reads use the shared cache lease and ask for `shared="refuse"`, so a cache hit answers
+  from a root the process cannot write without tightening permissions;
 - a format the release would refuse is refused the same way, as a typed, path-free
   `CacheError`, and a damaged entry is listed beside the readable ones with its reason;
 - enumeration and record reads are bounded (`MAX_DIRECTORY_ENTRIES`,

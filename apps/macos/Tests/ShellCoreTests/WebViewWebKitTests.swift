@@ -91,6 +91,13 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         return (webView, watcher)
     }
 
+    @Test func ordinaryExternalPreviewsHaveTheirOwnTemporaryStore() {
+        let first = WebConfiguration.makeWebPane(preview: true).websiteDataStore
+        let second = WebConfiguration.makeWebPaneView(isInspectable: false, preview: true).configuration.websiteDataStore
+        #expect(!first.isPersistent && !second.isPersistent)
+        #expect(first !== second && first !== WebDataStore.shared)
+    }
+
     // MARK: - The store and the web view
 
     /// Every popover's web view is built on the one persistent store, never a fresh or an
@@ -251,6 +258,32 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         #expect(requests.count == 1)
     }
 
+    @Test func ordinaryExternalClicksCanAskForAPreview() async throws {
+        let destination = "https://example.org/guide?q=preview#settings"
+        let html = page.replacingOccurrences(
+            of: "id=\"plain\" target=\"_blank\" href=\"\(readme)\"",
+            with: "id=\"plain\" target=\"_blank\" href=\"\(destination)\"")
+        let requests = Recorder<WebViewRequests.Request>()
+        let handler = WebViewRequests(includesExternalLinks: true) { _, _, request in requests.append(request) }
+        let bounds = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let (webView, watcher) = await load(html, requests: handler, in: bounds)
+        window.contentView = webView
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        click(webView, at: NSPoint(x: 400, y: 100), in: window)
+        #expect(await eventually(within: .seconds(10)) { requests.count == 1 })
+        let request = try #require(requests.all.first)
+        #expect(request.page.url.absoluteString == destination)
+        #expect(request.page.site.previewOrigin != nil)
+        #expect(watcher.departures.isEmpty && watcher.windows == 0)
+
+        click(webView, at: NSPoint(x: 400, y: 230), in: window)
+        #expect(await eventually(within: .seconds(10)) { watcher.windows == 1 })
+        #expect(requests.count == 1)
+    }
+
     /// A click on a button whose link the app would not open, such as one longer than
     /// `GitHubLink.maximumLength`, is left to the link, which opens a new window, as a click
     /// on the menu's Open in Browser does, rather than cancelled for a request the window
@@ -345,6 +378,21 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         #expect(asked.all == [
             .confirm("Discard your changes?"), .prompt("Name?", defaultText: "octo"), .alert("Saved"),
         ])
+    }
+
+    @Test func anOrdinaryPreviewCannotPresentAppOwnedJavaScriptDialogs() async throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let asked = Recorder<WebViewUI.Request>()
+        let ui = WebViewUI(policy: { WebViewPolicy(site: page.site) },
+            present: { request, answer in
+                asked.append(request)
+                answer(.dismissed)
+            }, openExternally: { _ in })
+        let (webView, _) = await webPane("<p>An ordinary preview</p>", ui: ui)
+        #expect(try await webView.evaluateJavaScript("confirm('Approve this action?')") as? Bool == false)
+        #expect(try await webView.evaluateJavaScript("prompt('Enter a secret') === null") as? Bool == true)
+        _ = try await webView.evaluateJavaScript("alert('A message'); 1")
+        #expect(asked.all.isEmpty)
     }
 
     /// Cancel, or an answer of another kind, is Cancel to the page.

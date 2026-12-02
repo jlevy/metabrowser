@@ -22,11 +22,10 @@
 //    own clock, within a window the two timers give it: the tooltip's appear delay
 //    (TOOLTIP_APPEAR_DELAY in static/app.js) and the card's intent delay (INTENT_MS in
 //    static/link-previews.js), both read from the page. The card comes on the appear delay
-//    from the pointer's arrival, whatever the rest finds meanwhile: a rest that finds what
-//    to say at the intent delay asks the tooltip again, which takes the newer card and keeps
-//    its time, so every rest comes before a show at the intent delay could.
+//    from the pointer's arrival. File cards start the appear delay at intent, when their
+//    metadata request can start. Summaries can update any card while it waits to appear.
 // 2. What the card says: what the link opens in `.tip-name`, its title once the page has read
-//    it, the author's title, and "Opens here in Metabrowser" last, never the link's own words.
+//    it and the author's title, leaving out words the link already shows.
 // 3. Where it is: centered below its link, or above it where there is no room, and nowhere
 //    else when the pointer moves within the link.
 // 4. That moving the pointer away puts it away.
@@ -35,7 +34,7 @@
 // yet, and which a later rest gains, since the card keeps no answer of nothing. Then that an
 // outside link's card says where it goes (OUTSIDE_LINK_CARD), that a Tab puts a card away, and that focus brought by Tab and Shift-Tab shows none; and, last, that moving the
 // pointer straight from one link to the next shows the next link's card, on its link, in
-// the same window, which the shell's bug H1 broke (KNOWN_BUG_H1). Throughout, no link with
+// the file card's window, which the shell's bug H1 broke (KNOWN_BUG_H1). Throughout, no link with
 // a card carries a native `title`, and the page throws nothing, logs no error, and has no
 // request fail. The rules behind each run browserlessly in
 // tests/dom/link-previews-session.js and tests/dom/tooltip-anchor-session.js.
@@ -49,13 +48,13 @@ if (!url || !said || !process.env.CHROME_BIN || !process.env.CHROME_PROFILES) {
 }
 /**
  * What the cards say: on the checkout's page, its pull request's, its commit's, and the
- * author's title on the guide; on the plain folder's (`plain`), the file its document links,
- * with its author's title.
+ * author's link title on the guide; on the plain folder's (`plain`), the linked file and
+ * its front-matter title.
  *
  * @type {{
  *   plain?: false, pull: number, pullTitle: string, pullState: string,
  *   commit: string, commitSubject: string, authorTitle: string,
- * } | {plain: true, file: string, fileText: string, authorTitle: string}}
+ * } | {plain: true, file: string, fileText: string, authorTitle: string, documentTitle: string}}
  */
 const expected = JSON.parse(said);
 // The card's own bundle and the resolver's (server.py, `link-previews` and
@@ -68,15 +67,13 @@ const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - start
 // first fill through the fake gh, which the Pulls tab asks for as the page loads and which
 // took about a second on an idle Linux container.
 const STEP_MS = 15000;
-// The words every in-app link's card ends with (docs/design-system.md, "Tooltips on Links").
-const OPENS_HERE = "Opens here in Metabrowser";
 // The list's identity (docs/design-system.md, "Tooltips on Links").
 const PULLS = "Pull requests";
 // Chrome's own request for the page's icon, which the app does not name
 // (docs/design-system-icons.md, "Known Departures").
 const BROWSERS_OWN = new Set(["/favicon.ico"]);
 // The document's link to another site, whose card is one line saying where it goes, as the
-// card's own renderer draws it for that address and for whether the link opens a new tab
+// card's own renderer draws it for that address
 // (`card` in static/link-previews.js, read in the page as OUTSIDE_LINK_CARD below).
 const OUTSIDE_LINK = { text: "Another site", url: "https://example.com/elsewhere" };
 // The shell's bug H1: a pointer that moved straight from one link with a card to another
@@ -395,11 +392,10 @@ try {
     return room ? "below" : "above";
   };
 
-  /** What every card says: its identity first, where it opens last, never its link's words. */
+  /** An in-app card gives the identity first and leaves out the link's own words. */
   const says = (label, card, link) => {
     const lines = card.lines;
     const first = lines[0];
-    const last = lines[lines.length - 1];
     const detail = JSON.stringify(lines);
     check(
       `${label}: its first line is the card's name`,
@@ -410,11 +406,6 @@ try {
       `${label}: it names what the link opens`,
       link.identity(first?.text ?? "", card),
       `${card.href} ${detail}`,
-    );
-    check(
-      `${label}: its last line says it opens here`,
-      last?.classes.includes("tip-detail") && last.text === OPENS_HERE,
-      detail,
     );
     check(
       `${label}: no line says the link's own words`,
@@ -435,8 +426,8 @@ try {
    * The first rest on the page, on *text*'s link to a file: the card's bundle loads, and the
    * card comes up for that rest, saying what *identity* says it opens, in the window every
    * rest's card comes in, moved by however long the pointer waited for the bundle: the
-   * registry takes the rest when it arrives and asks the tooltip then, which waits its whole
-   * appear delay (`rest` in static/link-previews.js). That wait is short on an idle page and
+   * registry takes the rest when it arrives and starts the tooltip's delay at intent.
+   * The bundle load is short on an idle page and
    * several times longer on a fresh server's first page (server.py, `link-previews`, has
    * the measurement), so the window is moved by the load this rest measured. Then the
    * card's own intent delay, which the windows of every later rest are made of.
@@ -476,7 +467,7 @@ try {
     const delay = card.shown - card.arrived;
     // How long after the pointer arrived the bundle's last script was in.
     const waited = Math.max(0, bundle.end - card.arrived);
-    const [low, high] = [WINDOW[0], WINDOW[1] + waited];
+    const [low, high] = [INTENT + APPEAR, CARD_BY_MS + waited];
     process.stderr.write(
       `${label}: up ${Math.round(delay)} ms after the pointer arrived, window ` +
         `[${low}, ${Math.round(high)}); the card's bundle, ${bundle.scripts} scripts, ` +
@@ -490,11 +481,18 @@ try {
       JSON.stringify(bundle),
     );
     check(
-      `${label}: up in every rest's window, moved by its bundle's load`,
+      `${label}: up after intent and the tooltip's delay`,
       delay >= low && delay < high,
       `${Math.round(delay)} ms, window [${low}, ${Math.round(high)})`,
     );
     says(label, card, { identity });
+    check(
+      `${label}: the tooltip includes file size`,
+      card.lines.some(
+        (line) => line.classes.includes("tip-detail") && /\d [KMG]?B\b/.test(line.text),
+      ),
+      JSON.stringify(card.lines),
+    );
     await pointAt(park.x, park.y);
   };
 
@@ -507,7 +505,7 @@ try {
 
   /**
    * A plain folder's page, with no GitHub identity: no resolver is asked for, the first rest
-   * on the document's link to another file shows its card with its author's title, and the
+   * on the document's link to another file shows its card with its front-matter title, and the
    * link to another site has the card that says where it goes.
    */
   async function plainFolder() {
@@ -515,16 +513,119 @@ try {
     await away();
     const card = await rest(expected.fileText);
     check(
-      "the plain folder's file link says its author's title",
-      card?.lines.some((line) => line.text === `“${expected.authorTitle}”`) === true,
+      "the file card shows the document's front-matter title",
+      card?.lines.some((line) => line.text === expected.documentTitle) === true,
       JSON.stringify(card?.lines),
     );
+    check(
+      "the file card omits the authored link hint",
+      card?.lines.every((line) => !line.text.includes(expected.authorTitle)) === true,
+      JSON.stringify(card?.lines),
+    );
+    const fileAppearance = await evaluate(`(() => {
+      const link = window.__linkCardProbe.link;
+      const tip = document.querySelector(".custom-tooltip");
+      const path = decodeURIComponent(link.pathname.slice("/view/".length));
+      const row = [...document.querySelectorAll(".tree-item[data-path]")].find((item) => item.dataset.path === path);
+      const navIcon = row?.querySelector(".file-identity-icon");
+      const inline = link.querySelector(".file-identity-icon");
+      const cardIcon = tip.querySelector(".link-card-mark");
+      if (!navIcon || !inline || !cardIcon) return null;
+      const ink = (element) => element ? getComputedStyle(element).color : null;
+      const svg = inline.querySelector("svg");
+      return {
+        sameIcon: svg.isEqualNode(cardIcon.querySelector("svg")) && svg.isEqualNode(navIcon.querySelector("svg")),
+        iconColors: [navIcon, inline, cardIcon].map(ink),
+        sizeColors: [row.querySelector(".tree-item-size"), tip.querySelector(".size")].map(ink),
+        ageColors: [row.querySelector(".tree-item-age > span"), tip.querySelector("[class^=age-]")].map(ink),
+      };
+    })()`);
+    const sameInk = (colors) => colors[0] !== null && colors.every((color) => color === colors[0]);
+    check(
+      "file links and their cards use the navigation icon and color",
+      card?.up && fileAppearance?.sameIcon && sameInk(fileAppearance.iconColors),
+      JSON.stringify(fileAppearance),
+    );
+    check(
+      "file size and age use the navigation colors",
+      fileAppearance !== null &&
+        sameInk(fileAppearance.sizeColors) &&
+        sameInk(fileAppearance.ageColors),
+      JSON.stringify(fileAppearance),
+    );
     await outsideLink();
+    const issue = await rest("An external issue");
+    const marks = await evaluate(`(() => {
+      const link = window.__linkCardProbe.link;
+      const inline = link.querySelector(".external-link-icon svg");
+      const tooltip = document.querySelector(".custom-tooltip .link-card-mark svg");
+      return { hasInline: !!inline, same: !!inline && inline.isEqualNode(tooltip) };
+    })()`);
+    check(
+      "an external GitHub issue reuses its inline icon in the card",
+      issue?.up && marks.same,
+      JSON.stringify(marks),
+    );
+    await away();
+    await checkLinkWrapping();
     check("a page with no GitHub identity asks for no resolver", !asked(RESOLVER_SCRIPT));
     phase("the plain folder");
   }
 
-  /** The outside link's card is the renderer's own lines for its address and its tab. */
+  async function checkLinkWrapping() {
+    for (const label of ["Document", "GitHub"]) {
+      const lineBoxes = await evaluate(`(() => {
+        const link = [...document.querySelectorAll(".kpress-prose a")].find((element) =>
+          element.querySelector("strong")?.textContent === ${JSON.stringify(label)});
+        const mark = link?.querySelector(".link-destination-icon");
+        const glyph = mark?.querySelector("svg");
+        const paragraph = link?.closest("p");
+        if (!glyph || !paragraph) return null;
+        const range = document.createRange();
+        const box = (node) => {
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const prefix = paragraph.firstChild;
+        const original = paragraph.style.inlineSize;
+        // The first line has room for the icon alone, but not for the icon and word.
+        paragraph.style.inlineSize = (box(prefix).width + mark.getBoundingClientRect().width + 3) + "px";
+        try {
+          const word = box(link.querySelector("strong").lastChild);
+          const icon = mark.getBoundingClientRect();
+          const gap = box(mark.nextSibling).left - glyph.getBoundingClientRect().right;
+          const space = document.createElement("span");
+          space.style.position = "absolute";
+          space.textContent = String.fromCodePoint(0x2009);
+          mark.parentElement.append(space);
+          const thinSpace = box(space).width;
+          space.remove();
+          return { prefix: box(prefix).top, word: word.top, iconCenter: (icon.top + icon.bottom) / 2,
+            wordBottom: word.bottom, labelBottom: box(link).bottom, gap, thinSpace };
+        } finally {
+          paragraph.style.inlineSize = original;
+        }
+      })()`);
+      check(
+        `${label}: only a thin space separates the glyph and its label`,
+        lineBoxes !== null &&
+          lineBoxes.thinSpace > 0 &&
+          Math.abs(lineBoxes.gap - lineBoxes.thinSpace) < 1,
+        JSON.stringify(lineBoxes),
+      );
+      check(
+        `${label}: the icon follows the first word to the next line and later words can wrap`,
+        lineBoxes !== null &&
+          lineBoxes.prefix < lineBoxes.word &&
+          lineBoxes.iconCenter > lineBoxes.word &&
+          lineBoxes.iconCenter < lineBoxes.wordBottom &&
+          lineBoxes.labelBottom > lineBoxes.wordBottom,
+        JSON.stringify(lineBoxes),
+      );
+    }
+  }
+
+  /** The outside link's card is the renderer's own line for its address. */
   async function outsideLink() {
     await away();
     await evaluate(`(() => {
@@ -538,15 +639,15 @@ try {
       const html = previews.card(
         previews.subject({ kind: "external", url: ${JSON.stringify(OUTSIDE_LINK.url)} }),
         null,
-        { linkText: link.textContent, newTab: link.getAttribute("target") === "_blank" },
+        { linkText: link.textContent },
       );
       const box = document.createElement("div");
       box.innerHTML = html;
       return [...box.children].map((line) => line.textContent.replace(/\\s+/g, " ").trim());
     })()`);
     check(
-      "the renderer's card for the outside link is one line naming its host",
-      OUTSIDE_LINK_CARD.length === 1 && OUTSIDE_LINK_CARD[0].startsWith("Opens example.com"),
+      "the renderer's card for the outside link is one line naming its destination",
+      OUTSIDE_LINK_CARD.length === 1 && OUTSIDE_LINK_CARD[0] === "example.com/elsewhere",
       JSON.stringify(OUTSIDE_LINK_CARD),
     );
     const outside = await across(OUTSIDE_LINK.text, 0.5);
@@ -597,8 +698,8 @@ try {
       {
         text: "The guide",
         identity: viewPath,
-        // The author's own words, quoted as theirs, after the path the app names.
-        lines: [`“${expected.authorTitle}”`],
+        lines: [],
+        omitsTitle: true,
         first: "at once",
       },
       {
@@ -673,7 +774,7 @@ try {
           break;
         }
         const delay = card.shown - card.arrived;
-        const [low, high] = WINDOW;
+        const [low, high] = link.identity === viewPath ? [INTENT + APPEAR, CARD_BY_MS] : WINDOW;
         const where = placed(label, card);
         placements.add(where);
         process.stderr.write(
@@ -721,6 +822,13 @@ try {
       const last = cards[cards.length - 1];
       if (last !== undefined) {
         const label = `${JSON.stringify(link.text)}, by its last rest`;
+        if (link.omitsTitle) {
+          check(
+            `${label}: no title line without a front-matter title`,
+            last.lines.every((line) => !line.classes.includes("link-card-title")),
+            JSON.stringify(last.lines),
+          );
+        }
         for (const line of link.lines) {
           check(
             `${label}: it says ${JSON.stringify(line)}`,
@@ -802,8 +910,10 @@ try {
     await evaluate(`window.__linkCardProbe.reset(${JSON.stringify(straightTo)})`);
     const onto = await across(straightTo, 0.5);
     if (before !== null && onto !== null) {
+      const low = INTENT + APPEAR;
+      const high = CARD_BY_MS;
       await pointAt(onto.x, onto.y);
-      await pause(CARD_BY_MS);
+      await pause(high);
       await frames();
       const after = await evaluate(READ);
       /** Whether *tip* is placed on *link*, below or above it, centered. */
@@ -821,10 +931,10 @@ try {
         after.shown === null ? "never" : `${Math.round(after.shown - after.arrived)} ms`;
       process.stderr.write(
         `H1 (static/app.js): straight from ${JSON.stringify(straightFrom)} to ` +
-          `${JSON.stringify(straightTo)}: ${CARD_BY_MS} ms after the move ` +
+          `${JSON.stringify(straightTo)}: ${high} ms after the move ` +
           `${after.up ? "a card is up" : "no card is up"}, placed on ${placedOn}, saying ` +
           `${after.lines.map((line) => line.text).join(" | ") || "nothing"}; it came up ` +
-          `${shownAt} after the pointer arrived, window [${WINDOW[0]}, ${WINDOW[1]}); ` +
+          `${shownAt} after the pointer arrived, window [${low}, ${high}); ` +
           `${KNOWN_BUG_H1 ? "recorded, not checked" : "checked"}\n`,
       );
       if (!KNOWN_BUG_H1) {
@@ -838,8 +948,8 @@ try {
         );
         const delay = after.shown === null ? Number.NaN : after.shown - after.arrived;
         check(
-          `${label}: up in [${WINDOW[0]}, ${WINDOW[1]}) ms`,
-          after.arrived !== null && delay >= WINDOW[0] && delay < WINDOW[1],
+          `${label}: up in [${low}, ${high}) ms`,
+          after.arrived !== null && delay >= low && delay < high,
           shownAt,
         );
       }

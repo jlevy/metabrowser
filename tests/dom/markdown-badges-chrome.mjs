@@ -189,13 +189,16 @@ const MEASURE = `(() => {
     afterLinks: [...after.querySelectorAll("a")].map((link) => {
       const marks = link.querySelectorAll(".external-link-icon");
       const mark = marks[0];
-      const text = [...link.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+      const glyph = mark?.querySelector("svg");
+      const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+      let text;
+      while ((text = walker.nextNode()) && (!text.nodeValue.trim() || mark?.contains(text))) {}
       const label = document.createRange();
-      label.selectNode(text);
+      label.selectNodeContents(text);
       return {
         href: link.getAttribute("href"),
         marks: marks.length,
-        gapBeforeLabel: mark ? label.getBoundingClientRect().left - box(mark).right : null,
+        gapBeforeLabel: glyph ? label.getBoundingClientRect().left - box(glyph).right : null,
       };
     }),
   };

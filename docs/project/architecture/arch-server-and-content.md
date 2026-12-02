@@ -107,6 +107,11 @@ Two spellings of a path reach the server, and each has one entry point:
 Changing the root fires every `register_root_callback`, which clears root-scoped caches.
 Gzip and zlib files keep their logical extension and are read transparently through
 `gz_io.ArtifactPath`, within the decompression bounds that module defines.
+For link cards, `/api/file?metadata=1` returns the file size, the available age
+timestamp, and a Markdown document’s `title` from bounded front matter.
+It returns these fields without building a content preview.
+A pinned revision takes the title from the blob’s bounded prefix and the age from the
+revision’s cached file history.
 Request bodies are bounded by `MAX_REQUEST_BODY_BYTES`, and preview reads by the
 constants in `settings.py`; see
 [Rendering Large Content](../../large-content-rendering.md).
