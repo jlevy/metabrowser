@@ -5,7 +5,7 @@ title: Fix a macOS Git process group that survives shutdown during helper startu
 kind: bug
 status: in_progress
 priority: 1
-version: 16
+version: 17
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -16,6 +16,10 @@ refs:
   - kind: other
     url: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c#L4058-L4116
     at: 2026-12-01T18:05:34.309Z
+  - kind: issue
+    url: https://github.com/jlevy/metabrowser/issues/1008
+    title: Cloud handoff includes the reviewed shutdown patch
+    at: 2026-12-02T02:12:03.498Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -25,7 +29,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-30T10:10:30.020Z
-updated_at: 2026-12-02T01:55:03.315Z
+updated_at: 2026-12-02T02:12:03.506Z
 started_at: 2026-11-30T10:11:45.282Z
 ---
 On the docs-only CLI 0.15.0 prep commit 6fee314a5, the parallel macOS pre-push suite reported one failure in test_git_process_group.py::test_a_stop_knows_git_launched_by_a_relative_path while 11,337 other tests passed. The exact isolated test passed in 0.77 s, and exact current product 996b8c10b passed full hosted verification. The retained helper PID proves launch reached the helper, while the timeout records no information about owned-group recognition, signal delivery, or remaining process state. Capture those phases before altering process ownership or timing.
