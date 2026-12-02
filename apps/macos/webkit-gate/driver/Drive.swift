@@ -80,6 +80,9 @@ final class Film {
     var latencies: [Double] = []
     var finished: CheckedContinuation<Void, Never>?
     var stopped = false
+    /// Why the loop stopped before it was asked to: a snapshot that failed. `stopFilm`
+    /// reports it, and the take fails on it.
+    var error: String?
 
     init(directory: URL, type: UTType, quality: Double, fps: Double, afterScreenUpdates: Bool) {
         self.directory = directory
@@ -390,11 +393,19 @@ extension Driver {
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = film.afterScreenUpdates
         let suffix = film.type == .png ? "png" : "jpg"
-        while film.running {
+        filming: while film.running {
             let requested = wallMs()
-            guard let image = try? await webView.takeSnapshot(configuration: configuration),
-                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else { break }
+            let image: NSImage
+            do {
+                image = try await webView.takeSnapshot(configuration: configuration)
+            } catch {
+                film.error = "a snapshot failed: \(error.localizedDescription)"
+                break filming
+            }
+            guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                film.error = "a snapshot had no image"
+                break filming
+            }
             let returned = wallMs()
             film.snapshots += 1
             film.latencies.append(returned - requested)
@@ -435,6 +446,7 @@ extension Driver {
         let sorted = film.latencies.sorted()
         return [
             "frames": film.frames, "snapshots": film.snapshots, "errors": errors,
+            "error": (film.error as Any?) ?? NSNull(),
             "latency_ms": [
                 "min": sorted.first ?? 0, "median": sorted.isEmpty ? 0 : sorted[sorted.count / 2],
                 "max": sorted.last ?? 0,
