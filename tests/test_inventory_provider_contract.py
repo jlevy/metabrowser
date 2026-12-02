@@ -113,6 +113,9 @@ EXPECTED_QUERIES = {
 }
 
 PROVIDER_FACTORIES: tuple[Any, ...] = (pytest.param(PythonInventoryBackend, id="python"),)
+# Settled and serving: discovery has ended and nothing stopped or failed. Which of the two
+# a provider reports depends on whether its observer is live.
+_SERVING_PHASES = frozenset({LifecyclePhase.READY, LifecyclePhase.WATCHING})
 
 
 def _is_factory_parametrized(test: object) -> bool:
@@ -985,7 +988,7 @@ def test_checkpoint_read_returns_only_a_coherent_constant_work_envelope(
             assert checkpoint.projections == ()
             assert checkpoint.version.session == checkpoint.cursor.session
             assert checkpoint.version.sequence == checkpoint.cursor.sequence
-            assert checkpoint.state.phase is LifecyclePhase.WATCHING
+            assert checkpoint.state.phase in _SERVING_PHASES
             assert checkpoint.work.entries_visited == 0
             assert checkpoint.work.directories_read == 0
             assert checkpoint.work.rows_returned == 0
@@ -1060,7 +1063,12 @@ def test_provider_semantic_digest(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    """Every provider must produce the same normalized filesystem semantics."""
+    """Every provider must produce the same normalized filesystem semantics.
+
+    The digest holds filesystem facts, not who answered: a provider's name and whether its
+    observer is live are its own, and the Python provider's are pinned in
+    `tests/test_python_inventory_provider.py`.
+    """
 
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -1162,9 +1170,9 @@ def test_provider_semantic_digest(
             rollup_node = cast("dict[str, object]", rollup.payload["node"])
             rollup_children = cast("list[dict[str, object]]", rollup_node["children"])
             navigation_summary = navigation.payload["summary"]
+            assert result.state.phase in _SERVING_PHASES
             return {
                 "state": (
-                    result.state.phase.value,
                     result.state.coverage.complete,
                     result.state.freshness.value,
                     result.state.source.value,
@@ -1200,17 +1208,14 @@ def test_provider_semantic_digest(
                     (record.path, record.logical_extension, record.size)
                     for record in catalog.records
                 ),
-                "diagnostics": (
-                    diagnostics.payload.provider,
-                    diagnostics.payload.contract,
-                ),
+                "contract": diagnostics.payload.contract,
             }
         finally:
             await handle.close()
 
     actual = asyncio.run(run())
     expected = {
-        "state": ("watching", True, "fresh", "scanned"),
+        "state": (True, "fresh", "scanned"),
         "link": ("bundle-link", "symlink", "", None, False, None, None, None, None, None),
         "directory": (
             ("ignored", "dir", "", None, True, 1, 3, 0, 0, False),
@@ -1253,7 +1258,7 @@ def test_provider_semantic_digest(
             ("tracked/README", "", 6),
             ("tracked/bundle.min.js", ".min.js", 4),
         ),
-        "diagnostics": ("python", "inventory-provider-v1"),
+        "contract": "inventory-provider-v1",
     }
     assert actual == expected, actual
 
@@ -1263,57 +1268,78 @@ def test_provider_budget_stop_is_explicit_and_absence_remains_unknown(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "z.txt"):
+    """At its budget a provider stops, and what it did not reach stays unknown.
+
+    Which files a stop retains is the provider's, so this reads them back rather than
+    naming them, and the Python provider's are pinned in
+    `tests/test_python_inventory_provider.py`. Refresh still verifies a retained file and
+    rejects one discovery never reached.
+    """
+
+    names = ("a.txt", "b.txt", "c.txt", "d.txt", "z.txt")
+    max_files = 2
+    for name in names:
         (tmp_path / name).write_text(name, encoding="utf-8")
 
-    async def run() -> tuple[object, ...]:
+    async def run() -> tuple[
+        IndexState, set[str], int, dict[str, EntryPresence], RefreshReceipt, RefreshReceipt
+    ]:
         handle = await _open_settled_provider(
             provider_factory,
             tmp_path,
-            config=InventoryConfig(budget=DiscoveryBudget(max_files=2)),
+            config=InventoryConfig(budget=DiscoveryBudget(max_files=max_files)),
         )
         try:
             result = await handle.read(
                 ReadRequest(
                     queries=(
-                        EntryQuery(query_id="missing", path="z.txt"),
+                        CatalogQuery(query_id="catalog", max_rows=len(names)),
                         DiagnosticsQuery(query_id="diagnostics"),
+                        *(EntryQuery(query_id=name, path=name) for name in names),
                     )
                 )
             )
-            projection = cast("EntryProjection", result.projection("missing"))
+            catalog = cast("CatalogProjection", result.projection("catalog"))
             diagnostics = cast("DiagnosticsProjection", result.projection("diagnostics"))
-            (tmp_path / "a.txt").write_text("updated", encoding="utf-8")
+            retained = {record.path for record in catalog.records}
+            presence = {
+                name: cast("EntryProjection", result.projection(name)).presence for name in names
+            }
+            (tmp_path / min(retained)).write_text("updated", encoding="utf-8")
             retained_receipt = await handle.refresh(
-                RefreshRequest(observations=(RefreshObservation(path="a.txt"),))
+                RefreshRequest(observations=(RefreshObservation(path=min(retained)),))
             )
-            unknown_receipt = await handle.refresh(
-                RefreshRequest(observations=(RefreshObservation(path="z.txt"),))
+            unreached_receipt = await handle.refresh(
+                RefreshRequest(observations=(RefreshObservation(path=min(set(names) - retained)),))
             )
             return (
-                result.state.phase.value,
-                result.state.coverage.complete,
-                result.state.coverage.reason.value if result.state.coverage.reason else None,
-                tuple(issue.code.value for issue in result.state.issues),
-                projection.presence.value,
-                diagnostics.payload.watch_state,
-                diagnostics.payload.watch_reason,
-                retained_receipt.accepted_paths,
-                unknown_receipt.rejected_paths,
+                result.state,
+                retained,
+                diagnostics.payload.files_indexed,
+                presence,
+                retained_receipt,
+                unreached_receipt,
             )
         finally:
             await handle.close()
 
-    assert asyncio.run(run()) == (
-        "stopped",
-        False,
-        "budget",
-        ("resource_budget",),
-        "unknown",
-        "off",
-        "resource_budget",
-        ("a.txt",),
-        ("z.txt",),
+    state, retained, files_indexed, presence, retained_receipt, unreached_receipt = asyncio.run(
+        run()
+    )
+    assert state.phase is LifecyclePhase.STOPPED
+    assert state.coverage == Coverage(complete=False, reason=CoverageReason.BUDGET)
+    assert IssueCode.RESOURCE_BUDGET in {issue.code for issue in state.issues}
+    assert len(retained) == files_indexed == max_files
+    assert presence == {
+        name: EntryPresence.PRESENT if name in retained else EntryPresence.UNKNOWN for name in names
+    }
+    assert (retained_receipt.accepted_paths, retained_receipt.rejected_paths) == (
+        (min(retained),),
+        (),
+    )
+    assert (unreached_receipt.accepted_paths, unreached_receipt.rejected_paths) == (
+        (),
+        (min(set(names) - retained),),
     )
 
 
@@ -1551,12 +1577,37 @@ def test_catalog_pages_are_lossless_without_suffix_counts(
     assert asyncio.run(run()) == expected
 
 
+type _PageQuery = DirectoryQuery | FilteredTreeQuery | CatalogQuery
+type _Page = DirectoryProjection | FilteredTreeProjection | CatalogProjection
+
+
+def _page_query(kind: QueryKind, **bounds: Any) -> _PageQuery:
+    if kind is QueryKind.DIRECTORY:
+        return DirectoryQuery(query_id=kind, max_depth=1, **bounds)
+    if kind is QueryKind.FILTERED_TREE:
+        return FilteredTreeQuery(query_id=kind, max_depth=1, **bounds)
+    return CatalogQuery(query_id=kind, **bounds)
+
+
+def _page_rows(page: _Page) -> tuple[InventoryEntry | CatalogRecord, ...]:
+    return page.records if isinstance(page, CatalogProjection) else page.entries
+
+
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
 def test_provider_applies_work_bounds_to_continuation_pages(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    for index in range(6):
+    """A continuation page carries its own work bound, and a refusal does not consume it.
+
+    Under a bound too small for the page, the page answers the typed limit and returns no
+    rows. The same token at the same version then continues under an adequate bound, and
+    the pages assemble the unpaged answer. What each page is charged is the provider's;
+    the Python provider's charges are pinned in `tests/test_python_inventory_provider.py`.
+    """
+
+    files = 6
+    for index in range(files):
         (tmp_path / f"file-{index}.txt").write_text(str(index), encoding="utf-8")
 
     async def run() -> None:
@@ -1567,83 +1618,58 @@ def test_provider_applies_work_bounds_to_continuation_pages(
         )
         try:
             for kind in (QueryKind.DIRECTORY, QueryKind.FILTERED_TREE, QueryKind.CATALOG):
-                if kind is QueryKind.DIRECTORY:
-                    first_query = DirectoryQuery(query_id=kind, max_depth=1, max_rows=2)
-                elif kind is QueryKind.FILTERED_TREE:
-                    first_query = FilteredTreeQuery(query_id=kind, max_depth=1, max_rows=2)
-                else:
-                    first_query = CatalogQuery(query_id=kind, max_rows=2)
-                first = await handle.read(ReadRequest(queries=(first_query,)))
-                first_projection = first.projection(kind)
-                assert isinstance(
-                    first_projection,
-                    (DirectoryProjection, FilteredTreeProjection, CatalogProjection),
+                first = await handle.read(
+                    ReadRequest(
+                        queries=(
+                            _page_query(kind, max_rows=2),
+                            replace(_page_query(kind, max_rows=files + 1), query_id="whole"),
+                        )
+                    )
                 )
-                after = first_projection.next_page
+                first_page = first.projection(kind)
+                whole = first.projection("whole")
+                assert isinstance(
+                    first_page, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
+                )
+                assert isinstance(
+                    whole, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
+                )
+                assert whole.next_page is None
+                after = first_page.next_page
                 assert after is not None
 
-                if kind is QueryKind.DIRECTORY:
-                    limited_query = DirectoryQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=1,
-                        after=after,
-                    )
-                    retry_query = DirectoryQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=4,
-                        after=after,
-                    )
-                elif kind is QueryKind.FILTERED_TREE:
-                    limited_query = FilteredTreeQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=1,
-                        after=after,
-                    )
-                    retry_query = FilteredTreeQuery(
-                        query_id=kind,
-                        max_depth=1,
-                        max_rows=4,
-                        max_work=4,
-                        after=after,
-                    )
-                else:
-                    limited_query = CatalogQuery(
-                        query_id=kind,
-                        max_rows=4,
-                        max_work=1,
-                        after=after,
-                    )
-                    retry_query = CatalogQuery(
-                        query_id=kind,
-                        max_rows=4,
-                        max_work=4,
-                        after=after,
-                    )
-
                 limited = await handle.read(
-                    ReadRequest(queries=(limited_query,), at_version=first.version)
+                    ReadRequest(
+                        queries=(_page_query(kind, max_rows=4, max_work=1, after=after),),
+                        at_version=first.version,
+                    )
                 )
-                assert limited.projection(kind) == QueryLimitProjection(
-                    query_id=kind,
-                    query_kind=kind,
-                    max_work=1,
-                    rows_visited=1,
-                )
-                assert limited.work.rows_visited == 1
+                refusal = limited.projection(kind)
+                assert isinstance(refusal, QueryLimitProjection)
+                assert (refusal.query_kind, refusal.max_work) == (kind, 1)
                 assert limited.work.rows_returned == 0
 
-                retry = await handle.read(
-                    ReadRequest(queries=(retry_query,), at_version=first.version)
-                )
-                assert not isinstance(retry.projection(kind), QueryLimitProjection)
-                assert retry.work.rows_visited == 4
-                assert retry.work.rows_returned == 4
+                rows = list(_page_rows(first_page))
+                for _page in range(files):
+                    if after is None:
+                        break
+                    continued = await handle.read(
+                        ReadRequest(
+                            queries=(_page_query(kind, max_rows=4, after=after),),
+                            at_version=first.version,
+                        )
+                    )
+                    page = continued.projection(kind)
+                    assert isinstance(
+                        page, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
+                    )
+                    page_rows = _page_rows(page)
+                    assert continued.work.rows_returned == len(page_rows)
+                    assert continued.work.rows_returned <= continued.work.rows_visited
+                    rows.extend(page_rows)
+                    after = page.next_page
+                assert after is None, f"the {kind} pages did not end"
+                assert rows == list(_page_rows(whole)), kind
         finally:
             await handle.close()
 
@@ -1655,6 +1681,14 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
+    """A query that cannot finish within `max_work` answers the typed limit, never a
+    partial value of its ordinary type, and the read reports what the refusals charged.
+
+    How much a refusal is charged is the provider's, within its bound, which
+    `QueryLimitProjection` enforces; the Python provider's charges are pinned in
+    `tests/test_python_inventory_provider.py`.
+    """
+
     for index in range(6):
         (tmp_path / f"file-{index}.txt").write_text(str(index), encoding="utf-8")
 
@@ -1674,16 +1708,14 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
         )
         try:
             result = await handle.read(ReadRequest(queries=queries))
+            refusals: list[QueryLimitProjection] = []
             for query in queries:
                 projection = result.projection(query.query_id)
-                assert projection == QueryLimitProjection(
-                    query_id=query.query_id,
-                    query_kind=query.kind,
-                    max_work=2,
-                    rows_visited=2,
-                )
-            assert result.work.rows_visited == 12
+                assert isinstance(projection, QueryLimitProjection), query.kind
+                assert (projection.query_kind, projection.max_work) == (query.kind, 2)
+                refusals.append(projection)
             assert result.work.rows_returned == 0
+            assert result.work.rows_visited >= sum(refusal.rows_visited for refusal in refusals)
         finally:
             await handle.close()
 
@@ -1695,10 +1727,17 @@ def test_provider_counts_are_exact_or_proven_lower_bounds(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    for index in range(8):
+    """Past `count_cap` a count stops claiming exactness: it is an `at_least` bound no
+    lower than the cap and no higher than the true count, on a first page and on a
+    continuation. Which bound a provider proves is its own; the Python provider's are
+    pinned in `tests/test_python_inventory_provider.py`."""
+
+    files = 8
+    count_cap = 3
+    for index in range(files):
         (tmp_path / f"file-{index}.txt").write_text(str(index), encoding="utf-8")
 
-    async def run() -> None:
+    async def run() -> tuple[CountResult, ...]:
         handle = await _open_settled_provider(
             provider_factory,
             tmp_path,
@@ -1712,9 +1751,9 @@ def test_provider_counts_are_exact_or_proven_lower_bounds(
                             query_id="recent",
                             max_rows=2,
                             as_of_ns=1,
-                            count_cap=3,
+                            count_cap=count_cap,
                         ),
-                        CatalogQuery(query_id="catalog", max_rows=2, count_cap=3),
+                        CatalogQuery(query_id="catalog", max_rows=2, count_cap=count_cap),
                     )
                 )
             )
@@ -1722,16 +1761,14 @@ def test_provider_counts_are_exact_or_proven_lower_bounds(
             catalog = result.projection("catalog")
             assert isinstance(recent, RecentProjection)
             assert isinstance(catalog, CatalogProjection)
-            assert recent.total_matches == CountResult(CountKind.AT_LEAST, 3)
-            assert catalog.total_matches == CountResult(CountKind.AT_LEAST, 3)
             assert catalog.next_page is not None
             tail = await handle.read(
                 ReadRequest(
                     queries=(
                         CatalogQuery(
                             query_id="catalog",
-                            max_rows=6,
-                            count_cap=3,
+                            max_rows=files,
+                            count_cap=count_cap,
                             after=catalog.next_page,
                         ),
                     ),
@@ -1740,11 +1777,13 @@ def test_provider_counts_are_exact_or_proven_lower_bounds(
             )
             tail_catalog = tail.projection("catalog")
             assert isinstance(tail_catalog, CatalogProjection)
-            assert tail_catalog.total_matches == CountResult(CountKind.AT_LEAST, 8)
+            return recent.total_matches, catalog.total_matches, tail_catalog.total_matches
         finally:
             await handle.close()
 
-    asyncio.run(run())
+    for count in asyncio.run(run()):
+        assert count.kind is CountKind.AT_LEAST, count
+        assert count_cap <= count.value <= files, count
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
@@ -1816,59 +1855,112 @@ def test_provider_version_pins_fail_instead_of_moving(
     asyncio.run(run())
 
 
+async def _refresh_written(handle: InventoryHandle, root: Path, path: str) -> RefreshReceipt:
+    """Write *path* under *root* and have *handle* verify it."""
+
+    (root / path).write_text(path, encoding="utf-8")
+    receipt = await handle.refresh(RefreshRequest(observations=(RefreshObservation(path=path),)))
+    assert receipt.accepted_paths == (path,)
+    return receipt
+
+
+async def _changes_through(
+    handle: InventoryHandle, *, after: ChangeCursor, through: EngineVersion
+) -> list[ChangeBatch]:
+    """The batches a stream resumed *after* delivers until one reaches *through*, or a reset.
+
+    A provider may publish one change as several coherent batches, a state-only one among
+    them, so this reads every batch up to the version it waits for rather than one.
+    """
+
+    stream = cast("AsyncGenerator[ChangeBatch, None]", handle.changes(after=after))
+    batches: list[ChangeBatch] = []
+    try:
+        async with asyncio.timeout(5):
+            async for batch in stream:
+                batches.append(batch)
+                if batch.reset or batch.cursor.sequence >= through.sequence:
+                    return batches
+    finally:
+        await stream.aclose()
+    raise AssertionError(f"the change stream ended before {through}: {batches}")
+
+
+def _assert_exact_replay(
+    batches: list[ChangeBatch], *, after: ChangeCursor, paths: set[str]
+) -> None:
+    """*batches* replay every change after *after* in order, naming each of *paths* dirty."""
+
+    assert not any(batch.reset for batch in batches), batches
+    assert {batch.cursor.session for batch in batches} == {after.session}
+    sequences = [batch.cursor.sequence for batch in batches]
+    assert sequences == sorted(set(sequences)), sequences
+    assert sequences[0] > after.sequence, sequences
+    if not any(batch.all_dirty for batch in batches):
+        assert paths <= {path for batch in batches for path in batch.dirty_paths}, batches
+
+
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)
 def test_provider_changes_resume_and_report_history_gaps_as_reset(
     provider_factory: Callable[[], InventoryBackend],
     tmp_path: Path,
 ) -> None:
-    async def run() -> None:
+    """A cursor inside the provider's replay history replays every change after it, in
+    order; one outside it gets a reset, never a suffix presented as complete.
+
+    A provider may publish one change as several batches, so how many changes a
+    `change_queue_size` of one holds is its own, and three changes under it either replay
+    exactly or reset. The Python provider's history, one batch per refreshed file, is
+    pinned in `tests/test_python_inventory_provider.py`.
+    """
+
+    inside_root = tmp_path / "inside"
+    outside_root = tmp_path / "outside"
+    inside_root.mkdir()
+    outside_root.mkdir()
+
+    async def inside() -> None:
         handle = await _open_settled_provider(
-            provider_factory,
-            tmp_path,
-            config=InventoryConfig(change_queue_size=1, watch_mode="off"),
+            provider_factory, inside_root, config=InventoryConfig(watch_mode="off")
         )
         try:
-            initial = await handle.read(ReadRequest())
-            (tmp_path / "first.txt").write_text("first", encoding="utf-8")
-            await handle.refresh(
-                RefreshRequest(observations=(RefreshObservation(path="first.txt"),))
-            )
-            first_stream = cast(
-                "AsyncGenerator[ChangeBatch, None]",
-                handle.changes(after=initial.cursor),
-            )
-            first = await asyncio.wait_for(anext(first_stream), timeout=1)
-            assert first.reset is False
-            assert "first.txt" in first.dirty_paths
-            assert first.cursor.session == initial.cursor.session
-            await first_stream.aclose()
+            initial = (await handle.read(ReadRequest())).cursor
+            first = await _refresh_written(handle, inside_root, "first.txt")
+            replayed = await _changes_through(handle, after=initial, through=first.version)
+            _assert_exact_replay(replayed, after=initial, paths={"first.txt"})
 
-            (tmp_path / "second.txt").write_text("second", encoding="utf-8")
-            await handle.refresh(
-                RefreshRequest(observations=(RefreshObservation(path="second.txt"),))
-            )
-            resumed_stream = cast(
-                "AsyncGenerator[ChangeBatch, None]",
-                handle.changes(after=first.cursor),
-            )
-            resumed = await asyncio.wait_for(anext(resumed_stream), timeout=1)
-            assert resumed.reset is False
-            assert "second.txt" in resumed.dirty_paths
-            await resumed_stream.aclose()
+            second = await _refresh_written(handle, inside_root, "second.txt")
+            resumed_after = replayed[-1].cursor
+            resumed = await _changes_through(handle, after=resumed_after, through=second.version)
+            _assert_exact_replay(resumed, after=resumed_after, paths={"second.txt"})
 
-            gap_stream = cast(
-                "AsyncGenerator[ChangeBatch, None]",
-                handle.changes(after=initial.cursor),
-            )
-            gap = await asyncio.wait_for(anext(gap_stream), timeout=1)
-            assert gap.reset is True
-            assert gap.cursor.session == initial.cursor.session
-            assert gap.cursor.sequence >= resumed.cursor.sequence
-            await gap_stream.aclose()
+            again = await _changes_through(handle, after=initial, through=second.version)
+            _assert_exact_replay(again, after=initial, paths={"first.txt", "second.txt"})
         finally:
             await handle.close()
 
-    asyncio.run(run())
+    async def outside() -> None:
+        handle = await _open_settled_provider(
+            provider_factory,
+            outside_root,
+            config=InventoryConfig(change_queue_size=1, watch_mode="off"),
+        )
+        try:
+            initial = (await handle.read(ReadRequest())).cursor
+            names = ("a.txt", "b.txt", "c.txt")
+            receipts = [await _refresh_written(handle, outside_root, name) for name in names]
+            last = receipts[-1].version
+            replayed = await _changes_through(handle, after=initial, through=last)
+            if replayed[-1].reset:
+                assert replayed[-1].cursor.session == initial.session
+                assert replayed[-1].cursor.sequence >= last.sequence
+            else:
+                _assert_exact_replay(replayed, after=initial, paths=set(names))
+        finally:
+            await handle.close()
+
+    asyncio.run(inside())
+    asyncio.run(outside())
 
 
 @pytest.mark.parametrize("provider_factory", PROVIDER_FACTORIES)

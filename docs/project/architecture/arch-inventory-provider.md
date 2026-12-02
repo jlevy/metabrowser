@@ -439,6 +439,12 @@ A test in `tests/test_inventory_provider_contract.py` joins it by running agains
 `test_architecture_document_registers_every_provider_conformance_case` verifies, in both
 directions, that the rows below are exactly those tests.
 
+A case asserts what every provider must answer: a filesystem fact, an order, a bound, or
+a state transition. It never asserts what the contract leaves to a provider, such as its
+name, whether its observer is live, which files a budget stop retains, how many batches
+one change takes, or what a query is charged.
+`tests/test_python_inventory_provider.py` pins the Python provider’s own choices.
+
 | Test |
 | --- |
 | `test_checkpoint_read_returns_only_a_coherent_constant_work_envelope` |
