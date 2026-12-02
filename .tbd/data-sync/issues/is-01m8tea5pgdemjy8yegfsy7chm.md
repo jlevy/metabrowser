@@ -5,7 +5,7 @@ title: "Plan: the demo video as a release artifact and the README's lead"
 kind: task
 status: in_progress
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
 delegate: claude-code@spud10.local
 labels: []
@@ -14,7 +14,7 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-02T03:55:58.543Z
-updated_at: 2026-12-02T19:23:02.407Z
+updated_at: 2026-12-02T19:29:35.370Z
 started_at: 2026-12-02T03:56:02.316Z
 ---
 Spec under docs/project/specs/active/ for making the gui-demo quick video a release artifact (MP4 declared by digest, attached to a draft release) and embedding it at the top of README.md in place of images/screenshot-files.jpg, modelled on fdu's make release-demo. Deliverable: a draft plan PR; it waits for the implementation before merging.
@@ -28,3 +28,5 @@ Decided 2026-12-02 by the user: the most modern format at the highest sensible f
 Uploaded 2026-12-02 at the user's own yes in this session ("Yes, upload them"): v0.15.0 holds metabrowser-demo.webp (9524316, sha256:f418282c…), .gif (15352200, 04e1ccc4…), .png (484377, a6cc2c07…), .mp4 (11841050, 41f2409e…), all uploaded; public URLs download byte-identical; check --release passes; Chromium renders the embed from the real URLs; WKWebView decodes all three images. The declaration is kept at attic/metabrowser-demo.v0.15.0.json in this worktree.
 
 Not yet done: the README commit, which goes through vendor/vidtk once claude/vendor-vidtk lands (ownership agreed with the vidtk session); then switch #1012's release targets to vendor/vidtk and delete devtools/demo_video.py.
+
+Agreed 2026-12-02 with the vidtk session (user's correction: vidtk is host-agnostic, Metabrowser owns the gh steps): vidtk provides prepare/embed <base-url>/check [<base-url>]/referenced [--unreferenced]; sets are named metabrowser-demo-<12 hex set id>.{webp,gif,png,mp4,json}, the set id being sha256 over the members' sha256s (webp, gif, still, video); the manifest is a set member, and images/metabrowser-demo.json is that manifest plus base_url and an optional release label. claude/vendor-vidtk owns demo, demo-prepare, demo-check; #1012 owns release-demo, demo-check-release, release-demo-prune (a small Python GitHub module calling vendor/vidtk), release_facts by set pattern, and docs/publishing.md's iterate loop. A real test on a scratch release and the v0.15.0 move to a content-addressed set each need the user's own yes.
