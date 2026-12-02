@@ -1,8 +1,11 @@
 // take.mjs: the pieces of a take that need no browser, host, or server.
 import assert from "node:assert/strict";
+import path from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { scanWhile } from "../take.mjs";
+import { loadScenario, resolveVideo } from "../core/scenario.mjs";
+import { CORPUS, OUT } from "../corpus.mjs";
+import { DEFAULT_SCENARIO, defaultVideoPaths, scanWhile, videoPaths } from "../take.mjs";
 
 describe("scanWhile", () => {
   test("scans while the promise is pending, stops when it settles, and returns its value", async () => {
@@ -53,5 +56,19 @@ describe("scanWhile", () => {
     const atSettle = scans;
     await sleep(40);
     assert.equal(scans, atSettle);
+  });
+});
+
+describe("defaultVideoPaths", () => {
+  test("is where make.mjs puts the default scenario's take and video", () => {
+    // render.mjs and verify.mjs read these when no --take or --out is given; they once
+    // named a take and a video no scenario made.
+    const { scenario } = loadScenario(DEFAULT_SCENARIO, { DEMO_CORPUS: CORPUS });
+    const output = resolveVideo(DEFAULT_SCENARIO, scenario.video).output;
+    assert.deepEqual(defaultVideoPaths(), {
+      take: path.join(OUT, "takes", output),
+      out: path.join(OUT, output),
+    });
+    assert.deepEqual(videoPaths(output), defaultVideoPaths());
   });
 });

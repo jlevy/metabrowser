@@ -35,10 +35,10 @@ import { cursorAt, eventTimes, stageSize, zoomAt } from "./core/overlays.mjs";
 import { h264Level } from "./core/profiles.mjs";
 import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
-import { CORPUS, DEMO_HOME, OUT, REPO } from "./corpus.mjs";
+import { CORPUS, DEMO_HOME, REPO } from "./corpus.mjs";
 import { runBounded } from "./lifecycle.mjs";
 import { probe } from "./render.mjs";
-import { option, overlaysFlag } from "./take.mjs";
+import { defaultVideoPaths, option, overlaysFlag } from "./take.mjs";
 
 /**
  * @typedef {{name: string, ok: boolean, summary: string, details: string[]}} Check
@@ -603,8 +603,9 @@ export function verify(takeDir, out, options = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(VERIFY_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
-    const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
-    const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
+    const defaults = defaultVideoPaths();
+    const takeDir = path.resolve(option(argv, "--take", defaults.take));
+    const out = path.resolve(option(argv, "--out", defaults.out));
     const stillFile = option(argv, "--still", "");
     const result =
       stillFile === ""

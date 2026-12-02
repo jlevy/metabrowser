@@ -23,7 +23,14 @@ import { loadScenario, resolveVideo, stillPath } from "./core/scenario.mjs";
 import { CORPUS, HERE, OUT, REPO } from "./corpus.mjs";
 import { RENDER_BOUND_MS } from "./render.mjs";
 import { SETUP_BOUND_MS } from "./setup.mjs";
-import { option, positional, TAKE_BOUND_MS, videoOverrides } from "./take.mjs";
+import {
+  DEFAULT_SCENARIO,
+  option,
+  positional,
+  TAKE_BOUND_MS,
+  videoOverrides,
+  videoPaths,
+} from "./take.mjs";
 import { VERIFY_BOUND_MS } from "./verify.mjs";
 
 // Each step runs under its own script's bound (lifecycle.mjs, `runBounded`), which stops
@@ -41,7 +48,7 @@ const BOUND_MS = /** @type {Record<string, number>} */ ({
 });
 
 const argv = process.argv.slice(2);
-const file = path.resolve(positional(argv) ?? path.join(HERE, "scenarios/quick.md"));
+const file = path.resolve(positional(argv) ?? DEFAULT_SCENARIO);
 const github = option(argv, "--github", "live");
 
 /** @type {import("./core/scenario.mjs").Video} */
@@ -68,8 +75,7 @@ try {
   process.exit(1);
 }
 
-const take = path.join(OUT, "takes", video.output);
-const out = path.join(OUT, video.output);
+const { take, out } = videoPaths(video.output);
 
 if (argv.includes("--check")) {
   const summary = summarize(loaded, video.backend);

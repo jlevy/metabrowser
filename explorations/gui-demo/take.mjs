@@ -552,6 +552,29 @@ export async function runTake({
   return { ok: receipt.ok, receipt };
 }
 
+/** The scenario a command makes when it names none: the quick click-through. */
+export const DEFAULT_SCENARIO = path.join(HERE, "scenarios", "quick.md");
+
+/**
+ * Where a video's take and deliveries go, by its output name (`video.output`): the take's
+ * directory, and the deliveries' path without an extension.
+ * @param {string} output
+ * @returns {{take: string, out: string}}
+ */
+export function videoPaths(output) {
+  return { take: path.join(OUT, "takes", output), out: path.join(OUT, output) };
+}
+
+/**
+ * The take and deliveries of the default scenario's video, as make.mjs makes it with no
+ * flags: what render.mjs and verify.mjs read when they are not told.
+ * @returns {{take: string, out: string}}
+ */
+export function defaultVideoPaths() {
+  const { scenario } = loadScenario(DEFAULT_SCENARIO, { DEMO_CORPUS: CORPUS });
+  return videoPaths(resolveVideo(DEFAULT_SCENARIO, scenario.video).output);
+}
+
 /** @param {string[]} argv @param {string} name @param {string} fallback */
 export function option(argv, name, fallback) {
   const at = argv.indexOf(name);
@@ -630,9 +653,7 @@ export function videoOverrides(argv, outFlag) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(TAKE_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
-    const file = path.resolve(
-      positional(argv) ?? option(argv, "--scenario", path.join(HERE, "scenarios/quick.md")),
-    );
+    const file = path.resolve(positional(argv) ?? option(argv, "--scenario", DEFAULT_SCENARIO));
     const video = resolveVideo(
       file,
       loadScenario(file, { DEMO_CORPUS: CORPUS }).scenario.video,
@@ -640,7 +661,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     const { ok, receipt } = await runTake({
       scenario: file,
-      out: path.resolve(option(argv, "--out", path.join(OUT, "takes", video.output))),
+      out: path.resolve(option(argv, "--out", videoPaths(video.output).take)),
       backend: video.backend,
       camera: cameraNamed(video.camera),
       github: option(argv, "--github", "live") === "cache" ? "cache" : "live",

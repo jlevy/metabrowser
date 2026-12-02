@@ -35,7 +35,7 @@ import { stageSize } from "./core/overlays.mjs";
 import { profile as getProfile, masterArgs } from "./core/profiles.mjs";
 import { HERE, OUT, REPO } from "./corpus.mjs";
 import { onStop, runBounded } from "./lifecycle.mjs";
-import { option, overlaysFlag } from "./take.mjs";
+import { defaultVideoPaths, option, overlaysFlag } from "./take.mjs";
 
 // The bound on one render: about 900 screenshots of a 2560x1960 stage at 0.15 to 0.3 s
 // each, and three encodes. A render of the quick scenario took 4 to 6 minutes here.
@@ -600,7 +600,8 @@ export async function renderStill(takeDir, file) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(RENDER_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
-    const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
+    const defaults = defaultVideoPaths();
+    const takeDir = path.resolve(option(argv, "--take", defaults.take));
     const stillFile = option(argv, "--still", "");
     if (stillFile !== "") {
       const made = await renderStill(takeDir, path.resolve(stillFile));
@@ -610,7 +611,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
       return;
     }
-    const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
+    const out = path.resolve(option(argv, "--out", defaults.out));
     console.log(`rendering ${path.relative(REPO, takeDir)}`);
     const workers = option(argv, "--workers", "");
     await render(

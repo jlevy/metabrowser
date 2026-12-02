@@ -10,9 +10,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCorpus, clearCache, HERE, keepCache, OUT } from "./corpus.mjs";
+import { buildCorpus, clearCache, keepCache, OUT } from "./corpus.mjs";
 import { runBounded } from "./lifecycle.mjs";
-import { option, runTake } from "./take.mjs";
+import { DEFAULT_SCENARIO, option, runTake } from "./take.mjs";
 
 // The bound on the setup: a clone of the corpus, the first fetch of the repository's
 // pull-request list, and one run of the scenario. It took 50 to 70 s here.
@@ -21,9 +21,7 @@ export const SETUP_BOUND_MS = 300000;
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await runBounded(SETUP_BOUND_MS, async () => {
     const argv = process.argv.slice(2);
-    const scenario = path.resolve(
-      option(argv, "--scenario", path.join(HERE, "scenarios/quick.md")),
-    );
+    const scenario = path.resolve(option(argv, "--scenario", DEFAULT_SCENARIO));
     const corpus = buildCorpus();
     console.log(
       `corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`,

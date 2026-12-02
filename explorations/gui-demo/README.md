@@ -59,8 +59,9 @@ node explorations/gui-demo/make.mjs explorations/gui-demo/scenarios/quick.md
 ```
 
 That sets up the demo cache if it is missing, films, renders, and verifies, and leaves
-`attic/gui-demo/quick-chrome.mp4`. To change the video, edit the scenario and run the
-command again; `--check` validates an edited scenario without filming.
+`attic/gui-demo/NAME.mp4`, NAME being the scenario’s `video.output`. To change the
+video, edit the scenario and run the command again; `--check` validates an edited
+scenario without filming.
 Flags override the scenario’s `video:` block for one run:
 
 ```shell
@@ -79,8 +80,8 @@ Each step can also run alone:
 | --- | --- |
 | `node explorations/gui-demo/setup.mjs` | Clone the corpus, then run the scenario once against GitHub to fill the demo cache every take starts from |
 | `node explorations/gui-demo/take.mjs [SCENARIO]` | Film a take as the scenario says: `track.jsonl`, `frames/`, and `receipt.json` |
-| `node explorations/gui-demo/render.mjs` | Compose the take on the stage; write the master, the web MP4, and the GIF |
-| `node explorations/gui-demo/verify.mjs` | Run every check; exit nonzero on a failure |
+| `node explorations/gui-demo/render.mjs` | Compose the take on the stage; write the master, the web MP4, and the GIF (with no `--take`, the default scenario’s) |
+| `node explorations/gui-demo/verify.mjs` | Run every check; exit nonzero on a failure (with no `--take`, on the default scenario’s) |
 | `node explorations/gui-demo/audit.mjs [SCENARIO]` | Run the scenario’s journey with no camera and report what a person would have seen wait: each step’s busy states and for how long, and each read the page made again |
 | `node explorations/gui-demo/exp1.mjs` | Experiment 1: five takes with no camera |
 | `node explorations/gui-demo/exp2.mjs` | Experiment 2: the two Chrome cameras side by side |
