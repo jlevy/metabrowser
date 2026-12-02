@@ -149,6 +149,21 @@ keys, and status codes, rather than only the library beneath a route; the parity
   every job those start in turn, such as the status scan a list’s look at the mirror
   starts, under one deadline for all of them (`_REFRESH_DRAIN_S`,
   `RefreshCoordinator.drain`), and follows a `202` answer to the status route it names.
+- **Log records.** While the client runs the application, the stderr handler `server.py`
+  attaches at import is the command’s console, not a served server’s log
+  (`command_console` in `cli/common.py`). A record that carries `ANSWERED_LOG_KEY`
+  (`settings.py`) is a condition the application gave a typed answer of its own, such as
+  an inventory read it answered with a `503` (`InventoryOutcome.log`). The command
+  reports that answer itself.
+  `--api` prints the `503` and its body, which names the code, and its `Error:` line
+  names the status. `--show` names the code and its sentence in its `Error:` line.
+  `--check-api` prints each step’s status and ends with
+  `Error: navigation API check failed`, so only the console line names the code.
+  So the record shows as its line, ending with its exception’s type and that
+  `--log-level debug` shows the traceback.
+  Every other record keeps its traceback, a warning as well as an error.
+  A served server never enters `command_console`, so its log keeps the traceback.
+  The record is not changed, so every other handler gets it whole.
 - **Output.** With no `--format`, the output is the transcript every golden pins: the
   route, the status, and the envelope.
   An explicit format prints the document alone, for a tool to parse.

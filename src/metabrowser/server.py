@@ -165,6 +165,7 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeProjection,
     FilteredTreeQuery,
     GroupedTreeQuery,
+    InventoryContractError,
     InventoryEntry,
     InventoryFilter,
     LifecyclePhase,
@@ -192,6 +193,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -3694,7 +3696,9 @@ async def api_rollup(request: Request) -> Response:
     except VersionUnavailableError:
         # Discovery can advance between the checkpoint and the pinned read.
         # Fall back to one unpinned coherent result rather than starving a
-        # request behind a continuously moving scan.
+        # request behind a continuously moving scan. A provider that cannot answer
+        # that read either raises the same error, which `_inventory_outcome_response`
+        # answers as a retryable 503.
         etag, body = await encode()
         _remember_rollup_body(etag, body)
         if matches_if_none_match(request, etag):
@@ -4053,6 +4057,10 @@ async def api_file(request: Request) -> JSONResponse | Response:
         return await _api_file_impl(request, session)
     except SourceChangedError as exc:
         return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    except InventoryContractError:
+        # A folder's envelope reads the inventory; what it cannot read now is the typed
+        # 503 every route answers (`inventory_outcome.py`), not a degraded render.
+        raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
         return _api_file_internal_error_response(subpath, exc)
@@ -6290,6 +6298,40 @@ async def _query_work_limit_response(
     )
 
 
+async def _inventory_outcome_response(
+    request: Request,
+    error: Exception,
+) -> JSONResponse:
+    """Answer an inventory read that cannot be served now as a typed 503.
+
+    Registered for `InventoryContractError`, so every inventory error a route meets has
+    a typed answer, and one added later has one too: a moved version and an unavailable
+    inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
+    it. `QueryWorkLimitError` has its own handler, which the application finds first
+    because its class is the more specific.
+
+    The error is consumed here, so the request's event-log record would end ``failed``
+    with no cause; it is given the cause an unhandled error would have left
+    (`_end_request_span`), and the server log gets what `InventoryOutcome.log` gives.
+    """
+
+    if not isinstance(error, InventoryContractError):  # pragma: no cover - Starlette dispatches
+        raise error
+    outcome = inventory_outcome(error)
+    if outcome is None:  # pragma: no cover - a query limit has its own handler
+        raise error
+    event_log.current().set(error=event_log.describe_error(error))
+    outcome.log(
+        LOG,
+        error,
+        "inventory read failed during %s; answering 503 %s: %s",
+        request.url.path,
+        outcome.value,
+        error,
+    )
+    return JSONResponse(outcome.payload(), status_code=503, headers=outcome.headers())
+
+
 async def _unsupported_source_response(
     _request: Request,
     error: Exception,
@@ -6305,6 +6347,7 @@ app = Starlette(
     lifespan=_lifespan,
     exception_handlers={
         QueryWorkLimitError: _query_work_limit_response,
+        InventoryContractError: _inventory_outcome_response,
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )
