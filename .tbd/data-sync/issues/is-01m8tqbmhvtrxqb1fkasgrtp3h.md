@@ -5,7 +5,7 @@ title: "Metabrowser CLI: audit and clean the repository cache"
 kind: feature
 status: in_progress
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-01-cache-cleanup-cli.md
 delegate: codex@spud10
 labels: []
@@ -18,7 +18,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-02T06:34:03.706Z
-updated_at: 2026-12-02T19:08:49.432Z
+updated_at: 2026-12-02T19:36:46.340Z
 started_at: 2026-12-02T06:55:20.207Z
 ---
 Implement the reviewed local cache inventory and explicit cleanup workflow, retain safe behavior with active or older clients, and ship end-to-end CLI goldens plus low-disk guidance in the Metabrowser skill.
+
+## Notes
+
+Cache implementation and follow-ups are committed on codex/cache-cleanup-cli at cbce47c0a27c65238af3eeefc67965b418a611e9. Astra reviewed deletion safety, locking, interruption and retry, and performance. The isolated CLI smoke preserved Recent and reacquired the mirror from the saved URL. Local pre-push verification is being retried after fixture worker timeouts. Publish the guided PR only after the branch push succeeds. The live cache has only had a read-only inventory.
