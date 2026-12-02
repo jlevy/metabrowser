@@ -180,6 +180,12 @@ export function createRowLines(deps) {
   let source = null;
   /** The rows the list draws, in its order, as last asked. @type {LineRow[]} */
   let drawn = [];
+  /**
+   * Rows the list does not draw yet whose lines are read as the drawn rows' are, named by
+   * `ahead`: the rows a reveal is about to draw.
+   * @type {LineRow[]}
+   */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /** @type {{numbers: number[], controller: AbortController} | null} */
@@ -238,8 +244,14 @@ export function createRowLines(deps) {
     }
     expireAwaiting();
     const queued = running === null ? [] : running.numbers;
-    return drawn
-      .filter((row) => !queued.includes(row.number) && !settled(row))
+    const seen = new Set();
+    // The rows drawn first: a row read ahead waits behind every row in view.
+    return [...drawn, ...reading]
+      .filter((row) => {
+        const fresh = !seen.has(row.number);
+        seen.add(row.number);
+        return fresh && !queued.includes(row.number) && !settled(row);
+      })
       .slice(0, MAX_SUMMARY_NUMBERS);
   }
 
@@ -426,6 +438,28 @@ export function createRowLines(deps) {
       next();
     },
     /**
+     * Rows the list will draw next, which a reveal is about to bring into view, read as the
+     * drawn rows are, behind them: the row a reader picked in Quick Search and the rows
+     * around it, so the page that opens on it, and the list that moves to it, find their
+     * lines read rather than a placeholder for each. An ask replaces the last, and an empty
+     * ask reads nothing more ahead.
+     *
+     * @param {LineRow[]} rows
+     * @param {string | null} rowsSource
+     */
+    ahead(rows, rowsSource) {
+      if (disposed) {
+        return;
+      }
+      if (rowsSource !== source) {
+        source = rowsSource;
+        awaiting.clear();
+        refusedAll = false;
+      }
+      reading = rows;
+      next();
+    },
+    /**
      * The prefetch lane was asked to list *numbers*' changed files, and took the ask: a row
      * among them with no line waits for its list in the placeholder until a report says the
      * lane listed it (`listed`).
@@ -500,6 +534,7 @@ export function createRowLines(deps) {
     dispose() {
       disposed = true;
       drawn = [];
+      reading = [];
       awaiting.clear();
       if (handle !== null) {
         deps.cancel(handle);

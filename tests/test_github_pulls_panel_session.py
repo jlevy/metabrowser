@@ -1071,6 +1071,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
         "refreshAsks": 1,
         "githubReads": ["reader"],
     }
+    # A pick reads ahead the rows its reveal draws, REVEAL_ROWS each side, picked row first.
+    assert facts["revealAsk"] == {
+        "first": facts["revealAsk"]["first"],
+        "count": 25,
+        "aroundPicked": True,
+    }
+    assert facts["revealUnknown"] == []
     assert facts["belowFloor"] == {"asks": 1, "githubReads": 0}
     assert facts["afterFloor"] == {"asks": 1, "firstRead": 97}
     behind = facts["behindMetadata"]

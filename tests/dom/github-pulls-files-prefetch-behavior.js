@@ -244,11 +244,14 @@ function rig({
   const listedForStacks = [];
   /** Each ask of the page's comparison warmer, the numbers it named. */
   const warmAsks = [];
+  /** Each read ahead of the rows a reveal draws: its rows, their stacks, and its source. */
+  const revealAsks = [];
   return {
     server,
     now: () => now,
     timers,
     warmAsks,
+    revealAsks,
     deps: {
       request,
       schedule,
@@ -268,6 +271,9 @@ function rig({
       filterChanged() {},
       warmComparisons(numbers) {
         warmAsks.push(numbers);
+      },
+      readAhead(numbers, stacks, source) {
+        revealAsks.push({ numbers, stacks: stacks.map((stack) => stack.number), source });
       },
       ...(stackFiles === undefined
         ? {}
@@ -404,6 +410,48 @@ const stories = {
       "the rested row is read as soon as the list being read ends",
     );
     assert.equal(seen.server.lane.running, null, "the lane ends with the rows asked for");
+    controller.dispose();
+  },
+
+  // ── A pick reads ahead the rows its reveal draws ──────────────
+  // Quick Search selects a pull request far down the list. Opening it moves the list there, to
+  // rows the panel had not drawn: their change lines and stacks' lines are read before Enter,
+  // nearest the picked row first, REVEAL_ROWS each side, and their lists are asked of the
+  // lane after the open row's, the picked row's first. A pick of a pull request the list does
+  // not hold reads nothing, and the pick of the open one clears the read.
+  async picked({ panel, numbers }, facts) {
+    const seen = rig();
+    const controller = panel.createPullsController(seen.deps, { filter: "open" });
+    await controller.start({ shown: true });
+    await seen.advance(0);
+    const far = numbers[40];
+    const mark = seen.mark();
+    controller.pick(far);
+    await seen.advance(0);
+    const reads = seen.revealAsks;
+    assert.equal(reads.length, 1, "one read ahead for the pick");
+    const [read] = reads;
+    facts.revealAsk = {
+      first: read.numbers[0],
+      count: read.numbers.length,
+      aroundPicked: read.numbers.every(
+        (number) => Math.abs(numbers.indexOf(number) - 40) <= panel.REVEAL_ROWS,
+      ),
+    };
+    assert.equal(read.numbers[0], far, "the picked row is read first");
+    assert.deepEqual(read.numbers.slice(1, 3), [numbers[41], numbers[39]], "then its neighbours");
+    assert.equal(read.numbers.length, 2 * panel.REVEAL_ROWS + 1);
+    assert(facts.revealAsk.aroundPicked);
+    const lists = seen.asks(mark).flatMap((ask) => ask.files);
+    assert(lists.includes(far), "the picked row's list is asked of the lane");
+    assert(lists.indexOf(far) < lists.indexOf(numbers[39]), "nearest first");
+    controller.pick(far);
+    await seen.advance(0);
+    assert.equal(seen.revealAsks.length, 1, "the same pick reads nothing more");
+    controller.pick(999999);
+    await seen.advance(0);
+    facts.revealUnknown = seen.revealAsks.at(-1).numbers;
+    assert.deepEqual(facts.revealUnknown, [], "a pull request the list lacks reads nothing");
     controller.dispose();
   },
 

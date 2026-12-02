@@ -248,6 +248,9 @@ export function createStackLines(deps) {
   /** The stacks the list last drew, in its order, and its repository. */
   /** @type {{stacks: StackMembers[], source: string | null}} */
   let drawn = { stacks: [], source: null };
+  /** The stacks of the rows a reveal is about to draw, read behind the drawn ones (`ahead`).
+   * @type {StackMembers[]} */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /**
@@ -486,7 +489,7 @@ export function createStackLines(deps) {
     const seen = new Set();
     queue = [];
     // A refusal of the whole server, or the hour's cap spent: nothing would be sent.
-    for (const stack of canRead() ? stacks : []) {
+    for (const stack of canRead() ? [...stacks, ...reading] : []) {
       const key = stackKey(source, stack.number);
       if (seen.has(key) || running?.key === key || !due(key, stack)) {
         continue;
@@ -531,6 +534,20 @@ export function createStackLines(deps) {
      */
     want,
     /**
+     * The stacks a reveal is about to draw, read behind the drawn ones' as they are, so a
+     * heading it brings into view has its line. An ask replaces the last.
+     *
+     * @param {StackMembers[]} stacks
+     * @param {string | null} source
+     */
+    ahead(stacks, source) {
+      if (disposed) {
+        return;
+      }
+      reading = stacks;
+      want(drawn.stacks, source);
+    },
+    /**
      * Pull request *number*'s list of changed files changed, as the prefetch lane or a row's
      * own read saw it: each drawn stack that holds it is due now, silently (B1).
      *
@@ -567,6 +584,7 @@ export function createStackLines(deps) {
     },
     dispose() {
       disposed = true;
+      reading = [];
       queue = [];
       if (handle !== null) {
         deps.cancel(handle);

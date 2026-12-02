@@ -4,3 +4,6 @@
   newly drawn row’s line at once rather than after the page’s own reads.
 - A pull request selected in Quick Search now opens with its guide and changes already
   drawn: the selection warms its page before Enter.
+- Quick Search on a pull request far down the Pulls list now also reads ahead the change
+  lines of the rows around it, and of their stacks, so the list that moves to the pull
+  request on Enter paints them with its rows instead of a placeholder for each.
