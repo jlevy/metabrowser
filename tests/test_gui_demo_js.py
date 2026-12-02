@@ -15,6 +15,9 @@ from pathlib import Path
 from tests.required_tools import require_node
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+# The suites ran in 0.25-0.35 s here under a load average of 11 (2026-12-01); 30 s
+# leaves room for a loaded CI runner and stays under MAX_INNER_BOUND_S.
+NODE_SUITES_TIMEOUT_S = 30
 
 
 def test_gui_demo_node_suites_pass() -> None:
@@ -25,7 +28,7 @@ def test_gui_demo_node_suites_pass() -> None:
         ["node", "--test", *map(str, suites)],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=NODE_SUITES_TIMEOUT_S,
         cwd=REPO_ROOT,
         check=False,
     )

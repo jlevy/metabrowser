@@ -24,12 +24,17 @@ ARTIFACTS = sorted(
 )
 
 
+# One validation took 0.45-0.74 s here under a load average of 7 (2026-12-01); 30 s
+# leaves room for a loaded CI runner and stays under MAX_INNER_BOUND_S.
+SOFTSCHEMA_TIMEOUT_S = 30
+
+
 def run(command: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(SOFTSCHEMA), command, *args],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=SOFTSCHEMA_TIMEOUT_S,
         check=False,
     )
 
