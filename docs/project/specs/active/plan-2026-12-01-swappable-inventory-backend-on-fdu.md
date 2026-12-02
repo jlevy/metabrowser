@@ -5,11 +5,12 @@
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
 **Status:** Draft, for the maintainer’s review.
-Phase 0 has started: step 0.1 is in progress (`mb-afth`, on
-`claude/mb-fdu-p0-1-typed-503`). Its steps need nothing from fdu, except the last,
-vendoring, which waits for fdu’s stack #228 to merge.
-Phase 1 waits for one fdu release carrying the items named under it, Phase 2 closes one
-difference per fdu item as each lands, and Phase 3 is a decision.
+Phase 0 has started: step 0.1 is in draft pull request #1006 (`mb-afth`), and steps 0.2
+(`mb-1q35`) and 0.7 (`mb-iyu7`) are in progress.
+Its steps need nothing from fdu, except the last, vendoring, which waits for fdu’s stack
+#228 to merge.
+Phase 1 waits for one fdu release carrying the items named under it, Phase
+2 closes one difference per fdu item as each lands, and Phase 3 is a decision.
 The epic is `mb-14ro`.
 
 This plan supersedes
@@ -103,7 +104,9 @@ Three of its findings shape this plan:
 
 fdu then turned those findings into two plans and a gap ledger, all on fdu’s plan pull
 request [#223](https://github.com/jlevy/fdu/pull/223) (branch `claude/fdu-library-plan`,
-cited here at its head on 2026-12-02, `dab2c3cb`):
+cited here at its head on 2026-12-02, `dab2c3cb`, except where the
+[Phase 1 gate](#phase-1-a-native-fdu-provider-opt-in) cites its later head `5fb051c5`
+for U4’s split):
 
 - [Query semantics, change following, paging, and observation](https://github.com/jlevy/fdu/blob/dab2c3cb4b3f8f2ff987a2de9c93be52fa42e555/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md),
   which holds the recommended order, the decisions Q1 to Q25, and the item states;
@@ -114,9 +117,10 @@ cited here at its head on 2026-12-02, `dab2c3cb`):
 Where fdu stood on 2026-12-02, checked against jlevy/fdu and fdu’s
 [item states](https://github.com/jlevy/fdu/blob/dab2c3cb4b3f8f2ff987a2de9c93be52fa42e555/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md#item-states):
 
-- **Merged into `main`** (`6f90fac0`): #218 (registry schema 5; a refused watch names
-  its path and keeps errno), the cost and accounting fixes #222 and #224 to #227, the
-  toolchain and sdist fix #236, its follow-ups #238, and faster CI #237.
+- **Merged into `main`** (`e5f51285`; #243, the only merge since `6f90fac0`, upgrades
+  fdu’s tbd integration): #218 (registry schema 5; a refused watch names its path and
+  keeps errno), the cost and accounting fixes #222 and #224 to #227, the toolchain and
+  sdist fix #236, its follow-ups #238, and faster CI #237.
 - **Open in formal stack #228, approved in review and marked ready for review:** #219
   and #220 (observe around an unreadable directory; retire reconciled gaps; the
   watch-limit loss G21), #230 (stated contracts, including that a resumed tree page
@@ -126,11 +130,13 @@ Where fdu stood on 2026-12-02, checked against jlevy/fdu and fdu’s
   strict, and `recent` with no sort ranks gitignored files last and reports
   `ignored_demoted`; report schema `fdu.report/13`).
 - **Open in stack #228, a draft under review:** #242, the public-types step (Q3,
-  `fdu-o7xt`), layer 7 above #235.
-  [Review A on #242](https://github.com/jlevy/fdu/pull/242#issuecomment-7328900401)
-  approves it with changes, and its fixes are in progress.
+  `fdu-o7xt`), layer 7 above #235, at `84b42ac8`.
+  [Review A](https://github.com/jlevy/fdu/pull/242#issuecomment-7328900401) is addressed
+  at `3c100e9b`, and
+  [review B](https://github.com/jlevy/fdu/pull/242#issuecomment-7331018714) approves it
+  with changes, and its fixes are in progress.
 - **In progress, with no pull request:** pinned reports (`fdu-p7q1`, on
-  `claude/wip-wt-fdu-lock`, 80 commits behind `main`); U2 (`fdu-ab6j`, committed on a
+  `claude/wip-wt-fdu-lock`, 83 commits behind `main`); U2 (`fdu-ab6j`, committed on a
   branch on the old selection type); the memory items A4 to A6.
 - **Not started:** G12, U1, U6, G1, bounded polls (`fdu-bxrr`), G2, G19 and G20, G16,
   U8, U9, U4, G11, U3, and the rest of the items fdu lists as able to follow.
@@ -189,16 +195,19 @@ The rebuild narrows it in Phase 0 and adds one outcome in Phase 1:
   - A filtered or grouped tree is complete or limited, never paged, as fdu also decided
     (its query-semantics plan lists a tree that pages under a filter as a non-goal).
     Their continuation fields, the Python provider’s filtered-page memo, and
-    `grouped_tree_admission` go, and `GroupedTreeQuery` goes too if measurement shows it
-    saves nothing (step 0.3). So do the three contract fields nothing sets or reads
-    (step 0.3 lists them).
+    `grouped_tree_admission` go (step 0.3), and `GroupedTreeQuery` goes too if a
+    measurement, taken once step 0.4 has added the Symlinks group, shows it saves
+    nothing (step 0.5). So do the three contract fields nothing sets or reads (step 0.3
+    lists them).
   - A type group holds files only, symlinks have a group of their own, selected by a new
     kind selection, and the contract names a group by its registry id rather than as an
     `(id, values)` preset (step 0.4).
   - A read holds no more than fdu’s per-read bound allows, and each `prioritize` call
     replaces the priority set and carries no more paths than fdu takes (step 0.5).
-  - A change of lifecycle phase reaches `changes()` as a batch, so a follower learns
-    from the change feed alone that discovery settled (step 0.7).
+  - A change of lifecycle phase that the provider can still read reaches `changes()` as
+    a batch, so a follower learns from the change feed alone that discovery settled.
+    A handle that can no longer read its state raises from `changes()` instead
+    ([A Failed Root](#a-failed-root)), and `close()` ends the stream (step 0.7).
 - **Added in Phase 1:** one typed unsupported projection, for a shape a provider cannot
   answer exactly. Routes answer it through the existing
   `UnsupportedSourceCapabilityError` handler (`source.py`), so the browser and the
@@ -216,7 +225,7 @@ provider name in any route except the diagnostics that already report it.
 | `directory` | `Tree`, `Continue` | G12; U8 (emptiness) and G16 (completeness) for folder rows; U9 to finish under commits |
 | `catalog` | `Flat`, `Aggregate` | G12; U1 (one filter); U9 to finish under commits |
 | `filtered_tree` | `Report(tree)` | U1, U2, U6, pinned reports; U3’s strict half for the filters that keep symlinks (“Hide ignored” alone, and an age band) |
-| `grouped_tree`, if step 0.3 keeps it | `Report(tree)` per group: a type group under U2’s `group_ids`, the Symlinks group under `kinds = [symlink]` | U1, U2, pinned reports; U3’s strict half for the Symlinks group and the age bands |
+| `grouped_tree`, if step 0.5 keeps it | `Report(tree)` per group: a type group under U2’s `group_ids`, the Symlinks group under `kinds = [symlink]` | U1, U2, pinned reports; U3’s strict half for the Symlinks group and the age bands |
 | `recent` | `Report(recent)` with no sort | G9 (#235), U1, U6 (prefix), pinned reports; G11 for the ignored folders it lists |
 | `navigation` | Two `Report`s with the summary, extensions, and types views, one at the logical and one at the canonical extension level, since U4’s level is a field of `Selection`; and one `summary` per preset group (U2) and per recency window | U1, U2, pinned reports; U4 (extension level) |
 | `rollup` | `Report` with the tree, extensions, and types views, under a node | U6, U8, G16, pinned reports; U4; the node budget (Q16). No dominant key per node: an accepted difference (decision 3) |
@@ -255,8 +264,9 @@ root then answers is step 0.1’s typed 503:
   `failed` for it;
 - a live-stream connection whose snapshot read fails receives `fs.resync_required` with
   that code and ends, and step 1.2 has the event bus send the same to every attached
-  connection when `changes()` raises, where step 0.1’s relay would restart quietly with
-  its backoff;
+  connection when `changes()` raises an `InventoryContractError`, where step 0.1’s relay
+  would restart quietly with its backoff; any other exception from `changes()` keeps
+  that log-and-backoff, so a relay bug does not resync every browser on each cycle;
 - `metab --walk` stops, naming the code.
 
 It stays failed until the server restarts, unless Open Question 3 decides a reopen.
@@ -322,18 +332,21 @@ the fdu decision that settles its design where fdu records one; *parked* by deci
 - `inventory_engine/contract.py`: complete-or-limit filtered trees, the filter’s rules,
   type groups by registry id that hold files only, a kind selection, the per-read and
   `prioritize` bounds and the replacement rule from fdu, the discovery-budget edge and
-  the ignore rule outside a repository, a lifecycle change in the change feed, and, in
-  Phase 1, the typed unsupported projection.
+  the ignore rule outside a repository, the settled phases, a lifecycle change the
+  provider can read in the change feed, and, in Phase 1, the typed unsupported
+  projection.
 - `inventory_engine/providers/python_inventory.py`, and `tree.py` and `walker.py` for
   the ignore rule: the same rules; no filtered-page memo; no symlink in Other.
-- `inventory_moved.py` (from the typed-503 branch) and `server.py`’s handler: the typed
-  503 answers.
+- `inventory_outcome.py` (step 0.1, #1006, ported from the typed-503 branch) and
+  `server.py`’s handler: the typed 503 answers.
 - `tree_groups.py`, `file_type_filters.py`, `server.py`’s navigation query,
   `git/tree_source.py`, `git/content_routes.py`, `file_type_match.py`, the diff
   sidekick, and `static/tree-filter-model.js`: the Symlinks group, and presets by
   registry group id.
-- `events_route.py`: a pending-tally sample that fits one read, with a bounded child
-  count.
+- `events_route.py` and `events.py`: a pending-tally sample that fits one read, with a
+  bounded child count; the phase on `fs.snapshot` and `capability.update`, and the
+  stream’s follower (step 0.7); and, in Phase 1, the resync when `changes()` raises an
+  `InventoryContractError`.
 - `walk.py` and `cli/walk_cli.py`: text-mode `metab --walk` through the coordinator, and
   `--stream` through the provider’s change feed.
 - `inventory_engine/providers/fdu_inventory.py` (new): translation only.
@@ -361,20 +374,22 @@ All of these are internal contracts that change everywhere in one commit:
   - A route that meets an inventory error answers a typed 503, `inventory_version_moved`
     or `inventory_unavailable`, instead of 500 (step 0.1).
   - `FilteredTreeQuery` and `GroupedTreeQuery` lose their continuations, and their
-    projections are complete or `QueryLimitProjection`; `GroupedTreeQuery` may go (step
-    0.3).
+    projections are complete or `QueryLimitProjection` (step 0.3).
   - `InventoryFilter` and `TreeGroupFilter` gain a kind selection; Group by type lists
     symlinks in a Symlinks group of their own, after Other, on a folder, a Git revision,
     and the diff sidekick’s `group=type:symlinks`; and `NavigationQuery.presets` names
     registry groups (step 0.4).
-  - A `ReadRequest` and a `PriorityRequest` are bounded as fdu bounds them, `prioritize`
+  - `GroupedTreeQuery` may go, by a measurement that counts 0.4’s Symlinks group; a
+    `ReadRequest` and a `PriorityRequest` are bounded as fdu bounds them, `prioritize`
     replaces the priority set, and `/api/diagnostics/pending-tallies` reports a bounded
     child count (step 0.5).
   - The discovery-budget edge and the ignore rule outside a repository follow fdu (step
     0.6).
-  - Text-mode `metab --walk` reads through the coordinator, `metab --walk --stream`
-    prints what the live feed sends from the selected provider, and a change of
-    lifecycle phase is a change batch (step 0.7).
+  - Text-mode `metab --walk` reads through the coordinator; `metab --walk --stream`
+    prints what the live feed sends from the selected provider until discovery settles;
+    `fs.snapshot` reports the lifecycle phase its read saw and `capability.update` the
+    phase of the change that sent it; and a change of lifecycle phase that the provider
+    can still read is a change batch (step 0.7).
 
   Each change a user can see gets a changelog fragment.
 
@@ -399,17 +414,23 @@ each is justified by the Python provider alone or by a rule fdu has decided.
 Step 0.8 waits for fdu’s stack #228 to merge into fdu `main`. Each step is one pull
 request, and a step waits only for the steps it needs:
 
-- 0.2’s conformance registry comes before the steps that add rules to it, 0.3 and 0.6;
-- 0.3, 0.4, and 0.5 follow one another, since 0.3 decides the shape 0.4 edits and 0.5
-  counts 0.4’s groups and presets;
-- 0.1, 0.7, and 0.8 need no other step.
+- 0.2’s conformance registry comes before the steps that add rules to it, 0.3, 0.6, and
+  0.7;
+- 0.3, 0.4, and 0.5 follow one another, since 0.3 sets the shape 0.4 edits, and 0.5
+  counts 0.4’s groups and presets and decides `GroupedTreeQuery` on a load that includes
+  0.4’s Symlinks group;
+- 0.1 and 0.8 need no other step.
 
-So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start from
-`main`. Bead `mb-n6ih`, whose step beads carry exactly these dependencies.
+So 0.2 to 0.5 are one formal stack.
+0.6 and 0.7 are not layers of it: each is based on `main` and lands after 0.2 merges,
+updated from `main` first, so that its conformance case is written in 0.2’s registry.
+On top of 0.5 instead, 0.6 would wait for three steps it does not need.
+0.1 and 0.8 each start from `main`. Bead `mb-n6ih`’s step beads carry exactly these
+dependencies.
 
-- [ ] **0.1 An inventory error answers a typed 503** (`mb-afth`, in progress).
-  Port `claude/mb-groundwork-5-typed-503` (`614d4eff2`) onto `main`, with its changelog
-  fragment, its golden `cli-api-inventory-moved.txt`, and its documentation:
+- [ ] **0.1 An inventory error answers a typed 503** (`mb-afth`, draft pull request
+  #1006). Port `claude/mb-groundwork-5-typed-503` (`614d4eff2`) onto `main`, with its
+  changelog fragment, its golden `cli-api-inventory-moved.txt`, and its documentation:
   [A Failed Root](#a-failed-root) says what it answers.
   It adds none of #976’s other outcomes, no re-probe hint, and no browser retry machine.
 
@@ -417,9 +438,9 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
   `tests/test_python_inventory_provider.py`; the registry asserts meaning and bounds
   (#508’s idea, rebuilt), and its registration check runs in both directions, which
   registers the age-band case that was never registered (from `f3b17e199`). This comes
-  before 0.3 and 0.6, so each rule they change lands once, as a semantic case.
-  The goldens’ provider name waits for step 1.5, the first step a second provider can
-  fail.
+  before 0.3, 0.6, and 0.7, so each rule they add or change lands once, as a semantic
+  case. The goldens’ provider name waits for step 1.5, the first step a second provider
+  can fail.
 
 - [ ] **0.3 Filtered and grouped trees are complete or limited, and the contract owns
   the filter’s rules** (`mb-r6b0`). Port `claude/mb-groundwork-3-contract-filters`
@@ -446,16 +467,9 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
     which the scope fingerprint in the inventory ETags reads, and `count_cap`, whose
     default bounds each count.
 
-  Then decide `GroupedTreeQuery` by a paired measurement on the tree `build_corpus`
-  makes at the larger size in `BENCHMARK_SIZES` (`Makefile`), which its fixed seed makes
-  the same every time (`devtools/bench_serving.py`;
-  [Scale Benchmark](../../../scale-benchmark.md)). Time Group by type, counting the
-  Symlinks group step 0.4 adds, and Group by age, each as one `grouped_tree` and as one
-  `filtered_tree` per group in one read, interleaved in one run.
-  Delete `GroupedTreeQuery` and `MAX_TREE_GROUPS`, which leaves eight kinds, unless the
-  grouped read is faster by more than the run’s spread between repeats.
-  Record the figures beside the decision either way; if the kind stays, they replace the
-  figure beside `MAX_TREE_GROUPS`, whose tree nobody can rebuild.
+  The step ports and deletes, and keeps `GroupedTreeQuery` as a complete-or-limited
+  kind. Whether the kind stays at all is decided at the start of step 0.5, once 0.4’s
+  Symlinks group exists to be counted.
 
 - [ ] **0.4 Type groups hold files only, symlinks have their own group, and presets are
   registry ids** (`mb-pxgs`). Decisions 2 and 5. A type group holds the files the
@@ -472,8 +486,9 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
     `_filter_matches` in `python_inventory.py`).
   - **A folder.** `tree_groups.py` adds the group after Other.
     It is no registry display group, so `FILE_TYPE_GROUP_DISPLAY_ORDER` and the type
-    filter’s presets do not gain it, and, if 0.3 kept `GroupedTreeQuery`, the comment
-    beside `MAX_TREE_GROUPS` counts it.
+    filter’s presets do not gain it.
+    The grouped read carries it as one more group, and the comment beside
+    `MAX_TREE_GROUPS` counts it.
     The browser looks for a revealed symlink in `type:symlinks` first
     (`likelySectionKey` in `static/tree-filter-model.js`), which changes the `reveal`
     block of `cli-ui-files-group-by.tryscript.md`.
@@ -498,13 +513,28 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
   A changelog fragment, and the diffs of the two goldens above and of
   `cli-api-tree-groups.tryscript.md` read.
 
-- [ ] **0.5 One read fits fdu’s bound, and `prioritize` replaces** (`mb-ta8h`). A read
-  holds at most a new contract constant of projections, counted as fdu counts them: each
-  query counts as the fdu projections the [projections table](#fdu-projections-per-kind)
-  gives it. A read’s entry queries are one lookup (G1); each group of a grouped tree is
-  one; a navigation query is two, one report per extension level, because U4’s level is
-  a field of `Selection`, plus one per preset and per recency window; every other query
-  is one.
+- [ ] **0.5 One read fits fdu’s bound, and `prioritize` replaces** (`mb-ta8h`). The step
+  starts by deciding `GroupedTreeQuery`, which comes first because the bound counts its
+  groups, and which waits for 0.4 because Group by type’s load includes the Symlinks
+  group, which needs 0.4’s kind selection.
+  The decision rests on a paired measurement on the tree `build_corpus` makes at the
+  larger size in `BENCHMARK_SIZES` (`Makefile`), which its fixed seed makes the same
+  every time (`devtools/bench_serving.py`;
+  [Scale Benchmark](../../../scale-benchmark.md)). Time Group by type, the Symlinks
+  group included, and Group by age, each as one `grouped_tree` and as one
+  `filtered_tree` per group in one read, interleaved in one run.
+  Delete `GroupedTreeQuery` and `MAX_TREE_GROUPS`, which leaves eight kinds, unless the
+  grouped read is faster by more than the run’s spread between repeats.
+  Record the figures beside the decision either way; if the kind stays, they replace the
+  figure beside `MAX_TREE_GROUPS`, whose tree nobody can rebuild.
+
+  A read then holds at most a new contract constant of projections, counted as fdu
+  counts them: each query counts as the fdu projections the
+  [projections table](#fdu-projections-per-kind) gives it.
+  A read’s entry queries are one lookup (G1); each group of a grouped tree, if the kind
+  stays, is one; a navigation query is two, one report per extension level, because U4’s
+  level is a field of `Selection`, plus one per preset and per recency window; every
+  other query is one.
   - `/api/diagnostics/pending-tallies` samples only as many paths as fit one read, at
     two projections plus one per path, so `PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` falls
     to fit. It asks each path for one page of `INVENTORY_TREE_PAGE_ROWS` children, where
@@ -530,7 +560,8 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
   - `MAX_COMMAND_PATHS`, then for refresh alone: `MAX_REFRESH_PATHS`;
   - `INVENTORY_TREE_PAGE_ROWS` (`settings.py`): `MAX_PAGE_ROWS`; a provider may end any
     page early with a continuation, which every consumer follows or reports;
-  - `MAX_TREE_GROUPS`: none, since fdu counts a group as one projection.
+  - `MAX_TREE_GROUPS`, if the kind stays: none, since fdu counts a group as one
+    projection.
 
 - [ ] **0.6 The budget edges and the ignore rule follow fdu** (`mb-bxty`). The Python
   provider reports `truncated`, `budget` coverage, and a `resource_budget` issue only
@@ -557,25 +588,48 @@ So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, and 0.8 each start
   - `--stream` prints what `/api/events` sends one connection, from the selected
     provider. It opens the runtime as `build_tree_envelope` does and reads through the
     live feed’s own snapshot and change projection (`_EventBus` in `events_route.py`):
-    the snapshot’s entries, then each `fs.change` operation, one record per line, until
-    a change reports a settled phase, answering `fs.resync_required` with a new snapshot
-    as the browser does.
+    the snapshot’s entries, then each `fs.change` operation, one record per line,
+    answering `fs.resync_required` with a new snapshot as the browser does.
     `stream_entries` and its walker path go.
     Its docstring (`walk.py`), which says the stream mirrors the server’s `fs.change`
     upserts, and the user guide’s `--stream` line (`docs/command-line.md`), which says
     it gives walker records as the live feed sends them, are corrected to say what it
     now prints.
+  - The stream ends at the first settled phase that the snapshot’s own read or a later
+    change reports. The settled phases are the set `build_tree_envelope` waits for,
+    `ready`, `watching`, `stopped`, and `failed`, which the contract names once
+    (`SETTLED_PHASES`) and `build_tree_envelope` then reads.
+    Waiting for a later change alone would hang: discovery can settle before the
+    snapshot is read, the bus forwards no change a connection’s snapshot already covers
+    (`_change_is_covered`), and the runtime runs with its watch off, so no later change
+    comes.
+  - The phase is therefore on the wire.
+    `fs.snapshot` gains the phase its read saw, which `_read_snapshot` has in its final
+    read’s state; `complete` cannot stand in, since a root stopped by its budget is
+    settled and incomplete.
+    `capability.update` reports the phase of the change that sent it, never a later
+    read’s, so the stream cannot end ahead of a change the relay has not yet projected.
   - The contract lacks one capability for this.
     It allows a state-only change batch but does not require one, so nothing promises a
-    follower that the end of discovery reaches `changes()`. The step states that every
-    change of lifecycle phase is a change batch, with one conformance case.
-    The Python provider already sends one when discovery ends (the boot walk’s last
-    `CapabilityUpdate`), and fdu commits one as a `StateTransition::IndexState`.
+    follower that the end of discovery reaches `changes()`. The step states that a
+    change of lifecycle phase that the provider can still read reaches `changes()` as a
+    batch that marks diagnostics dirty or is a reset.
+    A handle that can no longer read its state raises from `changes()` instead
+    ([A Failed Root](#a-failed-root)), and `close()` ends the stream rather than
+    reporting `stopped`. The Python provider already sends a batch when discovery ends
+    (the boot walk’s last `CapabilityUpdate`) and when discovery fails, and fdu commits
+    one as a `StateTransition::IndexState`. One conformance case follows discovery to
+    its settled phase, both complete and stopped by its budget, and a Python provider
+    test follows a discovery failure to `failed`.
   - Neither provider fixes the order in which discovery commits entries, or how far it
     has got when the snapshot is read, so the record sequence differs by provider and by
     run. The `--stream` goldens therefore pin what the contract fixes: each path’s last
     record, sorted by path, which is its settled entry, and the stream’s end.
-    Under the fdu job they then exercise fdu, with no entry in the differences list.
+    One golden case streams a tree small enough to settle before its snapshot is read,
+    and a route test settles discovery before it follows, so the end at the snapshot is
+    pinned whatever the timing.
+    Under the fdu job the goldens then exercise fdu, with no entry in the differences
+    list.
 
   The walk goldens’ diffs are read, and the Consumer Mapping says that every mode of
   `metab --walk` reads the provider.
@@ -615,6 +669,11 @@ fix at this plan’s request ([decision 1](#decisions)). That is exactly, in fdu
 13. U4’s view level (`fdu-dkrn`), answered by the walk;
 14. G11 (`fdu-u5x5`).
 
+The list is the same at #223’s later head `5fb051c5`, where item 13 records that the
+maintainer confirmed U4’s split on 2026-12-02: the view level must land, and maintained
+keys follow
+([#223 at `5fb051c5`](https://github.com/jlevy/fdu/blob/5fb051c52e7a380e0223f9b730f2251c657324e1/docs/project/specs/active/plan-2026-11-30-fdu-query-semantics-paging-observation.md#must-land-before-an-embedder-integration-is-rebuilt)),
+as a cost item in [Phase 2](#phase-2-close-the-differences).
 Bead `mb-8ujo`.
 
 - [ ] **1.1 The `fdu` extra.** An optional, CPython-only extra pinned to that release;
@@ -630,15 +689,17 @@ Bead `mb-8ujo`.
 - [ ] **1.2 The handle.** `InventoryProvider` gains `fdu`. Open, state, `changes` over
   impact polls with `ChangeCancel`, `refresh` through `RefreshReceipt`, `prioritize`,
   and `close`; a failed root as [A Failed Root](#a-failed-root) describes, with the
-  event bus resyncing every attached connection when `changes()` raises; the `entry`,
-  `directory`, `catalog`, and `diagnostics` kinds.
+  event bus resyncing every attached connection when `changes()` raises an
+  `InventoryContractError`, the class step 0.1’s `_resync_unprojected` already handles
+  for a failed projection, and keeping its log-and-backoff for any other exception; the
+  `entry`, `directory`, `catalog`, and `diagnostics` kinds.
 - [ ] **1.3 Resume by position.** With U9, a `directory` or `catalog` continuation
   resumes by position for both providers, and the host’s whole-assembly restart
   (`_MAX_ASSEMBLY_ATTEMPTS`, `_CATALOG_ASSEMBLY_ATTEMPTS`) goes.
   An assembly reports its chain’s first version, so the live stream’s changes after it
   cover every path that may differ.
   `inventory_version_moved` goes too if nothing raises it any longer.
-- [ ] **1.4 The report kinds.** `filtered_tree`, `grouped_tree` if step 0.3 kept it,
+- [ ] **1.4 The report kinds.** `filtered_tree`, `grouped_tree` if step 0.5 kept it,
   `recent`, `navigation`, and `rollup`, each from one read.
   A shape whose fdu item has not landed answers the typed unsupported projection.
 - [ ] **1.5 Conformance and goldens under fdu.** `tests/provider_differences.py` and a
@@ -725,13 +786,22 @@ each chosen from options put to them.
 
 4. **Outside a Git repository, Metabrowser follows fdu (Q7).** For a root outside a Git
    repository, Metabrowser applies the `.gitignore` files at or below the root and none
-   above it, with no repository detection, so the ignored set depends only on the tree
-   under the root. This closes Open Question 1, and step 0.6 adopts it for the Python
-   provider, so the providers agree and Phase 1 lists no difference for it.
-5. **Symlinks have a Symlinks group of their own, after Other, everywhere.** This
-   settles decision 2’s reading for Group by type on every surface that offers it, a Git
-   revision included, where a symlink blob is a symlink, not a file classified by its
-   name. The contract gains a kind selection, so the group can be filtered.
+   above it, as fdu does there.
+   Inside a repository nothing changes: Metabrowser still finds the enclosing repository
+   (`_find_git_root` in `tree.py`) and applies its rules as before, and the rules above
+   a served subdirectory stay G14’s known difference.
+   fdu detects no repository at all, so its ignored set depends only on the tree under
+   the root; that is fdu’s rule, and Metabrowser does not adopt it.
+   This closes Open Question 1, and step 0.6 adopts it for the Python provider, so the
+   providers agree outside a repository and Phase 1 lists no difference for it.
+5. **Symlinks have a Symlinks group of their own, after Other, everywhere.** The
+   maintainer chose the option “A separate group after Other, everywhere: working tree
+   and Git revisions. The contract gains a kind selection so the group can be filtered.”
+   The group’s place after Other and the contract’s kind selection are therefore the
+   maintainer’s choice, and step 0.4 designs how each is built.
+   The decision settles decision 2’s reading for Group by type on every surface that
+   offers it, a Git revision included, where a symlink blob is a symlink, not a file
+   classified by its name; this plan reads “everywhere” to include the diff sidekick.
    Step 0.4 builds it.
 6. **`metab --walk --stream` reads the selected provider’s change feed,** so it prints
    what the live feed sends under fdu as under Python.
