@@ -95,8 +95,11 @@ def bound_cache_worker[ResultT](
         scope = CacheUseScope(parent=parent)
         with _lease_lock:
             closed = parent.closed
-            if not closed and cancel is not None:
-                parent.workers[scope] = cancel
+            if not closed:
+                for root in parent.roots:
+                    _add_owner(_LEASES[root], root, scope)
+                if cancel is not None:
+                    parent.workers[scope] = cancel
         if closed:
             if cancel is not None:
                 cancel()

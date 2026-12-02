@@ -122,7 +122,10 @@ def test_git_child_uses_the_lease_only_for_cached_git_data(
     _wait_for_release(lease_home)
 
 
-def test_closing_a_runtime_leaves_a_slow_worker_lease_until_it_exits(lease_home: Path) -> None:
+@pytest.mark.parametrize("opened_by_worker", [False, True], ids=["inherited", "opened-by-worker"])
+def test_closing_a_runtime_leaves_a_slow_worker_lease_until_it_exits(
+    lease_home: Path, opened_by_worker: bool
+) -> None:
     working = threading.Event()
     close_scope = threading.Event()
     closed = threading.Event()
@@ -131,12 +134,16 @@ def test_closing_a_runtime_leaves_a_slow_worker_lease_until_it_exits(lease_home:
     workers: list[threading.Thread] = []
 
     def use_cache() -> None:
-        assert retain_cache_for_read(lease_home)
+        if opened_by_worker:
+            assert retain_cache_for_read(lease_home)
         working.set()
         finish.wait(timeout=10)
+        assert (lease_home / "layout.yml").is_file()
 
     def runtime() -> None:
         with cache_use_scope():
+            if not opened_by_worker:
+                assert retain_cache_for_read(lease_home)
             worker = threading.Thread(
                 target=bound_cache_worker(use_cache, cancel=cancelled.set), daemon=True
             )
