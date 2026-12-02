@@ -5,17 +5,19 @@ title: GitHub stack navigation stays loading when member refresh does not start
 kind: bug
 status: in_progress
 priority: 1
-version: 6
+version: 7
 delegate: codex@spud10.local
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8s3chqd6ywj42jg434p2gnj
 parent_id: is-01m7wysf407hkpj5n35r533gzc
+child_order_hints:
+  - is-01m8wd8s1yd4pde800sf82mzmc
 hold: null
 hold_until: null
 created_at: 2026-12-01T22:28:22.713Z
-updated_at: 2026-12-02T03:35:13.379Z
+updated_at: 2026-12-02T22:16:13.112Z
 started_at: 2026-12-01T22:28:45.969Z
 ---
 First opening a stack’s changed files leaves cold member requests in an automatic no-op refresh loop. Load missing members using the same rules as the stack page and terminate waiting when further background work cannot yield a comparison.
