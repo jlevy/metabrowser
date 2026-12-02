@@ -631,12 +631,9 @@ function checkCard(html, linkText, preview) {
     .toLowerCase();
   assert(!folded.includes(link) || link === "", `a card repeats its link's text: ${html}`);
   assert(new Set(folded).size === folded.length, `a card says one thing twice: ${html}`);
-  const last = folded.at(-1);
-  const expected = preview?.missing?.toLowerCase() ?? null;
-  assert(
-    expected === null ? last.startsWith("opens ") : last === expected,
-    `a card does not end with where it opens: ${html}`,
-  );
+  if (preview?.missing) {
+    assert(folded.at(-1) === preview.missing.toLowerCase(), `missing state not shown: ${html}`);
+  }
   assert(
     STATE_MARK.test(html) === ["open", "closed", "merged", "draft"].includes(preview?.state),
     `a card claims a state its data does not give: ${html}`,
@@ -655,6 +652,10 @@ function cards(page) {
   const view = (path, localization) =>
     previews.subject({ kind: "view", target: { path }, localization }, "filesystem");
   const file = view("docs/guide.md", "revision");
+  assert(
+    previews.card(file, null, { linkText: "docs/guide.md" }) === "",
+    "a card repeated a file path without metadata",
+  );
   const branchFile = view("docs/guide.md", "working-tree");
   const docs = view("docs/", "revision");
   const root = view("", "working-tree");
@@ -810,8 +811,8 @@ function cards(page) {
       `the host was not emphasized: ${html}`,
     );
     assert(
-      html.includes(page.sandbox.MetabrowserOutsideLinks.glyph),
-      `the external-link arrow was absent: ${html}`,
+      html.includes(page.sandbox.MetabrowserOutsideLinks.glyph(url)),
+      `the destination's mark was absent: ${html}`,
     );
     rows.push({ label: name, ...options, text: lines(html) });
   }
@@ -1113,8 +1114,7 @@ async function failures() {
     await page.look(1500);
     const cardsShown = page.log.filter((entry) => entry.tooltip).map((entry) => entry.tooltip);
     assert(
-      cardsShown.length === 2 &&
-        cardsShown.every((card) => card.endsWith("Opens here in Metabrowser")),
+      cardsShown.length === 2 && cardsShown.every((card) => card.startsWith("Commit 0123456")),
       `${name}: the card was lost`,
     );
     assert(asked === 2, `${name}: the second rest did not ask its provider again`);

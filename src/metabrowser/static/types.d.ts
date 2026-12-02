@@ -4211,6 +4211,8 @@ declare global {
    * answers what it keeps now with no read, or null.
    */
   type MetabrowserLinkPreviewProvider = Readonly<{
+    /** Wait to show the card until the first summary settles. */
+    waitForSummary?: boolean;
     summary(
       subject: MetabrowserLinkPreviewSubject,
       context: { mb: MetabrowserLinkCardSdk },
@@ -4262,6 +4264,7 @@ declare global {
       options?: {
         linkText?: string | null;
         authorTitle?: string | null;
+        anchor?: Element;
         /** The addresses of images inside the link the page did not load. */
         images?: ReadonlyArray<string>;
       },
@@ -5598,7 +5601,7 @@ declare global {
     MetabrowserOutsideLinks?: Readonly<{
       address(url: unknown): URL | null;
       label(url: string): string | null;
-      glyph: string;
+      glyph(url: string, anchor?: Element): string;
     }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;

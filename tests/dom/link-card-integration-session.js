@@ -171,13 +171,10 @@ async function unlistedFiles() {
     await page.point(time + 800, page.body);
     time += 1000;
   }
-  const [listed] = links.filter((link) => link.name.startsWith("listed "));
-  const where = cards[listed.name]?.split(" | ").slice(1).join(" | ");
-  assert(where, `a listed file's card said nothing of where it opens: ${cards[listed.name]}`);
   for (const link of links) {
     assert(
-      cards[link.name] === `${link.target.target.path} | ${where}`,
-      `${link.name}'s card is not a listed file's: ${cards[link.name]}`,
+      cards[link.name] === link.target.target.path,
+      `${link.name}'s card did not identify its file: ${cards[link.name]}`,
     );
   }
   return page.log;

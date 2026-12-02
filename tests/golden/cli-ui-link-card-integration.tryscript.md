@@ -78,7 +78,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 320,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens",
    "on": "#12"
   },
   {
@@ -113,7 +113,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 700,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens",
    "on": "#12"
   },
   {
@@ -130,7 +130,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 1100,
-   "sees": "Pull request #13 | Draft: a tooltip for every in-app link | Opens here in Metabrowser",
+   "sees": "Pull request #13 | Draft: a tooltip for every in-app link",
    "on": "#13"
   }
  ],
@@ -191,7 +191,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 400,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens",
    "on": "#12"
   },
   {
@@ -250,7 +250,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 700,
-   "sees": "Pull request #15 | Opens here in Metabrowser",
+   "sees": "Pull request #15",
    "on": "#15"
   },
   {
@@ -271,7 +271,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 1700,
-   "sees": "Pull request #15 | docs: the rule for tooltips on links | Opens here in Metabrowser",
+   "sees": "Pull request #15 | docs: the rule for tooltips on links",
    "on": "#15"
   }
  ],
@@ -304,8 +304,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 380,
-   "sees": "docs/guide.md | Opens here in Metabrowser",
-   "on": "the guide"
+   "sees": null
   },
   {
    "at": 400,
@@ -313,7 +312,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 750,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs"
   },
   {
@@ -322,7 +321,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 900,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs"
   }
  ],
@@ -366,7 +365,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 700,
-   "sees": "README.md | Opens here in Metabrowser",
+   "sees": "README.md",
    "on": "listed README.md"
   },
   {
@@ -379,7 +378,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 1700,
-   "sees": "docs/guide.md | Opens here in Metabrowser",
+   "sees": "docs/guide.md",
    "on": "listed docs/guide.md"
   },
   {
@@ -392,7 +391,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 2700,
-   "sees": ".github/CONTRIBUTING.md | Opens here in Metabrowser",
+   "sees": ".github/CONTRIBUTING.md",
    "on": "unlisted .github/CONTRIBUTING.md"
   },
   {
@@ -405,7 +404,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 3700,
-   "sees": "build/report.md | Opens here in Metabrowser",
+   "sees": "build/report.md",
    "on": "unlisted build/report.md"
   },
   {
@@ -418,7 +417,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 4700,
-   "sees": "alias.md | Opens here in Metabrowser",
+   "sees": "alias.md",
    "on": "unlisted alias.md"
   },
   {
@@ -446,7 +445,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 700,
-   "sees": "docs/ | Opens here in Metabrowser",
+   "sees": "docs/",
    "on": "the docs"
   },
   {
@@ -459,7 +458,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 1700,
-   "sees": "docs/ | 1 files · 48 B | Opens here in Metabrowser",
+   "sees": "docs/ | 1 files · 48 B",
    "on": "the docs"
   }
  ],
@@ -486,7 +485,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 400,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg",
    "on": "#12"
   },
   {
@@ -495,7 +494,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 800,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg",
    "on": "#12"
   },
   {
@@ -504,7 +503,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 1200,
-   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg | Opens here in Metabrowser",
+   "sees": "Pull request #12 | feat(links): preview what a link opens | Image from https://img.example/badge.svg",
    "on": "#12"
   }
  ],

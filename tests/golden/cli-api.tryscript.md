@@ -64,6 +64,17 @@ status: 200
 ? 0
 ```
 
+## Test: file metadata without opening the contents
+
+```console
+$ metab apiroot --api '/api/file?path=README.md&metadata=1' --format json
+{
+  "size": 17,
+  "mtime": 1700000000.0
+}
+? 0
+```
+
 ## Test: a file selection carries its kind and view list
 
 This is the surface the parity plan called the biggest gap: `/api/file` decides the tabs

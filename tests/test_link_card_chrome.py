@@ -3,8 +3,8 @@
 What a card says, when a rest asks for it, and which rests show none run browserlessly on
 the exact module and app.js's own tooltip (``tests/dom/link-previews-session.js``, the
 ``shell.link-previews`` parity row). What only a browser can tell is held here, through
-Chrome's own pointer and keys on a document the server renders: that the card comes up on
-the tooltip's appear delay whatever the rest reads meanwhile, placed on its link and
+Chrome's own pointer and keys on a document the server renders: that the card comes up
+after its appear delay, plus the metadata read for a file, placed on its link and
 holding still while the pointer moves within it, that it says what the link opens from the
 data the page reads, a pull request's title once its catalog holds it though a rest came
 first, and an outside link's where it goes, and that focus and a pointer that leaves show
@@ -21,8 +21,8 @@ file's card is up, and whose own card must then show (the shell's bug H1, fixed)
 
 On both, the card's own code loads only at the page's first rest on a link, and that rest
 still shows its card, in the window every rest's comes in moved by the load; a second test
-serves a plain folder with no GitHub identity, whose document links another file and
-another site, and holds that both have their cards and that no resolver is asked for
+serves a plain folder with no GitHub identity and checks a file's metadata, the outside
+destination, the shared icon for a GitHub issue, and that no resolver is asked for
 (docs/design-system.md, "Tooltips on Links", on every page).
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``). The test owns
@@ -147,7 +147,8 @@ def add_plain_folder(folder: Path) -> dict[str, object]:
         "# Notes\n\n"
         "Plain words, where the pointer waits between links.\n\n"
         f'- [The other note](other.md "{PLAIN_TITLE}")\n'
-        "- [Another site](https://example.com/elsewhere)\n",
+        "- [Another site](https://example.com/elsewhere)\n"
+        "- [An external issue](https://github.com/octo/demo/issues/12)\n",
         encoding="utf-8",
     )
     return {

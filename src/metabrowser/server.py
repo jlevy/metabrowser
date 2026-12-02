@@ -4126,6 +4126,16 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
 async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
+    if request.query_params.get("metadata") == "1":
+        if target is not None:
+            try:
+                stat = await asyncio.to_thread(target.stat)
+            except OSError:
+                pass
+            else:
+                if S_ISREG(stat.st_mode):
+                    return JSONResponse({"size": stat.st_size, "mtime": stat.st_mtime})
+        return JSONResponse({"error": "Not found"}, status_code=404)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
         # Before declaring the path unavailable: a missing path whose
         # nearest file ancestor is a container kind is that container's

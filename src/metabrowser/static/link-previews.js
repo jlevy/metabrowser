@@ -58,13 +58,11 @@
   // ── Words ──────────────────────────────────────────────────────
 
   /**
-   * Where a link opens, by its subject's `opens`: here, for a page that names what it shows;
-   * and, for a link to the served branch, which opens whatever the page serves rather than
-   * what it named, the served working tree on a folder's page, or the served revision on a
-   * pin's or a mirror's, which serve a revision read from Git objects.
+   * For a link to the served branch, say whether it opens the working tree or a pinned
+   * revision. A link whose destination already names what it opens needs no such line.
    */
   const OPENS = Object.freeze({
-    here: "Opens here in Metabrowser",
+    here: "",
     "working-tree": "Opens in the served working tree",
     "served-revision": "Opens at the served revision",
   });
@@ -105,6 +103,7 @@
    *   linkText?: string | null,
    *   authorTitle?: string | null,
    *   images?: ReadonlyArray<string>,
+   *   anchor?: Element,
    * }} CardOptions
    */
 
@@ -360,7 +359,7 @@
    *    it is the author's words and never the app's;
    * 4. `.tip-detail`: the provider's detail, then, for each image inside the link the page
    *    did not load, the address it would have loaded, which its chip's tooltip said;
-   * 5. `.tip-detail`: where it opens, or the provider's `missing`, always.
+   * 5. `.tip-detail`: the served revision or working tree when relevant, or the provider's `missing`.
    *
    * The first line the card keeps leads with the object's mark (`.link-card-name`), so a
    * link whose text is the identity still shows the state its data gives. A card that says
@@ -429,7 +428,10 @@
         lines.push(["tip-detail", escapeHtml(line)]);
       }
     }
-    lines.push(["tip-detail", escapeHtml(answer?.missing ?? opensHere(target))]);
+    const opening = answer?.missing ?? opensHere(target);
+    if (adds(opening)) {
+      lines.push(["tip-detail", escapeHtml(opening)]);
+    }
     const glyph = mark(target, answer);
     return lines
       .map(([className, html], index) =>
@@ -453,7 +455,7 @@
     const destination = `<strong>${escapeHtml(target.host)}</strong>${escapeHtml(goes.slice(target.host.length))}`;
     const authored = fold(options.authorTitle);
     const lines = [
-      `<div class="link-card-name">${mark(target, null)}<span>${destination}</span></div>`,
+      `<div class="link-card-name">${mark(target, null, options.anchor)}<span>${destination}</span></div>`,
     ];
     if (authored !== "" && authored !== fold(options.linkText) && authored !== fold(goes)) {
       const words = String(options.authorTitle).trim();
@@ -535,9 +537,10 @@
    *
    * @param {Subject} target
    * @param {Preview | null} answer
+   * @param {Element} [anchor]
    * @returns {string}
    */
-  function mark(target, answer) {
+  function mark(target, answer, anchor) {
     const sdk = window.metabrowser;
     let markup = "";
     let classes = "link-card-mark";
@@ -546,7 +549,7 @@
     } else if (target.kind === "stack") {
       markup = window.MetabrowserIcons?.layers ?? "";
     } else if (target.kind === "external") {
-      markup = window.MetabrowserOutsideLinks?.glyph ?? "";
+      markup = window.MetabrowserOutsideLinks?.glyph(target.url, anchor) ?? "";
     } else if (target.kind === "file" && typeof sdk?.fileTypeIcon === "function") {
       const icon = sdk.fileTypeIcon(target.path);
       markup = icon.svg;
@@ -1021,8 +1024,12 @@
       return;
     }
     const { anchor, entry } = rest;
+    if (rest.answer === undefined && providers.get(entry.subject.kind)?.waitForSummary) {
+      return;
+    }
     const preview = rest.answer === undefined ? known(entry) : rest.answer;
     const html = card(entry.subject, preview, {
+      anchor,
       linkText: anchor.textContent,
       authorTitle: entry.authorTitle,
       images: entry.images.map((image) => image.address),
@@ -1030,8 +1037,13 @@
     if (html === rest.html) {
       return;
     }
+    const previous = rest.html;
     rest.html = html;
-    entry.mb.tooltip.show(html, anchor);
+    if (html) {
+      entry.mb.tooltip.show(html, anchor);
+    } else if (previous) {
+      entry.mb.tooltip.hide(anchor);
+    }
   }
 
   /**

@@ -22,11 +22,10 @@
 //    own clock, within a window the two timers give it: the tooltip's appear delay
 //    (TOOLTIP_APPEAR_DELAY in static/app.js) and the card's intent delay (INTENT_MS in
 //    static/link-previews.js), both read from the page. The card comes on the appear delay
-//    from the pointer's arrival, whatever the rest finds meanwhile: a rest that finds what
-//    to say at the intent delay asks the tooltip again, which takes the newer card and keeps
-//    its time, so every rest comes before a show at the intent delay could.
+//    from the pointer's arrival. File cards wait for the metadata read that starts at the
+//    intent delay, and the other cards can take a summary while the tooltip waits to appear.
 // 2. What the card says: what the link opens in `.tip-name`, its title once the page has read
-//    it, the author's title, and "Opens here in Metabrowser" last, never the link's own words.
+//    it and the author's title, leaving out words the link already shows.
 // 3. Where it is: centered below its link, or above it where there is no room, and nowhere
 //    else when the pointer moves within the link.
 // 4. That moving the pointer away puts it away.
@@ -35,7 +34,7 @@
 // yet, and which a later rest gains, since the card keeps no answer of nothing. Then that an
 // outside link's card says where it goes (OUTSIDE_LINK_CARD), that a Tab puts a card away, and that focus brought by Tab and Shift-Tab shows none; and, last, that moving the
 // pointer straight from one link to the next shows the next link's card, on its link, in
-// the same window, which the shell's bug H1 broke (KNOWN_BUG_H1). Throughout, no link with
+// the file card's window, which the shell's bug H1 broke (KNOWN_BUG_H1). Throughout, no link with
 // a card carries a native `title`, and the page throws nothing, logs no error, and has no
 // request fail. The rules behind each run browserlessly in
 // tests/dom/link-previews-session.js and tests/dom/tooltip-anchor-session.js.
@@ -68,8 +67,6 @@ const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - start
 // first fill through the fake gh, which the Pulls tab asks for as the page loads and which
 // took about a second on an idle Linux container.
 const STEP_MS = 15000;
-// The words every in-app link's card ends with (docs/design-system.md, "Tooltips on Links").
-const OPENS_HERE = "Opens here in Metabrowser";
 // The list's identity (docs/design-system.md, "Tooltips on Links").
 const PULLS = "Pull requests";
 // Chrome's own request for the page's icon, which the app does not name
@@ -395,11 +392,10 @@ try {
     return room ? "below" : "above";
   };
 
-  /** What every card says: its identity first, where it opens last, never its link's words. */
+  /** An in-app card gives the identity first and leaves out the link's own words. */
   const says = (label, card, link) => {
     const lines = card.lines;
     const first = lines[0];
-    const last = lines[lines.length - 1];
     const detail = JSON.stringify(lines);
     check(
       `${label}: its first line is the card's name`,
@@ -410,11 +406,6 @@ try {
       `${label}: it names what the link opens`,
       link.identity(first?.text ?? "", card),
       `${card.href} ${detail}`,
-    );
-    check(
-      `${label}: its last line says it opens here`,
-      last?.classes.includes("tip-detail") && last.text === OPENS_HERE,
-      detail,
     );
     check(
       `${label}: no line says the link's own words`,
@@ -435,8 +426,8 @@ try {
    * The first rest on the page, on *text*'s link to a file: the card's bundle loads, and the
    * card comes up for that rest, saying what *identity* says it opens, in the window every
    * rest's card comes in, moved by however long the pointer waited for the bundle: the
-   * registry takes the rest when it arrives and asks the tooltip then, which waits its whole
-   * appear delay (`rest` in static/link-previews.js). That wait is short on an idle page and
+   * registry takes the rest when it arrives and asks the tooltip once file metadata settles.
+   * The bundle load is short on an idle page and
    * several times longer on a fresh server's first page (server.py, `link-previews`, has
    * the measurement), so the window is moved by the load this rest measured. Then the
    * card's own intent delay, which the windows of every later rest are made of.
@@ -476,7 +467,7 @@ try {
     const delay = card.shown - card.arrived;
     // How long after the pointer arrived the bundle's last script was in.
     const waited = Math.max(0, bundle.end - card.arrived);
-    const [low, high] = [WINDOW[0], WINDOW[1] + waited];
+    const [low, high] = [INTENT + APPEAR, CARD_BY_MS + waited];
     process.stderr.write(
       `${label}: up ${Math.round(delay)} ms after the pointer arrived, window ` +
         `[${low}, ${Math.round(high)}); the card's bundle, ${bundle.scripts} scripts, ` +
@@ -490,11 +481,18 @@ try {
       JSON.stringify(bundle),
     );
     check(
-      `${label}: up in every rest's window, moved by its bundle's load`,
+      `${label}: up after reading file metadata and the tooltip's delay`,
       delay >= low && delay < high,
       `${Math.round(delay)} ms, window [${low}, ${Math.round(high)})`,
     );
     says(label, card, { identity });
+    check(
+      `${label}: the tooltip includes file size`,
+      card.lines.some(
+        (line) => line.classes.includes("tip-detail") && /\d [KMG]?B\b/.test(line.text),
+      ),
+      JSON.stringify(card.lines),
+    );
     await pointAt(park.x, park.y);
   };
 
@@ -520,6 +518,18 @@ try {
       JSON.stringify(card?.lines),
     );
     await outsideLink();
+    const issue = await rest("An external issue");
+    const marks = await evaluate(`(() => {
+      const link = window.__linkCardProbe.link;
+      const inline = link.querySelector(".external-link-icon svg");
+      const tooltip = document.querySelector(".custom-tooltip .link-card-mark svg");
+      return { hasInline: !!inline, same: !!inline && inline.isEqualNode(tooltip) };
+    })()`);
+    check(
+      "an external GitHub issue reuses its inline icon in the card",
+      issue?.up && marks.same,
+      JSON.stringify(marks),
+    );
     check("a page with no GitHub identity asks for no resolver", !asked(RESOLVER_SCRIPT));
     phase("the plain folder");
   }
@@ -673,7 +683,7 @@ try {
           break;
         }
         const delay = card.shown - card.arrived;
-        const [low, high] = WINDOW;
+        const [low, high] = link.identity === viewPath ? [INTENT + APPEAR, CARD_BY_MS] : WINDOW;
         const where = placed(label, card);
         placements.add(where);
         process.stderr.write(
@@ -802,8 +812,10 @@ try {
     await evaluate(`window.__linkCardProbe.reset(${JSON.stringify(straightTo)})`);
     const onto = await across(straightTo, 0.5);
     if (before !== null && onto !== null) {
+      const low = INTENT + APPEAR;
+      const high = CARD_BY_MS;
       await pointAt(onto.x, onto.y);
-      await pause(CARD_BY_MS);
+      await pause(high);
       await frames();
       const after = await evaluate(READ);
       /** Whether *tip* is placed on *link*, below or above it, centered. */
@@ -821,10 +833,10 @@ try {
         after.shown === null ? "never" : `${Math.round(after.shown - after.arrived)} ms`;
       process.stderr.write(
         `H1 (static/app.js): straight from ${JSON.stringify(straightFrom)} to ` +
-          `${JSON.stringify(straightTo)}: ${CARD_BY_MS} ms after the move ` +
+          `${JSON.stringify(straightTo)}: ${high} ms after the move ` +
           `${after.up ? "a card is up" : "no card is up"}, placed on ${placedOn}, saying ` +
           `${after.lines.map((line) => line.text).join(" | ") || "nothing"}; it came up ` +
-          `${shownAt} after the pointer arrived, window [${WINDOW[0]}, ${WINDOW[1]}); ` +
+          `${shownAt} after the pointer arrived, window [${low}, ${high}); ` +
           `${KNOWN_BUG_H1 ? "recorded, not checked" : "checked"}\n`,
       );
       if (!KNOWN_BUG_H1) {
@@ -838,8 +850,8 @@ try {
         );
         const delay = after.shown === null ? Number.NaN : after.shown - after.arrived;
         check(
-          `${label}: up in [${WINDOW[0]}, ${WINDOW[1]}) ms`,
-          after.arrived !== null && delay >= WINDOW[0] && delay < WINDOW[1],
+          `${label}: up in [${low}, ${high}) ms`,
+          after.arrived !== null && delay >= low && delay < high,
           shownAt,
         );
       }

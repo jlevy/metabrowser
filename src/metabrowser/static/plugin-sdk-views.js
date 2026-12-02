@@ -2296,7 +2296,7 @@
     }
     let url;
     try {
-      url = new URL(href, global.location.origin);
+      url = new URL(href, global.location?.origin);
     } catch {
       return null;
     }
@@ -2369,7 +2369,7 @@
     arrowUpRight:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
-  /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: string, supplied: Element | undefined}>} */
+  /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: "github" | "issue" | "pull" | null, supplied: Element | undefined}>} */
   const linkMarks = new WeakMap();
   /** The class of the span an image the page does not load becomes (inert_html.py). */
   const IMAGE_FALLBACK_CLASS = "mb-image-fallback";
@@ -2426,7 +2426,7 @@
     if (!mark || mark.node.parentNode !== anchor) {
       const node = anchor.ownerDocument.createElement("span");
       node.setAttribute("aria-hidden", "true");
-      mark = { node, kind: "", supplied: undefined };
+      mark = { node, kind: null, supplied: undefined };
       linkMarks.set(anchor, mark);
     }
     if (mark.kind !== kind || mark.supplied !== supplied) {
@@ -3217,10 +3217,18 @@
         : readable;
     return address.host + compact;
   }
+  /** @param {string} url @param {Element} [anchor] */
+  function outsideLinkGlyph(url, anchor) {
+    const mark = anchor && linkMarks.get(/** @type {HTMLElement} */ (anchor));
+    return (
+      mark?.supplied?.outerHTML ??
+      destinationGlyphs[mark?.kind ?? githubDestination(url) ?? "arrowUpRight"]
+    );
+  }
   global.MetabrowserOutsideLinks = Object.freeze({
     address: outsideAddress,
     label: outsideUrlLabel,
-    glyph: destinationGlyphs.arrowUpRight,
+    glyph: outsideLinkGlyph,
   });
 
   /** @param {Element} root @returns {PendingRoot} */

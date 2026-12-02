@@ -5,7 +5,7 @@
 (``tests/dom/link-previews-session.js``, pinned whole by
 ``cli-ui-link-previews.tryscript.md``) runs it on app.js's own tooltip code and a clock
 of its own. These read that transcript for the rules every card and every rest keeps: a
-card never says its link's text again, ends with where the link opens, and claims a state
+card never says its link's text again, preserves meaningful destination detail, and claims a state
 only its data gives; a rest asks for a summary at the tree's own hover delay, never on
 focus or touch, with one read and one prefetch in flight and none aborted; and a surface's
 ``dispose`` puts away its own card and no other.
@@ -93,12 +93,11 @@ def test_a_card_never_says_its_links_text_again() -> None:
         assert _fold(row["linkText"]) not in said, row["label"]
 
 
-def test_a_card_ends_with_where_its_link_opens() -> None:
+def test_a_card_reports_an_unavailable_destination() -> None:
     for row in _drawn_cards():
-        last = _lines(row["html"])[-1]
         preview = row["preview"] if isinstance(row["preview"], dict) else {}
-        missing = preview.get("missing")
-        assert last == missing if missing else last in _opens().values(), row["label"]
+        if missing := preview.get("missing"):
+            assert _lines(row["html"])[-1] == missing, row["label"]
 
 
 def test_a_card_claims_a_state_only_its_data_gives() -> None:
@@ -268,7 +267,7 @@ def test_focus_or_a_press_during_a_rest_brings_no_card_back() -> None:
 def test_a_failing_provider_leaves_the_card_with_where_it_opens() -> None:
     failures = _session()["failures"]
     for name, session in failures.items():
-        assert all(card.endswith(_opens()["here"]) for card in session["cards"]), name
+        assert all(card.startswith("Commit 0123456") for card in session["cards"]), name
         # The registry keeps no answer: every provider is asked again at the next rest.
         assert session["asked"] == 2, name
     for name in (
@@ -276,7 +275,7 @@ def test_a_failing_provider_leaves_the_card_with_where_it_opens() -> None:
         "a provider that rejects",
         "a provider that answers null",
     ):
-        assert failures[name]["cards"] == [f"Commit 0123456 | {_opens()['here']}"] * 2, name
+        assert failures[name]["cards"] == ["Commit 0123456"] * 2, name
     later = failures["a provider that answers null, then a subject"]["cards"]
     assert "Found at the second rest" not in later[0] and "Found at the second rest" in later[1]
 

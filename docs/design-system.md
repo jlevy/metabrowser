@@ -7445,7 +7445,7 @@ makes such a link open here.
 
 | Link | Tooltip |
 | --- | --- |
-| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card**: what it opens, its title where known, and that it opens here |
+| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card** shows the destination and its title or other metadata where available |
 | Leaves for another site, in the same texts | A readable destination URL such as `example.com/guide#installation` |
 | The app’s own chrome, whose text names what it opens (a Pulls row’s title, a crumb, a Files row) | None, as [Tooltips Add Information](#tooltips-add-information) says |
 
@@ -7482,13 +7482,12 @@ tooltip does:
    stack’s top member’s title, drawn as every title is ([Titles](#titles)).
 3. **The author’s title**, when the author gave the link one, in quotation marks, as the
    author’s words and never the app’s.
-4. **A detail**, in `.tip-detail`, when its data has one, and for each image inside the
-   link that the page did not load, “Image from” the address it would have loaded.
-5. **Where it opens**, in `.tip-detail`, always: “Opens here in Metabrowser”, or, for a
-   link to a branch, which opens whatever the page serves rather than what it named,
-   what that is: “Opens in the served working tree” on a folder’s page and “Opens at the
-   served revision” on a pin’s or a mirror’s; or, for a commit the Commits panel found
-   the repository lacks, “Not in this repository”.
+4. **A detail**, in `.tip-detail`, when its data has one.
+   A file link reports the same size and age as the file header, when available.
+   An image that did not load adds the address it would have loaded.
+5. **A revision or availability detail**, when relevant.
+   A branch link can open the served working tree or revision.
+   A missing commit can show “Not in this repository”.
    The words are `OPENS` in `static/link-previews.js`. Only a commit is ever called
    missing. A file’s or folder’s card says where it opens whether or not the page lists
    it, since nothing the page holds is every path a link can open: a served folder’s
@@ -7503,8 +7502,10 @@ identity is its link’s text still shows its state.
 A card that quotes its author keeps its identity first even then, so the author’s words
 never stand where the app says what the link opens.
 
-**An outside link’s card** shows the external-link arrow and the destination, with its
-host in bold. The author’s title follows when supplied.
+**An outside link’s card** shows the destination with its host in bold.
+It uses the same destination mark that accompanies the link in the text, or the
+external-link arrow.
+The author’s title follows when supplied.
 
 **The mark** is the [icon catalog](design-system-icons.md#git-and-github-objects)’s for
 the object: a pull request’s state glyph only where its data gives the state, and the

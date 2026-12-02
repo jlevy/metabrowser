@@ -255,11 +255,14 @@ def test_no_file_or_folder_is_called_missing() -> None:
     for rest in held:
         assert "missing" not in (rest["known"] or {}), rest
         assert "missing" not in (rest["summary"] or {}), rest
-    for rest in unlisted:
-        same_kind = [
-            other for other in listed if other["subject"]["opens"] == rest["subject"]["opens"]
-        ]
-        assert all(rest["summary"] == other["summary"] for other in same_kind), rest
+    assert any(rest["summary"] is not None for rest in unlisted), unlisted
+
+
+def test_file_metadata_uses_the_view_size_and_age_when_available() -> None:
+    summaries = _session()["summaries"]
+    assert summaries["a file the served tree holds"]["summary"] == {"detail": "48 B · 1d ago"}
+    assert summaries["a file of a pinned revision"]["summary"] == {"detail": "48 B"}
+    assert summaries["a file the served folder lacks"]["summary"] is None
 
 
 def test_every_read_is_one_the_app_makes_from_the_cache() -> None:
@@ -282,8 +285,14 @@ def test_every_read_is_one_the_app_makes_from_the_cache() -> None:
         method, url = line.split(" ", 1)
         address = urlsplit(url)
         assert method == "GET", line
-        assert address.path in readable or address.path.startswith("/api/git/commit/"), line
+        assert (
+            address.path in readable
+            or address.path.startswith("/api/git/commit/")
+            or address.path == "/api/file"
+        ), line
         assert "refresh" not in address.path, line
+        if address.path == "/api/file":
+            assert parse_qs(address.query).get("metadata") == ["1"], line
         if address.path == "/api/plugin/github/pull":
             assert parse_qs(address.query).get("warm") == ["1"], line
     assert session["aborted"] == []

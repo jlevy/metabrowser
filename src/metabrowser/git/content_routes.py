@@ -2279,12 +2279,13 @@ async def _git_revision_file(
     # command that prints the time asks `?ages=1`, which makes `--api` wait for one).
     ages = file_ages_service().peek(subject.command_target, subject.commit_oid)
     wire = request.query_params.get("path", "")
+    metadata = request.query_params.get("metadata") == "1"
     try:
         path, inner = split_git_container_wire(wire)
     except GitPathError:
         return _json(_NOT_FOUND, status_code=404)
     if inner:
-        if inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
+        if metadata or inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
             return _json(_NOT_FOUND, status_code=404)
         try:
             entry = await resolve_git_blob_entry(subject.tree_source, path)
@@ -2309,6 +2310,8 @@ async def _git_revision_file(
             if followed is None:
                 return _json(_NOT_FOUND, status_code=404)
             entry = followed
+        if metadata and (entry.is_tree or entry.is_gitlink):
+            return _json(_NOT_FOUND, status_code=404)
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
@@ -2326,6 +2329,8 @@ async def _git_revision_file(
             return _json(_NOT_FOUND, status_code=404)
         source = subject.tree_source
         size = entry.size if entry.size is not None else (await source.object_info(entry.oid)).size
+        if metadata:
+            return _json(_with_requested_path({"size": size}, entry, path, ages))
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
                 request, source, entry, size, requested=path, wire=wire, ages=ages

@@ -215,15 +215,14 @@ async function registeredBeforeTheBundle() {
 
 /**
  * The first rest on a plain folder's page: it loads the bundle, and the card of the link the
- * pointer rests on comes up on it for that rest, the tooltip's own delay after the load. Then
- * the outside link's card, the module's own from then on.
+ * pointer rests on comes up once its file summary settles. Then the outside link's card.
  */
 async function theFirstRestLoadsIt() {
   const page = folderPage();
   const { anchors } = page.markdown("the README", GUIDE, DOCS, ELSEWHERE, MAIL);
   await page.point(1000, anchors[GUIDE.name]);
   await page.look(1000 + LOAD_MS + page.appearDelay - 1);
-  const guide = await page.look(1000 + LOAD_MS + page.appearDelay + 20);
+  const guide = await page.look(1570);
   assert(
     guide?.startsWith("docs/guide.md") && guide.includes("How to start"),
     `the first rest showed no card for its link: ${guide}`,
@@ -275,7 +274,7 @@ async function leftDuringTheLoad() {
   assert(seen(page.log).length === 0, "a rest the pointer left showed its card");
   const before = page.log.length;
   await page.point(1000, anchors[GUIDE.name]);
-  const card = await page.look(1400);
+  const card = await page.look(1570);
   assert(card?.startsWith("docs/guide.md"), `the next rest showed no card: ${card}`);
   assert(!page.log.slice(before).some((entry) => entry.load), "the next rest loaded it again");
   return page.log;
@@ -294,7 +293,7 @@ async function pressedDuringTheLoad() {
   assert(seen(page.log).length === 0, "a rest the reader pressed showed its card");
   await page.point(1000, page.body);
   await page.point(1200, anchors[GUIDE.name]);
-  const card = await page.look(1600);
+  const card = await page.look(1770);
   assert(card?.startsWith("docs/guide.md"), `the rest after the press showed no card: ${card}`);
   return page.log;
 }
@@ -315,7 +314,7 @@ async function forgottenAndDisposedBeforeTheLoad() {
   await page.look(800);
   assert(!page.log.some((entry) => entry.load), "a rest on a disposed document's link loaded it");
   await page.point(1000, first.anchors[GUIDE.name]);
-  const guide = await page.look(1400);
+  const guide = await page.look(1570);
   assert(guide?.startsWith("docs/guide.md"), `a registered link had no card: ${guide}`);
   await page.point(1600, first.anchors[ELSEWHERE.name]);
   await page.look(2000);
@@ -431,7 +430,7 @@ async function aTouch() {
   assert(seen(page.log).length === 0, "a touch showed a card");
   await page.point(1000, page.body, "touch");
   await page.point(1200, anchors[GUIDE.name]);
-  const card = await page.look(1600);
+  const card = await page.look(1770);
   assert(
     card?.startsWith("docs/guide.md"),
     `the pointer's rest after a touch had no card: ${card}`,
@@ -547,7 +546,8 @@ async function registeredDuringAndAfterTheLoad() {
   await page.point(0, first.anchors[GUIDE.name]);
   await page.clock.to(20);
   const during = page.markdown("the changelog", DOCS);
-  await page.look(400);
+  const guide = await page.look(595);
+  assert(guide?.startsWith("docs/guide.md"), `the first link showed ${guide}`);
   page.log.push({ at: page.clock.now, listeners: listeners() });
   const later = new FakeElement("a", ELSEWHERE.name, { href: ELSEWHERE.href });
   later.append(ELSEWHERE.name);

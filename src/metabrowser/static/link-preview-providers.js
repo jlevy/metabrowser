@@ -9,8 +9,8 @@
 // what its data gives: a pull request's title and state from the catalog's exact-number
 // search, a stack's top member and size from the stacks snapshot, a commit's subject,
 // author, and age from the Commits panel's own detail cache, a folder's totals from what the
-// page already holds, and nothing for a file or the list. Only a commit's card says its
-// object is missing: nothing the page holds lists every file a link can open (`knownPath`).
+// page already holds, and a file's size and age from the metadata view of its envelope.
+// File cards omit missing notices because the page's catalog covers only some paths.
 // A prefetch starts what the click opens: the page's plugin assets, a pull request's record,
 // a commit prepared as a hover on its row prepares it, and a file's or folder's View on
 // GitHub answer.
@@ -21,9 +21,8 @@
 // commit's for as long as the Commits panel keeps it, and a folder's never, since the page's
 // own state answers at once. What is kept is bounded.
 //
-// Every read is one the app already makes for that object, from the cache alone: none asks
-// GitHub, fetches from origin, or counts a view, and none is aborted, since an aborted
-// request counts against the page's `fetch_aborts` budget. A file's body is not prefetched:
+// Reads use local metadata and repository caches. They do not contact GitHub, count a
+// view, or abort a request. A file's body is not prefetched:
 // the tree's hover prefetch has no seam a link can call within the startup scripts' budget
 // (the plan's Follow-ups).
 
@@ -57,6 +56,7 @@
   /**
    * @template S
    * @typedef {{
+   *   waitForSummary?: boolean,
    *   summary(subject: S, how: {mb: Sdk}): Promise<Summary | null>,
    *   known(subject: S, how: {mb: Sdk}): Summary | null,
    *   prefetch(subject: S, how: {mb: Sdk}): Promise<void>,
@@ -458,8 +458,7 @@
   /**
    * A folder's file count and size where the tree has totaled it, from the page's own state
    * at the moment it is asked, so nothing is read or kept and the card says what the tree
-   * holds now; nothing for a file, whose type is its mark's to say (`fileTypeIcon`) and its
-   * name's extension, so no line repeats it.
+   * holds now. A file's metadata is read when the pointer rests on its link.
    *
    * No card says a file or folder is missing, because nothing the page holds is every path
    * a link can open, so the absence of one from it proves nothing. A served folder's Quick
@@ -492,8 +491,32 @@
    * @param {{mb: Sdk}} how
    * @returns {Promise<Summary | null>}
    */
-  function summarizePath(subject, how) {
-    return Promise.resolve(knownPath(subject, how));
+  async function summarizePath(subject, how) {
+    if (subject.kind === "folder") {
+      return knownPath(subject, how);
+    }
+    const { mb } = how;
+    try {
+      const response = await window.fetch(
+        `/api/file?path=${encodeURIComponent(servedPath(subject))}&metadata=1`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        return null;
+      }
+      const { size, mtime } = /** @type {{size?: unknown, mtime?: unknown}} */ (
+        await response.json()
+      );
+      const bytes = typeof size === "number" && Number.isFinite(size) ? mb.formatSize(size) : "";
+      const age =
+        typeof mtime === "number" && Number.isFinite(mtime)
+          ? mb.formatAge(mtime, { style: "relative" }).label
+          : "";
+      const detail = [bytes, age].filter(Boolean).join(" · ");
+      return detail ? { detail } : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -626,7 +649,7 @@
     prefetch: prefetchCommitPage,
   });
   const path = { summary: summarizePath, known: knownPath, prefetch: prefetchPathPage };
-  registry.provide("file", path);
+  registry.provide("file", { ...path, waitForSummary: true });
   registry.provide("folder", path);
   registry.provide("pulls", {
     summary: summarizePulls,
