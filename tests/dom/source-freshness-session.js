@@ -754,6 +754,7 @@ async function runDeadlines() {
 }
 
 async function run() {
+  await runDeadlines();
   await checkMountedFooter();
   const steps = [];
   // The steps of a page's own ask, printed under the `asks` argument: one transcript of
