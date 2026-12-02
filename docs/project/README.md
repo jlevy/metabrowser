@@ -74,6 +74,10 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
+  a draft for leading the README with the scripted demo video, kept small in the tree
+  and declared by digest, with the full-resolution MP4 attached to the release that
+  records it
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
   a draft for a second, native fdu provider built after fdu’s own fixes land, with no
   compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
