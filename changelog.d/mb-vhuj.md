@@ -4,3 +4,6 @@
   newly drawn row’s line at once rather than after the page’s own reads.
 - A pull request selected in Quick Search now opens with its guide and changes already
   drawn: the selection warms its page before Enter.
+- The first pull request opened after the server starts no longer shows its guide
+  loading: listing a GitHub repository’s pull requests now readies what a pull request’s
+  page needs (the code that reads guides and the Markdown renderer) in the background.

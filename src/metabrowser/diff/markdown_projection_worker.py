@@ -718,6 +718,12 @@ def serve_pages() -> None:
     _SERVING.pages = True
 
 
+def serving_pages() -> bool:
+    """Whether this process serves pages (:func:`serve_pages`)."""
+
+    return _SERVING.pages
+
+
 def start_for_pages() -> None:
     """Start the child ahead of the documents a page will ask for, on this event loop,
     when this process serves pages; a one-shot command never pays for it."""

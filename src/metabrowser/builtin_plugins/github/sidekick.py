@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
 import re
 from functools import partial
@@ -40,7 +41,7 @@ from typing import TYPE_CHECKING, Any, Final
 from starlette.responses import JSONResponse, Response
 
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
-from metabrowser.diff.markdown_projection_worker import start_for_pages
+from metabrowser.diff.markdown_projection_worker import serving_pages, start_for_pages
 from metabrowser.http_caching import matches_if_none_match
 from metabrowser.source import get_source_session
 from metabrowser.source_routes import PIN_HEADER, pin_changed_response
@@ -288,6 +289,47 @@ async def pull_markdown_handler(request: Request) -> Response:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
     status_code, body = answer
     return JSONResponse(body, status_code=status_code, headers=_NO_STORE)
+
+
+# What a pull request's page needs that the list does not, readied apart from any request
+# the first time a GitHub repository's list is read in a process that serves pages: these
+# modules imported and the guide's validator built (`guided_review.warm`) in a worker
+# thread, and the Markdown child started. Each handler still imports what it needs, which
+# then finds it loaded. Measured 2026-12-01 on a fresh server over the quick demo's cache,
+# at a load average of 20 to 59: the first `guided-review` read took 0.39 to 1.35 s and the
+# next ones 3 to 90 ms, and the guide showed its skeleton for 0.35 s in the demo though the
+# cache held it. With the modules warm it took 0.47 to 0.80 s; with the validator and the
+# child too, 0.12 to 0.14 s, the rest that pull's own parse, which the page's guide
+# read-ahead does (`warmGuide`).
+_PAGE_MODULES: Final = (
+    "metabrowser.builtin_plugins.github.guided_review",
+    "metabrowser.builtin_plugins.github.pull_markdown",
+    "metabrowser.builtin_plugins.github.pull_rendered_diff",
+    "metabrowser.builtin_plugins.github.pull_size",
+    "metabrowser.builtin_plugins.github.pull_timeline",
+)
+_page_modules: list[asyncio.Future[None]] = []
+
+
+def _import_page_modules() -> None:
+    for name in _PAGE_MODULES:
+        # A module that fails to import fails the request that needs it, which says why.
+        with contextlib.suppress(ImportError):
+            importlib.import_module(name)
+    from metabrowser.builtin_plugins.github.guided_review import warm
+
+    warm()
+
+
+def _warm_page_modules() -> None:
+    """Import `_PAGE_MODULES` in a worker thread and start the Markdown child, once per
+    process that serves pages: a one-shot `--api` read opens no page after it."""
+    if serving_pages() and not _page_modules:
+        _page_modules.append(asyncio.get_running_loop().run_in_executor(None, _import_page_modules))
+        # A guide's notes render in the Markdown child, as a page's texts do. A pull read
+        # starts it (`snapshot` above), but a page opened from the list may ask for its
+        # guide first.
+        start_for_pages()
 
 
 async def guided_review_handler(request: Request) -> Response:
@@ -802,6 +844,8 @@ async def pulls_handler(request: Request) -> Response:
     await _resolve(request)
     view = list_view(request.app, window.name)
     envelope = await asyncio.to_thread(pull_list_envelope, view, window)
+    if envelope["reason"] != "not_github":
+        _warm_page_modules()
     etag = envelope_etag(envelope, window)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
