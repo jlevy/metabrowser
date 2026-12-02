@@ -1,0 +1,3 @@
+[submodule "vendor/vidtk"]
+	path = vendor/vidtk
+	url = https://github.com/jlevy/vidtk
