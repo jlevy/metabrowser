@@ -412,16 +412,19 @@ export function resolveVideo(file, block = {}, overrides = {}) {
   }
   if (camera === undefined) {
     camera = frame === true ? "window-frame" : DEFAULT_CAMERA.macos;
-  } else if (frame !== undefined) {
-    if (!camera.startsWith("window")) {
-      throw new Error(
-        `${name}: frame needs a window camera, and ${camera} is not one; ` +
-          "use window or window-frame, or drop frame",
-      );
-    }
-    if (camera.startsWith("window-frame") !== frame) {
-      throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
-    }
+  } else if (frame === true && !camera.startsWith("window")) {
+    // Only a frame needs a window camera: no frame agrees with a camera that draws none, as
+    // make.mjs's `--no-frame` beside the snapshot camera does.
+    throw new Error(
+      `${name}: frame needs a window camera, and ${camera} is not one; ` +
+        "use window or window-frame, or drop frame",
+    );
+  } else if (
+    frame !== undefined &&
+    camera.startsWith("window") &&
+    camera.startsWith("window-frame") !== frame
+  ) {
+    throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
   }
   return { backend, camera, frame: camera.startsWith("window-frame"), overlays, output, still };
 }

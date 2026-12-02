@@ -309,6 +309,25 @@ describe("resolveVideo", () => {
     );
   });
 
+  test("takes no frame with a camera that draws none, as make.mjs passes it to take.mjs", () => {
+    // make.mjs resolves the video, then hands take.mjs its camera and `--no-frame`.
+    const video = resolveVideo(
+      "/x/a.yaml",
+      { backend: "chrome" },
+      {
+        backend: "macos",
+        camera: "snapshot",
+        frame: false,
+      },
+    );
+    assert.equal(video.camera, "snapshot");
+    assert.equal(video.frame, false);
+    assert.throws(
+      () => resolveVideo("/x/a.yaml", { backend: "macos", camera: "snapshot", frame: true }),
+      /frame needs a window camera/,
+    );
+  });
+
   test("refuses an output that is not a file name", () => {
     assert.throws(() => resolveVideo("/x/a.yaml", {}, { output: "a/b" }), /not a file name/);
   });
