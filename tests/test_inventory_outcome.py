@@ -1,6 +1,6 @@
 """Every inventory consumer answers a read it cannot serve now with one typed outcome.
 
-`metabrowser/inventory_moved.py` defines the two: a moved version, which a client retries
+`metabrowser/inventory_outcome.py` defines the two: a moved version, which a client retries
 shortly, and an unavailable inventory, which carries no retry hint. A route answers 503
 with a stable body and, where there is one, ``Retry-After``; ``/api/events`` asks for a
 resync instead of failing its stream, and so does the event bus for a change it cannot
@@ -51,7 +51,7 @@ from metabrowser.inventory_engine.contract import (
     RefreshRequest,
     VersionUnavailableError,
 )
-from metabrowser.inventory_moved import INVENTORY_RETRY_AFTER_S, InventoryOutcome
+from metabrowser.inventory_outcome import INVENTORY_RETRY_AFTER_S, InventoryOutcome
 from tests.golden_harness import run_metab
 from tests.inventory_harness import inventory_harness
 

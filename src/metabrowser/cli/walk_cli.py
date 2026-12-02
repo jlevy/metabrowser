@@ -22,7 +22,7 @@ from metabrowser.inventory_engine.contract import (
     QueryWorkLimitError,
     parse_inventory_path,
 )
-from metabrowser.inventory_moved import inventory_outcome
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.settings import RECENT_WINDOW_SECONDS
 from metabrowser.tree_filter import TreeFilter, parse_recency, parse_types
 from metabrowser.walk import (
@@ -123,7 +123,7 @@ def run_walk(
             # Not a failure to serve, and not an outcome (`inventory_outcome`).
             raise
         except InventoryContractError as error:
-            # The route's typed 503, as this command says it (inventory_moved.py).
+            # The route's typed 503, as this command says it (inventory_outcome.py).
             raise CLIError(inventory_outcome(error).message()) from error
 
 

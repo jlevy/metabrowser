@@ -129,10 +129,10 @@ Exhausted retries fail the request with `VersionUnavailableError`; a complete co
 never substitutes a partial first page.
 The host answers that error, and the same error from an unpinned read such as the
 rollup’s fallback, as the retryable outcome `inventory_version_moved` that
-`inventory_moved.py` defines: a route answers 503 with `Retry-After`, the event stream
+`inventory_outcome.py` defines: a route answers 503 with `Retry-After`, the event stream
 asks for a resync, and `metab --walk` stops with a typed error.
 Every other inventory error is `inventory_unavailable`, with no retry hint
-(`tests/test_inventory_moved.py`, `tests/golden/cli-api-inventory-moved.txt`). The
+(`tests/test_inventory_outcome.py`, `tests/golden/cli-api-inventory-moved.txt`). The
 protocol does not promise indefinite retention: a provider states its own eviction
 policy, and an unrelated old version-pinned request may expire.
 

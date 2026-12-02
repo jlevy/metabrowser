@@ -55,7 +55,7 @@ the Git, cache, source, and identity route tables, and each plugin’s routes.
 [Views, Models, and Routes](arch-views-models-routes.md) indexes them.
 Three kinds of typed failure have application-wide handlers: an exhausted provider work
 bound is `503 inventory_query_limit`; every other inventory error is a `503` with one of
-the outcome codes `inventory_moved.py` defines, `inventory_version_moved` with a short
+the outcome codes `inventory_outcome.py` defines, `inventory_version_moved` with a short
 `Retry-After` or `inventory_unavailable` with none; and a capability the active subject
 lacks is `409 unsupported_for_subject`. The inventory handler is registered for
 `InventoryContractError`, so an inventory error added later is typed too

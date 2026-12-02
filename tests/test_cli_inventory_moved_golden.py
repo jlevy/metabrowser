@@ -5,10 +5,10 @@ a tryscript subprocess: nothing a fixture writes holds the inventory moving for 
 the length of one request, and the application has no switch that would, nor should
 it. Nor can a fixture close a served inventory under a running request. So this
 transcript runs ``metab`` in process, as the other ``.txt`` goldens do, with the selected
-provider behind `tests/test_inventory_moved.py`'s `FaultingBackend`, which fails the
+provider behind `tests/test_inventory_outcome.py`'s `FaultingBackend`, which fails the
 reads each consumer makes. What it pins is everything a caller sees of both outcomes:
 each route's 503 status and body, and the command-line error and exit status.
-`tests/test_inventory_moved.py` asserts the ``Retry-After`` header, which ``--api`` does
+`tests/test_inventory_outcome.py` asserts the ``Retry-After`` header, which ``--api`` does
 not print, and the event stream's resync.
 """
 
@@ -24,7 +24,7 @@ from metabrowser.inventory_engine.contract import (
     ReadRequest,
 )
 from tests.golden_harness import block, check_golden, normalize_console, quoted, run_metab
-from tests.test_inventory_moved import (
+from tests.test_inventory_outcome import (
     build_moved_fixture,
     closed,
     moved,

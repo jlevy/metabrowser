@@ -129,7 +129,7 @@ from metabrowser.inventory_engine.runtime import (
     inventory_provider_from_environment,
 )
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
-from metabrowser.inventory_moved import inventory_outcome
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.settings import (
     DEFAULT_EXECUTOR_WORKERS,
     INDEX_PROGRESS_UPDATE_FILES,
@@ -479,7 +479,7 @@ class _EventBus:
         The inventory could not answer the rereads a change needs, because its version
         moved past the read or it is no longer served. Neither is the relay's own
         failure, and the connections cannot be brought level without those reads, so they
-        resync now, with the outcome's code as the reason (inventory_moved.py), and the
+        resync now, with the outcome's code as the reason (inventory_outcome.py), and the
         relay carries on with the next change.
         """
 
@@ -780,7 +780,7 @@ async def _stream_events(
         # inventory is no longer served, so this connection has no coherent starting
         # point. The response has already started, so instead of failing it, ask for a
         # fresh snapshot the way every other gap does, with the outcome's code as the
-        # reason: the browser reconnects with its own backoff (inventory_moved.py).
+        # reason: the browser reconnects with its own backoff (inventory_outcome.py).
         LOG.info("sse: snapshot unavailable client=%s; requesting resync: %s", client_str, error)
         reason = inventory_outcome(error).value
         yield encode_sse(EventEnvelope(id=0, event=FsResyncRequired(reason=reason)))

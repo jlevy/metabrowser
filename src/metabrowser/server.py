@@ -193,7 +193,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
-from metabrowser.inventory_moved import InventoryOutcome, inventory_outcome
+from metabrowser.inventory_outcome import InventoryOutcome, inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -4059,7 +4059,7 @@ async def api_file(request: Request) -> JSONResponse | Response:
         return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
     except InventoryContractError:
         # A folder's envelope reads the inventory; what it cannot read now is the typed
-        # 503 every route answers (`inventory_moved.py`), not a degraded render.
+        # 503 every route answers (`inventory_outcome.py`), not a degraded render.
         raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
@@ -6306,7 +6306,7 @@ async def _inventory_outcome_response(
 
     Registered for `InventoryContractError`, so every inventory error a route meets has
     a typed answer, and one added later has one too: a moved version and an unavailable
-    inventory each answer their own code, with the retry hint `inventory_moved.py` gives
+    inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
     it. `QueryWorkLimitError` has its own handler, which the application finds first
     because its class is the more specific.
     """
