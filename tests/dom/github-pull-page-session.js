@@ -1228,7 +1228,8 @@ async function main() {
   steps.push(await background.step("the reader stayed: it asks", async () => background.fireAsk()));
 
   // A page left open keeps refreshing: once its refresh has landed and the record goes stale
-  // again, it asks again at once, saying it is refreshing and offering nothing to press.
+  // again, it asks again at once, offering nothing to press. Stale by the clock alone, with
+  // nothing saying GitHub changed it, the refresh is not news, and the page says nothing.
   const leftOpen = createPage(runtime, { number: 7, tab: "", brief: true });
   /** Printed with the second part: tryscript compiles one block's output as one regex. */
   const leftOpenStory = [];
@@ -1248,10 +1249,10 @@ async function main() {
     leftOpen.fire(),
   );
   assert(
-    wentStale.paint.revalidating === true &&
+    wentStale.paint.revalidating !== true &&
       wentStale.paint.canRefresh === false &&
-      wentStale.paint.freshness === "Refreshing…",
-    `a page left open went stale without refreshing: ${JSON.stringify(wentStale.paint)}`,
+      wentStale.paint.freshness === null,
+    `a page left open went stale and said a refresh that is no news: ${JSON.stringify(wentStale.paint)}`,
   );
   leftOpenStory.push(wentStale);
   leftOpen.server.refresh.push({
@@ -1382,11 +1383,12 @@ async function main() {
   const overdueRead = await probing.step("past its full read the poll reads it stale", async () =>
     probing.fire(),
   );
+  // Overdue by the clock alone, its refresh is no news: nothing is said, and nothing offered.
   assert(
     overdueRead.paint?.status === "stale" &&
-      overdueRead.paint.revalidating === true &&
+      overdueRead.paint.revalidating !== true &&
       overdueRead.paint.canRefresh === false,
-    `an overdue record did not paint as revalidating: ${JSON.stringify(overdueRead)}`,
+    `an overdue record did not paint as quietly refreshing: ${JSON.stringify(overdueRead)}`,
   );
   assert(
     probing.askDelay() === 0,

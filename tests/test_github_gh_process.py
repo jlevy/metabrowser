@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -34,14 +34,16 @@ def test_a_cancelled_read_reaps_a_child_still_spawning(monkeypatch: pytest.Monke
         children: list[asyncio.subprocess.Process] = []
 
         async def paused_spawn(*_args: str, **kwargs: Any) -> asyncio.subprocess.Process:
-            child = await real_spawn(sys.executable, "-c", "import time; time.sleep(60)", **kwargs)
+            child = await real_spawn(*_args, **kwargs)
             children.append(child)
             started.set()
             await return_child.wait()
             return child
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", paused_spawn)
-        reader = asyncio.create_task(gh.gh_api(_PATH))
+        reader = asyncio.create_task(
+            gh._run(["-c", "import time; time.sleep(60)"], timeout_s=20, max_bytes=1024)
+        )
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
             reader.cancel()
@@ -127,3 +129,64 @@ def test_gh_request_fields_are_not_variables(monkeypatch: pytest.MonkeyPatch, na
     monkeypatch.setattr(gh, "_run", launch)
     with pytest.raises(ValueError, match="invalid GraphQL variable name"):
         asyncio.run(gh.gh_graphql("query Q { a }", {name: "M"}))
+
+
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin guardian cleanup")
+@pytest.mark.parametrize("failure", ["timeout", "cancel"])
+def test_guarded_cleanup_with_both_output_pipes_paused(
+    failure: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from metabrowser.git import darwin_group
+
+    monkeypatch.setattr(darwin_group, "COMPLETION_TIMEOUT_S", 2.0)
+    program = """
+import os, threading
+def fill(fd):
+    block = b'x' * (16 * 1024)
+    while True:
+        os.write(fd, block)
+threading.Thread(target=fill, args=(2,), daemon=True).start()
+fill(1)
+"""
+
+    async def scenario() -> None:
+        streams: list[asyncio.StreamReader] = []
+        fail = asyncio.Event()
+
+        both_paused = asyncio.Event()
+        original_feed = asyncio.StreamReader.feed_data
+
+        def observe_pause() -> None:
+            if len(streams) == 2 and all(cast("Any", stream)._paused for stream in streams):
+                both_paused.set()
+
+        def feed(stream: asyncio.StreamReader, data: bytes) -> None:
+            original_feed(stream, data)
+            observe_pause()
+
+        monkeypatch.setattr(asyncio.StreamReader, "feed_data", feed)
+
+        async def blocked(stream: asyncio.StreamReader, *_: Any, **__: Any) -> Any:
+            streams.append(stream)
+            observe_pause()
+            await fail.wait()
+            raise TimeoutError
+
+        monkeypatch.setattr(gh, "_read_capped", blocked)
+        asking = asyncio.create_task(
+            gh._run_in(sys.executable, ["-c", program], cwd=None, timeout_s=45, max_bytes=1024)
+        )
+        await asyncio.wait_for(both_paused.wait(), timeout=20)
+        if failure == "cancel":
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+        else:
+            fail.set()
+            with pytest.raises(gh.GhError, match="did not answer"):
+                await asking
+        assert all(stream.at_eof() for stream in streams)
+        assert "not confirmed" not in caplog.text
+
+    asyncio.run(scenario())

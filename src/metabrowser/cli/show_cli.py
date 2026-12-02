@@ -18,7 +18,7 @@ import os
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import typer
 
@@ -378,6 +378,27 @@ def _pull_display_state(pull: dict[str, Any]) -> str:
     return str(pull.get("state"))
 
 
+def _refusal(display_path: str, response: ApiResponse) -> str:
+    """Why *display_path* has no envelope to show, from the answer that refused it.
+
+    A typed 503, such as an inventory that cannot be read now
+    (`metabrowser.inventory_outcome`) or a query over its work bound, says so in its
+    body's ``code`` and ``error``, which name what happened rather than the selection;
+    the code is read from the body, so a typed answer this command does not know is
+    reported the same way. Any other refusal is a selection the browser cannot open.
+    """
+
+    if response.status_code == 503:
+        with suppress(ValueError):
+            body = response.json()
+            if isinstance(body, dict):
+                fields = cast("dict[str, object]", body)
+                code, error = fields.get("code"), fields.get("error")
+                if isinstance(code, str) and isinstance(error, str):
+                    return f"{display_path}: {code}: {error}"
+    return f"{display_path} is not a selection the browser can open (HTTP {response.status_code})"
+
+
 def _display_selection(path: str) -> str:
     """Return a terminal-safe spelling for one native or route selection."""
 
@@ -648,9 +669,7 @@ async def _ashow_prepared(
     if response.incomplete:
         raise CLIError(f"{display_path} failed mid-response; the model below would be truncated")
     if response.status_code != 200:
-        raise CLIError(
-            f"{display_path} is not a selection the browser can open (HTTP {response.status_code})"
-        )
+        raise CLIError(_refusal(display_path, response))
 
     try:
         payload = response.json()

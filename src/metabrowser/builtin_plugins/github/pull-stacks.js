@@ -595,6 +595,10 @@ export function createStackController(deps) {
   let timer = null;
   /** @type {AbortController | null} */
   let owner = null;
+  // The read ahead on its way (`readAhead`), which a pause leaves to finish: it is one cache
+  // read, and abandoned it would show as a failed request.
+  /** @type {AbortController | null} */
+  let readingAhead = null;
   let epoch = 0;
   let askedAt = Number.NEGATIVE_INFINITY;
   let freshUntil = 0;
@@ -610,7 +614,9 @@ export function createStackController(deps) {
   }
   function pause() {
     epoch += 1;
-    owner?.abort();
+    if (owner !== readingAhead) {
+      owner?.abort();
+    }
     owner = null;
     clearTimer();
   }
@@ -710,6 +716,43 @@ export function createStackController(deps) {
       }
     }
   }
+  /**
+   * The snapshot the server holds, read once for a reader that reads ahead while no reader
+   * is shown: a hidden Pulls tab orders its rows by stack, so the rows it asks for ahead are
+   * the ones it draws when shown. It reads the cache only, asks for no refresh, which may
+   * read GitHub, and schedules nothing; a reader shown later polls as usual. In the quick
+   * demo the hidden tab, without stacks, asked for rows that stacks then moved out of view,
+   * and the rows that moved in pended at P while the lane listed them (2026-12-01).
+   */
+  async function readAhead() {
+    if (live() || owner !== null || envelope !== null || !deps.isVisible()) {
+      return;
+    }
+    const mine = new AbortController();
+    owner = mine;
+    readingAhead = mine;
+    try {
+      const answer = await deps.request("GET", "/api/plugin/github/stacks", {
+        etag,
+        signal: mine.signal,
+      });
+      // Held unless a reader's own read held one first.
+      if (envelope === null && answer.status === 200 && isEnvelope(answer.body)) {
+        etag = answer.etag;
+        hold(answer.body);
+      }
+    } catch {
+      // Enrichment failure never replaces core PR data; a reader shown later reads again.
+    } finally {
+      readingAhead = null;
+      if (owner === mine) {
+        owner = null;
+        if (live()) {
+          void read();
+        }
+      }
+    }
+  }
   function visibilityChanged() {
     if (live()) {
       void read();
@@ -718,12 +761,16 @@ export function createStackController(deps) {
     }
   }
   return Object.freeze({
-    /** @param {(index: StackIndex) => void} notify @param {boolean} [shown] */
-    watch(notify, shown = true) {
+    /**
+     * @param {(index: StackIndex) => void} notify
+     * @param {boolean} [shown]
+     * @param {boolean} [ahead] Read the held snapshot once while hidden (`readAhead`).
+     */
+    watch(notify, shown = true, ahead = false) {
       const reader = { shown, notify };
       readers.add(reader);
       notify(index);
-      void read();
+      void (ahead && !live() ? readAhead() : read());
       return Object.freeze({
         /** @param {boolean} shown */
         setShown(shown) {
@@ -752,8 +799,9 @@ let unwatch = null;
 /** Browser adapter, shared by every page/panel in this repository's shell.
  * @param {(index: StackIndex) => void} notify
  * @param {boolean} [shown]
+ * @param {boolean} [ahead] A hidden reader that reads ahead reads the held snapshot once.
  */
-export function watchStacks(notify, shown = true) {
+export function watchStacks(notify, shown = true, ahead = false) {
   shared ??= createStackController({
     async request(method, route, options) {
       const response = await fetch(route, {
@@ -784,7 +832,7 @@ export function watchStacks(notify, shown = true) {
     document.addEventListener("visibilitychange", changed);
     unwatch = () => document.removeEventListener?.("visibilitychange", changed);
   }
-  const reader = shared.watch(notify, shown);
+  const reader = shared.watch(notify, shown, ahead);
   let disposed = false;
   return Object.freeze({
     setShown: reader.setShown,

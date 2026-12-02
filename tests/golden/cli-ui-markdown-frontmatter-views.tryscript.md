@@ -95,7 +95,24 @@ $ node tests/dom/markdown-frontmatter-views-session.js
   "standalone": "@pin:notes/data.yaml",
   "excerpt": "Source",
   "unavailableExcerpt": "@pin:article.md",
-  "staleTabReplyDiscarded": true
+  "staleTabReplyDiscarded": true,
+  "scrollportTabStop": {
+    "defaultPanel": true,
+    "unavailablePanel": true,
+    "focusesScrollport": true
+  },
+  "pendingScrollportFocus": {
+    "Tree": {
+      "ready": "scrollport",
+      "movedAway": "outside",
+      "failed": "panel"
+    },
+    "Source": {
+      "ready": "scrollport",
+      "movedAway": "outside",
+      "failed": "panel"
+    }
+  }
 }
 ? 0
 ```

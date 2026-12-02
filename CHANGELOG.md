@@ -6,6 +6,81 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.15.0
+
+- Skip work on closed Folder Overview Details during indexing.
+  When opened, Details shows the latest file-type totals and continues updating with the
+  scan.
+
+- Frontmatter Tree and Source fit short excerpts to their content and scroll longer
+  excerpts within the pane.
+  Tree opens at the document’s top-level fields, and Source supports horizontal
+  scrolling for long lines.
+
+- Size inline code to match its surrounding Markdown text in headings, prose, tables,
+  and rendered comparisons.
+
+- Display valid YAML dates and timestamps in Values and Tree and preserve their exact
+  tokens in Source.
+
+- Speed up Quick Search for filenames in large repositories by rejecting impossible
+  matches before ranking and removing timer delays between scan chunks.
+
+- Use regular text for YAML and JSON keys in Source and syntax-highlighted diffs,
+  matching Values and Tree.
+  Rendered YAML code fences use regular text for plain keys.
+
+- Markdown Frontmatter and structured code fences use keyboard-accessible Values, Tree,
+  and Source tabs.
+
+- Markdown Frontmatter opens in Values and keeps the first draw short.
+  Choose More to reveal additional fields.
+  Values, Tree, and Source share the same vertical spacing.
+
+- Values copy controls stay at the top of each field when long keys and values wrap.
+
+- Markdown Diagnostics uses the same Field and Value table styling as Frontmatter.
+
+- Rendered Markdown and other links that use the shared GitHub destination icons now
+  place the icon before the link label.
+
+- Use the shared Frontmatter disclosure and Field/Value table in rendered Markdown
+  diffs, keeping additions and removals visible in Diff.
+
+- Fix native macOS folder windows refusing fullscreen from the green window button and
+  View > Enter Full Screen.
+
+- Fit initial structured expansion to a row budget, with shorter previews in Markdown
+  frontmatter Values and structured fences.
+  Reusable renderers accept an `initialExpansion` row budget and depth limit.
+
+- Give Pull, Commit, and Stack overview metadata one consistent vertical rhythm,
+  including labels, change tallies, and wrapped commit references.
+
+- Show the abbreviated value only while a YAML or JSON Values branch is collapsed.
+  Use the regular text color for keys in Values and Tree, and remove duplicate Values
+  row tooltips.
+
+- Share expand and collapse motion across structured values, Markdown disclosures, file
+  details, logs, and diffs.
+  Respect reduced motion and keep large branches responsive.
+
+- Use regular-weight keys and bold scalar values in structured Tree and Values views.
+
+- Give nested rows in the YAML and JSON Values view consistent indentation and align
+  continuation controls with the rows they extend.
+
+- Click a YAML or JSON Values preview, count, or chevron to expand it in place.
+  Small branches show all their rows.
+  Larger branches start with up to 16 rows.
+  More keeps those rows and adds up to their current number on each press.
+  Collapsed previews use the source format and share the Tree’s syntax colors.
+
+- Place source and loading actions beside their notices.
+
+- The macOS app now requires `metab` 0.14.0 or later.
+  Its PDF preview can open files in their default Mac app with this runtime.
+
 ## 0.14.0
 
 - Keep the compact Folder Overview treemap responsive while the folder is indexing and

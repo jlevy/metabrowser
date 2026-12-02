@@ -20,8 +20,9 @@
 // When it is read, and what it costs:
 //
 // - Only for the stacks whose rows the list draws, its rows in view and the window's overscan,
-//   one at a time, each when the browser is idle, and only once no comparison is being read,
-//   so a page's own read goes first (`keep.quiet`), as the comparison warmer's are.
+//   one at a time, each within a frame of its heading's drawing (`LINE_IDLE_TIMEOUT_MS`,
+//   pulls-panel.js), beside any comparison a page is reading rather than behind it, as the
+//   rows' lines are (row-lines.js).
 // - Once as the list draws it: its members and each member's head as the catalog's rows report
 //   it, a member the list holds no row of taken as unchanged (`sameStack`), so switching
 //   filters reads nothing again. It is read again, never on a timer (review of #484, A2):
@@ -247,6 +248,9 @@ export function createStackLines(deps) {
   /** The stacks the list last drew, in its order, and its repository. */
   /** @type {{stacks: StackMembers[], source: string | null}} */
   let drawn = { stacks: [], source: null };
+  /** The stacks of the rows a reveal is about to draw, read behind the drawn ones (`ahead`).
+   * @type {StackMembers[]} */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /**
@@ -395,11 +399,6 @@ export function createStackLines(deps) {
     const read = { ...item, controller, sent: false, waits };
     running = read;
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
-        return;
-      }
       read.sent = true;
       if (waits && kept(seen) === undefined) {
         // Its heading waits for the read on its way now.
@@ -490,7 +489,7 @@ export function createStackLines(deps) {
     const seen = new Set();
     queue = [];
     // A refusal of the whole server, or the hour's cap spent: nothing would be sent.
-    for (const stack of canRead() ? stacks : []) {
+    for (const stack of canRead() ? [...stacks, ...reading] : []) {
       const key = stackKey(source, stack.number);
       if (seen.has(key) || running?.key === key || !due(key, stack)) {
         continue;
@@ -535,6 +534,20 @@ export function createStackLines(deps) {
      */
     want,
     /**
+     * The stacks a reveal is about to draw, read behind the drawn ones' as they are, so a
+     * heading it brings into view has its line. An ask replaces the last.
+     *
+     * @param {StackMembers[]} stacks
+     * @param {string | null} source
+     */
+    ahead(stacks, source) {
+      if (disposed) {
+        return;
+      }
+      reading = stacks;
+      want(drawn.stacks, source);
+    },
+    /**
      * Pull request *number*'s list of changed files changed, as the prefetch lane or a row's
      * own read saw it: each drawn stack that holds it is due now, silently (B1).
      *
@@ -571,6 +584,7 @@ export function createStackLines(deps) {
     },
     dispose() {
       disposed = true;
+      reading = [];
       queue = [];
       if (handle !== null) {
         deps.cancel(handle);

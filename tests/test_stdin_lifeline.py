@@ -399,11 +399,11 @@ def test_overlapping_stop_notices_leave_stderr_as_it_was(how: str, status: int) 
 # mount would hold it, and prints `held` (with a process group's ID, for a held
 # acquisition) once startup reaches that step.
 _HELD_STARTUP_DRIVER = """
-import asyncio, sys, threading
+import asyncio, os, sys, threading
 from unittest import mock
 
 from metabrowser.cli.entrypoint import main
-from metabrowser.git.process import start_process_group
+from metabrowser.git.process import spawn_tool
 
 target, root = sys.argv[1], sys.argv[2]
 
@@ -415,10 +415,7 @@ def held(*args, **kwargs):
 
 async def held_acquisition(*args, **kwargs):
     # A fetch's Git stands in as a process group of its own, as acquisition starts it.
-    group = await start_process_group(
-        lambda: asyncio.create_subprocess_exec("sleep", "600", start_new_session=True),
-        program="sleep",
-    )
+    group = await spawn_tool(("sleep", "600"), own_group=True, cwd=None, env=os.environ, stdin=None)
     print(f"held {group.pid}", flush=True)
     await asyncio.Event().wait()
 

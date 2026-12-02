@@ -539,6 +539,12 @@ class ServedPull:
             return last_refresh(self.published, self.number)
         return self.last
 
+    @property
+    def probe_found_change(self) -> bool:
+        """Whether a probe found GitHub changed the pull request since the record held."""
+
+        return self._probe_saw == "pull"
+
     def is_stale(self, now: datetime, *, window_s: float) -> bool:
         """Whether the record (:meth:`record_due`) or its status (:meth:`status_due`) is due."""
 

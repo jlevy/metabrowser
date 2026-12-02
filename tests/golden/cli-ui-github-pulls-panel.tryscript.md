@@ -951,12 +951,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       }
     },
     {
@@ -972,12 +972,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       }
     },
     {
@@ -992,19 +992,19 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "before": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "after": {
         "message": null,
         "canRefresh": false,
-        "revalidating": true
+        "revalidating": false
       },
       "once let go": {
         "asked": [
           "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
         ],
         "message": null,
-        "revalidating": true
+        "revalidating": false
       }
     }
   ],
@@ -1282,7 +1282,7 @@ overwrite a new owner.
 
 ```console
 $ node tests/dom/github-pull-stacks-behavior.js
-{"rowCaptions":{"single":{"text":"2/3","hint":"Stack #286, position 2 of 3","parts":[{"position":"2/3","stack":null}]},"shared":{"text":"3/3 · 900 1/2","hint":"Stack #286, position 3 of 3; Stack #900, position 1 of 2","parts":[{"position":"3/3","stack":null},{"position":"1/2","stack":900}]},"foreign":null},"authoritativeMembership":true,"multipleStacks":true,"identityGuard":true,"tabAndReaderIntent":true,"sharedRead":true,"failureRetention":true,"retryWindow":true,"disposal":true,"lateOwnerGuard":true,"initialFailureRetry":true}
+{"rowCaptions":{"single":{"text":"2/3","hint":"Stack #286, position 2 of 3","parts":[{"position":"2/3","stack":null}]},"shared":{"text":"3/3 · 900 1/2","hint":"Stack #286, position 3 of 3; Stack #900, position 1 of 2","parts":[{"position":"3/3","stack":null},{"position":"1/2","stack":900}]},"foreign":null},"authoritativeMembership":true,"multipleStacks":true,"identityGuard":true,"tabAndReaderIntent":true,"sharedRead":true,"failureRetention":true,"retryWindow":true,"disposal":true,"lateOwnerGuard":true,"initialFailureRetry":true,"hiddenReadAhead":true}
 ? 0
 ```
 
@@ -1441,7 +1441,7 @@ These virtual-clock values describe scheduler behavior, not browser paint latenc
 
 ```console
 $ node tests/dom/github-pr-prefetch-behavior.js
-{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":12000,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":17,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":51500,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}}}
+{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":12000,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":18,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":51500,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}}}
 ? 0
 ```
 

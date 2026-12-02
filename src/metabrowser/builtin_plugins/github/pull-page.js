@@ -44,6 +44,7 @@ import {
   comparisonKey,
   createComparisonPrefetch,
   diffComparisonLoader,
+  documentComparisons,
 } from "./comparison-prefetch.js";
 import {
   rateLimitText,
@@ -355,6 +356,28 @@ const GUIDED_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*guided-review[ \t]*$/m;
 const STACK_GUIDE_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*stack-review[ \t]*$/m;
 
 /**
+ * Read the guide's first step of the pull request *envelope* holds the record of, when its
+ * description carries a guide: the front page such a pull request opens on (`shownTabFor`),
+ * so a pull request the reader is likely to open next draws its guide at once. The page's
+ * own read of the step joins this one, or finds it kept (guide-reads.js).
+ *
+ * @param {PullEnvelope} envelope
+ */
+export function warmGuide(envelope) {
+  const revision = envelope.record_revision;
+  const description = envelope.record?.pull?.body;
+  if (revision === null || typeof description !== "string" || !GUIDED_FENCE.test(description)) {
+    return;
+  }
+  guideReads.prefetch(
+    guideAsks({ kind: "pull", number: envelope.number }),
+    1,
+    revision,
+    envelope.head_moved === true,
+  );
+}
+
+/**
  * The tab a route shows, by its id in `PULL_TABS`. `/pull/<n>` is the pull request's front
  * page: Guided Review when the description has a guide, by the same hint the tab bar reads,
  * and Conversation otherwise. `/pull/<n>/conversation` names Conversation, whose id is "",
@@ -517,6 +540,7 @@ const TRUNCATED = Object.freeze({
  *   verified_at?: string | null,
  *   verified_by?: "catalog" | "fetch" | "probe" | null,
  *   head_moved?: boolean,
+ *   changed?: boolean,
  *   checks_pending?: boolean,
  *   fresh_for_s: number,
  *   probe_every_s: number | null,
@@ -1848,7 +1872,8 @@ export function rateLimitLifts(envelope) {
  * is whether the address names Changes, which an automatic comparison needs (see
  * `comparisonQueued`); *comparisonRefusal* is why the page's last comparison request
  * was refused, kept until it asks again. *refreshDue* is the page's own automatic refresh of
- * a stale record, scheduled or on its way; *online* is false when the browser reports no
+ * a stale record, scheduled or on its way, and *readerRefresh* a refresh the reader asked
+ * for that the server is still running; *online* is false when the browser reports no
  * network, and *formatHold* says when a rate limit lifts, `holdLiftText` in the reader's
  * locale where it is not given.
  *
@@ -1874,7 +1899,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -1924,10 +1949,21 @@ export function describePull(envelope, page) {
     return model;
   }
   model.status = envelope.state;
+  // A refresh is said while it runs only when it is news: GitHub changed the pull request
+  // since the record (`changed`, `head_moved`), the reader asked for it (`readerRefresh`), or
+  // there is no record yet. One the clock alone asks for, of a record nothing says changed,
+  // runs without a word, and a record it brings is painted when it comes: measured
+  // 2026-11-30 in headless Chrome, a pull request merged a day earlier said "Refreshing…"
+  // for 1.3 s on open and 3.4 s more on Changes, and the refresh changed nothing.
+  const news =
+    envelope.record === null ||
+    envelope.changed === true ||
+    envelope.head_moved === true ||
+    page.readerRefresh === true;
   model.refreshing =
-    (envelope.refreshing && (diffTab(page.tab) || !envelope.preparing_comparison)) ||
+    (envelope.refreshing && news && (diffTab(page.tab) || !envelope.preparing_comparison)) ||
     page.refreshPending === true;
-  model.revalidating = model.refreshing || page.refreshDue === true;
+  model.revalidating = model.refreshing || (page.refreshDue === true && news);
   const offline = page.online === false;
   const last = envelope.last_refresh;
   // What the last attempt said stays until a refresh actually runs, so an automatic ask that
@@ -2043,8 +2079,10 @@ export function describePull(envelope, page) {
   // 27 px between tabs (B5 of review B on #506). Any other error is the header's, on every
   // tab, a refused Refresh's among them, whatever its words (C3 of review C).
   model.message = page.error && page.errorFromComparison !== true ? page.error : null;
-  model.canRefresh = !envelope.refreshing && !model.revalidating && !held && !offline;
-  if (model.failure === null && (model.revalidating || envelope.refreshing)) {
+  // A refresh the page is about to ask for, said or not, is not offered as well.
+  model.canRefresh =
+    !envelope.refreshing && !model.revalidating && page.refreshDue !== true && !held && !offline;
+  if (model.failure === null && (model.revalidating || (envelope.refreshing && news))) {
     model.freshness = REFRESH_PROGRESS;
   } else if (offline && envelope.state === "stale") {
     model.freshness = offlineFetchNote(relativeAge(record.fetched_at ?? null, page.nowMs));
@@ -2630,6 +2668,9 @@ export function createPullController(deps, options) {
   /** Asked for by a reader's selection, and the ask is on its way. */
   let fetching = false;
   let refreshPending = false;
+  // A refresh the reader asked for started, and no answer has said it ended: it is said
+  // while it runs whatever it brings (`describePull`).
+  let readerRefresh = false;
   // A refused automatic comparison stays a retry, even when later GETs clear the error.
   let comparisonAttempted = false;
   /** @type {string | null} */
@@ -2914,6 +2955,7 @@ export function createPullController(deps, options) {
       fetching: fetching || refreshPending,
       fetchQueued: fetchQueued(),
       refreshPending,
+      readerRefresh,
       refreshDue: autoAsk !== "none" && autoAskStale,
       online: online(),
       ...(deps.formatHold === undefined ? {} : { formatHold: deps.formatHold }),
@@ -3109,6 +3151,9 @@ export function createPullController(deps, options) {
     catalogBacked = catalogBacked || next.verified_by === "catalog";
     if (next.record !== null || !next.refreshing) {
       waitForFull = false;
+    }
+    if (!next.refreshing) {
+      readerRefresh = false;
     }
     const revision = textRevision(next);
     if (revision !== markdownFor) {
@@ -3478,6 +3523,7 @@ export function createPullController(deps, options) {
         isEnvelope(pull)
       ) {
         if (accept(pull, request)) {
+          readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
             ask.wait_core === true &&
@@ -5058,8 +5104,10 @@ export const statusLine = Object.freeze({
  * that stays; `release` takes the block away and shows the diff.
  *
  * @param {HTMLElement} body
+ * @param {{inHand?: boolean}} [options] *inHand*: every read the diff needs is in hand, so
+ *   the block shows only after `CHANGES_FIRST_SCREEN_MS` and then the usual quiet period.
  */
-export function holdDiff(body) {
+export function holdDiff(body, { inHand = false } = {}) {
   const host = h("div", { class: "github-pull-diff metabrowser-diff-host" });
   const loading = h(
     "div",
@@ -5070,6 +5118,19 @@ export function holdDiff(body) {
     },
     [h("span", { class: "spinner", "aria-hidden": "true" })],
   );
+  if (inHand) {
+    // Nothing is on its way: the comparison is read and the first screen's Markdown, if it is
+    // not, is bounded by `CHANGES_FIRST_SCREEN_MS`, so what remains is drawing, whose cost is
+    // the machine's. Measured 2026-12-01 in headless Chrome 152 on the GitHub stand-in, `g`
+    // from a settled pull request page with every read in hand: first paint 39 to 74 ms after
+    // the key, 93 to 290 ms at twice the CPU cost, where the usual 50 ms quiet period showed
+    // the block on 11 of 20 opens. Progress is for a wait on something; the same bound that
+    // ends the hold, then the usual quiet period, is what it waits.
+    loading.setAttribute(
+      "style",
+      `animation-delay: calc(${CHANGES_FIRST_SCREEN_MS}ms + var(--loading-state-delay))`,
+    );
+  }
   body.replaceChildren(host, loading);
   return {
     host,
@@ -8171,11 +8232,26 @@ export function mountPullPage(container, ctx, mb) {
     // The diff plugin spells the address, so the request `mountDiff` would make is this
     // one, byte for byte, and the browser's cache answers a Back from it.
     load: diffComparisonLoader(mb),
-    warm() {
-      void mb.ensureKindAssets("diff").catch(() => {});
+    warm(comparison) {
       // The shared changed-files tree every diff draws its paths and summary with, so Changes
       // never waits for it after its comparison (docs/development.md, Asset Loading Tiers).
       void mb.loadChangedFilesTree().catch(() => {});
+      // The diff's own on-demand modules too, the View file controls and the File type
+      // filter, which its render otherwise imports and awaits after the key opens Changes.
+      mb.ensureKindAssets("diff").then(
+        () => {
+          const view = /** @type {{preloadChanges?: (comparison: object) => void} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+          view?.preloadChanges?.({
+            left: comparison.left,
+            right: comparison.right,
+            base_policy: "merge_base",
+            branch: /** @type {{branch?: object | null}} */ (comparison).branch ?? null,
+          });
+        },
+        () => {},
+      );
     },
     // What it read is the page's Diff summary too, on every tab (mb-pb35); a read on its way
     // holds the summary's placeholder, and one that failed leaves its row empty (mb-onr2). A
@@ -8200,6 +8276,25 @@ export function mountPullPage(container, ctx, mb) {
       }
     },
     failed: (comparison) => summaryUnavailable(comparison),
+    schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+    cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+    isVisible: () => document.visibilityState === "visible",
+  });
+
+  // Docs reads the comparison narrowed to its documents (`DOCS_GROUP`), another answer at
+  // another address, kept in the document's keep under its own key. It is read once the
+  // page knows the comparison changes a document, while the reader is on another tab, so
+  // Docs is drawn from it at once, as Changes is from the whole comparison, and so is its
+  // first screen's Markdown, asked for in the view Docs opens a document in. It is not the
+  // page's Diff summary, which is the whole comparison's, so it reports nothing more.
+  const docsPrefetch = createComparisonPrefetch({
+    load: diffComparisonLoader(mb),
+    warm() {
+      void mb.ensureKindAssets("diff").catch(() => {});
+    },
+    loaded(comparison, payload) {
+      askMarkdown(comparison, payload, "prefer-full");
+    },
     schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
     cancel: (cancel) => /** @type {() => void} */ (cancel)(),
     isVisible: () => document.visibilityState === "visible",
@@ -8330,35 +8425,43 @@ export function mountPullPage(container, ctx, mb) {
     }
     return briefShown.node;
   }
-  /** The comparison whose first screen's Markdown this page asked for, and how to stop it. */
-  let markdownAsked = { key: "", controller: /** @type {AbortController | null} */ (null) };
+  /**
+   * The comparison whose first screen's Markdown this page asked for, and how to stop it, for
+   * Changes' view and for Docs'.
+   *
+   * @type {Record<"concise" | "prefer-full", {key: string, controller: AbortController | null}>}
+   */
+  const markdownAsked = {
+    concise: { key: "", controller: null },
+    "prefer-full": { key: "", controller: null },
+  };
 
   /**
    * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
-   * whose answer is *raw*, so Changes finds it computed. It is asked apart from the
-   * comparison, which the document keeps for later pages and whose request outlives this
-   * one, under a controller of this page's: a page that goes, or a newer comparison, stops
-   * the rest. A comparison with no rendered route asks for nothing.
+   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
+   * kept: Changes' Concise for the whole comparison, Docs' `prefer-full` for its documents.
+   * It is asked apart from the comparison, which the document keeps for later pages and
+   * whose request outlives this one, under a controller of this page's: a page that goes,
+   * or a newer comparison, stops the rest. A comparison with no rendered route asks for
+   * nothing.
    *
    * @param {{left: string, right: string, route?: string, rendered_route?: string}} comparison
    * @param {unknown} raw
+   * @param {"concise" | "prefer-full"} [opens]
    */
-  function askMarkdown(comparison, raw) {
+  function askMarkdown(comparison, raw, opens = "concise") {
     const key = comparisonKey(comparison);
-    if (
-      listening.signal.aborted ||
-      comparison.rendered_route === undefined ||
-      markdownAsked.key === key
-    ) {
+    const slot = markdownAsked[opens];
+    if (listening.signal.aborted || comparison.rendered_route === undefined || slot.key === key) {
       return;
     }
-    markdownAsked.controller?.abort();
+    slot.controller?.abort();
     const controller = new AbortController();
-    markdownAsked = { key, controller };
+    markdownAsked[opens] = { key, controller };
     const cancel = mb.whenIdle(
       () => {
         const view =
-          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal) => Promise<void>} | null} */ (
+          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
             mb.getRegisteredView("diff", "diff")
           );
         if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
@@ -8369,7 +8472,7 @@ export function mountPullPage(container, ctx, mb) {
             ...(comparison.route === undefined ? {} : { route: comparison.route }),
             rendered_route: comparison.rendered_route,
           };
-          void view.prefetchMarkdown(asked, raw, controller.signal).catch(() => {});
+          void view.prefetchMarkdown(asked, raw, controller.signal, opens).catch(() => {});
         }
       },
       { timeout: PREFETCH_IDLE_TIMEOUT_MS },
@@ -8799,8 +8902,17 @@ export function mountPullPage(container, ctx, mb) {
    */
   function wantComparison(model) {
     if (model.pull !== null && model.tab !== "files" && model.comparison !== null) {
-      // Docs reads its narrowed diff itself, and the summary is the whole comparison's.
+      // The summary is the whole comparison's, on Docs too.
       prefetch.want(model.comparison);
+    }
+    // Docs, once the comparison is known to change a document.
+    if (
+      model.pull !== null &&
+      model.tab !== "docs" &&
+      model.comparison !== null &&
+      docsChanged === true
+    ) {
+      docsPrefetch.want({ ...model.comparison, group: DOCS_GROUP });
     }
   }
 
@@ -8866,6 +8978,7 @@ export function mountPullPage(container, ctx, mb) {
           docsChanged = changesDocuments(counts);
           if (shown !== null) {
             showDocsTab(shown);
+            wantComparison(shown);
           }
         },
         // A count that did not come leaves Docs shown, as before it was asked.
@@ -8994,15 +9107,22 @@ export function mountPullPage(container, ctx, mb) {
     disposeDiff();
     // The diff's host, with progress kept below it so it cannot move the diff's first row
     // (`holdDiff`, which a stack's page holds its diff with too).
-    const held = holdDiff(body);
+    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
+    // the page's Diff summary describes, is read apart from it, as on Conversation.
+    const docs = tab === "docs";
+    // A comparison the document keeps is in hand, and what the diff then waits on is the
+    // browser's own drawing, which the progress block waits longer for (`holdDiff`).
+    const held = holdDiff(body, {
+      inHand:
+        documentComparisons.held(
+          comparisonKey(docs ? { ...comparison, group: DOCS_GROUP } : comparison),
+        ) !== undefined,
+    });
     const { host, loading } = held;
     diffHost = host;
     diffFor = comparison;
     changesShown = shownComparison(comparison);
     rememberChanges();
-    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
-    // the page's Diff summary describes, is read apart from it, as on Conversation.
-    const docs = tab === "docs";
     diffShows = docs ? "docs" : "files";
     if (docs) {
       prefetch.want(comparison);
@@ -9017,7 +9137,9 @@ export function mountPullPage(container, ctx, mb) {
     // Whether Docs found no document, which then points the reader to Changes.
     let emptied = false;
     try {
-      const raw = docs ? Promise.resolve(undefined) : prefetch.take(comparison);
+      const raw = docs
+        ? docsPrefetch.take({ ...comparison, group: DOCS_GROUP })
+        : prefetch.take(comparison);
       await mb.ensureKindAssets("diff");
       if (!owns()) {
         return;
@@ -10477,7 +10599,9 @@ export function mountPullPage(container, ctx, mb) {
     place?.dispose();
     controller.dispose();
     prefetch.dispose();
-    markdownAsked.controller?.abort();
+    docsPrefetch.dispose();
+    markdownAsked.concise.controller?.abort();
+    markdownAsked["prefer-full"].controller?.abort();
     summaryShown.handle?.dispose();
     summaryShown = { key: "", claim: summaryShown.claim + 1, handle: null };
     // A wait the reader left before it ended never completed for them (reported if late).

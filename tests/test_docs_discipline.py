@@ -51,7 +51,7 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from devtools.changelog import CHANGELOG, is_fragment
+from devtools.changelog import CHANGELOG, NATIVE_FRAGMENTS, is_fragment
 from metabrowser.inert_html import ANCHOR_PREFIX, harden_document, heading_slug
 from tests.required_tools import require_git
 
@@ -303,7 +303,10 @@ def _link_findings(tree: _Tree, sources: Iterable[str]) -> list[_Finding]:
     for source in sources:
         # A changelog fragment's bullets land in CHANGELOG.md unchanged, so its links are
         # written from there (devtools/changelog.py).
-        written_in = CHANGELOG if is_fragment(source) else source
+        if is_fragment(source, NATIVE_FRAGMENTS):
+            written_in = "README.md"
+        else:
+            written_in = CHANGELOG if is_fragment(source) else source
         for line, href in tree.links(source):
             resolved = _resolve(written_in, href)
             if resolved is None:
@@ -724,6 +727,19 @@ def test_a_changelog_fragment_links_from_the_changelog() -> None:
     )
     assert [(f.where, f.subject) for f in _link_findings(tree, ["changelog.d/a.md"])] == [
         ("changelog.d/a.md:1", "../docs/guide.md"),
+    ]
+
+
+def test_native_changelog_fragment_links_from_the_repository_root() -> None:
+    fragment = "apps/macos/changelog.d/window.md"
+    tree = _sample(
+        {
+            fragment: "- [Guide](docs/guide.md#usage) [Missing](docs/gone.md)\n",
+            "docs/guide.md": GUIDE,
+        }
+    )
+    assert [(f.where, f.subject) for f in _link_findings(tree, [fragment])] == [
+        (f"{fragment}:1", "docs/gone.md"),
     ]
 
 

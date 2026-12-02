@@ -274,7 +274,7 @@ function familyRow() {
   const container = new Element("div");
   const handle = view.mountDistributionView(
     container,
-    first,
+    { ...first, rows: [row(".tmp", ".tmp", "other", 1, 1, "100%", "100%")] },
     palette,
     metricClasses,
     fileTypeIcon,
@@ -282,8 +282,7 @@ function familyRow() {
     (name) => `<svg data-category-icon="${name}"></svg>`,
   );
   const originalBody = handle.body;
-  const originalPyRow = handle.rows.get(".py").tr;
-  const originalPyMetricFill = handle.rows.get(".py").metricFill;
+  view.updateDistributionView(handle, first);
   check("summary uses a flat section body", handle.root.tagName === "DIV");
   check(
     "summary has no standalone metadata row",
@@ -329,9 +328,12 @@ function familyRow() {
       handle.detailsBody.inert === true,
   );
   check(
-    "a closed Details still holds current rows, so opening it builds nothing",
-    handle.rows.size === 4 && handle.groups.size === 4,
+    "refreshing closed Details builds no row groups",
+    handle.table.querySelector(".file-type-summary-group") === null,
   );
+  handle.detailsToggle.listeners.click();
+  const originalPyRow = handle.rows.get(".py").tr;
+  const originalPyMetricFill = handle.rows.get(".py").metricFill;
   check("visual table headers are removed", handle.table.children[1].className === "sr-only");
   check("summary has one selected metric column", handle.table.children[0].children.length === 2);
   check(
@@ -688,13 +690,20 @@ function familyRow() {
   );
   legendHover.leave(fromSegment);
 
-  const pyRowBeforeDetails = handle.rows.get(".py").tr;
+  handle.detailsToggle.listeners.click();
+  view.updateDistributionView(handle, { ...legendModel, metric: "size" });
+  check(
+    "the closing table keeps its painted values during a rollup update",
+    handle.rows.get(".py").metricValue.textContent === "75 files",
+  );
   handle.detailsToggle.listeners.click();
   check(
-    "opening Details shows the table it controls, with the rows it already held",
+    "reopening Details shows the latest measure on the retained rows",
     handle.detailsToggle.attributes["aria-expanded"] === "true" &&
       handle.detailsBody.inert === false &&
-      handle.rows.get(".py").tr === pyRowBeforeDetails,
+      handle.rows.get(".py").tr === originalPyRow &&
+      handle.metricHeader.textContent === "Bytes" &&
+      handle.rows.get(".py").metricValue.textContent === "25 B",
   );
   view.updateDistributionView(handle, { ...legendModel, metric: "files" });
   check(

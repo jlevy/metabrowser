@@ -341,6 +341,7 @@ status: 200
   "verified_at": "2026-09-17T12:00:00Z",
   "verified_by": "fetch",
   "head_moved": false,
+  "changed": false,
   "checks_pending": true,
   "record_revision": "08db68b486accb2241b515c607e6cd7b6467fb35ecf76f957a802715c2bf4858",
   "fresh_for_s": 60.0,

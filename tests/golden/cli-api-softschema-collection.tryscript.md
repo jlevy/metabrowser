@@ -75,3 +75,21 @@ $ jq -c '{label,source_path}' detail.json
 {"label":"Ada Lovelace","source_path":"people/ada.json"}
 ? 0
 ```
+
+## Test: read the same collection from a pinned Git revision
+
+```console
+$ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES && git -C library init -q -b main && git -C library add . && git -C library -c user.name=Test -c user.email=test@example.invalid commit -q -m collection
+? 0
+```
+
+```console
+$ metab library --ref main --api '/api/plugin/softschema/collection?path=g1-cGVvcGxl&wait=1' --format json > pin.json
+? 0
+```
+
+```console
+$ jq -c '{root,state,complete,tables}' pin.json
+{"root":"","state":"ready","complete":true,"tables":[{"id":"example:Person/v1","label":"Person/v1","count":1}]}
+? 0
+```

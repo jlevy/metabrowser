@@ -8,8 +8,8 @@ exclude-newer-span = "P14D"
 
 [options.exclude-newer-package]
 flowmark-rs = "2026-07-16T00:00:00Z"
-softschema = "2026-11-27T17:48:22Z"
-kpress = "2026-11-26T20:00:00Z"
+softschema = "2026-11-30T19:47:01Z"
+kpress = "2026-11-30T23:55:29Z"
 
 [[package]]
 name = "annotated-doc"
@@ -284,7 +284,7 @@ wheels = [
 
 [[package]]
 name = "kpress"
-version = "0.3.11"
+version = "0.3.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "frontmatter-format" },
@@ -296,9 +296,9 @@ dependencies = [
     { name = "pygments" },
     { name = "strif" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/95/00/fe252b91817f25a313d2e8ce97cde2b40648e0f18ea947c57beecd2c602f/kpress-0.3.11.tar.gz", hash = "sha256:1ffc254ed82aa59236910c1b983064e253c40c11e9cccd7caae31f2e62960461", size = 1816864, upload-time = "2026-11-26T19:53:49.152Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/92/f457e68812fbfa902198acca113a74a9b11ee40152f8dae66abc88032f62/kpress-0.3.12.tar.gz", hash = "sha256:8a180a359c78f51d2582f73f689d24eb32198c5d55c0639a39dc30f3a9dac2f2", size = 1817433, upload-time = "2026-11-30T23:55:27.483Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/56/8cb6fc4454d2923059b3d2826af9afd7aa5034cab8008be64dd1e8438746/kpress-0.3.11-py3-none-any.whl", hash = "sha256:65e7a972d17ac56a7a29d5afe71137cc5de82a1a39954d0762e8459a320700d9", size = 1172399, upload-time = "2026-11-26T19:53:47.497Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/24/64c096ec9404b29b0f15561e11bf75330762813df45c991c1d50d4b84004/kpress-0.3.12-py3-none-any.whl", hash = "sha256:53abe2d3f5045b9f9ddfd5df13e717b7538ad49122e60ec5f55b1bdb82f60399", size = 1172476, upload-time = "2026-11-30T23:55:26.019Z" },
 ]
 
 [[package]]
@@ -463,7 +463,7 @@ requires-dist = [
     { name = "funlog", specifier = ">=0.2.1" },
     { name = "json5", specifier = ">=0.15.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "kpress", specifier = "==0.3.11" },
+    { name = "kpress", specifier = "==0.3.12" },
     { name = "markdown-it-py", specifier = "==4.2.0" },
     { name = "pathspec", specifier = ">=1.1.1" },
     { name = "prettyfmt", specifier = ">=0.4.1" },
@@ -474,7 +474,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "ruamel-yaml", specifier = ">=0.19.1" },
     { name = "ruamel-yaml-clib", marker = "platform_python_implementation == 'CPython' and extra == 'yaml-accelerator'", specifier = "==0.2.15" },
-    { name = "softschema", specifier = "==0.10.0" },
+    { name = "softschema", specifier = "==0.11.0" },
     { name = "starlette", specifier = ">=1.3.1" },
     { name = "strif", specifier = ">=3.1.0" },
     { name = "typer", specifier = ">=0.26.8" },
@@ -1088,7 +1088,7 @@ wheels = [
 
 [[package]]
 name = "softschema"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "frontmatter-format" },
@@ -1097,9 +1097,9 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "strif" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/21/21a8c20068a63010d9ef97d20419e7f8b167bca136aacaf8fc5f82e1cbb7/softschema-0.10.0.tar.gz", hash = "sha256:e81343573867e67cdfe76a69f02d02d76c9a4de636e00cf46ca8ec78aa5bb1cf", size = 295105, upload-time = "2026-11-27T17:48:21.044Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cd/c5/635ad207238ca47d756f920b563c8730b322ea7222634cd9fda4b86b8c93/softschema-0.11.0.tar.gz", hash = "sha256:5fda1342884831093cd613a894212d17e6109fd65b61589f6edd81548bf45353", size = 299931, upload-time = "2026-11-30T19:47:00.879Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/bd/65102299e449c481ff7ea4561d11b24b82599ff8eff17232f313b69946d9/softschema-0.10.0-py3-none-any.whl", hash = "sha256:1a397bc97120e330050cae3e1c228a53dbc11e986dae9801344d168b82d970fc", size = 222656, upload-time = "2026-11-27T17:48:21.968Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/c1/85638c802e85ece7bdf7253d5b81d7cb38c05e9c6d4e0affc49ba1c94917/softschema-0.11.0-py3-none-any.whl", hash = "sha256:860c54b6f782ff1df3d210f4dc2abfc609401773626e7bc800454866cb64cf5f", size = 224020, upload-time = "2026-11-30T19:46:59.807Z" },
 ]
 
 [[package]]

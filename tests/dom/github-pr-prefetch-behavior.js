@@ -571,6 +571,12 @@ async function run() {
     startup.requests.some((r) => r.route.includes("/pull?")),
     false,
   );
+  // Read ahead, the hidden tab also asks the lane once for its first rows' changed files.
+  assert.equal(
+    startup.requests.filter((r) => r.route.endsWith("pulls-prefetch")).length,
+    1,
+    "the tab's first rows' lists are asked for once",
+  );
   const settledRequests = startup.requests.length;
   assert.equal(startup.timers.size, 0, "one completed hidden pass is not a perpetual watch");
   startup.changeEpoch();

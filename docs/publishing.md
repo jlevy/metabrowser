@@ -1,6 +1,8 @@
 # Publishing
 
-The Python package and the native macOS app have separate releases.
+The Python package and the native macOS app have independent versions, tags, and release
+notes. Either product can ship on its own.
+See [Release Notes](#release-notes).
 
 - **Python package.** The [release checklist](#release-checklist) publishes the CLI from
   a `v` tag through `publish.yml` and PyPI trusted publishing.
@@ -156,23 +158,31 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
     installer. This keeps the source pin independent of the installer’s GitHub ref
     handling.
 
-    From the repository, save the npm configuration path before entering a fresh
-    project. Passing it explicitly keeps npm’s lifecycle, release-age, and engine checks
-    active.
+    Install the exact Skill installer in a fresh npm prefix.
+    Use the repository’s npm configuration and an exact UTC cutoff so the installer and
+    its dependencies clear the cool-off down to the second.
+    Run the installed binary by its path to keep this check independent of global tools
+    and cached `npx` installs.
 
     ```shell
     SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
     release_npmrc="$PWD/.npmrc"
+    skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
     skill_check_dir="$(mktemp -d)"
-    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project"
+    mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
+      "$skill_check_dir/installer"
+    (
+      cd "$skill_check_dir/installer" || exit 1
+      NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
+        install "skills@$SKILLS_INSTALLER_VERSION"
+    ) || exit 1
     git archive --format=tar --output="$skill_check_dir/skill.tar" \
       "$RELEASE_COMMIT" skills/metabrowser
     tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
     (
       cd "$skill_check_dir/project" || exit 1
       git init -q
-      npx --userconfig "$release_npmrc" \
-        "skills@$SKILLS_INSTALLER_VERSION" add \
+      "$skill_check_dir/installer/node_modules/.bin/skills" add \
         "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
     )
     ```
@@ -196,44 +206,26 @@ The macOS app releases on its own, under its own tags, with the
 
 ## Choosing a Version
 
-Versions are semantic, `X.Y.Z`. The macOS app’s contract with `metab` is at the minor
-release, as the owner set on 2026-11-18; this section is where that rule is written.
+Versions are semantic, `X.Y.Z`. The CLI and desktop app advance on their own schedules.
 
-- **A change the app depends on is a new minor or major release, never a patch.** That
-  is any change to what the app reads from `metab`: a flag, route, JSON field, output
-  line, or exit status.
-  [The app’s contract](project/architecture/arch-app-contract.md) declares all of it,
-  and its checks make a branch name such a change in the changelog and fail a patch
-  release that holds one
-  ([Versioning](project/architecture/arch-app-contract.md#versioning)). The app’s
-  minimum, `MetabRequirement.minimumRelease` in
-  `apps/macos/Sources/ShellCore/Setup/MetabVersion.swift`, names that release as
-  `X.Y.0`.
-- **A bug fix that keeps what the app reads may be a patch.**
+- **A change the app depends on ships in a CLI minor or major release.** Change both
+  sides together. The [app contract](project/architecture/arch-app-contract.md) covers
+  flags, routes, JSON fields, output lines, and exit statuses.
+  Its checks require a changelog entry and guard the CLI release version.
+- **A bug fix that keeps the app contract may ship as a CLI patch.**
 
-The reason: a patch is then always safe for an app already in use, and a checkout’s
-development version lines up with the minimum.
-A checkout reports the next minor release as its development version (`bump` in
-`pyproject.toml`) and rebuilds that version after each commit or tag (`cache-keys` in
-its `[tool.uv]`), so after `make install` it meets a minimum raised to that release.
+For each desktop alpha, use the latest published `metab` as the app’s minimum.
+Set it in `MetabRequirement.minimumRelease`, verify the app against that version, and
+document the requirement in the app notes and
+[installation guide](installation.md#release-status).
+Earlier installations get an upgrade prompt.
+Revisit the compatibility policy as the app matures.
 
-To raise the minimum, name the next minor release after the latest one, since no
-checkout reports a newer one, and leave `MetabRequirement.isReleased` false until that
-release is on PyPI, so the app can accurately report whether its runtime is available.
-Update the [README’s preview requirement](../README.md#developer-preview) and
-[release status](installation.md#release-status) at the same time.
-`tests/test_macos_app_pins.py` checks the form, both bounds, the bump, and the cache
-keys.
-
-Proposed and not yet decided by the owner
-([Owner Decisions](project/specs/active/plan-2026-11-18-cli-dependencies-and-doctor.md#owner-decisions)):
-
-- **Before 1.0**, the minor release is the boundary in both directions: a `0.Y.0` may
-  add what the app needs and may change what an older app read, and its notes say so.
-- **From 1.0**, a change that removes or alters what a released app reads is a major
-  release, and one that only adds what a newer app needs is a minor release.
-- **A fix the app cannot work without** ships as a minor release, so the minimum stays
-  `X.Y.0`.
+A pending contract change can target the next CLI minor release in development.
+The checkout reports that minor as its development version and rebuilds it after commits
+or tags, so `make install` can supply the new runtime.
+Leave `MetabRequirement.isReleased` false until the required CLI is on PyPI. Confirm the
+published CLI before approving the desktop release commit.
 
 ## macOS App Releases
 
@@ -264,9 +256,8 @@ One rule covers every app release:
    ```
 
 4. Create the draft on that tag with
-   `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false` and the
-   release’s assets. For a release built by CI, the release workflow’s `draft` job runs
-   this step.
+   `gh release create macos-vX.Y.Z --draft --verify-tag --latest=false`, the
+   [approved app notes](../apps/macos/README.md#release-notes), and the release assets.
 
 5. After the owner checks the draft’s download and approves the image’s SHA-256 and the
    notes, publish it without making it the Latest release, so the Python package’s
@@ -293,10 +284,10 @@ checklist names in order; the runbook has the commands.
 
 1. The owner’s setup is done: `make macos-signing-check` on the build Mac reports
    nothing missing, and O5’s repository settings are on.
-2. The `metab` release that `MetabRequirement.minimumRelease` names is published and
-   verified on PyPI, and the commit that sets `MetabRequirement.isReleased` to true is
-   on `main`. The version change is on `main` after it, and the owner approved
-   `RELEASE_COMMIT`, which contains both.
+2. The latest published `metab` is verified on PyPI and set as the app’s minimum.
+   `RELEASE_COMMIT` includes that requirement, `MetabRequirement.isReleased` set to
+   true, and the app version and notes.
+   The owner approved that commit.
 3. The tag is created at `RELEASE_COMMIT`, as above.
 4. The owner unlocked the release keychain, and `make macos-release` built, signed,
    notarized, and checked the image; the owner locked the keychain again.
@@ -310,10 +301,42 @@ checklist names in order; the runbook has the commands.
 
 ## Release Notes
 
-Describe user-visible changes, compatibility notes, and important fixes.
-Include a concrete compare link between the previous and new tags.
-Do not include private issue identifiers, private repository links, local paths, or
-unreleased consumer details.
+Write each release from the point of view of someone who already uses that product.
+Compare its candidate with the last published tag in the same series.
+For a first release, describe the capabilities it ships and link to the source at its
+tag.
+
+| Build product | Published history | Where changes are recorded |
+| --- | --- | --- |
+| CLI and server package | `v*` tags, PyPI, and [CHANGELOG.md](../CHANGELOG.md) | [CLI fragments](../changelog.d/README.md) record effects of installing the new runtime, including the web UI, plugin framework, and built-in plugins. |
+| Native macOS app | `macos-v*` tags and signed disk images | [Native fragments](../apps/macos/changelog.d/README.md) record effects of installing the new app. The release prep folds them into the [app notes](../apps/macos/README.md#release-notes). |
+
+A CLI-only release leaves the app version alone.
+When preparing an app release, use the latest published CLI, which may be a release
+users already have. For a change spanning both products, give each audience the part it
+needs to understand or act on.
+Keep runtime changes in the CLI history and link to them from the app notes when
+relevant.
+
+For the app, state the required CLI version and link to installation instructions.
+Test the app with that published version.
+A new app dependency on a CLI contract follows
+[Choosing a Version](#choosing-a-version).
+Mention other dependency updates where they change compatibility, security, or something
+users can do.
+
+Use short groups for CLI and core behavior, the plugin framework, built-in plugins, and
+the native app. Include only the groups that apply.
+Describe the aggregate user-visible difference, including notable changes to shipped
+content such as the Agent Skill.
+Mention a fix as such when the previous public release had the problem.
+
+Use public links to the same product’s version comparison.
+Keep private issue identifiers, repository links, local paths, and unreleased consumer
+details out of the notes.
+If older notes need a correction or backfill, verify it against the published artifact
+and its tag. Date substantive corrections and preserve prior release identities and
+artifacts. See [Keep a Changelog](https://keepachangelog.com/en/2.0.0/#release-notes).
 
 ## Failure Handling
 

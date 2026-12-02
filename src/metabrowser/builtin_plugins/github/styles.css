@@ -2535,3 +2535,23 @@
 .github-pull-stack-members-body > .github-pull-stack-members {
   margin-block-start: 4px;
 }
+
+/* Stack conditions are boxed notices; their full copy and actions wrap in the header. */
+.github-pull-stack-status {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--nav-toolbar-gap);
+  white-space: normal;
+}
+.github-pull-stack-notice-row {
+  min-width: 0;
+}
+.github-pull-stack-notice-row > .github-pull-notice {
+  flex: 1 1 20em;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.github-pull-stack-notice-row > .btn {
+  flex: none;
+}

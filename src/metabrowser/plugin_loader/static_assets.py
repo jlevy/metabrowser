@@ -37,6 +37,7 @@ from strif import file_mtime_hash
 
 from metabrowser import server_timing
 from metabrowser.asset_stamps import StampedTree, content_digest, split_stamp
+from metabrowser.directory_content import DirectoryRef
 from metabrowser.encoded_assets import EncodedAssetResponse, file_loader
 from metabrowser.http_caching import (
     build_scoped_etag,
@@ -161,6 +162,7 @@ def _resolve_sidekick(spec: str) -> Callable[[Request], Awaitable[Response] | Re
 
 
 FolderOffer = Callable[[Path], bool]
+DirectoryOffer = Callable[[DirectoryRef], Awaitable[bool]]
 # A file kind's offered view: the file's leading logical bytes, at most
 # `CONTENT_PREDICATE_MAX_BYTES` + 1 of them, and its logical extension.
 FileOffer = Callable[[bytes, str], bool]
@@ -194,15 +196,24 @@ def resolve_file_offers(plugins: list[LoadedPlugin]) -> dict[tuple[str, str], Fi
     }
 
 
+def resolve_directory_offers(plugins: list[LoadedPlugin]) -> dict[str, DirectoryOffer | None]:
+    return {
+        view_id: cast(DirectoryOffer | None, predicate)
+        for (_, view_id), predicate in _resolve_offers(plugins, directories=True).items()
+    }
+
+
 def _resolve_offers(
-    plugins: list[LoadedPlugin],
-) -> dict[tuple[str, str], Callable[..., bool] | None]:
-    offers: dict[tuple[str, str], Callable[..., bool] | None] = {}
+    plugins: list[LoadedPlugin], *, directories: bool = False
+) -> dict[tuple[str, str], Callable[..., Any] | None]:
+    offers: dict[tuple[str, str], Callable[..., Any] | None] = {}
     for plugin in plugins:
         for view in plugin.manifest.view:
-            if view.offer is None:
-                continue
+            spec = view.directory_offer if directories else view.offer
             key = (view.kind, view.id)
+            if spec is None:
+                offers.pop(key, None)
+                continue
             if plugin.source.startswith("local:"):
                 LOG.warning(
                     "metabrowser local plugin '%s' offers %s view %s through Python; "
@@ -213,11 +224,11 @@ def _resolve_offers(
                 )
                 offers[key] = None
                 continue
-            module_name, _, attr = view.offer.partition(":")
+            module_name, _, attr = spec.partition(":")
             try:
                 predicate = getattr(importlib.import_module(module_name), attr)
-                if not callable(predicate):
-                    raise TypeError(f"{view.offer} is not callable")
+                if not callable(predicate) or (directories and not iscoroutinefunction(predicate)):
+                    raise TypeError(f"{spec} does not have the required callable type")
             except (ImportError, AttributeError, TypeError) as exc:
                 LOG.warning(
                     "metabrowser plugin '%s' %s view %s is never offered: %s",
@@ -228,7 +239,7 @@ def _resolve_offers(
                 )
                 offers[key] = None
                 continue
-            offers[key] = cast(Callable[..., bool], predicate)
+            offers[key] = predicate
     return offers
 
 

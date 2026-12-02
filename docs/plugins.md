@@ -328,7 +328,12 @@ directory’s JavaScript-only plugin cannot declare one.
   `default = true` is then the folder’s only default, so the page opens on it.
   The predicate runs for every folder page, off the event loop, and should read no more
   than a few directory entries.
-  A Git revision’s folders never offer a view.
+  Path predicates run only on a working tree.
+
+- **A directory-aware folder view** declares `directory_offer = "module:function"` in
+  place of `offer`. The async predicate receives a `DirectoryRef` from the selected
+  source. Keep discovery bounded and start indexing only when the view opens.
+  A folder view can declare `before = "view-id"` to appear before an existing tab.
 
 - **A text kind’s view’s predicate** receives the file’s leading logical bytes, at most
   `CONTENT_PREDICATE_MAX_BYTES` + 1 of them (`plugin_loader/classify.py`), and its
@@ -470,6 +475,24 @@ async def summary_handler(request):
 Reads run off the event loop on both kinds, so an `async def` handler stays responsive
 without arranging that itself.
 
+#### Reading Directories
+
+Use `await resolve_content_directory(identity)` to open a directory on the selected
+source. `await directory.list_entries(max_entries=...)` returns a bounded prefix and a
+completeness flag. Regular children carry a `ContentRef` or a `DirectoryRef` and the
+server’s canonical route identity.
+Exact names are bytes.
+Other entry types count towards the bound.
+The prefix is for discovery and has no continuation token.
+
+Resolve a sibling with `await directory.resolve(b"../schemas/model.json")`. The source
+checks containment and supplies the correct identity.
+`directory.ancestor(depth)` opens an ancestor identified by its depth from the source
+root. Use `directory.relative_identity(relative_bytes)` to encode a known name for a
+source link without an extra lookup.
+Read regular files through `read_content_window`. If the selected source changes during
+the request, directory and derived file reads fail with `source_changed`.
+
 #### Table Sources
 
 A plugin whose files are tables lets the built-in `table` plugin serve them: it claims
@@ -504,10 +527,12 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
 
 - A `[[table_source]]` names one of its plugin’s kinds or `folder`, and its plugin must
   require `table`. Operator-directory plugins run without Python adapters.
-- A folder table source declares an `offer` callable that receives a directory and
-  returns whether the source can serve it.
-  Its adapter takes a `FolderTableHandle`. The shared table routes accept the folder as
-  `path` and the contract or table ID as a separate `table` parameter.
+- A folder table source declares an async `directory_offer` that takes a `DirectoryRef`.
+  Its async adapter takes the same reference and the request’s `wait` flag.
+  The shared routes accept the folder as `path` and the contract or table ID as a
+  separate `table` parameter.
+  A filesystem-only source can declare the synchronous `offer` and `FolderTableHandle`
+  adapter instead.
 - Read through `handle.read_window(max_bytes=...)`, which answers on a folder and on a
   Git pin alike; `handle.local_path` is the real path on a served folder, or None.
 - `generation()` only stats files and reads bounded headers.
@@ -776,10 +801,14 @@ Useful helpers include:
   Pass `frontmatter` for Markdown metadata or `fenceLine` for a structured fence’s
   original opening line.
   A collection or excerpt can supply its own readers using the same ordered node model.
-- `mountStructuredExcerpt(element, options)` mounts the shared Table, Tree and Source
+- `mountStructuredExcerpt(element, options)` mounts the shared Values, Tree and Source
   controls inside an existing view.
   Pass a reader factory, a Source extension and an accessible label.
-  Its optional `initialExpansion` applies to both Values and Tree.
+  `initialExpansion` applies to Values and Tree.
+  `tree.initialExpansion` overrides the Tree policy, `tree.expandRoot` opens its root,
+  and `tree.indentChars` sets the indentation per Tree level in character widths.
+  With `scrollPanels`, the mounted Tree and Source scrollports take their panels’
+  keyboard tab stops. The host styles the scrollports and sets their height limits.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
@@ -988,17 +1017,17 @@ select the same defaults.
 Values requests the selected depth within the projection route’s bounds and opens only
 descendants present in that response.
 
-The file views use `STANDALONE` in that module.
-Markdown frontmatter and structured fences use its shorter `EMBEDDED` policy because
-they sit within an article.
-Automatic Values expansion uses only complete pages already present in its bounded
-projection. A partial child page stays closed; opening it manually reads its first page.
-Tree has the parsed value available, so it can open a complete branch that Values has
-not received yet. A wide Tree root may stay closed where Values can show a bounded page.
-Both stay within their row budget, and explicit expansion and pagination can continue
-beyond it.
-Closing an ancestor can discard its descendant pages; those descendants return
-collapsed when the ancestor reopens, with pending replies ignored.
+File views use `STANDALONE`. Markdown frontmatter Values and structured fences use the
+shorter `EMBEDDED` policy.
+The frontmatter Tree opens at the root and applies the `STANDALONE` budget to its
+initial nested expansion.
+Wide roots scroll inside the disclosure so their top-level fields stay available.
+Automatic Values expansion uses complete pages already present in its bounded
+projection. A partial child page stays closed until you open it to read the first page.
+Tree can open complete branches from the parsed value.
+Explicit expansion and pagination continue beyond the initial row budget.
+Closing an ancestor can discard its descendant pages; those descendants return collapsed
+when the ancestor reopens, with pending replies ignored.
 
 Tree disclosures are native buttons.
 Large parsed values keep a virtual viewport even when their initial expansion is small,

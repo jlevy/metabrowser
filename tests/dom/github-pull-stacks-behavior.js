@@ -262,6 +262,74 @@ const { pathToFileURL } = require("node:url");
     reading.dispose();
     assert.equal(coldTimers.size, 0, "disposal cancels the recovered poll");
   }
+  // A hidden reader that reads ahead, a Pulls tab warmed behind the Files tab, reads the held
+  // snapshot once, so it orders its rows by stack: no refresh, which may read GitHub, and no
+  // poll. Shown later, it polls as a shown reader does.
+  const aheadTimers = new Map();
+  const aheadCalls = [];
+  const aheadSeen = [];
+  const ahead = createStackController({
+    request(method, route) {
+      aheadCalls.push({ method, route });
+      return Promise.resolve({ status: 200, body: { ...cached, fresh_for_s: 0 }, etag: "v1" });
+    },
+    now: () => clock,
+    schedule(callback, delay) {
+      aheadTimers.set(callback, delay);
+      return callback;
+    },
+    cancel(timer) {
+      aheadTimers.delete(timer);
+    },
+    isVisible: () => true,
+  });
+  const warmed = ahead.watch((value) => aheadSeen.push(value), false, true);
+  await settle();
+  assert.deepEqual(
+    aheadCalls.map((call) => `${call.method} ${call.route}`),
+    ["GET /api/plugin/github/stacks"],
+    "a hidden reader reading ahead reads the held snapshot once",
+  );
+  assert.equal(aheadSeen.at(-1).byPull.get(8)[0].number, 286);
+  assert.equal(aheadTimers.size, 0, "reading ahead schedules nothing");
+  const hiddenOnly = ahead.watch(() => {}, false, false);
+  await settle();
+  assert.equal(aheadCalls.length, 1, "a hidden reader that does not read ahead reads nothing");
+  hiddenOnly.dispose();
+  warmed.setShown(true);
+  await settle();
+  assert.deepEqual(
+    aheadCalls.slice(1).map((call) => `${call.method} ${call.route}`),
+    ["GET /api/plugin/github/stacks", "POST /api/plugin/github/stacks-refresh"],
+    "shown, it reads as a shown reader does, and asks for the refresh that is due",
+  );
+  assert.equal(aheadTimers.size, 1, "and polls");
+  warmed.dispose();
+  // A pause, another reader hidden while the read ahead is on its way, leaves it to finish:
+  // abandoned, it would show as a failed request, and it is one cache read.
+  const slowSignals = [];
+  const slowAnswers = [];
+  const slow = createStackController({
+    request(_method, _route, options) {
+      slowSignals.push(options.signal);
+      return new Promise((resolve) => slowAnswers.push(resolve));
+    },
+    now: () => clock,
+    schedule: () => 0,
+    cancel() {},
+    isVisible: () => true,
+  });
+  const slowSeen = [];
+  const slowAhead = slow.watch((value) => slowSeen.push(value), false, true);
+  const other = slow.watch(() => {}, false);
+  other.setShown(false);
+  await settle();
+  assert.equal(slowSignals[0].aborted, false, "a pause leaves the read ahead to finish");
+  slowAnswers[0]({ status: 200, body: cached, etag: "v1" });
+  await settle();
+  assert.equal(slowSeen.at(-1).byPull.get(8)[0].number, 286, "and holds what it read");
+  other.dispose();
+  slowAhead.dispose();
   const noRepository = controller.watch(() => {});
   pending.shift()({
     status: 200,
@@ -288,6 +356,7 @@ const { pathToFileURL } = require("node:url");
       disposal: true,
       lateOwnerGuard: true,
       initialFailureRetry: true,
+      hiddenReadAhead: true,
     }),
   );
 })().catch((error) => {

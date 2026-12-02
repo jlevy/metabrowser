@@ -46,6 +46,7 @@ async function main() {
     const requests = [];
     const scheduled = [];
     let warmed = 0;
+    const warmedFor = [];
     const summarized = [];
     const failedTold = [];
     const readingTold = [];
@@ -55,7 +56,9 @@ async function main() {
       load(comparison, signal) {
         return new Promise((resolve, reject) => {
           const request = {
-            comparison: comparison.right,
+            comparison: comparison.group
+              ? `${comparison.right} ${comparison.group}`
+              : comparison.right,
             signal,
             resolve,
             reject: () => reject(new Error("refused")),
@@ -64,8 +67,9 @@ async function main() {
           signal.addEventListener("abort", () => reject(new DOMException("gone", "AbortError")));
         });
       },
-      warm() {
+      warm(comparison) {
         warmed += 1;
+        warmedFor.push(comparison.right);
       },
       reading(comparison) {
         readingTold.push(comparison.right);
@@ -108,6 +112,7 @@ async function main() {
             (request) => `${request.comparison}${request.signal.aborted ? " (cancelled)" : ""}`,
           ),
           assetsWarmed: warmed,
+          warmedFor: [...warmedFor],
           summarized: [...summarized],
           failedTold: [...failedTold],
         };
@@ -468,6 +473,48 @@ async function main() {
     step: "a keep of 70 characters of JSON, 40 for one answer: the oldest answer goes first, and a larger one is not kept",
     keep: bounded.snapshot(),
   });
+
+  // ── Docs reads the comparison narrowed to its documents, kept apart ──────────────
+  const docsKeep = keepNow();
+  const docsFirst = { ...first, group: "type:docs" };
+  const whole = page({ keep: docsKeep });
+  const docs = page({ keep: docsKeep });
+  whole.prefetch.want(first);
+  docs.prefetch.want(docsFirst);
+  whole.idle();
+  docs.idle();
+  say(
+    "a comparison that changes a document: its Docs answer is read too, apart from the whole",
+    docs,
+    {
+      pending: docsKeep.snapshot().pending,
+    },
+  );
+  whole.requests[0].resolve({ document: "whole" });
+  docs.requests[0].resolve({ document: "documents" });
+  await tick();
+  const docsHanded = await docs.prefetch.take(docsFirst);
+  const wholeHanded = await whole.prefetch.take(first);
+  assert(
+    docs.requests.length === 1 && whole.requests.length === 1,
+    "a mount of a prefetched Docs or Changes sent a request of its own",
+  );
+  say("Docs is handed its documents, and Changes the whole comparison", docs, {
+    handed: { docs: docsHanded ?? null, changes: wholeHanded ?? null },
+    kept: docsKeep.snapshot().kept,
+  });
+  whole.prefetch.dispose();
+  docs.prefetch.dispose();
+  const docsAgain = page({ keep: docsKeep });
+  docsAgain.prefetch.want(docsFirst);
+  assert(
+    docsAgain.requests.length === 0 && docsAgain.waiting() === 0,
+    "a second visit's Docs sent a request or waited for idle",
+  );
+  say("a second visit's Docs is drawn from the keep, with no request and no wait", docsAgain, {
+    handed: (await docsAgain.prefetch.take(docsFirst)) ?? null,
+  });
+  docsAgain.prefetch.dispose();
 
   // ── The Pulls tab warms what the reader opens next ───────────────────────────────
   const warmKeep = keepNow();

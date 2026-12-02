@@ -49,6 +49,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = "CHANGELOG.md"
 FRAGMENTS = "changelog.d"
+NATIVE_FRAGMENTS = "apps/macos/changelog.d"
+FRAGMENT_QUEUES = (FRAGMENTS, NATIVE_FRAGMENTS)
 FRAGMENTS_README = "README.md"
 UNRELEASED = "## Unreleased"
 # A bead ID such as `mb-a4fa`, or a short slug: lowercase words joined by hyphens.
@@ -83,11 +85,11 @@ class Unreleased:
     entries: tuple[str, ...]
 
 
-def is_fragment(path: str) -> bool:
-    """Whether the repository-relative POSIX *path* names a changelog fragment."""
+def is_fragment(path: str, directory: str = FRAGMENTS) -> bool:
+    """Whether the repository-relative POSIX *path* names a fragment in this queue."""
 
     parent, _, name = path.rpartition("/")
-    return parent == FRAGMENTS and name.endswith(".md") and name != FRAGMENTS_README
+    return parent == directory and name.endswith(".md") and name != FRAGMENTS_README
 
 
 def _split_entries(lines: list[str], where: str, first_line: int) -> tuple[int, list[str]]:
@@ -124,10 +126,10 @@ def _split_entries(lines: list[str], where: str, first_line: int) -> tuple[int, 
     return first_bullet, texts
 
 
-def parse_fragment(name: str, text: str) -> Fragment:
+def parse_fragment(name: str, text: str, directory: str = FRAGMENTS) -> Fragment:
     """The entries of the fragment file *name*, whose content is *text*."""
 
-    where = f"{FRAGMENTS}/{name}"
+    where = f"{directory}/{name}"
     if not FRAGMENT_NAME.fullmatch(name):
         raise ChangelogError(
             f"{where}: name a fragment for its bead or a short slug, in lowercase letters, "
@@ -186,23 +188,23 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def _fragment_paths(root: Path) -> list[Path]:
-    """Every file in ``changelog.d/`` but its README and hidden files, such as an editor's."""
+def _fragment_paths(root: Path, directory: str = FRAGMENTS) -> list[Path]:
+    """Every file in the queue, except its README and hidden files."""
 
-    directory = root / FRAGMENTS
-    if not directory.is_dir():
+    folder = root / directory
+    if not folder.is_dir():
         return []
     return sorted(
         path
-        for path in directory.iterdir()
+        for path in folder.iterdir()
         if path.name != FRAGMENTS_README and not path.name.startswith(".")
     )
 
 
-def _load(path: Path) -> Fragment:
+def _load(path: Path, directory: str = FRAGMENTS) -> Fragment:
     if not path.is_file():
-        raise ChangelogError(f"{FRAGMENTS}/{path.name}: is not a file; fragments are files")
-    return parse_fragment(path.name, path.read_text(encoding="utf-8"))
+        raise ChangelogError(f"{directory}/{path.name}: is not a file; fragments are files")
+    return parse_fragment(path.name, path.read_text(encoding="utf-8"), directory)
 
 
 def read_fragments(root: Path) -> list[Fragment]:
@@ -338,11 +340,12 @@ def check(root: Path, against: str | None) -> list[str]:
         read_unreleased((root / CHANGELOG).read_text(encoding="utf-8"))
     except ChangelogError as error:
         problems.append(str(error))
-    for path in _fragment_paths(root):
-        try:
-            _load(path)
-        except ChangelogError as error:
-            problems.append(str(error))
+    for directory in FRAGMENT_QUEUES:
+        for path in _fragment_paths(root, directory):
+            try:
+                _load(path, directory)
+            except ChangelogError as error:
+                problems.append(str(error))
     if against is not None and not problems:
         try:
             problems += new_entry_problems(root, against)
@@ -367,7 +370,7 @@ def assemble(root: Path) -> list[Fragment]:
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m devtools.changelog",
-        description="Check, show, or assemble the changelog fragments in changelog.d/.",
+        description="Check both changelog queues, or show or assemble the CLI changelog.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser(
