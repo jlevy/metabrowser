@@ -74,6 +74,10 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [One demo toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
+  a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
+  repositories’ demo release paths, into one standalone toolkit that keeps demo media
+  out of Git
 - [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan
   for a concise tooltip on a link that opens a page in Metabrowser, naming the object,
   its title where known, and that it opens here, with prefetch on rest, and one
