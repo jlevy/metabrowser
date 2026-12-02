@@ -5,7 +5,7 @@ title: "GUI demo video toolkit: land the stack (#979, #987, #989) mergeable"
 kind: epic
 status: in_progress
 priority: 2
-version: 15
+version: 19
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -22,10 +22,14 @@ child_order_hints:
   - is-01m8pqmcefz86z9nwccn7xfsj3
   - is-01m8nmn3jhrxaq1rn06gsf24fz
   - is-01m8tea5pgdemjy8yegfsy7chm
+  - is-01m8tnnfcx3m0ch83pkje30wrd
+  - is-01m8tnngk3j8kyzxq8yp9hse0e
+  - is-01m8tnnhbjbk3yq63bm6qay1zy
+  - is-01m8tnnhx613gqaxcb5nd73kdv
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:07:02.601Z
-updated_at: 2026-12-02T03:55:58.543Z
+updated_at: 2026-12-02T06:04:31.525Z
 started_at: 2026-11-30T21:08:27.438Z
 ---
 Take explorations/gui-demo from spike to a usable, mergeable toolkit: scripted, regenerable demo videos of Metabrowser on headless Chrome and in the native WKWebView host, with no grants and no agent-specific dependency. The stack is #979 (research brief), #987 (Chrome pipeline), #989 (native backend). Each child bead is a gap that blocks merge; experiment 7 is a follow-up outside the epic.
