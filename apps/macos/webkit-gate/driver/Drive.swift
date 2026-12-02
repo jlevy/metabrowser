@@ -138,6 +138,16 @@ final class DriveWindow: NSWindow {
 /// Milliseconds since the Unix epoch on the wall clock, the page's `Date.now()` clock.
 func wallMs() -> Double { Date().timeIntervalSince1970 * 1000 }
 
+/// The `id` of a command line that is not a JSON object: the number after its first
+/// `"id":`, or nil when it has none.
+func unreadableLineId(_ line: String) -> Int? {
+    guard let pattern = try? NSRegularExpression(pattern: #""id"\s*:\s*(\d+)"#),
+          let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+          let range = Range(match.range(at: 1), in: line)
+    else { return nil }
+    return Int(line[range])
+}
+
 /// WebKit's own entry for a pointer move, from its testing interface (WKWebViewMac.mm):
 /// WKWebView has no `mouseMoved(with:)` of its own, since its moves arrive through a
 /// tracking area's observer, so a move handed to the view by the public method goes
@@ -196,7 +206,13 @@ extension Driver {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else {
-            emit(["ok": false, "error": "not a JSON object: \(line.prefix(200))"])
+            // Its id, when one can be read, so the command that sent the line fails now; with
+            // none, host.mjs fails the take on an error reply that names no command.
+            var reply: [String: Any] = ["id": NSNull(), "ok": false, "error": "not a JSON object: \(line.prefix(200))"]
+            if let id = unreadableLineId(line) {
+                reply["id"] = id
+            }
+            emit(reply)
             return
         }
         let id = message["id"] ?? NSNull()
@@ -224,8 +240,9 @@ extension Driver {
             origin.host = url.host(percentEncoded: false)
             origin.port = url.port
             policy.origin = origin.url
-            // Answered once the document has loaded, so no script is run in the one it replaces.
-            await withCheckedContinuation { continuation in
+            // Answered once the document has loaded, so no script is run in the one it replaces,
+            // or with the error of a load that failed (WebKitDriver.swift, `didFail`).
+            try await withCheckedThrowingContinuation { continuation in
                 navigated = continuation
                 webView.load(URLRequest(url: url))
             }

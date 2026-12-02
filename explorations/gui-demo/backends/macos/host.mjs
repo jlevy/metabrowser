@@ -132,16 +132,28 @@ export async function buildHost() {
 const PINNED_DEFAULTS = ["-AppleAccentColor", "4", "-AppleAquaColorVariant", "1"];
 
 /**
- * Start the host with a window of the scenario's size and theme.
- * @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
- * @returns {Promise<import("../chrome/browser.mjs").Browser & {
+ * @typedef {import("../chrome/browser.mjs").Browser & {
  *   ready: any, film: (options: Record<string, unknown>) => Promise<void>,
  *   stopFilm: () => Promise<any>, state: () => Promise<any>,
  *   capture: (options: Record<string, unknown>) => Promise<any>,
- *   stopCapture: () => Promise<any>}>}
+ *   stopCapture: () => Promise<any>}} Host
+ */
+
+/**
+ * Start the host with a window of the scenario's size and theme.
+ * @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
+ * @returns {Promise<Host>}
  */
 export async function openHost({ window }) {
-  const binary = await buildHost();
+  return connectHost(await buildHost(), { window });
+}
+
+/**
+ * Start the host binary at `binary` and speak its line protocol (Drive.swift).
+ * @param {string} binary @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
+ * @returns {Promise<Host>}
+ */
+export async function connectHost(binary, { window }) {
   const child = spawn(
     binary,
     ["drive", "about:blank", `${window.width}x${window.height}`, window.theme, ...PINNED_DEFAULTS],
@@ -152,20 +164,48 @@ export async function openHost({ window }) {
   const pending = new Map();
   /** @type {(event: any) => void} */
   let onReady = () => {};
+  /** @type {(error: Error) => void} */
+  let notReady = () => {};
   const readyEvent = new Promise((resolve, reject) => {
     onReady = resolve;
-    setTimeout(
-      () => reject(new Error(`the host was not ready in ${READY_BOUND_MS} ms`)),
-      READY_BOUND_MS,
-    );
+    notReady = reject;
   });
-  let exited = false;
-  child.on("exit", (code, signal) => {
-    exited = true;
+  /** @type {Error | null} why the host takes no more commands, once it does not */
+  let broken = null;
+  /**
+   * Fail the ready event and every command waiting, and refuse the commands after them, so
+   * the take fails through its usual stop path rather than an uncaught error or a bound.
+   * @param {Error} error
+   */
+  const fail = (error) => {
+    if (broken !== null) {
+      return;
+    }
+    broken = error;
+    notReady(error);
     for (const { reject } of pending.values()) {
-      reject(new Error(`the host exited (${code ?? signal})`));
+      reject(error);
     }
     pending.clear();
+  };
+  const readyTimer = setTimeout(
+    () => fail(new Error(`the host was not ready in ${READY_BOUND_MS} ms`)),
+    READY_BOUND_MS,
+  );
+  readyEvent.then(
+    () => clearTimeout(readyTimer),
+    () => clearTimeout(readyTimer),
+  );
+  // A binary that cannot start (ENOENT), and a write to a host that stopped reading (EPIPE),
+  // arrive as `error` events, which with no listener end this process unstopped.
+  child.on("error", (error) =>
+    fail(new Error(`the host failed: ${error.message}`, { cause: error })),
+  );
+  child.stdin?.on("error", (error) =>
+    fail(new Error(`the host's input failed: ${error.message}`, { cause: error })),
+  );
+  child.on("exit", (code, signal) => {
+    fail(new Error(`the host exited (${code ?? signal})`));
   });
   readline.createInterface({ input: /** @type {any} */ (child.stdout) }).on("line", (line) => {
     /** @type {any} */
@@ -177,6 +217,14 @@ export async function openHost({ window }) {
     }
     if (message.event === "ready") {
       onReady(message);
+      return;
+    }
+    if (message.id === undefined || message.id === null) {
+      // An error the host could not tie to a command (Drive.swift, `command`): a line whose
+      // id it could not read. The command that sent it would wait out its bound.
+      if (message.ok === false) {
+        fail(new Error(`the host could not read a command: ${message.error}`));
+      }
       return;
     }
     const waiting = pending.get(message.id);
@@ -192,8 +240,8 @@ export async function openHost({ window }) {
 
   /** @param {Record<string, unknown>} command @param {number} [boundMs] */
   const command = (command, boundMs = HOST_BOUND_MS) => {
-    if (exited) {
-      return Promise.reject(new Error("the host has exited"));
+    if (broken !== null) {
+      return Promise.reject(broken);
     }
     const id = ++nextId;
     return new Promise((resolve, reject) => {
@@ -267,13 +315,15 @@ export async function openHost({ window }) {
     return text === null ? undefined : JSON.parse(text);
   };
   const close = async () => {
-    if (!exited) {
-      child.stdin?.end();
-      const gone = new Promise((resolve) => child.once("exit", resolve));
-      const late = setTimeout(() => child.kill("SIGKILL"), 5000);
-      await gone;
-      clearTimeout(late);
+    // A host that never started has no pid, and one that exited has nothing to stop.
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+      return;
     }
+    child.stdin?.end();
+    const gone = new Promise((resolve) => child.once("exit", resolve));
+    const late = setTimeout(() => child.kill("SIGKILL"), 5000);
+    await gone;
+    clearTimeout(late);
   };
   try {
     const ready = await readyEvent;
