@@ -197,8 +197,8 @@ try {
   assert.equal(await selectedTab(), "Tree");
   assert.equal(
     await page.evaluate(`document.querySelectorAll('${frontmatter} .srow').length`),
-    1,
-    "the Tree root and 16 fields would exceed its budget",
+    17,
+    "front matter keeps its root and immediate fields open",
   );
   const treeSpacing = await measure(".srow-container");
   await key("End", "End", 35);
@@ -216,7 +216,14 @@ try {
   assert.equal(await focusedTab(), "Values");
   assert.equal(await selectedTab(), "Source");
   await key("Tab", "Tab", 9);
-  assert.equal(await page.evaluate("document.activeElement.getAttribute('role')"), "tabpanel");
+  assert.equal(
+    await page.evaluate("document.activeElement.getAttribute('aria-label')"),
+    "Copy content",
+  );
+  await key("Tab", "Tab", 9);
+  assert.equal(await page.evaluate("document.activeElement.getAttribute('role')"), "region");
+  assert.equal(await page.evaluate("document.activeElement.tagName"), "CODE");
+  await key("Tab", "Tab", 9, 8);
   await key("Tab", "Tab", 9, 8);
   assert.equal(await focusedTab(), "Source");
   await key("Home", "Home", 36);

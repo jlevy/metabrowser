@@ -92,7 +92,7 @@ from metabrowser.checkout_revisions import checkout_revisions, lifespan_checkout
 from metabrowser.checkout_store import lifespan_checkout_store
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.commit_ids import short_commit
-from metabrowser.content_errors import ContentReadError
+from metabrowser.content_errors import ContentReadError, SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     MEDIA_SIGNATURE_BYTES,
     SNIFF_PREFIX_BYTES,
@@ -111,6 +111,7 @@ from metabrowser.diff.markdown_projection_worker import (
     start_for_pages,
     text_identity,
 )
+from metabrowser.directory_content import resolve_content_directory
 from metabrowser.dotenv import load_dotenv_chain
 from metabrowser.embedded_resources import embedded_raw_paths
 from metabrowser.encoded_assets import EncodedAssetResponse
@@ -164,6 +165,7 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeProjection,
     FilteredTreeQuery,
     GroupedTreeQuery,
+    InventoryContractError,
     InventoryEntry,
     InventoryFilter,
     LifecyclePhase,
@@ -191,6 +193,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -260,6 +263,7 @@ from metabrowser.settings import (
 from metabrowser.shell_glyphs import REFRESH_SVG
 from metabrowser.source import (
     ContentRef,
+    SourceSession,
     SubjectNotOpenError,
     UnsupportedSourceCapabilityError,
     as_git_revision_subject,
@@ -3692,7 +3696,9 @@ async def api_rollup(request: Request) -> Response:
     except VersionUnavailableError:
         # Discovery can advance between the checkpoint and the pinned read.
         # Fall back to one unpinned coherent result rather than starving a
-        # request behind a continuously moving scan.
+        # request behind a continuously moving scan. A provider that cannot answer
+        # that read either raises the same error, which `_inventory_outcome_response`
+        # answers as a retryable 503.
         etag, body = await encode()
         _remember_rollup_body(etag, body)
         if matches_if_none_match(request, etag):
@@ -3967,6 +3973,7 @@ def _folder_not_indexed(subpath: str, target: Path) -> str | None:
 
 async def _api_folder_envelope(
     request: Request,
+    session: SourceSession,
     subpath: str,
     target: Path,
 ) -> JSONResponse:
@@ -4018,11 +4025,7 @@ async def _api_folder_envelope(
         "kind": "folder",
         "path": subpath,
         "name": target.name,
-        "views": (
-            await asyncio.to_thread(_views_for_kind, "folder", target=target)
-            if _FOLDER_OFFERS
-            else _views_for_kind("folder")
-        ),
+        "views": await _views_for_directory(session, subpath, target=target),
         "dir": {
             "total_files": total_files,
             "total_size": total_size,
@@ -4043,14 +4046,21 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
-    pin = as_git_revision_subject(get_source_session().subject)
+    session = get_source_session()
+    pin = as_git_revision_subject(session.subject)
     if pin is not None:
         from metabrowser.git.content_routes import git_revision_file
 
-        return await git_revision_file(request, pin)
+        return await git_revision_file(request, session, pin)
     subpath = request.query_params.get("path", "")
     try:
-        return await _api_file_impl(request)
+        return await _api_file_impl(request, session)
+    except SourceChangedError as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    except InventoryContractError:
+        # A folder's envelope reads the inventory; what it cannot read now is the typed
+        # 503 every route answers (`inventory_outcome.py`), not a degraded render.
+        raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
         return _api_file_internal_error_response(subpath, exc)
@@ -4113,7 +4123,7 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
     )
 
 
-async def _api_file_impl(request: Request) -> JSONResponse | Response:
+async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
@@ -4125,7 +4135,7 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
             return container
         return _file_unavailable_response(subpath, target)
     if target.is_dir():
-        return await _api_folder_envelope(request, subpath, target)
+        return await _api_folder_envelope(request, session, subpath, target)
     if not target.is_file():
         container = await asyncio.to_thread(_resolve_container_child, subpath)
         if container is not None:
@@ -5375,11 +5385,13 @@ from metabrowser.plugin_loader.manifest import (
     view_entry,
 )
 from metabrowser.plugin_loader.static_assets import (
+    DirectoryOffer,
     FileOffer,
     FolderOffer,
     build_plugin_routes,
     plugin_asset_prefix,
     plugin_asset_trees,
+    resolve_directory_offers,
     resolve_file_offers,
     resolve_folder_offers,
 )
@@ -5434,6 +5446,13 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
 _FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
+_DIRECTORY_OFFERS: dict[str, DirectoryOffer | None] = resolve_directory_offers(_LOADED_PLUGINS)
+_FOLDER_VIEW_BEFORE = {
+    view.id: view.before
+    for plugin in _LOADED_PLUGINS
+    for view in plugin.manifest.view
+    if view.kind == "folder"
+}
 # File views a plugin offers only where its predicate accepts the file's leading bytes,
 # by kind and view id, and the kinds that have one.
 _FILE_OFFERS: dict[tuple[str, str], FileOffer | None] = resolve_file_offers(_LOADED_PLUGINS)
@@ -5627,7 +5646,11 @@ def _table_source_declarations() -> list[TableSourceDeclaration]:
             continue
         out.extend(
             TableSourceDeclaration(
-                plugin=plugin.name, kind=spec.kind, adapter=spec.adapter, offer=spec.offer
+                plugin=plugin.name,
+                kind=spec.kind,
+                adapter=spec.adapter,
+                offer=spec.offer,
+                directory_offer=spec.directory_offer,
             )
             for spec in plugin.manifest.table_source
         )
@@ -5709,14 +5732,9 @@ def _views_for_kind(
     merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
     out = check_view_keys(kind, merged).views
     if kind == "folder":
-        if _FOLDER_OFFERS:
-            out = _offered_folder_views(out, target)
-        # The folder's tab strip groups the two data views before the Treemap.
-        positions = {view["id"]: index for index, view in enumerate(out)}
-        table = positions.get("table")
-        treemap = positions.get("treemap")
-        if table is not None and treemap is not None and table > treemap:
-            out.insert(treemap, out.pop(table))
+        out = _offered_folder_views(out, target)
+        out = [view for view in out if view["id"] not in _DIRECTORY_OFFERS]
+        _place_folder_views(out)
     elif kind in _FILE_OFFER_KINDS:
         if prefix is None and target is None:
             _warn_offers_never_read(kind)
@@ -5760,6 +5778,73 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
     if offered_default is not None:
         kept = [{**view, "default": view["id"] == offered_default} for view in kept]
     return kept
+
+
+def _place_folder_views(views: list[dict[str, Any]]) -> None:
+    for view in tuple(views):
+        before = _FOLDER_VIEW_BEFORE.get(view["id"])
+        if before is None:
+            continue
+        for anchor in views:
+            if anchor["id"] == before:
+                views.remove(view)
+                views.insert(views.index(anchor), view)
+                break
+
+
+async def _views_for_directory(
+    session: SourceSession,
+    identity: str,
+    *,
+    target: Path | None = None,
+    unavailable: frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    views = [
+        view
+        for view in merge_views(
+            VIEW_REGISTRY.get("folder", []), _PLUGIN_VIEWS_BY_KIND.get("folder", [])
+        )
+        if view["id"] not in unavailable
+    ]
+    if target is not None and _FOLDER_OFFERS:
+        views = await asyncio.to_thread(_offered_folder_views, views, target)
+    else:
+        views = [view for view in views if view["id"] not in _FOLDER_OFFERS]
+    directory = None
+    if any(_DIRECTORY_OFFERS.get(view["id"]) for view in views):
+        try:
+            directory = await resolve_content_directory(identity, session=session)
+        except SourceChangedError:
+            raise
+        except ContentReadError:
+            LOG.debug("folder view discovery could not open the directory", exc_info=True)
+    kept = []
+    offered_default = None
+    for view in views:
+        view_id = view["id"]
+        if view_id in _DIRECTORY_OFFERS:
+            offer = _DIRECTORY_OFFERS[view_id]
+            if directory is None or offer is None:
+                continue
+            try:
+                accepted = await session.lease.read(offer(directory))
+            except SourceChangedError:
+                raise
+            except Exception:
+                LOG.exception("folder view %s offer failed; leaving the view out", view_id)
+                continue
+            if not accepted:
+                continue
+            if offered_default is None and view.get("default"):
+                offered_default = view_id
+        kept.append(view)
+    session.lease.require_held()
+    if offered_default is not None:
+        kept = [{**view, "default": view["id"] == offered_default} for view in kept]
+    _place_folder_views(kept)
+    if kept and not any(view.get("default") for view in kept):
+        kept[0] = {**kept[0], "default": True}
+    return live_view_keys(check_view_keys("folder", kept).views)
 
 
 @functools.cache
@@ -6213,6 +6298,40 @@ async def _query_work_limit_response(
     )
 
 
+async def _inventory_outcome_response(
+    request: Request,
+    error: Exception,
+) -> JSONResponse:
+    """Answer an inventory read that cannot be served now as a typed 503.
+
+    Registered for `InventoryContractError`, so every inventory error a route meets has
+    a typed answer, and one added later has one too: a moved version and an unavailable
+    inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
+    it. `QueryWorkLimitError` has its own handler, which the application finds first
+    because its class is the more specific.
+
+    The error is consumed here, so the request's event-log record would end ``failed``
+    with no cause; it is given the cause an unhandled error would have left
+    (`_end_request_span`), and the server log gets what `InventoryOutcome.log` gives.
+    """
+
+    if not isinstance(error, InventoryContractError):  # pragma: no cover - Starlette dispatches
+        raise error
+    outcome = inventory_outcome(error)
+    if outcome is None:  # pragma: no cover - a query limit has its own handler
+        raise error
+    event_log.current().set(error=event_log.describe_error(error))
+    outcome.log(
+        LOG,
+        error,
+        "inventory read failed during %s; answering 503 %s: %s",
+        request.url.path,
+        outcome.value,
+        error,
+    )
+    return JSONResponse(outcome.payload(), status_code=503, headers=outcome.headers())
+
+
 async def _unsupported_source_response(
     _request: Request,
     error: Exception,
@@ -6228,6 +6347,7 @@ app = Starlette(
     lifespan=_lifespan,
     exception_handlers={
         QueryWorkLimitError: _query_work_limit_response,
+        InventoryContractError: _inventory_outcome_response,
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )

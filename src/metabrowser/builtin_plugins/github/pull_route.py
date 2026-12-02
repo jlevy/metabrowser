@@ -150,6 +150,10 @@ class PullEnvelope(TypedDict):
     verified_at: str | None
     verified_by: VerifiedBy | None
     head_moved: bool
+    # GitHub changed the pull request since the record: the catalog's row is newer
+    # (``changed``), or a probe found a change. A refresh then brings news, which the page
+    # says while it runs; one the clock alone asks for runs without a word.
+    changed: bool
     checks_pending: bool
     record_revision: str | None
     fresh_for_s: float
@@ -602,6 +606,7 @@ def pull_answer(view: PullView) -> tuple[PullEnvelope, RecordFreshness | None]:
             verified_at=None,
             verified_by=None,
             head_moved=False,
+            changed=False,
             checks_pending=False,
             record_revision=None,
             fresh_for_s=FRESHNESS_WINDOW_S,
@@ -698,6 +703,8 @@ def pull_answer(view: PullView) -> tuple[PullEnvelope, RecordFreshness | None]:
         verified_at=verified_at,
         verified_by=verified_by,
         head_moved=freshness is not None and freshness.head_moved,
+        changed=(freshness is not None and freshness.verdict == "changed")
+        or (view.kept is not None and view.kept.probe_found_change),
         checks_pending=freshness is not None and freshness.checks_pending,
         record_revision=revision,
         fresh_for_s=FRESHNESS_WINDOW_S,
@@ -901,7 +908,7 @@ def envelope_etag(envelope: PullEnvelope, stamp: tuple[int, int, int] | None) ->
     ``verified_at`` and ``verified_by`` move with every catalog scan, once a window, and
     change nothing else a page shows, so they are left out: a ``304`` carries them in
     :data:`VERIFIED_HEADER` instead (:func:`verified_header`). What the verdict changes,
-    ``state``, ``head_moved``, and ``checks_pending``, stays in.
+    ``state``, ``head_moved``, ``changed``, and ``checks_pending``, stays in.
 
     The status, its verdict, and the checks are in it whole, so a read that moves the
     status's head or ``observed_at`` changes the tag. The checks are at most

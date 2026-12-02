@@ -422,6 +422,8 @@ class FakeDocument {
 const document = new FakeDocument();
 const sandbox = {};
 sandbox.window = sandbox;
+// The address app.js's lifted startPreviewAtTop reads as each install commits.
+sandbox.location = { pathname: "/commits" };
 sandbox.globalThis = sandbox;
 sandbox.document = document;
 sandbox.console = console;
@@ -3019,6 +3021,7 @@ async function run() {
     const lifted = [
       "claimPreview(owner, selection)",
       "finishRetainedPullPage()",
+      "startPreviewAtTop()",
       "renderPreviewHtml(html, claim)",
       "renderPreviewNode(node, claim)",
     ].map((signature) => {

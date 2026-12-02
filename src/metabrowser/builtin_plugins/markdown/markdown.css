@@ -35,7 +35,7 @@
 
   /* KPress's narrow drawer keeps its toggle in the trailing gutter so it
      leaves the first words clear at the shared reading edge. */
-  @container kpress-doc (max-width: 74.99rem) {
+  @container kpress-doc (width < 70rem) {
     .metabrowser-markdown-document > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
       --kpress-doc-gutter: var(--kpress-toc-toggle-clearance);
       padding-inline-start: 0;
@@ -49,7 +49,7 @@
 
   /* KPress's desktop TOC uses a 15rem rail and a 3rem gap. Swap the
      grid tracks and keep its sticky navigation and narrow drawer. */
-  @container kpress-doc (min-width: 75rem) {
+  @container kpress-doc (width >= 70rem) {
     /* A rendered document is a reading column, which the shell centers while the
        navigation pane is hidden (`--reading-unit`, static/styles.css): the card, its text
        at the measure inside the band's 2.5rem inset, and with a table of contents the

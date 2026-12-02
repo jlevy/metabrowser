@@ -149,6 +149,21 @@ keys, and status codes, rather than only the library beneath a route; the parity
   every job those start in turn, such as the status scan a list’s look at the mirror
   starts, under one deadline for all of them (`_REFRESH_DRAIN_S`,
   `RefreshCoordinator.drain`), and follows a `202` answer to the status route it names.
+- **Log records.** While the client runs the application, the stderr handler `server.py`
+  attaches at import is the command’s console, not a served server’s log
+  (`command_console` in `cli/common.py`). A record that carries `ANSWERED_LOG_KEY`
+  (`settings.py`) is a condition the application gave a typed answer of its own, such as
+  an inventory read it answered with a `503` (`InventoryOutcome.log`). The command
+  reports that answer itself.
+  `--api` prints the `503` and its body, which names the code, and its `Error:` line
+  names the status. `--show` names the code and its sentence in its `Error:` line.
+  `--check-api` prints each step’s status and ends with
+  `Error: navigation API check failed`, so only the console line names the code.
+  So the record shows as its line, ending with its exception’s type and that
+  `--log-level debug` shows the traceback.
+  Every other record keeps its traceback, a warning as well as an error.
+  A served server never enters `command_console`, so its log keeps the traceback.
+  The record is not changed, so every other handler gets it whole.
 - **Output.** With no `--format`, the output is the transcript every golden pins: the
   route, the status, and the envelope.
   An explicit format prints the document alone, for a tool to parse.
@@ -340,6 +355,17 @@ to another process.
 kills every group this process leads, each with every helper in it.
 A fetch holds its store’s lock, and a group would outlive the server, so each must go.
 
+On macOS, each acquisition Git or GitHub CLI launch starts a private session.
+Before running the tool, the launcher places a guardian in a second process group in
+that session. The guardian keeps the session ID reserved after the kernel reaps Git.
+Closing the job’s pipe, including when the server exits, tells the guardian to signal
+the tool’s group until it disappears or cleanup times out.
+The server can therefore stop a helper that forks during shutdown without signalling a
+group that has reused Git’s ID. `tests/test_git_process_group.py` runs this case through
+cancellation and a real server-process exit and checks the inherited fetch lock.
+
+Other POSIX systems use the subprocess registry and the kernel’s child list:
+
 - **Finding them.** The stop reads the kernel’s list of this process’s children, so it
   also kills a group whose spawn has not returned.
   A look costs a few system calls per child; on a Linux kernel without per-thread child
@@ -350,8 +376,8 @@ A fetch holds its store’s lock, and a group would outlive the server, so each 
   Ctrl-C or a hangup, a child the interrupted thread had forked that had not yet begun
   running Git, since that thread gets no wait; and the helpers of a Git whose start
   failed, which asyncio kills alone.
-  On systems other than macOS and Linux, which cannot list a process’s children this
-  way, a spawn under way is not covered.
+  On systems other than Linux that cannot list a process’s children this way, a spawn
+  under way is not covered.
 - **Reuse of process IDs.** Each child is confirmed to be this process’s own and not yet
   reaped just before it is signalled.
   `_unreaped_child` records why the remaining window, in which another thread could reap

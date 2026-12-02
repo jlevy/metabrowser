@@ -553,8 +553,14 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
 
     monkeypatch.setattr(pull_refs, "fetch_into_store", counted)
     topic = "+refs/heads/topic:refs/remotes/origin/topic"
+    # The store fetched its branches longer ago than the freshness window, so a list from
+    # a base branch waits for that branch's fetch.
+    monkeypatch.setattr(
+        "metabrowser.cache.acquire.store_last_fetch_at", lambda _published: "2000-01-01T00:00:00Z"
+    )
 
     session.say(
+        "The store last fetched its branches over a minute ago. "
         "A visible page asks for open 10's changed files. Its head is on the mirrored `wip`, so "
         "the one fetch brings only its base branch, `topic`, as the origin has it now, and the "
         "list is the store's comparison of the head with it: no request goes to GitHub, and the "
@@ -606,7 +612,23 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
     assert [row["state"] for row in summary.payload()["rows"]] == ["listed", "listed"]
 
     session.say(
-        "It asks for 8's. `topic` already holds 8's head, so their merge base is the head and "
+        "A page reading ahead of its hidden Pulls tab asks for 8's, for what the store gives "
+        "only. `topic` already holds 8's head, so their merge base is the head and the store "
+        "would list nothing: the list is skipped, and nothing is asked of GitHub."
+    )
+    hidden = session.run(
+        CANONICAL, "--api", PREFETCH, body={"files": [8], "local": True}, full=True
+    )
+    report = json.loads(hidden.stdout[hidden.stdout.rindex("status: 200\n{") + 12 :])
+    assert [(entry["number"], entry["outcome"]) for entry in report["recent"]][-1] == (
+        8,
+        "skipped:not_local",
+    )
+    assert report["files"]["hour_used"] == 0
+    assert not session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip()
+
+    session.say(
+        "A visible page asks for 8's. `topic` already holds 8's head, so their merge base is the head and "
         "the store would list nothing. 8's list is asked of GitHub instead, which this "
         "stand-in does not answer."
     )

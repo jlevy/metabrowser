@@ -399,10 +399,14 @@ def _head_moved(listed: PullFileList, facts: _Facts) -> bool | None:
 def _state(listed: PullFileList, stamp: PullRefreshStamp | None, facts: _Facts) -> FilesState:
     if listed.listed_from == "comparison":
         if listed.base_ref is not None:
-            # Listed from an open pull request's head and base branch as the list of pull
-            # requests named them, not from a record's comparison: current while those are
-            # still the newest known and it is still open, since a merge moves its base.
-            current = (listed.head, listed.base_ref) == facts.known_head and facts.open is True
+            # Listed from the head and base branch the list of pull requests named, not from
+            # a record's comparison: from the mirror's base branch while it was open, or
+            # from its `base.sha` once closed (`list_source`). Current while those are still
+            # the newest known, open or not: the merge base of a head that has not moved
+            # stays where it was as its branch moves on, a merge into it included, so the
+            # list stays GitHub's. Only making one from the branch needs it open, since
+            # after a merge the branch holds the head and the merge base is the head.
+            current = (listed.head, listed.base_ref) == facts.known_head
             return "current" if current else "stale"
         comparison = facts.record.comparison if facts.record is not None else None
         current = (
@@ -587,16 +591,20 @@ def _still_known(prepared: LocalComparison, facts: _Facts) -> bool:
     return (prepared.head, prepared.base_ref) == facts.known_head
 
 
-def list_source(home: Path, slug: str, number: int) -> Literal["record"] | tuple[str, str] | None:
+def list_source(
+    home: Path, slug: str, number: int
+) -> Literal["record"] | tuple[str, str, str | None] | None:
     """Where the store would list *number*'s changed files from. Blocking and bounded: the
-    record and the catalog row through their parse caches.
+    record, the catalog row, and the cached core through their parse caches.
 
     ``None`` when its cached list is whole and current, so there is nothing to list;
-    ``"record"`` when the record's comparison is of the newest known head; otherwise, for a
-    pull request whose newest known source says it is open and names its head and base
-    branch, those two, which the prefetch fetches together for many pull requests, with the
-    base branches, and lists each from the mirror's base branch (:mod:`.pull_prefetch`);
-    ``None`` when none of these holds.
+    ``"record"`` when the record's comparison is of the newest known head; otherwise the
+    newest known head and base branch, which the prefetch fetches together for many pull
+    requests, with the base branches (:mod:`.pull_prefetch`), and the commit to compare the
+    head with: ``None`` for an open pull request, listed from the mirror's base branch, and
+    for a closed or merged one its ``base.sha``, as the record or the cached core of that
+    head names it, which GitHub's list of it is compared from. ``None`` when none of these
+    holds.
     """
 
     facts = _facts(home, slug, number)
@@ -612,9 +620,32 @@ def list_source(home: Path, slug: str, number: int) -> Literal["record"] | tuple
     comparison = facts.record.comparison if facts.record is not None else None
     if comparison is not None and comparison.head == head:
         return "record"
-    if head is None or base_ref is None or facts.open is not True:
+    if head is None or base_ref is None or facts.open is None:
         return None
-    return head, base_ref
+    if facts.open:
+        return head, base_ref, None
+    base_sha = _closed_base(home, slug, number, head, facts.record)
+    return None if base_sha is None else (head, base_ref, base_sha)
+
+
+def _closed_base(
+    home: Path, slug: str, number: int, head: str, record: PullRecord | None
+) -> str | None:
+    """The ``base.sha`` of a closed pull request at *head*: the record's, else the cached
+    core's, each only when it names that head. Blocking and bounded."""
+
+    if record is not None and record.pull.head.sha == head:
+        return record.pull.base.sha
+    from metabrowser.builtin_plugins.github.pull_core_cache import read_cached_core
+
+    core = read_cached_core(home, slug, number)
+    if core is None:
+        return None
+    pull = core["pull"]
+    if pull.get("head", {}).get("sha") != head:
+        return None
+    base = pull.get("base", {}).get("sha")
+    return base if isinstance(base, str) else None
 
 
 def files_refresh_wanted(

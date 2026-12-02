@@ -847,6 +847,20 @@ def checkout_store_turn(
 ATTACH_WAIT_S: Final = 30.0
 
 
+def attached_store(repository: CheckoutRepository) -> PublishedSource | None:
+    """The checkout's store if one is attached already, else ``None``; never attaches one.
+
+    The prefetch reads commits the store holds through it without the store's turn, which
+    only fetching into it needs (:mod:`.pull_prefetch`).
+    """
+
+    state = _checkout_state(repository)
+    if state.pulls.git_dir is None:
+        return None
+    published = state.pulls.published
+    return None if isinstance(published, ListedRepository) else published
+
+
 async def attach_store_for_lists(repository: CheckoutRepository) -> PublishedSource | None:
     """The checkout's store, attached now if it has none, for the prefetch to list changed
     files from (:mod:`.pull_prefetch`); ``None`` when it could not be attached, or when no

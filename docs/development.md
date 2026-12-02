@@ -475,12 +475,11 @@ flags in `CLIServeLaunch` and `MetabRequirement.requiredFlags`, asks it what a G
 link opens (`PresentDryRun`) and whether its cache holds a repository
 (`RepositoryCache`), and reads `GET /api/identity`;
 [the app’s contract](project/architecture/arch-app-contract.md) is the whole list.
-Metabrowser keeps no compatibility with an older app: change a flag or the route and the
-app in the same commit, and raise `MetabRequirement.minimumRelease` when the app needs
-the newer `metab`
-([the version floor](project/architecture/arch-macos-app.md#the-version-floor)). The
-release that carries such a change follows
-[Choosing a Version](publishing.md#choosing-a-version).
+Change an affected flag or route and the app in the same commit.
+Qualify each desktop alpha with the latest published CLI and set that version as the
+[app’s minimum](project/architecture/arch-macos-app.md#the-version-floor).
+[Choosing a Version](publishing.md#choosing-a-version) describes when the CLI release
+ships ahead of the app.
 
 **The one external artifact** is an exported File Rollup Format packet, which leaves the
 repository for another implementation.
@@ -671,7 +670,7 @@ paths, and other non-public residue, and checks the footer; `make lint-check` ru
 every change. Run it directly only when changing repository visibility:
 
 ```shell
-uv --config-file uv.toml run --frozen python devtools/public_hygiene.py
+uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
 ```
 
 What a document must never include is in
@@ -777,17 +776,13 @@ fix where practical, keep implementation, documentation, and public-hygiene chan
 together when they describe one contract, and review the wheel contents as well as the
 diff for unintended files or private residue.
 
-**Changelog entries are fragments.** A change that a user or plugin author can observe
-writes its entry as `changelog.d/<bead>.md`, holding the bullets the Unreleased section
-would have had, and leaves `CHANGELOG.md` alone.
-When every pull request added its entry at the top of Unreleased, each merge to `main`
-left every other open pull request with a conflict there, and so a merge-up and a full
-CI run; GitHub’s server-side merge ignores the `merge=union` attribute that resolves
-such conflicts locally.
-`make lint-check` runs `devtools/changelog.py check` against `origin/main`, which
-validates the fragments and fails a branch whose Unreleased section gains an entry, and
-the [Release Checklist](publishing.md#release-checklist) runs its `assemble`.
-[The fragments README](../changelog.d/README.md) has the rules.
+**Changelog entries are fragments.** Put user-visible changes in the
+[CLI queue](../changelog.d/README.md) or
+[native app queue](../apps/macos/changelog.d/README.md) according to the build that
+ships them. Separate files avoid merge conflicts between pull requests.
+Each release assembles its own entries.
+`make lint-check` validates both queues and checks the CLI Unreleased section against
+`origin/main`. [Release Notes](publishing.md#release-notes) describes both histories.
 
 **A reference pull request can read as merged.** GitHub marks a pull request merged, and
 deletes its branch, as soon as its head commit is reachable from `main`. A reference

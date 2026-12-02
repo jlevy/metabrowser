@@ -72,7 +72,12 @@ serving process. Its relay loop projects each `HostChange`:
 - When diagnostics are dirty, a `capability.update` carries the watcher’s mode and state
   and the index’s completeness.
 
-If the relay raises, it resumes from the last projected cursor after a backoff.
+A change whose rereads the inventory cannot answer, because the version moved past the
+read or the inventory is no longer served, resyncs the connections it reaches at once,
+with the outcome’s code as the reason (`inventory_outcome.py`), and the relay goes on to
+the next change
+(`tests/test_inventory_outcome.py::test_a_change_the_bus_cannot_read_again_resyncs_its_connections_at_once`).
+If the relay itself raises, it resumes from the last projected cursor after a backoff.
 `RingBuffer` assigns every event a process-wide id and keeps the last
 `SSE_RING_BUFFER_CAPACITY` for diagnostics; it is never replayed.
 
@@ -95,6 +100,13 @@ A Git pin has no watcher, so the route answers `unsupported_for_subject`.
    A change the snapshot already covers is suppressed for that connection, and every
    newer change queues after attachment, so neither a stale delta nor a gap can occur
    (`tests/test_browser_events_route.py::test_snapshot_handoff_drops_a_change_already_covered_by_the_snapshot`).
+   A snapshot the inventory cannot read attaches nothing: the route sends
+   `fs.resync_required` with the outcome’s code as the reason and ends, so the browser
+   reconnects with its backoff.
+   The reason is `inventory_version_moved` when the assembly cannot read one version
+   within its bounded attempts, and `inventory_unavailable` when the inventory is no
+   longer served
+   (`tests/test_inventory_outcome.py::test_an_unassemblable_snapshot_asks_the_stream_to_resync`).
 2. **Snapshot frame.** The snapshot is sent with id 0, outside the live id sequence,
    because it is a reset boundary rather than a ring event.
    `Last-Event-ID` is read only to log a resume from a previous process; nothing before

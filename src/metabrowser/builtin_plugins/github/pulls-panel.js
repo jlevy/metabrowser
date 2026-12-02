@@ -63,6 +63,7 @@ import {
   pullComparison,
   REFRESH_ASK_MS,
   SLOW_POLL_MS,
+  warmGuide,
 } from "./pull-page.js";
 import {
   createStackIndex,
@@ -107,6 +108,12 @@ export const PREFETCH_TOP_ROWS = 5;
 // The changed-files lists a prefetch names, the server's MAX_PREFETCH_NUMBERS: the rows the
 // pointer or focus last rested on, the open row, its neighbours, then the rows in view.
 export const PREFETCH_FILES = 16;
+// How often the panel reads the lane's report while it has work (`watchPrefetch`). The report
+// answers from server memory in 1 to 20 ms, and a list the store gives is written 0.15 to
+// 0.4 s after the lane starts it (the quick demo's event log, 2026-11-30): at the page's
+// one-second poll, rows whose lists were written sat 0.3 to 0.8 s longer as placeholders.
+// A quarter second is four small requests a second, and only while the lane runs.
+export const PREFETCH_WATCH_MS = 250;
 // Of those, the places kept for the members whose lists the drawn stacks' change lines wait
 // for (stack-lines.js, `unsettled`), after the reader's own rows: a stack's line is its
 // members' lists accumulated, and a collapsed stack's members are no rows in view. Each is
@@ -131,6 +138,9 @@ export const PREFETCH_RESTED = 2;
 // pauses inside one scroll, and under the seconds a reader spends reading rows before
 // expanding one. A one-page list took about 1.1 s with its two account checks (github.com,
 // 2026-11-13), and the lane reads one at a time, so the wait is the reader's, not the dwell.
+// Rows landed on, not scrolled to, wait for none (`prepareVisible`): in the quick demo the
+// rows around a pull request opened by number pended 0.9 s, 0.6 s of it this dwell and its
+// timer, while lists the store gives took 0.15 to 0.3 s (2026-12-01).
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
@@ -206,6 +216,26 @@ export const MAX_PEEKED = 4;
 // for every comparison read on its way to end before it sends its own (`quiet` in
 // comparison-prefetch.js).
 const WARM_IDLE_TIMEOUT_MS = 1000;
+// How long a row's or a stack's change line read waits for the browser to be free: a frame.
+// A row drawn without its line shows a placeholder after the quiet period
+// (`--loading-state-delay`, 50 ms), and a line read is the cache's alone, 9 to 80 ms here.
+// Read when idle and behind the page's comparisons, as the warms are, the rows a `#974`
+// open revealed in the quick demo waited 0.9 s in placeholders while the page loaded, at a
+// load average of 38 (2026-12-01); within a frame, their read is sent as they are drawn.
+const LINE_IDLE_TIMEOUT_MS = 16;
+// The pull requests a pick reads the lines of on each side of the picked row, nearest first:
+// the rows a reveal of it draws. Headless Chrome 2026-12-01, a 1200 by 820 window: the
+// navigation pane is 526 px tall, which holds about 13 rows of 41.5 px, wherever the reveal
+// puts the picked row in it, so twelve each side covers the pane whatever side it scrolls
+// in from. The read is the cache's alone, one request for the picked window and the rows
+// drawn together, 3 to 4 ms for 25 rows against the stand-in and 9 to 80 ms for a drawn
+// window of cached lists (`LINE_IDLE_TIMEOUT_MS`), under one read's `MAX_SUMMARY_NUMBERS`.
+export const REVEAL_ROWS = 12;
+// How long a page of the list read ahead for a picked pull request (`warmReveal`) waits to be
+// used by the reveal that follows it: a reader who presses Enter on a selection does so within
+// seconds, and a page older than the list's own freshness window (`fresh_for_s`, 30 s) says
+// what the list said then. Its `contentOf` check still holds a list whose rows changed.
+const WARMED_READ_MS = 15_000;
 const FETCHING = "Fetching pull requests…";
 // Folders start open up to the measured file-list cap. Chrome 152, 2026-11-03: the
 // first 1,183 files of django/django#15387 made 1,503 rows; 3,000 stress files made
@@ -681,6 +711,7 @@ function pinChanged(response) {
  *   markAnchor(previous: number | null, next: number | null, focus: boolean): void,
  *   reveal(number: number): void,
  *   openStack?(number: number, replace: boolean): void,
+ *   landing?(): boolean,
  *   markOutside?(text: string | null): void,
  *   focusPlace?(): "list" | "body" | "elsewhere",
  *   open(route: {
@@ -702,6 +733,7 @@ function pinChanged(response) {
  *   warmComparisons?(numbers: number[]): void,
  *   stackFiles?(): number[],
  *   filesListed?(number: number): void,
+ *   readAhead?(rows: {number: number, head: string | null}[], stacks: import("./pull-stacks.js").NativeStack[], source: string | null): void,
  *   listingFiles?(numbers: number[]): void,
  *   listedFiles?(numbers: number[], idle: boolean): void,
  *   statusScan?(scan: unknown, endedAt: unknown): void,
@@ -944,11 +976,9 @@ export function createPullsController(deps, options = {}) {
   let prefetching = false;
   /** @type {{changed: boolean, files: boolean} | null} */
   let prefetchPending = null;
-  // The lane's report is followed while it works: its next read, and the row it is reading.
+  // The lane's report is followed while it works, for the lists it makes and its holds.
   /** @type {unknown} */
   let prefetchTimer = null;
-  /** @type {number[]} */
-  let prefetchRows = [];
   /** The lane's files outcomes already passed on, to the stack lines and the rows' change
    * lines, by number and time. @type {Set<string>} */
   const listedSeen = new Set();
@@ -958,8 +988,35 @@ export function createPullsController(deps, options = {}) {
   // put, or at once for a row rested on, and sends nothing when it would repeat the last ask.
   /** @type {number[]} */
   let restedRows = [];
+  // The pull request Quick Search has selected, which Enter opens: warmed first after the
+  // open one, listed under the filter or not, since opening it moves the list to it (`pick`).
+  /** @type {number | null} */
+  let picked = null;
+  /**
+   * The pull requests a reveal of *picked* draws, nearest first, whose change lines are read
+   * ahead (`readRevealAhead`), and whose lists the prefetch names after the open row's.
+   * @type {number[]}
+   */
+  let revealRows = [];
+  /**
+   * Pages of the list read ahead for the picked pull request when the list did not hold it,
+   * by request path, each used once by the read that asks for the same path (`listRequest`).
+   * @type {Map<string, {at: number, response: {status: number, etag: string | null, body: unknown}}>}
+   */
+  const warmedReads = new Map();
+  /**
+   * The rows around the picked pull request read ahead, in the list's order: the window
+   * `readRevealAhead` reads the lines of while the list lacks the row.
+   * @type {{number: number, rows: {number: number, head: string | null}[], source: string | null, reader: string | null} | null}
+   */
+  let warmedWindow = null;
+  /** @type {AbortController | null} */
+  let revealRead = null;
   /** @type {number[]} */
   let viewRows = [];
+  // The next rows in view were landed on, not scrolled to: the list was replaced by a
+  // filter, or a navigation placed the pull request it named (`revealRow`).
+  let landed = false;
   /** @type {unknown} */
   let filesTimer = null;
   let lastAsk = "";
@@ -1613,10 +1670,14 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (numbers.join(",") !== viewRows.join(",")) {
-      // Their changed files are asked for once they stay put, after their own metadata.
+      // Their changed files are asked for after their own metadata: at once for rows landed
+      // on, the tab's first or those a navigation or filter put in view, which the reader
+      // is not scrolling past, and for rows scrolled to once they stay put.
+      const atOnce = landed || viewRows.length === 0;
       viewRows = numbers.slice();
       if (numbers.length > 0) {
-        askFiles(FILES_DWELL_MS);
+        landed = false;
+        askFiles(atOnce ? 0 : FILES_DWELL_MS);
       }
     }
     const list = held();
@@ -1665,7 +1726,7 @@ export function createPullsController(deps, options = {}) {
       checkout,
       online: online(),
       requesting: refreshReads.size > 0,
-      refreshingRows: [...new Set([...coreRefreshing(), ...prefetchRefreshing()])],
+      refreshingRows: coreRefreshing(),
     });
   }
 
@@ -1692,6 +1753,44 @@ export function createPullsController(deps, options = {}) {
       deps.retellAges?.();
     }
     noteOutside();
+    landOnTop();
+    if (!shown) {
+      // The landing may be another row now.
+      warmAhead();
+    }
+  }
+
+  /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
+  /** @type {number | null} */
+  let landingTo = null;
+
+  /** The first pull request row the list draws, under its filter and grouping, or null. */
+  function topPull() {
+    if (disposed || held().rows.length === 0) {
+      return null;
+    }
+    return grouping().keys.find((key) => key > 0) ?? null;
+  }
+
+  /**
+   * A switch to the tab made before the list held a pull request landed on the list
+   * (main-tabs.js, `openMainTab`), marked as a landing; the first paint with a pull request
+   * in it lands on that one, replacing the list's entry, as Commits replaces its landing
+   * with the newest commit. Replacing ends the landing, and so does any open of the reader's.
+   */
+  function landOnTop() {
+    if (deps.landing?.() !== true) {
+      landingTo = null;
+      return;
+    }
+    const top = topPull();
+    // A paint before the open replaces the address asks for the same landing again.
+    if (top === null || top === landingTo) {
+      return;
+    }
+    landingTo = top;
+    // Opened as a row is, so the page joins the record read the list already has.
+    void openRow(top, 0, true);
   }
 
   function clearTimer() {
@@ -2036,6 +2135,7 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     revealPending = false;
+    landed = true;
     if (refocus) {
       refocus = false;
       if (deps.focusPlace?.() !== "elsewhere") {
@@ -2113,7 +2213,7 @@ export function createPullsController(deps, options = {}) {
     soughtRead = controller;
     try {
       const limit = DISPLAY_ROWS;
-      const at = await deps.request("GET", `${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
+      const at = await listRequest(`${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
         signal: controller.signal,
       });
       if (disposed || controller.signal.aborted || sought !== number) {
@@ -2234,8 +2334,7 @@ export function createPullsController(deps, options = {}) {
     let after = top.next_after;
     while (rows.length < desired && after !== null) {
       const limit = Math.min(WINDOW_ROWS, desired - rows.length);
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: asked.signal },
       );
@@ -2363,11 +2462,10 @@ export function createPullsController(deps, options = {}) {
     /** @type {number[]} */
     let arrivals = [];
     try {
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`,
-        { etag: list.etag, signal: controller.signal },
-      );
+      const response = await listRequest(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`, {
+        etag: list.etag,
+        signal: controller.signal,
+      });
       if (
         disposed ||
         request < shownRequest ||
@@ -2472,6 +2570,7 @@ export function createPullsController(deps, options = {}) {
     scheduleNext();
     askIfDue();
     prefetchAfterScan();
+    askAhead();
     if (
       warmPaused &&
       list.envelope !== null &&
@@ -2681,22 +2780,38 @@ export function createPullsController(deps, options = {}) {
    * so a warm of it already on its way is its page's rather than a second request, then the
    * rows the pointer or focus last rested on, newest first, the open pull request's
    * neighbours in each of its stacks, which Control-N and Control-P reach, and the anchored
-   * row's neighbours in the list. Only while shown, visible, and online (`stopWarming`);
+   * row's neighbours in the list. While hidden, only the landing and the picked pull
+   * request, as the tab reads ahead (`coreLive`); else only while shown, visible, and
+   * online (`stopWarming`);
    * each is local work, a record from the cache and a comparison from the repository store,
    * with no GitHub call, so the budget's floor and the lane's caps do not hold it, and the
    * warmer's own do. Its record reads are not views, so they add nothing to the records the
    * server's lane refreshes after a scan.
    */
   function warmAhead() {
+    readRevealAhead();
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !live() ||
       !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
     ) {
+      return;
+    }
+    if (!live()) {
+      // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
+      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
+      if (coreLive()) {
+        const landing = topPull();
+        deps.warmComparisons([
+          ...new Set([
+            ...(landing === null ? [] : [landing]),
+            ...(picked === null ? [] : [picked]),
+          ]),
+        ]);
+      }
       return;
     }
     const identity = { source: list.envelope.source, reader: list.envelope.reader };
@@ -2713,11 +2828,229 @@ export function createPullsController(deps, options = {}) {
     deps.warmComparisons([
       ...new Set([
         ...(current === null ? [] : [current]),
+        ...(picked === null ? [] : [picked]),
         ...restedRows.filter(listed),
         ...stacked,
         ...neighbours(),
       ]),
     ]);
+  }
+
+  /**
+   * A GET of the list's route: a page read ahead for the picked pull request, if one waits
+   * under the same path, or the server's answer. A read ahead is used once, and within
+   * `WARMED_READ_MS`.
+   *
+   * @param {string} path
+   * @param {{etag?: string | null, signal?: AbortSignal}} options
+   */
+  async function listRequest(path, options) {
+    const kept = warmedReads.get(path);
+    if (kept !== undefined) {
+      warmedReads.delete(path);
+      if (deps.now() - kept.at <= WARMED_READ_MS) {
+        return kept.response;
+      }
+    }
+    return deps.request("GET", path, options);
+  }
+
+  /**
+   * Read ahead the list a pick opens, when it does not hold the picked pull request: what a
+   * reveal of it reads on Enter, the catalog's place for it (`readSought`), then the list it
+   * moves to, a first window and each window after it up to the one that holds it
+   * (`poll`, `loadWindow`), so the reveal finds the reads made and the rows near it, with
+   * their change lines. In the quick demo, #974 opened from Quick Search read its place
+   * (24 ms), then five windows one after another (99 to 232 ms each) at a load average of
+   * 40, and showed "Fetching pull requests…" and a placeholder for each line meanwhile
+   * (2026-12-01). The pages are the server's own answers, kept under their paths and used by
+   * the read that asks for the same path (`listRequest`).
+   *
+   * @param {number} number
+   */
+  async function warmReveal(number) {
+    revealRead?.abort();
+    revealRead = null;
+    if (disposed || rowFor(number) !== undefined || number === current || !coreLive()) {
+      return;
+    }
+    const controller = new AbortController();
+    revealRead = controller;
+    const get = async (/** @type {string} */ path) => {
+      const response = await deps.request("GET", path, { signal: controller.signal });
+      if (disposed || controller.signal.aborted) {
+        throw new Error("superseded");
+      }
+      if (response.status === 200) {
+        warmedReads.set(path, { at: deps.now(), response });
+      }
+      return response;
+    };
+    try {
+      const place = await get(`${PULLS_ROUTE}?state=all&limit=${DISPLAY_ROWS}&at=${number}`);
+      const from = place.status === 200 && isEnvelope(place.body) ? place.body : null;
+      const row = from?.rows[0];
+      if (from === null || row?.number !== number) {
+        return;
+      }
+      const state = row.state === "open" ? "open" : "closed";
+      const reach =
+        lists.get("all")?.keys.has(number) === true ||
+        (typeof from.position === "number" && from.position < DISPLAY_ROWS);
+      const name = filter === state || !reach ? state : "all";
+      const target = /** @type {HeldList} */ (lists.get(name));
+      /** @type {PullRow[]} */
+      const found = name === filter ? [...target.rows] : [];
+      let after = name === filter ? target.nextAfter : null;
+      let identity = from;
+      if (name !== filter) {
+        const top = await get(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`);
+        if (top.status !== 200 || !isEnvelope(top.body)) {
+          return;
+        }
+        identity = top.body;
+        found.push(...top.body.rows.map((entry) => describeRow(entry)));
+        after = top.body.next_after;
+      }
+      while (!found.some((entry) => entry.number === number) && after !== null) {
+        if (found.length >= target.displayLimit) {
+          break;
+        }
+        const limit = Math.min(WINDOW_ROWS, target.displayLimit - found.length);
+        const page = await get(`${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`);
+        if (page.status !== 200 || !isEnvelope(page.body)) {
+          return;
+        }
+        found.push(...page.body.rows.map((entry) => describeRow(entry)));
+        after = page.body.next_after;
+      }
+      if (found.some((entry) => entry.number === number)) {
+        warmedWindow = {
+          number,
+          rows: found.map((entry) => ({ number: entry.number, head: entry.head })),
+          source: identity.source,
+          reader: identity.reader,
+        };
+        readRevealAhead();
+      }
+    } catch {
+      // A read that failed or was superseded reads nothing ahead; the reveal reads its own.
+    } finally {
+      if (revealRead === controller) {
+        revealRead = null;
+      }
+    }
+  }
+
+  /**
+   * Read ahead what a reveal of the picked pull request draws: the change lines of its row
+   * and the rows around it, and of the stacks they are in, from the cache, so the list that
+   * moves to it paints them with its rows. A pick (`pick`) comes when Quick Search selects a
+   * pull request, before Enter opens it, and opening it moves the list to it, drawing rows
+   * the panel had not drawn, a window far from the top it kept hidden: their lines were
+   * read only once drawn, and their placeholders showed past the quiet period. A pull
+   * request the list does not hold is read ahead with the list it moves to (`warmReveal`),
+   * whose rows these are.
+   */
+  function readRevealAhead() {
+    const order = grouping();
+    const at = picked === null ? undefined : order.at.get(picked);
+    /** @type {{number: number, head: string | null}[]} */
+    let rows = [];
+    let source = held().envelope?.source ?? null;
+    let reader = held().envelope?.reader;
+    if (picked !== null && picked !== current && coreLive()) {
+      /** @type {number[]} */
+      let sequence = [];
+      /** @type {Map<number, string | null>} */
+      const heads = new Map();
+      if (at !== undefined) {
+        sequence = order.keys;
+        for (const key of order.keys) {
+          if (key > 0) {
+            heads.set(key, rowFor(key)?.head ?? null);
+          }
+        }
+      } else if (warmedWindow?.number === picked) {
+        sequence = warmedWindow.rows.map((row) => row.number);
+        for (const row of warmedWindow.rows) {
+          heads.set(row.number, row.head);
+        }
+        source = warmedWindow.source;
+        reader = warmedWindow.reader;
+      }
+      const place = sequence.indexOf(picked);
+      if (place >= 0) {
+        const side = (/** @type {number} */ step) => {
+          /** @type {number[]} */
+          const found = [];
+          for (
+            let i = place + step;
+            i >= 0 && i < sequence.length && found.length < REVEAL_ROWS;
+            i += step
+          ) {
+            if (sequence[i] > 0 && heads.has(sequence[i])) {
+              found.push(sequence[i]);
+            }
+          }
+          return found;
+        };
+        const before = side(-1);
+        const after = side(1);
+        const numbers = [picked];
+        for (let i = 0; i < REVEAL_ROWS; i += 1) {
+          numbers.push(...[after[i], before[i]].filter((number) => number !== undefined));
+        }
+        // The reveal draws a stack's members together, wherever the list's own order puts
+        // them (`groupByStack`), so each row's stack mates are read with it. In the quick
+        // demo, #994 was drawn beside its stack mate #993 above #974, though the list's own
+        // order put it outside these rows, and its tally showed a placeholder (2026-12-01).
+        const mates =
+          source === null
+            ? null
+            : { source, reader: /** @type {string | null} */ (reader ?? null) };
+        if (mates !== null) {
+          for (const number of [...numbers]) {
+            for (const stack of stackMembership(stackIndex, mates, number)) {
+              for (const member of stack.pulls) {
+                if (heads.has(member) && !numbers.includes(member)) {
+                  numbers.push(member);
+                }
+              }
+            }
+          }
+        }
+        rows = numbers.map((number) => ({ number, head: heads.get(number) ?? null }));
+      }
+    }
+    const numbers = rows.map((row) => row.number);
+    if (numbers.join(",") === revealRows.join(",")) {
+      return;
+    }
+    revealRows = numbers;
+    const identity =
+      source === null ? null : { source, reader: /** @type {string | null} */ (reader ?? null) };
+    deps.readAhead?.(
+      rows,
+      [
+        ...new Map(
+          numbers.flatMap((number) =>
+            identity === null
+              ? []
+              : stackMembership(stackIndex, identity, number).map((stack) => [stack.number, stack]),
+          ),
+        ).values(),
+      ],
+      source,
+    );
+    // The lists these rows' lines sum are asked of the lane, after the open row's.
+    if (numbers.length > 0) {
+      if (shown) {
+        askFiles(0);
+      } else {
+        askAhead();
+      }
+    }
   }
 
   /**
@@ -2738,14 +3071,21 @@ export function createPullsController(deps, options = {}) {
    * *filesAsk* is `sendFiles`'s: it sends nothing when it would repeat the last ask sent,
    * and, waiting behind the one on its way, it is checked again when that one answers.
    *
+   * Read ahead of the tab (`warming` while hidden but visible and online), a files ask names
+   * the rows the tab draws first, in its order, and no records, and asks only for the lists
+   * the repository store gives (`local`): a hidden tab spends no GitHub request, and a
+   * reader who opens it finds the rows' change lines drawn. In the quick demo the tab's rows were asked for only once it was shown, and their
+   * lines pended 0.3 to 1.3 s while the lane made them (2026-12-01).
+   *
    * @param {boolean} changed
    * @param {boolean} [filesAsk]
    * @returns {boolean} Whether a request was sent, or waits behind the one on its way.
    */
   function prefetch(changed, filesAsk = false) {
     const list = held();
+    const ahead = filesAsk && !shown && warming && !disposed && visible();
     if (
-      !live() ||
+      (!live() && !ahead) ||
       !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
@@ -2768,16 +3108,22 @@ export function createPullsController(deps, options = {}) {
     const near = neighbours();
     const top = pulls.slice(0, PREFETCH_TOP_ROWS);
     // The open row's record is the page's own refresh; its files are the tree under its row.
-    const records = [...new Set([...near, ...top])].filter((number) => number !== current);
+    const records = ahead
+      ? []
+      : [...new Set([...near, ...top])].filter((number) => number !== current);
     const listed = (/** @type {number} */ number) => rowFor(number) !== undefined;
-    const own = [
-      ...new Set([
-        ...restedRows.filter(listed),
-        ...(current === null ? [] : [current]),
-        ...near,
-        ...viewRows.filter(listed),
-      ]),
-    ];
+    // Read ahead, no row has been rested on or measured: the open row, then the tab's order.
+    const own = ahead
+      ? [...new Set([...(current === null ? [] : [current]), ...revealRows, ...pulls])]
+      : [
+          ...new Set([
+            ...restedRows.filter(listed),
+            ...(current === null ? [] : [current]),
+            ...revealRows,
+            ...near,
+            ...viewRows.filter(listed),
+          ]),
+        ];
     // After the reader's own rows, the members the drawn stacks' lines wait for, which keep
     // a few places of their own (B2 of review B on #484).
     const members = (deps.stackFiles?.() ?? []).filter((number) => !own.includes(number));
@@ -2791,10 +3137,12 @@ export function createPullsController(deps, options = {}) {
     askChanged = changed;
     prefetching = true;
     void deps
-      .request("POST", PREFETCH_ROUTE, { body: { records, files, changed } })
+      .request("POST", PREFETCH_ROUTE, {
+        body: ahead ? { records, files, changed, local: true } : { records, files, changed },
+      })
       .then((response) => {
-        // A lane started or joined: follow it, so the row it reads breathes while it does,
-        // and a row whose files it will list waits for them on its change line.
+        // A lane started or joined: follow it, so a row whose files it will list waits for
+        // them on its change line.
         if (response.status === 202) {
           filesHeldUntil = null;
           deps.listingFiles?.(files);
@@ -2825,6 +3173,16 @@ export function createPullsController(deps, options = {}) {
     return true;
   }
 
+  /**
+   * Hidden, ask for the files of the rows the tab draws first (`prefetch`, read ahead), unless
+   * the server holds files asks; one that would repeat the last is not sent.
+   */
+  function askAhead() {
+    if (!shown && (filesHeldUntil === null || deps.now() >= filesHeldUntil)) {
+      prefetch(false, true);
+    }
+  }
+
   /** Read the lane's report once a fast poll from now, while it has work. */
   function watchPrefetch() {
     if (prefetchTimer !== null || disposed) {
@@ -2833,16 +3191,18 @@ export function createPullsController(deps, options = {}) {
     prefetchTimer = deps.schedule(() => {
       prefetchTimer = null;
       void readPrefetch();
-    }, FAST_POLL_MS);
+    }, PREFETCH_WATCH_MS);
   }
 
   /**
-   * The row whose record the lane is reading now breathes, as a core batch's rows do; the
-   * report is read again while the lane runs or holds a queue, and only while shown.
+   * The lane's report, read again while the lane runs or holds a queue: the lists it made
+   * reach the rows' change lines, and its holds stop the next ask. A record it reads
+   * breathes no row: a read ahead nobody asked for is a refresh the clock asks for, which
+   * runs without a word (Refreshing Content in docs/design-system.md). Hidden, an ask read
+   * ahead of the tab is followed too, so the lines it lists are read again.
    */
   async function readPrefetch() {
-    if (!coreLive() || !shown) {
-      setPrefetchRows([]);
+    if (!coreLive()) {
       return;
     }
     /** @type {{running?: {kind?: string, number?: number} | null, queued?: unknown[], recent?: {kind?: string, number?: number, outcome?: string, at?: string}[], governor?: {admits?: unknown}, files?: {per_hour?: unknown, hour_used?: unknown}} | null} */
@@ -2859,8 +3219,8 @@ export function createPullsController(deps, options = {}) {
     const running = report?.running ?? null;
     const files = report?.files;
     // A list the lane refreshed reaches the stack headings that wait for it (B1 of review B
-    // on #484), as a running record's row breathes below; and every files outcome the lane
-    // reports, a list or none, reaches the rows' change lines, which read their lines again.
+    // on #484), and every files outcome the lane reports, a list or none, reaches the rows'
+    // change lines, which read their lines again.
     /** @type {number[]} */
     const listed = [];
     for (const done of Array.isArray(report?.recent) ? report.recent : []) {
@@ -2886,9 +3246,6 @@ export function createPullsController(deps, options = {}) {
       // speculative work's share of it, or the hour's cap of lists.
       holdFiles();
     }
-    setPrefetchRows(
-      running?.kind === "record" && typeof running.number === "number" ? [running.number] : [],
-    );
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
     // Idle, every row still waiting for the lane reads its line again.
     if (report !== null && (listed.length > 0 || !busy)) {
@@ -2899,28 +3256,11 @@ export function createPullsController(deps, options = {}) {
     }
   }
 
-  /** @param {number[]} rows */
-  function setPrefetchRows(rows) {
-    if (rows.join(",") !== prefetchRows.join(",")) {
-      prefetchRows = rows;
-      render();
-    }
-  }
-
-  /**
-   * The rows the lane is reading, under the rule a core batch's rows breathe by: only while
-   * the panel is live and online, so an offline panel breathes nothing it cannot finish.
-   */
-  function prefetchRefreshing() {
-    return coreLive() ? prefetchRows : [];
-  }
-
   function stopPrefetchWatch() {
     if (prefetchTimer !== null) {
       deps.cancel(prefetchTimer);
       prefetchTimer = null;
     }
-    prefetchRows = [];
     prefetchPending = null;
     if (filesTimer !== null) {
       deps.cancel(filesTimer);
@@ -3001,6 +3341,7 @@ export function createPullsController(deps, options = {}) {
   function prefetchAfterScan() {
     const envelope = held().envelope;
     if (
+      !live() ||
       envelope === null ||
       envelope.state !== "current" ||
       envelope.refreshing ||
@@ -3035,8 +3376,7 @@ export function createPullsController(deps, options = {}) {
     const limit = Math.min(WINDOW_ROWS, list.displayLimit - list.rows.length);
     let advanced = false;
     try {
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: controller.signal },
       );
@@ -3401,6 +3741,7 @@ export function createPullsController(deps, options = {}) {
     }
     cancelReads();
     filter = name;
+    landed = true;
     prioritizeFilter = shown;
     settleAnchor(true);
     painted = null;
@@ -3584,6 +3925,14 @@ export function createPullsController(deps, options = {}) {
 
   return Object.freeze({
     /**
+     * The pull request a switch to the tab lands on (main-tabs.js, `openMainTab`): the
+     * first pull request row the list draws, under its filter and grouping, or null while
+     * the list holds none.
+     *
+     * @returns {number | null}
+     */
+    topPull,
+    /**
      * Read metadata after the first tree settles, in both repository modes. The one-pass
      * detail queue can continue in Files while the browser remains visible (*refreshAhead*).
      *
@@ -3764,6 +4113,21 @@ export function createPullsController(deps, options = {}) {
         }
       }
     },
+    /**
+     * Quick Search selected a pull request, which Enter opens: warm its comparison and the
+     * first step of its guide, the page's front (`warmAhead`), so the page it opens draws
+     * them at once. In the quick demo, #974 opened through `#` drew its guide's skeleton for
+     * 350 ms at a load average of 47, though the cache held it (2026-12-01).
+     *
+     * @param {number} number
+     */
+    pick(number) {
+      if (!disposed && picked !== number) {
+        picked = number;
+        warmAhead();
+        void warmReveal(number);
+      }
+    },
     /** The reader neared the end of the displayed rows. */
     reachedEnd: () => extendDisplay(),
     /**
@@ -3775,8 +4139,10 @@ export function createPullsController(deps, options = {}) {
       if (!disposed && index !== stackIndex) {
         stackIndex = index;
         regroup();
-        // The open pull request's stack neighbours may be known only now.
+        // The open pull request's stack neighbours may be known only now, and a hidden tab's
+        // first rows may be others now that stacks group them.
         warmAhead();
+        askAhead();
       }
     },
     setStackOpen,
@@ -3914,6 +4280,8 @@ export function createPullsController(deps, options = {}) {
       clearProbeTimer();
       clearWalk();
       cancelReads();
+      revealRead?.abort();
+      warmedReads.clear();
       seek(null);
       peeked.clear();
     },
@@ -5491,31 +5859,29 @@ export function mountPullsPanel(container, ctx, mb) {
       }
     }
     // The stacks drawn, in the list's order, whose change lines are read, for their Stack
-    // Overview rows; a hidden panel reads none. A stack is drawn where its own row or its Stack
-    // Overview row is: a closed stack's line is read too, so the row has it when the stack
-    // opens, and so is one whose own row is scrolled out of the window above its Stack
-    // Overview row.
+    // Overview rows. A stack is drawn where its own row or its Stack Overview row is: a closed
+    // stack's line is read too, so the row has it when the stack opens, and so is one whose own
+    // row is scrolled out of the window above its Stack Overview row. A hidden panel reads the
+    // lines of the window it keeps too, the rows the tab shows first, so a switch to Pulls
+    // paints them with their lines rather than a placeholder for each line's first read: one
+    // stack's took 331 ms in a demo take at a load average of 36, past the quiet period, and
+    // showed pending through the take's hold (mb-8x43). Each read is the cache's alone, when
+    // the browser is idle, under its lane's hourly cap.
     stackLines?.want(
-      panelShown
-        ? [
-            ...new Map(
-              [...paintedStacks.entries(), ...paintedWholes.entries()]
-                .sort(
-                  ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-                )
-                .map(([, entry]) => [entry.stack.number, entry.stack]),
-            ).values(),
-          ].map(stackMembers)
-        : [],
+      [
+        ...new Map(
+          [...paintedStacks.entries(), ...paintedWholes.entries()]
+            .sort(([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0))
+            .map(([, entry]) => [entry.stack.number, entry.stack]),
+        ).values(),
+      ].map(stackMembers),
       stackIdentity?.source ?? null,
     );
     // The pull requests drawn, in the list's order, whose runs read their change lines and
-    // their readiness.
-    const drawnPulls = panelShown
-      ? [...painted.entries()].sort(
-          ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-        )
-      : [];
+    // their readiness, shown or hidden, as the stacks' are.
+    const drawnPulls = [...painted.entries()].sort(
+      ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
+    );
     rowLines?.want(
       drawnPulls.map(([number, entry]) => ({ number, head: entry.info.head })),
       stackIdentity?.source ?? null,
@@ -5947,6 +6313,7 @@ export function mountPullsPanel(container, ctx, mb) {
         return list.contains(active) ? "list" : "elsewhere";
       },
       open: (route) => nav.open(route),
+      landing: () => nav.landing?.() === true,
       openStack: (number, replace) => nav.open({ number, tab: "", stack: true, replace }),
       filterChanged: (state) => nav.filterChanged(state),
       warmComparisons: (numbers) => warmer?.want(numbers),
@@ -5956,6 +6323,16 @@ export function mountPullsPanel(container, ctx, mb) {
       filesListed: (number) => stackLines?.listed(number),
       // The lists the prefetch was asked for and has listed, for the rows' change lines
       // (row-lines.js).
+      readAhead: (rows, stacks, source) => {
+        rowLines?.ahead(
+          rows.map((row) => ({
+            number: row.number,
+            head: row.head ?? rowHeads.get(row.number) ?? null,
+          })),
+          source,
+        );
+        stackLines?.ahead(stacks.map(stackMembers), source);
+      },
       listingFiles: (numbers) => rowLines?.listing(numbers),
       listedFiles: (numbers, idle) => rowLines?.listed(numbers, { idle }),
       // What the list's ask said of the scan of every open pull request's status, for the
@@ -5965,7 +6342,8 @@ export function mountPullsPanel(container, ctx, mb) {
     { filter: nav.filter, current: nav.current, checkout: nav.checkout === true },
   );
   // The comparisons of the pull requests a reader opens next, kept for the document so their
-  // pages draw the Diff summary at once (comparison-prefetch.js). A record is the peek's when
+  // pages draw the Diff summary at once (comparison-prefetch.js), and the first step of the
+  // guide of one that has a guide, which is its front page (`warmGuide`). A record is the peek's when
   // a peek read it, and otherwise one cache read, which never asks GitHub and, marked
   // `warm=1`, is not counted as a view: the server's prefetch lane refreshes the records a
   // reader viewed last, and a warm is not one. Warming is idle work, so an SDK without
@@ -5989,6 +6367,8 @@ export function mountPullsPanel(container, ctx, mb) {
             if (!isPullEnvelope(envelope) || envelope.number !== number) {
               throw new Error(`no record of pull request ${number}`);
             }
+            // A pull request with a guide opens on it, so its first step is warmed too.
+            warmGuide(envelope);
             return {
               comparison: pullComparison(envelope),
               // The record's own freshness window, past which its head may have moved.
@@ -6018,9 +6398,9 @@ export function mountPullsPanel(container, ctx, mb) {
             request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
               signal: readSignal,
             }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6039,10 +6419,10 @@ export function mountPullsPanel(container, ctx, mb) {
             request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
             }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6064,7 +6444,7 @@ export function mountPullsPanel(container, ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6396,20 +6776,27 @@ export function mountPullsPanel(container, ctx, mb) {
   /** The tree a file row with focus is in. */
   const focused = () => (focusedTree === null ? undefined : trees.get(focusedTree)?.controller);
 
-  const stacks = watchStacks((index) => {
-    const hadMembership = stackIndex.byPull.size > 0;
-    stackIndex = index;
-    controller.setStacks(index);
-    if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
-      queueWindow();
-    }
-  }, nav.shown);
+  const stacks = watchStacks(
+    (index) => {
+      const hadMembership = stackIndex.byPull.size > 0;
+      stackIndex = index;
+      controller.setStacks(index);
+      if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
+        queueWindow();
+      }
+    },
+    nav.shown,
+    nav.refreshAhead === true,
+  );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();
 
   return Object.freeze({
+    topPull: () => controller.topPull(),
+    /** Quick Search selected this pull request (`pick`). @param {number} number */
+    pick: (number) => controller.pick(number),
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;

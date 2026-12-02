@@ -105,20 +105,33 @@ const MARK = `async (probes, waitMs, pollMs) => {
     span.remove();
     return family;
   };
+  const xHeight = (element) => {
+    const sample = document.createElement("span");
+    sample.style.cssText = "position:absolute;width:0;height:100ex";
+    element.append(sample);
+    const height = sample.getBoundingClientRect().height / 100;
+    sample.remove();
+    return height;
+  };
+  const scale = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--inline-code-scale"),
+  );
+  if (!(scale > 0 && scale < 1)) throw new Error("inline code's optical scale must be below one");
   const codeStyle = (scope, selector, blockToken) => {
     const code = scope.querySelector(selector);
     if (!code) return null;
-    const { fontSize, fontFamily } = getComputedStyle(code);
+    const style = getComputedStyle(code);
+    const { fontSize, fontFamily } = style;
     const parent = code.parentElement;
     if (!blockToken) {
-      return { fontSize, fontFamily, expectedSize: getComputedStyle(parent).fontSize };
+      return { fontFamily, size: xHeight(code), expected: xHeight(parent) * scale };
     }
     const sample = document.createElement("span");
     sample.style.fontSize = "var(" + blockToken + ")";
     parent.append(sample);
-    const expectedSize = getComputedStyle(sample).fontSize;
+    const expected = Number.parseFloat(getComputedStyle(sample).fontSize);
     sample.remove();
-    return { fontSize, fontFamily, expectedSize };
+    return { fontFamily, size: Number.parseFloat(fontSize), expected };
   };
   return {
     html: [document.documentElement.dataset.proseFont, document.documentElement.dataset.appFont],
@@ -420,15 +433,16 @@ async function main() {
               check(`${label} is shown`, false);
               continue;
             }
-            for (const [index, [selector]] of (probe.code ?? []).entries()) {
+            for (const [index, [selector, blockToken]] of (probe.code ?? []).entries()) {
+              const role = blockToken ? "block font size" : "shared optical x-height";
               const code = found.code[index];
               check(
-                `${label}: ${selector} uses its text role's size and the mono face`,
+                `${label}: ${selector} matches the ${role} and uses the mono face`,
                 code != null &&
-                  code.fontSize === code.expectedSize &&
+                  Math.abs(code.size - code.expected) < 0.05 &&
                   code.fontFamily === read.stacks.mono,
                 code
-                  ? `${code.fontSize}, expected ${code.expectedSize}; ${code.fontFamily}`
+                  ? `${code.size}, expected ${code.expected}; ${code.fontFamily}`
                   : "no code shown",
               );
             }

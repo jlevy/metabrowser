@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any, cast
 
 import pytest
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
+from metabrowser.inventory_engine.contract import InventoryClosedError
+from metabrowser.inventory_outcome import InventoryOutcome
 
 
 class _ProgressClient:
@@ -141,8 +146,26 @@ def test_an_already_encoded_query_is_not_double_encoded() -> None:
     assert seen["query_string"] == b"path=%E6%97%A5%E6%9C%AC.md"
 
 
+@contextmanager
+def _console_handler() -> Generator[tuple[logging.Handler, logging.Formatter]]:
+    """A handler on the ``metabrowser`` logger with a formatter of its own, as the stderr
+    handler `server.py` attaches has, and that formatter, for the scope."""
+
+    logger = logging.getLogger("metabrowser")
+    handler = logging.StreamHandler(io.StringIO())
+    layout = logging.Formatter("%(name)s | %(message)s")
+    handler.setFormatter(layout)
+    logger.addHandler(handler)
+    try:
+        yield handler, layout
+    finally:
+        logger.removeHandler(handler)
+
+
 def test_a_startup_failure_reports_its_reason_not_a_traceback() -> None:
-    """The app's own exception must not escape in place of the failure message."""
+    """The app's own exception must not escape in place of the failure message, and the
+    console's handlers get their own formatters back, since a later client in the same
+    process would otherwise wrap the wrapper."""
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         assert scope["type"] == "lifespan"
@@ -156,8 +179,52 @@ def test_a_startup_failure_reports_its_reason_not_a_traceback() -> None:
         async with InProcessClient(cast(ASGIApp, app)):
             pass
 
-    with pytest.raises(CLIError, match="index unavailable"):
+    with (
+        _console_handler() as (handler, layout),
+        pytest.raises(CLIError, match="index unavailable"),
+    ):
         asyncio.run(run())
+    assert handler.formatter is layout
+
+
+def test_a_body_that_raises_gives_the_console_its_formatter_back() -> None:
+    """A command that fails while it drives the application leaves no handler wrapped."""
+
+    with _console_handler() as (handler, layout):
+
+        async def run() -> None:
+            async with InProcessClient(cast(ASGIApp, _logging_app)) as client:
+                await client.get("/api/probe")
+                assert handler.formatter is not layout  # the command's console is on
+                raise RuntimeError("body exploded")
+
+        with pytest.raises(RuntimeError, match="body exploded"):
+            asyncio.run(run())
+    assert handler.formatter is layout
+
+
+def test_a_shutdown_failure_reports_its_reason_and_gives_the_console_its_formatter_back() -> None:
+    """A failed shutdown is the command's error, and no handler stays wrapped after it."""
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        assert scope["type"] == "lifespan"
+        await receive()
+        await send({"type": "lifespan.startup.complete"})
+        await receive()
+        await send({"type": "lifespan.shutdown.failed", "message": "index did not close"})
+
+    from metabrowser.errors import CLIError
+
+    async def run() -> None:
+        async with InProcessClient(cast(ASGIApp, app)):
+            pass
+
+    with (
+        _console_handler() as (handler, layout),
+        pytest.raises(CLIError, match="index did not close"),
+    ):
+        asyncio.run(run())
+    assert handler.formatter is layout
 
 
 def test_a_route_raising_after_a_2xx_start_is_not_reported_as_success() -> None:
@@ -173,3 +240,103 @@ def test_a_route_raising_after_a_2xx_start_is_not_reported_as_success() -> None:
 
     assert response.status_code == 200
     assert response.incomplete is True
+
+
+class _KeptRecords(logging.Handler):
+    """Every record it is given, as it was given, for what another handler receives."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _raised[E: Exception](error: E) -> E:
+    """*error*, raised and caught, so it carries the frames a traceback prints."""
+
+    try:
+        raise error
+    except Exception:
+        return error
+
+
+async def _logging_app(scope: Scope, receive: Receive, send: Send) -> None:
+    """An application that logs, on each request, a condition it answers with a typed 503,
+    a warning it does not answer, and a fault, each with its error."""
+
+    if scope["type"] == "lifespan":
+        while (await receive())["type"] == "lifespan.startup":
+            await send({"type": "lifespan.startup.complete"})
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    probe = logging.getLogger("metabrowser.probe")
+    closed = _raised(InventoryClosedError("closed"))
+    InventoryOutcome.UNAVAILABLE.log(probe, closed, "answering 503: %s", closed)
+    probe.warning("could not read the cache", exc_info=_raised(OSError("unreadable")))
+    probe.error("fault", exc_info=_raised(RuntimeError("exploded")))
+    await send({"type": "http.response.start", "status": 503, "headers": []})
+    await send({"type": "http.response.body", "body": b"{}"})
+
+
+@pytest.mark.parametrize("level", (logging.INFO, logging.DEBUG), ids=("info", "debug"))
+def test_a_command_shows_an_answered_condition_on_its_line_and_every_other_traceback(
+    level: int,
+) -> None:
+    """What the application logs while a command drives it is that command's console.
+
+    A condition the application answered itself, such as an inventory read answered with
+    a typed 503, shows as its line naming its exception, and leaves the frames to
+    ``--log-level debug``, since the command reports the answer itself.
+    Every other record keeps its traceback, a warning as well as an error. The record
+    stays whole for every other handler, and each handler gets its own formatter back
+    when the client leaves.
+    """
+
+    logger = logging.getLogger("metabrowser")
+    console = io.StringIO()
+    handler = logging.StreamHandler(console)
+    layout = logging.Formatter("%(name)s | %(message)s")
+    handler.setFormatter(layout)
+    kept = _KeptRecords()
+    previous = logger.level
+
+    async def run() -> None:
+        async with InProcessClient(cast(ASGIApp, _logging_app)) as client:
+            await client.get("/api/probe")
+
+    logger.addHandler(handler)
+    logger.addHandler(kept)
+    logger.setLevel(level)
+    try:
+        asyncio.run(run())
+    finally:
+        logger.removeHandler(handler)
+        logger.removeHandler(kept)
+        logger.setLevel(previous)
+
+    shown = console.getvalue()
+    lines = shown.splitlines()
+    if level == logging.INFO:
+        assert lines[:3] == [
+            "metabrowser.probe | answering 503: closed"
+            " (InventoryClosedError; --log-level debug shows the traceback)",
+            "metabrowser.probe | could not read the cache",
+            "Traceback (most recent call last):",
+        ]
+        assert "OSError: unreadable" in lines
+        assert shown.count("Traceback (most recent call last):") == 2
+    else:
+        assert lines[:2] == [
+            "metabrowser.probe | answering 503: closed",
+            "Traceback (most recent call last):",
+        ]
+        assert shown.count("Traceback (most recent call last):") == 3
+    assert lines[-1] == "RuntimeError: exploded"
+    assert [str(record.exc_info[1]) for record in kept.records if record.exc_info] == [
+        "closed",
+        "unreadable",
+        "exploded",
+    ]
+    assert handler.formatter is layout

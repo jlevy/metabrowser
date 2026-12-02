@@ -172,3 +172,31 @@
   height: auto;
   overflow: visible;
 }
+
+/* An embedded front-matter Tree takes only the height of its current rows. Its
+   viewport, including a virtual spacer, scrolls past the excerpt's shared line
+   budget. Keep percentage-height file Trees and their full-pane budget separate. */
+.kpress-frontmatter .structured-tree {
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kpress-frontmatter .structured-tree .tree-viewport {
+  height: auto;
+  max-height: calc(var(--structured-excerpt-visible-lines) * var(--tree-row-height));
+  min-height: 0;
+  overflow-x: hidden;
+}
+
+/* KPress resets box sizing to content-box. A full-width button plus its indent
+   otherwise makes a 661px viewport 675px wide, hiding the end of even short rows. */
+.kpress-frontmatter .srow {
+  box-sizing: border-box;
+}
+
+/* A narrow excerpt must keep its disclosure target while the selectable text
+   ellipsizes. Its compact indentation is supplied by the front-matter caller. */
+.kpress-frontmatter .srow-chevron {
+  flex-shrink: 0;
+}
