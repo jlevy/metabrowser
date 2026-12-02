@@ -61,6 +61,7 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": false,
       "requests": [],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": []
     },
@@ -73,6 +74,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -85,6 +89,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -99,6 +106,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -116,6 +126,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -133,6 +146,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -147,6 +163,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -159,6 +178,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -176,6 +198,7 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": []
     },
@@ -188,6 +211,7 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": [],
       "handed": {
@@ -203,6 +227,7 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": []
     },
@@ -215,6 +240,7 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": [],
       "handed": {
@@ -230,6 +256,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb (cancelled)"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -243,6 +272,10 @@ $ node tests/dom/github-pull-prefetch-session.js
         "cccc"
       ],
       "assetsWarmed": 2,
+      "warmedFor": [
+        "bbbb",
+        "cccc"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -255,6 +288,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -267,6 +303,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": [
         "bbbb"
@@ -283,6 +322,10 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 2,
+      "warmedFor": [
+        "bbbb",
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -299,6 +342,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -309,6 +355,7 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": false,
       "requests": [],
       "assetsWarmed": 0,
+      "warmedFor": [],
       "summarized": [],
       "failedTold": []
     },
@@ -321,6 +368,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -333,6 +383,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb (cancelled)"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -346,6 +399,10 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 2,
+      "warmedFor": [
+        "bbbb",
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -358,6 +415,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -375,6 +435,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "cccc"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "cccc"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -385,6 +448,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -398,6 +464,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": false,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -413,6 +482,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -429,6 +501,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "cccc"
+      ],
       "summarized": [
         "cccc"
       ],
@@ -443,6 +518,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "dddd"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "dddd"
+      ],
       "summarized": [],
       "failedTold": []
     },
@@ -453,6 +531,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": [],
       "firstPageRequests": 1
@@ -464,6 +545,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -476,6 +560,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": [],
       "keep": {
@@ -493,6 +580,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -531,6 +621,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb type:docs"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [],
       "failedTold": [],
       "pending": [
@@ -547,6 +640,9 @@ $ node tests/dom/github-pull-prefetch-session.js
         "bbbb type:docs"
       ],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -571,6 +667,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": false,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "bbbb"
+      ],
       "summarized": [
         "bbbb"
       ],
@@ -661,6 +760,9 @@ $ node tests/dom/github-pull-prefetch-session.js
       "holding": true,
       "requests": [],
       "assetsWarmed": 1,
+      "warmedFor": [
+        "head8"
+      ],
       "summarized": [
         "head8"
       ],

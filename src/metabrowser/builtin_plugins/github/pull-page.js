@@ -5105,7 +5105,7 @@ export const statusLine = Object.freeze({
  *
  * @param {HTMLElement} body
  * @param {{inHand?: boolean}} [options] *inHand*: every read the diff needs is in hand, so the
- *   block shows only after `CHANGES_FIRST_SCREEN_MS` rather than the shell's usual quiet period.
+ *   block shows only after `CHANGES_FIRST_SCREEN_MS` and the usual quiet period, rather than the shell's usual quiet period.
  */
 export function holdDiff(body, { inHand = false } = {}) {
   const host = h("div", { class: "github-pull-diff metabrowser-diff-host" });
@@ -5125,8 +5125,8 @@ export function holdDiff(body, { inHand = false } = {}) {
     // from a settled pull request page with every read in hand: first paint 39 to 74 ms after
     // the key, 93 to 290 ms at twice the CPU cost, where the usual 50 ms quiet period showed
     // the block on 11 of 20 opens. Progress is for a wait on something; the same bound that
-    // ends the hold is the one it waits.
-    loading.style.setProperty("--loading-state-delay", `${CHANGES_FIRST_SCREEN_MS}ms`);
+    // ends the hold, then the usual quiet period, is what it waits.
+    loading.setAttribute("style", `--loading-state-delay: ${CHANGES_FIRST_SCREEN_MS + 50}ms`);
   }
   body.replaceChildren(host, loading);
   return {
