@@ -460,7 +460,7 @@ const stories = {
   // place in All, then All's first window and each window after it up to the one that holds
   // it. Those reads are made at the pick, kept, and used once by the reveal's own, which
   // finds them answered; the rows around it have their lines read ahead with their heads.
-  async pickedFar({ panel, numbers }, facts) {
+  async pickedFar({ panel }, facts) {
     const seen = rig();
     const far = 700001;
     const page = (from, count, after) => ({
@@ -523,7 +523,7 @@ const stories = {
     );
     assert(
       gets.some((read) => read.includes("state=all&limit=100&after=c1")),
-      "windows follow " + gets.join(" "),
+      `windows follow ${gets.join(" ")}`,
     );
     const [read] = seen.revealAsks.slice(-1);
     assert.equal(read.numbers[0].number, far, "the rows around the picked row are read ahead");
