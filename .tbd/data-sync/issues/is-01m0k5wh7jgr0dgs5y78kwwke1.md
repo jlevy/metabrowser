@@ -3,9 +3,9 @@ type: is
 id: is-01m0k5wh7jgr0dgs5y78kwwke1
 title: "End-to-end load time: assets, time to first row, server and CLI"
 kind: epic
-status: in_progress
+status: closed
 priority: 0
-version: 94
+version: 95
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 delegate: claude-code@spud10
 labels:
@@ -100,9 +100,13 @@ child_order_hints:
   - is-01m8qcz25ev670ner5y3n29856
 hold: null
 hold_until: null
+review: null
 created_at: 2026-08-21T22:08:27.377Z
-updated_at: 2026-12-02T19:32:38.597Z
+updated_at: 2026-12-02T19:40:58.065Z
 started_at: 2026-12-02T19:32:38.590Z
+closed_at: 2026-12-02T19:40:58.065Z
+close_reason: "Merged in #1015: lint timeout 5 min from a fresh p90 of 2.8 min."
+resolution: null
 duplicate_of: null
 extensions:
   linear:
