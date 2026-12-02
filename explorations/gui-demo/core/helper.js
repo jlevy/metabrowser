@@ -213,6 +213,8 @@
   };
   /** The busy selectors that match something a person could see now. */
   const busyNow = () => config.busy.filter(anyShown);
+  /** The reading selectors that match now: states that paint nothing but say a read runs. */
+  const readingNow = () => (config.reading ?? []).filter(anyShown);
   // The busy elements a record names, at most this many: enough to tell a row's title from
   // the connection line's age, and few enough that a list of breathing rows stays one line.
   const BUSY_WHERE = 6;
@@ -366,6 +368,12 @@
     return out;
   };
   let frameCount = 0;
+  // When recent frames that changed were read, oldest first, so a wait that starts after its
+  // input counts a change the page made before it started: a take registers its wait once it
+  // has sent the input, and a short scroll at a high load average ended before that.
+  /** @type {number[]} */
+  let changedAt = [];
+  const CHANGED_KEPT = 600;
 
   /**
    * One wait's turn at a frame. `still` always holds; `settled` holds once something has
@@ -425,6 +433,12 @@
     }
     frames.push({ t, read: now, mutations: changes, moved, animating: running, busy: busy.length });
     const quiet = changes === 0 && !moved && running === 0;
+    if (!quiet) {
+      changedAt.push(now);
+      if (changedAt.length > CHANGED_KEPT) {
+        changedAt = changedAt.slice(-CHANGED_KEPT / 2);
+      }
+    }
     for (const wait of waiting) {
       // A frame is after an input when it is read after the page saw the input. Its own
       // start can be earlier: an input made between a frame's start and its callbacks is
@@ -476,6 +490,8 @@
    */
   function wait(name, args, mark, boundMs) {
     const input = discrete[mark] ?? null;
+    const seen = input?.seen ?? null;
+    const before = seen === null ? undefined : changedAt.find((at) => at > seen);
     return new Promise((resolve) => {
       waiting.add({
         name,
@@ -486,7 +502,7 @@
         since: input?.seen ?? (mark >= 0 ? Number.POSITIVE_INFINITY : epoch()),
         deadline: epoch() + boundMs,
         fromFrame: frameCount,
-        firstChange: null,
+        firstChange: before ?? null,
         ready: null,
         still: 0,
         failing: [],
@@ -531,7 +547,8 @@
     },
     state() {
       return {
-        busy: busyNow(),
+        // Setup waits for both: a page still reading is not done filling the cache.
+        busy: [...busyNow(), ...readingNow()],
         animating: animating(),
         frames: frameCount,
         online: navigator.onLine,

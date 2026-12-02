@@ -190,7 +190,6 @@ regions:
 busy:
   # Anything that says it is loading, waiting, or refreshing, anywhere a person could see
   # it: the shell's own states, and each placeholder a GitHub view draws while it reads.
-  - '[aria-busy="true"]'
   - ".mb-delayed-loading"
   - ".spinner"
   - '[data-tone="refreshing"]'
@@ -200,3 +199,12 @@ busy:
   - ".tally-pending"
   - ".github-pulls-change-pending"
   - '[class*="skeleton"]'
+  # The one `aria-busy` a style keys on: a diff file view's progress cursor.
+  - '.metabrowser-diff-host .diff-file-view[aria-busy="true"]'
+
+# States that paint nothing but say the page is still reading: no other style keys on
+# `aria-busy`, so a hold may show it (a landed pull request's page keeps it on the pane
+# while its full view loads behind the page a viewer sees). Setup still waits for each to
+# clear, so the kept cache holds what those reads fetch.
+reading:
+  - '[aria-busy="true"]'

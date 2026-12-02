@@ -187,6 +187,7 @@ export class ChromeDriver {
       waits: this.map.waits,
       regions: this.map.regions,
       busy: this.map.busy,
+      reading: this.map.reading,
       stillFrames: STILL_FRAMES,
     };
     await this.browser.send("Page.addScriptToEvaluateOnNewDocument", {

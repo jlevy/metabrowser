@@ -121,6 +121,12 @@ properties:
     items:
       type: string
       minLength: 1
+  reading:
+    default: []
+    type: array
+    items:
+      type: string
+      minLength: 1
 required:
   - opened
   - targets

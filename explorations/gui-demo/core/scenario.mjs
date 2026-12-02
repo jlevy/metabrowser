@@ -138,6 +138,7 @@ export const TargetMap = z.strictObject({
   waits: z.record(z.string(), WaitSpec),
   regions: z.record(z.string(), z.string().min(1)),
   busy: z.array(z.string().min(1)),
+  reading: z.array(z.string().min(1)).default([]),
 });
 
 /**
