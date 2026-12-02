@@ -81,10 +81,15 @@ const Video = z.strictObject({
     .regex(/^[A-Za-z0-9][\w.-]*$/, "a file name: letters, digits, dot, dash, underscore")
     .optional(),
   // A still instead of a video: the take's last moment, the window alone on a transparent
-  // background, written to this PNG, a path from the repository's root (images/...).
+  // background, written to this PNG, a path down from the repository's root. No segment
+  // starts with a dot, so none is `.` or `..`; make.mjs also checks where it resolves
+  // (`stillPath`).
   still: z
     .string()
-    .regex(/^[\w-]+(\/[\w.-]+)*\.png$/, "a .png path from the repository's root")
+    .regex(
+      /^[\w-]+(\/[\w-][\w.-]*)*\.png$/,
+      "a .png path down from the repository's root, no segment starting with a dot",
+    )
     .optional(),
 });
 
@@ -410,4 +415,25 @@ export function resolveVideo(file, block = {}, overrides = {}) {
     }
   }
   return { backend, camera, frame: camera.startsWith("window-frame"), overlays, output, still };
+}
+
+/**
+ * Where a still scenario's PNG is written: `still`, a path from `root`, the repository's
+ * root. The schema refuses a `.` or `..` segment; this refuses whatever else would resolve
+ * outside the root, so a scenario cannot write a file anywhere else.
+ * @param {string} root @param {string} still
+ * @returns {string}
+ */
+export function stillPath(root, still) {
+  const file = path.resolve(root, still);
+  const inside = path.relative(root, file);
+  if (
+    inside === "" ||
+    inside === ".." ||
+    inside.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(inside)
+  ) {
+    throw new Error(`still ${still} is outside the repository`);
+  }
+  return file;
 }

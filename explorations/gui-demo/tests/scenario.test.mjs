@@ -11,6 +11,7 @@ import {
   parseReference,
   resolveVideo,
   stepsFor,
+  stillPath,
 } from "../core/scenario.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gui-demo-scenario-"));
@@ -241,6 +242,24 @@ describe("video block", () => {
       /video\.output/,
     );
   });
+
+  test("a still is a .png path down from the repository's root, with no . or .. segment", () => {
+    const ok = load(scenarioText("  - hold: 1", "video: { still: attic/gui-demo/home.png }"));
+    assert.equal(ok.scenario.video?.still, "attic/gui-demo/home.png");
+    for (const still of [
+      "images/../../x.png",
+      "images/./x.png",
+      "../x.png",
+      "/tmp/x.png",
+      "x.jpg",
+    ]) {
+      assert.throws(
+        () => load(scenarioText("  - hold: 1", `video: { still: "${still}" }`)),
+        /video\.still/,
+        still,
+      );
+    }
+  });
 });
 
 describe("resolveVideo", () => {
@@ -299,5 +318,18 @@ describe("cameraBackend", () => {
   test("none belongs to no backend, and an unknown camera is refused with the choices", () => {
     assert.equal(cameraBackend("none"), null);
     assert.throws(() => cameraBackend("webcam"), /unknown camera "webcam"/);
+  });
+});
+
+describe("stillPath", () => {
+  test("is the still's path under the root", () => {
+    assert.equal(stillPath("/repo", "images/a.png"), path.join("/repo", "images", "a.png"));
+    assert.equal(stillPath("/repo", "images/..a.png"), path.join("/repo", "images", "..a.png"));
+  });
+
+  test("refuses a still that resolves outside the root", () => {
+    for (const still of ["images/../../x.png", "../x.png", "/elsewhere/x.png", "."]) {
+      assert.throws(() => stillPath("/repo", still), /outside the repository/, still);
+    }
   });
 });

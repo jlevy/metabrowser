@@ -158,7 +158,7 @@ video:
 | `frame` | none | macOS only. `true` selects the window-frame camera, which draws the real macOS title bar; `false` films the web content alone. Setting it on chrome, or against a camera it contradicts, is an error. |
 | `overlays` | `true` | Whether the render draws its text overlays: a margin around the window with the chapter and title above it and the key badges and captions below. `false` makes the video the window alone, edge to edge, with only the cursor and its click ripples over it; the scenario’s captions and chapters are then not drawn. Flags `--overlays` and `--no-overlays` override it. |
 | `output` | scenario file’s name and backend, such as `quick-chrome` | The video’s base name, written under `attic/gui-demo/` as `NAME.mp4`, with the take beside it in `takes/NAME`. |
-| `still` | none | A still instead of a video: the PNG, a path from the repository’s root, that the take’s last moment is written to, the window alone on a transparent background with room for its shadow and no cursor, caption, or badge. `make.mjs` then renders and checks the still and makes no video. [home.md](home.md) makes the README’s screenshot this way. |
+| `still` | none | A still instead of a video: the PNG, a path down from the repository’s root with no segment starting with a dot, that the take’s last moment is written to, the window alone on a transparent background with room for its shadow and no cursor, caption, or badge. `make.mjs` then renders and checks the still and makes no video. [home.md](home.md) makes the README’s screenshot this way. |
 
 A flag of `make.mjs` or `take.mjs` overrides its field for one run.
 Overriding the backend discards the block’s camera, frame, and output, which belonged to

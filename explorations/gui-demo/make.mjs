@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { checkScenario, summarize } from "./core/check.mjs";
-import { loadScenario, resolveVideo } from "./core/scenario.mjs";
+import { loadScenario, resolveVideo, stillPath } from "./core/scenario.mjs";
 import { CORPUS, HERE, OUT, REPO } from "./corpus.mjs";
 import { RENDER_BOUND_MS } from "./render.mjs";
 import { SETUP_BOUND_MS } from "./setup.mjs";
@@ -48,9 +48,12 @@ const github = option(argv, "--github", "live");
 let video;
 /** @type {import("./core/scenario.mjs").Loaded} */
 let loaded;
+/** @type {string | null} the still's PNG, or null for a video */
+let stillFile;
 try {
   loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
   video = resolveVideo(file, loaded.scenario.video, videoOverrides(argv, "--out"));
+  stillFile = video.still === null ? null : stillPath(REPO, video.still);
   if (github !== "live" && github !== "cache") {
     throw new Error(`--github is live or cache, not "${github}"`);
   }
@@ -78,7 +81,7 @@ if (argv.includes("--check")) {
       (summary.chapters.length === 0 ? "" : ` (${summary.chapters.join(", ")})`),
     `backend:  ${video.backend}`,
     `camera:   ${video.camera}${video.backend === "macos" ? (video.frame ? " (macOS window frame)" : " (web content only)") : ""}`,
-    `output:   ${path.relative(process.cwd(), video.still === null ? `${out}.mp4` : path.join(REPO, video.still))}`,
+    `output:   ${path.relative(process.cwd(), stillFile ?? `${out}.mp4`)}`,
     `length:   at least ${summary.minSeconds} s (lead-in, holds, typing, tail; waits add more)`,
     "check ok",
   ];
@@ -109,7 +112,6 @@ steps.push([
     take,
   ],
 ]);
-const stillFile = video.still === null ? null : path.join(REPO, video.still);
 if (stillFile === null) {
   steps.push(["render.mjs", ["--take", take, "--out", out]]);
   steps.push(["verify.mjs", ["--take", take, "--out", out]]);
