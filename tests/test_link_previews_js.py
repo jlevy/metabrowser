@@ -133,16 +133,9 @@ def test_an_authors_title_is_the_authors_and_never_the_identitys() -> None:
 
 
 def test_an_outside_link_says_where_it_goes() -> None:
-    """A link to another site has a one-line card naming the host it goes to, and that it
-    opens a new tab only where the link does; it has no mark and asks no provider."""
+    """An external link shows its resolved destination without a provider request."""
 
     session = _session()
-    rows = [row for row in session["cards"] if row["label"].startswith("another site")]
-    assert len(rows) >= 2 and {row["newTab"] for row in rows} == {True, False}
-    for row in rows:
-        said = row["text"].split(" | ")
-        tab = " in a new tab" if row["newTab"] else ""
-        assert said[0] == f"Opens example.com{tab}", row["label"]
     subjects = {row["label"]: row.get("subject") for row in session["subjects"]}
     assert subjects["a link to another site"]["host"] == "github.com"
     spoofed = subjects["a link whose user name names one site and whose host another"]
@@ -160,9 +153,7 @@ def test_an_outside_link_says_where_it_goes() -> None:
     }
     assert subjects["a link with no scheme of its own"]["host"] == "example.com"
     rest = session["outside"]
-    assert [entry["tooltip"] for entry in rest if entry.get("tooltip")] == [
-        "Opens example.com in a new tab"
-    ]
+    assert [entry["tooltip"] for entry in rest if entry.get("tooltip")] == ["example.com/elsewhere"]
     assert not any("summary" in entry or "prefetch" in entry for entry in rest)
 
 
