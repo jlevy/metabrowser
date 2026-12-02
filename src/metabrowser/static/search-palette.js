@@ -3,6 +3,10 @@
 (() => {
   /** Default DOM cap for the transient result list. */
   const DEFAULT_MAX_ROWS = 100;
+  // How long a pull request stays selected before its page is warmed for Enter
+  // (`pickPull`), the Pulls rows' rest before a peek (PEEK_MS, pulls-panel.js): a
+  // selection typing passes through warms nothing.
+  const PULL_PICK_REST_MS = 60;
   // The registry events that change what the hint row shows, the rule the
   // navigation strip in keyboard-help.js follows: a registration adds or drops
   // a command, and a scope change shows or hides the active ones.
@@ -108,6 +112,7 @@
    *   onOpen?: () => void,
    *   openFile: (path: string) => OpenOutcome | Promise<OpenOutcome>,
    *   openPull?: (number: number) => OpenOutcome | Promise<OpenOutcome>,
+   *   pickPull?: (number: number) => void,
    *   overlay: Window["MetabrowserOverlay"],
    *   resolveFocusFallback?: (previous: HTMLElement | null) => HTMLElement | null,
    *   shortcuts: ReturnType<Window["MetabrowserKeyboardShortcuts"]["create"]>,
@@ -234,6 +239,8 @@
     let renderedQuery = "";
     /** @type {ReturnType<typeof setTimeout> | null} */
     let catalogRefreshTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let pickTimer = null;
     let catalogRefreshPending = false;
 
     // File coverage can change in bursts. Coalesce them, and let a mixed
@@ -406,6 +413,19 @@
         }
       });
       const activeResult = results[activeIndex];
+      if (pickTimer !== null) {
+        clearTimeout(pickTimer);
+        pickTimer = null;
+      }
+      if (activeResult?.kind === "pull" && typeof options.pickPull === "function") {
+        const { number } = activeResult;
+        pickTimer = setTimeout(() => {
+          pickTimer = null;
+          if (!disposed && !overlay.hidden) {
+            options.pickPull?.(number);
+          }
+        }, PULL_PICK_REST_MS);
+      }
       if (activeResult) {
         selectedResultId = activeResult.id;
         input.setAttribute("aria-activedescendant", optionId(activeIndex));

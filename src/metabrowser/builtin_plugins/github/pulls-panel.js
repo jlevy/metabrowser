@@ -974,6 +974,10 @@ export function createPullsController(deps, options = {}) {
   // put, or at once for a row rested on, and sends nothing when it would repeat the last ask.
   /** @type {number[]} */
   let restedRows = [];
+  // The pull request Quick Search has selected, which Enter opens: warmed first after the
+  // open one, listed under the filter or not, since opening it moves the list to it (`pick`).
+  /** @type {number | null} */
+  let picked = null;
   /** @type {number[]} */
   let viewRows = [];
   // The next rows in view were landed on, not scrolled to: the list was replaced by a
@@ -2772,6 +2776,7 @@ export function createPullsController(deps, options = {}) {
     deps.warmComparisons([
       ...new Set([
         ...(current === null ? [] : [current]),
+        ...(picked === null ? [] : [picked]),
         ...restedRows.filter(listed),
         ...stacked,
         ...neighbours(),
@@ -3837,6 +3842,20 @@ export function createPullsController(deps, options = {}) {
           askFiles(0);
           warmAhead();
         }
+      }
+    },
+    /**
+     * Quick Search selected a pull request, which Enter opens: warm its comparison and the
+     * first step of its guide, the page's front (`warmAhead`), so the page it opens draws
+     * them at once. In the quick demo, #974 opened through `#` drew its guide's skeleton for
+     * 350 ms at a load average of 47, though the cache held it (2026-12-01).
+     *
+     * @param {number} number
+     */
+    pick(number) {
+      if (!disposed && picked !== number) {
+        picked = number;
+        warmAhead();
       }
     },
     /** The reader neared the end of the displayed rows. */
@@ -6494,6 +6513,8 @@ export function mountPullsPanel(container, ctx, mb) {
 
   return Object.freeze({
     topPull: () => controller.topPull(),
+    /** Quick Search selected this pull request (`pick`). @param {number} number */
+    pick: (number) => controller.pick(number),
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;

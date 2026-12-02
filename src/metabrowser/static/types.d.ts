@@ -3108,6 +3108,8 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
     onOpen?(): void;
     openFile(path: string): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     openPull?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
+    /** A pull request stayed selected, which Enter opens: warm its page (pulls-nav.js). */
+    pickPull?(number: number): void;
     overlay: MetabrowserOverlayRuntime;
     resolveFocusFallback?(previous: HTMLElement | null): HTMLElement | null;
     shortcuts: MetabrowserShortcutRegistry;
@@ -5544,6 +5546,8 @@ declare global {
       routeChanged(options?: { preserveScroll?: boolean }): void;
       /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
       landingHref?(): string | null;
+      /** Quick Search selected this pull request, which Enter opens: warm its page. */
+      pickPull?(number: number): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */
