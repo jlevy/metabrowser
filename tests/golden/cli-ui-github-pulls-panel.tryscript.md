@@ -1225,6 +1225,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "loadingUsesSharedDelay": true,
     "disposed": true
   },
+  "operationalVisibility": {
+    "hiddenWhileAway": true,
+    "returned": "Could not reach GitHub. Showing the pull requests last loaded.",
+    "unchangedRead": 304,
+    "disposed": true
+  },
   "paint": {
     "loading status": "Fetching pull requests…",
     "lent to the one Refresh": [

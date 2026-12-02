@@ -4355,6 +4355,8 @@ export function createPullsController(deps, options = {}) {
       }
       return Promise.resolve(null);
     },
+    /** A returning tab restores its status even when its unchanged model needs no paint. */
+    operation: () => (disposed ? null : model().operation),
     snapshot: () => ({
       filter,
       current,
@@ -6867,6 +6869,7 @@ export function mountPullsPanel(container, ctx, mb) {
       stacks.setShown(visible);
       controller.setShown(visible);
       if (visible) {
+        operational.update(controller.operation());
         queueWindow();
       } else {
         // The place a reveal put the list in stays (keptPlace).

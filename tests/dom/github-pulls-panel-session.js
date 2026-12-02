@@ -622,6 +622,7 @@ async function run() {
     probes: await probeStory(panel),
     reader: await readerStory(),
     operationalStatus: operationalStory(),
+    operationalVisibility: await paintStory(panel, false, true),
     paint: await paintStory(panel),
     numbers: await numberStory(panel),
   };
@@ -955,7 +956,7 @@ function operationalStory() {
   }
 }
 
-async function paintStory(panel, selection = false) {
+async function paintStory(panel, selection = false, visibility = false) {
   const { SLOW_POLL_MS, FAST_POLL_MS } = await import(pathToFileURL(pagePath).href);
   const answers = [];
   const browserFailures = [];
@@ -1797,6 +1798,32 @@ async function paintStory(panel, selection = false) {
     story["a passive retry over cached rows breathes the announced outage, with no spinner"] =
       retryMessage;
     assert(browserFailures.length === 0, "semantic failures belong to the backend job event");
+    if (visibility) {
+      window.requestAnimationFrame = () => 1;
+      window.cancelAnimationFrame = () => {};
+      mounted.setShown(false);
+      assert(operationalHost.hidden, "a hidden Pulls tab releases the operational surface");
+      mounted.setShown(true);
+      await settle();
+      const returnedReadAt = answers.findIndex(
+        (pending) =>
+          pending.route.split("?")[0] === "/api/plugin/github/pulls" &&
+          !pending.init.signal?.aborted,
+      );
+      assert(returnedReadAt >= 0, "returning to Pulls revalidates the cached list");
+      const [returnedRead] = answers.splice(returnedReadAt, 1);
+      returnedRead.resolve({ status: 304, headers: { get: () => null }, json: async () => null });
+      await settle();
+      assert(
+        !operationalHost.hidden && !connection.hidden && message.textContent === retryMessage,
+        "returning to an unchanged cached outage restores its operational status",
+      );
+      const returned = message.textContent;
+      mounted.dispose();
+      mounted.setShown(true);
+      assert(operationalHost.hidden, "a disposed panel cannot restore an operational status");
+      return { hiddenWhileAway: true, returned, unchangedRead: 304, disposed: true };
+    }
     const beforeRecovery = list.childNodes.length;
     const nextRead = [...timers.entries()].find(([, timer]) => timer.delayMs === FAST_POLL_MS);
     assert(nextRead !== undefined, "a retrying list keeps its poll");

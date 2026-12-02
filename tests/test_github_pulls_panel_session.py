@@ -638,6 +638,10 @@ def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
 def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     story = run_session("github-pulls-panel-session.js", "--part", "all")
     assert all(story["operationalStatus"].values())
+    visibility = story["operationalVisibility"]
+    assert visibility["hiddenWhileAway"] and visibility["disposed"]
+    assert visibility["unchangedRead"] == 304
+    assert "Could not reach GitHub." in visibility["returned"]
     recovery = story["paint"]["operational recovery"]
     assert recovery["heldRows"] > 0
     assert recovery["browserFailure"] == {
