@@ -24,9 +24,9 @@ import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from metabrowser.content_sniff import SNIFF_PREFIX_BYTES
 from metabrowser.keymap import view_key_error
@@ -322,6 +322,17 @@ class ViewSpec(BaseModel):
         ),
     )
 
+    directory_offer: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    before: str | None = Field(default=None, description="Place a folder view before this view ID.")
+
+    @model_validator(mode="after")
+    def _directory_offer_is_folder_only(self) -> Self:
+        if self.directory_offer is not None and (self.kind != "folder" or self.offer is not None):
+            raise ValueError("directory_offer applies only to folder views and replaces offer")
+        if self.before is not None and (self.kind != "folder" or self.before == self.id):
+            raise ValueError("before requires a different folder view ID")
+        return self
+
     @field_validator("key")
     @classmethod
     def _key_is_a_free_letter(cls, key: str | None) -> str | None:
@@ -420,6 +431,7 @@ class TableSourceSpec(BaseModel):
         pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
         description="For folder tables, a bounded predicate receiving the directory path.",
     )
+    directory_offer: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 
 
 # The plugin that owns the table routes; a plugin declaring a [[table_source]] requires it.
@@ -584,9 +596,11 @@ class PluginManifest(BaseModel):
         local_kinds = {kr.id for kr in self.kind}
         source_kinds: set[str] = set()
         for spec in self.table_source:
-            if spec.kind == "folder" and spec.offer is None:
-                problems.append("a folder table source requires an offer")
-            elif spec.kind != "folder" and spec.offer is not None:
+            if spec.kind == "folder" and (spec.offer is None) == (spec.directory_offer is None):
+                problems.append("a folder table source requires exactly one offer")
+            elif spec.kind != "folder" and (
+                spec.offer is not None or spec.directory_offer is not None
+            ):
                 problems.append("only a folder table source can declare an offer")
             if spec.kind not in local_kinds and spec.kind != "folder":
                 problems.append(

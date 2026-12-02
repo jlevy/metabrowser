@@ -977,6 +977,49 @@ def test_the_newest_of_record_and_row_names_the_head(
     assert pull_files_route.known_head(home, SOURCE.slug, 7) == (None, "topic")
 
 
+def test_a_closed_pull_request_is_listed_from_its_base_commit_and_stays_current(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open pull request's list comes from its base branch, a closed one's from the
+    ``base.sha`` its record or cached core names for that head; a list from the branch stays
+    current after the merge while the head and base branch are unchanged."""
+
+    from metabrowser.builtin_plugins.github import pull_core_cache, pull_files_route
+
+    head, base = "c" * 40, "b" * 40
+    facts = SimpleNamespace(
+        updated_at="2026-09-17T13:00:00Z",
+        record=None,
+        head=head,
+        base_ref="topic",
+        open=True,
+        known_head=(head, "topic"),
+    )
+    core: dict[str, Any] | None = None
+    monkeypatch.setattr(pull_files_route, "_facts", lambda *_: facts)
+    monkeypatch.setattr(pull_core_cache, "read_cached_core", lambda *_: core)
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", None)
+    facts.open = False
+    # Closed, and nothing names its base commit.
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) is None
+    core = {"pull": {"head": {"sha": "d" * 40}, "base": {"sha": base}}}
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) is None
+    core = {"pull": {"head": {"sha": head}, "base": {"sha": base}}}
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", base)
+    # A record of that head names it first.
+    facts.record = SimpleNamespace(
+        comparison=None,
+        pull=SimpleNamespace(head=SimpleNamespace(sha=head), base=SimpleNamespace(sha="e" * 40)),
+    )
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", "e" * 40)
+
+    listed = SimpleNamespace(listed_from="comparison", head=head, base_ref="topic", base=base)
+    state = pull_files_route._state  # pyright: ignore[reportPrivateUsage]
+    assert state(listed, None, facts) == "current"  # pyright: ignore[reportArgumentType]
+    facts.known_head = ("d" * 40, "topic")
+    assert state(listed, None, facts) == "stale"  # pyright: ignore[reportArgumentType]
+
+
 # ── Requests ────────────────────────────────────────────────────
 
 

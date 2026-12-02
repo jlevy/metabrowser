@@ -231,19 +231,19 @@ export function updateDistributionView(handle, model) {
 
   ensureDistributionBody(handle);
   handle.metric = model.metric === "size" ? "size" : "files";
-  if (handle.metricHeader) {
-    handle.metricHeader.textContent = handle.metric === "size" ? "Bytes" : "Files";
-  }
+  handle.lastRows = model.rows;
+  handle.lastGroupOrder = model.groups || [];
   if (handle.caption) {
     handle.caption.textContent = model.caption ?? "";
   }
   // The tally row the legend's shares are of, Total while Show ignored is on and Files
   // while it is off: the row whose segment of a family gives an entry's tooltip.
   handle.legendView?.update(model.legend ?? [], model.showIgnored ? "all" : "files");
-  // The rows are kept current while Details is closed. They are bounded — ten
-  // to a group and the families someone opened — so opening Details has
-  // nothing left to build and shows the numbers at once.
-  updateRows(handle, model.rows, model.groups || [], handle.metric);
+  // Rollups behind closed Details update its model only. A family already closing
+  // still finishes removing its rows so their full height never returns mid-transition.
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   if (!handle.status) {
     return;
   }
@@ -344,7 +344,7 @@ function toggleFamily(handle, key) {
   /** @type {FamilyMotion} */
   const motion = { key, closing, rows: [], animations: [] };
   handle.familyMotion = motion;
-  updateRows(handle, handle.lastRows, handle.lastGroupOrder, handle.metric, motion);
+  updateRows(handle, motion);
   /** @param {ReadonlyArray<SummaryRow>} rows */
   const collect = (rows) => {
     for (const row of rows) {
@@ -361,10 +361,15 @@ function toggleFamily(handle, key) {
       return;
     }
     handle.familyMotion = null;
-    clearFamilyMotion(motion);
     if (closing) {
-      updateRows(handle, handle.lastRows, handle.lastGroupOrder, handle.metric);
+      // Only these descendants were retained for their closing paint. A newer
+      // rollup may be waiting behind closed Details until the reader reopens it.
+      for (const row of motion.rows) {
+        row.tr.remove();
+        handle.rows.delete(row.key);
+      }
     }
+    clearFamilyMotion(motion);
   };
   const focused = document.activeElement;
   if (closing && focused && motion.rows.some((row) => row.tr.contains(focused))) {
@@ -430,6 +435,9 @@ export function disposeDistributionView(handle) {
  */
 export function toggleDetails(handle) {
   handle.detailsExpanded = !handle.detailsExpanded;
+  if (handle.detailsExpanded) {
+    updateRows(handle);
+  }
   applyDetailsState(handle);
 }
 
@@ -547,8 +555,8 @@ function ensureGroup(handle, descriptor) {
   return group;
 }
 
-/** @param {DistributionHandle} handle @param {ReadonlyArray<SummaryRow>} rows @param {ReadonlyArray<SummaryGroup>} groupOrder @param {string} metric @param {FamilyMotion | null} [motion] */
-function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
+/** @param {DistributionHandle} handle @param {FamilyMotion | null} [motion] */
+function updateRows(handle, motion = null) {
   if (!handle.table) {
     return;
   }
@@ -556,8 +564,10 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
     stopFamilyMotion(handle);
   }
   const focused = /** @type {HTMLElement | null} */ (document.activeElement);
-  handle.lastRows = rows;
-  handle.lastGroupOrder = groupOrder;
+  const { lastRows: rows, lastGroupOrder: groupOrder, metric } = handle;
+  if (handle.metricHeader) {
+    handle.metricHeader.textContent = metric === "size" ? "Bytes" : "Files";
+  }
   const liveKeys = new Set();
   const liveCategories = new Set();
   /** @type {Array<SummaryRow>} */
@@ -647,6 +657,7 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
         const metricCell = createMetricCell();
         tr.append(type, metricCell.cell);
         rowHandle = {
+          key: row.key,
           tr,
           icon,
           label,
@@ -717,12 +728,11 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
         "aria-label",
         `${handle.expandedFamilies.has(row.key) ? "Collapse" : "Expand"} ${row.label}`,
       );
-      const normalizedMetric = metric === "size" ? "size" : "files";
-      const isFiles = normalizedMetric === "files";
-      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${normalizedMetric}`;
+      const isFiles = metric === "files";
+      rowHandle.metricCell.className = `file-type-summary-metric file-type-summary-metric-${metric}`;
       updateMetricValue(
         rowHandle.metricValue,
-        normalizedMetric,
+        metric,
         isFiles ? row.files : row.bytes,
         isFiles ? row.filesText : row.bytesText,
         handle.metricClasses,
@@ -765,7 +775,7 @@ function updateRows(handle, rows, groupOrder, metric = "files", motion = null) {
 /** @typedef {(name: string) => string} CategoryIconResolver */
 /** @typedef {{state: "pending" | "failed" | "unavailable" | "populated" | "empty" | "ignored-only" | "zero-bytes" | "truncated", metric?: "files" | "size", rows: ReadonlyArray<SummaryRow>, legend?: ReadonlyArray<SummaryLegendEntry>, groups?: ReadonlyArray<SummaryGroup>, caption?: string, files?: number, bytes?: number, filesText?: string, allFilesText?: string, bytesText?: string, showIgnored?: boolean, ignoredFiles?: number, ignoredBytes?: number, ignoredFilesText?: string, ignoredBytesText?: string, ignoredFilePercent?: string, ignoredBytePercent?: string, ignoredFileShare?: number, ignoredByteShare?: number, scanning?: boolean, indexFailed?: boolean, indexedFiles?: number, maxFiles?: number, indexedFilesText?: string, maxFilesText?: string}} SummaryModel */
 /** @typedef {{body: HTMLTableSectionElement}} SummaryGroupHandle */
-/** @typedef {{tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
+/** @typedef {{key: string, tr: HTMLTableRowElement, icon: HTMLElement, label: HTMLElement, disclosure: HTMLButtonElement, disclosureLabel: HTMLElement, metricCell: HTMLTableCellElement, metricValue: HTMLElement, metricFill: HTMLElement, metricPercent: HTMLElement}} SummaryRowHandle */
 /** @typedef {{key: string, closing: boolean, rows: SummaryRowHandle[], animations: Animation[]}} FamilyMotion */
 /** @typedef {import("./distribution-hover.js").DistributionHover} DistributionHover */
 /** @typedef {import("./distribution-legend.js").DistributionLegend} DistributionLegend */

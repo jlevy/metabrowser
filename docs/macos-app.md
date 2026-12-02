@@ -420,9 +420,10 @@ Your login shell’s `PATH` comes last: the login shell runs only when the other
 miss `metab`, `git`, or `gh`, and it runs your shell’s startup files in the app’s name,
 which can take seconds.
 
-- **The version:** the app runs `metab` 0.14.0 or later, and checks each candidate by
-  running `metab --exit-on-eof --present --recent --version`. A build from before any of
-  those flags is too old whatever its number says.
+- **The version:** see the
+  [current runtime requirement](installation.md#release-status).
+  The app checks each candidate with `metab --exit-on-eof --present --recent --version`
+  and prompts you to upgrade an older installation.
 - **Trust:** the app runs a `metab` it found only if no other account can change it.
   A standard Homebrew prefix, writable by the `admin` group, fails that rule; Settings >
   Runtime names each file it would not run, and why.

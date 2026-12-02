@@ -245,6 +245,34 @@ async function main() {
     handle.dispose();
   }
 
+  // Front matter keeps its root visible, including when immediate fields exceed
+  // the shared Tree budget. Values still has its separate embedded data-row budget.
+  const frontmatterTrees = [];
+  for (const fields of [16, 31, 32, 64]) {
+    current = fixture["exact-root"];
+    const raw = Object.fromEntries(Array.from({ length: fields }, (_, i) => [`field-${i}`, i]));
+    const host = document.createElement("div");
+    const handle = mountStructuredExcerpt(host, mb, {
+      path: "frontmatter.md",
+      ext: ".yaml",
+      label: "Frontmatter",
+      initialExpansion: "embedded",
+      tree: { initialExpansion: "standalone", expandRoot: true, indentChars: 1 },
+      pages: () => mb.createStructuredPageReader(),
+      readTree: () => raw,
+    });
+    await turn();
+    await valuesHandle.ready;
+    const values = valuesRows(host).length;
+    const panel = chooseTab(host, "Tree");
+    await turn();
+    const rows = treeRows(panel);
+    assert.equal(values, planner.embedded.maxRows);
+    assert.equal(rows, fields + 1, "all immediate fields remain visible below an open root");
+    frontmatterTrees.push({ fields, valuesRows: values, treeRows: rows });
+    handle.dispose();
+  }
+
   // A pending continuation belongs to the descendant destroyed by an ancestor close.
   const pendingHost = document.createElement("div");
   const child = { kind: "object", child_count: 20 };
@@ -383,6 +411,7 @@ async function main() {
       {
         contexts,
         customDepths,
+        frontmatterTrees,
         manualTree,
         manual: "A collapsed descendant stays closed after reopening its parent.",
         reads: "One bounded projection per mount; no automatic continuation.",

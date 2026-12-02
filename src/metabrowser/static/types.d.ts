@@ -116,6 +116,11 @@ type MetabrowserPullRoute = {
 
 type MetabrowserPullsNavHost = Readonly<{
   filter: string;
+  /**
+   * Whether the address is a switch's landing on the list, which the list replaces with its
+   * top pull request once it draws one (main-tabs.js, `openMainTab`).
+   */
+  landing?: () => boolean;
   current: number | null;
   /** The changed file the address names, or null. */
   file: string | null;
@@ -216,6 +221,8 @@ type MetabrowserViewSpec = {
       right: string;
       base_policy: "direct" | "merge_base";
       route?: string;
+      /** A fixed File type group, `type:<id>`, the narrowed answer `render` reads for that `ctx.group`. */
+      group?: string;
     },
     signal?: AbortSignal,
   ) => Promise<unknown>;
@@ -247,7 +254,23 @@ type MetabrowserViewSpec = {
     },
     raw: unknown,
     signal: AbortSignal,
+    /** The view the tab opens a document in: Changes' `concise`, or Docs' `prefer-full`. */
+    view?: "concise" | "prefer-full",
   ) => Promise<void>;
+  /**
+   * Load the modules this comparison's diff mounts with, which `render` otherwise imports on
+   * demand and awaits before it draws: the View file controls and the File type filter. For
+   * a page whose reader is about to open the diff, as a pull request's page is before
+   * Changes. Nothing is read from the server, and a module that fails to load is `render`'s
+   * to report. The diff view has one.
+   */
+  preloadChanges?: (comparison: {
+    left: string;
+    right: string;
+    base_policy: "direct" | "merge_base";
+    route?: string;
+    branch?: { ref: string | null } | null;
+  }) => void;
   /**
    * A comparison's Diff summary on its own, drawn in *slot* from what `prefetch` or `render`
    * read, for a page that keeps it at its top while the view comes and goes, as a pull
@@ -1529,6 +1552,8 @@ type StructuredInitialExpansion =
   | Readonly<{ maxRows: number; maxDepth?: number }>;
 type StructuredTreeOptions = {
   initialExpansion?: StructuredInitialExpansion;
+  /** Keep immediate children visible even when the initial row budget closes the root. */
+  expandRoot?: boolean;
   maxLines?: number;
   maxExpandThreshold?: number;
   indentChars?: number;
@@ -3040,6 +3065,7 @@ type MetabrowserSearchController = Readonly<{
 
 type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
+  PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {
@@ -5530,6 +5556,10 @@ declare global {
       dispose(): void;
       init(): Promise<void>;
       routeChanged(options?: { preserveScroll?: boolean }): void;
+      /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
+      landingHref?(): string | null;
+      /** Quick Search selected this pull request, which Enter opens: warm its page. */
+      pickPull?(number: number): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */

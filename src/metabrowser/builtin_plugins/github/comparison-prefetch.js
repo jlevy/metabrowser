@@ -49,11 +49,11 @@
 // page's own to ask for, with its own signal (`prefetchMarkdown` on the diff view).
 
 /**
- * @typedef {{left: string, right: string, route?: string, rendered_route?: string}} ComparisonEnds
+ * @typedef {{left: string, right: string, route?: string, rendered_route?: string, group?: string}} ComparisonEnds
  *
  * @typedef {{
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
- *   warm(): void,
+ *   warm(comparison: ComparisonEnds): void,
  *   reading?(comparison: ComparisonEnds): void,
  *   loaded?(comparison: ComparisonEnds, payload: unknown): void,
  *   failed?(comparison: ComparisonEnds): void,
@@ -79,12 +79,15 @@
 /**
  * The comparison's identity: its route names the pull request, both commits, the build and
  * the store, so an answer kept under it is the answer for as long as the record names it. A
- * record whose head or base moved names another route, and so another key.
+ * record whose head or base moved names another route, and so another key. A comparison
+ * narrowed to a File type group, as a pull request's Docs tab reads it, is another answer,
+ * kept under its own key.
  *
  * @param {ComparisonEnds} comparison
  */
 export const comparisonKey = (comparison) =>
-  comparison.route ?? `${comparison.left}...${comparison.right}`;
+  (comparison.route ?? `${comparison.left}...${comparison.right}`) +
+  (comparison.group ? `#group=${comparison.group}` : "");
 
 // Characters of comparison JSON the keep holds, least recently used out first. Measured
 // 2026-11-16 over this repository's 192 merged pull requests, #1 to #475, with the route's
@@ -334,6 +337,7 @@ export function diffComparisonLoader(mb) {
         right: comparison.right,
         base_policy: "merge_base",
         ...(comparison.route === undefined ? {} : { route: comparison.route }),
+        ...(comparison.group === undefined ? {} : { group: comparison.group }),
       },
       signal,
     );
@@ -423,7 +427,7 @@ export function createComparisonPrefetch(deps) {
     if (disposed || current !== entry) {
       return;
     }
-    deps.warm();
+    deps.warm(comparison);
     follow(entry, comparison, readThrough(entry, comparison));
   }
 
@@ -451,7 +455,7 @@ export function createComparisonPrefetch(deps) {
           controller: null,
           payload: Promise.resolve(kept),
         };
-        deps.warm();
+        deps.warm(comparison);
         deps.loaded?.(comparison, kept);
         return;
       }
@@ -473,7 +477,7 @@ export function createComparisonPrefetch(deps) {
       const joined = keep.join(key, entry.controller?.signal);
       if (joined !== undefined) {
         // Another page, or the Pulls tab, is reading it: no request of this page's own.
-        deps.warm();
+        deps.warm(comparison);
         follow(entry, comparison, joined);
         // Its read is on its way, for the page's Diff summary to wait on (mb-onr2).
         deps.reading?.(comparison);

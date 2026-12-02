@@ -4,6 +4,9 @@
   const LOCAL_FILE_PROVIDER_ID = "local-known-files";
   const PULL_PROVIDER_ID = "cached-pull-requests";
   const PULL_PROVIDER_PRIORITY = 15;
+  // The pause before the pull request lookup asks the server, which a query typed again
+  // within it restarts: a typing pause, not a slow search. Quick Search's progress line
+  // waits it out before its own quiet period (search-palette.js, `searchingQuietMs`).
   const PULL_QUERY_DELAY_MS = 120;
   const PULL_WARM_COOLDOWN_MS = 60_000;
   const PULL_WARM_TIMEOUT_MS = 6_000;
@@ -943,6 +946,7 @@
   }
 
   window.MetabrowserSearch = Object.freeze({
+    PULL_QUERY_DELAY_MS,
     PULL_RESULT_LIMIT,
     createController,
     createLocalFileProvider,

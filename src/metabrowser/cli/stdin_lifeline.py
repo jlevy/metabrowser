@@ -102,11 +102,9 @@ def stop_for_closed_stdin() -> NoReturn:
     neither a request in flight nor a worker thread stuck in a slow read keeps the
     process alive.
 
-    Git and ``gh`` that run in process groups of their own are killed first, by
-    :func:`stop_process_groups`, which also refuses new ones. It finds them from the
-    kernel's list of this process's children, so a group whose spawn is stuck on the
-    event loop is killed too, and it waits, within a bound, only for a spawn on the
-    event loop that may not have forked yet.
+    :func:`stop_process_groups` refuses new Git and ``gh`` groups and initiates
+    cleanup without relying on the event loop. On macOS, closing their lifelines
+    lets the guardians finish even after the server exits.
     """
     write_notice_now_or_never(2, STDIN_CLOSED_NOTICE)
     stop_process_groups()

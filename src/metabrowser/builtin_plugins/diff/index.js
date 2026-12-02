@@ -126,38 +126,55 @@ function markdownLayer(comparison) {
     return null;
   }
   const { plugin, hook, params } = target;
+  const module = import("./diff-markdown.js").catch((error) => {
+    console.error("metabrowser diff: Markdown view unavailable", error);
+    return null;
+  });
   return {
-    module: import("./diff-markdown.js").catch((error) => {
-      console.error("metabrowser diff: Markdown view unavailable", error);
-      return null;
-    }),
+    module,
     /**
+     * One file's answer, through the document's keep (rendered-keep.js): an ask made ahead
+     * of the reader is the one the tab finds. *signal* ends this asker's wait, and the
+     * request runs on for the next.
+     *
      * @param {string} fileId
      * @param {AbortSignal} [signal]
      * @param {import("./diff-markdown.js").RenderedAsk & {ahead?: boolean}} [ask] A Markdown
      *   file's view or blocks (`GET github/pull-rendered-diff`), and whether this asks
      *   ahead of the reader.
      */
-    load: (fileId, signal, { ahead = false, ...ask } = {}) =>
-      mb.fetchPluginData(
-        plugin,
-        hook,
-        { ...params, file: fileId, ...ask, ...(ahead ? { prefetch: "1" } : {}) },
-        signal === undefined ? undefined : { signal },
-      ),
+    load: async (fileId, signal, { ahead = false, ...ask } = {}) => {
+      /** @type {Record<string, string>} */
+      const asked = { ...params, file: fileId };
+      for (const [name, value] of Object.entries(ask)) {
+        if (typeof value === "string") {
+          asked[name] = value;
+        }
+      }
+      const fetch = () =>
+        mb.fetchPluginData(plugin, hook, ahead ? { ...asked, prefetch: "1" } : asked);
+      // The keep is the Markdown layer's, an on-demand module a folder's diff never loads.
+      const views = await module;
+      if (views === null) {
+        return fetch();
+      }
+      return views.documentRendered.read(views.renderedKey(plugin, hook, asked), fetch, signal);
+    },
   };
 }
 
 /**
- * Ask the server for the first screen's projections while the reader is still on another
- * tab, one at a time, so Changes finds them computed. The answers are the server's to
- * keep; *signal* is the page's, so a page leaving stops the rest.
+ * Ask for the first screen's projections while the reader is still on another tab, one at
+ * a time, in the *view* the tab opens them in, so the tab finds them kept
+ * (rendered-keep.js): Concise for Changes, `prefer-full` for Docs. *signal* is the page's,
+ * so a page leaving stops the rest.
  *
  * @param {NonNullable<ReturnType<typeof markdownLayer>>} markdown
  * @param {unknown} payload
  * @param {AbortSignal} [signal]
+ * @param {"concise" | "prefer-full"} [view]
  */
-async function prefetchMarkdown(markdown, payload, signal) {
+async function prefetchMarkdown(markdown, payload, signal, view = "concise") {
   const views = await markdown.module;
   const files = /** @type {{manifest?: {files?: unknown}} | null | undefined} */ (payload)?.manifest
     ?.files;
@@ -184,8 +201,12 @@ async function prefetchMarkdown(markdown, payload, signal) {
       return;
     }
     try {
-      // The smaller answer: the server keeps the projection either view is drawn from.
-      await markdown.load(fileId, signal, { ahead: true, view: "concise" });
+      // A tree has one view, which it is asked for without one, as the tab asks.
+      const change = files.find(
+        (file) => /** @type {{id?: unknown} | null} */ (file)?.id === fileId,
+      );
+      const markdownFile = views.renderedFormat(change) === "markdown";
+      await markdown.load(fileId, signal, markdownFile ? { ahead: true, view } : { ahead: true });
     } catch {
       return;
     }
@@ -864,13 +885,36 @@ const diffView = {
    *
    * The comparison alone: a page that keeps the answer for later pages shares its request,
    * so the first screen's Markdown is asked for apart from it (`prefetchMarkdown`).
+   * A comparison that names a `group` is the narrowed answer `render` asks for with that
+   * `ctx.group`: a pull request's Docs tab.
    *
-   * @param {Comparison} comparison
+   * @param {Comparison & {group?: string}} comparison
    * @param {AbortSignal} [signal]
    * @returns {Promise<unknown>}
    */
   prefetch: (comparison, signal) =>
-    fetchComparison(comparisonKey(comparison), signal === undefined ? undefined : { signal }),
+    fetchComparison(
+      comparisonKey(comparison),
+      signal === undefined ? undefined : { signal },
+      undefined,
+      comparison.group ? { group: comparison.group } : {},
+    ),
+  /**
+   * The modules a diff of this comparison mounts with, for a page whose reader is about to
+   * open it (a pull request's page before Changes): diff-view-file.js and diff-type-filter.js,
+   * which `render` imports on demand and awaits before it draws. Opened with the diff, they
+   * were two local requests after the key, 7 to 25 ms of it the diff's whole wait, serial
+   * with the mount (docs/development.md, Asset Loading Tiers). Nothing is read from the
+   * server; each import is the one `render` would make, so it finds the module in hand. A
+   * failure is `render`'s to report when it asks again.
+   *
+   * @param {Comparison} comparison
+   * @returns {void}
+   */
+  preloadChanges: (comparison) => {
+    viewFileOpener(comparison).catch(() => {});
+    typeFilterModule(comparisonKey(comparison), undefined)?.catch(() => {});
+  },
   /**
    * A comparison's File type counts, the route's `view=types` answer at the address
    * `prefetch` asks, for a page that decides what to offer by them: a pull request's page
@@ -891,17 +935,19 @@ const diffView = {
    * The first screen's Markdown projections of a comparison a page shows, asked for while
    * the reader is still on another tab, for the comparison *raw* is the answer to. Nothing
    * for a comparison that names no rendered route. *signal* is the page's, so a page
-   * leaving stops the rest.
+   * leaving stops the rest. *view* is the one the tab opens a document in: Concise, as
+   * Changes does, or `prefer-full`, as a pull request's Docs does.
    *
    * @param {Comparison} comparison
    * @param {unknown} raw
    * @param {AbortSignal} signal
+   * @param {"concise" | "prefer-full"} [view]
    * @returns {Promise<void>}
    */
-  prefetchMarkdown: async (comparison, raw, signal) => {
+  prefetchMarkdown: async (comparison, raw, signal, view = "concise") => {
     const markdown = markdownLayer(comparison);
     if (markdown !== null && !signal.aborted) {
-      await prefetchMarkdown(markdown, raw, signal);
+      await prefetchMarkdown(markdown, raw, signal, view);
     }
   },
   /**

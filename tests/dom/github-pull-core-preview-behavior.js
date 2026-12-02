@@ -120,9 +120,10 @@ async function heldPostCadence(page, full) {
     await settle();
     if (!waitCore) {
       // A stale cached record is already refreshing itself, so it offers no Refresh and
-      // the reader's press sends nothing; the automatic ask, held below, is the POST.
-      assert.equal(shown.freshness, "Refreshing…");
-      assert.equal(shown.revalidating, true);
+      // the reader's press sends nothing; the automatic ask, held below, is the POST. Stale
+      // by the clock alone, it is no news, and the page says nothing of it.
+      assert.equal(shown.freshness, null);
+      assert.equal(shown.revalidating, false);
       assert.equal(shown.canRefresh, false);
     }
     await advance(heldMs);
@@ -1241,6 +1242,7 @@ async function run() {
   const functions = [
     "claimPreview",
     "finishRetainedPullPage",
+    "startPreviewAtTop",
     "renderPreviewHtml",
     "renderPreviewNode",
   ].map(
@@ -1260,7 +1262,8 @@ async function run() {
     oldCancelled = 0,
     active = null;
   const shell = {
-    window: {},
+    // startPreviewAtTop reads the address each install commits.
+    window: { location: { pathname: "/pulls/1" } },
     document: { getElementById: () => pane },
     pullPageHost: {
       release() {

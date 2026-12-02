@@ -175,6 +175,8 @@ try {
   const J_KEY = { code: "KeyJ", keyCode: 74, text: "j" };
   const RIGHT = { code: "ArrowRight", keyCode: 39 };
   const PULL_ROWS = `document.querySelectorAll("#tab-pulls .github-pulls-row").length > 1`;
+  // The address a switch to Pulls lands on: the first pull request row the list draws.
+  const TOP_PULL = `"/pull/" + document.querySelector('#tab-pulls a.github-pulls-row[data-number]:not(.github-pulls-stack-row):not(.github-pulls-whole-row)')?.dataset.number`;
   const ROW_FOCUSED = `document.activeElement?.matches?.("#tab-pulls .github-pulls-row") === true`;
   const pointer = (type, at) =>
     send("Input.dispatchMouseEvent", {
@@ -390,12 +392,19 @@ try {
   await isFresh("a click from a pull request's Changes tab", fresh);
   await shot("home-from-changes");
 
-  // Every tab forgot where it was: Pulls opens its list, not the pull request it showed.
+  // Every tab forgot where it was: Pulls lands as on a first visit, on its top pull request
+  // (main-tabs.js, `openMainTab`), not the pull request it showed.
   await evaluate(`document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`);
   await waitFor(`location.pathname.startsWith("/pull")`, "Pulls opens");
+  await waitFor(PULL_ROWS, "the Pulls rows");
   await frames();
   const pulls = await evaluate("location.pathname + location.search");
-  check("after Home, Pulls opens its list", pulls === "/pulls", pulls);
+  const topPull = await evaluate(TOP_PULL);
+  check(
+    "after Home, Pulls lands on its top pull request",
+    pulls === topPull,
+    `${pulls} ${topPull}`,
+  );
 
   // ── 1b. `0` from the Pulls list, its rows worked on ───────────
   // The reader walks the list with `J`, which moves the Tab stop and opens the next pull
@@ -430,8 +439,8 @@ try {
   await isFresh("0 from the Pulls list worked on", fresh);
   await press("p", P_KEY);
   await waitFor(
-    `location.pathname === "/pulls" && ${ROW_FOCUSED}`,
-    "P after Home opens the list and focuses a row",
+    `location.pathname === ${TOP_PULL} && ${ROW_FOCUSED}`,
+    "P after Home lands on the top pull request and focuses a row",
   );
   const homedPulls = await evaluate(PULLS);
   measure("Pulls after Home", homedPulls);

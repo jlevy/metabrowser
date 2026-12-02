@@ -2803,7 +2803,10 @@ async function headerShape(page) {
       return body;
     })(),
     merged: recorded.merged.body,
+    // Stale by the clock alone, its refresh runs without a word; stale because GitHub
+    // changed it since, the refresh is news, and the note says it.
     stale: recorded.stale.body,
+    "stale, changed on GitHub": { ...structuredClone(recorded.stale.body), changed: true },
     "on its way": recorded.absent.body,
     // Something to say: the last refresh failed, or the checkout is at the pull request's
     // head. Code served on that head followed it there, and says nothing. A rate limit's hold, and a server with no
@@ -2859,7 +2862,7 @@ async function headerShape(page) {
   };
   /** What each variant's note says when there is progress or an issue. */
   const NOTE = {
-    stale: /^Refreshing…$/,
+    "stale, changed on GitHub": /^Refreshing…$/,
     "held by a rate limit": /^GitHub rate limit reached\. Next attempt after /,
     "on its way": /^(Fetching the pull request…|This pull request has not been fetched yet\.)$/,
     "no GitHub repository": /^This server serves no GitHub repository\.$/,

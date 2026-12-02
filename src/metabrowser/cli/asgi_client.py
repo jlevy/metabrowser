@@ -16,13 +16,14 @@ import json
 import logging
 import time
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from starlette.types import ASGIApp, Message, Scope
 
+from metabrowser.cli.common import command_console
 from metabrowser.errors import CLIError
 
 LOG = logging.getLogger(__name__)
@@ -90,8 +91,30 @@ class InProcessClient:
         self._lifespan_output: asyncio.Queue[Message] = asyncio.Queue()
         self._lifespan_task: asyncio.Task[None] | None = None
         self._state: dict[str, Any] = {}
+        self._console = ExitStack()
 
     async def __aenter__(self) -> InProcessClient:
+        # While a command drives the application, what the application logs is that
+        # command's console output (`command_console`), until the client leaves.
+        self._console.enter_context(command_console())
+        try:
+            return await self._start()
+        except BaseException:
+            self._console.close()
+            raise
+
+    async def __aexit__(
+        self,
+        exc_type: object,
+        exc: object,
+        traceback: object,
+    ) -> None:
+        try:
+            await self._stop(exc)
+        finally:
+            self._console.close()
+
+    async def _start(self) -> InProcessClient:
         async def receive() -> Message:
             return await self._lifespan_input.get()
 
@@ -146,12 +169,7 @@ class InProcessClient:
             with suppress(asyncio.CancelledError, Exception):
                 await self._lifespan_task
 
-    async def __aexit__(
-        self,
-        exc_type: object,
-        exc: object,
-        traceback: object,
-    ) -> None:
+    async def _stop(self, exc: object) -> None:
         await self._lifespan_input.put({"type": "lifespan.shutdown"})
         try:
             message = await asyncio.wait_for(

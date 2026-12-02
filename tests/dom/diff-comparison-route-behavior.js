@@ -114,8 +114,8 @@ async function main() {
   // The rendered Markdown route is the server's too: the plugin appends only `file`, and
   // `prefetch` on the requests it sends ahead of Changes for the first screen's files.
   // `prefetch` reads the comparison alone, since a page that keeps it shares its request;
-  // the first screen's projections are asked for apart, under the asking page's signal,
-  // so a page that goes stops the rest (`prefetchMarkdown`, mb-neg9).
+  // the first screen's projections are asked for apart, each kept for the tab, and the
+  // asking page's signal stops the rest when the page goes (`prefetchMarkdown`, mb-neg9).
   requests.length = 0;
   const rendered_route =
     "/api/plugin/github/pull-rendered-diff?number=7&left=base&right=head&store=route-store";
@@ -156,7 +156,9 @@ async function main() {
     ],
   );
   assert.equal(requests.at(-1).params.store, "route-store");
-  assert.equal(requests.at(-1).signal, page.signal, "the projections are under the page's signal");
+  // A projection asked for runs to its end and is kept for the tab (rendered-keep.js); the
+  // page's signal stops the rest of the walk, below.
+  assert.equal(requests.at(-1).signal, undefined, "a kept projection was asked under a signal");
   requests.length = 0;
   page.abort();
   await registered.prefetchMarkdown(pull, read, page.signal);
@@ -186,7 +188,8 @@ async function main() {
     store: "route-store",
     file: markdown[0],
   });
-  assert.equal(requests.at(-1).signal, signal);
+  // Through the document's keep: the mount's signal ends its own wait, not the request.
+  assert.equal(requests.at(-1).signal, undefined);
   // An image of the head opens on the comparison's image route; a link to a file of the
   // head opens only while the page shows that head, which a page with no pin never does, and
   // a page with no GitHub repository has no github.com address for it either.

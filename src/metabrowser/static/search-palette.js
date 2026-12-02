@@ -3,6 +3,11 @@
 (() => {
   /** Default DOM cap for the transient result list. */
   const DEFAULT_MAX_ROWS = 100;
+  // How long a pull request stays selected before the Pulls list warms its page for
+  // Enter (`MetabrowserPullsNav.pickPull`), the rows' rest before a peek (PEEK_MS,
+  // pulls-panel.js): a selection typing passes through warms nothing. Asked here rather
+  // than through an option from app.js, whose eager bytes the shell's budget holds.
+  const PULL_PICK_REST_MS = 60;
   // The registry events that change what the hint row shows, the rule the
   // navigation strip in keyboard-help.js follows: a registration adds or drops
   // a command, and a scope change shows or hides the active ones.
@@ -234,6 +239,8 @@
     let renderedQuery = "";
     /** @type {ReturnType<typeof setTimeout> | null} */
     let catalogRefreshTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let pickTimer = null;
     let catalogRefreshPending = false;
 
     // File coverage can change in bursts. Coalesce them, and let a mixed
@@ -311,16 +318,26 @@
     // announcing it would only flash a line of text that is immediately
     // replaced. Mirrors LOADING_INDICATOR_DELAY_MS in app.js.
     const SEARCHING_STATUS_DELAY_MS = 120;
+    // The quiet period counts from when the search does its work. A search that includes
+    // pull requests first pauses for the reader's typing (search-controller.js,
+    // PULL_QUERY_DELAY_MS), and counting that pause as slowness put "Searching…" up the
+    // moment the lookup was sent: `#` alone, answered 17 ms later, flashed the spinner for
+    // one frame in the gui-demo audit of 2026-12-01, and it showed while a number was still
+    // being typed.
+    const searchingQuietMs =
+      SEARCHING_STATUS_DELAY_MS +
+      (includesPulls ? window.MetabrowserSearch.PULL_QUERY_DELAY_MS : 0);
 
+    /** Start the quiet period over for the query just sent, as the lookup's pause does. */
     function scheduleSearchingStatus() {
       if (searchingStatusTimer !== null) {
-        return;
+        clearTimeout(searchingStatusTimer);
       }
       searchingStatusTimer = setTimeout(() => {
         searchingStatusTimer = null;
         announceSearching = true;
         renderStatus();
-      }, SEARCHING_STATUS_DELAY_MS);
+      }, searchingQuietMs);
     }
 
     function clearSearchingStatus() {
@@ -351,7 +368,12 @@
           : `Search includes ${scope}.${coverage}`;
         return;
       }
-      if (!searchState || searchState.phase === "searching") {
+      // Results of this query already shown are never covered by progress: a mixed search
+      // whose files have answered says what it shows while its pull requests are checked,
+      // which with no match can take a catalog read, 1.9 s of spinner over the files'
+      // rows in the gui-demo audit of 2026-11-30.
+      const shown = (searchState?.results.length ?? 0) > 0 && rowsMatchQuery();
+      if (!searchState || (searchState.phase === "searching" && !shown)) {
         // Leave the previous line in place until the search is slow enough to
         // be worth reporting; scheduleSearchingStatus re-renders if it is.
         if (!announceSearching) {
@@ -391,6 +413,19 @@
         }
       });
       const activeResult = results[activeIndex];
+      if (pickTimer !== null) {
+        clearTimeout(pickTimer);
+        pickTimer = null;
+      }
+      if (activeResult?.kind === "pull" && includesPulls) {
+        const { number } = activeResult;
+        pickTimer = setTimeout(() => {
+          pickTimer = null;
+          if (!disposed && !overlay.hidden) {
+            window.MetabrowserPullsNav?.pickPull?.(number);
+          }
+        }, PULL_PICK_REST_MS);
+      }
       if (activeResult) {
         selectedResultId = activeResult.id;
         input.setAttribute("aria-activedescendant", optionId(activeIndex));

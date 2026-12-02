@@ -73,6 +73,7 @@
    *   routes: MetabrowserPublicPullRouteRuntime,
    *   location(): {pathname: string, search: string},
    *   pushHref(href: string): void,
+   *   landing?(): boolean,
    *   activeTab(): string | null,
    *   registerPanel(panel: {id: string, label: string, focusRow: () => boolean, onFirstShow: null, onShow: () => void, onHide: () => void, reveal: (how: {scroll: "nearest" | "keep", again?: boolean}) => void, home: () => void}): void,
    *   activate(panelId: string): void,
@@ -143,6 +144,7 @@
               kind: KIND,
               pullsNav: Object.freeze({
                 filter,
+                landing: () => deps.landing?.() === true,
                 current: here?.page ?? null,
                 file: here?.file ?? null,
                 shown,
@@ -369,6 +371,18 @@
     }
 
     return Object.freeze({
+      /**
+       * The address a switch to the tab lands on when it would land on the list: the top
+       * pull request's page, or null while the list holds none or the view is not mounted.
+       */
+      landingHref() {
+        const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
+        return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
+      },
+      /** Quick Search selected it: warm its page (pulls-panel.js, `pick`). @param {number} number */
+      pickPull(number) {
+        /** @type {{pick?: (number: number) => void} | null} */ (handle)?.pick?.(number);
+      },
       /** Register the tab, show it where the address asks, and read ahead where it does not. */
       start() {
         deps.registerPanel({
@@ -763,6 +777,9 @@
       routes,
       checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
       location: () => window.location,
+      // A switch to the tab before the list held a pull request (main-tabs.js, openMainTab).
+      landing: () =>
+        window.location.pathname === "/pulls" && window.history.state?.pullsLanding === true,
       pushHref: (href) => {
         window.history.pushState(null, "", href);
         shell.rememberMainTabAddress();
@@ -855,6 +872,8 @@
     registerKeys,
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),
+    landingHref: () => current?.landingHref() ?? null,
+    pickPull: (/** @type {number} */ number) => current?.pickPull(number),
     tabForAddress,
   });
 })();

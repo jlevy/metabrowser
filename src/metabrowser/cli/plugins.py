@@ -124,14 +124,26 @@ def _plugin_details(plugin: LoadedPlugin) -> dict[str, object]:
             for kind in plugin.manifest.kind
         ],
         "views": [
-            view.model_dump(mode="json", exclude=None if view.offer else {"offer"})
+            view.model_dump(
+                mode="json",
+                exclude={
+                    name
+                    for name in ("offer", "directory_offer", "before")
+                    if getattr(view, name) is None
+                },
+            )
             for view in plugin.manifest.view
         ],
         "data_hooks": [hook.model_dump(mode="json") for hook in _active_data_hooks(plugin)],
         "disabled_data_hooks": [
             hook.model_dump(mode="json") for hook in _disabled_data_hooks(plugin)
         ],
-        "table_sources": [spec.model_dump(mode="json") for spec in plugin.manifest.table_source],
+        "table_sources": [
+            spec.model_dump(
+                mode="json", exclude={"directory_offer"} if spec.directory_offer is None else None
+            )
+            for spec in plugin.manifest.table_source
+        ],
         "assets": _plugin_assets(plugin),
     }
 

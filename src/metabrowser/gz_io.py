@@ -68,11 +68,11 @@ class ArtifactDecompressionTimeoutError(ArtifactDecompressionLimitError):
 class _BoundedCompressedReader(io.RawIOBase):
     """Limit physical bytes read from a compressed artifact."""
 
-    def __init__(self, path: Path, max_compressed_bytes: int) -> None:
+    def __init__(self, path: Path | IO[bytes], max_compressed_bytes: int) -> None:
         super().__init__()
         if max_compressed_bytes <= 0:
             raise ValueError("compressed input bound must be positive")
-        self._source = path.open("rb")
+        self._source = path.open("rb") if isinstance(path, Path) else path
         if os.fstat(self._source.fileno()).st_size > max_compressed_bytes:
             self._source.close()
             raise ArtifactDecompressionLimitError(
@@ -190,7 +190,7 @@ class _BoundedGzipReader(io.RawIOBase):
 
 
 def _open_gzip_binary(
-    path: Path,
+    path: Path | IO[bytes],
     *,
     max_compressed_bytes: int = ARTIFACT_MAX_COMPRESSED_BYTES,
     max_output_bytes: int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
@@ -221,7 +221,7 @@ class _BoundedZlibReader(io.RawIOBase):
 
     def __init__(
         self,
-        path: Path,
+        path: Path | IO[bytes],
         *,
         max_compressed_bytes: int,
         max_output_bytes: int,
@@ -230,7 +230,7 @@ class _BoundedZlibReader(io.RawIOBase):
         super().__init__()
         if max_compressed_bytes <= 0 or max_output_bytes <= 0 or max_cpu_seconds <= 0:
             raise ValueError("zlib resource bounds must be positive")
-        self._source = path.open("rb")
+        self._source = path.open("rb") if isinstance(path, Path) else path
         disk_size = os.fstat(self._source.fileno()).st_size
         if disk_size > max_compressed_bytes:
             self._source.close()
@@ -331,7 +331,7 @@ class _BoundedZlibReader(io.RawIOBase):
 
 
 def _open_zlib_binary(
-    path: Path,
+    path: Path | IO[bytes],
     *,
     max_compressed_bytes: int = ARTIFACT_MAX_COMPRESSED_BYTES,
     max_output_bytes: int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
@@ -463,26 +463,27 @@ class ArtifactPath:
     def open_binary(
         self,
         *,
+        source: IO[bytes] | None = None,
         max_compressed_bytes: int = ARTIFACT_MAX_COMPRESSED_BYTES,
         max_output_bytes: int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
         max_cpu_seconds: float = ARTIFACT_MAX_CPU_SECONDS,
     ) -> IO[bytes]:
-        """Open as binary, transparently decompressing supported formats."""
+        """Open as binary, taking ownership of source if it is already open."""
         if self.is_gzip:
             return _open_gzip_binary(
-                self.disk_path,
+                self.disk_path if source is None else source,
                 max_compressed_bytes=max_compressed_bytes,
                 max_output_bytes=max_output_bytes,
                 max_cpu_seconds=max_cpu_seconds,
             )
         if self.is_zlib:
             return _open_zlib_binary(
-                self.disk_path,
+                self.disk_path if source is None else source,
                 max_compressed_bytes=max_compressed_bytes,
                 max_output_bytes=max_output_bytes,
                 max_cpu_seconds=max_cpu_seconds,
             )
-        return self.disk_path.open("rb")
+        return self.disk_path.open("rb") if source is None else source
 
     def passthrough_headers(self) -> dict[str, str]:
         """Headers for serving the on-disk gzip bytes verbatim to the client.

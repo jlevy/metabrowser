@@ -186,6 +186,12 @@ try {
     asked.some((name) => /&since=[0-9a-f]{32}$/.test(name)),
     JSON.stringify(asked.slice(-3)),
   );
+  check(
+    "the new-comparison offer is boxed beside its button",
+    await evaluate(
+      "document.querySelector('.github-pull-stack-take')?.previousElementSibling?.classList.contains('notice') === true",
+    ),
+  );
   await shot("notice-2-offered");
 
   // 3. The reader presses Show the new comparison: drawn, and the notice goes.

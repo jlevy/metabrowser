@@ -11,7 +11,7 @@ from metabrowser import server as proc_browser
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT, client_settings_dict
 from tests.shell_request import shell_request
 
-KPRESS_DOC_MIN_WIDTH_QUERY_RE = re.compile(r"@container kpress-doc \(min-width: [\d.]+rem\) \{")
+KPRESS_DOC_DOCK_QUERY_RE = re.compile(r"@container kpress-doc \(width >= [\d.]+rem\) \{")
 
 
 def _read_app_js() -> str:
@@ -255,7 +255,7 @@ def test_embedded_kpress_blockquote_takes_kpress_rule_and_muted_text() -> None:
 
 def test_embedded_kpress_wide_toc_uses_borderless_rail() -> None:
     css = _read_styles_css()
-    band_match = KPRESS_DOC_MIN_WIDTH_QUERY_RE.search(css)
+    band_match = KPRESS_DOC_DOCK_QUERY_RE.search(css)
     assert band_match is not None
     kpress_css = get_static_asset("css/components.css").content.decode("utf-8")
     assert band_match.group(0) in kpress_css

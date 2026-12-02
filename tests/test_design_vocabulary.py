@@ -1417,7 +1417,8 @@ def test_one_document_surface_has_one_set_of_breakpoints() -> None:
     )
     assert "@container kpress-doc (min-width: 48rem)" in folder
     for css in (folder, markdown):
-        assert "@container kpress-doc (min-width: 75rem)" in css
+        assert "@container kpress-doc (width >= 70rem)" in css
+        assert "@container kpress-doc (width < 70rem)" in css
         assert "@container (min-width:" not in css
     assert "--kpress-column-inset:" not in markdown
     assert "--kpress-prose-gutter:" not in markdown
@@ -1593,12 +1594,15 @@ _TYPE_SCALE_TOKENS = frozenset(
         "--kbd-font-size",
         "--label-font-size",
         "--mono-block-font-size",
+        "--inline-code-font-size",
         "--git-ref-font-size",
         "--micro-font-size",
     }
 )
 _TYPE_SCALE_VALUE = re.compile(
-    r"(?:inherit|var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\))"
+    r"(?:inherit|var\(("
+    + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True))
+    + r")(?:, inherit)?\))"
 )
 
 
@@ -1611,8 +1615,8 @@ def _sheet_name(sheet: Path) -> str:
 def test_font_sizes_come_from_the_type_scale() -> None:
     """No literal font size at a use site, as "Type Scale" says, or a reason named above.
 
-    Named sizes take a ramp token. Inherited sizes take the containing text role, as
-    inline code does in a rendered document.
+    Named sizes take a role token. Inline code's token follows the containing text's
+    x-height. Inherited sizes take the containing text role.
 
     A plugin's stylesheet is held to it too: it consumes the host's tokens, so a change to
     the ramp reaches it. `font` shorthands count, since they set a size just the same.
@@ -4301,11 +4305,13 @@ def test_key_reveal_fades_in_hides_at_once_and_respects_reduced_motion() -> None
     assert hold is not None and duration < int(hold[1]), "the fade fits inside the hold"
     rules = _first_rules()
     assert rules[".kbd-badge"]["animation"] == "key-reveal-in var(--motion-reveal)"
-    assert rules[".nav-shortcut-reveal"]["animation"] == "key-reveal-fade-in var(--motion-reveal)"
+    assert (
+        rules[".nav-shortcut-reveal"]["animation"] == "chrome-reveal-fade-in var(--motion-reveal)"
+    )
     assert "--transition-fast" not in rules[".kbd-badge"]["animation"]
     for name, properties in (
         ("key-reveal-in", {"opacity", "scale"}),
-        ("key-reveal-fade-in", {"opacity"}),
+        ("chrome-reveal-fade-in", {"opacity"}),
     ):
         keyframes = re.search(rf"@keyframes {name} \{{(.*?)\n\}}", styles, re.DOTALL)
         assert keyframes is not None, name
