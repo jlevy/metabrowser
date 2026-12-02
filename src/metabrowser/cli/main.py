@@ -73,6 +73,7 @@ _PANEL_CHECK_API = "API check (--check-api)"
 _PANEL_REMOTE = "Remote (--remote)"
 _PANEL_PLUGINS = "Plugins (--plugins / --plugin / --doctor)"
 _PANEL_PRESENT = "Present (--present)"
+_PANEL_CACHE = "Repository cache (--cache-list / --cache-clean)"
 
 # Which explicitly-passed options each mode accepts, keyed by Click
 # parameter name. Options outside every set (ROOT, --version, the mode
@@ -164,6 +165,19 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
     "recent-add": frozenset(),
     "recent-forget": frozenset(),
     "recent-clear": frozenset(),
+    "cache-list": frozenset({"fmt", "cache_age", "filter_min_size"}),
+    "cache-clean": frozenset(
+        {
+            "fmt",
+            "cache_age",
+            "filter_min_size",
+            "cache_sources",
+            "cache_stores",
+            "cache_all",
+            "cache_apply",
+            "cache_admit_legacy",
+        }
+    ),
 }
 
 _MODE_LABELS: dict[str, str] = {
@@ -183,6 +197,8 @@ _MODE_LABELS: dict[str, str] = {
     "recent-add": "--recent-add",
     "recent-forget": "--recent-forget",
     "recent-clear": "--recent-clear",
+    "cache-list": "--cache-list",
+    "cache-clean": "--cache-clean",
 }
 
 _OPTION_LABELS: dict[str, str] = {
@@ -221,6 +237,12 @@ _OPTION_LABELS: dict[str, str] = {
     "app_bundle_id": "--app-bundle-id",
     "open_in": "--open-in",
     "open_event_log": "--event-log",
+    "cache_age": "--older-than",
+    "cache_sources": "--source",
+    "cache_stores": "--store",
+    "cache_all": "--all",
+    "cache_apply": "--apply",
+    "cache_admit_legacy": "--admit-legacy",
 }
 
 
@@ -274,6 +296,8 @@ def _resolve_mode(
     recent_add: bool,
     recent_forget: bool,
     recent_clear: bool,
+    cache_list: bool,
+    cache_clean: bool,
 ) -> str:
     """Pick the single mode for this invocation or reject conflicting flags."""
     selected = [
@@ -294,6 +318,8 @@ def _resolve_mode(
             ("--recent-add", recent_add),
             ("--recent-forget", recent_forget),
             ("--recent-clear", recent_clear),
+            ("--cache-list", cache_list),
+            ("--cache-clean", cache_clean),
         )
         if on
     ]
@@ -312,6 +338,8 @@ _MODE_FORMATS: dict[str, frozenset[str]] = {
     "api": frozenset({"json", "yaml"}),
     "show": frozenset({"text", "json"}),
     "present": frozenset({"text", "json"}),
+    "cache-list": frozenset({"text", "json"}),
+    "cache-clean": frozenset({"text", "json"}),
 }
 
 
@@ -741,6 +769,57 @@ def _metab(
         help="Empty the list of recent targets.",
         rich_help_panel=_PANEL_MODES,
     ),
+    cache_list: bool = typer.Option(
+        False,
+        "--cache-list",
+        help="Inspect repository cache entries, their allocated size, and recorded age.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    cache_clean: bool = typer.Option(
+        False,
+        "--cache-clean",
+        help="Preview selected repository cache removals. Add --apply to delete them.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    cache_age: str | None = typer.Option(
+        None,
+        "--older-than",
+        metavar="DAYS",
+        help="Select entries last used more than this many days ago (e.g. 30d).",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_sources: list[str] = typer.Option(
+        [],
+        "--source",
+        metavar="SLUG",
+        help="Select this exact cache source. Repeatable.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_stores: list[str] = typer.Option(
+        [],
+        "--store",
+        metavar="KEY",
+        help="Select this exact Git store. Repeatable.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_all: bool = typer.Option(
+        False,
+        "--all",
+        help="Select every managed cache payload.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_apply: bool = typer.Option(
+        False,
+        "--apply",
+        help="Permanently remove the selected payloads from an idle cache.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_admit_legacy: bool = typer.Option(
+        False,
+        "--admit-legacy",
+        help="Allow whole-cache cleanup on a recognized older layout after stopping old clients.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
     # ── Shared options ─────────────────────────────────────────────
     path: str = typer.Option(
         "",
@@ -901,8 +980,8 @@ def _metab(
         "--min-size",
         callback=validate_min_size,
         metavar="SIZE",
-        help="Keep only files at least this large. Plain bytes or a k/m/g suffix (10m).",
-        rich_help_panel=_PANEL_WALK,
+        help="Walk and cache: select items at least this large. Bytes or a k/m/g suffix (10m).",
+        rich_help_panel=_PANEL_SHARED,
     ),
     filter_ignored: bool = typer.Option(
         True,
@@ -1016,6 +1095,7 @@ def _metab(
     Remote serving: --remote. --present opens ROOT in the macOS app or a browser.
     --event-log opens Metabrowser's own event log.
     Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
+    Repository cache: --cache-list and --cache-clean.
     """
     for variable, directory in (
         ("METABROWSER_CACHE_DIR", cache_dir),
@@ -1049,10 +1129,18 @@ def _metab(
         recent_add=recent_add,
         recent_forget=recent_forget,
         recent_clear=recent_clear,
+        cache_list=cache_list,
+        cache_clean=cache_clean,
     )
     explicit = _explicit_params(ctx)
     _check_option_applicability(ctx, mode, explicit)
     _check_format_applicability(ctx, mode, fmt, explicit)
+    if mode in {"api", "check-api", "no-serve", "show", "cache-list", "cache-clean"} or (
+        mode == "serve" and (root is not None or open_event_log)
+    ):
+        from metabrowser.storage_lease import cache_use_scope
+
+        ctx.with_resource(cache_use_scope(reuse=True))
     if open_event_log:
         if root is not None:
             ctx.fail("--event-log names the folder to open; ROOT is not used with it")
@@ -1311,6 +1399,22 @@ def _metab(
     elif mode == "plugins":
         _reject_root(ctx, root, mode)
         list_plugins(plugins_dir, as_json=as_json)
+    elif mode in {"cache-list", "cache-clean"}:
+        _reject_root(ctx, root, mode)
+        from metabrowser.cli.cache_cli import run_cache_command
+
+        run_cache_command(
+            ctx,
+            clean=cache_clean,
+            older_than=cache_age,
+            min_size=filter_min_size if "filter_min_size" in explicit else None,
+            sources=cache_sources,
+            stores=cache_stores,
+            all_entries=cache_all,
+            apply=cache_apply,
+            admit_legacy=cache_admit_legacy,
+            as_json=fmt == "json",
+        )
     elif mode in {"recent", "recent-add", "recent-forget", "recent-clear"}:
         # Imported in its branch, as the other modes' modules are: owner-only storage is
         # nothing `--version` or a data mode loads.

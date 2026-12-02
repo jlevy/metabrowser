@@ -108,6 +108,7 @@ def test_each_kind_of_root_draws_its_mark_before_its_name_in_chrome(
     base_env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     base_env["METABROWSER_LOG_LEVEL"] = "WARNING"
     base_env["METABROWSER_RECORD_RECENT"] = "0"
+    base_env["METABROWSER_CACHE_DIR"] = str(_private(tmp_path / "cache"))
     base_env["METABROWSER_CONFIG_DIR"] = str(_private(tmp_path / "config"))
     # The servers' PATH holds Git and a `gh` that fails at once and nothing else: a checkout
     # of a GitHub repository asks `gh` for its pull requests, which no real one may answer,
