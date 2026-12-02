@@ -29,6 +29,12 @@ scenario:
   pointer: { seed: 7 }
   typing: { seed: 21 }
   captions: { min_seconds: 2.5 }
+  hygiene:
+    allow:
+      # The corpus's pyproject.toml, open from the Files chapter to the Quick Search, lists
+      # this entry as both its author and its maintainer.
+      - text: '{ name="Joshua Levy", email="joshua@cal.berkeley.edu" }'
+        reason: the repository's public authorship, in its own pyproject.toml, not the operator's account
   lead_in: 0.8
   tail: 1.2
   steps:

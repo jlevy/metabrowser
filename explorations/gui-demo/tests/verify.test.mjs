@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { CAPTION_SECONDS, captionMinSeconds } from "../core/composition.mjs";
 import { CORPUS } from "../corpus.mjs";
-import { checkCaptions, checkLoading, hygieneRules } from "../verify.mjs";
+import { checkCaptions, checkLoading, hygieneBreaks, hygieneRules } from "../verify.mjs";
 
 /** @param {number} step @param {number} t @param {number} end */
 const step = (step, t, end) => [
@@ -99,8 +99,8 @@ describe("hygieneRules", () => {
   /** The names of the rules a text breaks. @param {string} text */
   const broken = (text) =>
     hygieneRules([])
-      .filter(([, pattern]) => pattern.test(text))
-      .map(([what]) => what);
+      .filter((rule) => rule.pattern.test(text))
+      .map((rule) => rule.name);
 
   test("deny the demo corpus's absolute path", () => {
     assert.ok(broken(`opened ${CORPUS}/README.md`).some((what) => /demo home/.test(what)));
@@ -122,5 +122,48 @@ describe("hygieneRules", () => {
     const name = os.userInfo().username;
     assert.ok(broken(`by ${name.toUpperCase()}`).includes("the user name"));
     assert.ok(!broken(`by j${name}`).includes("the user name"));
+  });
+});
+
+describe("hygieneBreaks", () => {
+  const name = os.userInfo().username;
+  // A public file's authorship line, as the corpus's pyproject.toml has one.
+  const author = `{ name="Ada ${name}", email="ada@example.com" }`;
+  /** The names of the rules a text breaks. @param {string} text @param {string[]} allowed */
+  const broken = (text, allowed) =>
+    hygieneBreaks(text, hygieneRules([]), allowed).map((found) => found.name);
+
+  test("pass a name inside an allowed string", () => {
+    const text = `authors = [\n    ${author},\n]\nmaintainers = [\n    ${author},\n]`;
+    assert.ok(broken(text, []).includes("the user name"));
+    assert.deepEqual(broken(text, [author]), []);
+  });
+
+  test("fail the same name outside the allowed string", () => {
+    const text = `authors = [\n    ${author},\n]\nopened by ${name}`;
+    const found = hygieneBreaks(text, hygieneRules([]), [author]).filter(
+      (each) => each.name === "the user name",
+    );
+    assert.deepEqual(
+      found.map((each) => each.index),
+      [text.lastIndexOf(name)],
+    );
+  });
+
+  test("fail a home path an allowed string covers, absolute or from ~", () => {
+    const absolute = `opened ${CORPUS}/README.md as ${name}`;
+    assert.ok(broken(absolute, [absolute]).some((what) => /demo home/.test(what)));
+    assert.ok(broken(absolute, [absolute]).includes("the home directory"));
+    assert.ok(!broken(absolute, [absolute]).includes("the user name"));
+    const fromHome = path.relative(os.homedir(), CORPUS);
+    if (fromHome.startsWith("..")) {
+      return; // METABROWSER_GUI_DEMO_HOME put the corpus outside the home folder.
+    }
+    const tilde = `opened ~/${fromHome}/README.md`;
+    assert.ok(broken(tilde, [tilde]).includes("the demo home's real path from ~"));
+  });
+
+  test("mask only the exact string, so a near copy still fails", () => {
+    assert.ok(broken(author.toUpperCase(), [author]).includes("the user name"));
   });
 });

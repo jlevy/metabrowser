@@ -108,8 +108,21 @@ properties:
         items:
           type: string
           minLength: 1
-    required:
-      - deny
+      allow:
+        type: array
+        items:
+          type: object
+          properties:
+            text:
+              type: string
+              minLength: 1
+            reason:
+              type: string
+              minLength: 1
+          required:
+            - text
+            - reason
+          additionalProperties: false
     additionalProperties: false
   lead_in:
     type: number

@@ -333,3 +333,25 @@ describe("stillPath", () => {
     }
   });
 });
+
+describe("hygiene block", () => {
+  test("allows an exact string only with a reason, and needs no deny list", () => {
+    const ok = load(
+      scenarioText(
+        "  - hold: 1",
+        'hygiene: { allow: [{ text: "{ name: Ada }", reason: "the corpus\'s public authorship" }] }',
+      ),
+    );
+    assert.deepEqual(ok.scenario.hygiene?.allow, [
+      { text: "{ name: Ada }", reason: "the corpus's public authorship" },
+    ]);
+    for (const hygiene of [
+      'hygiene: { allow: [{ text: "Ada" }] }',
+      'hygiene: { allow: [{ text: "Ada", reason: "" }] }',
+      'hygiene: { allow: [{ text: "", reason: "why" }] }',
+      'hygiene: { allow: ["Ada"] }',
+    ]) {
+      assert.throws(() => load(scenarioText("  - hold: 1", hygiene)), /hygiene\.allow/, hygiene);
+    }
+  });
+});

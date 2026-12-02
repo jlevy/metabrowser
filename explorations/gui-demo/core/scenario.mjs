@@ -104,7 +104,16 @@ export const Scenario = z.strictObject({
   pointer: z.strictObject({ seed: z.number().int() }),
   typing: z.strictObject({ seed: z.number().int(), wpm: z.number().positive().optional() }),
   captions: z.strictObject({ min_seconds: z.number().positive() }).optional(),
-  hygiene: z.strictObject({ deny: z.array(z.string().min(1)) }).optional(),
+  hygiene: z
+    .strictObject({
+      deny: z.array(z.string().min(1)).optional(),
+      // An exact string the hygiene check masks before its word rules run, never its path
+      // rules; the reason is what a reviewer reads to accept it.
+      allow: z
+        .array(z.strictObject({ text: z.string().min(1), reason: z.string().min(1) }))
+        .optional(),
+    })
+    .optional(),
   lead_in: z.number().nonnegative().optional(),
   tail: z.number().nonnegative().optional(),
   steps: z.array(Step).min(1),

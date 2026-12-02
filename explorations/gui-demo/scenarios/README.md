@@ -87,6 +87,7 @@ and `render.mjs` and `verify.mjs` read a finished take.
 | `typing.seed`, `typing.wpm` | Seeds the typing rhythm; `wpm` overrides the profile’s pace (`core/typing.mjs`). |
 | `captions.min_seconds` | The least time a caption stays up; the default is `CAPTION_SECONDS` in `core/composition.mjs`. Optional. |
 | `hygiene.deny` | Strings that must not appear in any frame’s visible text; `verify.mjs` checks them. Optional. |
+| `hygiene.allow` | Exact strings, each with the `reason` a reviewer accepts it for, that `verify.mjs` masks before its word rules: the user’s and host’s names and `hygiene.deny`. The path rules read the text unmasked, so no allowance passes a home path. Optional. |
 | `lead_in`, `tail` | Seconds filmed before the first step and after the last. Optional. |
 | `steps` | The script, at least one step. |
 

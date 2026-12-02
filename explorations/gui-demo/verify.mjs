@@ -18,7 +18,7 @@
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
 // | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
 // | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read; with overlays off, none is drawn |
-// | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths |
+// | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths, outside the scenario's allowed strings, which never pass a path |
 // | `delivery` | 10 | the web MP4 has the level, pixel format, and color tags its profile sets |
 //
 // Checks 3 and 9, promptness and camera weight, need bounds that come from measurements;
@@ -388,46 +388,96 @@ export function checkCaptions(data, composite, minSeconds) {
 }
 
 /**
- * What the hygiene check denies in visible text: each rule's name and its pattern.
+ * A hygiene rule: its name, its pattern, and whether an allowed string hides what it
+ * finds. No allowance hides a path: a path names this machine wherever it appears.
+ * @typedef {{name: string, pattern: RegExp, allowable: boolean}} HygieneRule
+ */
+
+/**
+ * What the hygiene check denies in visible text.
  *
  * The demo server runs with the demo home as HOME, so the page shows the corpus as
  * `~/src/metabrowser` (corpus.mjs), which no rule denies. The demo home's own path, the
  * corpus's parent, is denied both absolute and as the developer's `~` writes it.
  * @param {string[]} deny the scenario's own words (`hygiene.deny`)
- * @returns {[string, RegExp][]}
+ * @returns {HygieneRule[]}
  */
 export function hygieneRules(deny) {
   const home = os.homedir();
   const host = os.hostname().split(".")[0];
   const demoHomeFromHome = path.relative(home, DEMO_HOME);
+  /** @param {string} name @param {RegExp} pattern @returns {HygieneRule} */
+  const pathRule = (name, pattern) => ({ name, pattern, allowable: false });
+  /** @param {string} name @param {RegExp} pattern @returns {HygieneRule} */
+  const wordRule = (name, pattern) => ({ name, pattern, allowable: true });
   return [
-    ["the home directory", new RegExp(literal(home))],
-    ["a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/],
+    pathRule("the home directory", new RegExp(literal(home))),
+    pathRule("a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/),
     // The name as a word of its own, in any case: `jlevy` on a public pull request is not
     // the user `levy`, and `Levy` is.
-    ["the user name", new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`, "i")],
-    ["the host name", new RegExp(literal(host), "i")],
-    ["the checkout's path", new RegExp(literal(path.relative(home, REPO)))],
-    ["the demo home's real path", new RegExp(literal(DEMO_HOME))],
+    wordRule(
+      "the user name",
+      new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`, "i"),
+    ),
+    wordRule("the host name", new RegExp(literal(host), "i")),
+    pathRule("the checkout's path", new RegExp(literal(path.relative(home, REPO)))),
+    pathRule("the demo home's real path", new RegExp(literal(DEMO_HOME))),
     ...(demoHomeFromHome.startsWith("..") || path.isAbsolute(demoHomeFromHome)
       ? []
-      : /** @type {[string, RegExp][]} */ ([
-          ["the demo home's real path from ~", new RegExp(literal(`~/${demoHomeFromHome}`))],
-        ])),
-    ["an agent's worktree", /\.claude\/worktrees/],
-    ...deny.map(
-      (word) => /** @type {[string, RegExp]} */ ([`"${word}"`, new RegExp(literal(word), "i")]),
-    ),
+      : [
+          pathRule(
+            "the demo home's real path from ~",
+            new RegExp(literal(`~/${demoHomeFromHome}`)),
+          ),
+        ]),
+    pathRule("an agent's worktree", /\.claude\/worktrees/),
+    ...deny.map((denied) => wordRule(`"${denied}"`, new RegExp(literal(denied), "i"))),
   ];
+}
+
+/** What an allowed string's text becomes: neither a word's character nor a hyphen. */
+const HYGIENE_MASK = "\0";
+
+/**
+ * Where a text breaks the hygiene rules: each rule's first match.
+ *
+ * Every exact occurrence of an allowed string (`hygiene.allow`) is masked before the
+ * allowable rules run, with a character no rule matches as part of a word, so a name the
+ * allowance covers passes and the same name anywhere else fails. The path rules read the
+ * text unmasked. Masking keeps the text's length, so an index is the unmasked text's.
+ * @param {string} text @param {HygieneRule[]} rules @param {string[]} allowed
+ * @returns {{name: string, index: number}[]}
+ */
+export function hygieneBreaks(text, rules, allowed) {
+  // One unit for one unit: indexOf counts UTF-16 units, and so does split("").
+  const masked = text.split("");
+  for (const each of allowed.filter((each) => each !== "")) {
+    for (let at = text.indexOf(each); at !== -1; at = text.indexOf(each, at + 1)) {
+      masked.fill(HYGIENE_MASK, at, at + each.length);
+    }
+  }
+  const maskedText = masked.join("");
+  /** @type {{name: string, index: number}[]} */
+  const found = [];
+  for (const rule of rules) {
+    const match = rule.pattern.exec(rule.allowable ? maskedText : text);
+    if (match) {
+      found.push({ name: rule.name, index: match.index });
+    }
+  }
+  return found;
 }
 
 /**
  * @param {import("./core/track.mjs").TrackRecord[]} records
- * @param {import("./core/overlays.mjs").StageData} data @param {string[]} deny
+ * @param {import("./core/overlays.mjs").StageData} data
+ * @param {{deny?: string[], allow?: {text: string, reason: string}[]}} hygiene the
+ *   scenario's `hygiene` block
  * @returns {Check}
  */
-function checkHygiene(records, data, deny) {
-  const rules = hygieneRules(deny);
+function checkHygiene(records, data, hygiene) {
+  const rules = hygieneRules(hygiene.deny ?? []);
+  const allowed = (hygiene.allow ?? []).map((allowance) => allowance.text);
   const texts = [
     ...ofKind(records, "text").map((text) => ({
       where: `step ${text.step + 1} ${text.when}`,
@@ -447,19 +497,18 @@ function checkHygiene(records, data, deny) {
   let characters = 0;
   for (const { where, text } of texts) {
     characters += text.length;
-    for (const [what, pattern] of rules) {
-      const found = pattern.exec(text);
-      if (found) {
-        details.push(
-          `${where}: ${what} (${JSON.stringify(text.slice(Math.max(found.index - 20, 0), found.index + 40))})`,
-        );
-      }
+    for (const { name, index } of hygieneBreaks(text, rules, allowed)) {
+      details.push(
+        `${where}: ${name} (${JSON.stringify(text.slice(Math.max(index - 20, 0), index + 40))})`,
+      );
     }
   }
   return {
     name: "hygiene",
     ok: details.length === 0 && texts.length > 1,
-    summary: `${texts.length} dumps of visible text, ${characters} characters, against ${rules.length} rules`,
+    summary:
+      `${texts.length} dumps of visible text, ${characters} characters, against ${rules.length} ` +
+      `rules, with ${allowed.length} allowed strings masked`,
     details: details.slice(0, 12),
   };
 }
@@ -554,7 +603,7 @@ export function verifyStill(takeDir, file) {
     checkInput(records),
     checkHolds(records),
     checkLoading(records),
-    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkHygiene(records, data, scenario.hygiene ?? {}),
     checkStill(data, file),
   ];
   return { ok: checks.every((check) => check.ok), checks, latencies: [] };
@@ -587,7 +636,7 @@ export function verify(takeDir, out, options = {}) {
     checkFrames(data, master, captured.fps, captured.frames),
     checkCursor(records, data, composite, captured.fps),
     checkCaptions(data, composite, captionMinSeconds(take)),
-    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkHygiene(records, data, scenario.hygiene ?? {}),
     checkDelivery(out),
   ];
   const latencies = ofKind(records, "wait").map((wait) => ({
