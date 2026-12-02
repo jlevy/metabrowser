@@ -231,6 +231,11 @@ const LINE_IDLE_TIMEOUT_MS = 16;
 // drawn together, 3 to 4 ms for 25 rows against the stand-in and 9 to 80 ms for a drawn
 // window of cached lists (`LINE_IDLE_TIMEOUT_MS`), under one read's `MAX_SUMMARY_NUMBERS`.
 export const REVEAL_ROWS = 12;
+// How long a page of the list read ahead for a picked pull request (`warmReveal`) waits to be
+// used by the reveal that follows it: a reader who presses Enter on a selection does so within
+// seconds, and a page older than the list's own freshness window (`fresh_for_s`, 30 s) says
+// what the list said then. Its `contentOf` check still holds a list whose rows changed.
+const WARMED_READ_MS = 15_000;
 const FETCHING = "Fetching pull requests…";
 // Folders start open up to the measured file-list cap. Chrome 152, 2026-11-03: the
 // first 1,183 files of django/django#15387 made 1,503 rows; 3,000 stress files made
@@ -728,7 +733,7 @@ function pinChanged(response) {
  *   warmComparisons?(numbers: number[]): void,
  *   stackFiles?(): number[],
  *   filesListed?(number: number): void,
- *   readAhead?(numbers: number[], stacks: import("./pull-stacks.js").NativeStack[], source: string | null): void,
+ *   readAhead?(rows: {number: number, head: string | null}[], stacks: import("./pull-stacks.js").NativeStack[], source: string | null): void,
  *   listingFiles?(numbers: number[]): void,
  *   listedFiles?(numbers: number[], idle: boolean): void,
  *   statusScan?(scan: unknown, endedAt: unknown): void,
@@ -993,6 +998,20 @@ export function createPullsController(deps, options = {}) {
    * @type {number[]}
    */
   let revealRows = [];
+  /**
+   * Pages of the list read ahead for the picked pull request when the list did not hold it,
+   * by request path, each used once by the read that asks for the same path (`listRequest`).
+   * @type {Map<string, {at: number, response: {status: number, etag: string | null, body: unknown}}>}
+   */
+  const warmedReads = new Map();
+  /**
+   * The rows around the picked pull request read ahead, in the list's order: the window
+   * `readRevealAhead` reads the lines of while the list lacks the row.
+   * @type {{number: number, rows: {number: number, head: string | null}[], source: string | null, reader: string | null} | null}
+   */
+  let warmedWindow = null;
+  /** @type {AbortController | null} */
+  let revealRead = null;
   /** @type {number[]} */
   let viewRows = [];
   // The next rows in view were landed on, not scrolled to: the list was replaced by a
@@ -2194,7 +2213,7 @@ export function createPullsController(deps, options = {}) {
     soughtRead = controller;
     try {
       const limit = DISPLAY_ROWS;
-      const at = await deps.request("GET", `${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
+      const at = await listRequest(`${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
         signal: controller.signal,
       });
       if (disposed || controller.signal.aborted || sought !== number) {
@@ -2315,8 +2334,7 @@ export function createPullsController(deps, options = {}) {
     let after = top.next_after;
     while (rows.length < desired && after !== null) {
       const limit = Math.min(WINDOW_ROWS, desired - rows.length);
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: asked.signal },
       );
@@ -2444,11 +2462,10 @@ export function createPullsController(deps, options = {}) {
     /** @type {number[]} */
     let arrivals = [];
     try {
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`,
-        { etag: list.etag, signal: controller.signal },
-      );
+      const response = await listRequest(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`, {
+        etag: list.etag,
+        signal: controller.signal,
+      });
       if (
         disposed ||
         request < shownRequest ||
@@ -2820,64 +2837,195 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
+   * A GET of the list's route: a page read ahead for the picked pull request, if one waits
+   * under the same path, or the server's answer. A read ahead is used once, and within
+   * `WARMED_READ_MS`.
+   *
+   * @param {string} path
+   * @param {{etag?: string | null, signal?: AbortSignal}} options
+   */
+  async function listRequest(path, options) {
+    const kept = warmedReads.get(path);
+    if (kept !== undefined) {
+      warmedReads.delete(path);
+      if (deps.now() - kept.at <= WARMED_READ_MS) {
+        return kept.response;
+      }
+    }
+    return deps.request("GET", path, options);
+  }
+
+  /**
+   * Read ahead the list a pick opens, when it does not hold the picked pull request: what a
+   * reveal of it reads on Enter, the catalog's place for it (`readSought`), then the list it
+   * moves to, a first window and each window after it up to the one that holds it
+   * (`poll`, `loadWindow`), so the reveal finds the reads made and the rows near it, with
+   * their change lines. In the quick demo, #974 opened from Quick Search read its place
+   * (24 ms), then five windows one after another (99 to 232 ms each) at a load average of
+   * 40, and showed "Fetching pull requests…" and a placeholder for each line meanwhile
+   * (2026-12-01). The pages are the server's own answers, kept under their paths and used by
+   * the read that asks for the same path (`listRequest`).
+   *
+   * @param {number} number
+   */
+  async function warmReveal(number) {
+    revealRead?.abort();
+    revealRead = null;
+    if (disposed || rowFor(number) !== undefined || number === current || !coreLive()) {
+      return;
+    }
+    const controller = new AbortController();
+    revealRead = controller;
+    const get = async (/** @type {string} */ path) => {
+      const response = await deps.request("GET", path, { signal: controller.signal });
+      if (disposed || controller.signal.aborted) {
+        throw new Error("superseded");
+      }
+      if (response.status === 200) {
+        warmedReads.set(path, { at: deps.now(), response });
+      }
+      return response;
+    };
+    try {
+      const place = await get(`${PULLS_ROUTE}?state=all&limit=${DISPLAY_ROWS}&at=${number}`);
+      const from = place.status === 200 && isEnvelope(place.body) ? place.body : null;
+      const row = from?.rows[0];
+      if (from === null || row?.number !== number) {
+        return;
+      }
+      const state = row.state === "open" ? "open" : "closed";
+      const reach =
+        lists.get("all")?.keys.has(number) === true ||
+        (typeof from.position === "number" && from.position < DISPLAY_ROWS);
+      const name = filter === state || !reach ? state : "all";
+      const target = /** @type {HeldList} */ (lists.get(name));
+      /** @type {PullRow[]} */
+      const found = name === filter ? [...target.rows] : [];
+      let after = name === filter ? target.nextAfter : null;
+      let identity = from;
+      if (name !== filter) {
+        const top = await get(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`);
+        if (top.status !== 200 || !isEnvelope(top.body)) {
+          return;
+        }
+        identity = top.body;
+        found.push(...top.body.rows.map((entry) => describeRow(entry)));
+        after = top.body.next_after;
+      }
+      while (!found.some((entry) => entry.number === number) && after !== null) {
+        if (found.length >= target.displayLimit) {
+          break;
+        }
+        const limit = Math.min(WINDOW_ROWS, target.displayLimit - found.length);
+        const page = await get(`${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`);
+        if (page.status !== 200 || !isEnvelope(page.body)) {
+          return;
+        }
+        found.push(...page.body.rows.map((entry) => describeRow(entry)));
+        after = page.body.next_after;
+      }
+      if (found.some((entry) => entry.number === number)) {
+        warmedWindow = {
+          number,
+          rows: found.map((entry) => ({ number: entry.number, head: entry.head })),
+          source: identity.source,
+          reader: identity.reader,
+        };
+        readRevealAhead();
+      }
+    } catch {
+      // A read that failed or was superseded reads nothing ahead; the reveal reads its own.
+    } finally {
+      if (revealRead === controller) {
+        revealRead = null;
+      }
+    }
+  }
+
+  /**
    * Read ahead what a reveal of the picked pull request draws: the change lines of its row
    * and the rows around it, and of the stacks they are in, from the cache, so the list that
    * moves to it paints them with its rows. A pick (`pick`) comes when Quick Search selects a
    * pull request, before Enter opens it, and opening it moves the list to it, drawing rows
    * the panel had not drawn, a window far from the top it kept hidden: their lines were
    * read only once drawn, and their placeholders showed past the quiet period. A pull
-   * request the list does not hold yet reads nothing; the read comes with the arrival that
-   * brings it (`warmAhead`).
+   * request the list does not hold is read ahead with the list it moves to (`warmReveal`),
+   * whose rows these are.
    */
   function readRevealAhead() {
     const order = grouping();
     const at = picked === null ? undefined : order.at.get(picked);
-    /** @type {number[]} */
+    /** @type {{number: number, head: string | null}[]} */
     let rows = [];
-    if (picked !== null && picked !== current && at !== undefined && coreLive()) {
-      const side = (/** @type {number} */ step) => {
-        /** @type {number[]} */
-        const found = [];
-        for (
-          let i = at + step;
-          i >= 0 && i < order.keys.length && found.length < REVEAL_ROWS;
-          i += step
-        ) {
-          if (order.keys[i] > 0 && rowFor(order.keys[i]) !== undefined) {
-            found.push(order.keys[i]);
+    let source = held().envelope?.source ?? null;
+    let reader = held().envelope?.reader;
+    if (picked !== null && picked !== current && coreLive()) {
+      /** @type {number[]} */
+      let sequence = [];
+      /** @type {Map<number, string | null>} */
+      const heads = new Map();
+      if (at !== undefined) {
+        sequence = order.keys;
+        for (const key of order.keys) {
+          if (key > 0) {
+            heads.set(key, rowFor(key)?.head ?? null);
           }
         }
-        return found;
-      };
-      const before = side(-1);
-      const after = side(1);
-      rows = [picked];
-      for (let i = 0; i < REVEAL_ROWS; i += 1) {
-        rows.push(...[after[i], before[i]].filter((number) => number !== undefined));
+      } else if (warmedWindow?.number === picked) {
+        sequence = warmedWindow.rows.map((row) => row.number);
+        for (const row of warmedWindow.rows) {
+          heads.set(row.number, row.head);
+        }
+        source = warmedWindow.source;
+        reader = warmedWindow.reader;
+      }
+      const place = sequence.indexOf(picked);
+      if (place >= 0) {
+        const side = (/** @type {number} */ step) => {
+          /** @type {number[]} */
+          const found = [];
+          for (
+            let i = place + step;
+            i >= 0 && i < sequence.length && found.length < REVEAL_ROWS;
+            i += step
+          ) {
+            if (sequence[i] > 0 && heads.has(sequence[i])) {
+              found.push(sequence[i]);
+            }
+          }
+          return found;
+        };
+        const before = side(-1);
+        const after = side(1);
+        const numbers = [picked];
+        for (let i = 0; i < REVEAL_ROWS; i += 1) {
+          numbers.push(...[after[i], before[i]].filter((number) => number !== undefined));
+        }
+        rows = numbers.map((number) => ({ number, head: heads.get(number) ?? null }));
       }
     }
-    if (rows.join(",") === revealRows.join(",")) {
+    const numbers = rows.map((row) => row.number);
+    if (numbers.join(",") === revealRows.join(",")) {
       return;
     }
-    revealRows = rows;
-    const envelope = held().envelope;
+    revealRows = numbers;
     const identity =
-      envelope === null ? null : { source: envelope.source, reader: envelope.reader };
+      source === null ? null : { source, reader: /** @type {string | null} */ (reader ?? null) };
     deps.readAhead?.(
       rows,
       [
         ...new Map(
-          rows.flatMap((number) =>
+          numbers.flatMap((number) =>
             identity === null
               ? []
               : stackMembership(stackIndex, identity, number).map((stack) => [stack.number, stack]),
           ),
         ).values(),
       ],
-      identity?.source ?? null,
+      source,
     );
     // The lists these rows' lines sum are asked of the lane, after the open row's.
-    if (rows.length > 0) {
+    if (numbers.length > 0) {
       if (shown) {
         askFiles(0);
       } else {
@@ -3209,8 +3357,7 @@ export function createPullsController(deps, options = {}) {
     const limit = Math.min(WINDOW_ROWS, list.displayLimit - list.rows.length);
     let advanced = false;
     try {
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: controller.signal },
       );
@@ -3959,6 +4106,7 @@ export function createPullsController(deps, options = {}) {
       if (!disposed && picked !== number) {
         picked = number;
         warmAhead();
+        void warmReveal(number);
       }
     },
     /** The reader neared the end of the displayed rows. */
@@ -4113,6 +4261,8 @@ export function createPullsController(deps, options = {}) {
       clearProbeTimer();
       clearWalk();
       cancelReads();
+      revealRead?.abort();
+      warmedReads.clear();
       seek(null);
       peeked.clear();
     },
@@ -6154,9 +6304,12 @@ export function mountPullsPanel(container, ctx, mb) {
       filesListed: (number) => stackLines?.listed(number),
       // The lists the prefetch was asked for and has listed, for the rows' change lines
       // (row-lines.js).
-      readAhead: (numbers, stacks, source) => {
+      readAhead: (rows, stacks, source) => {
         rowLines?.ahead(
-          numbers.map((number) => ({ number, head: rowHeads.get(number) ?? null })),
+          rows.map((row) => ({
+            number: row.number,
+            head: row.head ?? rowHeads.get(row.number) ?? null,
+          })),
           source,
         );
         stackLines?.ahead(stacks.map(stackMembers), source);

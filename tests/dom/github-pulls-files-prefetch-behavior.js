@@ -430,7 +430,7 @@ const stories = {
     await seen.advance(0);
     const reads = seen.revealAsks;
     assert.equal(reads.length, 1, "one read ahead for the pick");
-    const [read] = reads;
+    const read = { numbers: reads[0].numbers.map((row) => row.number) };
     facts.revealAsk = {
       first: read.numbers[0],
       count: read.numbers.length,
@@ -452,6 +452,83 @@ const stories = {
     await seen.advance(0);
     facts.revealUnknown = seen.revealAsks.at(-1).numbers;
     assert.deepEqual(facts.revealUnknown, [], "a pull request the list lacks reads nothing");
+    controller.dispose();
+  },
+
+  // ── A pick the list lacks reads its list ahead ────────────────
+  // The pull request Quick Search selects is in no row the list holds: opening it reads its
+  // place in All, then All's first window and each window after it up to the one that holds
+  // it. Those reads are made at the pick, kept, and used once by the reveal's own, which
+  // finds them answered; the rows around it have their lines read ahead with their heads.
+  async pickedFar({ panel, numbers }, facts) {
+    const seen = rig();
+    const far = 700001;
+    const page = (from, count, after) => ({
+      ...panelAnswer,
+      total: 300,
+      next_after: after,
+      rows: Array.from({ length: count }, (_, i) => ({
+        ...rows[0],
+        number: from - i,
+        head_oid: String(from - i).padStart(40, "a"),
+      })),
+    });
+    const gets = [];
+    const request = seen.deps.request;
+    seen.deps.request = async (method, url, options) => {
+      const text = String(url);
+      if (method === "GET" && text.includes("/pulls?")) {
+        gets.push(text.replace(/.*\/pulls\?/, ""));
+        const query = new URL(text, "http://x").searchParams;
+        if (query.has("at")) {
+          return {
+            status: 200,
+            etag: null,
+            body: {
+              ...page(far, 1, null),
+              position: 150,
+              rows: [{ ...rows[0], number: far, state: "closed" }],
+            },
+          };
+        }
+        const after = query.get("after");
+        if (query.get("state") === "open") {
+          return { status: 200, etag: null, body: page(900000, 30, null) };
+        }
+        return {
+          status: 200,
+          etag: null,
+          body:
+            after === null
+              ? page(900000, 100, "c1")
+              : after === "c1"
+                ? page(880100, 100, "c2")
+                : page(700100, 100, "c3"),
+        };
+      }
+      return request(method, url, options);
+    };
+    const controller = panel.createPullsController(seen.deps, { filter: "open" });
+    await controller.start({ shown: true });
+    await seen.advance(0);
+    gets.length = 0;
+    controller.pick(far);
+    for (let turn = 0; turn < 8; turn += 1) {
+      await seen.advance(0);
+    }
+    facts.farReads = [...gets];
+    assert(
+      gets[0].startsWith("state=all&limit=500&at=700001"),
+      "the catalog's place is read first",
+    );
+    assert(
+      gets.some((read) => read.includes("state=all&limit=100&after=c1")),
+      "windows follow " + gets.join(" "),
+    );
+    const [read] = seen.revealAsks.slice(-1);
+    assert.equal(read.numbers[0].number, far, "the rows around the picked row are read ahead");
+    assert.equal(read.numbers[0].head, String(far).padStart(40, "a"), "with their heads");
+    assert.equal(read.numbers.length, panel.REVEAL_ROWS + 1, "the pages end at the picked row");
     controller.dispose();
   },
 
