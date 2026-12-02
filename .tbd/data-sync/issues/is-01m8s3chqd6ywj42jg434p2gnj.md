@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -38,7 +38,7 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-02T03:30:29.205Z
+updated_at: 2026-12-02T03:40:36.327Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -54,3 +54,5 @@ CLI-first handoff. Release publication is on hold. The shutdown candidate is 86b
 CLI ownership resumed from the cloud. The cloud recovered the macOS shutdown patch byte for byte and measured it on hosted macOS. Opened production-only #1010, verified its guide, and posted exact senior and performance reviews. Current main f2ceeda8853ff6d2beeb645fbfd6a216a227d70a is green. Provisional changelog contains 26 bullets from 17 merged and five pending fragments. Stack f3960e732 and typography are still local or in the verified GitHub handoff patches. The external scratch volume is disconnected, and full candidate make verify and previous-release comparison still need a provisioned build environment. Prepare through the final reviewed SHA and notes for approval.
 
 PR #1010 merged at c4bf11cd5cd93290c16fa72ad94fd27da7dda526 after exact-head hosted CI and both reviews. Closed mb-dhfy. Main follow-up CI is 46802852465. The remaining focused code is stack f3960e732 and typography from #1008. Built the initial changelog preview from 22 fragments, 26 entries. PyPI trusted publishing workflow and the unused tag were checked. The exact candidate and full comparison are pending.
+
+Post-merge main CI 46802852465 completed green across 47 passing jobs at c4bf11cd5cd93290c16fa72ad94fd27da7dda526. Stack and typography are linked as remaining release prerequisites. The previous published control wheel was streamed from PyPI and its SHA-256 matched exactly. macOS still did not detect spud-ext2 at the end of this readiness pass.
