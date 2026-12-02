@@ -5,7 +5,7 @@ title: Box pull navigation refresh failures and truncated results
 kind: bug
 status: in_progress
 priority: 3
-version: 6
+version: 7
 spec_path: docs/design-system.md
 delegate: codex@spud10
 labels: []
@@ -14,10 +14,11 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 child_order_hints:
   - is-01m8wbtvy5zncwsb879cv5b6m3
   - is-01m8wbtwe074d9p3rymtpnmd6j
+  - is-01m8wct2c0n1qsgrmt0e7qkr2p
 hold: null
 hold_until: null
 created_at: 2026-12-01T02:29:31.436Z
-updated_at: 2026-12-02T21:51:09.247Z
+updated_at: 2026-12-02T22:08:11.135Z
 started_at: 2026-12-01T02:29:56.855Z
 ---
 The Pulls navigation already uses shared delayed spinners for the initial fetch and paging. Its plain count and age span also paints refresh failures and truncated-results warnings. Use the compact notice and remedy affordance appropriate to the navigation pane for those two conditions. Keep counts, freshness, passive connection metadata, and background refresh feedback in their existing locations. Confirm behavior and reflow at a narrow width.
