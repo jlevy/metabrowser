@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -29,6 +29,9 @@ refs:
     url: https://github.com/jlevy/metabrowser/actions/runs/46802852465
     title: Main hosted verification after shutdown fix
     at: 2026-12-02T03:30:28.583Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1020
+    at: 2026-12-02T22:37:30.579Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -38,7 +41,7 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-02T03:40:36.327Z
+updated_at: 2026-12-02T22:37:30.580Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.

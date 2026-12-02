@@ -5,7 +5,11 @@ title: Check optical baseline alignment of inline code in Markdown
 kind: bug
 status: in_progress
 priority: 2
-version: 5
+version: 6
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1020
+    at: 2026-12-02T22:37:29.822Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -13,7 +17,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-12-01T23:12:21.046Z
-updated_at: 2026-12-02T01:22:14.474Z
+updated_at: 2026-12-02T22:37:29.823Z
 started_at: 2026-12-01T23:19:36.581Z
 ---
 Inline code looks vertically offset alongside serif and sans prose. Measure the glyph baseline separately from the border and padding of the inline-code box with the standard font sets, and adjust the shared treatment if the measurements support it.

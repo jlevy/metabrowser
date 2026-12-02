@@ -5,7 +5,11 @@ title: Calibrate inline monospace optical size with the standard font sets
 kind: bug
 status: in_progress
 priority: 2
-version: 6
+version: 7
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1020
+    at: 2026-12-02T22:37:29.379Z
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -15,7 +19,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-12-01T23:02:20.535Z
-updated_at: 2026-12-02T03:35:13.392Z
+updated_at: 2026-12-02T22:37:29.381Z
 started_at: 2026-12-01T23:02:50.988Z
 ---
 The shared relative sizing is in place, but the active rendered PR Docs sample still looks large to the reader. Compare nearby scale factors across document and chrome fonts, headings and body text, then adjust the single correction and verify the result in the web app.
