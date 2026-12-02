@@ -2757,10 +2757,16 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     assert 'aria-label", PULL_STATES[state].label' in state
     # Filters, buttons, and the spinner are the shell's.
     assert "controls.groupHtml(" in panel
-    assert 'class: "github-pulls-connection nav-metadata nav-metadata-note"' in panel
     assert 'class: "github-pulls-status nav-metadata"' in panel
-    assert '"mb-delayed-loading"' in panel
-    assert 'class: "spinner spinner-sm"' in panel
+    assert "mb.mountOperationalStatus(" in panel
+    views = (STATIC / "plugin-sdk-views.js").read_text(encoding="utf-8")
+    operational = views[
+        views.index("function mountOperationalStatus(") : views.index(
+            "const mountStructuredNodeTable"
+        )
+    ]
+    assert '"mb-delayed-loading"' in operational
+    assert 'glyph.className = "spinner spinner-sm";' in operational
     # No control or notice counts the rows held. Below them, pages still on their way show
     # the nav's own scan indicator, its spinner and text classes, after the quiet period.
     assert "github-pulls-more" not in panel and "Showing last" not in panel
@@ -2771,12 +2777,12 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     assert "pull requests fetched" in panel
     # Rows already shown are never covered by progress ("Refreshing Content"): the spinner and
     # "Fetching pull requests…" are only for a list with no rows. While rows are held, the
-    # connection row keeps its age, muted and breathing, and a row whose data GitHub is read
-    # for breathes its title, which is primary ink. Only the status text is marked busy: a row
+    # operational status keeps its message, muted and breathing. A row whose data GitHub is
+    # read for breathes its title, which is primary ink. Only the status text is marked busy: a row
     # and a tree group stay usable links, so the breathing there is paint alone.
-    assert 'const connectionMessage = h("span", { class: "mb-refreshing-muted" });' in panel
-    assert 'connectionMessage.classList.toggle("mb-refreshing", refreshing);' in panel
-    assert 'connectionText.setAttribute("aria-busy", "true");' in panel
+    assert 'text.className = "mb-refreshing-muted";' in operational
+    assert 'text.classList.toggle("mb-refreshing", busy && !working);' in operational
+    assert 'message.setAttribute("aria-busy", "true");' in operational
     assert "} else if ((working || page.more) && !holding) {" in panel
     assert 'entry.title.classList.toggle("mb-refreshing", on);' in panel
     assert 'entry.row.setAttribute("aria-busy"' not in panel, "a usable row is never busy"

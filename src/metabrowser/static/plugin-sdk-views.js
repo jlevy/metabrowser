@@ -3689,6 +3689,126 @@
     container.replaceChildren(spinner, text);
   }
 
+  /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
+  const operationalOwners = new WeakMap();
+
+  /**
+   * A scoped operational status, separate from notices about the content. A detached
+   * host stages the same component before a lazy view joins the shell.
+   * @type {MetabrowserPublicSdk["mountOperationalStatus"]}
+   */
+  function mountOperationalStatus(host, options) {
+    const document = global.document;
+    const element = document.createElement("div");
+    element.className = "operational-status";
+    element.dataset.scope = options.scope;
+    element.hidden = true;
+    const message = document.createElement("span");
+    message.className = "operational-status-message";
+    const spinner = document.createElement("span");
+    const glyph = document.createElement("span");
+    glyph.className = "spinner spinner-sm";
+    spinner.append(glyph);
+    spinner.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "mb-refreshing-muted";
+    message.append(spinner, text);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn";
+    const link = document.createElement("a");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    element.append(message, retry, link);
+    let disposed = false;
+    /** @type {MetabrowserOperationalStatus | null} */
+    let current = null;
+    if (host !== null) {
+      const owners = operationalOwners.get(host) ?? new Map();
+      owners.get(options.scope)?.remove();
+      owners.set(options.scope, element);
+      operationalOwners.set(host, owners);
+      host.append(element);
+    }
+    retry.addEventListener("click", () => {
+      if (!disposed && current?.action?.disabled === false && !current.action.href) {
+        options.activate();
+      }
+    });
+    /** @param {MetabrowserOperationalStatus | null} model */
+    function update(model) {
+      const owners = host === null ? null : operationalOwners.get(host);
+      if (disposed || (host !== null && owners?.get(options.scope) !== element)) {
+        return;
+      }
+      const focused = document.activeElement;
+      current = model;
+      element.hidden = model === null;
+      if (host !== null) {
+        if (model !== null) {
+          for (const other of owners?.values() ?? []) {
+            if (other !== element) {
+              other.hidden = true;
+            }
+          }
+        }
+        host.hidden = ![...(owners?.values() ?? [])].some((owner) => !owner.hidden);
+      }
+      const busy = model?.busy === true;
+      const working = model?.state === "working";
+      message.classList.toggle("mb-delayed-loading", working);
+      text.classList.toggle("mb-refreshing", busy && !working);
+      spinner.classList.toggle("mb-delayed-loading", model?.retrying === true);
+      spinner.hidden = !working && model?.retrying !== true;
+      const role = model?.state === "failed" ? "alert" : "status";
+      if (message.getAttribute("role") !== role) {
+        message.setAttribute("role", role);
+      }
+      if (busy) {
+        message.setAttribute("aria-busy", "true");
+      } else {
+        message.removeAttribute("aria-busy");
+      }
+      if (text.textContent !== (model?.text ?? "")) {
+        text.textContent = model?.text ?? "";
+      }
+      const action = model?.action;
+      retry.hidden = action == null || !!action.href;
+      link.hidden = action?.href === undefined;
+      if (retry.textContent !== (action?.label ?? "")) {
+        retry.textContent = action?.label ?? "";
+      }
+      retry.setAttribute("aria-disabled", String(action?.disabled !== false));
+      if (link.textContent !== (action?.label ?? "")) {
+        link.textContent = action?.label ?? "";
+      }
+      if (action?.href) {
+        link.href = action.href;
+      } else {
+        link.removeAttribute("href");
+      }
+      if ((focused === retry && retry.hidden) || (focused === link && link.hidden)) {
+        options.restoreFocus();
+      }
+    }
+    update(null);
+    return {
+      element,
+      update,
+      dispose() {
+        update(null);
+        disposed = true;
+        if (host !== null) {
+          const owners = operationalOwners.get(host);
+          if (owners?.get(options.scope) === element) {
+            owners.delete(options.scope);
+          }
+        }
+        element.remove();
+      },
+    };
+  }
+
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
@@ -3707,6 +3827,7 @@
   };
 
   Object.assign(mb, {
+    mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,

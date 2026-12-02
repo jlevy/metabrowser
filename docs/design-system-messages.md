@@ -32,9 +32,10 @@ This guide sits beside the [design system](design-system.md), whose
 | Kind | Says | Example | Box and role |
 | --- | --- | --- | --- |
 | Empty state | What is absent | “No files were modified during the selected time range.” | `.preview-empty`, `.recent-empty`, `.git-panel-empty`; no severity |
-| Loading | What is coming | “Loading charts…” | Inline text, only once [Motion](design-system.md#motion) allows any |
-| Notice or warning | The content is partial, stale, or degraded, and fine as far as it goes | “Recent files may be out of date. Reload the page to try again.” | `.notice[data-severity="warning"]`, `role="status"` |
-| Error | Something could not be done at all | “Could not load this folder. Collapse and reopen it to try again.” | `.notice[data-severity="error"]`, `.nav-error`, or the preview pane’s `.preview-error`, `role="alert"` |
+| Loading | What is coming | “Loading charts…” | Shared delayed progress, governed by [Motion](design-system.md#motion) |
+| Content advisory | A document, file, pull request, or result is partial, stale, or degraded | “This review describes an earlier version of the pull request.” | Bordered `.notice[data-severity="warning"]` beside the affected content, `role="status"` |
+| Content error | The selected content could not be opened or drawn | “Could not load this file.” | Bordered `.notice[data-severity="error"]` or the preview pane’s `.preview-error`, `role="alert"` |
+| Operational status | An action is running, paused, or failed while the view remains usable | “Could not reach GitHub. Showing the pull requests last loaded.” | Shared status area belonging to the action; navigation actions use the footer |
 | Refusal | Metabrowser declines by design, and the content is safe | “This document took too long to render, so its source is shown.” | A warning, since nothing failed |
 | Confirmation | An action finished | “Link copied” | Brief status text, `role="status"` |
 
@@ -114,11 +115,16 @@ Calm and plain, and never blaming.
 - **A message is one paragraph**, or a bold title and one line beneath it, as
   `previewErrorHtml` in `static/app.js` draws a failed preview.
   It is never a bulleted or numbered list, and never a stack of paragraphs.
-- **It uses the notice primitive and the design tokens only**: `.notice` with a
-  `data-severity`, whose fill, border, and type [Notices](design-system.md#notices)
-  owns, and whose role `tests/test_plugin_design_consistency.py` checks.
-  The preview pane’s failure is the one other box, `.preview-empty.preview-error` with
+- **Content advisories use the shared notice.** Its `data-severity` selects the border
+  tone in [Notices](design-system.md#notices), beside the document, pull request, or
+  other content it describes.
+  The preview pane’s own failure uses `.preview-empty.preview-error` with
   `role="alert"`, which `previewErrorHtml` draws.
+- **Operations use the status area.** The action supplies its state and one available
+  remedy to the shared status renderer.
+  The renderer owns the live region, delayed progress, and action placement.
+  A navigation status sits below the scrollable list, so the list and its normal count
+  and freshness metadata remain usable.
 - **One condition, one message.** When one view has several things to report, say the
   one that matters most to the reader.
 
@@ -146,6 +152,12 @@ Everything a message leaves out stays reachable for the people and agents who ne
 - **The console and the logs.** The browser writes a caught exception to
   `console.error`; the server records its exceptions in the event log
   ([Real-Time Debugging](realtime-debugging.md)).
+- **Operation outcomes are structured events.** Record an operational failure when the
+  action finishes, including the action, its scope, and a stable outcome code.
+  A refresh can fail while the route continues to serve previously loaded data.
+  Record that failure in the existing event log file so it remains available after retry
+  succeeds and the status clears.
+  Polling and drawing the status do not create another event.
 - **Diagnostic views show recorded text as content.** The event log’s views and a
   database’s Info view display what a file or log holds, and their rows are that
   content. Their own notices about it still follow this guide.

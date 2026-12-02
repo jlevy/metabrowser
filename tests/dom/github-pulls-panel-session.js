@@ -81,6 +81,8 @@ function summarize(model) {
             .map((part) => (typeof part === "string" ? part : (part.number ?? part.separator)))
             .join(""),
     connection: model.connection,
+    operation: model.operation,
+    advisory: model.advisory,
     empty: model.empty,
     progress: model.progress,
     github: model.github,
@@ -484,19 +486,27 @@ async function run() {
     ...recorded.current,
     body: {
       ...recorded.current.body,
-      last_refresh: recorded["failed gh_failed"].body.last_refresh,
+      last_refresh: {
+        ...recorded["failed gh_failed"].body.last_refresh,
+        outcome: "cache_unwritable",
+      },
     },
   });
-  const failedTop = page.observe("provider failed before the cached append", controller);
+  const failedTop = page.observe("Metabrowser could not save the updated Pulls list", controller);
   await page.answer(recorded.more_window);
   const failedMore = page.observe("cached rows append despite the provider failure", controller);
   assert(failedMore.paint.rowsHeld === 102, "cached rows append after provider failure");
   assert(failedTop.paint.connection.state === "paused", "the failed refresh is visible");
   assert(
+    failedTop.paint.operation?.text.includes("Could not save the GitHub update."),
+    "the failed cache write explains what happened to the refresh",
+  );
+  assert(
     failedMore.paint.connection.text === failedTop.paint.connection.text,
     "the append cannot clear the newer failure",
   );
   assert(failedMore.requests.length === 0, "a cached append should not ask the provider");
+  steps.push(failedTop, failedMore);
   controller.dispose();
 
   // Holding a key marks only the two changed rows, with one cache-only detail read at rest.
@@ -561,6 +571,8 @@ async function run() {
     failures[name.slice("failed ".length)] = {
       status: model.status,
       connection: model.connection,
+      operation: model.operation,
+      advisory: model.advisory,
     };
   }
   for (const [name, context] of [
@@ -609,6 +621,8 @@ async function run() {
     hostile,
     probes: await probeStory(panel),
     reader: await readerStory(),
+    operationalStatus: operationalStory(),
+    operationalVisibility: await paintStory(panel, false, true),
     paint: await paintStory(panel),
     numbers: await numberStory(panel),
   };
@@ -861,9 +875,92 @@ function described(element) {
     .join(" ");
 }
 
-async function paintStory(panel, selection = false) {
-  const { SLOW_POLL_MS } = await import(pathToFileURL(pagePath).href);
+function operationalStory() {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const document = { activeElement: null, createElement: (tag) => new FakeElement(tag) };
+  globalThis.document = document;
+  try {
+    const { mountOperationalStatus } = require("./sdk-ref-fixture.js").refHelpers(document);
+    const host = new FakeElement("div");
+    const fallback = new FakeElement("button");
+    let presses = 0;
+    let restores = 0;
+    const options = {
+      scope: "github.pulls",
+      activate: () => {
+        presses += 1;
+      },
+      restoreFocus() {
+        restores += 1;
+        fallback.focus();
+      },
+    };
+    const first = mountOperationalStatus(host, options);
+    assert(host.hidden, "lazy operational state starts empty");
+    const failed = {
+      state: "degraded",
+      text: "Could not refresh the list.",
+      busy: false,
+      action: { label: "Retry", disabled: false },
+    };
+    first.update(failed);
+    const [message, retry] = first.element.childNodes;
+    assert(host.childNodes.length === 1, "one operational status owns the host");
+    assert(message.getAttribute("role") === "status", "held rows use a polite status");
+    retry.focus();
+    retry.listeners.get("click")();
+    assert(presses === 1, "Retry invokes exactly the supplied operation");
+    first.update({ ...failed, busy: true, action: { label: "Retry", disabled: true } });
+    retry.listeners.get("click")();
+    assert(presses === 1 && document.activeElement === retry, "retrying is inert and keeps focus");
+    first.update(null);
+    assert(
+      host.hidden && restores === 1 && document.activeElement === fallback,
+      "recovery restores focus before its control leaves",
+    );
+    first.update({ ...failed, state: "failed" });
+    assert(
+      message.getAttribute("role") === "alert",
+      "an unavailable first list announces failure once",
+    );
+    const replacement = mountOperationalStatus(host, { ...options, scope: "files" });
+    assert(
+      !host.hidden && !first.element.hidden && replacement.element.hidden,
+      "a hidden lazy scope cannot erase the active operational status",
+    );
+    replacement.update({ state: "working", text: "Loading files…", busy: true, action: null });
+    first.dispose();
+    first.update(failed);
+    assert(
+      host.firstElementChild === replacement.element && !host.hidden,
+      "old disposal cannot erase a replacement scope",
+    );
+    const delayed = replacement.element.firstElementChild.classList.contains("mb-delayed-loading");
+    replacement.dispose();
+    assert(host.hidden && host.childNodes.length === 0, "disposal releases the shared host");
+    return {
+      oneScopedStatus: true,
+      retryInertWhileBusy: true,
+      recoveryRestoresFocus: true,
+      firstFailureAlerts: true,
+      replacementSurvivesOldDisposal: true,
+      loadingUsesSharedDelay: delayed,
+      disposed: true,
+    };
+  } finally {
+    if (previous === undefined) {
+      delete globalThis.document;
+    } else {
+      Object.defineProperty(globalThis, "document", previous);
+    }
+  }
+}
+
+async function paintStory(panel, selection = false, visibility = false) {
+  const { SLOW_POLL_MS, FAST_POLL_MS } = await import(pathToFileURL(pagePath).href);
   const answers = [];
+  const browserFailures = [];
+  let lastResponse = null;
   const pageChanges = new Set();
   let pageHost = null;
   const timers = new Map();
@@ -958,16 +1055,23 @@ async function paintStory(panel, selection = false) {
   Date.now = () => now;
   async function answer(recording, index = 0) {
     const [{ resolve }] = answers.splice(index, 1);
-    resolve({
+    lastResponse = {
       status: recording.status,
       headers: { get: () => recording.etag },
       json: async () => recording.body,
-    });
+    };
+    resolve(lastResponse);
     await settle();
   }
   try {
     const ages = require("./sdk-ref-fixture.js").ageHelpers(document, () => now);
     const mb = {
+      eventReports: {
+        failure(subject, detail) {
+          browserFailures.push({ subject, detail });
+          return true;
+        },
+      },
       ...require("./sdk-ref-fixture.js").refHelpers(document),
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       filterControls: {
@@ -1022,11 +1126,13 @@ async function paintStory(panel, selection = false) {
         };
       },
     };
+    const operationalHost = new FakeElement("div");
     const mounted = panel.mountPullsPanel(
       container,
       {
         kind: "pull-request-list",
         pullsNav: {
+          operationalStatus: operationalHost,
           filter: "all",
           current,
           shown: true,
@@ -1048,9 +1154,7 @@ async function paintStory(panel, selection = false) {
       mb,
     );
     await settle();
-    const connection = container.childNodes.find((node) =>
-      node.classList?.contains("github-pulls-connection"),
-    );
+    const connection = operationalHost.firstElementChild;
     const [connectionText] = connection.childNodes;
     const [spinner, message] = connectionText.childNodes;
     assert(
@@ -1067,8 +1171,8 @@ async function paintStory(panel, selection = false) {
       "the status line holds its line before the list answers",
     );
     assert(
-      container.childNodes.indexOf(statusLine) + 1 === container.childNodes.indexOf(connection),
-      "the connection line is under the status line",
+      !container.contains(connection) && operationalHost.contains(connection),
+      "operational state is outside the list and count metadata",
     );
     assert(
       !spinner.hidden &&
@@ -1089,7 +1193,12 @@ async function paintStory(panel, selection = false) {
       "the list lends its parts as it mounts, and its own asks nothing while the list loads",
     );
     const live = container.childNodes.filter((node) => node.getAttribute("aria-live") === "polite");
-    assert(live.length === 1 && live[0].textContent === message.textContent, "one announcement");
+    assert(
+      live.length === 1 &&
+        live[0].textContent === "" &&
+        connectionText.getAttribute("role") === "status",
+      "one operational announcement",
+    );
     const loading = message.textContent;
     const pane = new FakeElement("div");
     const beforeLanding = answers.length;
@@ -1664,7 +1773,7 @@ async function paintStory(panel, selection = false) {
     const retryMessage = "Could not reach GitHub. Showing the pull requests last loaded.";
     const assertRetry = () => {
       assert(message.textContent === retryMessage, "the outage text stays visible");
-      assert(live[0].textContent === retryMessage, "the polite announcement stays steady");
+      assert(live[0].textContent === "", "only the shared status announces the outage");
       assert(!connectionText.classList.contains("mb-delayed-loading"), "nothing waits to appear");
       assert(spinner.hidden, "no spinner over the cached rows");
       assert(
@@ -1688,6 +1797,109 @@ async function paintStory(panel, selection = false) {
     assertRetry();
     story["a passive retry over cached rows breathes the announced outage, with no spinner"] =
       retryMessage;
+    assert(browserFailures.length === 0, "semantic failures belong to the backend job event");
+    if (visibility) {
+      window.requestAnimationFrame = () => 1;
+      window.cancelAnimationFrame = () => {};
+      mounted.setShown(false);
+      assert(operationalHost.hidden, "a hidden Pulls tab releases the operational surface");
+      mounted.setShown(true);
+      await settle();
+      const returnedReadAt = answers.findIndex(
+        (pending) =>
+          pending.route.split("?")[0] === "/api/plugin/github/pulls" &&
+          !pending.init.signal?.aborted,
+      );
+      assert(returnedReadAt >= 0, "returning to Pulls revalidates the cached list");
+      const [returnedRead] = answers.splice(returnedReadAt, 1);
+      returnedRead.resolve({ status: 304, headers: { get: () => null }, json: async () => null });
+      await settle();
+      assert(
+        !operationalHost.hidden && !connection.hidden && message.textContent === retryMessage,
+        "returning to an unchanged cached outage restores its operational status",
+      );
+      const returned = message.textContent;
+      mounted.dispose();
+      mounted.setShown(true);
+      assert(operationalHost.hidden, "a disposed panel cannot restore an operational status");
+      return { hiddenWhileAway: true, returned, unchangedRead: 304, disposed: true };
+    }
+    const beforeRecovery = list.childNodes.length;
+    const nextRead = [...timers.entries()].find(([, timer]) => timer.delayMs === FAST_POLL_MS);
+    assert(nextRead !== undefined, "a retrying list keeps its poll");
+    timers.delete(nextRead[0]);
+    nextRead[1].callback();
+    await settle();
+    await answer({ status: 200, etag: null, body: { invalid: "<private response>" } });
+    assert(
+      browserFailures.length === 1 && browserFailures[0].subject === lastResponse,
+      "an invalid successful response retains the original response for correlation",
+    );
+    assert(
+      JSON.stringify(browserFailures[0].detail) ===
+        JSON.stringify({
+          action: "refresh",
+          scope: "github.pulls",
+          code: "invalid_response",
+        }),
+      "browser diagnostics contain only typed operation metadata",
+    );
+    const settledRead = [...timers.entries()].find(([, timer]) => timer.delayMs === SLOW_POLL_MS);
+    assert(settledRead !== undefined, "a failed read keeps polling the active operation");
+    timers.delete(settledRead[0]);
+    settledRead[1].callback();
+    await settle();
+    await answer({
+      status: 200,
+      etag: null,
+      body: {
+        ...outage,
+        refreshing: false,
+        last_refresh: { ...outage.last_refresh, at: new Date(now).toISOString() },
+      },
+    });
+    const retry = connection.childNodes[1];
+    retry.focus();
+    const requestsBeforeRetry = answers.length;
+    retry.listeners.get("click")();
+    await settle();
+    assert(answers.length === requestsBeforeRetry + 1, "Retry starts exactly one operation");
+    assert(
+      retry.getAttribute("aria-disabled") === "true" && document.activeElement === retry,
+      "retrying retains keyboard focus and prevents a second operation",
+    );
+    retry.listeners.get("click")();
+    assert(answers.length === requestsBeforeRetry + 1, "a busy Retry is inert");
+    await answer({
+      status: 200,
+      etag: null,
+      body: { pulls: { ...first.body, truncated: true, rows: [] } },
+    });
+    assert(
+      operationalHost.hidden &&
+        document.activeElement !== retry &&
+        list.contains(document.activeElement),
+      "successful recovery clears status and restores focus to the retained list",
+    );
+    assert(list.childNodes.length === beforeRecovery, "a failed read and recovery keep held rows");
+    const advisories = container.childNodes.filter((node) =>
+      node.classList?.contains("github-pulls-advisory"),
+    );
+    assert(
+      advisories.length === 1 &&
+        advisories[0].classList.contains("notice") &&
+        !operationalHost.contains(advisories[0]),
+      "one content advisory stays with the list after the operation has recovered",
+    );
+    story["operational recovery"] = {
+      heldRows: beforeRecovery,
+      browserFailure: browserFailures[0].detail,
+      retryKeptFocus: true,
+      retryWasInert: true,
+      focusReturnedToList: true,
+      statusCleared: true,
+      contentAdvisorySeparate: true,
+    };
     // Reader-opened trees can all be expanded together. Closing them must apply the bound
     // immediately, without waiting for another tree to be created.
     const many = list.childNodes
@@ -1768,8 +1980,8 @@ async function paintStory(panel, selection = false) {
     );
     inSlot.dispose();
     assert(slot.childNodes.length === 0, "a disposed list leaves the toolbar");
-    // With the band under the toolbar too, as the shell draws it (server.py), the count and
-    // connection lines are the band's, outside the scroller that holds the list, so their rule
+    // With the band under the toolbar too, as the shell draws it (server.py), the count
+    // is the band's, outside the scroller that holds the list, so its rule
     // runs the pane's width and they stay in view while the list scrolls (mb-vgx3); a
     // disposed list leaves the band as it leaves the slot.
     const bandSlot = new FakeElement("div");
@@ -1805,10 +2017,8 @@ async function paintStory(panel, selection = false) {
       tab: banded.childNodes.slice(0, 2).map(firstClass),
     };
     assert(
-      band.childNodes.length === 2 &&
-        band.childNodes[0].classList.contains("github-pulls-status") &&
-        band.childNodes[1].classList.contains("github-pulls-connection"),
-      "the count and connection lines fill the host's band",
+      band.childNodes.length === 1 && band.childNodes[0].classList.contains("github-pulls-status"),
+      "the count band contains no operational message",
     );
     assert(
       !banded.childNodes.some((node) => node.classList?.contains("nav-metadata")),

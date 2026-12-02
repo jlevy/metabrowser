@@ -272,6 +272,117 @@ async function story() {
     };
   }
 
+  // ── Explicit browser-only failures, correlated with the original fetch ──
+  {
+    const { reporter, time, sent } = reporterFor(api);
+    const options = { action: "refresh", scope: "github.pulls", code: "transport_failed" };
+    const headers = [];
+    let answer;
+    let reject;
+    const wrapped = api.wrapFetch((_input, init) => {
+      headers.push(init.headers.get(SETTINGS.header));
+      return new Promise((resolve, fail) => {
+        answer = resolve;
+        reject = fail;
+      });
+    }, reporter);
+    const perform = async (subject, duration, failed = false) => {
+      const request = wrapped("/api/plugin/github/pulls-refresh?private=query", { method: "POST" });
+      time.advance(duration);
+      (failed ? reject : answer)(subject);
+      return request.catch((error) => error);
+    };
+    const response = (status = 200) => ({
+      status,
+      headers: { get: () => null },
+      url: "https://private.invalid/secret",
+      body: "private response body",
+    });
+    const transport = new TypeError("private error message");
+    assert.equal(await perform(transport, 75, true), transport);
+    assert.equal(reporter.queued().length, 0, "fast failure needs an explicit caller diagnosis");
+    assert.equal(reporter.failure(transport, options), true);
+    assert.equal(reporter.queued()[0].client, headers[0], "keep the original request correlation");
+    assert.equal(reporter.failure(transport, options), false, "one diagnosis per original error");
+    await reporter.flush();
+
+    const invalid = response();
+    await perform(invalid, 90);
+    assert.equal(reporter.failure(invalid, { ...options, code: "invalid_response" }), true);
+    assert.equal(reporter.queued()[0].client, headers[1]);
+    assert.equal(reporter.failure(invalid, { ...options, code: "invalid_response" }), false);
+    await reporter.flush();
+
+    const slowTransport = new TypeError("private slow error");
+    await perform(slowTransport, 2500, true);
+    assert.equal(
+      reporter.failure(slowTransport, options),
+      false,
+      "the latency reporter recorded it",
+    );
+    await reporter.flush();
+    const slowInvalid = response();
+    await perform(slowInvalid, 2500);
+    assert.equal(reporter.failure(slowInvalid, { ...options, code: "invalid_response" }), true);
+    assert.deepEqual(
+      Array.from(reporter.queued(), (report) => report.outcome),
+      [undefined, "ok", "failed"],
+      "retain latency evidence even when the caller finds a bad response",
+    );
+    await reporter.flush();
+
+    const httpError = response(404);
+    await perform(httpError, 10);
+    assert.equal(reporter.failure(httpError, { ...options, code: "invalid_response" }), false);
+    const aborted = Object.assign(new Error("private abort reason"), { name: "AbortError" });
+    await perform(aborted, 10, true);
+    assert.equal(reporter.failure(aborted, options), false);
+    assert.equal(reporter.queued().length, 0, "HTTP failures and cancellations add no report");
+
+    // A request begun before the lazy reporter installed has page-level correlation.
+    const earlier = new Error("private earlier failure");
+    assert.equal(reporter.failure(earlier, options), true);
+    assert.equal(reporter.queued()[0].client, PAGE);
+    assert.equal(reporter.failure(earlier, options), false);
+    await reporter.flush();
+    assert.equal(
+      JSON.stringify(sent).includes("private"),
+      false,
+      "no raw request or error content",
+    );
+    assert.equal(
+      reporter.failure(new Error(), { ...options, scope: "https://private.invalid" }),
+      false,
+    );
+    assert.equal(time.timers(), 0);
+    told.explicitFailures = {
+      "fast transport and invalid-response failures are explicit, correlated, and reported once": true,
+      "an already reported slow transport failure is not duplicated": true,
+      "a slow invalid response keeps both latency and caller failure evidence": true,
+      "HTTP errors, cancellations, and raw content are excluded": true,
+      sent: sentSince(sent, 0),
+    };
+    keep(sent);
+
+    const off = reporterFor(api, { ...SETTINGS, log: false });
+    assert.equal(off.reporter.failure(transport, options), false);
+    assert.equal(off.time.timers(), 0);
+    assert.equal(off.reporter.queued().length, 0);
+    const bounded = reporterFor(api, { ...SETTINGS, per_minute: 2 });
+    for (let i = 0; i < 5; i += 1) {
+      bounded.reporter.failure(new Error("private bounded failure"), options);
+    }
+    await bounded.reporter.flush();
+    assert.equal(bounded.sent[0].body.reports.length, 2);
+    assert.equal(bounded.sent[0].body.dropped, 3);
+    told.explicitFailures["with no log: no reports or timers"] = true;
+    told.explicitFailures["the existing rate budget still bounds explicit reports"] = {
+      sent: bounded.sent[0].body.reports.length,
+      dropped: bounded.sent[0].body.dropped,
+    };
+    keep(bounded.sent);
+  }
+
   // ── Requests: fast, slow, pending, failed ────────────────────────────
   {
     const { reporter, time, sent } = reporterFor(api);

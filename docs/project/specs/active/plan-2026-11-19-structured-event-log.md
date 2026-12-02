@@ -38,6 +38,22 @@ request that reads it is.
 It is first an internal debugging log, read through a `metab` route, and then a log
 Metabrowser browses in its own views.
 
+## Operational Status
+
+The [reader message design](../../../design-system-messages.md#kinds-of-message) keeps
+content advisories attached to the document or pull request they describe.
+A failed refresh belongs to the operation that failed.
+The Pulls navigation footer is the first status surface.
+It keeps the last list visible, explains the failure in reader terms, and offers Retry
+when another request is available.
+
+Project the existing typed Pulls refresh outcome into the shared status surface
+(`mb-fos2`). Record the completed operation in the current JSON Lines log with its
+action, scope, and outcome code.
+Keep diagnostic fields bounded and use the log’s existing privacy and retention rules.
+Test a failed refresh with cached results, the reader’s recovery, and the retained
+failure after success.
+
 ## What Was Captured Before
 
 A survey of `origin/main` at `2db4515f9`, and a reproduction against

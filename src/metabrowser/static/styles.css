@@ -3437,6 +3437,36 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-freshness[hidden] {
   display: none;
 }
+
+/* Operational state belongs to fixed navigation chrome, not a content advisory box. */
+.nav-operational-status {
+  flex: 0 0 auto;
+  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  border-top: var(--nav-metadata-rule-width) solid var(--border);
+  background: var(--sidebar-bg);
+  font-size: var(--nav-font-size);
+}
+.nav-operational-status[hidden],
+.operational-status[hidden] {
+  display: none;
+}
+.operational-status [hidden] {
+  display: none;
+}
+.operational-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nav-metadata-gap);
+}
+.operational-status-message {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nav-metadata-gap);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;
@@ -4683,8 +4713,8 @@ a.tab-btn {
 
 /* ── Navigation metadata line ─────────────────────────────────
    The tallies and freshness under each main tab's toolbar: the Files totals and
-   the filter's remarks under them, the Commits tally, and the Pulls count and
-   connection lines (docs/design-system.md, "Navigation Metadata Line"). Each stands
+   the filter's remarks under them, the Commits tally, and the Pulls count
+   (docs/design-system.md, "Navigation Metadata Line"). Each stands
    in the fixed chrome above its panel, never in the panel's scroller (the band,
    below). They were
    three recipes: 13px text 6px under the Files filters, 13px text centred in the

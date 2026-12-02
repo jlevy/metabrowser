@@ -1,6 +1,6 @@
 """The navigation metadata line under Files, Commits, and Pulls, in a real Chrome.
 
-The Files totals, the Commits tally, and the Pulls count and connection lines are one
+The Files totals, the Commits tally, and the Pulls count are one
 component, ``.nav-metadata`` (docs/design-system.md, "Navigation Metadata Line"). What it
 promises is layout: one type on every line, the same distance from the rule above and
 the rule below on every tab, the toolbar slot (Commits) as under a toolbar (Files,
@@ -21,6 +21,8 @@ width from the narrowest, in both font sets, each is held to the navigation tool
 wrap rule (``tests/dom/nav-toolbar-wrap.mjs``; docs/design-system.md, "Navigation
 Toolbars Wrap"). The navigation's header holds still in every one of those states: the
 navigation's Refresh shows under every tab from the first paint.
+Pulls operation messages occupy the shared bottom slot outside the scroller, wrap at
+the supported minimum width, and leave the count metadata unchanged in both themes.
 
 The fake ``gh`` waits while a hold file exists, so the Pulls list is still loading when
 it is measured; the measurement removes the file, rewrites the scenario the fake answers

@@ -22,10 +22,14 @@ The transcript pins these behaviors:
   static asset, another origin, a long-lived stream, the reports themselves, and every
   request when the server writes no log carry nothing, and their requests are the
   caller’s, untouched.
-- A request answered under `slow_ms` (2 s) reports nothing.
-  One still pending at 2 s is reported `open`; its end is reported with its status, the
-  `srv` duration of its Server-Timing, and an outcome: `failed` for a network error or a
-  5xx, `cancelled` for an abort, `ok` otherwise.
+- Without an explicit caller diagnosis, a request answered under `slow_ms` (2 s) reports
+  nothing. One still pending at 2 s is reported `open`; its end is reported with its
+  status, the `srv` duration of its Server-Timing, and an outcome: `failed` for a
+  network error or a 5xx, `cancelled` for an abort, `ok` otherwise.
+- An explicit transport or invalid-response diagnosis records its action, scope, and
+  code with the original request ID when available.
+  It excludes raw content, HTTP errors, and cancellations, deduplicates already reported
+  failures, and uses the existing writer and rate budget.
   One reported open and still pending when the page is left ends `never_completed`.
 - A wait the page shows as loading reports nothing if it ends before `late_ms` (10 s).
   Still running at 10 s, timed from when it began even if the reporter was loaded later,
@@ -90,6 +94,72 @@ $ node tests/dom/event-reports-session.js
     "an untagged request's init is the caller's": true,
     "a no-cors request is untagged": true,
     "a fast answer queues nothing": 0
+  },
+  "explicitFailures": {
+    "fast transport and invalid-response failures are explicit, correlated, and reported once": true,
+    "an already reported slow transport failure is not duplicated": true,
+    "a slow invalid response keeps both latency and caller failure evidence": true,
+    "HTTP errors, cancellations, and raw content are excluded": true,
+    "sent": [
+      {
+        "to": "/api/event-log/client",
+        "at_ms": 75,
+        "page": "k3v9q2zx",
+        "path": "/pull/7",
+        "dropped": 0,
+        "reports": [
+          "fetch end POST /api/plugin/github/pulls-refresh k3v9q2zx-1 75 ms failed {\"status\":0,\"detail\":{\"action\":\"refresh\",\"scope\":\"github.pulls\",\"code\":\"transport_failed\"}}"
+        ]
+      },
+      {
+        "to": "/api/event-log/client",
+        "at_ms": 165,
+        "page": "k3v9q2zx",
+        "path": "/pull/7",
+        "dropped": 0,
+        "reports": [
+          "fetch end POST /api/plugin/github/pulls-refresh k3v9q2zx-2 90 ms failed {\"status\":200,\"detail\":{\"action\":\"refresh\",\"scope\":\"github.pulls\",\"code\":\"invalid_response\"}}"
+        ]
+      },
+      {
+        "to": "/api/event-log/client",
+        "at_ms": 2665,
+        "page": "k3v9q2zx",
+        "path": "/pull/7",
+        "dropped": 0,
+        "reports": [
+          "fetch open POST /api/plugin/github/pulls-refresh k3v9q2zx-3 2000 ms {\"threshold_ms\":2000}",
+          "fetch end POST /api/plugin/github/pulls-refresh k3v9q2zx-3 2500 ms failed {\"status\":0,\"threshold_ms\":2000,\"error\":\"TypeError\"}"
+        ]
+      },
+      {
+        "to": "/api/event-log/client",
+        "at_ms": 5165,
+        "page": "k3v9q2zx",
+        "path": "/pull/7",
+        "dropped": 0,
+        "reports": [
+          "fetch open POST /api/plugin/github/pulls-refresh k3v9q2zx-4 2000 ms {\"threshold_ms\":2000}",
+          "fetch end POST /api/plugin/github/pulls-refresh k3v9q2zx-4 2500 ms ok {\"status\":200,\"threshold_ms\":2000}",
+          "fetch end POST /api/plugin/github/pulls-refresh k3v9q2zx-4 2500 ms failed {\"status\":200,\"detail\":{\"action\":\"refresh\",\"scope\":\"github.pulls\",\"code\":\"invalid_response\"}}"
+        ]
+      },
+      {
+        "to": "/api/event-log/client",
+        "at_ms": 5185,
+        "page": "k3v9q2zx",
+        "path": "/pull/7",
+        "dropped": 0,
+        "reports": [
+          "fetch end refresh github.pulls k3v9q2zx 0 ms failed {\"status\":0,\"detail\":{\"action\":\"refresh\",\"scope\":\"github.pulls\",\"code\":\"transport_failed\"}}"
+        ]
+      }
+    ],
+    "with no log: no reports or timers": true,
+    "the existing rate budget still bounds explicit reports": {
+      "sent": 2,
+      "dropped": 3
+    }
   },
   "requests": {
     "steps": [
@@ -483,6 +553,7 @@ $ node tests/dom/event-reports-session.js
   },
   "install": {
     "the SDK's eventReports": [
+      "failure",
       "failureWindowS",
       "lateMs",
       "page",

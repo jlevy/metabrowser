@@ -2050,8 +2050,8 @@ async def index(
     ) + (
         '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
         f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters, which the list's count and connection lines
-        # fill (builtin_plugins/github/pulls-panel.js), as the Files totals fill theirs.
+        # The band under the Pulls filters holds its count, as the Files totals fill theirs
+        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
         '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
         if pulls_tab
         else ""
@@ -2803,6 +2803,7 @@ async def index(
             class="sr-only">Loading files…</span></div>
         </div>{git_container}{pulls_container}
       </div>{source_freshness_row}
+      <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
            generic element, so a bare div would drop the label and announce
            the hints and their controls with no grouping context. Not a live

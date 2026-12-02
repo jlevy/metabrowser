@@ -1,6 +1,6 @@
 // The navigation metadata line under each main tab, laid out by headless Chrome against a
-// live `metab` server: the Files totals, the Commits tally, and the Pulls count and
-// connection lines, in the states each one passes through.
+// live `metab` server: the Files totals, the Commits tally, the Pulls count, and the
+// separate bottom operation status, in the states each one passes through.
 //
 //   CHROME_BIN=... CHROME_PROFILES=<dir> GH_HOLD=<file> GH_SCENARIO=<file> GH_BIN=<file> \
 //     node tests/dom/nav-metadata-chrome.mjs <server base URL>
@@ -20,8 +20,8 @@
 // the first line sits the same distance under the rule above it on every tab, the last the
 // same distance over the rule under it, a pending tally sits where its figures will, and a
 // band is its lines and nothing else. At the wide width, where every state's text fits on
-// its lines, each tab's band is one height in every state; at the default width a Pulls
-// remedy and the Files split wrap, as they should. In a narrow pane the Pulls count is cut
+// its lines, each tab's band is one height in every state; the Files split wraps as it
+// should, and operation remedies wrap in their own bottom slot. In a narrow pane the Pulls count is cut
 // short on its one line. And in a pane too narrow for it, the Commits tally, which stands in
 // the toolbar slot, wraps between its phrases at its own line height, as the tab bar over
 // it wraps between its tabs (docs/design-system.md, "Navigation Toolbars Wrap"), held to
@@ -273,7 +273,50 @@ try {
     await paneWidth(null);
     phase(`${name} rules`);
   };
-  const connection = `document.querySelector(".github-pulls-connection")?.textContent ?? ""`;
+  const connection = `document.querySelector("#nav-operational-status:not([hidden]) .operational-status:not([hidden])")?.textContent ?? ""`;
+  const measureOperation = async (name) => {
+    const originalTheme = await evaluate("document.documentElement.dataset.theme");
+    for (const theme of ["light", "dark"]) {
+      await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+      for (const width of [180, WIDE_PX]) {
+        await paneWidth(width);
+        const status = await evaluate(`(() => {
+          const host = document.getElementById("nav-operational-status");
+          const scroller = document.getElementById("tree-content");
+          const roots = [...host.children].filter((el) => !el.hidden);
+          const root = roots[0];
+          const box = host.getBoundingClientRect();
+          const content = scroller.getBoundingClientRect();
+          const before = box.top;
+          scroller.scrollTop = scroller.scrollHeight;
+          const result = {
+            count: roots.length,
+            separate: !scroller.contains(host),
+            below: box.top >= content.bottom - ${TOLERANCE_PX},
+            fixed: host.getBoundingClientRect().top === before,
+            fits: root.scrollWidth <= root.clientWidth && box.height > 0,
+            metadata: document.querySelectorAll("#nav-metadata-pulls .nav-metadata").length,
+            advisories: host.querySelectorAll(".notice").length,
+          };
+          scroller.scrollTop = 0;
+          return result;
+        })()`);
+        check(
+          `${name}: ${theme} ${width}px separate fixed status fits`,
+          status.count === 1 &&
+            status.separate &&
+            status.below &&
+            status.fixed &&
+            status.fits &&
+            status.metadata === 1 &&
+            status.advisories === 0,
+          JSON.stringify(status),
+        );
+      }
+    }
+    await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(originalTheme)}`);
+    await paneWidth(null);
+  };
   const scenario = (failure) => {
     const answers = JSON.parse(fs.readFileSync(SCENARIO, "utf8"));
     answers.api_failure = failure;
@@ -481,10 +524,11 @@ try {
   await click('.nav-tab-bar [data-tab="pulls"]');
   await waitFor(`(${connection}).includes("Fetching pull requests")`);
   await measure("pulls loading");
+  await measureOperation("pulls loading");
   await measureRules("pulls loading");
   fs.rmSync(HOLD);
   await waitFor(
-    "document.querySelector('.github-pulls-item') !== null && document.querySelector('.github-pulls-connection') === null",
+    "document.querySelector('.github-pulls-item') !== null && document.getElementById('nav-operational-status').hidden",
   );
   await measure("pulls updated");
   await measureRules("pulls updated");
@@ -559,11 +603,11 @@ try {
   })()`);
   await paneWidth(null);
   // A refresh that cannot reach GitHub, then one gh refuses until it is signed in, then no
-  // gh at all: the rows stay, and the connection line says why and what to do.
+  // gh at all: the rows stay, and the bottom status says why and what to do.
   // The list's part of Refresh asks only while no refresh of the list runs, as when the
-  // catalog's pages still arrive. The connection line or count says when it is busy.
+  // catalog's pages still arrive. The operational message or count says when it is busy.
   const reloadReady = `!document.querySelector("#nav-refresh")?.hasAttribute("aria-disabled") &&
-    document.querySelector(".github-pulls-connection-text, .github-pulls-status[aria-busy]")?.getAttribute("aria-busy") !== "true"`;
+    document.querySelector(".operational-status-message[aria-busy], .github-pulls-status[aria-busy]")?.getAttribute("aria-busy") !== "true"`;
   scenario({ stderr: "error connecting to api.github.com\n", exit: 1 });
   await waitFor(reloadReady);
   const spins = await evaluate(
@@ -572,16 +616,19 @@ try {
   check("Refresh shows a spinner on the button", spins === true);
   await waitFor(`(${connection}).includes("Could not reach GitHub")`);
   await measure("pulls unreachable");
+  await measureOperation("pulls unreachable");
   scenario({ stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 });
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("gh auth login")`);
   await measure("pulls signed out");
+  await measureOperation("pulls signed out");
   fs.chmodSync(GH_BIN, 0o644);
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("Install GitHub CLI")`);
   await measure("pulls without gh");
+  await measureOperation("pulls without gh");
 } finally {
   await chrome.close();
   phase("closed");
@@ -703,7 +750,7 @@ check(
   `${shimmerOf("files pending")} / ${shimmerOf("commits pending")}`,
 );
 // Where each state's text fits, Files, Commits, and a settled Pulls list use one line.
-// Pulls gets a second line when it has a connection status to show.
+// Pulls operation status never adds a count metadata line.
 for (const name of [
   "files pending",
   "files counting",
@@ -722,7 +769,7 @@ for (const name of ["pulls unreachable", "pulls signed out", "pulls without gh"]
     near(wide[name]?.height, wide["pulls loading"]?.height),
   );
 }
-check("pulls: two lines", wide["pulls loading"]?.lines.length === 2);
+check("pulls: one count line while loading", wide["pulls loading"]?.lines.length === 1);
 check(
   "pulls: in a narrow pane the count is cut short on its one line",
   narrowCount?.lines === 1 && narrowCount?.cut === true,

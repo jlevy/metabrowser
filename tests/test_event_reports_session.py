@@ -79,11 +79,28 @@ def test_every_body_the_page_sends_is_accepted_whole(
     # Each kind of report the page makes reached the log.
     assert {
         "fetch GET /api/plugin/github/pull-files-summary",
+        "fetch POST /api/plugin/github/pulls-refresh",
+        "fetch refresh github.pulls",
         "fetch /api/plugin/github/pull",
         "wait githubPull:diffSummary",
         "render blocked",
         "wait source:refresh",
     } <= names
+    # Explicit caller diagnoses survive ingestion with their machine codes and original
+    # request correlation; an already recorded slow failure is not duplicated.
+    explicit = [
+        record
+        for record in _browser_records(sink)
+        if record.get("attrs", {}).get("detail", {}).get("scope") == "github.pulls"
+    ]
+    assert {record["attrs"]["detail"]["code"] for record in explicit} == {
+        "transport_failed",
+        "invalid_response",
+    }
+    correlated = [record for record in explicit if record["client"] == f"{PAGE}-1"]
+    assert len(correlated) == 1
+    assert correlated[0]["outcome"] == "failed"
+    assert correlated[0]["attrs"]["detail"]["action"] == "refresh"
     # A wait the page spent some of hidden says how long, which the route keeps.
     hidden = [
         record["attrs"]

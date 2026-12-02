@@ -2232,6 +2232,20 @@ goes, is the subject of [Reader Messages](design-system-messages.md): one statem
 the reader’s terms and at most one remedy, never a commit list, an internal path, or an
 exception’s text.
 
+### Operational Status
+
+Navigation operations report their state in the shared status area below the scrollable
+list.
+The area uses the navigation’s text size and spacing and keeps pull request counts,
+freshness, and the rows in place.
+It appears while an operation needs attention and clears when that operation recovers or
+the reader changes scope.
+
+Use the shared delayed progress indicator when work takes time.
+Pair a failure with one available action in the same status area.
+The renderer owns the live announcement and keeps focus reachable when the action goes
+away. Content advisories keep the bordered notice beside the affected text or object.
+
 ### Continuing Partial Content
 
 A view that shows part of a file offers the control that loads the rest **at both ends
@@ -7007,8 +7021,9 @@ without a browser.
 Under each main tab’s toolbar, a line or two says what the list below holds and how
 current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
 GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 pull requests · 12 open”, with a connection line for
-first load, incomplete results, and failures.
+ago”; and the Pulls count, “381 pull requests · 12 open”.
+Pulls operations use the separate [status area](#operational-status); incomplete results
+carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
 recipes, and the reader saw it: 13px text 6px under the Files filters, 13px text centred
 in the Commits slot, and 12px muted text with no space above it under the Pulls filters.
@@ -7017,8 +7032,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   ([Type Scale](#type-scale)), in regular weight and `--text` ink, line height
   `--nav-metadata-line-height`, and tabular numerals, so a count that grows while it is
   counted does not jitter.
-  A remark on the line above it, such as a filter’s count or a connection’s state or
-  remedy, adds `.nav-metadata-note`, which mutes it and changes nothing else.
+  A remark on the line above it, such as a filter’s count, adds `.nav-metadata-note`,
+  which mutes it and changes nothing else.
   Inside a line, spans carry only what they mean: the gitignored half is muted, an age
   is the [age primitive](#age), a repository name is `.repository-name`, and a count’s
   number is bold, `.summary-number`
@@ -8525,18 +8540,21 @@ The new catalog row still appears with its regular controls and selection behavi
 ### Regions Keep Their Boxes
 
 Every region’s box is decided by the first paint and does not depend on data that
-arrives later, except a navigation toolbar in a pane too narrow for it (below), because
-chrome that comes and goes moves the content beside or below it
+arrives later, except a navigation toolbar in a pane too narrow for it (below) and the
+scoped [operational footer](#operational-status), because chrome that comes and goes
+moves the content beside or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
+The operational footer appears only while an action needs attention and resizes the list
+viewport; its header and count metadata stay fixed.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
 own toolbar at one height while each is one line (the Files filters, the Commits tally,
 the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
 gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s status and connection lines and its age
-column, the Files totals’ ignored line, which a folder with nothing ignored does not
-have ([Navigation Metadata Line](#navigation-metadata-line)), and the pull request
-header’s rows, but for a labels row a pull request with no labels does not have
+every file, a run badge’s width, the Pulls tab’s count line and its age column, the
+Files totals’ ignored line, which a folder with nothing ignored does not have
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
+rows, but for a labels row a pull request with no labels does not have
 ([Layout](#layout)). In a pane too narrow for a toolbar’s controls the toolbar wraps
 instead of cutting them ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the
 slot is as tall as the lines of the toolbar in front.
@@ -8708,8 +8726,8 @@ their breathing is paint alone and nothing marks them busy.
   and lifts toward full ink instead.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
-  tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows in view whose own data GitHub is being read for.
+  tree’s folder and file names, the Pulls operational status, and the titles of the rows
+  in view whose own data GitHub is being read for.
   A record the background prefetch reads ahead of the reader is a refresh the clock asks
   for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a

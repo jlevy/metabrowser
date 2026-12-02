@@ -681,19 +681,29 @@ async def refresh_pull_list(
         if exc.state == "rate_limited" and reset_at is None:
             message = "GitHub reached its API rate limit without reporting a reset time"
             reset_at = _rate_limit_retry_at(now, last_refresh)
+        failed = PullRefreshStamp(
+            outcome=outcome,
+            message=message[:1000],
+            reset_at=reset_at,
+            at=utc_stamp(now),
+            reader=reader,
+        )
+        # Keep only facts already typed by gh on the operation's existing span. Remote
+        # text, repository addresses, and account details do not belong in these fields.
+        span = event_log.current()
+        if isinstance(exc.__cause__, GhError) and exc.__cause__.cause is not None:
+            span.set(cause=exc.__cause__.cause)
+        if isinstance(exc.__cause__, GhServerError):
+            span.set(status=exc.__cause__.status)
+        if failed.reset_at is not None:
+            span.set(reset_at=failed.reset_at)
         await run_lock_section(
             partial(
                 write_list_refresh,
                 repository.home,
                 repository.slug,
                 "all",
-                PullRefreshStamp(
-                    outcome=outcome,
-                    message=message[:1000],
-                    reset_at=reset_at,
-                    at=utc_stamp(now),
-                    reader=reader,
-                ),
+                failed,
                 persist=source_claimed,
             )
         )

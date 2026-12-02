@@ -1348,23 +1348,10 @@
   flex: none;
   white-space: pre;
 }
-/* The shared spinner beside "Fetching pull requests…", centred on the words. */
-.github-pulls-connection-text {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .github-pulls-empty {
   margin: 0;
   padding: 6px var(--pane-header-padding-x);
   color: var(--muted);
-}
-.github-pulls-connection-spinner:not([hidden]) {
-  display: inline-flex;
-  flex: none;
-}
-.github-pulls-connection-spinner.mb-delayed-loading {
-  order: 1;
 }
 /* The Pulls rows' column gap, and the text column's offset: one icon slot and that gap. A
    row's title, its number's line, and its change line's values start one of it in, a stack
@@ -2554,4 +2541,9 @@
 }
 .github-pull-stack-notice-row > .btn {
   flex: none;
+}
+
+/* A content advisory stays with the list, apart from operational navigation status. */
+.github-pulls-advisory {
+  margin: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
 }
