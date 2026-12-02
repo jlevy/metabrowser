@@ -1677,7 +1677,9 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   directory under the application cache root and returns it.
   It is a cache: a user may delete it at any time, so key what it holds by what it was
   computed from. It raises `PluginCacheUnavailableError` when no private cache root can
-  be made.
+  be made. Wrap a background thread’s cache work with
+  `bound_cache_worker(work, cancel=...)`. It keeps the lease through the worker’s last
+  access and calls the optional cancellation function when its runtime closes.
 - **Lifecycle:** `register_root_callback(callback)` invalidates plugin caches when the
   served root changes.
 - **Table sources:** `TableSource`, `TableHandle`, and the types, errors, cell and token

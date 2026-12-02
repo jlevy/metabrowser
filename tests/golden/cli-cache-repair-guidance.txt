@@ -78,13 +78,13 @@ using the clone of <ORIGIN-A> cached in <HOME>, fetched less than a minute ago
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: This Metabrowser configuration directory uses format f02, and this release reads formats up to f01. Upgrade Metabrowser, or set METABROWSER_CONFIG_DIR to a different directory.
+Error: This Metabrowser configuration directory uses format f02, and this release reads formats up to f01. Upgrade Metabrowser. For an unpinned PyPI install managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat the install command with a compatible version. If only a development build supports the newer format, use that build. To keep this CLI, set METABROWSER_CONFIG_DIR to a separate directory.
 ## A home written by a newer release is refused before anything is written.
 # metab <ORIGIN-A> --no-serve
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: This Metabrowser cache directory uses format f04, and this release reads formats up to f03. Upgrade Metabrowser, or set METABROWSER_CACHE_DIR to a different directory.
+Error: This Metabrowser cache directory uses format f05, and this release reads formats up to f04. Upgrade Metabrowser. For an unpinned PyPI install managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat the install command with a compatible version. If only a development build supports the newer format, use that build. To keep this CLI, set METABROWSER_CACHE_DIR to a separate directory.
 ## Another METABROWSER_CACHE_DIR, as the message suggests, acquires independently.
 # metab <ORIGIN-A> --no-serve
 exit: 0

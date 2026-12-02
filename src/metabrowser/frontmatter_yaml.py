@@ -48,6 +48,7 @@ import datetime as _dt
 import json
 import math
 import sys
+from collections.abc import Mapping
 from typing import Any, ClassVar, Final
 
 from ruamel.yaml import YAML
@@ -210,6 +211,12 @@ FRONTMATTER_ERROR_MESSAGE: Final = "The frontmatter could not be read."
 def shown_frontmatter_error(reason: str | None) -> str | None:
     """The reader's sentence for front matter refused for *reason*, or None for none."""
     return None if reason is None else FRONTMATTER_ERROR_MESSAGE
+
+
+def frontmatter_title(frontmatter: Mapping[str, object] | None) -> str | None:
+    """Return an authored document title from an already parsed front-matter mapping."""
+    title = frontmatter.get("title") if frontmatter is not None else None
+    return (title.strip() or None) if isinstance(title, str) else None
 
 
 def frontmatter_error_fields(reason: str | None) -> dict[str, str]:

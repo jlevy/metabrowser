@@ -631,12 +631,9 @@ function checkCard(html, linkText, preview) {
     .toLowerCase();
   assert(!folded.includes(link) || link === "", `a card repeats its link's text: ${html}`);
   assert(new Set(folded).size === folded.length, `a card says one thing twice: ${html}`);
-  const last = folded.at(-1);
-  const expected = preview?.missing?.toLowerCase() ?? null;
-  assert(
-    expected === null ? last.startsWith("opens ") : last === expected,
-    `a card does not end with where it opens: ${html}`,
-  );
+  if (preview?.missing) {
+    assert(folded.at(-1) === preview.missing.toLowerCase(), `missing state not shown: ${html}`);
+  }
   assert(
     STATE_MARK.test(html) === ["open", "closed", "merged", "draft"].includes(preview?.state),
     `a card claims a state its data does not give: ${html}`,
@@ -728,6 +725,20 @@ function cards(page) {
   }
   page.mb.repository = repository;
   page.heading.dataset.servedRoot = served;
+  for (const [label, linkText, title] of [
+    ["the link already says the full path", "docs/guide.md", null],
+    ["the link says only the filename", "guide.md", "Getting Started"],
+    ["the link already says the document title", "Getting Started", "Getting Started"],
+  ]) {
+    const html = previews.card(file, title ? { title } : null, {
+      linkText,
+      authorTitle: "An authored link hint",
+    });
+    const said = lines(html).split(" | ");
+    assert(said[0] === "[md] docs/guide.md", `full path absent: ${html}`);
+    assert(said.slice(1).join("") === (title ?? ""), `unexpected title: ${html}`);
+    rows.push({ label, fileLinkText: linkText, text: lines(html) });
+  }
   // An author's title: in place of an object's, beside it, and never twice.
   for (const [name, preview, authorTitle] of [
     ["an author's title, no object title", null, "Read this first"],
@@ -742,7 +753,6 @@ function cards(page) {
   // never in place of what the link opens, even where the link's text is that identity and
   // the title says what the app would.
   for (const [name, subject, linkText, authorTitle] of [
-    ["an author's title in the app's words", file, "docs/guide.md", "Not in this repository"],
     ["an author's title where the link's text is its identity", pull, "Pull request #12", "Go"],
   ]) {
     const html = previews.card(subject, null, { linkText, authorTitle });
@@ -766,7 +776,6 @@ function cards(page) {
       { title },
       `  FIX(parser): keep a heading's\ntrailing text `,
     ],
-    ["the link's text is the path", file, { title: "The Guide" }, "docs/guide.md"],
     ["the link's text is the identity", pull, { title, state: "draft" }, "Pull request #12"],
     ["the link's text is the subject", commit, { title }, title],
   ]) {
@@ -774,28 +783,45 @@ function cards(page) {
     checkCard(html, linkText, preview);
     rows.push({ label: name, linkText, text: lines(html) });
   }
-  // A page on another site: one line saying where it goes, and that it opens a new tab only
-  // where the link does, and after it the author's title.
-  const outside = previews.subject({ kind: "external", url: "https://example.com/elsewhere" });
-  for (const [name, options] of [
-    ["another site, in a new tab", { linkText: "elsewhere", newTab: true }],
-    ["another site, in the same tab", { linkText: "elsewhere", newTab: false }],
+  // A page on another site names the destination independently of how it opens.
+  for (const [name, url, expected, options] of [
     [
       "another site, with its author's title",
-      { linkText: "elsewhere", newTab: true, authorTitle: "The other guide" },
+      "https://example.com/elsewhere",
+      "example.com/elsewhere",
+      { linkText: "elsewhere", authorTitle: "The other guide" },
     ],
     [
-      "another site, whose link's text is its address",
-      { linkText: "https://example.com/elsewhere", newTab: true },
+      "a readable address with its port, query and fragment",
+      "https://other.example@example.com:8443/docs/Design%20Notes.md?lang=en#load%20order",
+      "example.com:8443/docs/Design Notes.md?lang=en#load order",
+      { linkText: "notes" },
+    ],
+    [
+      "escaped delimiters and directional controls",
+      "https://example.com/docs/a%2Fb%23c#%E2%80%AEtext",
+      "example.com/docs/a%2Fb%23c#%E2%80%AEtext",
+      { linkText: "guide" },
+    ],
+    [
+      "a long GitHub address keeps its repository and heading",
+      `https://github.com/octo/demo/blob/main/${"section/".repeat(20)}design.md#decisions`,
+      "github.com/octo/demo/blob/main/section/section/section/section/section/sec…section/section/design.md#decisions",
+      { linkText: "design" },
     ],
   ]) {
+    const outside = previews.subject({ kind: "external", url });
     const html = previews.card(outside, null, options);
     const said = lines(html).split(" | ");
+    assert(said[0] === expected, `expected ${expected}, got ${said[0]}`);
     assert(
-      said[0] === `Opens example.com${options.newTab ? " in a new tab" : ""}`,
-      `an outside link's card did not say first where it goes: ${html}`,
+      html.includes(`<strong>${outside.host}</strong>`),
+      `the host was not emphasized: ${html}`,
     );
-    assert(!STATE_MARK.test(html) && !html.includes("link-card-mark"), `a mark: ${html}`);
+    assert(
+      html.includes(page.sandbox.MetabrowserOutsideLinks.glyph(url)),
+      `the destination's mark was absent: ${html}`,
+    );
     rows.push({ label: name, ...options, text: lines(html) });
   }
   const invalid = previews.card({ kind: "issue", number: 1 }, null, {});
@@ -876,6 +902,30 @@ async function timing() {
     const reads = page.log.filter((entry) => entry.summary && !entry.kept).length;
     assert(reads === 1, "a kept answer was read again");
     sessions["a late answer: kept for the next rest"] = page.log;
+  }
+  {
+    const page = createPage();
+    const slow = stub(page, { title: "A late title" }, { summary: 900 });
+    page.previews.provide("file", { ...slow.provider, showOnIntent: true });
+    const { anchors } = page.text("readme", [
+      "guide",
+      "the guide",
+      { kind: "view", target: { path: "docs/guide.md" }, localization: "revision" },
+    ]);
+    await page.point(0, anchors.guide);
+    await page.look(600);
+    const fallback = page.log.at(-1).tooltip;
+    assert(
+      fallback?.endsWith("docs/guide.md"),
+      `a stalled file metadata read hid the destination: ${fallback}`,
+    );
+    await page.look(1300);
+    assert(
+      page.log.some((entry) => entry.card?.includes("A late title")),
+      "no late file answer arrived",
+    );
+    assert(page.log.at(-1).tooltip === fallback, "a late file answer changed the visible tooltip");
+    sessions["slow file metadata: the destination still appears and holds still"] = page.log;
   }
   {
     const page = createPage();
@@ -1000,7 +1050,7 @@ async function outside() {
   await page.look(320);
   await page.point(700, page.document);
   assert(
-    page.log.at(-2).tooltip === "Opens example.com in a new tab",
+    page.log.at(-2).tooltip === "example.com/elsewhere",
     "an outside link's card did not come up saying where it goes",
   );
   assert(
@@ -1096,8 +1146,7 @@ async function failures() {
     await page.look(1500);
     const cardsShown = page.log.filter((entry) => entry.tooltip).map((entry) => entry.tooltip);
     assert(
-      cardsShown.length === 2 &&
-        cardsShown.every((card) => card.endsWith("Opens here in Metabrowser")),
+      cardsShown.length === 2 && cardsShown.every((card) => card.startsWith("Commit 0123456")),
       `${name}: the card was lost`,
     );
     assert(asked === 2, `${name}: the second rest did not ask its provider again`);

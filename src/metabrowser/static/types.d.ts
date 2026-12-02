@@ -1894,6 +1894,8 @@ type MetabrowserDirectoryTotalsHostStore = MetabrowserDirectoryTotalsStore &
 type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
+  /** The shared file family's light and dark color properties. */
+  style?: string;
 }>;
 
 type MetabrowserTreemapCell = {
@@ -4194,12 +4196,15 @@ declare global {
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
-  /** A provider's answer for a subject: plain text only, never markup. */
+  /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
     /** A pull request's state, which only its metadata can say. */
     state?: "open" | "closed" | "merged" | "draft";
     detail?: string;
+    bytes?: number;
+    /** Last modification or commit time, in epoch seconds. */
+    timestamp?: number;
     /** Said in place of where the link opens, as "Not in this repository". */
     missing?: string;
   }>;
@@ -4211,6 +4216,8 @@ declare global {
    * answers what it keeps now with no read, or null.
    */
   type MetabrowserLinkPreviewProvider = Readonly<{
+    /** Start the tooltip's appear delay when the pointer rest reaches intent. */
+    showOnIntent?: boolean;
     summary(
       subject: MetabrowserLinkPreviewSubject,
       context: { mb: MetabrowserLinkCardSdk },
@@ -4262,7 +4269,7 @@ declare global {
       options?: {
         linkText?: string | null;
         authorTitle?: string | null;
-        newTab?: boolean;
+        anchor?: Element;
         /** The addresses of images inside the link the page did not load. */
         images?: ReadonlyArray<string>;
       },
@@ -5596,7 +5603,11 @@ declare global {
      * names no site for (`outsideAddress` in static/plugin-sdk-views.js): the one reading
      * the SDK answers `previewLink` with before the card loads and the card reads after.
      */
-    MetabrowserOutsideLinks?: Readonly<{ address(url: unknown): URL | null }>;
+    MetabrowserOutsideLinks?: Readonly<{
+      address(url: unknown): URL | null;
+      label(url: string): string | null;
+      glyph(url: string, anchor?: Element): string;
+    }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;
     MetabrowserSourcePinGuard?: Readonly<{

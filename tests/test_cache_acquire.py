@@ -834,7 +834,7 @@ def test_a_future_home_is_refused_before_opening_the_cache_for_write(
     source = _file_source(origin)
     asyncio.run(acquire_source(source, home=home))
     layout = home / "layout.yml"
-    layout.write_text(layout.read_text(encoding="utf-8").replace("format: f03", "format: f04", 1))
+    layout.write_text(layout.read_text(encoding="utf-8").replace("format: f04", "format: f05", 1))
 
     def refuse_write(home_path: Path | None = None, *, version: str | None = None) -> object:
         raise AssertionError("a future layout must not open the home for write")

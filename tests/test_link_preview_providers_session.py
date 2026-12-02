@@ -199,7 +199,7 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
 
     A pull request's title and state are its catalog row's, and one the catalog does not
     hold has no summary; only a pull request has a state; a commit's title is its subject
-    and its detail starts with its author; a stack's title is one of its members' and its
+    and it supplies the author and raw time; a stack's title is one of its members' and its
     detail counts them all.
     """
 
@@ -225,8 +225,12 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
             assert summary is None, rest
         if summary is None or "rejected" in summary:
             continue
-        assert set(summary) <= {"title", "state", "detail", "missing"}, rest
-        assert all(isinstance(value, str) and value for value in summary.values()), rest
+        assert set(summary) <= {"title", "state", "detail", "missing", "bytes", "timestamp"}, rest
+        for field, value in summary.items():
+            if field in {"bytes", "timestamp"}:
+                assert type(value) in {int, float} and value >= 0, rest
+            else:
+                assert isinstance(value, str) and value, rest
         assert ("state" in summary) == (subject["kind"] == "pull"), rest
         if subject["kind"] == "pull":
             row = rows[subject["number"]]
@@ -234,7 +238,8 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
         elif subject["kind"] == "commit" and "missing" not in summary:
             commit = commits[subject["revision"]]
             assert summary["title"] == commit["subject"], rest
-            assert summary["detail"].startswith(f"{commit['author']['name']} · "), rest
+            assert summary["detail"] == commit["author"]["name"], rest
+            assert summary["timestamp"] == commit["committed_at"], rest
         elif subject["kind"] == "stack":
             stack = stacks[subject["number"]]
             assert summary["title"] in stack["titles"], rest
@@ -255,11 +260,21 @@ def test_no_file_or_folder_is_called_missing() -> None:
     for rest in held:
         assert "missing" not in (rest["known"] or {}), rest
         assert "missing" not in (rest["summary"] or {}), rest
-    for rest in unlisted:
-        same_kind = [
-            other for other in listed if other["subject"]["opens"] == rest["subject"]["opens"]
-        ]
-        assert all(rest["summary"] == other["summary"] for other in same_kind), rest
+    assert any(rest["summary"] is not None for rest in unlisted), unlisted
+
+
+def test_file_metadata_uses_the_view_size_and_age_when_available() -> None:
+    summaries = _session()["summaries"]
+    assert summaries["a file the served tree holds"]["summary"] == {
+        "bytes": 48,
+        "timestamp": 1795608000,
+        "title": "Getting Started",
+    }
+    assert summaries["a file of a pinned revision"]["summary"] == {
+        "bytes": 48,
+        "title": "Getting Started",
+    }
+    assert summaries["a file the served folder lacks"]["summary"] is None
 
 
 def test_every_read_is_one_the_app_makes_from_the_cache() -> None:
@@ -282,8 +297,14 @@ def test_every_read_is_one_the_app_makes_from_the_cache() -> None:
         method, url = line.split(" ", 1)
         address = urlsplit(url)
         assert method == "GET", line
-        assert address.path in readable or address.path.startswith("/api/git/commit/"), line
+        assert (
+            address.path in readable
+            or address.path.startswith("/api/git/commit/")
+            or address.path == "/api/file"
+        ), line
         assert "refresh" not in address.path, line
+        if address.path == "/api/file":
+            assert parse_qs(address.query).get("metadata") == ["1"], line
         if address.path == "/api/plugin/github/pull":
             assert parse_qs(address.query).get("warm") == ["1"], line
     assert session["aborted"] == []

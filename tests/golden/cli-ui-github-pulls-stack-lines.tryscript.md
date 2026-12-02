@@ -812,6 +812,13 @@ $ node tests/dom/github-pulls-stack-lines-session.js
       }
     ]
   },
+  "timeouts": {
+    "deadlineMs": 10000,
+    "timedOutPlaceholderCleared": true,
+    "nextStackShown": "·+5",
+    "retryWaits": true,
+    "localCancellationPreserved": true
+  },
   "retryMinutes": [
     0,
     1,

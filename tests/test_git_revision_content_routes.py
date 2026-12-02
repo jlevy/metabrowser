@@ -584,6 +584,16 @@ def test_git_file_and_kpress_surface_markdown_frontmatter(
             assert "frontmatter_error" not in note_body
             assert str(store) not in note.text
 
+            for filename, title in ((b"note.md", "Pin"), (b"plain.md", None), (b"broken.md", None)):
+                metadata = await client.get(
+                    "/api/file", params={"path": _wire(filename), "metadata": "1"}
+                )
+                assert metadata.status_code == 200
+                fields = metadata.json()
+                assert "content" not in fields and "frontmatter" not in fields
+                assert ("title" in fields) == (title is not None)
+                assert fields.get("title") == title
+
             broken = await client.get("/api/file", params={"path": _wire(b"broken.md")})
             assert broken.status_code == 200
             broken_body = broken.json()

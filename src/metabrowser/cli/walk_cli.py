@@ -81,7 +81,7 @@ def validate_min_size(value: str) -> str:
     """Click callback: reject a ``--min-size`` that is not a byte count."""
     try:
         parse_min_size(value)
-    except ValueError as exc:
+    except (OverflowError, ValueError) as exc:
         raise typer.BadParameter(
             f"{value!r} is not a size; use bytes or a k/m/g suffix (10m)"
         ) from exc

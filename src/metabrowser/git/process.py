@@ -1670,16 +1670,19 @@ async def spawn_git_process(
         # because Git compares the ceiling against its physical working directory.
         env["GIT_CEILING_DIRECTORIES"] = str(Path(work_cwd).resolve().parent)
     try:
-        proc = await spawn_tool(
-            argv,
-            own_group=chosen.own_process_group and os.name == "posix",
-            cwd=work_cwd,
-            env=env,
-            stdin=_stdin_for_policy(chosen, pipe_stdin=pipe_stdin),
-            umask=child_umask,
-            pass_fds=tuple(pass_fds),
-            on_started=server_timing.git_process_started,
-        )
+        from metabrowser.storage_lease import inherited_cache_use
+
+        with inherited_cache_use(work_cwd) as cache_fds:
+            proc = await spawn_tool(
+                argv,
+                own_group=chosen.own_process_group and os.name == "posix",
+                cwd=work_cwd,
+                env=env,
+                stdin=_stdin_for_policy(chosen, pipe_stdin=pipe_stdin),
+                umask=child_umask,
+                pass_fds=(*pass_fds, *cache_fds),
+                on_started=server_timing.git_process_started,
+            )
         if release_on_exit and (guardian := darwin_group.owner(proc)) is not None:
             guardian.release_on_exit(proc)
         return proc

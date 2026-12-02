@@ -49,12 +49,19 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final, Literal
 
 from metabrowser.builtin_plugins.pdf import preview_isolation, render_child
 from metabrowser.builtin_plugins.pdf.preview_isolation import Isolation
 from metabrowser.builtin_plugins.pdf.preview_store import ENTRY_MAX_BYTES, PreviewStore
+from metabrowser.storage_lease import (
+    bound_cache_worker,
+    cache_use_epoch,
+    cache_use_scope,
+    retain_cache_use,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -325,29 +332,29 @@ class ContentHashes:
 
 _failures = _Failures(FAILURES_REMEMBERED)
 content_hashes = ContentHashes(CONTENT_HASHES_REMEMBERED)
-_inflight: dict[str, asyncio.Task[Preview]] = {}
+type _RenderKey = tuple[Path, str, object]
+_inflight: dict[_RenderKey, asyncio.Task[Preview]] = {}
 _renders: asyncio.Semaphore | None = None
 _renders_loop: asyncio.AbstractEventLoop | None = None
-_store: PreviewStore | None = None
 
 
 def reset_for_tests() -> None:
-    """Forget every remembered failure, content hash, and the opened store."""
+    """Forget every remembered failure, content hash, and in-flight render."""
 
-    global _store
     _failures.clear()
     content_hashes.clear()
     _inflight.clear()
-    _store = None
 
 
-async def opened_store() -> PreviewStore | None:
-    """The previews area, made owner-only the first time this process asks."""
+async def read_cached_preview(key: str) -> tuple[PreviewStore | None, bytes | None]:
+    """Open the previews area and read an entry while its worker owns the cache lease."""
 
-    global _store
-    if _store is None:
-        _store = await asyncio.to_thread(PreviewStore.open)
-    return _store
+    def read() -> tuple[PreviewStore | None, bytes | None]:
+        store = PreviewStore.open()
+        return store, None if store is None else store.read(key)
+
+    result = await asyncio.to_thread(bound_cache_worker(read))
+    return (None, None) if result is None else result
 
 
 def _semaphore() -> asyncio.Semaphore:
@@ -373,10 +380,9 @@ async def preview_for(source: PreviewSource) -> Preview:
         raise PreviewRefusedError("no_sandbox")
     content_id = await source.content_id()
     key = preview_key(content_id, renderer_version(), PREVIEW_BOX)
-    store = await opened_store()
+    store, cached = await read_cached_preview(key)
     if store is None:
         raise PreviewRefusedError("no_cache")
-    cached = await asyncio.to_thread(store.read, key)
     if cached is not None:
         try:
             return Preview(key=key, facts=png_facts(cached), rendered=False)
@@ -386,21 +392,25 @@ async def preview_for(source: PreviewSource) -> Preview:
     remembered = _failures.get(key)
     if remembered is not None:
         raise PreviewRefusedError(remembered)
-    task = _inflight.get(key)
+    epoch = cache_use_epoch(store.home)
+    if epoch is None:
+        raise PreviewRefusedError("no_cache")
+    request = (store.home, key, epoch)
+    task = _inflight.get(request)
     if task is None:
         # The render is a task of its own, so a reader who leaves the page does not stop
         # it: it finishes into the cache, and the next request finds it there.
         task = asyncio.get_running_loop().create_task(
             _render_and_keep(source, key, decision, store)
         )
-        _inflight[key] = task
-        task.add_done_callback(lambda done: _settled(key, done))
+        _inflight[request] = task
+        task.add_done_callback(lambda done: _settled(request, done))
     return await asyncio.shield(task)
 
 
-def _settled(key: str, task: asyncio.Task[Preview]) -> None:
-    if _inflight.get(key) is task:
-        del _inflight[key]
+def _settled(request: _RenderKey, task: asyncio.Task[Preview]) -> None:
+    if _inflight.get(request) is task:
+        del _inflight[request]
     # Retrieved here, so a render whose every requester left logs no unretrieved error.
     if not task.cancelled():
         task.exception()
@@ -409,18 +419,35 @@ def _settled(key: str, task: asyncio.Task[Preview]) -> None:
 async def _render_and_keep(
     source: PreviewSource, key: str, isolation: Isolation, store: PreviewStore
 ) -> Preview:
+    # The task may outlive its viewer and read a pinned revision as well as the PDF cache.
+    with cache_use_scope(inherit=True) as scope:
+        if scope.closed:
+            raise PreviewRefusedError("no_cache")
+        try:
+            data = await source.read()
+            if not data.startswith(PDF_MAGIC):
+                raise PreviewRefusedError("not_a_pdf")
+            async with _semaphore():
+                facts, png = await render(data, isolation)
+        except PreviewRefusedError as exc:
+            _failures.remember(key, exc.reason)
+            raise
+        keep = bound_cache_worker(partial(_keep_preview, store, key, png))
+        if not await asyncio.to_thread(keep):
+            raise PreviewRefusedError("no_cache")
+        return Preview(key=key, facts=facts, rendered=True)
+
+
+def _keep_preview(store: PreviewStore, key: str, png: bytes) -> bool:
+    from metabrowser.home import PrivateStorageError
+
+    # Cancellation can end the asyncio task before this thread finishes its write and
+    # eviction. Give the actual worker an ownership reference through both operations.
     try:
-        data = await source.read()
-        if not data.startswith(PDF_MAGIC):
-            raise PreviewRefusedError("not_a_pdf")
-        async with _semaphore():
-            facts, png = await render(data, isolation)
-    except PreviewRefusedError as exc:
-        _failures.remember(key, exc.reason)
-        raise
-    if not await asyncio.to_thread(store.write, key, png):
-        raise PreviewRefusedError("no_cache")
-    return Preview(key=key, facts=facts, rendered=True)
+        retain_cache_use(store.home)
+    except (PrivateStorageError, OSError):
+        return False
+    return store.write(key, png)
 
 
 async def render(data: bytes, isolation: Isolation) -> tuple[PngFacts, bytes]:
@@ -542,10 +569,10 @@ __all__ = [
     "PngFacts",
     "Reason",
     "content_hashes",
-    "opened_store",
     "png_facts",
     "preview_for",
     "preview_key",
+    "read_cached_preview",
     "render",
     "renderer_version",
     "reset_for_tests",

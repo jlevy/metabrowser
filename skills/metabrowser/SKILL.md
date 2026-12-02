@@ -7,8 +7,9 @@ description: >-
   checkout; and write guided reviews for pull requests and whole stacks. Use when a
   user asks to explore a directory, inspect a file or live log, open a local file
   browser, show them a file, commit, or diff in the Metabrowser app or a browser,
-  inventory a directory, read or review a GitHub pull request or its diff, or inspect
-  and validate Metabrowser plugins, and whenever you open or update a GitHub pull
+  inventory a directory, investigate Metabrowser disk usage, clean its repository cache,
+  read or review a GitHub pull request or its diff, or inspect and validate Metabrowser
+  plugins, and whenever you open or update a GitHub pull
   request, to add or refresh its guided review. It also routes performance investigations
   from a Metabrowser development checkout to its measurement runbook.
 compatibility: >-
@@ -99,6 +100,62 @@ front end over the same server, and this skill hands it pages with `--present`. 
 - Inspect or validate plugins: use `--plugins --json` for structured discovery,
   `--plugin <name> --json` for one resolved plugin, and `--doctor --json` for
   machine-readable validation
+- Investigate low disk space or clean the repository cache: see
+  [Inspect and Clean the Cache](#inspect-and-clean-the-cache)
+
+## Inspect and Clean the Cache
+
+Run `metab --doctor` to find the cache location and check available space.
+Use the same cache override as the app or server being investigated.
+The default cache is `~/.cache/metabrowser`. It holds Git mirrors, cached pull-request
+data, and caches owned by individual plugins.
+The configuration directory is separate.
+
+If `metab --help` lists `--cache-list` and `--cache-clean`, start with the inventory:
+
+```shell
+metab --cache-list --format json
+metab --cache-clean --older-than 30d --min-size 100m
+metab --cache-clean --store STORE_KEY
+metab --cache-clean --all
+```
+
+Use exact keys from the inventory or select by age, size, or both.
+Both thresholds must match when used together.
+Review the preview with its scope and trade-offs.
+Pass `--apply` only when the user authorizes permanent deletion.
+Stop sessions using the cache and follow the command’s guidance if it refuses an older
+layout. After cleanup, Open Recent can reopen a repository by cloning it again.
+Check free space with `df` on the cache’s volume before and after the apply.
+
+For a build without these modes, use the read-only inventory:
+
+From a local checkout, `metab . --api /api/cache/sources --format json` lists sources,
+and `metab . --api /api/cache/stores --format json` lists Git stores and the sources
+that reference them.
+For a paged listing, pass `next_after` as the next request’s `after` query parameter
+until the response has no next page.
+Use `fdu` or `du` on the resolved cache path to measure allocation.
+File timestamps show when cached content changed.
+A repository can still have readers between writes.
+
+Use the inventory to explain what is taking up space.
+Confirm that the original repositories and any pinned revisions the user needs remain
+available. Check any installed plugins’ cache contents before moving the whole root.
+With the user’s authorization, quit the app and stop servers using that cache before
+moving the cache root to Trash on macOS. Reopening a repository recreates its cache and
+fetches the data again.
+Offline access and cached comparisons are lost until rebuilt, and a ref that moved
+upstream may no longer resolve.
+
+The read-only routes can identify individual candidates.
+Leave targeted removal to a build with `--cache-clean`. If ownership or recovery is
+uncertain, report the candidate and leave it in place.
+A move to Trash on the same volume leaves its allocation on that volume.
+[Storage locations](https://github.com/jlevy/metabrowser/blob/main/docs/command-line.md#storage-locations)
+and the
+[repository cache layout](https://github.com/jlevy/metabrowser/blob/main/docs/project/architecture/arch-repository-cache.md)
+describe the paths.
 
 ## Measure Performance
 
