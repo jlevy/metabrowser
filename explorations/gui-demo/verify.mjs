@@ -14,7 +14,7 @@
 // | `waits` | 1 | every wait resolved before its bound |
 // | `input` | 2 | every event the driver sent reached the page, trusted, and nothing untrusted did |
 // | `holds` | 4 | no hold shows a busy state (targets.yaml, `busy`) |
-// | `loading` | 4 | nothing filmed shows a busy state, in a wait or a hold |
+// | `loading` | 4 | nothing filmed shows a busy state, in a wait, a hold, or the tail |
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
 // | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
 // | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read; with overlays off, none is drawn |
@@ -170,14 +170,17 @@ function checkHolds(records) {
 
 /**
  * Nothing the film shows is loading: the holds check's rule over the whole filmed time,
- * from the scenario's start to its last step's end, waits included. A wait shows what it
- * waits for, so a placeholder in one is on screen as surely as in a hold (mb-8x43).
+ * from the scenario's start to the take's `end` record, waits and the tail included. A
+ * wait shows what it waits for, so a placeholder in one is on screen as surely as in a
+ * hold (mb-8x43), and the film runs, and a still is drawn, up to the end record, past the
+ * last step's end.
  * @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check}
  */
-function checkLoading(records) {
+export function checkLoading(records) {
   const steps = ofKind(records, "step");
   const busy = ofKind(records, "busy");
-  const end = steps.findLast((step) => step.phase === "end")?.t ?? 0;
+  const end =
+    ofKind(records, "end")[0]?.t ?? steps.findLast((step) => step.phase === "end")?.t ?? 0;
   /** @type {string[]} */
   const details = [];
   busy.forEach((state, index) => {
