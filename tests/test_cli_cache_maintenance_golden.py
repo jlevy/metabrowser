@@ -272,6 +272,7 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
     check_golden("cli-cache-cleanup-recent.txt", _finish(session))
 
 
+@pytest.mark.macos_tier
 @pytest.mark.parametrize("setting", ["METABROWSER_CONFIG_DIR", "METABROWSER_STATE_DIR"])
 def test_cleanup_refuses_an_aliased_storage_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
@@ -281,7 +282,7 @@ def test_cleanup_refuses_an_aliased_storage_directory(
         open_cache(home)
     alias = home.with_name(home.name.upper())
     if not alias.exists() or not alias.samefile(home):
-        pytest.skip("cache filesystem distinguishes the two spellings")
+        pytest.skip("the file system is case-sensitive, so the cache alias cannot overlap")
     durable = ensure_private_directory(home, "plugins/durable")
     (durable / "data").write_bytes(b"durable data\n")
     before = _snapshot(home)
