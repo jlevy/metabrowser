@@ -717,7 +717,9 @@ export function createFileTreeController(deps, options) {
   let askedAt = null;
   // An owned POST that started nothing ends the recent-attempt grace period.
   let missingSettled = false;
-  /** @type {string | null} */
+  /** Retry repeats the operation that failed, not a refresh in place of a failed read.
+   * @type {{operation: "read" | "refresh", message: string} | null}
+   */
   let error = null;
   /** @type {string | null} */
   let painted = null;
@@ -757,7 +759,7 @@ export function createFileTreeController(deps, options) {
       rowsVersion: version,
       asking: refreshRequest !== null,
       recentMissing: recentMissing(),
-      error,
+      error: error?.message ?? null,
       formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       opening,
@@ -1047,14 +1049,17 @@ export function createFileTreeController(deps, options) {
           again = true;
         }
       } else {
-        error = unavailableText("The list of files");
+        error = { operation: "read", message: unavailableText("The list of files") };
       }
     } catch {
       if (inflight !== controller || controller.signal.aborted || !live()) {
         return;
       }
-      error =
-        shared === null ? "The changed files could not be drawn." : "The server did not answer.";
+      error = {
+        operation: "read",
+        message:
+          shared === null ? "The changed files could not be drawn." : "The server did not answer.",
+      };
     } finally {
       if (inflight === controller) {
         inflight = null;
@@ -1104,16 +1109,23 @@ export function createFileTreeController(deps, options) {
         }
         missingSettled =
           envelope.listed_from === null && !envelope.refreshing && envelope.state !== "pending";
-        error = null;
+        // An acknowledgement carries no rows and cannot resolve a comparison read that
+        // failed while this request was in flight. Its Retry still belongs to that read.
+        if (error?.operation !== "read") {
+          error = null;
+        }
       } else {
         const code = answer !== null && typeof answer.code === "string" ? answer.code : null;
-        error = refreshRefusedText("The refresh of the list of files", code);
+        error = {
+          operation: "refresh",
+          message: refreshRefusedText("The refresh of the list of files", code),
+        };
       }
     } catch {
       if (controller.signal.aborted || !live()) {
         return;
       }
-      error = "The request to list the files failed.";
+      error = { operation: "refresh", message: "The request to list the files failed." };
     } finally {
       if (refreshRequest === controller) {
         refreshRequest = null;
@@ -1500,8 +1512,9 @@ export function createFileTreeController(deps, options) {
       if (disposed) {
         return Promise.resolve();
       }
+      const readAgain = envelope === null || error?.operation === "read";
       error = null;
-      if (envelope === null) {
+      if (readAgain) {
         render();
         return poll();
       }

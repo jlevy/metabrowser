@@ -4839,7 +4839,12 @@ export function mountPullsPanel(container, ctx, mb) {
           : {
               id: `github-stack-files-${stack}`,
               list: createStackFileList(
-                { request: ask, rows: comparisonRows, now: () => Date.now() },
+                {
+                  request: ask,
+                  rows: comparisonRows,
+                  now: () => Date.now(),
+                  metadataTimeoutMs: CORE_VISIBLE_TIMEOUT_MS,
+                },
                 stack,
                 `Changed files of ${stackLabel(stack)}`,
               ),

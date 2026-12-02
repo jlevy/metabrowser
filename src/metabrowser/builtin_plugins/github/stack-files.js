@@ -160,7 +160,8 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *
  * `request` is the panel's; `rows` reads a comparison's files, the Diff summary's rows of it,
  * or null where they cannot be had, which the panel answers through the diff view; `now`
- * says when a failure was found.
+ * says when a failure was found. `metadataTimeoutMs` is the panel's measured metadata
+ * bound, applied to stack reads and refresh acknowledgements, never comparison downloads.
  *
  * @param {{
  *   request(
@@ -173,6 +174,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *     signal: AbortSignal,
  *   ): Promise<MetabrowserChangedFileRow[] | null>,
  *   now(): number,
+ *   metadataTimeoutMs: number,
  * }} deps
  * @param {number} stack
  * @param {string} label What the tree is called, before its count.
@@ -253,7 +255,7 @@ export function createStackFileList(deps, stack, label) {
     const refreshing = (readingRows !== null && readingRows.key === key) || fetching(answer);
     return stackFilesEnvelope(answer, rows, offset, {
       refreshing,
-      failed: !refreshing && !refreshDue(answer),
+      failed: answer.state === "pending" && !refreshing && !refreshDue(answer),
       at: new Date(deps.now()).toISOString(),
     });
   }
@@ -262,7 +264,9 @@ export function createStackFileList(deps, stack, label) {
     label,
     async read(query, signal) {
       const read = ++reads;
-      const answer = await deps.request("GET", `${STACK_ROUTE}?number=${stack}`, { signal });
+      const answer = await deps.request("GET", `${STACK_ROUTE}?number=${stack}`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(deps.metadataTimeoutMs)]),
+      });
       signal.throwIfAborted();
       if (answer.status !== 200 || !isStackAnswer(answer.body)) {
         return { status: answer.status === 200 ? 502 : answer.status, body: null };
@@ -322,12 +326,14 @@ export function createStackFileList(deps, stack, label) {
         ) {
           continue;
         }
-        // Closing the tree drops unsent asks. A POST already sent can admit its job.
+        // Closing the tree drops unsent asks. A POST already sent can admit its job, so
+        // only its acknowledgement deadline aborts the transport, not the tree's owner.
         signal.throwIfAborted();
         const version = admissionVersion;
         const answer = await deps
           .request("POST", REFRESH_ROUTE, {
             body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
+            signal: AbortSignal.timeout(deps.metadataTimeoutMs),
           })
           .catch(() => null);
         signal.throwIfAborted();
@@ -347,7 +353,9 @@ export function createStackFileList(deps, stack, label) {
         ) {
           asked.set(member.key, {
             after: reads,
-            idleReadsLeft: accepted ? FAILED_AFTER_READS : 0,
+            // A lost acknowledgement can still have started a job. Observe the same
+            // grace as an accepted ask before treating an idle member as failed.
+            idleReadsLeft: accepted || answer === null ? FAILED_AFTER_READS : 0,
           });
         }
         if (accepted) {

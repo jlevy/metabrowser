@@ -113,11 +113,14 @@ async function main() {
     const request = async (method, route, options) => {
       requests.push(`${method} ${route}${options.body ? ` ${JSON.stringify(options.body)}` : ""}`);
       if (method === "POST") {
-        return refresh(options.body);
+        return refresh(options.body, options.signal);
       }
       const name = reads.shift();
       if (name === undefined) {
         throw Error("no read scripted");
+      }
+      if (typeof name === "function") {
+        return name(options.signal);
       }
       last = typeof name === "string" ? answers[name] : name;
       return { status: 200, etag: null, body: last };
@@ -125,9 +128,9 @@ async function main() {
     const list = stackFiles.createStackFileList(
       {
         request,
-        rows: async (comparison) => {
+        rows: async (comparison, signal) => {
           comparisons.push(`${comparison.left.slice(0, 7)}..${comparison.right.slice(0, 7)}`);
-          await beforeRows();
+          await beforeRows(signal);
           if (last === answers.current) {
             // The comparison this answer names, read as the panel reads it.
             return view.summaryRows(recordedComparisons.current);
@@ -143,6 +146,7 @@ async function main() {
           }));
         },
         now: () => now,
+        metadataTimeoutMs: 100,
       },
       70,
       "Changed files of Stack #70",
@@ -439,8 +443,210 @@ async function main() {
   assert.ok(comparing.model().rows.some((row) => row.kind === "file"));
   comparing.controller.dispose();
 
+  let rowAttempts = 0;
+  const readFailed = mount(undefined, () => {
+    if (++rowAttempts === 1) {
+      throw Error("comparison read failed");
+    }
+  });
+  readFailed.reads.push("pending");
+  readFailed.controller.expand();
+  await settle();
+  readFailed.reads.push("current");
+  await readFailed.poll();
+  readFailed.look("the comparison is known, but reading its rows failed");
+  assert.equal(readFailed.model().notice?.action, "retry");
+  readFailed.reads.push("current");
+  await readFailed.controller.retry();
+  await settle();
+  readFailed.look("Retry immediately reads the comparison again without asking for members");
+  assert.equal(rowAttempts, 2, "Retry immediately retries the failed comparison read");
+  assert.ok(readFailed.story.at(-1).requests.every((request) => request.startsWith("GET ")));
+  assert.equal(readFailed.model().notice, null);
+  assert.ok(readFailed.model().rows.some((row) => row.kind === "file"));
+  readFailed.controller.dispose();
+
+  const lateAcknowledgement = Promise.withResolvers();
+  let lateRowAttempts = 0;
+  const lateReadFailed = mount(
+    () => lateAcknowledgement.promise,
+    () => {
+      if (++lateRowAttempts === 1) {
+        throw Error("comparison read failed before refresh acknowledgement");
+      }
+    },
+  );
+  lateReadFailed.reads.push("pending");
+  lateReadFailed.controller.expand();
+  await settle();
+  lateReadFailed.reads.push("current");
+  await lateReadFailed.poll();
+  lateAcknowledgement.resolve(admitted);
+  await settle();
+  lateReadFailed.look("a late refresh acknowledgement cannot clear a failed comparison read");
+  assert.equal(lateReadFailed.model().notice?.action, "retry");
+  lateReadFailed.reads.push("current");
+  await lateReadFailed.controller.retry();
+  await settle();
+  lateReadFailed.look("Retry still immediately reissues the failed read after the late reply");
+  assert.equal(lateRowAttempts, 2, "a refresh acknowledgement does not replace a read's Retry");
+  assert.ok(lateReadFailed.model().rows.some((row) => row.kind === "file"));
+  lateReadFailed.controller.dispose();
+
+  // Control request deadlines without timing the host. Actual comparison rows keep their
+  // owner signal; only metadata and refresh acknowledgements use these child deadlines.
+  const nativeSignal = globalThis.AbortSignal;
+  const deadlines = [];
+  globalThis.AbortSignal = class extends nativeSignal {
+    static timeout(ms) {
+      const controller = new AbortController();
+      deadlines.push({ ms, controller });
+      return controller.signal;
+    }
+  };
+  const expire = (deadline) => {
+    assert.ok(deadline, "a metadata request owns a deadline");
+    assert.equal(deadline.ms, 100, "the configured metadata bound is used");
+    deadline.controller.abort(new DOMException("metadata deadline", "TimeoutError"));
+  };
+  const untilAborted = (signal) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  const timeoutStories = {};
+  try {
+    let postSignal = null;
+    let posts = 0;
+    const stalled = mount((_body, signal) => {
+      if (++posts === 1) {
+        postSignal = signal;
+        return signal === undefined ? new Promise(() => {}) : untilAborted(signal);
+      }
+      return admitted;
+    });
+    stalled.reads.push("pending");
+    stalled.controller.expand();
+    await settle();
+    assert.ok(postSignal, "a refresh acknowledgement has a bounded transport signal");
+    const deadline = deadlines.find((entry) => entry.controller.signal === postSignal);
+    stalled.reads.push("pending");
+    await stalled.poll();
+    stalled.reads.push("pending");
+    await stalled.poll();
+    stalled.look("an unanswered refresh still owns progress while its deadline is pending");
+    assert.equal(stalled.model().loading, true);
+    expire(deadline);
+    await settle();
+    assert.equal(posts, 2, "a timed-out acknowledgement no longer blocks the next member");
+    stalled.look("the acknowledgement times out: polling can still observe an admitted job");
+    assert.equal(stalled.model().loading, true);
+    stalled.reads.push("pending");
+    await stalled.poll();
+    stalled.reads.push("pending");
+    await stalled.poll();
+    stalled.look("later reads find no active job: the tree settles to Retry");
+    assert.equal(stalled.model().loading, false);
+    assert.equal(stalled.model().notice?.action, "retry");
+    stalled.reads.push({
+      ...answers.pending,
+      members: answers.pending.members.map((member) => ({ ...member, fetching: true })),
+    });
+    await stalled.poll();
+    stalled.look("a server-admitted job remains observable after its acknowledgement timed out");
+    assert.equal(stalled.model().loading, true);
+    stalled.reads.push("current");
+    await stalled.poll();
+    stalled.look("the admitted job finishes: the comparison's files arrive");
+    assert.ok(stalled.model().rows.some((row) => row.kind === "file"));
+    stalled.controller.dispose();
+    timeoutStories["a stalled refresh acknowledgement"] = stalled.story;
+
+    let closingSignal = null;
+    let closingAsks = 0;
+    const closing = mount((_body, signal) => {
+      closingAsks += 1;
+      closingSignal = signal;
+      return untilAborted(signal);
+    });
+    closing.reads.push("pending");
+    closing.controller.expand();
+    await settle();
+    closing.controller.collapse();
+    assert.equal(closingSignal.aborted, false, "closing does not withdraw an already-sent POST");
+    expire(deadlines.find((entry) => entry.controller.signal === closingSignal));
+    await settle();
+    assert.equal(closingAsks, 1, "closing drops every unsent ask after the bounded wait");
+    closing.look("closing stops unsent asks and leaves the sent request to its own deadline");
+    closing.controller.dispose();
+    timeoutStories["closing during a stalled acknowledgement"] = closing.story;
+
+    const metadata = mount();
+    metadata.reads.push((signal) => untilAborted(signal));
+    metadata.controller.expand();
+    await settle();
+    expire(deadlines.at(-1));
+    await settle();
+    metadata.look("the stack metadata read times out and offers Retry");
+    assert.equal(metadata.model().loading, false);
+    assert.equal(metadata.model().notice?.action, "retry");
+    metadata.reads.push("current");
+    await metadata.controller.retry();
+    metadata.look("Retry immediately reissues the failed metadata read");
+    assert.ok(metadata.model().rows.some((row) => row.kind === "file"));
+    metadata.controller.dispose();
+    timeoutStories["a stalled stack metadata read"] = metadata.story;
+
+    const rowsReady = Promise.withResolvers();
+    let rowsSignal = null;
+    const slowRows = mount(undefined, (signal) => {
+      rowsSignal = signal;
+      return rowsReady.promise;
+    });
+    slowRows.reads.push("current");
+    slowRows.controller.expand();
+    await settle();
+    expire(deadlines.at(-1));
+    await settle();
+    assert.equal(
+      rowsSignal.aborted,
+      false,
+      "comparison downloads do not inherit metadata deadlines",
+    );
+    rowsReady.resolve();
+    await settle();
+    slowRows.look("a comparison download outlives the completed metadata request's deadline");
+    assert.ok(slowRows.model().rows.some((row) => row.kind === "file"));
+    slowRows.controller.dispose();
+    assert.equal(rowsSignal.aborted, false, "a completed download has released its owner");
+    timeoutStories["comparison downloads keep their owner signal"] = slowRows.story;
+
+    const abandonedRows = Promise.withResolvers();
+    let abandonedSignal = null;
+    const abandoned = mount(undefined, (signal) => {
+      abandonedSignal = signal;
+      return abandonedRows.promise;
+    });
+    abandoned.reads.push("current");
+    abandoned.controller.expand();
+    await settle();
+    abandoned.controller.collapse();
+    assert.equal(abandonedSignal.aborted, true, "closing still cancels a comparison download");
+    abandonedRows.resolve();
+    await settle();
+    assert.deepEqual(
+      abandoned.model().rows,
+      [],
+      "late comparison rows cannot reopen a closed tree",
+    );
+    abandoned.look("closing a tree still cancels its comparison download");
+    abandoned.controller.dispose();
+    timeoutStories["comparison download cancellation"] = abandoned.story;
+  } finally {
+    globalThis.AbortSignal = nativeSignal;
+  }
+
   process.stdout.write(
-    `${JSON.stringify({ "a stack's files": opened.story, "a member that cannot be fetched": failed.story, "a refresh that starts no job": noJob.story, "the queue is at capacity": capped.story, "no jobs were admitted": blocked.story, "closing the tree mid-batch": closed.story, "the stack updates mid-batch": moved.story, "capacity becomes available mid-request": delayed.story, "the comparison is still loading": comparing.story }, null, 2)}\n`,
+    `${JSON.stringify({ "a stack's files": opened.story, "a member that cannot be fetched": failed.story, "a refresh that starts no job": noJob.story, "the queue is at capacity": capped.story, "no jobs were admitted": blocked.story, "closing the tree mid-batch": closed.story, "the stack updates mid-batch": moved.story, "capacity becomes available mid-request": delayed.story, "the comparison is still loading": comparing.story, "retrying a failed comparison read": readFailed.story, "retrying after a late acknowledgement": lateReadFailed.story, ...timeoutStories }, null, 2)}\n`,
   );
 }
 

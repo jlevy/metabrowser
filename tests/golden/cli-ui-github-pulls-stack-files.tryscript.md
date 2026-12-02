@@ -467,6 +467,267 @@ $ node tests/dom/github-pulls-stack-files-session.js
         60000
       ]
     }
+  ],
+  "retrying a failed comparison read": [
+    {
+      "step": "the comparison is known, but reading its rows failed",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70",
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"retry\":true}",
+        "POST /api/plugin/github/pull-refresh {\"number\":10,\"retry\":true}",
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70",
+      "loading": false,
+      "notice": "The server did not answer. [retry]",
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "Retry immediately reads the comparison again without asking for members",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70: 1 file",
+      "loading": false,
+      "notice": null,
+      "line": null,
+      "rows": [
+        "v docs/ (1) +1",
+        "  A draft.md +1"
+      ],
+      "next poll in": [
+        60000
+      ]
+    }
+  ],
+  "retrying after a late acknowledgement": [
+    {
+      "step": "a late refresh acknowledgement cannot clear a failed comparison read",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70",
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"retry\":true}",
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70",
+      "loading": false,
+      "notice": "The server did not answer. [retry]",
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "Retry still immediately reissues the failed read after the late reply",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70: 1 file",
+      "loading": false,
+      "notice": null,
+      "line": null,
+      "rows": [
+        "v docs/ (1) +1",
+        "  A draft.md +1"
+      ],
+      "next poll in": [
+        60000
+      ]
+    }
+  ],
+  "a stalled refresh acknowledgement": [
+    {
+      "step": "an unanswered refresh still owns progress while its deadline is pending",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70",
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"retry\":true}",
+        "GET /api/plugin/github/stack?number=70",
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": true,
+      "notice": null,
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "the acknowledgement times out: polling can still observe an admitted job",
+      "requests": [
+        "POST /api/plugin/github/pull-refresh {\"number\":10,\"retry\":true}"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": true,
+      "notice": null,
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "later reads find no active job: the tree settles to Retry",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70",
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": false,
+      "notice": "Could not list the changed files. [retry]",
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        60000
+      ]
+    },
+    {
+      "step": "a server-admitted job remains observable after its acknowledgement timed out",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": true,
+      "notice": null,
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "the admitted job finishes: the comparison's files arrive",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70: 1 file",
+      "loading": false,
+      "notice": null,
+      "line": null,
+      "rows": [
+        "v docs/ (1) +1",
+        "  A draft.md +1"
+      ],
+      "next poll in": [
+        60000
+      ]
+    }
+  ],
+  "closing during a stalled acknowledgement": [
+    {
+      "step": "closing stops unsent asks and leaves the sent request to its own deadline",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70",
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"retry\":true}"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": true,
+      "notice": null,
+      "line": null,
+      "rows": [],
+      "next poll in": []
+    }
+  ],
+  "a stalled stack metadata read": [
+    {
+      "step": "the stack metadata read times out and offers Retry",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [],
+      "label": "Changed files of Stack #70",
+      "loading": false,
+      "notice": "The server did not answer. [retry]",
+      "line": null,
+      "rows": [],
+      "next poll in": [
+        1000
+      ]
+    },
+    {
+      "step": "Retry immediately reissues the failed metadata read",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70: 1 file",
+      "loading": false,
+      "notice": null,
+      "line": null,
+      "rows": [
+        "v docs/ (1) +1",
+        "  A draft.md +1"
+      ],
+      "next poll in": [
+        60000
+      ]
+    }
+  ],
+  "comparison downloads keep their owner signal": [
+    {
+      "step": "a comparison download outlives the completed metadata request's deadline",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70: 1 file",
+      "loading": false,
+      "notice": null,
+      "line": null,
+      "rows": [
+        "v docs/ (1) +1",
+        "  A draft.md +1"
+      ],
+      "next poll in": [
+        60000
+      ]
+    }
+  ],
+  "comparison download cancellation": [
+    {
+      "step": "closing a tree still cancels its comparison download",
+      "requests": [
+        "GET /api/plugin/github/stack?number=70"
+      ],
+      "comparisons read": [
+        "<base>..<draft_"
+      ],
+      "label": "Changed files of Stack #70",
+      "loading": true,
+      "notice": null,
+      "line": null,
+      "rows": [],
+      "next poll in": []
+    }
   ]
 }
 ? 0
