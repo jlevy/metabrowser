@@ -74,6 +74,10 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
+  a draft for a second, native fdu provider built after fdu’s own fixes land, with no
+  compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
+  contract on the Python provider, has started
 - [Prefetch what each view shows first](specs/active/plan-2026-11-30-prefetch-visible-first.md):
   no loading after a click on a tab or a visible pull request, through idempotent keeps
   prefetched in order of what each view shows at its top
@@ -189,10 +193,11 @@ page. Each subsystem document below identifies the implementation and its status
 - [Git status and working-tree diffs](specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md):
   a draft for read-only status groups and working-tree comparisons
 - [Inventory provider refactor and fdu adoption](specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
-  the Python reference provider is shipped; the fdu provider is planned
+  the Python reference provider is shipped; the rest is superseded by the fdu rebuild
+  plan
 - [Pluggable inventory engine](specs/active/plan-2026-08-23-pluggable-inventory-engine.md):
-  the semantic contract, test oracles, and adoption gates that every inventory engine
-  meets
+  the semantic contract, test oracles, and adoption gates, as designed; superseded by
+  the fdu rebuild plan for everything not yet built
 - [Mermaid diagram rendering](specs/active/plan-2026-08-21-mermaid-diagram-rendering.md):
   a draft for rendering `mermaid` fences as diagrams
 - [End-to-end load time, from the CLI to first paint](specs/active/plan-2026-08-21-load-time-performance.md):
@@ -301,7 +306,8 @@ A research record stays here while it informs open work, and moves to
   input to the Git status plan
 
 - [fdu and Metabrowser inventory-engine alignment](research/research-2026-08-23-fdu-metabrowser-inventory-engine.md):
-  the provider contract the fdu engine will implement
+  the provider contract the fdu engine will implement; its adoption plan is superseded
+  by the fdu rebuild plan
 
 - [Mermaid diagram support](research/research-2026-08-21-mermaid-diagram-support.md):
   input to the Mermaid plan

@@ -4,8 +4,7 @@
 one provider, the Python reference engine
 ([Python Inventory Engine](arch-inventory-engine-python.md)). Planned: a native fdu
 provider behind this same contract
-([provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
-Phase 2).
+([rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)).
 
 Metabrowser owns a sealed interface between application behavior and the engine that
 walks, retains, aggregates, and watches one served root.
@@ -382,8 +381,9 @@ The serving benchmark records the same identities, so runs on two providers diff
 declared provider axis rather than by separate harnesses;
 [Scale Benchmark](../../scale-benchmark.md) says what it measures and how to run it.
 The performance gate shared by every provider is in the
-[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and the
-[provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md).
+[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and in Phase
+3 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md#phase-3-decide-the-default).
 
 ## Consumer Mapping
 
@@ -398,6 +398,10 @@ The performance gate shared by every provider is in the
 | Live browser stream | `changes()` plus coherent rereads |
 | Activity discovery | Provider-filtered catalog reads by terminal extension, ancestor name, and size, repeated only when the engine version moves; each tick probes a bounded part of the result (`ACTIVE_TRACKER_SWEEP_FILES` in `settings.py`) and updates the host overlay |
 | Index metadata and capabilities | `NavigationQuery`, lifecycle state, engine identity, and `DiagnosticsQuery` |
+| `/api/diagnostics/pending-tallies` | One read of `DiagnosticsQuery` and, for each sampled path (`PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` in `settings.py`), an `EntryQuery` and a one-level `DirectoryQuery` of `budget.max_files` rows |
+| The shell page’s first tree | One read of one-level `DirectoryQuery` listings of the root and of a landing’s folders (`_INLINE_LANDING_DEPTH` in `server.py`), with an `EntryQuery` for the root’s totals |
+| `metab --walk` | JSON, YAML, and text with a filter (`--type`, `--age`, `--min-size`, or `--no-ignored`): the `/api/tree` queries, through the coordinator; text with no filter, and `--stream`: the Python walker directly, not the provider (`mb-iyu7`) |
+| `/_debug/inventory` | `DiagnosticsQuery` |
 
 Safe-path validation and file-content reads remain above the engine.
 No inventory-serving route performs a second filesystem walk or reads a concrete
@@ -427,9 +431,13 @@ A new provider:
 4. reruns the serving benchmark with `--provider` and records the result in
    [Scale Benchmark](../../scale-benchmark.md).
 
-Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`)
-calls the Python walker’s `walk_tree` directly, to show what the walker yields, so it
-walks with the Python engine whichever provider serves.
+Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`), in
+text with no filter and with `--stream`, calls the Python walker’s `walk_tree` directly,
+so those two modes walk with the Python engine whichever provider serves, as the
+`metab --walk` row of the [Consumer Mapping](#consumer-mapping) says.
+Step 0.7 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+moves both onto the provider.
 
 ## Provider Conformance Registry
 
