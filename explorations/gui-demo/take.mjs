@@ -505,6 +505,18 @@ export function option(argv, name, fallback) {
   return at >= 0 && argv[at + 1] !== undefined ? argv[at + 1] : fallback;
 }
 
+/**
+ * `--overlays` or `--no-overlays`, or undefined for neither: whether the video draws its
+ * text overlays (scenario.mjs, `overlays`).
+ * @param {string[]} argv @returns {boolean | undefined}
+ */
+export function overlaysFlag(argv) {
+  if (argv.includes("--no-overlays")) {
+    return false;
+  }
+  return argv.includes("--overlays") ? true : undefined;
+}
+
 /** The options that take a value, so a positional argument is not mistaken for one. */
 const FLAGS_WITH_VALUE = new Set([
   "--scenario",
@@ -552,11 +564,9 @@ export function videoOverrides(argv, outFlag) {
   if (argv.includes("--no-frame")) {
     overrides.frame = false;
   }
-  if (argv.includes("--overlays")) {
-    overrides.overlays = true;
-  }
-  if (argv.includes("--no-overlays")) {
-    overrides.overlays = false;
+  const overlays = overlaysFlag(argv);
+  if (overlays !== undefined) {
+    overrides.overlays = overlays;
   }
   if (outFlag !== undefined && option(argv, outFlag, "") !== "") {
     overrides.output = option(argv, outFlag, "");

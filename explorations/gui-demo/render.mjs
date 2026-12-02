@@ -1,6 +1,7 @@
 // Take to master to deliveries.
 //
 //   node explorations/gui-demo/render.mjs [--take DIR] [--out PATH-WITHOUT-EXTENSION] [--workers N]
+//     [--overlays | --no-overlays]
 //   node explorations/gui-demo/render.mjs [--take DIR] --still FILE.png
 //
 // Borrowed from fdu: packages/cli-animate/src/render.ts at commit 9d6dba3c. `capture`,
@@ -32,7 +33,7 @@ import { stageSize } from "./core/overlays.mjs";
 import { profile as getProfile, masterArgs } from "./core/profiles.mjs";
 import { HERE, OUT, REPO } from "./corpus.mjs";
 import { onStop, runBounded } from "./lifecycle.mjs";
-import { option } from "./take.mjs";
+import { option, overlaysFlag } from "./take.mjs";
 
 // The bound on one render: about 900 screenshots of a 2560x1960 stage at 0.15 to 0.3 s
 // each, and three encodes. A render of the quick scenario took 4 to 6 minutes here.
@@ -125,12 +126,12 @@ function exited(child, what) {
 /**
  * Capture a take into a lossless RGB master at `masterPath`.
  * @param {string} takeDir @param {string} masterPath
- * @param {{fps?: number, holdEnd?: number, workers?: number, onProgress?: (done: number, total: number) => void}} [options]
+ * @param {{fps?: number, holdEnd?: number, workers?: number, overlays?: boolean, onProgress?: (done: number, total: number) => void}} [options]
  * @returns {Promise<Capture & {composite: object[]}>}
  */
 export async function capture(takeDir, masterPath, options = {}) {
   const composeStarted = performance.now();
-  const data = composeStage(takeDir);
+  const data = composeStage(takeDir, { overlays: options.overlays });
   const composeSeconds = (performance.now() - composeStarted) / 1000;
   fs.writeFileSync(path.join(takeDir, "stage.json"), `${JSON.stringify(data)}\n`);
   const fps = options.fps ?? 60;
@@ -432,11 +433,18 @@ export async function deliver(captured, videoPath, profileName) {
  * @param {(line: string) => void} [log] @param {number} [workers] Chrome windows, if not
  *   `RENDER_WORKERS`
  */
-export async function render(takeDir, out, log = () => {}, workers = undefined) {
+export async function render(
+  takeDir,
+  out,
+  log = () => {},
+  workers = undefined,
+  overlays = undefined,
+) {
   const master = `${out}.master.mp4`;
   const { composite, ...captured } = await capture(takeDir, master, {
     fps: FPS,
     workers,
+    overlays,
     onProgress: (done, total) => {
       if (done % (FPS * 5) === 0) {
         log(`  captured ${Math.round(done / FPS)} of ${Math.round(total / FPS)} s`);
@@ -566,6 +574,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       out,
       (line) => console.log(line),
       workers === "" ? undefined : Number(workers),
+      overlaysFlag(argv),
     );
   });
 }

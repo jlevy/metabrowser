@@ -72,9 +72,11 @@ export function damageBetween(before, after, width, height, scale) {
 
 /**
  * @param {string} takeDir a take's directory
+ * @param {{overlays?: boolean}} [options] `overlays` restyles the take with its text
+ *   overlays on or off, whichever it was filmed with
  * @returns {import("./overlays.mjs").StageData}
  */
-export function composeStage(takeDir) {
+export function composeStage(takeDir, options = {}) {
   const records = readTrack(path.join(takeDir, "track.jsonl"));
   const take = records.find((record) => record.kind === "take");
   const end = records.find((record) => record.kind === "end");
@@ -218,7 +220,7 @@ export function composeStage(takeDir) {
     ...windowFrame,
     title: String(take.title),
     // A take made before `overlays` was recorded drew them.
-    overlays: take.overlays !== false,
+    overlays: options.overlays ?? take.overlays !== false,
     window: take.window,
     duration,
     frames,

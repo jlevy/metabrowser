@@ -2,6 +2,7 @@
 // checks of the research brief's question 8 that are cheap now.
 //
 //   node explorations/gui-demo/verify.mjs [--take DIR] [--out PATH-WITHOUT-EXTENSION]
+//     [--overlays | --no-overlays]
 //   node explorations/gui-demo/verify.mjs [--take DIR] --still FILE.png
 //
 // A still runs the checks of the take (waits, input, holds, hygiene) and `still`: the PNG
@@ -36,7 +37,7 @@ import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
 import { CORPUS, OUT, REPO } from "./corpus.mjs";
 import { probe } from "./render.mjs";
-import { option } from "./take.mjs";
+import { option, overlaysFlag } from "./take.mjs";
 
 /**
  * @typedef {{name: string, ok: boolean, summary: string, details: string[]}} Check
@@ -515,12 +516,14 @@ export function verifyStill(takeDir, file) {
 /**
  * Run every check on a take and the video rendered from it.
  * @param {string} takeDir @param {string} out the deliveries' path, without an extension
+ * @param {{overlays?: boolean}} [options] the overlays the video was rendered with, when
+ *   render.mjs restyled the take
  * @returns {{ok: boolean, checks: Check[], latencies: any[]}}
  */
-export function verify(takeDir, out) {
+export function verify(takeDir, out, options = {}) {
   const records = readTrack(path.join(takeDir, "track.jsonl"));
   const take = records[0];
-  const data = composeStage(takeDir);
+  const data = composeStage(takeDir, options);
   const master = `${out}.master.mp4`;
   const captured = JSON.parse(fs.readFileSync(`${master}.json`, "utf8")).capture;
   const composite = fs
@@ -556,7 +559,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
   const stillFile = option(argv, "--still", "");
   const result =
-    stillFile === "" ? verify(takeDir, out) : verifyStill(takeDir, path.resolve(stillFile));
+    stillFile === ""
+      ? verify(takeDir, out, { overlays: overlaysFlag(argv) })
+      : verifyStill(takeDir, path.resolve(stillFile));
   for (const check of result.checks) {
     console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
     for (const detail of check.details) {
