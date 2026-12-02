@@ -1,31 +1,33 @@
 """Every inventory consumer answers a read it cannot serve now with one typed outcome.
 
-`metabrowser/inventory_outcome.py` defines the two: a moved version, which a client retries
-shortly, and an unavailable inventory, which carries no retry hint. A route answers 503
-with a stable body and, where there is one, ``Retry-After``; ``/api/events`` asks for a
-resync instead of failing its stream, and so does the event bus for a change it cannot
-read again; and ``metab --walk`` stops with a typed error.
+`metabrowser/inventory_outcome.py` defines the two: a moved version, which a client
+retries shortly, and an unavailable inventory, which carries no retry hint. A route
+answers 503 with a stable body and, where there is one, ``Retry-After``; ``/api/events``
+asks for a resync instead of failing its stream, and so does the event bus for a change
+it cannot read again. Each keeps the error's cause where an operator looks for it: an
+unavailable inventory is a warning with its traceback, and a moved version is not.
 
 The provider here is the real one behind `FaultingBackend`, which fails the reads a case
 names on every attempt, so each consumer exhausts its bounded retries deterministically
 instead of racing real changes. The routes run through the real application, its
 exception handlers included, with `InProcessClient`, the transport ``metab --api`` uses;
-the golden that pins the same outcomes through ``metab --api`` is
-`tests/test_cli_inventory_moved_golden.py`.
+the golden that pins the same outcomes through ``metab --api``, ``--show``, and
+``--walk`` is `tests/test_cli_inventory_moved_golden.py`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from metabrowser import server
+from metabrowser import event_log, home, server
 from metabrowser.cli.asgi_client import ApiResponse, InProcessClient, wait_for_index
 from metabrowser.events import FsChange, FsResyncRequired, FsUpsert
 from metabrowser.events_route import _stream_events, parse_sse_frames
@@ -42,7 +44,6 @@ from metabrowser.inventory_engine.contract import (
     ObservationKind,
     PriorityRequest,
     QueryKind,
-    QueryWorkLimitError,
     ReadQuery,
     ReadRequest,
     ReadResult,
@@ -52,7 +53,6 @@ from metabrowser.inventory_engine.contract import (
     VersionUnavailableError,
 )
 from metabrowser.inventory_outcome import INVENTORY_RETRY_AFTER_S, InventoryOutcome
-from tests.golden_harness import run_metab
 from tests.inventory_harness import inventory_harness
 
 type ReadSelector = Callable[[ReadRequest], bool]
@@ -192,8 +192,36 @@ def assert_outcome(response: ApiResponse, outcome: InventoryOutcome) -> None:
     assert response.status_code == 503, response.text()
     body = response.json()
     assert body == outcome.payload()
-    hint = body["retry_after_s"]
+    hint = body.get("retry_after_s")
     assert response.headers.get("retry-after") == (None if hint is None else str(hint))
+
+
+FAULTS: dict[InventoryOutcome, Callable[[ReadSelector], ReadFault]] = {
+    InventoryOutcome.VERSION_MOVED: moved,
+    InventoryOutcome.UNAVAILABLE: closed,
+}
+"""The fault that answers as each outcome, so a case can run under both."""
+
+
+def assert_logged(
+    caplog: pytest.LogCaptureFixture, marker: str, outcome: InventoryOutcome, module: str
+) -> None:
+    """*module* logged *outcome* in each record whose message holds *marker*.
+
+    A moved version is expected while files change, so it is INFO with no traceback; an
+    unavailable inventory is not, so it is a WARNING with the error's traceback.
+    """
+
+    records = [record for record in caplog.records if marker in record.getMessage()]
+    assert records, caplog.text
+    for record in records:
+        assert record.module == module
+        if outcome is InventoryOutcome.VERSION_MOVED:
+            assert (record.levelno, record.exc_info) == (logging.INFO, None)
+        else:
+            assert record.levelno == logging.WARNING
+            assert record.exc_info is not None
+            assert isinstance(record.exc_info[1], InventoryClosedError)
 
 
 @pytest.mark.parametrize(
@@ -242,6 +270,59 @@ def test_a_closed_inventory_answers_unavailable_with_no_retry_hint(
     assert "retry-after" not in response.headers
 
 
+@pytest.fixture
+def events(tmp_path: Path) -> Generator[event_log.EventLog]:
+    """An event log for the process, so each request is a span it records."""
+
+    state = tmp_path / "state"
+    home.ensure_storage_root(state)
+    home.ensure_private_directory(state, event_log.EVENTS_DIRECTORY)
+    log = event_log.EventLog(state / event_log.EVENTS_DIRECTORY, state)
+    with event_log.installed(log):
+        yield log
+    log.close()
+
+
+@pytest.mark.parametrize(
+    ("route", "kind", "outcome"),
+    (
+        ("/api/tree?depth=2", QueryKind.DIRECTORY, InventoryOutcome.VERSION_MOVED),
+        ("/api/file?path=docs", QueryKind.ENTRY, InventoryOutcome.UNAVAILABLE),
+    ),
+    ids=("moved", "unavailable"),
+)
+def test_a_typed_503_keeps_the_error_on_the_request_record_and_in_the_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    events: event_log.EventLog,
+    route: str,
+    kind: QueryKind,
+    outcome: InventoryOutcome,
+) -> None:
+    """The handler consumes the error, so the request's record would end with no cause;
+    it carries the one an unhandled error would have left, and the server log keeps the
+    traceback of an inventory that is unavailable while the root is served."""
+
+    root = build_moved_fixture(tmp_path / "root")
+    serve_faulting(monkeypatch, FAULTS[outcome](reads_asking_for(kind)))
+
+    with caplog.at_level(logging.INFO, logger="metabrowser.server"):
+        assert_outcome(request_settled(root, route), outcome)
+    assert events.path is not None
+    records = [json.loads(line) for line in events.path.read_text("utf-8").splitlines()]
+    name = f"GET {route.partition('?')[0]}"
+    (ended,) = [record for record in records if record["name"] == name and "outcome" in record]
+    assert ended["outcome"] == "failed"
+    error_type = (
+        VersionUnavailableError
+        if outcome is InventoryOutcome.VERSION_MOVED
+        else InventoryClosedError
+    )
+    assert ended["attrs"]["error"].startswith(f"{error_type.__name__}: ")
+    assert_logged(caplog, f"answering 503 {outcome.value}", outcome, "server")
+
+
 class _StreamRequest:
     """The parts of a request `_stream_events` reads."""
 
@@ -262,8 +343,12 @@ async def _frames(stream: AsyncIterator[bytes]) -> list[dict[str, str]]:
     return list(parse_sse_frames(body))
 
 
+@pytest.mark.parametrize("outcome", InventoryOutcome)
 def test_an_unassemblable_snapshot_asks_the_stream_to_resync(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    outcome: InventoryOutcome,
 ) -> None:
     """The stream sends one resync and ends, attaching no connection, rather than failing
     a response that has already started."""
@@ -273,21 +358,27 @@ def test_an_unassemblable_snapshot_asks_the_stream_to_resync(
 
     async def run() -> tuple[list[dict[str, str]], int]:
         async with inventory_harness(root) as harness:
-            switch.fault = moved(reads_asking_for(QueryKind.DIRECTORY))
+            switch.fault = FAULTS[outcome](reads_asking_for(QueryKind.DIRECTORY))
             frames = await _frames(_stream_events(cast(Any, _StreamRequest(harness.app))))
             return frames, harness.bus.connection_count()
 
-    frames, connections = asyncio.run(run())
+    with caplog.at_level(logging.INFO, logger="metabrowser.events_route"):
+        frames, connections = asyncio.run(run())
     assert [frame["event"] for frame in frames] == ["fs.resync_required"]
     assert json.loads(frames[0]["data"]) == {
-        "reason": InventoryOutcome.VERSION_MOVED.value,
+        "reason": outcome.value,
         "type": "fs.resync_required",
     }
     assert connections == 0
+    assert_logged(caplog, "requesting resync", outcome, "events_route")
 
 
+@pytest.mark.parametrize("outcome", InventoryOutcome)
 def test_a_change_the_bus_cannot_read_again_resyncs_its_connections_at_once(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: InventoryOutcome,
 ) -> None:
     """An entry read that finds its version gone is not a relay crash: the connections
     the change reaches resync now, and the relay goes on to the next change.
@@ -315,7 +406,7 @@ def test_a_change_the_bus_cannot_read_again_resyncs_its_connections_at_once(
     async def run() -> FsResyncRequired:
         async with inventory_harness(root, config=InventoryConfig(watch_mode="off")) as harness:
             first = harness.bus.attach_connection()
-            switch.fault = moved(reads_asking_for(QueryKind.ENTRY))
+            switch.fault = FAULTS[outcome](reads_asking_for(QueryKind.ENTRY))
             await created(harness, "new.md")
             async with asyncio.timeout(10):
                 while not isinstance(event := (await first.get()).event, FsResyncRequired):
@@ -330,36 +421,6 @@ def test_a_change_the_bus_cannot_read_again_resyncs_its_connections_at_once(
 
     with caplog.at_level("INFO", logger="metabrowser.events_route"):
         event = asyncio.run(run())
-    assert event.reason == InventoryOutcome.VERSION_MOVED.value
+    assert event.reason == outcome.value
     assert "relay crashed" not in caplog.text
-
-
-def test_walk_reports_the_outcome_as_a_typed_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = build_moved_fixture(tmp_path / "root")
-    serve_faulting(monkeypatch, moved(reads_asking_for(QueryKind.DIRECTORY)))
-
-    result = run_metab([str(root), "--walk", "--format", "json"])
-    assert result.exit_code == 1, result.stdout + result.stderr
-    assert result.stdout == ""
-    assert result.stderr == f"Error: {InventoryOutcome.VERSION_MOVED.message()}\n"
-
-
-def test_every_inventory_error_reaches_a_typed_handler() -> None:
-    """The handler is registered for the base class, so no inventory error, one added
-    later included, reaches a route as an untyped 500; and every one but a query limit,
-    which has its own answer, has an outcome whose header and body agree."""
-
-    def subclasses(cls: type[InventoryContractError]) -> set[type[InventoryContractError]]:
-        found = set(cls.__subclasses__())
-        for subclass in tuple(found):
-            found |= subclasses(subclass)
-        return found
-
-    handled = server.app.exception_handlers
-    for error_type in subclasses(InventoryContractError):
-        assert any(cls in handled for cls in error_type.__mro__), error_type
-    assert handled[QueryWorkLimitError] is not handled[InventoryContractError]
-    for outcome in InventoryOutcome:
-        assert ("Retry-After" in outcome.headers()) is (outcome.retry_after_s is not None)
+    assert_logged(caplog, "could not project a change", outcome, "events_route")

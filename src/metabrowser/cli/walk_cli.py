@@ -17,11 +17,7 @@ import typer
 from metabrowser.cli.common import apply_log_level, cli_logging, validate_contained_path
 from metabrowser.dotenv import load_dotenv_chain as _load_dotenv_chain
 from metabrowser.errors import CLIError
-from metabrowser.inventory_engine.contract import (
-    InventoryContractError,
-    QueryWorkLimitError,
-    parse_inventory_path,
-)
+from metabrowser.inventory_engine.contract import InventoryContractError, parse_inventory_path
 from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.settings import RECENT_WINDOW_SECONDS
 from metabrowser.tree_filter import TreeFilter, parse_recency, parse_types
@@ -119,12 +115,13 @@ def run_walk(
     with cli_logging():
         try:
             _run_walk(root, fmt, stream, subpath, detail, max_depth, max_files, tree_filter)
-        except QueryWorkLimitError:
-            # Not a failure to serve, and not an outcome (`inventory_outcome`).
-            raise
         except InventoryContractError as error:
+            outcome = inventory_outcome(error)
+            if outcome is None:
+                # A query limit: not a failure to serve, and not an outcome.
+                raise
             # The route's typed 503, as this command says it (inventory_outcome.py).
-            raise CLIError(inventory_outcome(error).message()) from error
+            raise CLIError(outcome.message()) from error
 
 
 def _run_walk(

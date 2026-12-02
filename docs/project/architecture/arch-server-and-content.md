@@ -58,9 +58,12 @@ bound is `503 inventory_query_limit`; every other inventory error is a `503` wit
 the outcome codes `inventory_outcome.py` defines, `inventory_version_moved` with a short
 `Retry-After` or `inventory_unavailable` with none; and a capability the active subject
 lacks is `409 unsupported_for_subject`. The inventory handler is registered for
-`InventoryContractError`, so an inventory error added later is typed too
-(`test_every_inventory_error_reaches_a_typed_handler`), and a folder’s `/api/file`
-envelope answers through it rather than through its degraded render.
+`InventoryContractError`, so an inventory error added later is typed too, and a folder’s
+`/api/file` envelope answers through it rather than through its degraded render
+(`tests/golden/cli-api-inventory-moved.txt`). It keeps the cause an unhandled error
+would have left: the request’s event-log record names the error, and an
+`inventory_unavailable` is logged as a warning with its traceback
+(`tests/test_inventory_outcome.py`).
 
 Every route reads the active subject from the source session (`get_source_session()`). A
 route that needs a folder calls `require_filesystem_hooks` or

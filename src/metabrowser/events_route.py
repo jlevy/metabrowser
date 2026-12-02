@@ -129,7 +129,7 @@ from metabrowser.inventory_engine.runtime import (
     inventory_provider_from_environment,
 )
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
-from metabrowser.inventory_outcome import inventory_outcome
+from metabrowser.inventory_outcome import InventoryOutcome, inventory_outcome
 from metabrowser.settings import (
     DEFAULT_EXECUTOR_WORKERS,
     INDEX_PROGRESS_UPDATE_FILES,
@@ -460,10 +460,11 @@ class _EventBus:
                     async with self._lock:
                         try:
                             await self._project_change(change)
-                        except QueryWorkLimitError:
-                            raise
                         except InventoryContractError as error:
-                            self._resync_unprojected(change, error)
+                            outcome = inventory_outcome(error)
+                            if outcome is None:
+                                raise
+                            self._resync_unprojected(change, outcome, error)
                     self._after = change.cursor
                     backoff = 0.5
             except asyncio.CancelledError:
@@ -473,7 +474,9 @@ class _EventBus:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
 
-    def _resync_unprojected(self, change: HostChange, error: InventoryContractError) -> None:
+    def _resync_unprojected(
+        self, change: HostChange, outcome: InventoryOutcome, error: InventoryContractError
+    ) -> None:
         """Ask the connections *change* reaches for a fresh snapshot: its rereads failed.
 
         The inventory could not answer the rereads a change needs, because its version
@@ -483,9 +486,14 @@ class _EventBus:
         relay carries on with the next change.
         """
 
-        reason = inventory_outcome(error).value
-        LOG.info("events bus: could not project a change; resync reason=%s: %s", reason, error)
-        self._forward_event(FsResyncRequired(reason=reason), change=change)
+        outcome.log(
+            LOG,
+            error,
+            "events bus: could not project a change; resync reason=%s: %s",
+            outcome.value,
+            error,
+        )
+        self._forward_event(FsResyncRequired(reason=outcome.value), change=change)
 
     async def _project_change(self, change: HostChange) -> None:
         # A fresh SSE connection always starts with a coherent snapshot. Until
@@ -773,17 +781,23 @@ async def _stream_events(
     client_str = f"{client.host}:{client.port}" if client else "?"
     try:
         snap, queue = await bus.snapshot_and_attach(scope)
-    except QueryWorkLimitError:
-        raise
     except InventoryContractError as error:
+        outcome = inventory_outcome(error)
+        if outcome is None:
+            raise
         # The snapshot assembly ran out of attempts while the version moved, or the
         # inventory is no longer served, so this connection has no coherent starting
         # point. The response has already started, so instead of failing it, ask for a
         # fresh snapshot the way every other gap does, with the outcome's code as the
         # reason: the browser reconnects with its own backoff (inventory_outcome.py).
-        LOG.info("sse: snapshot unavailable client=%s; requesting resync: %s", client_str, error)
-        reason = inventory_outcome(error).value
-        yield encode_sse(EventEnvelope(id=0, event=FsResyncRequired(reason=reason)))
+        outcome.log(
+            LOG,
+            error,
+            "sse: snapshot unavailable client=%s; requesting resync: %s",
+            client_str,
+            error,
+        )
+        yield encode_sse(EventEnvelope(id=0, event=FsResyncRequired(reason=outcome.value)))
         return
     LOG.debug(
         "sse: attached client=%s scope=%s last_id=%s conns=%d",

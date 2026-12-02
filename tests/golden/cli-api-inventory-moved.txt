@@ -24,21 +24,66 @@ status: 503
 --- stderr ---
 Error: /api/catalog returned HTTP 503
 
-# metab <ROOT>/movedroot --api '/api/file?path=docs'
+# metab <ROOT>/movedroot --api /api/rollup
 exit: 1
 --- stdout ---
-api: /api/file?path=docs
+api: /api/rollup
 status: 503
 {
-  "error": "The folder’s file list is unavailable.",
-  "code": "inventory_unavailable",
-  "retry_after_s": null
+  "error": "Files changed while this was being read.",
+  "code": "inventory_version_moved",
+  "retry_after_s": 1
 }
 --- stderr ---
-Error: /api/file?path=docs returned HTTP 503
+Error: /api/rollup returned HTTP 503
 
 # metab <ROOT>/movedroot --walk --format json
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: inventory_version_moved: Files changed while this was being read. Try again in 1s.
+
+# metab <ROOT>/closedroot --api '/api/file?path=docs'
+exit: 1
+--- stdout ---
+api: /api/file?path=docs
+status: 503
+{
+  "error": "The folder’s file list is unavailable.",
+  "code": "inventory_unavailable"
+}
+--- stderr ---
+Traceback (most recent call last):
+  <frames>
+metabrowser.inventory_engine.contract.InventoryClosedError: closed
+Error: /api/file?path=docs returned HTTP 503
+
+# metab <ROOT>/closedroot --show docs
+exit: 1
+--- stdout ---
+--- stderr ---
+Traceback (most recent call last):
+  <frames>
+metabrowser.inventory_engine.contract.InventoryClosedError: closed
+Error: docs: inventory_unavailable: The folder’s file list is unavailable.
+
+# metab <ROOT>/closedroot --api /api/recent
+exit: 1
+--- stdout ---
+api: /api/recent
+status: 503
+{
+  "error": "The folder’s file list is unavailable.",
+  "code": "inventory_unavailable"
+}
+--- stderr ---
+Traceback (most recent call last):
+  <frames>
+metabrowser.inventory_engine.contract.InventoryClosedError: closed
+Error: /api/recent returned HTTP 503
+
+# metab <ROOT>/closedroot --walk --format json
+exit: 1
+--- stdout ---
+--- stderr ---
+Error: inventory_unavailable: The folder’s file list is unavailable.

@@ -193,7 +193,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
-from metabrowser.inventory_outcome import InventoryOutcome, inventory_outcome
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -6309,15 +6309,21 @@ async def _inventory_outcome_response(
     inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
     it. `QueryWorkLimitError` has its own handler, which the application finds first
     because its class is the more specific.
+
+    The error is consumed here, so the request's event-log record would end ``failed``
+    with no cause; it is given the cause an unhandled error would have left
+    (`_end_request_span`), and the server log gets what `InventoryOutcome.log` gives.
     """
 
     if not isinstance(error, InventoryContractError):  # pragma: no cover - Starlette dispatches
         raise error
     outcome = inventory_outcome(error)
-    # A moved version is expected while files change; anything else is not while the
-    # root is served, so it is logged where the default level shows it.
-    LOG.log(
-        logging.INFO if outcome is InventoryOutcome.VERSION_MOVED else logging.WARNING,
+    if outcome is None:  # pragma: no cover - a query limit has its own handler
+        raise error
+    event_log.current().set(error=event_log.describe_error(error))
+    outcome.log(
+        LOG,
+        error,
         "inventory read failed during %s; answering 503 %s: %s",
         request.url.path,
         outcome.value,
