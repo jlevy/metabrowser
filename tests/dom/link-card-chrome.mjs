@@ -528,12 +528,9 @@ try {
       const path = decodeURIComponent(link.pathname.slice("/view/".length));
       const row = [...document.querySelectorAll(".tree-item[data-path]")].find((item) => item.dataset.path === path);
       const navIcon = row?.querySelector(".file-identity-icon");
-      const navName = row?.querySelector(".tree-item-name");
       const inline = link.querySelector(".file-identity-icon");
       const cardIcon = tip.querySelector(".link-card-mark");
-      if (!navIcon || !navName || !inline || !cardIcon) return null;
-      const label = document.createRange();
-      label.selectNodeContents(inline.nextSibling);
+      if (!navIcon || !inline || !cardIcon) return null;
       const ink = (element) => element ? getComputedStyle(element).color : null;
       const svg = inline.querySelector("svg");
       return {
@@ -541,19 +538,12 @@ try {
         iconColors: [navIcon, inline, cardIcon].map(ink),
         sizeColors: [row.querySelector(".tree-item-size"), tip.querySelector(".size")].map(ink),
         ageColors: [row.querySelector(".tree-item-age > span"), tip.querySelector("[class^=age-]")].map(ink),
-        navGap: navName.getBoundingClientRect().left - navIcon.getBoundingClientRect().right,
-        linkGap: label.getBoundingClientRect().left - inline.getBoundingClientRect().right,
       };
     })()`);
     const sameInk = (colors) => colors[0] !== null && colors.every((color) => color === colors[0]);
     check(
       "file links and their cards use the navigation icon and color",
       card?.up && fileAppearance?.sameIcon && sameInk(fileAppearance.iconColors),
-      JSON.stringify(fileAppearance),
-    );
-    check(
-      "file links use the navigation icon gap",
-      fileAppearance !== null && Math.abs(fileAppearance.linkGap - fileAppearance.navGap) < 1,
       JSON.stringify(fileAppearance),
     );
     check(
@@ -588,8 +578,9 @@ try {
         const link = [...document.querySelectorAll(".kpress-prose a")].find((element) =>
           element.querySelector("strong")?.textContent === ${JSON.stringify(label)});
         const mark = link?.querySelector(".link-destination-icon");
+        const glyph = mark?.querySelector("svg");
         const paragraph = link?.closest("p");
-        if (!mark || !paragraph) return null;
+        if (!glyph || !paragraph) return null;
         const range = document.createRange();
         const box = (node) => {
           range.selectNodeContents(node);
@@ -602,12 +593,26 @@ try {
         try {
           const word = box(link.querySelector("strong").lastChild);
           const icon = mark.getBoundingClientRect();
+          const gap = box(mark.nextSibling).left - glyph.getBoundingClientRect().right;
+          const space = document.createElement("span");
+          space.style.position = "absolute";
+          space.textContent = String.fromCodePoint(0x2009);
+          mark.parentElement.append(space);
+          const thinSpace = box(space).width;
+          space.remove();
           return { prefix: box(prefix).top, word: word.top, iconCenter: (icon.top + icon.bottom) / 2,
-            wordBottom: word.bottom, labelBottom: box(link).bottom };
+            wordBottom: word.bottom, labelBottom: box(link).bottom, gap, thinSpace };
         } finally {
           paragraph.style.inlineSize = original;
         }
       })()`);
+      check(
+        `${label}: only a thin space separates the glyph and its label`,
+        lineBoxes !== null &&
+          lineBoxes.thinSpace > 0 &&
+          Math.abs(lineBoxes.gap - lineBoxes.thinSpace) < 1,
+        JSON.stringify(lineBoxes),
+      );
       check(
         `${label}: the icon follows the first word to the next line and later words can wrap`,
         lineBoxes !== null &&

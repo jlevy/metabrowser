@@ -1500,7 +1500,8 @@ console line or an error’s own text is not held to it.
 An icon that identifies a link’s destination goes before its label in reading order.
 The icon stays on the same line as the adjacent label text.
 The rest of the link wraps with the surrounding prose.
-Inline labels, link cards, and navigation rows use the same icon gap.
+Inline icons use their glyph’s natural width and a thin space beside the label.
+Link cards use the navigation row’s icon gap.
 A resolved file link, its tooltip, and the file’s navigation row use the same file-type
 glyph and theme-aware color.
 The icon is hidden from assistive technology, and the link keeps its authored label and
