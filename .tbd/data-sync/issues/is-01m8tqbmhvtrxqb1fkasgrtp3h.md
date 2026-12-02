@@ -5,7 +5,7 @@ title: "Metabrowser CLI: audit and clean the repository cache"
 kind: feature
 status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-01-cache-cleanup-cli.md
 refs:
   - kind: pr
@@ -25,11 +25,22 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-02T06:34:03.706Z
-updated_at: 2026-12-02T21:17:45.735Z
+updated_at: 2026-12-02T21:24:34.481Z
 started_at: 2026-12-02T06:55:20.207Z
 ---
 Implement the reviewed local cache inventory and explicit cleanup workflow, retain safe behavior with active or older clients, and ship end-to-end CLI goldens plus low-disk guidance in the Metabrowser skill.
 
 ## Notes
 
-Cache implementation and follow-ups are committed on codex/cache-cleanup-cli at cbce47c0a27c65238af3eeefc67965b418a611e9. Astra reviewed deletion safety, locking, interruption and retry, and performance. The isolated CLI smoke preserved Recent and reacquired the mirror from the saved URL. Local pre-push verification is being retried after fixture worker timeouts. Publish the guided PR only after the branch push succeeds. The live cache has only had a read-only inventory.
+Guided pull request #1018 contains the cache implementation and follow-ups.
+Astra reviewed deletion safety, locking, interruption, retry, and performance.
+All six guide steps were validated through the CLI. The isolated CLI smoke
+preserved Recent and reacquired the mirror from the saved URL.
+
+The f04-capable development CLI opened the existing cache. The upgrade
+guidance is covered by the CLI transcript and Doctor tests. The root-kind
+Chrome test, which accidentally advanced the live cache, now uses its own
+fixture cache. The fixed test left a disposable f03 cache unchanged.
+
+The live cleanup preview reported about 5.9 GiB of cache data. The browser
+session opened for user review retains a cache-use lease.
