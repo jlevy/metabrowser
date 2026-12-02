@@ -1,7 +1,8 @@
 // The whole pipeline in one command, from one scenario file: setup when the demo cache is
 // missing, then a filmed take, the render, and the checks. It stops at the first step that
 // fails, so a video that fails `verify` is left beside its verdict rather than passed off
-// as good.
+// as good. A failed `verify` is the start of the review, not the end of the run: README.md,
+// "Review a Take", says how each failure is traced and fixed.
 //
 //   node explorations/gui-demo/make.mjs [SCENARIO] [--check] [--setup] [--github live|cache]
 //     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame] [--out NAME]
@@ -107,6 +108,11 @@ for (const [script, args] of steps) {
   });
   if (result.status !== 0) {
     console.error(`${script} failed (exit ${result.status ?? result.signal}); stopping`);
+    if (script === "verify.mjs") {
+      console.error(
+        'each failure is a defect to trace and fix in the app: README.md, "Review a Take"',
+      );
+    }
     process.exit(result.status ?? 1);
   }
 }

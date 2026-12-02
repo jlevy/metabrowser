@@ -98,6 +98,53 @@ Rerunning `setup.mjs` recreates all of it.
 `.venv/bin/metab`, so a branch’s server can be filmed or audited before it merges.
 Takes never touch the developer’s own cache, configuration, or recent targets.
 
+## Review a Take
+
+A take is also a review of the app: it walks a person’s path through the real product,
+so whatever makes that path look slow or unfinished shows up in it.
+Making a video has three parts: film, review, and fix.
+A video is done only when the review finds nothing.
+
+1. **Film.** Run `make.mjs --setup`, which fills the cache and films right after.
+   Run them back to back because the Pulls landing target is the newest open pull
+   request, so a cache filled earlier can miss it.
+   While a take runs, don’t push to the repository the scenario browses.
+
+2. **Read `verify`.** Check `loading` first.
+   It lists every busy state the film shows (a placeholder, a spinner, a pending count),
+   with its step, how long it showed, and when.
+   On the happy path, after the first load, nothing should ever show as loading:
+   everything a person goes on to open should already have been read ahead.
+   Treat each entry as a defect in the app, not the film.
+   Don’t hide it with a longer hold or a quieter `busy` list.
+   `holds` is the same rule applied only to the pauses.
+   `waits` reports each step’s ready time, and a long one is the same kind of defect
+   even when nothing showed as busy.
+   `node explorations/gui-demo/audit.mjs --take DIR` breaks each step down further: its
+   busy states, and each read the page made again.
+
+3. **Watch the frames.** Step through the MP4 around each step.
+   A check cannot judge everything: a flash, a jump, text in the wrong place, or a
+   caption that says the wrong thing.
+
+4. **Trace each defect to its cause.** Is it a read the page made late, when it could
+   have read ahead (client)?
+   Or a read that was ready but slow to answer (server)?
+   For the server, profile a fresh `metab` serving the demo home and compare the first
+   call with the second.
+   A first call that is slow is a cold cost in that process, such as a lazy import, a
+   validator build, or a child process starting, that the server can pay before anyone
+   asks. `profile_metab.py` runs one under cProfile and says how to profile one request.
+
+5. **Fix in parallel.** Defects with different causes are independent fixes.
+   Give each one its own branch and agent, stacked on the app’s branch under test.
+   Point `GUI_DEMO_METAB` at a fix’s worktree to film it before it merges.
+   Never edit the worktree a running take serves.
+   It serves the browser files from source, so an edit made mid-take changes the film.
+
+6. **Refilm** after the fixes, and repeat until `verify` passes every check and the
+   frames look clean.
+
 ## Layout
 
 | Path | Holds |
@@ -114,6 +161,7 @@ Takes never touch the developer’s own cache, configuration, or recent targets.
 | `corpus.mjs` | The application half: the corpus, the demo home, and the server |
 | `take.mjs`, `render.mjs`, `verify.mjs`, `setup.mjs`, `make.mjs` | The pipeline |
 | `audit.mjs` | The loading audit, over a take’s `busy` and `fetch` records |
+| `profile_metab.py` | `metab` under cProfile, for tracing a slow first request to its cause |
 | `exp*.mjs`, `native-pairs.mjs`, `results/` | The experiments and their committed results |
 | `tests/` | Tests of the pure core, run by `make test` (`tests/test_gui_demo_js.py`, `tests/test_gui_demo_softschema.py`) |
 

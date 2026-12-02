@@ -89,6 +89,9 @@ scenario:
       hold: 0.1
     - type: "974"
       wait: "palette.selected(#974)"
+      # A reader looks at the match before Enter, and the page it opens is warmed meanwhile
+      # (Quick Search's `pickPull`), so it draws its guide at once.
+      hold: 0.5
     - key: Enter
       wait: pull.header(974)
       hold: 1.0
