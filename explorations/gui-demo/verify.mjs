@@ -16,7 +16,7 @@
 // | `holds` | 4 | no hold shows a busy state (targets.yaml, `busy`) |
 // | `loading` | 4 | nothing filmed shows a busy state, in a wait, a hold, or the tail |
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
-// | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
+// | `cursor` | 6 | the page saw one press for each click step, and at each press's frame the modelled and drawn cursor's tip is inside the target's rectangle; with no click and no press, not applicable |
 // | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read; with overlays off, none is drawn |
 // | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths, outside the scenario's allowed strings, which never pass a path |
 // | `delivery` | 10 | the web MP4 has the level, pixel format, and color tags its profile sets |
@@ -286,13 +286,30 @@ const toStage = (rect, frame, zoom) => ({
 });
 
 /**
+ * Whether the cursor, modelled and drawn, is on its target at each press.
+ *
+ * A take that clicks nothing, no click step and no press the page saw, has nothing to
+ * check: it passes, and its summary says the check did not apply. A take with a click
+ * step must show the page one press for each, so a click the track lost fails rather
+ * than leaving nothing to check.
  * @param {import("./core/track.mjs").TrackRecord[]} records
  * @param {import("./core/overlays.mjs").StageData} data @param {any[]} composite
  * @param {number} fps
  * @returns {Check}
  */
-function checkCursor(records, data, composite, fps) {
+export function checkCursor(records, data, composite, fps) {
+  const clicks = ofKind(records, "step").filter(
+    (step) => step.phase === "begin" && step.verb === "click",
+  );
   const presses = ofKind(records, "input").filter((input) => input.type === "mousedown");
+  if (clicks.length === 0 && presses.length === 0) {
+    return {
+      name: "cursor",
+      ok: true,
+      summary: "not applicable: no clicks to check, as the scenario has no click step",
+      details: [],
+    };
+  }
   /** @type {string[]} */
   const details = [];
   for (const press of presses) {
@@ -322,10 +339,15 @@ function checkCursor(records, data, composite, fps) {
       }
     }
   }
+  // A press's two misses, modelled and drawn, share the text before the first comma.
+  const onTarget = presses.length - new Set(details.map((line) => line.split(",")[0])).size;
+  if (presses.length !== clicks.length) {
+    details.unshift(`${clicks.length} click steps, and the page saw ${presses.length} presses`);
+  }
   return {
     name: "cursor",
-    ok: details.length === 0 && presses.length > 0,
-    summary: `${presses.length} clicks, the cursor on its target at ${presses.length - new Set(details.map((line) => line.split(",")[0])).size}`,
+    ok: details.length === 0,
+    summary: `${presses.length} clicks, the cursor on its target at ${onTarget}`,
     details,
   };
 }

@@ -6,7 +6,13 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { CAPTION_SECONDS, captionMinSeconds } from "../core/composition.mjs";
 import { CORPUS } from "../corpus.mjs";
-import { checkCaptions, checkLoading, hygieneBreaks, hygieneRules } from "../verify.mjs";
+import {
+  checkCaptions,
+  checkCursor,
+  checkLoading,
+  hygieneBreaks,
+  hygieneRules,
+} from "../verify.mjs";
 
 /** @param {number} step @param {number} t @param {number} end */
 const step = (step, t, end) => [
@@ -165,5 +171,53 @@ describe("hygieneBreaks", () => {
 
   test("mask only the exact string, so a near copy still fails", () => {
     assert.ok(broken(author.toUpperCase(), [author]).includes("the user name"));
+  });
+});
+
+describe("checkCursor", () => {
+  const FPS = 60;
+  const target = { t: 1, name: "tree.row(README.md)", rect: { x: 0, y: 0, w: 100, h: 20 } };
+  /** Stage data whose modelled pointer rests on the target from 0.5 s. */
+  const stage = /** @type {any} */ ({
+    duration: 3,
+    window: { width: 400, height: 300, scale: 2 },
+    pointer: [{ t: 0.5, x: 10, y: 10 }],
+    zooms: [],
+    targets: [target],
+  });
+  /** A step's begin and end records. @param {string} verb @param {number} t */
+  const stepOf = (verb, t) => [
+    { t, kind: "step", phase: "begin", step: 0, verb, argument: "x" },
+    { t: t + 0.5, kind: "step", phase: "end", step: 0 },
+  ];
+  const press = { t: 1.2, kind: "input", type: "mousedown", trusted: true, x: 10, y: 10 };
+  /** The stage page's measurement of the drawn cursor, on the frame before the press's. */
+  const drawn = [{ frame: 70, t: 70 / FPS, tip: { x: 10, y: 10 }, window: { x: 0, y: 0 } }];
+
+  test("passes a take that clicks nothing as not applicable, saying so", () => {
+    const records = [...stepOf("key", 1), { t: 1.1, kind: "input", type: "keydown" }];
+    const check = checkCursor(records, stage, [], FPS);
+    assert.equal(check.name, "cursor");
+    assert.equal(check.ok, true);
+    assert.match(check.summary, /^not applicable: no clicks to check/);
+    assert.deepEqual(check.details, []);
+  });
+
+  test("passes a click whose cursor is on its target, modelled and drawn", () => {
+    const check = checkCursor([...stepOf("click", 1), press], stage, drawn, FPS);
+    assert.equal(check.ok, true, check.details.join("\n"));
+    assert.match(check.summary, /^1 clicks/);
+  });
+
+  test("fails a click with no drawn cursor measured", () => {
+    const check = checkCursor([...stepOf("click", 1), press], stage, [], FPS);
+    assert.equal(check.ok, false);
+    assert.match(check.details.join("\n"), /the drawn cursor is at nowhere/);
+  });
+
+  test("fails a click step whose press the page never saw", () => {
+    const check = checkCursor(stepOf("click", 1), stage, drawn, FPS);
+    assert.equal(check.ok, false);
+    assert.match(check.details.join("\n"), /1 click steps, and the page saw 0 presses/);
   });
 });
