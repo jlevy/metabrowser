@@ -82,6 +82,10 @@ page. Each subsystem document below identifies the implementation and its status
 - [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
   cache size and recorded age, preview selected removals, and clean an idle cache from
   the CLI.
+- [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
+  a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
+  repositories’ demo release paths, into one standalone toolkit that keeps demo media
+  out of Git
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
   a draft for a second, native fdu provider built after fdu’s own fixes land, with no
   compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
@@ -266,6 +270,11 @@ page. Each subsystem document below identifies the implementation and its status
 
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
+
+- [Scripted demo videos of the Metabrowser GUI](research/research-2026-11-29-gui-demo-videos.md):
+  how others film macOS and web GUIs, ten design questions answered, code sharing with
+  fdu’s cli-animate, and a spike plan for one demo toolkit with terminal, web, and macOS
+  backends
 
 - [Tables over folders of SoftSchema records](research/research-2026-11-26-softschema-collection-tables.md):
   the SoftSchema format, how real knowledge bases lay out records and schemas, measured

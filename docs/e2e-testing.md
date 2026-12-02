@@ -373,6 +373,7 @@ says why each check runs where it does.
 | `goldens and serial` | `make test-goldens`, then `make test-serial`, each in parts by `SHARD` | the same |
 | `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
+| `demo` | `make demo-check` and `make demo-audit`: every demo scenario checked offline through the vidtk submodule, and the packages vidtk runs audited ([Demo Videos](development.md#demo-videos)); the one job that checks out the submodule | every run |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
 | `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
 
