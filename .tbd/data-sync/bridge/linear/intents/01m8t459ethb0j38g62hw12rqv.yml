@@ -1,0 +1,24 @@
+created_at: 2026-12-02T00:58:32.794Z
+ops:
+  - bead_id: is-01m8nt2te92q9wrvsrsgf5gzw1
+    external_id: ccd267a9-26fc-48b4-a59a-335b418f4353
+    kind: update_issue
+    patch:
+      hold: null
+      resolution: completed
+      slot: done
+      status: closed
+  - bead_id: is-01m8nt2te92q9wrvsrsgf5gzw1
+    block: |-
+      ⟦tbd⟧
+      `mb-sdbf` · epic · closed · P1
+      Children: 2 (0 ready)
+      Bead: `tbd show mb-sdbf`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: ccd267a9-26fc-48b4-a59a-335b418f4353
+    kind: splice_description
+provider: linear
+run_id: 01m8t459ethb0j38g62hw12rqv
+type: in
