@@ -494,11 +494,9 @@
       }
       const { size, mtime, title } =
         /** @type {{size?: unknown, mtime?: unknown, title?: unknown}} */ (await response.json());
+      const documentTitle = typeof title === "string" ? title.trim() : "";
       /** @type {{bytes?: number, timestamp?: number, title?: string}} */
-      const metadata = {};
-      if (typeof title === "string" && title.trim()) {
-        metadata.title = title.trim();
-      }
+      const metadata = documentTitle ? { title: documentTitle } : {};
       if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
         metadata.bytes = size;
       }
