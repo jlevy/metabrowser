@@ -3,9 +3,9 @@ type: is
 id: is-01m8wd8s1yd4pde800sf82mzmc
 title: Eliminate the stale ellipsis for stack child loading in navigation
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 6
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1023
@@ -16,11 +16,15 @@ dependencies: []
 parent_id: is-01m8svjahx4e3j48a5kh608ett
 hold: null
 hold_until: null
-review: pending
-review_changed_at: 2026-12-02T22:44:50.647Z
+review: null
+review_changed_at: 2026-12-02T23:16:58.355Z
 created_at: 2026-12-02T22:16:13.112Z
-updated_at: 2026-12-02T23:03:40.479Z
+updated_at: 2026-12-02T23:16:58.355Z
 started_at: 2026-12-02T22:35:10.144Z
+closed_at: 2026-12-02T23:16:58.355Z
+close_reason: null
+resolution: null
+duplicate_of: null
 ---
 A live native window shows an ellipsis under a stack for minutes. Trace the stack member/file comparison state and which renderer draws the placeholder. Use the shared delayed progress indicator while work is running, with a typed retryable terminal state when the operation cannot proceed. Verify the live case independently of the earlier admission fix.
 

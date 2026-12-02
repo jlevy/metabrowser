@@ -3,9 +3,9 @@ type: is
 id: is-01m8svjahx4e3j48a5kh608ett
 title: GitHub stack navigation stays loading when member refresh does not start
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 10
+version: 11
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1023
@@ -20,11 +20,15 @@ child_order_hints:
   - is-01m8wd8s1yd4pde800sf82mzmc
 hold: null
 hold_until: null
-review: pending
-review_changed_at: 2026-12-02T22:44:50.634Z
+review: null
+review_changed_at: 2026-12-02T23:16:58.315Z
 created_at: 2026-12-01T22:28:22.713Z
-updated_at: 2026-12-02T23:03:40.818Z
+updated_at: 2026-12-02T23:16:58.315Z
 started_at: 2026-12-01T22:28:45.969Z
+closed_at: 2026-12-02T23:16:58.313Z
+close_reason: null
+resolution: null
+duplicate_of: null
 ---
 First opening a stack’s changed files leaves cold member requests in an automatic no-op refresh loop. Load missing members using the same rules as the stack page and terminate waiting when further background work cannot yield a comparison.
 
