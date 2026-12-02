@@ -151,6 +151,9 @@ const CORE_BATCH_SIZE = 8;
 // timeout is above all of these: an answer given up on is work thrown away and asked
 // for again. A reader's next viewport aborts a visible batch sooner. A background batch
 // is aborted by any visible one, so its timeout only ends a server that never answers.
+// Cache-only row and stack summaries use the visible bound too; their read costs are
+// recorded in row-lines.js and stack-lines.js. Their deadline is a child signal, so an
+// expired read settles as a failure without cancelling the lane or blocking its next read.
 const CORE_VISIBLE_TIMEOUT_MS = 10000;
 const CORE_BACKGROUND_TIMEOUT_MS = 30000;
 // A release clears ownership in memory, reading no disk.
@@ -6396,7 +6399,7 @@ export function mountPullsPanel(container, ctx, mb) {
       : createStackLines({
           read: (number, readSignal) =>
             request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
-              signal: readSignal,
+              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
             }),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
@@ -6417,7 +6420,7 @@ export function mountPullsPanel(container, ctx, mb) {
       : createRowLines({
           read: (numbers, readSignal) =>
             request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: readSignal,
+              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
             }),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
