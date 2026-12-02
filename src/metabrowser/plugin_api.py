@@ -61,6 +61,7 @@ from metabrowser.source import (
     source_capabilities,
     stat_content,
 )
+from metabrowser.storage_lease import bound_cache_worker
 from metabrowser.table_source import (
     MAX_SAFE_INTEGER,
     TABLE_CARD_MAX_FIELDS,
@@ -308,6 +309,7 @@ __all__ = [
     "TableSourceError",
     "UnsupportedSourceCapabilityError",
     "blob_cell",
+    "bound_cache_worker",
     "coerce_filter_value",
     "content_generation",
     "create_parser",

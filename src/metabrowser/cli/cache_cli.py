@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import typer
 
 from metabrowser.cache.identity import is_slug, is_store_key
-from metabrowser.cache.maintenance import (
+from metabrowser.cli.cache_maintenance import (
     CacheMaintenanceError,
     CacheResult,
     CleanupResult,

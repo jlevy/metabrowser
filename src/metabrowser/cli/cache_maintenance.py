@@ -1,4 +1,4 @@
-"""Read-only cache inventory and explicit, restartable local cleanup."""
+"""Local CLI cache inventory and explicit, restartable cleanup."""
 
 from __future__ import annotations
 

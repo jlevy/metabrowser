@@ -38,8 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
-from metabrowser.plugin_api import register_root_callback
-from metabrowser.storage_lease import bound_cache_worker
+from metabrowser.plugin_api import bound_cache_worker, register_root_callback
 
 from . import claude, codex
 from .model import (

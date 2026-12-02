@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from metabrowser.cache import maintenance
-from metabrowser.cache.maintenance import CacheMaintenanceError, cache_cleanup, cache_inventory
 from metabrowser.cache.paths import source_directory, store_directory
 from metabrowser.cache.records import CacheLayout, StoreLender
+from metabrowser.cli import cache_maintenance
+from metabrowser.cli.cache_maintenance import CacheMaintenanceError, cache_cleanup, cache_inventory
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     ensure_private_directory,
@@ -59,7 +59,7 @@ def test_admission_retries_an_interrupted_untagged_cache(
         raise OSError("interrupted after staging the cache tag")
 
     with monkeypatch.context() as interrupted:
-        interrupted.setattr(maintenance, "write_admitted_layout", interrupt)
+        interrupted.setattr(cache_maintenance, "write_admitted_layout", interrupt)
         first = cache_cleanup(home, all_entries=True, apply=True, admit_legacy=True)
     assert first["status"] == "incomplete"
     assert not plugin.exists()

@@ -280,7 +280,7 @@ def test_legacy_checkout_records_are_leased_during_a_server_session(
 ) -> None:
     from metabrowser.cache.layout import open_cache, read_layout
     from metabrowser.cache.locks import CACHE_USE_LOCK_PATH
-    from metabrowser.cache.maintenance import CacheMaintenanceError, cache_cleanup
+    from metabrowser.cli.cache_maintenance import CacheMaintenanceError, cache_cleanup
     from metabrowser.storage_lease import cache_use_scope
     from tests.golden_harness import isolate_cli
 

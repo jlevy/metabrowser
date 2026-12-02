@@ -1514,8 +1514,8 @@ def _find_for_acquisition(source: GitSource, home: Path) -> PublishedSource | No
         # not after a miss has asked a provider about the repository.
         open_cache(home)
         layout = read_layout(home, shared="keep")
-    retain_cache_for_read(home, layout=layout)
     if layout is not None:
+        retain_cache_for_read(home, layout=layout)
         found = _find_published(source, home)
         if found is not None:
             if config_missing:
