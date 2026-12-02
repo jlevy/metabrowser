@@ -9,9 +9,8 @@ Nothing is implemented.
 The plan builds on the GUI demo toolkit stack (#979, #987, #989), which the epic
 `mb-qzgp` lands first.
 The bead for this plan is `mb-44an`. Revised for the maintainer’s correction that the
-README’s video films the whole native macOS window, title bar and border included.
-The sizes measured so far come from the Chrome take, as stand-ins until the framed take
-is measured.
+README’s video films the whole native macOS window, title bar and border included, and
+measured on that framed take.
 
 ## Overview
 
@@ -22,6 +21,11 @@ The README’s video is the quick scenario, `scenarios/quick.md`, filmed on the 
 backend with the window frame (`backend: macos`, `frame: true`,
 `output: quick-macos-frame`): the app’s own web view in a native window, filmed by
 ScreenCaptureKit, with the macOS title bar and border drawn around it.
+The video is the window alone, edge to edge, with its rounded top corners on white: no
+margin, shadow, chapter title, key badges, or captions (`video.overlays: false`).
+Overlays stay available for later videos.
+The take passes every `verify` check with no busy state shown: 25.8 s, 2400 × 1704 at 60
+fps, an 11.8 MB web MP4 and a 9.7 MB GIF.
 
 This plan makes that video part of the release that records it and puts it at the top of
 `README.md`, in place of `images/screenshot-files.jpg`. It follows the sibling
@@ -82,7 +86,7 @@ release asset as a download (`application/octet-stream` with
 
 - **Size.** fdu’s GIF is a terminal at 1234 × 922 that changes in small regions.
   Metabrowser’s quick video scrolls a rendered document and zooms the whole window, so
-  every frame changes widely: the Chrome take’s GIF is 11.3 MB against fdu’s 1.4 MB.
+  every frame changes widely: its GIF is 9.7 MB against fdu’s 1.4 MB.
 - **A Mac makes it.** The native backend runs the app’s web view in a host built from
   `apps/macos` (`apps/macos/webkit-gate/driver/Drive.swift`) and films only the host’s
   own window, through `SCShareableContent.currentProcess`, which needs no Screen
@@ -115,37 +119,30 @@ release asset as a download (`application/octet-stream` with
 
 ### Measured Sizes
 
-These are the Chrome take’s, encoded on 2026-12-01 from its lossless master (2560 ×
-1960, 60 fps, 24.0 s, 118 MB) with the toolkit’s palette and scaling settings.
-The framed take differs in size and length: a title bar, a border, and a shadow around
-the content, and the native backend’s own timing.
-Phase 1 measures it the same way and replaces this table; until then, the table ranks
-the formats against each other and the absolute sizes are stand-ins.
-GitHub reports the repository at 73,367 KB
+Encoded on 2026-12-01 from the framed take’s lossless master (2400 × 1704, 60 fps, 25.8
+s, 109 MB; branch `claude/gui-demo-native` at `1cdb439fe`) with the toolkit’s palette
+and scaling settings.
+The window is 1200 × 820 CSS pixels at scale 2, light theme, plus the native title bar,
+so 1× is 1200 × 852. GitHub reports the repository at 73,367 KB
 (`gh api repos/jlevy/metabrowser --jq .size`).
 
-| Delivery (Chrome take) | Size | Note |
+| Delivery | Size | Note |
 | --- | --- | --- |
-| Web MP4, 2560 × 1960, 60 fps, CRF 16 (the toolkit’s `web` profile) | 13.3 MB | What `verify`’s `delivery` check covers |
-| MP4, 2560 × 1960, 30 fps, CRF 18 | 10.5 MB |  |
-| MP4, 1280 × 980, 30 fps, CRF 20 | 3.7 MB |  |
-| AV1, 1280 × 980, 30 fps | 2.6 MB |  |
-| GIF, 1280 × 980, 25 fps (the toolkit’s `gif` profile) | 11.3 MB |  |
-| GIF, 1280 × 980, 20 fps | 9.7 MB |  |
-| GIF, 1280 × 980, 12.5 fps | 6.9 MB |  |
-| GIF, 960 × 735, 25 fps | 7.1 MB |  |
-| GIF, 960 × 735, 20 fps | 6.1 MB |  |
-| GIF, 800 × 613, 20 fps | 4.7 MB |  |
-| GIF, 1280 × 980, 25 fps, first 12 s only | 5.1 MB | About the first half: Overview, README, and Files |
-| Animated WebP, 1280 × 980, 25 fps, quality 80 | 4.6 MB |  |
-| Animated WebP, 1280 × 980, 20 fps, quality 75 | 3.5 MB |  |
-| Animated WebP, 1600 × 1225, 25 fps, quality 80 | 6.2 MB |  |
-| Animated WebP, 1280 × 980, lossless | 19.8 MB |  |
-| Poster still, 1280 × 980, JPEG | 0.18 MB |  |
+| Web MP4, 2400 × 1704, 60 fps, CRF 16 (the toolkit’s `web` profile) | 11.8 MB | H.264 High 5.1; what `verify`’s `delivery` check covers |
+| MP4, 2400 × 1704, 30 fps, CRF 18 | 9.2 MB |  |
+| MP4, 1200 × 852, 30 fps, CRF 20 | 3.5 MB |  |
+| GIF, 1200 × 852, 25 fps (the toolkit’s `gif` profile) | 9.7 MB |  |
+| GIF, 1200 × 852, 20 fps | 8.5 MB |  |
+| GIF, 960 × 682, 20 fps | 6.0 MB |  |
+| GIF, 800 × 568, 20 fps | 4.5 MB |  |
+| Animated WebP, 1200 × 852, 25 fps, quality 80 | 4.2 MB |  |
+| Animated WebP, 1200 × 852, 20 fps, quality 75 | 3.1 MB |  |
+| Animated WebP, 1600 × 1136, 25 fps, quality 80 | 6.0 MB |  |
+| Poster still, 1200 × 852, JPEG | 0.17 MB |  |
 
-A Chrome take leaves about 650 MB under `attic/gui-demo/`: 140 to 165 MB of frames per
-take, the 118 MB master, the 81 MB kept cache, and the deliveries.
-A framed take peaks higher, with up to 880 MB of frames before they are pruned.
+A framed take leaves its frames (163 MB after pruning), the 109 MB master, the 81 MB
+kept cache, and the deliveries under `attic/gui-demo/`, and peaks higher while it films:
+ScreenCaptureKit delivers up to 880 MB of frames before they are pruned.
 
 ## Design
 
@@ -157,27 +154,28 @@ attached to the app’s draft release before the owner approves it.
 
 #### Format and Embedding
 
-| Option | Plays without a click | README load (Chrome take) | Clone growth per re-record | Scriptable | Verdict |
+| Option | Plays without a click | README load | Clone growth per re-record | Scriptable | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| GIF in the tree at full width (fdu’s choice) | Yes | 11.3 MB | 11.3 MB | Yes | Too large; one-bit transparency cannot carry the window’s shadow |
-| GIF in the tree at 800 px, 20 fps | Yes | 4.7 MB | 4.7 MB | Yes | Text too soft for a GUI; 256 colours band the app’s tinted surfaces |
-| **Animated WebP in the tree at 1280 px, 25 fps** | **Yes** | **4.6 MB** | **4.6 MB** | **Yes** | **Chosen** |
+| GIF in the tree at full width (fdu’s choice) | Yes | 9.7 MB | 9.7 MB | Yes | Too large |
+| GIF in the tree at 800 px, 20 fps | Yes | 4.5 MB | 4.5 MB | Yes | Text too soft for a GUI; 256 colours band the app’s tinted surfaces |
+| **Animated WebP in the tree at 1200 px, 25 fps** | **Yes** | **4.2 MB** | **4.2 MB** | **Yes** | **Chosen** |
 | MP4 as a GitHub user attachment, shown as GitHub’s inline player | No: a click starts it | First frame only | None | No: an attachment is uploaded through the web page, with no API, and capped at 10 MB on free plans | Rejected as the embed |
-| Poster still linking to the video | No | 0.18 MB | 0.18 MB | Yes | Rejected: the README would lead with a still again |
-| MP4 committed in the tree | Depends on GitHub’s sanitizer | n/a | 13.3 MB | Yes | Rejected for the reason fdu gives: Git keeps every version |
+| Poster still linking to the video | No | 0.17 MB | 0.17 MB | Yes | Rejected: the README would lead with a still again |
+| MP4 committed in the tree | Depends on GitHub’s sanitizer | n/a | 11.8 MB | Yes | Rejected for the reason fdu gives: Git keeps every version |
 | Animated image as a user attachment | Yes | as its format | None | No | Rejected: not reproducible from the tree, and not checkable by a tree-only check |
 
-An animated WebP keeps the full 1280-pixel width and 25 fps in about the bytes of an
+An animated WebP keeps the full 1200-pixel width and 25 fps in fewer bytes than an
 800-pixel GIF, with full colour instead of a 256-colour palette.
-It also has a full alpha channel, so the framed window’s rounded corners and shadow can
-sit on GitHub’s page in light and dark themes alike, as the toolkit’s framed still
-(`scenarios/home.md`) already keeps its alpha.
-Phase 1 decides between that and an opaque background by measuring both.
+The window’s rounded top corners sit on white, which matches GitHub’s light theme and
+shows as two small white corners in its dark theme.
+A WebP could carry those corners on a transparent background instead, as the toolkit’s
+framed still (`scenarios/home.md`) does; that is left for later, since the video is
+filmed without a margin or shadow.
 Current browsers decode WebP, and a WebP in Markdown should render as an ordinary image,
 but this plan has not seen GitHub do so.
 The first implementation step checks it on a branch’s rendered README, on the desktop
 and mobile web, before anything else is built on it.
-If it does not hold, the fallback is a GIF on an opaque background at 960 px and 20 fps.
+If it does not hold, the fallback is the GIF at 960 px and 20 fps (6.0 MB).
 
 The README embeds it as fdu does, an image inside a link:
 
@@ -199,27 +197,24 @@ no copy of it. `releases/latest` would not work anyway: app releases are publish
 
 #### Size
 
-- **Duration.** The README copy is the whole take, the same recording as the MP4, so the
-  link opens what the image shows.
-  The quick scenario is already the short cut; on the Chrome take, a 12-second cut saved
-  about half the bytes but dropped Quick Search and pull requests, which are the point
-  of the video. A shorter video is made by editing the scenario, not by cutting the
-  delivery.
-- **Resolution.** The stage at 1×, frame included: about 1280 pixels wide for the Chrome
-  take, a little more with the border and shadow.
+- **Duration.** The README copy is the whole take, 25.8 s, the same recording as the
+  MP4, so the link opens what the image shows.
+  The quick scenario is already the short cut, and cutting the delivery would drop Quick
+  Search and pull requests, which are the point of the video.
+  A shorter video is made by editing the scenario, not by cutting the delivery.
+- **Resolution.** 1200 × 852, the window at 1×, title bar included.
   GitHub scales it down to the README column.
 - **Frame rate.** 25 fps, which divides 100, as the GIF profile’s note requires for
-  image delays. On the Chrome take, 20 fps at quality 75 measured 3.5 MB, a quarter
-  smaller; Phase 1 picks between the two by watching the pointer’s motion in each.
-- **Budget.** A constant in the new checker, `README_DEMO_MAX_BYTES`, set from the
-  framed take’s measurement with headroom and documented beside its definition with that
-  measurement. A re-record that exceeds it fails `make lint-check`. At the Chrome take’s
-  4.6 MB, a re-record grows a clone by about 6% of today’s repository, which is why
-  [Re-Recording](#re-recording) is rare.
-- **The release MP4** is the toolkit’s `web` profile unchanged (13.3 MB for the Chrome
-  take, at 2560 × 1960 and 60 fps).
-  Keeping the profile means `verify`’s `delivery` check covers exactly the bytes
-  attached.
+  image delays. 20 fps at quality 75 measured 3.1 MB, a quarter smaller; Phase 1 picks
+  between the two by watching the pointer’s motion in each.
+- **Budget.** A constant in the new checker, `README_DEMO_MAX_BYTES`, set from this
+  measurement with headroom and documented beside its definition with the table above.
+  A re-record that exceeds it fails `make lint-check`. At 4.2 MB, a re-record grows a
+  clone by about 6% of today’s repository, which is why [Re-Recording](#re-recording) is
+  rare.
+- **The release MP4** is the toolkit’s `web` profile unchanged: 2400 × 1704, 60 fps,
+  11.8 MB. Keeping the profile means `verify`’s `delivery` check covers exactly the
+  bytes attached.
 
 #### Storage
 
@@ -342,8 +337,7 @@ The epic `mb-qzgp` lands the toolkit as an exploration with its docs and status 
   a take never runs a stale host.
 - **A WebP profile.** `core/profiles.mjs` gains `webp` beside `gif`, with the settings
   and the measurement that set them recorded beside the constant, and `verify`’s
-  `delivery` check covers it: dimensions, frame rate, loop, alpha, and that it is
-  animated.
+  `delivery` check covers it: dimensions, frame rate, loop, and that it is animated.
 - **One set of hygiene rules.** `verify`’s `hygiene` check also runs every dump of
   visible text through `devtools/public_hygiene.py`’s rules, called as a module, not
   copied, so a private name or private issue prefix fails a take exactly as it fails a
@@ -410,10 +404,8 @@ Phase 1 needs the toolkit stack landed.
 
 ### Phase 1: Graduate the Toolkit
 
-- [ ] Measure the framed take as the Chrome take was measured, and replace
-  [Measured Sizes](#measured-sizes).
 - [ ] Render a WebP from the framed take on a scratch branch and confirm the README
-  shows and animates it on github.com, desktop and mobile web, with and without alpha.
+  shows and animates it on github.com, desktop and mobile web, in both themes.
   If it does not, switch the plan to the GIF fallback before going on.
 - [ ] Move the pipeline to `devtools/gui-demo/`, leaving the experiments in
   `explorations/gui-demo/`; update the toolkit README, the research brief’s links, and
@@ -466,11 +458,9 @@ is public.
 
 ## Open Questions
 
-1. **WebP or GIF.** The plan picks an animated WebP (4.6 MB at 1280 px, 25 fps on the
-   Chrome take) over a GIF (11.3 MB at the same size, 4.7 MB at 800 px and 20 fps),
-   pending the check that GitHub shows it.
-   A WebP can also carry the window’s shadow on a transparent background.
-   fdu ships a GIF. Is a WebP acceptable?
+1. **WebP or GIF.** The plan picks an animated WebP (4.2 MB at 1200 px, 25 fps) over a
+   GIF (9.7 MB at the same size, 4.5 MB at 800 px and 20 fps), pending the check that
+   GitHub shows it. fdu ships a GIF. Is a WebP acceptable?
 2. **Which release carries it.** The plan attaches the video to the macOS app’s release,
    which is already built on a Mac and drafted before publication.
    Would you rather it ride on the CLI’s release, which would then go tag, draft,
@@ -480,7 +470,7 @@ is public.
    the browser, and the README link to that instead?
    It is a manual browser upload each time.
 4. **When to re-record.** The plan re-records only in an app release that changes what
-   the video shows, to limit clone growth (about 4.6 MB each on the Chrome take).
+   the video shows, to limit clone growth (about 4.2 MB each).
    Would you rather re-record every app release?
 5. **A failing take at release time.** The plan keeps the previous recording and files
    beads rather than blocking the release.
