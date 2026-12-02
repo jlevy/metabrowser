@@ -74,7 +74,7 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
-- [One demo toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
+- [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
   a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
   repositories’ demo release paths, into one standalone toolkit that keeps demo media
   out of Git
