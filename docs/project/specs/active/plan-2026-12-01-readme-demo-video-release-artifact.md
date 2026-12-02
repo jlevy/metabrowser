@@ -24,12 +24,14 @@ ScreenCaptureKit, with the macOS title bar and border drawn around it.
 The video is the window alone, edge to edge, with its rounded top corners on white: no
 margin, shadow, chapter title, key badges, or captions (`video.overlays: false`). The
 take passes all nine `verify` checks with no busy state shown: 25.8 s, 2400 × 1704 at 60
-fps, an 11.8 MB web MP4, an 8.4 MB animated WebP, and a 15.4 MB GIF, both at 50 fps.
+fps, an 11.8 MB web MP4, a 9.5 MB animated WebP at the capture’s 60 fps, and a 15.4 MB
+GIF at 50 fps, the most a GIF plays.
 
 This plan puts that video at the top of `README.md`, in place of
 `images/screenshot-files.jpg`, **without adding any of its files to the repository**.
-The animated WebP the README shows, the GIF that browsers without WebP fall back to, and
-the MP4 the image links to are all assets of a GitHub release.
+The animated WebP the README shows, the GIF that browsers without WebP fall back to, the
+still PNG a reader who asks for reduced motion sees, and the MP4 linked below the image
+are all assets of a GitHub release.
 The tree keeps only a small declaration of their names, sizes, and SHA-256 digests, and
 the README names the tagged release in each URL. It follows the sibling repository fdu,
 which declares its MP4 by digest and attaches it with `make release-demo`, and goes one
@@ -95,12 +97,14 @@ Verified on 2026-12-01:
   `img-src` but not in `media-src`.
 - Chromium shows a GIF served with exactly those headers in an `<img>`: the 50 fps GIF
   loaded at 1200 × 852 from a local server sending `application/octet-stream` and
-  `attachment`, because browsers sniff image formats in `<img>`. Chromium, Gecko, and
-  WebKit sniff WebP the same way in their decoders; Phase 2 tests the WebP as the GIF
-  was tested before its declaration is committed.
-- GitHub keeps `<picture>` and `<source type>` in a README, wrapped in its own
-  `<themed-picture>`, and removes a `<video>` that points at a release asset; it never
-  autoplays a video.
+  `attachment`, because browsers sniff image formats in `<img>`. On 2026-12-02 Chromium
+  showed the 60 fps WebP from the same server the same way, in a bare `<img>` and as a
+  `<picture>` source; Safari’s check is in Phase 2. A `<picture>` chooses its source by
+  format support, not by a failed load, so the GIF does not cover a browser that
+  supports WebP but refuses one served as a download.
+- GitHub keeps `<picture>`, `<source type>`, and `<source media>` in a README, wrapped
+  in its own `<themed-picture>`, and removes a `<video>` that points at a release asset;
+  it never autoplays a video.
 
 So **an image can be embedded from a release, and a video can only be linked**: a
 `<video>` cannot play a release asset on github.com, and a click on the MP4 link
@@ -127,7 +131,7 @@ guide assumed it could not (“an image shown inline cannot come from one”).
   Latest, mutable, with no assets.
 - **Assets.** An app release attaches exactly the disk image and its checksum today:
   `release_facts` in `apps/macos/scripts/check-release-lib.sh` refuses anything else.
-  It must admit the demo’s three files.
+  It must admit the demo’s four files.
 - **The film shows the README.** The quick scenario’s second chapter opens `README.md`
   from the filmed commit.
   Once the README leads with the demo, every take films the previous demo playing inside
@@ -151,9 +155,11 @@ so 1× is 1200 × 852.
 | GIF, 1200 × 852, 50 fps (the toolkit’s `gif` profile) | 15.4 MB | 15,352,200 bytes; 2 cs, the shortest GIF delay browsers play as encoded |
 | GIF, 1200 × 852, 33⅓ fps | 12.3 MB | 3 cs |
 | GIF, 1200 × 852, 25 fps | 9.7 MB | The `gif` profile before commit `3a8fc7984` on pull request #989 |
-| **Animated WebP, 1200 × 852, 50 fps, quality 90** | **8.4 MB** | 8,363,864 bytes, 371 frames, libwebp_anim; the README’s image |
+| **Animated WebP, 1200 × 852, 60 fps, quality 90** | **9.5 MB** | 9,524,316 bytes, 433 stored frames (libwebp_anim merges unchanged ones), encoded in 46 s; the README’s image |
+| Animated WebP, 1200 × 852, 50 fps, quality 90 | 8.4 MB | 8,363,864 bytes, 371 frames; the first choice, before the maintainer asked for the higher rate |
 | Animated WebP, 1200 × 852, 50 fps, quality 80 | 6.2 MB | No visible fringing on UI text either, but less margin |
 | Animated WebP, 1200 × 852, 50 fps, lossless | 26.2 MB | Rejected: larger than the GIF |
+| **Still, the first frame, 1200 × 852, PNG** | **0.48 MB** | 484,377 bytes; the README’s image under reduced motion |
 | Poster still, 1200 × 852, JPEG | 0.17 MB |  |
 
 A framed take leaves its frames (163 MB after pruning), the 109 MB master, the 81 MB
@@ -175,7 +181,7 @@ opens the README.
 
 | Option | Plays without a click | README load | Repository cost | Verdict |
 | --- | --- | --- | --- | --- |
-| **Animated WebP on the release, 1200 px, 50 fps, quality 90, with the GIF as its fallback** | **Yes** | **8.4 MB** | **None** | **Chosen: about half the GIF, true colour, and shown by every current browser** |
+| **Animated WebP on the release, 1200 px, 60 fps, quality 90, with the GIF as its fallback** | **Yes** | **9.5 MB** | **None** | **Chosen: about 60% of the GIF’s bytes at a higher frame rate, true colour, and shown by every current browser** |
 | GIF alone on the release, 1200 px, 50 fps (the toolkit’s `gif` profile) | Yes | 15.4 MB | None | Kept as the fallback only: nearly twice the bytes, and 256 colours a frame |
 | GIF or WebP committed in the tree (fdu’s choice) | Yes | as above | Each re-record grows every clone for good | Rejected: the maintainer wants no demo media in the repository |
 | MP4 as a GitHub user attachment, shown as GitHub’s inline player | No: a click starts it | First frame only | None | Rejected: an attachment is uploaded through the web page, with no API, and capped at 10 MB on free plans |
@@ -184,19 +190,26 @@ opens the README.
 
 The WebP is lossy at quality 90 with 4:2:0 chroma; on a crop of the first keyframe the
 UI text shows no visible fringing at quality 80 or 90, and 90 keeps the margin.
+At 60 fps the WebP keeps every captured frame; a GIF cannot, since browsers play a delay
+under 2 cs as 10 cs, so the fallback stays at 50 fps.
 The toolkit has no WebP profile yet, so this recording’s WebP was encoded from its
 master by hand; the profile arrives with vidtk (#1014). The publish path takes the files
 it is given. The window’s rounded top corners sit on white, which matches GitHub’s light
 theme and shows as two small white corners in its dark theme.
 
-The README embeds a `<picture>` inside a link, every URL naming the tag:
+The README embeds a `<picture>` and links the MP4 on its own line below it, every URL
+naming the tag:
 
 ```html
-<a href="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.mp4"><picture><source srcset="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.gif" alt="Metabrowser’s macOS app opening a folder’s overview, a document, a file, Quick Search, and a pull request’s changes"></picture></a>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.gif" alt="Metabrowser’s macOS app opening a folder’s overview, a document, a file, Quick Search, and a pull request’s changes"></picture>
 
-*Metabrowser on its own repository, in the macOS app, recorded in real time.
-Click for the full-resolution video.*
+[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.mp4)
+*Metabrowser on its own repository, in the macOS app, recorded in real time.*
 ```
+
+A browser takes the first `<source>` that matches, so the reduced-motion still comes
+first.
+The link is not around the picture: a click on the image would download the video.
 
 The caption says what the film is: the app’s web view in a native window, which is what
 the app runs. Phase 2 settles its exact words against what the host draws.
@@ -210,8 +223,8 @@ need not hold the demo, and app releases are published with `--latest=false`.
 
 | Where | What |
 | --- | --- |
-| `images/metabrowser-demo.json` | The declaration, a JSON object with exactly `release` (the tag, such as `v0.15.0` or `macos-v0.1.0`) and `assets`, which holds exactly `webp`, `gif`, and `video`, each with exactly `name`, `size`, and `sha256` (lowercase hex); anything else is refused |
-| The release named by `release` | `metabrowser-demo.webp`, `metabrowser-demo.gif`, and `metabrowser-demo.mp4`, attached once |
+| `images/metabrowser-demo.json` | The declaration, a JSON object with exactly `release` (the tag, such as `v0.15.0` or `macos-v0.1.0`) and `assets`, which holds exactly `webp`, `gif`, `still`, and `video`, each with exactly `name`, `size`, and `sha256` (lowercase hex); anything else is refused |
+| The release named by `release` | `metabrowser-demo.webp`, `metabrowser-demo.gif`, `metabrowser-demo.png`, and `metabrowser-demo.mp4`, attached once |
 | `attic/gui-demo/` | The take, the master, and the deliveries until they are attached; git ignores it |
 
 `images/screenshot-files.jpg` goes when the README’s demo arrives: only the README uses
@@ -224,29 +237,30 @@ them:
 
 ```shell
 make release-demo RELEASE=v0.15.0 \
-  DEMO_WEBP=attic/gui-demo/quick-macos-frame.webp \
+  DEMO_WEBP=attic/gui-demo/quick-macos-frame.60fps-q90.webp \
   DEMO_GIF=attic/gui-demo/quick-macos-frame.gif \
+  DEMO_STILL=attic/gui-demo/quick-macos-frame.still.png \
   DEMO_VIDEO=attic/gui-demo/quick-macos-frame.mp4
 make demo-check                                  # offline; part of make lint-check
 make demo-check-release                          # online: the release holds the declared bytes
 ```
 
-`make release-demo` checks each file’s format (a WebP `RIFF` header, a GIF header, an
-MP4 `ftyp` box) and computes its size and SHA-256. It attaches to the release the tag
-names, draft or published, and never creates, publishes, or deletes a release.
-It refuses a release that already holds an asset of that name with other bytes, since it
-never passes `--clobber`; one that already holds the same bytes is left as it is.
-It uploads with `gh release upload`, then reads the release back and requires GitHub’s
-recorded size and `sha256:` digest to match before it writes the declaration and points
-the README’s demo URLs at the release.
+`make release-demo` checks each file’s format (a WebP `RIFF` header, a GIF header, a PNG
+signature, an MP4 `ftyp` box) and computes its size and SHA-256. It attaches to the
+release the tag names, draft or published, and never creates, publishes, or deletes a
+release. It refuses a release that already holds an asset of that name with other bytes,
+since it never passes `--clobber`; one that already holds the same bytes is left as it
+is. It uploads with `gh release upload`, then reads the release back and requires
+GitHub’s recorded size and `sha256:` digest to match before it writes the declaration
+and points the README’s demo URLs at the release.
 A refused or interrupted upload is recovered with `gh release delete-asset` and a rerun,
 which works on a draft and on a published release that is not immutable.
 
 `make demo-check` runs in `make lint-check` on any machine, without the network:
 
 - the declaration, when present, parses strictly;
-- the README holds exactly one embed, the `<picture>` above, whose link, source, and
-  fallback are the declared assets’ URLs on the declared release;
+- the README holds exactly one `<picture>` as above, whose sources and fallback are the
+  declared images’ URLs on the declared release, and names the MP4’s URL exactly once;
 - the README names no other `metabrowser-demo` release asset, and none at all when no
   declaration is committed.
 
@@ -278,7 +292,7 @@ else about it.
 
 Nothing about an app release stops it holding the demo, except its own asset check:
 `release_facts` requires exactly the disk image and its checksum.
-It now also admits the demo’s three files, all or none, and leaves their bytes to
+It now also admits the demo’s four files, all or none, and leaves their bytes to
 `make demo-check-release`, so the app’s check keeps owning the image and the demo’s
 check owns the demo.
 
@@ -357,7 +371,7 @@ filming machine’s paths, user, and host.
 | --- | --- | --- |
 | `devtools/demo_video.py` | `publish`, `check`, and `check --release` | Stacked pull request |
 | `Makefile` | `release-demo`, `demo-check` (in `lint-check`), `demo-check-release` | Stacked pull request |
-| `apps/macos/scripts/check-release-lib.sh` | `release_facts` admits the demo’s three files, all or none | Stacked pull request |
+| `apps/macos/scripts/check-release-lib.sh` | `release_facts` admits the demo’s four files, all or none | Stacked pull request |
 | `tests/test_demo_video.py`, `apps/macos/scripts/test-release-logic.sh` | The declaration, the README check, the publish path with a stand-in `gh`, and the app check’s new case | Stacked pull request |
 | [Publishing](../../../publishing.md) | The demo steps of an app release | Stacked pull request |
 | `README.md`, `images/` | The demo’s embed and declaration replace `screenshot-files.jpg` | Phase 2 |
@@ -381,13 +395,15 @@ apply.
 
 ### Phase 2: The First Recording, on `v0.15.0`
 
-- [x] Choose the format: an animated WebP at quality 90, the GIF as its fallback, linked
-  to the MP4.
+- [x] Choose the format: an animated WebP at 60 fps and quality 90, the GIF as its
+  fallback, a still for reduced motion, and the MP4 linked below the picture.
 - [x] Run the public-hygiene rules over the take’s visible text.
-- [ ] Test that Chromium and Safari show the WebP in an `<img>` when it is served as
-  `application/octet-stream` with `attachment`.
-- [ ] With the maintainer’s yes, `make release-demo RELEASE=v0.15.0` with the take’s
-  WebP, GIF, and MP4, then `make demo-check-release`.
+- [x] Chromium shows the WebP and the GIF in an `<img>` and a `<picture>` when they are
+  served as `application/octet-stream` with `attachment` (2026-12-02).
+- [ ] Safari, the same test.
+- [ ] With the maintainer’s yes, delete the test upload’s 50 fps `metabrowser-demo.webp`
+  from `v0.15.0` with `gh release delete-asset`, run `make release-demo RELEASE=v0.15.0`
+  with the take’s WebP, GIF, still, and MP4, then `make demo-check-release`.
 - [ ] Confirm on github.com that the release’s WebP renders in an `<img>`, then a pull
   request commits the declaration and the README’s embed in place of
   `images/screenshot-files.jpg`.
@@ -396,8 +412,10 @@ apply.
 ### Phase 3: Re-Recording with vidtk
 
 - [ ] Once vidtk (#1014) can film the quick scenario with its WebP profile, host build
-  check, and hygiene rules in `verify`, re-record in the next release that changes what
-  the video shows, and attach it as [Which Release](#which-release) says.
+  check, and hygiene rules in `verify`, and makes this plan’s format choices its
+  defaults, with GitHub embedding documented in its own help, re-record in the next
+  release that changes what the video shows, and attach it as
+  [Which Release](#which-release) says.
 
 ## Testing Strategy
 
@@ -405,12 +423,12 @@ apply.
   mistyped field; the README check fails on a URL with another tag or asset, a missing
   embed, and a demo URL without a declaration; `publish` with a stand-in `gh` uploads
   once to a draft or a published release, leaves a release that already holds the bytes
-  alone, and refuses other bytes already attached, a file that is not a WebP, GIF, or
-  MP4, and an upload GitHub reports with another digest; `check --release` passes on a
-  published release with matching assets, and names a draft and each asset missing, not
-  uploaded, or of another size or digest.
+  alone, and refuses other bytes already attached, a file that is not a WebP, GIF, PNG,
+  or MP4, and an upload GitHub reports with another digest; `check --release` passes on
+  a published release with matching assets, and names a draft and each asset missing,
+  not uploaded, or of another size or digest.
 - `apps/macos/scripts/test-release-logic.sh`: a release with the image, its checksum,
-  and all three demo files passes `release_facts`; one with only some of them, or any
+  and all four demo files passes `release_facts`; one with only some of them, or any
   other extra, is refused.
 - `check --release` was run against fdu’s `v0.6.0` release, whose `fdu-demo.mp4` matches
   fdu’s own declaration, as a real release’s assets.
@@ -438,6 +456,12 @@ and nothing names it: the README changes only after `make demo-check-release` pa
    the README, once vidtk re-records it?
 4. **A journey audit in CI.** Should CI’s Chrome tier run the quick scenario without a
    camera on every pull request, to catch a broken selector before release time?
+5. **PyPI.** The README is the package’s long description, and PyPI’s image proxy
+   refuses an image served as `application/octet-stream`, so a release-hosted demo shows
+   as a broken image there.
+   Should the images be GitHub attachments instead, which are served as images
+   (uploading one from the command line needs gh 2.99 or later), or should the build
+   leave the demo out of the long description?
 
 ## References
 
