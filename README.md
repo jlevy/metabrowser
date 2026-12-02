@@ -10,7 +10,7 @@ Both show the same files and follow changes as they happen, even in
 [large directory trees](docs/scale-benchmark.md).
 Plugins add views for new file types.
 
-![Metabrowser’s macOS app on this repository’s home: its file tree, its file types and treemap, and its README, which shows this screenshot](images/screenshot-home.png)
+![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
 
 ## Why
 
