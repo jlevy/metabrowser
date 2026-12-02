@@ -77,8 +77,8 @@ page. Each subsystem document below identifies the implementation and its status
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
-  below it, all hosted on a release (first `v0.15.0`) and declared in the tree by
-  digest, with no media committed
+  below it, published through vidtk as content-addressed sets on a `demos` release and
+  declared in the tree by digest, with no media committed
 - [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
   cache size and recorded age, preview selected removals, and clean an idle cache from
   the CLI.
