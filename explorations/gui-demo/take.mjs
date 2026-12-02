@@ -49,7 +49,44 @@ const POINTER_START = [0.6, 0.45];
 
 /** @typedef {"chrome" | "macos"} Backend */
 
-/** @param {number} ms */
+// How often the hygiene scan reads the page's visible text while a wait or the tail runs:
+// what a wait shows, a placeholder, an error, or a path, is filmed as surely as what a hold
+// shows. Text on screen for less than this inside a wait can be missed. It is not set by a
+// measurement: no take has timed one read, an `innerText` of the page.
+const TEXT_SCAN_MS = 250;
+
+/**
+ * Run `scan` every `everyMs` while `pending` is unsettled. Settles as `pending` does,
+ * after any scan in flight ends, or rejects as soon as a scan fails.
+ * @template T
+ * @param {Promise<T>} pending @param {() => Promise<void>} scan @param {number} everyMs
+ * @returns {Promise<T>}
+ */
+export async function scanWhile(pending, scan, everyMs) {
+  let settled = false;
+  let wake = () => {};
+  const done = pending.finally(() => {
+    settled = true;
+    wake();
+  });
+  const scanning = (async () => {
+    while (!settled) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, everyMs);
+        wake = () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        };
+      });
+      if (!settled) {
+        await scan();
+      }
+    }
+  })();
+  const [result] = await Promise.all([done, scanning]);
+  return result;
+}
+
 /** Consecutive quiet samples, and the gap between them, that count a page as settled. */
 const SETTLE_SAMPLES = 4;
 const SETTLE_GAP_MS = 250;
@@ -271,9 +308,22 @@ export async function runTake({
         track?.add(t, "fetch", fetched);
       }
     };
-    /** @param {number} step @param {string} when */
-    const noteText = async (step, when) => {
-      track?.add(driver.clock.pageNow(), "text", { step, when, ...(await driver.visibleText()) });
+    let lastText = "";
+    /**
+     * Put what a viewer could read now on the track, for the hygiene scan. The scans made
+     * while a wait or the tail runs add a dump only when the text changed, so a long wait
+     * does not repeat the same page into the track.
+     * @param {number} step @param {string} when @param {boolean} [ifChanged]
+     */
+    const noteText = async (step, when, ifChanged = false) => {
+      const at = driver.clock.pageNow();
+      const seen = await driver.visibleText();
+      const key = `${seen.title}\n${seen.text}`;
+      if (ifChanged && key === lastText) {
+        return;
+      }
+      lastText = key;
+      track?.add(at, "text", { step, when, ...seen });
     };
     await drain();
     await noteText(-1, "start");
@@ -342,7 +392,11 @@ export async function runTake({
         ok: true,
       };
       if (waitName !== null) {
-        const waited = await driver.wait(waitName, mark);
+        const waited = await scanWhile(
+          driver.wait(waitName, mark),
+          () => noteText(index, "during-wait", true),
+          TEXT_SCAN_MS,
+        );
         const from = waited.input;
         const since = (/** @type {number | null | undefined} */ at) =>
           from === null || at === null || at === undefined ? null : round(at - from);
@@ -389,7 +443,14 @@ export async function runTake({
       track.add(driver.clock.pageNow(), "step", { step: index, phase: "end" });
     }
     if (failures.length === 0) {
-      await driver.clock.sleepUntil(driver.clock.now() + (scenario.tail ?? 0) * 1000);
+      // The tail is filmed, and a still is drawn at its end, so its text is scanned too.
+      const last = steps.length - 1;
+      await scanWhile(
+        driver.clock.sleepUntil(driver.clock.now() + (scenario.tail ?? 0) * 1000),
+        () => noteText(last, "during-tail", true),
+        TEXT_SCAN_MS,
+      );
+      await noteText(last, "end-of-tail");
     }
     await drain();
     track.add(driver.clock.pageNow(), "end", { ok: failures.length === 0 });
