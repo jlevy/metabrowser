@@ -114,31 +114,26 @@ EXPECTED_QUERIES = {
 
 PROVIDER_FACTORIES: tuple[Any, ...] = (pytest.param(PythonInventoryBackend, id="python"),)
 
-PROVIDER_CONFORMANCE_TESTS = frozenset(
-    {
-        "test_checkpoint_read_returns_only_a_coherent_constant_work_envelope",
-        "test_paged_time_dependent_reads_reuse_one_as_of",
-        "test_provider_semantic_digest",
-        "test_provider_derives_registry_identity_from_supplied_content",
-        "test_provider_uses_supplied_registry_content_for_classification",
-        "test_provider_budget_stop_is_explicit_and_absence_remains_unknown",
-        "test_directory_pages_are_lossless_when_directories_outnumber_file_budget",
-        "test_filtered_tree_and_recent_share_filter_semantics_before_caps",
-        "test_grouped_tree_answers_each_group_as_its_filtered_tree",
-        "test_catalog_predicate_semantics_are_runtime_independent_and_exact",
-        "test_catalog_pages_are_lossless_without_suffix_counts",
-        "test_provider_applies_work_bounds_to_continuation_pages",
-        "test_provider_returns_typed_query_limits_without_partial_answers",
-        "test_provider_counts_are_exact_or_proven_lower_bounds",
-        "test_provider_uses_canonical_portable_row_order",
-        "test_provider_version_pins_fail_instead_of_moving",
-        "test_provider_changes_resume_and_report_history_gaps_as_reset",
-        "test_provider_allows_only_one_active_change_iterator",
-        "test_provider_refresh_verifies_the_filesystem_instead_of_trusting_the_hint",
-        "test_provider_close_joins_change_delivery_and_is_idempotent",
-        "test_provider_lifecycle_is_monotonic_and_one_handle_keeps_one_session",
-    }
-)
+
+def _is_factory_parametrized(test: object) -> bool:
+    return any(
+        mark.name == "parametrize" and mark.args[:2] == ("provider_factory", PROVIDER_FACTORIES)
+        for mark in getattr(test, "pytestmark", ())
+    )
+
+
+def provider_conformance_cases() -> frozenset[str]:
+    """The conformance registry: every test here that runs against `PROVIDER_FACTORIES`.
+
+    Running against every provider factory is what registers a case, so a case cannot run
+    against every provider without joining the adoption gate, as one once did.
+    """
+
+    return frozenset(
+        name
+        for name, value in globals().items()
+        if name.startswith("test_") and _is_factory_parametrized(value)
+    )
 
 
 async def _open_settled_provider(
@@ -190,16 +185,29 @@ def test_architecture_document_lists_every_registered_query() -> None:
         assert f"| `{kind}` | `{query_type.__name__}` |" in document
 
 
+def _documented_conformance_cases(document: str) -> set[str]:
+    """The test names the architecture document's conformance table lists."""
+
+    _before, _heading, section = document.partition("\n## Provider Conformance Registry\n")
+    table, _next, _rest = section.partition("\n## ")
+    return {
+        line.removeprefix("| `").removesuffix("` |")
+        for line in table.splitlines()
+        if line.startswith("| `test_") and line.endswith("` |")
+    }
+
+
 def test_architecture_document_registers_every_provider_conformance_case() -> None:
-    document = ARCHITECTURE_DOC.read_text(encoding="utf-8")
-    for test_name in PROVIDER_CONFORMANCE_TESTS:
-        assert test_name in globals(), f"missing provider conformance test: {test_name}"
-        marks = getattr(globals()[test_name], "pytestmark", ())
-        assert any(
-            mark.name == "parametrize" and mark.args and mark.args[0] == "provider_factory"
-            for mark in marks
-        ), f"provider conformance test is not factory-parametrized: {test_name}"
-        assert f"| `{test_name}` |" in document
+    """The document's table lists exactly the registry, in both directions.
+
+    A row naming no case would claim a gate nothing runs, and a case missing from the
+    table would gate every provider without the document saying so.
+    """
+
+    registry = provider_conformance_cases()
+    documented = _documented_conformance_cases(ARCHITECTURE_DOC.read_text(encoding="utf-8"))
+    assert registry - documented == set(), "conformance cases missing from the document"
+    assert documented - registry == set(), "documented rows that are not conformance cases"
 
 
 def test_lifecycle_transition_graph_is_explicit_and_terminal() -> None:

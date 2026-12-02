@@ -434,9 +434,10 @@ walks with the Python engine whichever provider serves.
 ## Provider Conformance Registry
 
 This is the adoption gate shared by every provider factory.
-The named check `test_architecture_document_registers_every_provider_conformance_case`
-verifies that every row resolves to a provider-parametrized test in
-`tests/test_inventory_provider_contract.py`.
+A test in `tests/test_inventory_provider_contract.py` joins it by running against
+`PROVIDER_FACTORIES`, and the named check
+`test_architecture_document_registers_every_provider_conformance_case` verifies, in both
+directions, that the rows below are exactly those tests.
 
 | Test |
 | --- |
@@ -449,6 +450,7 @@ verifies that every row resolves to a provider-parametrized test in
 | `test_directory_pages_are_lossless_when_directories_outnumber_file_budget` |
 | `test_filtered_tree_and_recent_share_filter_semantics_before_caps` |
 | `test_grouped_tree_answers_each_group_as_its_filtered_tree` |
+| `test_group_filters_cut_age_bands_at_their_edges_and_keep_symlinks` |
 | `test_catalog_predicate_semantics_are_runtime_independent_and_exact` |
 | `test_catalog_pages_are_lossless_without_suffix_counts` |
 | `test_provider_applies_work_bounds_to_continuation_pages` |
