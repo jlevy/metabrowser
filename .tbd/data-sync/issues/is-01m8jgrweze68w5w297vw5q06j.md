@@ -5,7 +5,8 @@ title: Prepare the first native app to require the 0.14.0 runtime
 kind: task
 status: closed
 priority: 1
-version: 9
+version: 10
+spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
@@ -26,7 +27,7 @@ parent_id: is-01m7hhr43k5rc7ytbxg1vx031s
 hold: null
 hold_until: null
 created_at: 2026-11-29T02:05:02.302Z
-updated_at: 2026-11-29T04:39:13.831Z
+updated_at: 2026-12-02T00:48:39.696Z
 started_at: 2026-11-29T02:05:30.215Z
 closed_at: 2026-11-29T04:39:13.827Z
 close_reason: Merged reviewed native 0.14.0 runtime baseline. Exact PyPI wheel passed 850 Swift tests, 40 WebKit driver tests and focused contract checks. Developer arm64 bundle and all official PR, post-merge and complete gate runs passed.
