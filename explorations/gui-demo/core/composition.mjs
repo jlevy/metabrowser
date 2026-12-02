@@ -24,6 +24,10 @@ export function captionMinSeconds(take) {
   return take.captions?.min_seconds ?? CAPTION_SECONDS;
 }
 
+// The bound on decoding one captured frame: a 2400x1704 JPEG of quick-macos-frame decoded
+// to RGB in 0.12 s here at a load average of 20 (2026-12-01).
+const DECODE_FRAME_BOUND_MS = 30000;
+
 /**
  * A frame file's pixels as packed RGB, decoded by ffmpeg.
  * @param {string} file @param {number} bytes the size the pixels must come to
@@ -32,10 +36,11 @@ function decode(file, bytes) {
   const result = spawnSync(
     "ffmpeg",
     ["-loglevel", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-    { maxBuffer: bytes + 1024 },
+    { maxBuffer: bytes + 1024, timeout: DECODE_FRAME_BOUND_MS },
   );
   if (result.status !== 0 || result.stdout.length !== bytes) {
-    throw new Error(`ffmpeg could not decode ${file}: ${String(result.stderr).trim()}`);
+    const why = String(result.stderr ?? "").trim() || String(result.error ?? result.signal);
+    throw new Error(`ffmpeg could not decode ${file}: ${why}`);
   }
   return result.stdout;
 }

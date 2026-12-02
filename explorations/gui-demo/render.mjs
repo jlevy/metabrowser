@@ -16,6 +16,8 @@
 // - After each seek the loop also keeps the stage's `describe`, for `verify.mjs`.
 // - The stage server, atomic writes, and tool lookup are a few local lines, where
 //   cli-animate has modules (server.ts, fsutil.ts, tools.ts).
+// - `probe` throws when ffprobe fails or passes its bound, where the original returned no
+//   fields.
 //
 // Capture happens once, into a lossless RGB master: the frame at time t is the stage's
 // drawing after seeking to t, so no frame depends on how fast this machine renders. Every
@@ -37,7 +39,10 @@ import { option, overlaysFlag } from "./take.mjs";
 
 // The bound on one render: about 900 screenshots of a 2560x1960 stage at 0.15 to 0.3 s
 // each, and three encodes. A render of the quick scenario took 4 to 6 minutes here.
-const RENDER_BOUND_MS = 900000;
+export const RENDER_BOUND_MS = 900000;
+// The bound on one ffprobe of a delivery, or on `ffmpeg -version`: an ffprobe of the
+// quick-macos-frame web MP4 took 0.09 s here at a load average of 11 (2026-12-01).
+const PROBE_BOUND_MS = 30000;
 // The output's frames a second: a 60 Hz display's, and the rate Chrome draws the app at.
 const FPS = 60;
 // Seconds the last frame is held after the take ends. The scenario's own `tail` is already
@@ -390,6 +395,7 @@ export async function capture(takeDir, masterPath, options = {}) {
 
 /**
  * Codec, level, and colour tags of the first video stream, as ffprobe reports them.
+ * Throws when ffprobe fails or runs past PROBE_BOUND_MS.
  * @param {string} videoPath
  * @returns {StreamInfo}
  */
@@ -398,8 +404,13 @@ export function probe(videoPath) {
     "ffprobe",
     // biome-ignore format: ffprobe's arguments in one row, as in the original
     ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,level,pix_fmt,color_space,color_transfer,color_primaries", "-of", "json", videoPath],
-    { encoding: "utf8" },
+    { encoding: "utf8", timeout: PROBE_BOUND_MS },
   );
+  if (result.status !== 0) {
+    throw new Error(
+      `ffprobe could not read ${videoPath}: ${(result.stderr ?? "").trim() || String(result.error ?? result.signal)}`,
+    );
+  }
   const stream = JSON.parse(result.stdout || "{}").streams?.[0] ?? {};
   const level =
     typeof stream.level === "number" && stream.level > 0
@@ -485,7 +496,10 @@ export async function render(
     `${out}.composite.jsonl`,
     `${composite.map((line) => JSON.stringify(line)).join("\n")}\n`,
   );
-  const ffmpeg = execFileSync("ffmpeg", ["-version"], { encoding: "utf8" }).split("\n")[0];
+  const ffmpeg = execFileSync("ffmpeg", ["-version"], {
+    encoding: "utf8",
+    timeout: PROBE_BOUND_MS,
+  }).split("\n")[0];
   const relative = (/** @type {string} */ file) => path.relative(REPO, file);
   // The deliveries read the master and nothing else, so they encode at once: the web MP4
   // (x264 `slow`, 42 s here) and the GIF (19 s) took 61 s one after the other, and the

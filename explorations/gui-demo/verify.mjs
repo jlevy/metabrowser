@@ -36,6 +36,7 @@ import { h264Level } from "./core/profiles.mjs";
 import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
 import { CORPUS, DEMO_HOME, OUT, REPO } from "./corpus.mjs";
+import { runBounded } from "./lifecycle.mjs";
 import { probe } from "./render.mjs";
 import { option, overlaysFlag } from "./take.mjs";
 
@@ -43,6 +44,16 @@ import { option, overlaysFlag } from "./take.mjs";
  * @typedef {{name: string, ok: boolean, summary: string, details: string[]}} Check
  * @typedef {{x: number, y: number, w: number, h: number}} Rect
  */
+
+// The bound on decoding the master to hash its frames: 73 s for the 1,548 frames of a
+// 2400x1704 master of a 26 s take (quick-macos-frame) at a load average of 20 on 10 cores
+// (2026-12-01), so about 0.05 s a frame. The longest take TAKE_BOUND_MS lets run, 240 s,
+// is about 14,400 frames at 60 fps, which comes to about 670 s.
+const FRAMEHASH_BOUND_MS = 900000;
+// The bound on the whole command: the frame hash, and a minute for the rest, which reads
+// the track and the composite and runs one ffprobe and, under a zoom, a decode a frame
+// (each bounded where it runs). It is the bound make.mjs gives this step.
+export const VERIFY_BOUND_MS = FRAMEHASH_BOUND_MS + 60000;
 
 // How far outside a rectangle a point may be and still count as on it: half a device
 // pixel at scale 2, which is how finely the cursor and a rectangle's edges are placed.
@@ -218,14 +229,14 @@ function checkFrames(data, master, fps, frames) {
   const result = spawnSync(
     "ffmpeg",
     ["-loglevel", "error", "-i", master, "-map", "0:v:0", "-f", "framehash", "-"],
-    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: FRAMEHASH_BOUND_MS },
   );
   if (result.status !== 0) {
     return {
       name: "frames",
       ok: false,
       summary: `ffmpeg could not read ${master}`,
-      details: [result.stderr.trim()],
+      details: [(result.stderr ?? "").trim() || String(result.error ?? result.signal)],
     };
   }
   const observed = changedFramesByHash(result.stdout);
@@ -458,7 +469,19 @@ function checkDelivery(out) {
   const web = `${out}.mp4`;
   const receipt = JSON.parse(fs.readFileSync(`${web}.json`, "utf8"));
   const { width, height, fps } = receipt.capture;
-  const stream = probe(web);
+  /** @type {import("./render.mjs").StreamInfo} */
+  let stream;
+  try {
+    stream = probe(web);
+  } catch (error) {
+    // A delivery ffprobe cannot read fails this check, and the others still report.
+    return {
+      name: "delivery",
+      ok: false,
+      summary: `ffprobe could not read ${path.basename(web)}`,
+      details: [/** @type {Error} */ (error).message],
+    };
+  }
   const wanted = {
     codec: "h264",
     profile: "High",
@@ -578,29 +601,31 @@ export function verify(takeDir, out, options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2);
-  const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
-  const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
-  const stillFile = option(argv, "--still", "");
-  const result =
-    stillFile === ""
-      ? verify(takeDir, out, { overlays: overlaysFlag(argv) })
-      : verifyStill(takeDir, path.resolve(stillFile));
-  for (const check of result.checks) {
-    console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
-    for (const detail of check.details) {
-      console.log(`      ${detail}`);
+  await runBounded(VERIFY_BOUND_MS, async () => {
+    const argv = process.argv.slice(2);
+    const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
+    const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
+    const stillFile = option(argv, "--still", "");
+    const result =
+      stillFile === ""
+        ? verify(takeDir, out, { overlays: overlaysFlag(argv) })
+        : verifyStill(takeDir, path.resolve(stillFile));
+    for (const check of result.checks) {
+      console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
+      for (const detail of check.details) {
+        console.log(`      ${detail}`);
+      }
     }
-  }
-  if (result.latencies.length > 0) {
-    console.log("step latencies, input to ready (no bound yet):");
-  }
-  for (const row of result.latencies) {
-    console.log(
-      `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,
-    );
-  }
-  fs.writeFileSync(`${out}.verify.json`, `${JSON.stringify(result, null, 2)}\n`);
-  console.log(result.ok ? "verify ok" : "VERIFY FAILED");
-  process.exitCode = result.ok ? 0 : 1;
+    if (result.latencies.length > 0) {
+      console.log("step latencies, input to ready (no bound yet):");
+    }
+    for (const row of result.latencies) {
+      console.log(
+        `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,
+      );
+    }
+    fs.writeFileSync(`${out}.verify.json`, `${JSON.stringify(result, null, 2)}\n`);
+    console.log(result.ok ? "verify ok" : "VERIFY FAILED");
+    process.exitCode = result.ok ? 0 : 1;
+  });
 }

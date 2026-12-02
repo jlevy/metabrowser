@@ -21,7 +21,24 @@ import path from "node:path";
 import { checkScenario, summarize } from "./core/check.mjs";
 import { loadScenario, resolveVideo } from "./core/scenario.mjs";
 import { CORPUS, HERE, OUT, REPO } from "./corpus.mjs";
-import { option, positional, videoOverrides } from "./take.mjs";
+import { RENDER_BOUND_MS } from "./render.mjs";
+import { SETUP_BOUND_MS } from "./setup.mjs";
+import { option, positional, TAKE_BOUND_MS, videoOverrides } from "./take.mjs";
+import { VERIFY_BOUND_MS } from "./verify.mjs";
+
+// Each step runs under its own script's bound (lifecycle.mjs, `runBounded`), which stops
+// what the script started and exits. make.mjs gives a step that bound and this much more,
+// for those stops: up to 5 s each for the demo server and the native host to exit before
+// they are killed (corpus.mjs SERVER_EXIT_MS, host.mjs `close`), and Chrome's close. A
+// step still running then is sent SIGTERM, whose handler runs the same stops.
+const STOP_GRACE_MS = 30000;
+/** Each step's bound. */
+const BOUND_MS = /** @type {Record<string, number>} */ ({
+  "setup.mjs": SETUP_BOUND_MS,
+  "take.mjs": TAKE_BOUND_MS,
+  "render.mjs": RENDER_BOUND_MS,
+  "verify.mjs": VERIFY_BOUND_MS,
+});
 
 const argv = process.argv.slice(2);
 const file = path.resolve(positional(argv) ?? path.join(HERE, "scenarios/quick.md"));
@@ -107,9 +124,11 @@ for (const [script, args] of steps) {
   );
   const result = spawnSync(process.execPath, [path.join(HERE, script), ...args], {
     stdio: "inherit",
+    timeout: BOUND_MS[script] + STOP_GRACE_MS,
   });
   if (result.status !== 0) {
-    console.error(`${script} failed (exit ${result.status ?? result.signal}); stopping`);
+    const why = result.error === undefined ? "" : `, ${result.error.message}`;
+    console.error(`${script} failed (exit ${result.status ?? result.signal}${why}); stopping`);
     if (script === "verify.mjs") {
       console.error(
         'each failure is a defect to trace and fix in the app: README.md, "Review a Take"',

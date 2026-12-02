@@ -29,7 +29,7 @@ import { onStop, runBounded } from "./lifecycle.mjs";
 
 // The bound on one whole take: its server's start, Chrome's, the steps, and the writes. A
 // take of the quick scenario ran 40 to 55 s here in real time.
-const TAKE_BOUND_MS = 240000;
+export const TAKE_BOUND_MS = 240000;
 // In `cache` mode, cut the take's Chrome off from every host but this machine, so nothing
 // in a frame depends on the network that day. The page is not told it is offline: with
 // `navigator.onLine` false the Pulls tab says "Offline." and lists nothing, cache or not.
