@@ -408,6 +408,11 @@ export class ChromeDriver {
     return { ...seen, sent };
   }
 
+  /** @returns {Promise<{busy: string[], animating: boolean, frames: number, online: boolean}>} */
+  state() {
+    return this.helper("state()");
+  }
+
   /** @returns {Promise<{title: string, text: string}>} */
   visibleText() {
     return this.helper("visibleText()");

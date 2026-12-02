@@ -183,11 +183,10 @@ regions:
   paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
   paletteSelected: '.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]'
 
-# What counts as a busy state when one is on screen: a hold must show none. These cover
-# what a step shows: the main pane, the file tree, and Quick Search. The Pulls list is
-# left out on purpose: its rows fetch their change counts lazily, after the list shows,
-# so a row of a closed pull request scrolled into view shows a placeholder for its counts
-# while everything the step opened is drawn.
+# What counts as a busy state when one is on screen: a hold must show none, anywhere a
+# person could see it, the Pulls list's change lines and tallies included. A tab is never
+# to be seen loading, so a placeholder still showing in a hold is the app's to fix, not
+# the take's to hide (audit.mjs widened the list to them, mb-8x43).
 busy:
   # Anything that says it is loading, waiting, or refreshing, anywhere a person could see
   # it: the shell's own states, and each placeholder a GitHub view draws while it reads.

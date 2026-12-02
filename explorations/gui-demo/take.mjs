@@ -49,6 +49,43 @@ const POINTER_START = [0.6, 0.45];
 /** @typedef {"chrome" | "macos"} Backend */
 
 /** @param {number} ms */
+/** Consecutive quiet samples, and the gap between them, that count a page as settled. */
+const SETTLE_SAMPLES = 4;
+const SETTLE_GAP_MS = 250;
+
+/**
+ * Setup only: wait until the page shows no busy state and the Pulls prefetch lane is idle,
+ * so the kept cache holds every read this screen starts, not only the ones its wait named.
+ * Otherwise a later screen's background reads are cut off as the run moves on, and a take
+ * shows them loading.
+ * @param {ChromeDriver} driver
+ * @param {string} base
+ * @returns {Promise<{ok: boolean, ms: number, busy: string[], lane: unknown}>}
+ */
+async function settleForSetup(driver, base) {
+  const start = Date.now();
+  let quiet = 0;
+  /** @type {string[]} */
+  let busy = [];
+  /** @type {unknown} */
+  let lane = null;
+  while (Date.now() - start < COLD_WAIT_BOUND_MS) {
+    busy = (await driver.state()).busy;
+    lane = await fetch(`${base}/api/plugin/github/pulls-prefetch`)
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+    const report = /** @type {{running?: unknown, queued?: unknown[]} | null} */ (lane);
+    const laneIdle =
+      report === null || ((report.running ?? null) === null && (report.queued ?? []).length === 0);
+    quiet = busy.length === 0 && laneIdle ? quiet + 1 : 0;
+    if (quiet >= SETTLE_SAMPLES) {
+      return { ok: true, ms: Date.now() - start, busy, lane };
+    }
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_GAP_MS));
+  }
+  return { ok: false, ms: Date.now() - start, busy, lane };
+}
+
 const round = (ms) => Math.round(ms * 1000) / 1000;
 
 /**
@@ -332,6 +369,12 @@ export async function runTake({
         });
       }
       await noteText(index, "after-wait");
+      if (fresh) {
+        const settled = await settleForSetup(driver, server.base);
+        log(
+          `${label}  settled in ${settled.ms} ms${settled.ok ? "" : `, still ${settled.busy.join(", ")} ${JSON.stringify(settled.lane)}`}`,
+        );
+      }
       if (step.hold !== undefined) {
         await driver.clock.sleepUntil(driver.clock.now() + step.hold * 1000);
         await noteText(index, "after-hold");
