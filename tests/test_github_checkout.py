@@ -256,22 +256,43 @@ def test_the_whole_flow_writes_nothing_to_the_checkout_and_runs_no_git(
 def test_comparison_on_a_recognized_checkout_without_a_store_is_no_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
+    from metabrowser.builtin_plugins.github import checkout as provider_checkout
+    from metabrowser.cache.layout import open_cache
+    from metabrowser.storage_lease import cache_use_scope
+
     checkout = clone_checkout(pull_origin, tmp_path / "checkout")
     home = tmp_path / "home"
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
     before = fingerprint(checkout)
+    resolve = provider_checkout._resolve  # pyright: ignore[reportPrivateUsage]
+    resolutions: list[Path] = []
+
+    def counted(root: Path, cache: Path) -> provider_checkout.CheckoutRepository | None:
+        resolutions.append(cache)
+        return resolve(root, cache)
+
+    monkeypatch.setattr(provider_checkout, "_resolve", counted)
     route = (
         "/api/plugin/github/pull-comparison?number=7"
         f"&left={'a' * 40}&right={'b' * 40}&base_policy=merge_base"
     )
-    response = _api(checkout, route, None, tmp_path / "request.json")
+    request = tmp_path / "request.json"
+    with cache_use_scope():
+        response = _api(checkout, route, None, request)
+        assert _api(checkout, route, None, request).payload() == response.payload()
+        assert resolutions == [home]
+        assert not home.exists(), "a comparison GET acquired a store"
+        with cache_use_scope():
+            open_cache(home)
+        # A separate runtime initialized the cache, so the old observation must reload.
+        assert _api(checkout, route, None, request).payload() == response.payload()
+        assert resolutions == [home, home]
     assert response.exit_code == 1, response.stderr
     assert "status: 409\n" in response.stdout
     assert response.payload() == {
         "error": "this comparison has no available repository store",
         "code": "no_store",
     }
-    assert not home.exists(), "a comparison GET acquired a store"
     assert fingerprint(checkout) == before
 
 

@@ -186,7 +186,11 @@ def _remembered_checkout(key: tuple[str, str]) -> tuple[bool, CheckoutRepository
         repository = _RESOLVED.get(key)
     if repository is not None:
         epoch = cache_use_epoch(repository.home)
-        remembered = epoch is not None and repository.cache_epoch is epoch
+        # A missing cache leaves only checkout metadata to remember. If the cache
+        # appears, resolve again so provider storage is first opened under a lease.
+        remembered = repository.cache_epoch is epoch and (
+            epoch is not None or not repository.home.exists()
+        )
     return remembered, repository
 
 

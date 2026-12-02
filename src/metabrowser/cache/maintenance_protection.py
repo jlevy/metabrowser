@@ -216,6 +216,7 @@ def guard_protected_paths(
     published = [((area,), (area,)) for area in published_areas if area in _PAYLOAD_AREAS]
     managed = [*published, *pending]
     managed_prefixes = _prefixes(tree.home, root, managed)
+    selected_paths = {physical for _, physical in selected}
     identities: dict[tuple[int, int], str] = {}
     recorded_identities: dict[tuple[int, int], str] = {}
     root_device = os.fstat(tree.root_fd).st_dev
@@ -228,7 +229,9 @@ def guard_protected_paths(
         if status is not None and status.st_dev == root_device:
             identities[status.st_dev, status.st_ino] = description
     for path, description, evidence in sorted(protected):
-        removes_evidence = any(evidence[: len(physical)] == physical for _, physical in selected)
+        removes_evidence = any(
+            evidence[:length] in selected_paths for length in range(1, len(evidence) + 1)
+        )
         try:
             resolved, status = _protected_path(path)
         except (OSError, RuntimeError) as error:
