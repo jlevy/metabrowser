@@ -307,21 +307,24 @@ checklist names in order; the runbook has the commands.
 
 The README opens with a demo of the app, and none of its files is committed.
 The animated WebP the README shows (`metabrowser-demo.webp`), the GIF that browsers
-without WebP fall back to (`metabrowser-demo.gif`), and the MP4 the image links to
+without WebP fall back to (`metabrowser-demo.gif`), the still shown to a reader who asks
+for reduced motion (`metabrowser-demo.png`), and the MP4 linked below the image
 (`metabrowser-demo.mp4`) are assets of the release that holds the recording: the first
 recording is on the CLI’s `v0.15.0`, and a re-record goes on the release it is made for.
 `images/metabrowser-demo.json` declares that release and each asset’s size and SHA-256,
 and the README names the tag in each URL, so an old commit’s README keeps its own
 recording. GitHub serves a release asset as a download, which a README can show as an
-image but cannot play as a video, so the README embeds a `<picture>` of the WebP and the
-GIF inside a link to the MP4.
+image but cannot play as a video, so the README embeds a `<picture>` of the still, the
+WebP, and the GIF, and links the MP4 on its own line below it.
+A link around the picture would make a click on the image download the video.
 [The plan](project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md)
 has the reasons.
 
 Attach a recording to the release by its tag, with the owner’s yes:
 
 ```shell
-make release-demo RELEASE=<the tag> DEMO_WEBP=<the WebP> DEMO_GIF=<the GIF> DEMO_VIDEO=<the MP4>
+make release-demo RELEASE=<the tag> DEMO_WEBP=<the WebP> DEMO_GIF=<the GIF> \
+  DEMO_STILL=<the PNG> DEMO_VIDEO=<the MP4>
 ```
 
 An app release takes it on its draft, before the owner publishes it, so the flow holds
@@ -333,13 +336,14 @@ removes from a mutable release.
 It uploads the files under their asset names, requires GitHub’s recorded size and digest
 to match, writes the declaration, and points the README’s demo URLs at the release; for
 the first demo it prints the embed to put in the README instead.
-`make macos-check-release` admits the demo’s three files, all or none, and leaves their
+`make macos-check-release` admits the demo’s four files, all or none, and leaves their
 bytes to `make demo-check-release`, which reads the declared release.
 That check fails while the release is a draft, whose assets nobody else can read: commit
 the declaration and the README once the owner has published it, so `main` never shows a
 broken image. `make lint-check` runs `make demo-check`, which needs no network: the
 README’s demo references, outside comments and code blocks, are exactly the declared
-URLs in one `<picture>` embed, and git tracks no `metabrowser-demo` media file.
+URLs, the images in one `<picture>` and the MP4 in one link, and git tracks no
+`metabrowser-demo` media file.
 A release that keeps the recording does nothing: the README keeps naming the release
 that recorded it.
 

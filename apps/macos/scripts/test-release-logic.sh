@@ -968,7 +968,8 @@ for change in '.assets += [{name: "Unexpected.dmg"}]' '.assets |= .[:1]' '.asset
   '.assets += [{name: "metabrowser-demo.mp4"}]' \
   '.assets += [{name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.mp4"}]' \
   '.assets += [{name: "metabrowser-demo.webp"}, {name: "metabrowser-demo.mp4"}]' \
-  '.assets += [{name: "metabrowser-demo.webp"}, {name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.mp4"}, {name: "Unexpected.dmg"}]'; do
+  '.assets += [{name: "metabrowser-demo.webp"}, {name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.mp4"}]' \
+  '.assets += [{name: "metabrowser-demo.webp"}, {name: "metabrowser-demo.gif"}, {name: "metabrowser-demo.png"}, {name: "metabrowser-demo.mp4"}, {name: "Unexpected.dmg"}]'; do
   run release_facts "$release_tag" "$image_name" "$image_name.sha256" \
     <<<"$(release_json "$release_tag" true false "sha256:$image_sha" | jq "$change")"
   if ((status != 0)) && said "must attach exactly $image_name and $image_name.sha256"; then
@@ -977,13 +978,13 @@ for change in '.assets += [{name: "Unexpected.dmg"}]' '.assets |= .[:1]' '.asset
     fail "an unexpected asset set passed ($change): $(cat "$work/out")"
   fi
 done
-demo_change='.assets += [{name: "metabrowser-demo.mp4", digest: "sha256:1"}, {name: "metabrowser-demo.gif", digest: "sha256:2"}, {name: "metabrowser-demo.webp", digest: "sha256:3"}]'
+demo_change='.assets += [{name: "metabrowser-demo.mp4", digest: "sha256:1"}, {name: "metabrowser-demo.gif", digest: "sha256:2"}, {name: "metabrowser-demo.webp", digest: "sha256:3"}, {name: "metabrowser-demo.png", digest: "sha256:4"}]'
 run release_facts "$release_tag" "$image_name" "$image_name.sha256" \
   <<<"$(release_json "$release_tag" true false "sha256:$image_sha" | jq "$demo_change")"
 if ((status == 0)) && grep -q "digest $image_name=sha256:$image_sha" "$work/out"; then
-  pass "a draft that also attaches the README's demo, all three of its files, is admitted"
+  pass "a draft that also attaches the README's demo, all four of its files, is admitted"
 else
-  fail "the demo's three files were refused: $(cat "$work/out")"
+  fail "the demo's four files were refused: $(cat "$work/out")"
 fi
 
 sums_digest="sha256:$(shasum -a 256 "$downloads/$image_name.sha256" | cut -d' ' -f1)"

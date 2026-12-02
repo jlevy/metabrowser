@@ -18,28 +18,30 @@ version_of_tag() {
 }
 
 # The README's demo, which a release may also attach: the animated WebP the README shows,
-# its GIF fallback, and the MP4 they link to. Their bytes are checked by
-# `make demo-check-release` (devtools/demo_video.py, whose WEBP_NAME, GIF_NAME, and
-# VIDEO_NAME tests/test_demo_video.py pins to these), not here.
+# its GIF fallback, its still for reduced motion, and the MP4 linked below it. Their bytes
+# are checked by `make demo-check-release` (devtools/demo_video.py, whose WEBP_NAME,
+# GIF_NAME, STILL_NAME, and VIDEO_NAME tests/test_demo_video.py pins to these), not here.
 demo_webp=metabrowser-demo.webp
 demo_gif=metabrowser-demo.gif
+demo_still=metabrowser-demo.png
 demo_video=metabrowser-demo.mp4
 
 # Reads `gh release view TAG --json tagName,isDraft,isImmutable,assets` on stdin and
 # prints "draft=true|false", "immutable=true|false", and one "digest NAME=VALUE" line
 # for each asset. Requires the release for tag "$1" with exactly the image "$2" and
-# checksum "$3" attached, and the demo's three files either all or none.
+# checksum "$3" attached, and the demo's four files either all or none.
 release_facts() {
   local tag="$1" image="$2" sums="$3" json
   json="$(cat)"
   jq -e --arg tag "$tag" '.tagName == $tag' <<<"$json" >/dev/null 2>&1 ||
     die "the release read is not $tag's: $(head -c 200 <<<"$json")"
   jq -e --arg image "$image" --arg sums "$sums" --arg webp "$demo_webp" --arg gif "$demo_gif" \
-    --arg mp4 "$demo_video" \
+    --arg png "$demo_still" --arg mp4 "$demo_video" \
     '([.assets[].name] | sort) as $names
-     | $names == ([$image, $sums] | sort) or $names == ([$image, $sums, $webp, $gif, $mp4] | sort)' \
+     | $names == ([$image, $sums] | sort)
+       or $names == ([$image, $sums, $webp, $gif, $png, $mp4] | sort)' \
     <<<"$json" >/dev/null ||
-    die "$tag must attach exactly $image and $sums, and the demo's $demo_webp, $demo_gif, and $demo_video all or none"
+    die "$tag must attach exactly $image and $sums, and the demo's $demo_webp, $demo_gif, $demo_still, and $demo_video all or none"
   jq -r '"draft=\(.isDraft)", "immutable=\(.isImmutable)", (.assets[] | "digest \(.name)=\(.digest // "")")' <<<"$json"
 }
 
