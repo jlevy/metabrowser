@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -24,7 +24,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-01T15:25:47.627Z
+updated_at: 2026-12-02T00:44:36.627Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -36,3 +36,5 @@ CLI 0.15.0 is published and verified. The installed development app restarted on
 The native Setup candidate 409cb09c3 passed 860 Swift tests, release script checks, 40 Node tests, and an ad hoc arm64 DMG rehearsal using published metab 0.15.0. The read-only signing doctor still reports the missing release keychain, Apple Developer ID G2 intermediate, and notarization profile. The official tag and publication remain pending.
 
 PR #990 subsequently merged the CLI 0.15.0 floor and distinct native release notes. The Settings resize stack at 6abf839f7 passed 862 Swift and 40 WebKit driver tests against the published CLI, plus 13 focused native window checks within that suite. The integrated developer build d7d8eb092, build 6693, is running with the pre-existing Contents update and selected runtime preserved. Astra found no integration issues against the published CLI. The first signed public app artifact remains gated on the release keychain and identity, Developer ID G2 intermediate, notary profile, and the published-image checks.
+
+2026-12-01 readiness audit. Main records released CLI 0.15.0 after PR #990. Prepare the signed app on the next published CLI from mb-a32r. Setup #1000 and its resizable Settings follow-up are in the stabilization queue. The first release uses local signing and notarization. Finish the signing prerequisites, repository release controls, exact source approval, and the signed draft download and launch checks. CI signing and the Homebrew cask follow the first release.
