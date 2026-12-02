@@ -400,7 +400,7 @@ The performance gate shared by every provider is in the
 | Index metadata and capabilities | `NavigationQuery`, lifecycle state, engine identity, and `DiagnosticsQuery` |
 | `/api/diagnostics/pending-tallies` | One read of `DiagnosticsQuery` and, for each sampled path (`PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` in `settings.py`), an `EntryQuery` and a one-level `DirectoryQuery` of `budget.max_files` rows |
 | The shell page’s first tree | One read of one-level `DirectoryQuery` listings of the root and of a landing’s folders (`_INLINE_LANDING_DEPTH` in `server.py`), with an `EntryQuery` for the root’s totals |
-| `metab --walk` | JSON and YAML: the `/api/tree` queries, through the coordinator; text and `--stream`: the Python walker directly, not the provider (`mb-iyu7`) |
+| `metab --walk` | JSON, YAML, and text with a filter (`--type`, `--age`, `--min-size`, or `--no-ignored`): the `/api/tree` queries, through the coordinator; text with no filter, and `--stream`: the Python walker directly, not the provider (`mb-iyu7`) |
 | `/_debug/inventory` | `DiagnosticsQuery` |
 
 Safe-path validation and file-content reads remain above the engine.
@@ -431,9 +431,13 @@ A new provider:
 4. reruns the serving benchmark with `--provider` and records the result in
    [Scale Benchmark](../../scale-benchmark.md).
 
-Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`)
-calls the Python walker’s `walk_tree` directly, to show what the walker yields, so it
-walks with the Python engine whichever provider serves.
+Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`), in
+text with no filter and with `--stream`, calls the Python walker’s `walk_tree` directly,
+so those two modes walk with the Python engine whichever provider serves, as the
+`metab --walk` row of the [Consumer Mapping](#consumer-mapping) says.
+Step 0.7 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+moves both onto the provider.
 
 ## Provider Conformance Registry
 

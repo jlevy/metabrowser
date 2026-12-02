@@ -76,8 +76,8 @@ page. Each subsystem document below identifies the implementation and its status
 
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
   a draft for a second, native fdu provider built after fdu’s own fixes land, with no
-  compatibility layers and no workarounds for fdu gaps; no phase has started, and Phase
-  0, which aligns the contract on the Python provider, can start now
+  compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
+  contract on the Python provider, has started
 - [Prefetch what each view shows first](specs/active/plan-2026-11-30-prefetch-visible-first.md):
   no loading after a click on a tab or a visible pull request, through idempotent keeps
   prefetched in order of what each view shows at its top
