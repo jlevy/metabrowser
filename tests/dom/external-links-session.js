@@ -269,15 +269,19 @@ local.setAttribute("href", "/view/guide.md");
 const documentLabel = document.createTextNode("Read the guide");
 local.append(documentLabel);
 const fileGlyph = '<svg data-file-type="markdown"></svg>';
+const fileColor = "--mb-file-color-light:#034;--mb-file-color-dark:#abc";
 const filePaths = [];
-sandbox.metabrowser.fileTypeIcon = (file) => {
-  filePaths.push(file);
-  return { svg: fileGlyph, className: "ft-md" };
+sandbox.MetabrowserFileTypes = {
+  iconFor(file) {
+    filePaths.push(file);
+    return { svg: fileGlyph, cls: "file-identity-color", style: fileColor };
+  },
 };
 const target = { kind: "view", target: { path: "guide.md" }, localization: "revision" };
 sandbox.metabrowser.previewLink(root, local, target);
 const fileIcon = local.firstChild;
 assert.equal(fileIcon.innerHTML, fileGlyph);
+assert.equal(fileIcon.getAttribute("style"), fileColor);
 assert.equal(fileIcon.getAttribute("aria-hidden"), "true");
 assert.equal(fileIcon.getAttribute("data-external-kind"), null);
 decorate(local);
@@ -301,7 +305,11 @@ const summary = {
   explicitBrandAction: { position: "before", destination: "github", label: "View on GitHub" },
   defaultOrder,
   trailingOrder,
-  resolvedFile: { path: filePaths[0], usesSharedIcon: fileIcon.innerHTML === fileGlyph },
+  resolvedFile: {
+    path: filePaths[0],
+    usesSharedIcon: fileIcon.innerHTML === fileGlyph,
+    usesSharedColor: fileIcon.getAttribute("style") === fileColor,
+  },
   providerCalls: 0,
 };
 

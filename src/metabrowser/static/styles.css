@@ -508,9 +508,8 @@
      words start where it is placed and its hover ground reaches a little past them
      (`.summary-toggle`). */
   --summary-toggle-pull: 4px;
-  /* A tree row's gap from its icon slot to its name (.tree-item), which the paging row's
-     inset and a category heading's icon (--category-icon-gap) also take, so a heading's
-     name and its rows' names stay on one column. */
+  /* A navigation row's gap from its icon slot to its name. Inline links and link cards
+     use the same gap. Category headings and paging rows use it to align their text. */
   --tree-icon-gap: 6px;
   --tree-inline-age-gap: 6px;
   /* The disclosure chevron's glyph (.toggle-chevron), 2px under --icon-glyph. A tree's
@@ -7354,7 +7353,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: var(--icon-box);
+  width: var(--tree-icon-slot);
   height: 1lh;
   color: var(--viz-text-muted);
 }
@@ -9246,12 +9245,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: inline-flex;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
-  margin-inline-start: 0.25em;
+  margin-inline-start: var(--tree-icon-gap);
   vertical-align: -0.12em;
 }
 .link-icon-leading {
   margin-inline-start: 0;
-  margin-inline-end: 0.25em;
+  margin-inline-end: var(--tree-icon-gap);
 }
 .link-destination-icon > svg,
 .link-destination-icon > .github-pull-state-icon,

@@ -28,12 +28,7 @@
 
 (() => {
   /** @typedef {"open" | "closed" | "merged" | "draft"} PullState */
-  /**
-   * What a card says of its object, each field plain text: a title, a pull request's state,
-   * a line of detail, and why the object is not there.
-   *
-   * @typedef {{title?: string, state?: PullState, detail?: string, missing?: string}} Summary
-   */
+  /** @typedef {MetabrowserLinkPreview} Summary */
   /**
    * The object an in-app link opens, as the card's registry names it.
    *
@@ -49,7 +44,7 @@
   /**
    * @typedef {Pick<MetabrowserPublicSdk,
    *   | "directoryTotals" | "ensureKindAssets" | "fetchPluginData"
-   *   | "formatAge" | "formatFileCount" | "formatSize" | "navigation"
+   *   | "formatFileCount" | "navigation"
    *   | "prefetchCounterpart" | "repository">} Sdk
    * @typedef {Awaited<ReturnType<Sdk["fetchPluginData"]>>} PluginData
    */
@@ -392,49 +387,42 @@
    * `shell-tools`); a rest before then has no summary, and the card names the commit alone.
    *
    * @param {CommitSubject} subject
-   * @param {{mb: Sdk}} how
    * @returns {Promise<Summary | null>}
    */
-  async function summarizeCommit(subject, { mb }) {
+  async function summarizeCommit(subject) {
     const panel = window.MetabrowserGitPanel;
-    return panel === undefined ? null : commitCard(await panel.commitSummary(subject.revision), mb);
+    return panel === undefined ? null : commitCard(await panel.commitSummary(subject.revision));
   }
 
   /**
    * The commit's summary from what the panel holds now, with no read.
    *
    * @param {CommitSubject} subject
-   * @param {{mb: Sdk}} how
    * @returns {Summary | null}
    */
-  function knownCommit(subject, { mb }) {
+  function knownCommit(subject) {
     const panel = window.MetabrowserGitPanel;
-    return panel === undefined ? null : commitCard(panel.keptCommitSummary(subject.revision), mb);
+    return panel === undefined ? null : commitCard(panel.keptCommitSummary(subject.revision));
   }
 
   /**
    * @param {MetabrowserGitCommitSummary | null} commit
-   * @param {Sdk} mb
    * @returns {Summary | null}
    */
-  function commitCard(commit, mb) {
+  function commitCard(commit) {
     if (commit === null) {
       return null;
     }
     if (commit.missing) {
       return { missing: COMMIT_MISSING };
     }
-    const age =
-      commit.committedAt === null
-        ? ""
-        : mb.formatAge(commit.committedAt, { style: "relative" }).label;
-    const detail = [commit.author ?? "", age].filter(Boolean).join(" · ");
-    if (!commit.subject && !detail) {
+    if (!commit.subject && !commit.author && !commit.committedAt) {
       return null;
     }
     return {
       ...(commit.subject ? { title: commit.subject } : {}),
-      ...(detail ? { detail } : {}),
+      ...(commit.author ? { detail: commit.author } : {}),
+      ...(commit.committedAt ? { timestamp: commit.committedAt } : {}),
     };
   }
 
@@ -481,7 +469,8 @@
     const totals = mb.directoryTotals.get(servedPath(subject));
     return totals?.state === "complete"
       ? {
-          detail: `${mb.formatFileCount(totals.totalFiles)} · ${mb.formatSize(totals.totalBytes)}`,
+          detail: mb.formatFileCount(totals.totalFiles),
+          bytes: totals.totalBytes,
         }
       : null;
   }
@@ -495,7 +484,6 @@
     if (subject.kind === "folder") {
       return knownPath(subject, how);
     }
-    const { mb } = how;
     try {
       const response = await window.fetch(
         `/api/file?path=${encodeURIComponent(servedPath(subject))}&metadata=1`,
@@ -507,13 +495,15 @@
       const { size, mtime } = /** @type {{size?: unknown, mtime?: unknown}} */ (
         await response.json()
       );
-      const bytes = typeof size === "number" && Number.isFinite(size) ? mb.formatSize(size) : "";
-      const age =
-        typeof mtime === "number" && Number.isFinite(mtime)
-          ? mb.formatAge(mtime, { style: "relative" }).label
-          : "";
-      const detail = [bytes, age].filter(Boolean).join(" · ");
-      return detail ? { detail } : null;
+      /** @type {{bytes?: number, timestamp?: number}} */
+      const metadata = {};
+      if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
+        metadata.bytes = size;
+      }
+      if (typeof mtime === "number" && Number.isFinite(mtime) && mtime > 0) {
+        metadata.timestamp = mtime;
+      }
+      return Object.keys(metadata).length ? metadata : null;
     } catch {
       return null;
     }

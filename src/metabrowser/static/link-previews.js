@@ -420,8 +420,18 @@
       const words = String(options.authorTitle).trim();
       lines.push(["link-card-title", `${OPEN_QUOTE}${escapeHtml(words)}${CLOSE_QUOTE}`]);
     }
-    if (answer?.detail && adds(answer.detail)) {
-      lines.push(["tip-detail", escapeHtml(answer.detail)]);
+    if (answer) {
+      const details = [
+        answer.detail && adds(answer.detail) ? escapeHtml(answer.detail) : "",
+        window.metabrowser?.sizeHtml?.(answer.bytes),
+        window.MetabrowserFormatters?.ageLabelHtml(answer.timestamp, { style: "relative" }),
+      ].filter(Boolean);
+      if (details.length) {
+        lines.push([
+          "tip-detail",
+          details.join('<span class="summary-punctuation" aria-hidden="true"> · </span>'),
+        ]);
+      }
     }
     for (const line of imageLines(options.images)) {
       if (adds(line)) {
@@ -544,6 +554,7 @@
     const sdk = window.metabrowser;
     let markup = "";
     let classes = "link-card-mark";
+    let style = "";
     if (target.kind === "pull") {
       markup = pullMark(target.number, answer?.state ?? null);
     } else if (target.kind === "stack") {
@@ -554,8 +565,11 @@
       const icon = sdk.fileTypeIcon(target.path);
       markup = icon.svg;
       classes = ["link-card-mark file-identity-icon", icon.className].filter(Boolean).join(" ");
+      style = icon.style ? ` style="${escapeHtml(icon.style)}"` : "";
     }
-    return markup ? `<span class="${escapeHtml(classes)}" aria-hidden="true">${markup}</span>` : "";
+    return markup
+      ? `<span class="${escapeHtml(classes)}" aria-hidden="true"${style}>${markup}</span>`
+      : "";
   }
 
   /**
@@ -584,7 +598,6 @@
     const owner = encodeURIComponent(repository.owner);
     const name = encodeURIComponent(repository.name);
     probe.setAttribute("href", `https://github.com/${owner}/${name}/pull/${number}`);
-    probe.textContent = `#${number}`;
     sdk.decorateExternalLink(
       probe,
       shown === "" || draw === null ? {} : { icon: draw(shown, { named: false }) },
@@ -597,7 +610,7 @@
   }
 
   /**
-   * A provider's answer as the card reads it: its plain-text fields, a known state, or null.
+   * A provider's answer as the card reads it: plain text, measurements and a known state.
    *
    * @param {unknown} value
    * @returns {Preview | null}
@@ -607,7 +620,7 @@
       return null;
     }
     const source = /** @type {Record<string, unknown>} */ (value);
-    /** @type {{title?: string, detail?: string, missing?: string, state?: Preview["state"]}} */
+    /** @type {{title?: string, detail?: string, missing?: string, state?: Preview["state"], bytes?: number, timestamp?: number}} */
     const preview = {};
     for (const field of /** @type {const} */ (["title", "detail", "missing"])) {
       const text = source[field];
@@ -617,6 +630,16 @@
     }
     if (typeof source.state === "string" && STATES.has(source.state)) {
       preview.state = /** @type {Preview["state"]} */ (source.state);
+    }
+    if (typeof source.bytes === "number" && Number.isFinite(source.bytes) && source.bytes >= 0) {
+      preview.bytes = source.bytes;
+    }
+    if (
+      typeof source.timestamp === "number" &&
+      Number.isFinite(source.timestamp) &&
+      source.timestamp > 0
+    ) {
+      preview.timestamp = source.timestamp;
     }
     return Object.keys(preview).length > 0 ? Object.freeze(preview) : null;
   }

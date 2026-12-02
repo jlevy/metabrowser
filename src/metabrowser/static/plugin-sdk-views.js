@@ -2468,9 +2468,13 @@
   }
 
   /** @param {HTMLElement} anchor @param {LinkMarkKind | null} kind
-   * @param {{svg?: string, className?: string, supplied?: Element, leading?: boolean}} [options]
+   * @param {{svg?: string, className?: string, style?: string, supplied?: Element, leading?: boolean}} [options]
    */
-  function drawLinkMark(anchor, kind, { svg, className = "", supplied, leading = true } = {}) {
+  function drawLinkMark(
+    anchor,
+    kind,
+    { svg, className = "", style, supplied, leading = true } = {},
+  ) {
     let mark = linkMarks.get(anchor);
     if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
       if (mark) {
@@ -2505,6 +2509,11 @@
     mark.node.className = ["link-destination-icon", type, leading && "link-icon-leading", className]
       .filter(Boolean)
       .join(" ");
+    if (style) {
+      mark.node.setAttribute("style", style);
+    } else if (mark.node.getAttribute("style") !== null) {
+      mark.node.removeAttribute("style");
+    }
     placeLinkMark(anchor, mark, leading);
   }
 

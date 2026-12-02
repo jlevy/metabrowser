@@ -1066,6 +1066,7 @@
         return {
           svg: typeof icon.svg === "string" ? icon.svg : "",
           className: typeof icon.cls === "string" ? icon.cls : "",
+          style: typeof icon.style === "string" ? icon.style : "",
         };
       }
     }

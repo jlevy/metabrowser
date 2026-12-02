@@ -194,7 +194,8 @@ $ node tests/dom/external-links-session.js
   ],
   "resolvedFile": {
     "path": "guide.md",
-    "usesSharedIcon": true
+    "usesSharedIcon": true,
+    "usesSharedColor": true
   },
   "providerCalls": 0,
   "sanitizedConversation": [

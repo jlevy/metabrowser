@@ -239,9 +239,7 @@ const mb = {
           };
     },
   },
-  formatAge: (seconds, options) => sandbox.MetabrowserFormatters.age(Number(seconds) || 0, options),
   formatFileCount: (count) => sandbox.MetabrowserFormatters.formatFileCount(count),
-  formatSize: (bytes) => sandbox.MetabrowserFormatters.formatBytes(bytes),
 };
 // The Commits panel reads the SDK from the page, as it does in the shell.
 sandbox.metabrowser = mb;

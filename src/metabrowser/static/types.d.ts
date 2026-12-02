@@ -1894,6 +1894,8 @@ type MetabrowserDirectoryTotalsHostStore = MetabrowserDirectoryTotalsStore &
 type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
+  /** The shared file family's light and dark color properties. */
+  style?: string;
 }>;
 
 type MetabrowserTreemapCell = {
@@ -4194,12 +4196,15 @@ declare global {
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
-  /** A provider's answer for a subject: plain text only, never markup. */
+  /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
     /** A pull request's state, which only its metadata can say. */
     state?: "open" | "closed" | "merged" | "draft";
     detail?: string;
+    bytes?: number;
+    /** Last modification or commit time, in epoch seconds. */
+    timestamp?: number;
     /** Said in place of where the link opens, as "Not in this repository". */
     missing?: string;
   }>;

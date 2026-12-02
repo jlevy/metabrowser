@@ -517,12 +517,47 @@ try {
       card?.lines.some((line) => line.text === `“${expected.authorTitle}”`) === true,
       JSON.stringify(card?.lines),
     );
-    const fileIcon = await evaluate(`(() => {
-      const inline = window.__linkCardProbe.link.querySelector(".file-identity-icon svg");
-      const tooltip = document.querySelector(".custom-tooltip .link-card-mark svg");
-      return inline?.isEqualNode(tooltip) ?? false;
+    const fileAppearance = await evaluate(`(() => {
+      const link = window.__linkCardProbe.link;
+      const tip = document.querySelector(".custom-tooltip");
+      const path = decodeURIComponent(link.pathname.slice("/view/".length));
+      const row = [...document.querySelectorAll(".tree-item[data-path]")].find((item) => item.dataset.path === path);
+      const navIcon = row?.querySelector(".file-identity-icon");
+      const navName = row?.querySelector(".tree-item-name");
+      const inline = link.querySelector(".file-identity-icon");
+      const cardIcon = tip.querySelector(".link-card-mark");
+      if (!navIcon || !navName || !inline || !cardIcon) return null;
+      const label = document.createRange();
+      label.selectNodeContents(inline.nextSibling);
+      const ink = (element) => element ? getComputedStyle(element).color : null;
+      const svg = inline.querySelector("svg");
+      return {
+        sameIcon: svg.isEqualNode(cardIcon.querySelector("svg")) && svg.isEqualNode(navIcon.querySelector("svg")),
+        iconColors: [navIcon, inline, cardIcon].map(ink),
+        sizeColors: [row.querySelector(".tree-item-size"), tip.querySelector(".size")].map(ink),
+        ageColors: [row.querySelector(".tree-item-age > span"), tip.querySelector("[class^=age-]")].map(ink),
+        navGap: navName.getBoundingClientRect().left - navIcon.getBoundingClientRect().right,
+        linkGap: label.getBoundingClientRect().left - inline.getBoundingClientRect().right,
+      };
     })()`);
-    check("a resolved file reuses its file icon in the card", card?.up && fileIcon);
+    const sameInk = (colors) => colors[0] !== null && colors.every((color) => color === colors[0]);
+    check(
+      "file links and their cards use the navigation icon and color",
+      card?.up && fileAppearance?.sameIcon && sameInk(fileAppearance.iconColors),
+      JSON.stringify(fileAppearance),
+    );
+    check(
+      "file links use the navigation icon gap",
+      fileAppearance !== null && Math.abs(fileAppearance.linkGap - fileAppearance.navGap) < 1,
+      JSON.stringify(fileAppearance),
+    );
+    check(
+      "file size and age use the navigation colors",
+      fileAppearance !== null &&
+        sameInk(fileAppearance.sizeColors) &&
+        sameInk(fileAppearance.ageColors),
+      JSON.stringify(fileAppearance),
+    );
     await outsideLink();
     const issue = await rest("An external issue");
     const marks = await evaluate(`(() => {

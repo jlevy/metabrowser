@@ -323,7 +323,8 @@ $ node tests/dom/link-preview-providers-session.js
       "known": null,
       "summary": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "asked": [
         "GET /api/git/commit/5ed518dc01e604da80e752ddd5ee4de4b6e14bd1"
@@ -336,11 +337,13 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "summary": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "asked": []
     },
@@ -403,7 +406,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "48 B · 1d ago"
+        "bytes": 48,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=docs%2Fguide.md&metadata=1"
@@ -421,7 +425,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "48 B · 1d ago"
+        "bytes": 48,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=docs%2Fguide.md&metadata=1"
@@ -439,7 +444,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "96 B · 1d ago"
+        "bytes": 96,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=.github%2FCONTRIBUTING.md&metadata=1"
@@ -457,7 +463,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "128 B · 1d ago"
+        "bytes": 128,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=build%2Freport.md&metadata=1"
@@ -475,7 +482,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "48 B · 1d ago"
+        "bytes": 48,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=alias.md&metadata=1"
@@ -509,7 +517,8 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "64 B · 1d ago"
+        "bytes": 64,
+        "timestamp": 1795608000
       },
       "asked": [
         "GET /api/file?path=notes%2F100%2525.md&metadata=1"
@@ -526,10 +535,12 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": {
-        "detail": "1 file · 48 B"
+        "detail": "1 file",
+        "bytes": 48
       },
       "summary": {
-        "detail": "1 file · 48 B"
+        "detail": "1 file",
+        "bytes": 48
       },
       "asked": []
     },
@@ -543,10 +554,12 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": {
-        "detail": "3 files · 112 B"
+        "detail": "3 files",
+        "bytes": 112
       },
       "summary": {
-        "detail": "3 files · 112 B"
+        "detail": "3 files",
+        "bytes": 112
       },
       "asked": []
     },
@@ -574,7 +587,7 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": {
-        "detail": "48 B"
+        "bytes": 48
       },
       "asked": [
         "GET /api/file?path=g1-ZG9jcw%2Fg1-Z3VpZGUubWQ&metadata=1"
@@ -777,7 +790,8 @@ $ node tests/dom/link-preview-providers-session.js
     },
     "summary": {
       "title": "Start the demo",
-      "detail": "Ada Author · 6d ago"
+      "detail": "Ada Author",
+      "timestamp": 1795176000
     },
     "asked": [
       "GET /api/git/commit/837bda622f37d716397d71eac1ca8abb7263e01f",

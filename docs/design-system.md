@@ -1500,7 +1500,9 @@ console line or an error’s own text is not held to it.
 An icon that identifies a link’s destination goes before its label in reading order.
 The icon stays on the same line as the adjacent label text.
 The rest of the link wraps with the surrounding prose.
-A resolved file link uses the same file-type icon as the file view and its link tooltip.
+Inline labels, link cards, and navigation rows use the same icon gap.
+A resolved file link, its tooltip, and the file’s navigation row use the same file-type
+glyph and theme-aware color.
 The icon is hidden from assistive technology, and the link keeps its authored label and
 navigation.
 
