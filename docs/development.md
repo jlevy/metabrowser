@@ -336,11 +336,11 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
    has vidtk copy the deliveries to a set in `attic/gui-demo/quick-macos-frame/sets/`,
    print the README embed the set would have on that release, check the committed README
    offline, and print the steps below as commands.
-   The README demo’s scenario names the set and the declaration (`publish` in
-   `quick.md`), and its title is the image’s alt text.
+   The README demo’s scenario names the set (`publish` in `quick.md`), and its title is
+   the image’s alt text.
 3. Publish it: `make release-demo` uploads the set with `gh release upload`, has vidtk
    check it over HTTP, and only then switches the README’s embed and the committed
-   declaration, `images/metabrowser-demo.json`, to it.
+   declaration, vidtk’s default `docs/demos/metabrowser-demo.json`, to it.
    New content has new names, so nothing on the release is overwritten.
 4. Check it: `make demo-check-release` has vidtk check every declared file on the
    release over HTTP, and `make demo-check` holds the README’s embed to the declaration
