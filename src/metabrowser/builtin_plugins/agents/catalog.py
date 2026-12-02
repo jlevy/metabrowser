@@ -39,6 +39,7 @@ from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
 from metabrowser.plugin_api import register_root_callback
+from metabrowser.storage_lease import bound_cache_worker
 
 from . import claude, codex
 from .model import (
@@ -321,12 +322,14 @@ class HomeCatalog:
         self._started += 1
         self._last_start = time.monotonic()
         self._state = "scanning"
-        thread = threading.Thread(target=self._run, name="agents-catalog", daemon=True)
+        worker = bound_cache_worker(self._run, cancel=self.cancel)
+        thread = threading.Thread(target=worker, name="agents-catalog", daemon=True)
         self._thread = thread
         thread.start()
 
     def _run(self) -> None:
         try:
+            self._store = SummaryStore.open(self.home.agent, self.home.path)
             while True:
                 try:
                     self._pass()
@@ -364,8 +367,6 @@ class HomeCatalog:
         with self._lock:
             stamp = CLOCK()
             self._watched = False
-        if self._store is None:
-            self._store = SummaryStore.open(self.home.agent, self.home.path)
         with self._lock:
             self._cache = "ok" if self._store is not None else "unavailable"
         drift = DriftCollector()

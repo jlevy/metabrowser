@@ -495,7 +495,7 @@ def build_future_home(home: Path) -> None:
     write_record_atomic(
         home,
         LAYOUT_RECORD,
-        CacheLayout(format="f04", created_by="0.12.0"),
+        CacheLayout(format="f05", created_by="0.12.0"),
         CACHE_LAYOUT_CONTRACT_ID,
     )
 

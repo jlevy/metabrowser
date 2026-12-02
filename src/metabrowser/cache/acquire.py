@@ -52,6 +52,7 @@ from metabrowser.cache.layout import (
     preflight_layout,
     read_config,
     read_layout,
+    retain_cache_for_read,
 )
 from metabrowser.cache.lender import (
     OVERLAY_FETCH_CONFIG,
@@ -1087,7 +1088,8 @@ def cached_source(source: GitSource, home: Path) -> PublishedSource | None:
         return None
     validate_storage_separation(home)
     layout = read_layout(home, shared="keep")
-    if layout is None or layout.format != LAYOUT_FORMAT:
+    retained = retain_cache_for_read(home, layout=layout)
+    if not retained or layout is None or layout.format != LAYOUT_FORMAT:
         return None
     found = _find_published(source, home)
     if found is not None:
@@ -1108,8 +1110,11 @@ def source_slug(source: GitSource, home: Path) -> str:
     """
 
     source_id = source_identity(source.transport, source.normalized)
+    retained = retain_cache_for_read(home)
 
     def owner(candidate: str) -> str | None:
+        if not retained:
+            return None
         try:
             return _source_id_for_slug(home, candidate, shared="keep")
         except (OSError, PrivateStorageError, RecordError, ValidationFailedError):
@@ -1131,12 +1136,13 @@ def publish_unattached_source(source: GitSource, home: Path) -> tuple[Path, str]
     home's and the source's locks.
     """
 
-    preflight_layout(home)
+    layout = preflight_layout(home)
     source_id = source_identity(source.transport, source.normalized)
-    slug = source_slug(source, home)
-    if home.exists() and _source_id_for_slug(home, slug, shared="keep") == source_id:
-        # Published already, with a store or without.
-        return home, slug
+    if layout is not None and layout.format == LAYOUT_FORMAT:
+        slug = source_slug(source, home)
+        if _source_id_for_slug(home, slug, shared="keep") == source_id:
+            # Published already, with a store or without.
+            return home, slug
     home = open_cache(home).home
     slug, alias_lock = _claim_source_slug(home, source, source_id)
     try:
@@ -1307,7 +1313,10 @@ async def wait_for_source_reservation(source: GitSource, *, home: Path) -> None:
     """
 
     source_id = source_identity(source.transport, source.normalized)
-    if not (home / source_acquisition_lock_name(source_id)).exists():
+    if (
+        not await asyncio.to_thread(retain_cache_for_read, home)
+        or not (home / source_acquisition_lock_name(source_id)).exists()
+    ):
         return
     with await _reserve_acquisition(source, home):
         pass
@@ -1505,6 +1514,7 @@ def _find_for_acquisition(source: GitSource, home: Path) -> PublishedSource | No
         # not after a miss has asked a provider about the repository.
         open_cache(home)
         layout = read_layout(home, shared="keep")
+    retain_cache_for_read(home, layout=layout)
     if layout is not None:
         found = _find_published(source, home)
         if found is not None:

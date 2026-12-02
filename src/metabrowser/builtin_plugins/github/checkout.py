@@ -24,7 +24,7 @@ pull job of the checkout runs, holds no network slot, records no outcome, and a 
 own request promotes it or cancels it. Nothing is written to the
 checkout, no Git runs in it, and the served folder stays the same.
 
-What is resolved is remembered for the served root and the application home, so a route
+What is resolved is remembered while the application home stays leased, so a route
 answers from memory after its first request. Resolving reads the checkout's Git pointer
 file, configuration, ``HEAD``, and the ref it names, each bounded: measured 2026-11-02 at
 a load average near 28, 2.6 to 2.8 ms at the median and 14 ms at the worst of 30 on this
@@ -50,6 +50,7 @@ from metabrowser.builtin_plugins.github.gh_lists import PullDataError, PullDataS
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.mirror_refresh import MAX_PULL_JOBS, PullJobStart, StoreTurn, mirror_session
 from metabrowser.source import get_source_session
+from metabrowser.storage_lease import bound_cache_worker, cache_use_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -76,6 +77,7 @@ class CheckoutRepository(ListedRepository):
     git_source: GitSource
     checkout_root: Path
     cached: PublishedSource | None = field(default=None, compare=False, repr=False)
+    cache_epoch: object | None = field(default=None, compare=False, repr=False)
 
 
 _RESOLVED: dict[tuple[str, str], CheckoutRepository | None] = {}
@@ -98,6 +100,7 @@ class _EagerComparison:
 @dataclass
 class _CheckoutPulls:
     pulls: ServedPulls
+    cache_epoch: object | None
     # The store's one turn in this server, which core keeps: the folder's own fetch of the
     # store takes it too (``metabrowser/checkout_store.py``).
     turn: StoreTurn
@@ -163,32 +166,69 @@ def _resolve(root: Path, home: Path) -> CheckoutRepository | None:
     if checkout_root is None:
         return None
     cached = _cached_store(source, home)
+    if cache_use_epoch(home) is None and home.exists():
+        from metabrowser.cache.layout import FORMAT_HISTORY, open_plugin_cache, read_layout
+
+        layout = read_layout(home, shared="keep")
+        if layout is not None and layout.format in FORMAT_HISTORY[:-1]:
+            # Older provider records are still readable. Fence them against offline
+            # admission before handing their source path to a route.
+            open_plugin_cache(home)
     slug = cached.slug if cached is not None else source_slug(source, home)
-    return CheckoutRepository(home, slug, owner, repo, source, checkout_root, cached)
+    return CheckoutRepository(
+        home, slug, owner, repo, source, checkout_root, cached, cache_use_epoch(home)
+    )
 
 
-def resolve_served_checkout(app: Any) -> None:
+def _remembered_checkout(key: tuple[str, str]) -> tuple[bool, CheckoutRepository | None]:
+    with _LOCK:
+        remembered = key in _RESOLVED
+        repository = _RESOLVED.get(key)
+    if repository is not None:
+        epoch = cache_use_epoch(repository.home)
+        remembered = epoch is not None and repository.cache_epoch is epoch
+    return remembered, repository
+
+
+def resolve_served_checkout(app: Any) -> CheckoutRepository | None:
     """Resolve the served checkout's repository, once per root. Blocking; run it off the loop."""
 
     key = _served_key(app)
     if key is None:
-        return
+        return None
+    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.home import PrivateStorageError, StorageDirectoryError
+
+    remembered, resolved = _remembered_checkout(key)
+    if remembered:
+        return resolved
+    try:
+        resolved = _resolve(Path(key[0]), Path(key[1]))
+    except (
+        FutureLayoutFormatError,
+        LayoutError,
+        PrivateStorageError,
+        StorageDirectoryError,
+        OSError,
+    ):
+        # Refusals can be temporary. A later request should retry this open.
+        return None
     with _LOCK:
-        if key in _RESOLVED:
-            return
-    resolved = _resolve(Path(key[0]), Path(key[1]))
-    with _LOCK:
+        held = _RESOLVED.get(key)
+        if resolved is not None and held is not None and held.cache_epoch is resolved.cache_epoch:
+            return held
         if key not in _RESOLVED and len(_RESOLVED) >= _MAX_RESOLVED:
             _RESOLVED.pop(next(iter(_RESOLVED)))
-        _RESOLVED.setdefault(key, resolved)
+        _RESOLVED[key] = resolved
+    return resolved
 
 
 async def ensure_resolved(app: Any) -> None:
     """Resolve the served checkout off the event loop, unless it is remembered."""
 
     key = _served_key(app)
-    if key is not None and key not in _RESOLVED:
-        await asyncio.to_thread(resolve_served_checkout, app)
+    if key is not None and not _remembered_checkout(key)[0]:
+        await asyncio.to_thread(bound_cache_worker(partial(resolve_served_checkout, app)))
 
 
 def served_checkout(app: Any) -> CheckoutRepository | None:
@@ -200,9 +240,8 @@ def served_checkout(app: Any) -> CheckoutRepository | None:
     key = _served_key(app)
     if key is None:
         return None
-    if key not in _RESOLVED:
-        resolve_served_checkout(app)
-    return _RESOLVED.get(key)
+    remembered, resolved = _remembered_checkout(key)
+    return resolved if remembered else resolve_served_checkout(app)
 
 
 def _cached_store(source: GitSource, home: Path) -> PublishedSource | None:
@@ -239,15 +278,22 @@ def _checkout_state(repository: CheckoutRepository) -> _CheckoutPulls:
     from metabrowser.checkout_store import store_turn
 
     key = _checkout_key(repository)
+    epoch = cache_use_epoch(repository.home)
     with _LOCK:
         held = _PULLS.get(key)
-        if held is None:
-            if len(_PULLS) >= _MAX_RESOLVED:
+        if held is None or (held.cache_epoch is not None and held.cache_epoch is not epoch):
+            if key not in _PULLS and len(_PULLS) >= _MAX_RESOLVED:
                 _PULLS.pop(next(iter(_PULLS)))
+            cached = repository.cached if repository.cache_epoch is epoch else None
             held = _PULLS[key] = _CheckoutPulls(
-                ServedPulls(repository.cached or repository),
-                store_turn(repository.home, repository.git_source),
+                pulls=ServedPulls(cached or repository),
+                cache_epoch=epoch,
+                turn=store_turn(repository.home, repository.git_source),
             )
+        else:
+            # A cold checkout's first acquisition can start while a PR job already
+            # owns this state. Carry that job into the lease it is about to use.
+            held.cache_epoch = epoch
         return held
 
 
@@ -277,25 +323,33 @@ async def claim_source(repository: ListedRepository) -> ListedRepository:
     """
     if not isinstance(repository, CheckoutRepository):
         return repository
-    claimed = await asyncio.to_thread(_claim_source, repository)
-    if claimed == repository:
+    claimed = await asyncio.to_thread(bound_cache_worker(partial(_claim_source, repository)))
+    if claimed is None:
+        raise PullDataError("cache_unwritable", "the repository could not be recorded in the cache")
+    if claimed == repository and claimed.cache_epoch is repository.cache_epoch:
         return repository
     with _LOCK:
         for key, held in _RESOLVED.items():
             if (
                 held is not None
+                and held.cache_epoch is repository.cache_epoch
                 and held.home == repository.home
                 and held.source == repository.source
             ):
-                _RESOLVED[key] = replace(held, home=claimed.home, slug=claimed.slug)
+                _RESOLVED[key] = replace(
+                    held, home=claimed.home, slug=claimed.slug, cache_epoch=claimed.cache_epoch
+                )
         for state in _PULLS.values():
             published = state.pulls.published
             if (
-                isinstance(published, ListedRepository)
+                state.cache_epoch in (repository.cache_epoch, claimed.cache_epoch)
+                and isinstance(published, ListedRepository)
                 and published.home == repository.home
                 and published.source == repository.source
             ):
-                state.pulls.bind(replace(published, home=claimed.home, slug=claimed.slug))
+                state.cache_epoch = claimed.cache_epoch
+                if (published.home, published.slug) != (claimed.home, claimed.slug):
+                    state.pulls.bind(replace(published, home=claimed.home, slug=claimed.slug))
     return claimed
 
 
@@ -326,9 +380,7 @@ def _claim_source(repository: CheckoutRepository) -> CheckoutRepository:
         raise PullDataError(
             "cache_unwritable", "the repository could not be recorded in the cache"
         ) from exc
-    if (home, slug) == (repository.home, repository.slug):
-        return repository
-    return replace(repository, home=home, slug=slug)
+    return replace(repository, home=home, slug=slug, cache_epoch=cache_use_epoch(home))
 
 
 # Active jobs are bounded independently of the set of remembered records. An explicit

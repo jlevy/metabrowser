@@ -1,4 +1,4 @@
-"""The ``f03`` home format: its record, history, migrations, and future-format refusal.
+"""The cache home format: its record, history, migrations, and future-format refusal.
 
 ``layout.yml`` names the directory semantics of the whole application home. This
 module owns the current format, the ordered history of formats a release has written,
@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -30,17 +32,23 @@ from metabrowser.cache.atomic import (
     RecordError,
     parse_record,
     read_bytes_bounded,
+    serialize_record,
     write_record_atomic,
 )
 from metabrowser.cache.contracts import parse_application_config
 from metabrowser.cache.listing import ListingLimitError, list_private_directory
-from metabrowser.cache.locks import application_cache_lock
+from metabrowser.cache.locks import (
+    CACHE_USE_LOCK_PATH,
+    application_cache_lock,
+    require_same_cache_root,
+)
 from metabrowser.cache.paths import (
     CONFIG_MAX_BYTES,
     CONFIG_RECORD,
     LAYOUT_RECORD,
     REPOSITORY_STORES,
     SOURCES,
+    STAGING,
 )
 from metabrowser.cache.probe import ProbeReport, probe_application_cache
 from metabrowser.cache.reclaim import SweepReport, sweep_staging
@@ -57,16 +65,23 @@ from metabrowser.cache.store_rename import (
     rename_legacy_names,
 )
 from metabrowser.home import (
+    CACHEDIR_TAG_CONTENT,
+    CACHEDIR_TAG_PATH,
+    F01_DIRECTORIES,
     SharedEntryPolicy,
+    _open_file_entry,
+    _write_all,
     application_cache,
     configuration_directory,
     ensure_home,
+    ensure_private_directory,
     ensure_storage_root,
     validate_storage_separation,
     write_private_file_atomic,
 )
+from metabrowser.storage_lease import retain_cache_use
 
-LAYOUT_FORMAT: Final = "f03"
+LAYOUT_FORMAT: Final = "f04"
 CONFIG_FORMAT: Final = "f01"
 CONFIG_FORMAT_HISTORY: Final[tuple[str, ...]] = (CONFIG_FORMAT,)
 # Every format a released Metabrowser has written, oldest first, ending with the current
@@ -75,18 +90,26 @@ CONFIG_FORMAT_HISTORY: Final[tuple[str, ...]] = (CONFIG_FORMAT,)
 # digest of its identity, and ``f03`` shortens that key, and a source's slug, to single-dash
 # words and a base-36 suffix where ``f02`` joined them with ``--`` and spelled the suffix
 # in hexadecimal, and moves the stores from ``repository-stores`` to ``repos``
-# (``store_rename``).
-FORMAT_HISTORY: Final[tuple[str, ...]] = ("f01", "f02", "f03")
+# (``store_rename``). ``f04`` requires a cache use lease before accessing any payload.
+FORMAT_HISTORY: Final[tuple[str, ...]] = ("f01", "f02", "f03", LAYOUT_FORMAT)
 
 type Migration = Callable[[Path], None]
+
+
 # The migration from each historical format to the next one in FORMAT_HISTORY.
 #
 # One function does both renames, because an entry named as ``f01`` or as ``f02`` is renamed
 # straight to its ``f03`` name. The step from ``f02`` of a home that was ``f01`` finds
 # nothing left to rename.
+def _lease_aware_layout(home: Path) -> None:
+    # Migration already holds the shared lease. This is a gate change with no renames.
+    retain_cache_use(home)
+
+
 MIGRATIONS: Final[Mapping[str, Migration]] = {
     "f01": rename_legacy_names,
     "f02": rename_legacy_names,
+    "f03": _lease_aware_layout,
 }
 
 _CONFIG_METADATA: Final = {
@@ -353,7 +376,27 @@ def _refuse_unrecognized_entries(home: Path) -> None:
         )
 
 
-def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> None:
+def retain_cache_for_read(home: Path, *, layout: CacheLayout | None = None) -> bool:
+    """Retain a present lease without writing. An uninitialized or legacy home may lack one."""
+
+    if layout is None:
+        layout = read_layout(home, shared="keep")
+    if (layout is None or layout.format != LAYOUT_FORMAT) and not os.path.lexists(
+        home / CACHE_USE_LOCK_PATH
+    ):
+        return False
+    try:
+        retain_cache_use(home)
+    except FileNotFoundError as error:
+        if layout is not None and layout.format == LAYOUT_FORMAT:
+            raise LayoutError(
+                "the initialized cache is missing its use lock", home / CACHE_USE_LOCK_PATH
+            ) from error
+        return False
+    return True
+
+
+def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> CacheLayout | None:
     """Refuse unknown data before locks, skeleton creation, probes, or mode repairs.
 
     ``keep`` leaves a merely over-shared home to the ordinary repairing path, but a
@@ -367,12 +410,25 @@ def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> 
     layout = read_layout(home, history=history, shared="keep")
     read_config(configuration_directory(), shared="keep")
     if layout is None:
+        retain_cache_for_read(home, layout=layout)
         _refuse_unrecognized_entries(home)
     elif layout.format not in history:
         raise LayoutError(
             f"layout.yml names format {layout.format}, which no Metabrowser release wrote",
             home / LAYOUT_RECORD,
         )
+    return layout
+
+
+def _retain_for_open(home: Path, layout: CacheLayout | None) -> None:
+    ensure_storage_root(home)
+    # The enclosing lock directory may predate the lease. Its modes can be repaired
+    # without unlinking or modifying the stable lease inode inside it.
+    ensure_private_directory(home, "locks")
+    if layout is not None and layout.format == LAYOUT_FORMAT:
+        retain_cache_for_read(home, layout=layout)
+    else:
+        retain_cache_use(home, create=True)
 
 
 def migrate_layout(
@@ -393,7 +449,8 @@ def migrate_layout(
 
     version = metabrowser.__version__ if version is None else version
     current = history[-1]
-    preflight_layout(home, history=history)
+    previous_layout = preflight_layout(home, history=history)
+    _retain_for_open(home, previous_layout)
     config = ensure_configuration(version=version)
     with application_cache_lock(home):
         layout = read_layout(home, history=history)
@@ -437,13 +494,109 @@ def open_cache(home: Path | None = None, *, version: str | None = None) -> Cache
     """
 
     home = application_cache() if home is None else home
-    preflight_layout(home, history=FORMAT_HISTORY)
-    ensure_storage_root(home)
+    layout = preflight_layout(home)
+    _retain_for_open(home, layout)
     ensure_home(home)
     probe = probe_application_cache(home)
     outcome = migrate_layout(home, version=version)
     sweep = sweep_staging(home)
     return CacheHome(home, outcome.layout, outcome.config, probe, sweep)
+
+
+def write_admitted_layout(home: Path, *, previous: CacheLayout | None, root_fd: int) -> None:
+    """Publish the empty layout after offline maintenance detached all legacy payloads."""
+
+    from metabrowser.cache.maintenance_tree import CacheTree
+
+    require_same_cache_root(home, root_fd)
+    tree = CacheTree(home, root_fd)
+    for relative in F01_DIRECTORIES:
+        if relative:
+            tree.make_directory(tuple(relative.split("/")))
+    try:
+        tag = tree.read_prefix((CACHEDIR_TAG_PATH,), len(CACHEDIR_TAG_CONTENT) + 1)
+    except FileNotFoundError:
+        tag = None
+    version = metabrowser.__version__ if previous is None else previous.created_by
+    layout = serialize_record(
+        CacheLayout(format=LAYOUT_FORMAT, created_by=version), CACHE_LAYOUT_CONTRACT_ID
+    )
+    with tree.directory((STAGING,)) as staging_fd:
+        if tag != CACHEDIR_TAG_CONTENT:
+            _write_root_control(
+                home,
+                root_fd,
+                staging_fd,
+                CACHEDIR_TAG_PATH,
+                CACHEDIR_TAG_CONTENT,
+                replace=tag is not None,
+            )
+        _write_root_control(
+            home, root_fd, staging_fd, LAYOUT_RECORD, layout, replace=previous is not None
+        )
+    require_same_cache_root(home, root_fd)
+
+
+def _write_root_control(
+    home: Path, root_fd: int, staging_fd: int, name: str, data: bytes, *, replace: bool
+) -> None:
+    from metabrowser.cache.maintenance_tree import _rename
+
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = _open_file_entry(
+        staging_fd,
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        home / STAGING / temporary,
+        shared="refuse",
+    )
+    try:
+        _write_all(fd, data)
+        os.fsync(fd)
+        require_same_cache_root(home, root_fd)
+        if replace:
+            os.replace(temporary, name, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+        else:
+            _rename(staging_fd, temporary, root_fd, name)
+        os.fsync(root_fd)
+        os.fsync(staging_fd)
+    finally:
+        os.close(fd)
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=staging_fd)
+
+
+def open_plugin_cache(home: Path) -> None:
+    """Make the plugin cache usable without a Git probe, startup sweep, or configuration."""
+
+    validate_storage_separation(home)
+    layout = read_layout(home, shared="keep")
+    retained = retain_cache_for_read(home, layout=layout)
+    # A plugin can work with released cache layouts while a later repository open
+    # performs their store migration. A fresh plugin home gets the common ownership
+    # marker. Older unmarked plugin homes remain subject to offline admission checks.
+    if not retained:
+        _retain_for_open(home, layout)
+    if layout is not None:
+        return
+    with application_cache_lock(home):
+        if read_layout(home, shared="keep") is None and _can_mark_plugin_home(home):
+            ensure_home(home)
+            layout = CacheLayout(format=LAYOUT_FORMAT, created_by=metabrowser.__version__)
+            write_record_atomic(
+                home, LAYOUT_RECORD, layout, CACHE_LAYOUT_CONTRACT_ID, replace=False
+            )
+
+
+def _can_mark_plugin_home(home: Path) -> bool:
+    try:
+        names = list_private_directory(home, "", max_entries=1)
+        locks = list_private_directory(home, "locks", max_entries=2)
+    except ListingLimitError:
+        return False
+    # Do not claim a pre-existing unmarked directory by writing an ownership marker
+    # alongside data we have not verified. Concurrent SDK opens share the home lock.
+    return names == ("locks",) and locks == ("home.lock", "use.lock")
 
 
 __all__ = [
@@ -461,8 +614,11 @@ __all__ = [
     "format_number",
     "migrate_layout",
     "open_cache",
+    "open_plugin_cache",
     "preflight_layout",
     "read_config",
     "read_layout",
+    "retain_cache_for_read",
     "serialize_config",
+    "write_admitted_layout",
 ]
