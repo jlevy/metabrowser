@@ -5,7 +5,7 @@ title: Keep destination icons with wrapping link labels
 kind: bug
 status: in_progress
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -18,10 +18,11 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 child_order_hints:
   - is-01m8wbe5mv3wp9zf6ssaj7s1n1
   - is-01m8wcj6g87mh3pznja9bnwywb
+  - is-01m8wcxjq69f0v4x1dg4r5tmjw
 hold: null
 hold_until: null
 created_at: 2026-12-02T21:03:53.318Z
-updated_at: 2026-12-02T22:03:53.223Z
+updated_at: 2026-12-02T22:10:06.173Z
 started_at: 2026-12-02T21:03:58.992Z
 ---
 Keep a destination mark with its adjacent link text while preserving normal prose wrapping. Reuse the file identity icon for resolved file links.
