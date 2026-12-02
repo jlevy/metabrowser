@@ -408,7 +408,7 @@ status: 409
 {
   "error": "This Metabrowser cache directory uses format f05, and this release reads formats up to f04. Upgrade Metabrowser, or set METABROWSER_CACHE_DIR to a different directory.",
   "code": "future_format",
-  "found": "f04",
+  "found": "f05",
   "supported": "f04"
 }
 Error: /api/cache/sources returned HTTP 409
