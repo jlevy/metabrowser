@@ -50,6 +50,10 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
+import {
+  VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
+  readMetadata,
+} from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
 import {
@@ -144,17 +148,8 @@ export const PREFETCH_RESTED = 2;
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
-// How long the panel waits for a batch's answer, a cache check unless it starts a read.
-// Measured 2026-11-13 on 5,000 cataloged PRs: 14-34 ms idle; about 0.47 s, at most
-// 0.73 s, beside eight 1000-row list reads. The slowest ever logged was 6.5 s, in a
-// window serving a large repository, before those checks cost 2.5 times less. Each
-// timeout is above all of these: an answer given up on is work thrown away and asked
-// for again. A reader's next viewport aborts a visible batch sooner. A background batch
-// is aborted by any visible one, so its timeout only ends a server that never answers.
-// Cache-only row and stack summaries use the visible bound too; their read costs are
-// recorded in row-lines.js and stack-lines.js. Their deadline is a child signal, so an
-// expired read settles as a failure without cancelling the lane or blocking its next read.
-const CORE_VISIBLE_TIMEOUT_MS = 10000;
+// Visible cache reads use the shared measured metadata allowance. A background batch
+// yields to visible work; this separate allowance only ends a server that never answers.
 const CORE_BACKGROUND_TIMEOUT_MS = 30000;
 // A release clears ownership in memory, reading no disk.
 const CORE_RELEASE_TIMEOUT_MS = 2000;
@@ -4929,7 +4924,6 @@ export function mountPullsPanel(container, ctx, mb) {
                   request: ask,
                   rows: comparisonRows,
                   now: () => Date.now(),
-                  metadataTimeoutMs: CORE_VISIBLE_TIMEOUT_MS,
                 },
                 stack,
                 `Changed files of ${stackLabel(stack)}`,
@@ -6456,9 +6450,13 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createStackLines({
           read: (number, readSignal) =>
-            request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            readMetadata(
+              (signal) =>
+                request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
+                  signal,
+                }),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
@@ -6477,9 +6475,18 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createRowLines({
           read: (numbers, readSignal) =>
-            request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            readMetadata(
+              (signal) =>
+                request(
+                  mb.perf,
+                  "GET",
+                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
+                  {
+                    signal,
+                  },
+                ),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,

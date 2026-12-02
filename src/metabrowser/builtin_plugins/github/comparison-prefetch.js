@@ -1,3 +1,5 @@
+import { waitForSignal } from "./operational-requests.js";
+
 // A pull request's comparison, read on every tab but Changes before Changes asks for it, and
 // kept for the document.
 //
@@ -285,11 +287,15 @@ export function createComparisonKeep(options = {}) {
      * Settles once no request is on its way, so a warm waits behind a page's own read rather
      * than sharing the server with it.
      *
+     * Leaving this wait does not cancel any comparison or claim its payload.
+     * @param {AbortSignal} [signal]
      * @returns {Promise<void>}
      */
-    async quiet() {
+    async quiet(signal) {
       while (pending.size > 0) {
-        await Promise.allSettled([...pending.values()].map((entry) => entry.promise));
+        signal?.throwIfAborted();
+        const settled = Promise.allSettled([...pending.values()].map((entry) => entry.promise));
+        await (signal === undefined ? settled : waitForSignal(settled, signal));
         // Each answer leaves `pending` in a task after it arrives.
         await new Promise((resolve) => later(() => resolve(undefined)));
       }

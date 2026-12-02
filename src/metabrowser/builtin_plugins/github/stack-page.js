@@ -71,6 +71,7 @@
 
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
+import { acknowledge, readMetadata } from "./operational-requests.js";
 import {
   actionText,
   actorSentence,
@@ -949,7 +950,7 @@ export function bodyMounted(body, key) {
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
  * @typedef {{
- *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown}): Promise<StackResponse>,
+ *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
@@ -986,6 +987,7 @@ export function createStackController(deps, options) {
   /** @type {unknown} */
   let timer = null;
   let disposed = false;
+  const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
   /** @type {Promise<void> | null} */
@@ -998,9 +1000,13 @@ export function createStackController(deps, options) {
   /** @param {number} number @param {string | null} held @param {boolean} retry */
   async function send(number, held, retry) {
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body: { number, ...(retry ? { retry: true } : {}), ...(held === null ? {} : { held }) },
-      });
+      owner.signal.throwIfAborted();
+      const response = await acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body: { number, ...(retry ? { retry: true } : {}), ...(held === null ? {} : { held }) },
+          signal,
+        }),
+      );
       return response.status;
     } catch {
       return null;
@@ -1071,7 +1077,10 @@ export function createStackController(deps, options) {
     try {
       const since = deps.since();
       const route = since === null ? stackRoute : `${stackRoute}&since=${since}`;
-      const response = await deps.request("GET", route, { etag });
+      const response = await readMetadata(
+        (signal) => deps.request("GET", route, { etag, signal }),
+        owner.signal,
+      );
       if (disposed) {
         return;
       }
@@ -1165,6 +1174,7 @@ export function createStackController(deps, options) {
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      owner.abort();
       if (timer !== null) {
         deps.cancel(timer);
         timer = null;
@@ -3094,7 +3104,7 @@ export function mountStackPage(container, ctx, mb) {
           headers,
           cache: "no-store",
           body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: listening.signal,
+          signal: options.signal,
         });
         let decoded = null;
         if (response.status !== 304) {

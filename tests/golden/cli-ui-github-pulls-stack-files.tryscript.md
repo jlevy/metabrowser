@@ -572,9 +572,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
     },
     {
       "step": "the acknowledgement times out: polling can still observe an admitted job",
-      "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":10,\"retry\":true}"
-      ],
+      "requests": [],
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": true,

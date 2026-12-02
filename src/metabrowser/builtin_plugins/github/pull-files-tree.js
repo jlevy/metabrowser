@@ -34,6 +34,7 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
+import { acknowledge, readMetadata } from "./operational-requests.js";
 
 /**
  * One row of the route's answer, as the shared tree takes it.
@@ -593,8 +594,14 @@ function pullFilesLabel(number) {
 export function pullFileList(request, number) {
   return {
     label: pullFilesLabel(number),
-    read: (query, signal) => request("GET", `${FILES_ROUTE}?${query}`, { signal }),
-    refresh: (retry) => request("POST", FILES_REFRESH_ROUTE, { body: { number, retry } }),
+    read: (query, owner) =>
+      readMetadata((signal) => request("GET", `${FILES_ROUTE}?${query}`, { signal }), owner),
+    refresh(retry, owner) {
+      owner.throwIfAborted();
+      return acknowledge((signal) =>
+        request("POST", FILES_REFRESH_ROUTE, { body: { number, retry }, signal }),
+      );
+    },
   };
 }
 
