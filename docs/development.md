@@ -252,6 +252,102 @@ CLI `--api` golden transcripts provide the semantic contract.
 Their timings do not include this HTTP path.
 Use the browser transition scenario for paint and visual continuity.
 
+## Demo Videos
+
+Metabrowser’s demo videos, the README’s among them, are made by
+[vidtk](https://github.com/jlevy/vidtk), the demo video toolkit extracted from this
+repository’s gui-demo spike and fdu’s cli-animate.
+The scenarios, the target map, the corpus and demo home a take serves, and the list of
+demos are Metabrowser’s own, in
+[explorations/gui-demo](../explorations/gui-demo/README.md).
+
+Until vidtk is released on npm it is a Git submodule at `vendor/vidtk`, so a demo here
+is made with the newest vidtk code, fixes not yet merged included.
+`git submodule status vendor/vidtk` names the pinned commit.
+
+```shell
+# Check every demo's scenario offline through vidtk; CI's demo job runs this.
+make demo-check
+# Audit the packages vidtk runs (SUPPLY-CHAIN-SECURITY.md, "vidtk Submodule").
+make demo-audit
+# Make one demo into attic/gui-demo/NAME; without DEMO, list the demos.
+make demo DEMO=quick-macos-frame
+```
+
+`make vidtk` checks the submodule out if it is not, then builds it from vidtk’s own
+committed lock with install scripts off (`npm ci --ignore-scripts && npm run build`).
+The demo targets run it first.
+`make install` runs it too, but only when the submodule is checked out, so a worktree or
+CI job that never makes a demo fetches nothing.
+Clone with `--recurse-submodules`, or let the first demo target check it out.
+It never moves a checkout that is there, so a fix made inside the submodule is built as
+it stands. vidtk’s own commands run as `node vendor/vidtk/dist/src/cli/main.js`, such as
+`doctor`, `schema`, and `settings`.
+
+### Fixing vidtk Through the Submodule
+
+A demo that fails because of vidtk is fixed in vidtk, through the submodule, and proved
+here before anything is released:
+
+1. Find vidtk’s pull request whose branch the fix belongs on, on the stack its
+   repository describes, and check that branch out inside `vendor/vidtk`.
+2. Fix it there, run vidtk’s own gates (`npm run ci:quality`, `npm test`,
+   `npm run test:golden`), commit, and push to that branch.
+3. Here, rebuild with `make vidtk`, rerun the demo, and read `verify`: a demo is done
+   only when every check passes and the frames look clean.
+4. Commit the new submodule pointer (`git add vendor/vidtk`) in a Metabrowser pull
+   request that says which vidtk commit and pull request it moves to.
+
+Keep the pointer on the newest vidtk stack tip whose CI passes and whose build passes
+`make demo-check`, and move it when the stack moves.
+A pointer at a commit that a force-push later drops cannot be checked out from GitHub
+for long, so bump the pointer after each rewrite of the branch it names.
+
+### Publishing a Demo From a Release
+
+vidtk never talks to GitHub.
+It prepares a demo as a set of files whose names carry their content’s digest, with a
+manifest; renders the README’s `<picture>` embed for a base URL; checks a set over plain
+HTTP, all of its files or none; and lists the sets a README references.
+This repository runs the GitHub steps itself, so a demo is published, checked, and
+replaced within one release as often as it is remade.
+The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
+`.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
+
+1. Make the demo and let `verify` pass: `make demo DEMO=quick-macos-frame`.
+2. Prepare its set: `make demo-prepare` runs `vidtk prepare` from `vendor/vidtk` into
+   `attic/` and prints the set’s id and its manifest’s path.
+3. Publish it: `make release-demo` uploads the set with `gh release upload`, has vidtk
+   check it over HTTP, and only then switches the README’s embed and the committed
+   declaration, `images/metabrowser-demo.json`, to it.
+   New content has new names, so nothing on the release is overwritten.
+4. Check it: `make demo-check-release` has vidtk check every declared file on the
+   release over HTTP, and `make demo-check` holds the README’s embed to the declaration
+   offline, through `vidtk check` with no base URL.
+5. Prune: `make release-demo-prune` has vidtk list the sets the README still references
+   and deletes every other set’s files with `gh release delete-asset`.
+
+An immutable release takes no new assets, so a demo goes on a release of its own, never
+on an immutable one.
+`demo-prepare` and `demo-check`’s README check arrive with the vidtk pin that includes
+vidtk’s `prepare` and `check`; the README demo change adds `release-demo`,
+`demo-check-release`, and `release-demo-prune`, the GitHub entry points.
+
+### Leaving the Submodule
+
+Once vidtk is released on npm with what the demos use:
+
+1. Add `vidtk` at that exact version as a dev dependency, reviewed under
+   [Audited First-Party Exceptions](../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions),
+   so `make audit` covers it with the rest of the lock.
+2. Point `demo.mjs` at the installed package instead of `vendor/vidtk` (`VIDTK` there).
+3. Remove the submodule with `git rm vendor/vidtk`, and the `vidtk` and `demo-audit`
+   targets, `install`’s line that builds vidtk, the demo job’s submodule checkout,
+   `NPM_AUDIT_SCOPE`, the exclusions of `vendor/` that `public_hygiene.py`,
+   `.flowmarkignore`, and `pyproject.toml` hold, and supply-chain security’s “vidtk
+   Submodule” section.
+4. Rerun every demo on the release and keep `make demo-check` in CI.
+
 ## Dependencies
 
 Read [supply-chain security](../SUPPLY-CHAIN-SECURITY.md) before adding or upgrading a

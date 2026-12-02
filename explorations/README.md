@@ -16,8 +16,13 @@ The [SoftSchema collection projection](softschema-projection/README.md) explorat
 compares the eager table preview with a reference-first prototype on GitHub Universe and
 on a synthetic mixed-format tree.
 
-Nothing here runs in CI. An exploration answers a question once; a benchmark defends an
-answer forever, and only the second earns a place in the release gate — which is what
+The [GUI demo videos](gui-demo/README.md) folder is not a loop: it is Metabrowser’s
+adapter for vidtk, the demo video toolkit its spike became, with the scenarios, the
+target map, and the demo home a take serves.
+
+Nothing here runs in CI but `make demo-check`, which checks those scenarios offline.
+An exploration answers a question once; a benchmark defends an answer forever, and only
+the second earns a place in the release gate — which is what
 [`devtools/bench_serving.py`](../devtools/bench_serving.py) is for.
 
 <!-- This document follows common-doc-guidelines.md.
