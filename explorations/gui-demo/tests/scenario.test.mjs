@@ -252,6 +252,12 @@ describe("resolveVideo", () => {
     assert.equal(cameraBackend(video.camera), "chrome");
   });
 
+  test("overlays are drawn unless the block or a flag turns them off", () => {
+    assert.equal(resolveVideo("/x/a.yaml").overlays, true);
+    assert.equal(resolveVideo("/x/a.yaml", { overlays: false }).overlays, false);
+    assert.equal(resolveVideo("/x/a.yaml", { overlays: false }, { overlays: true }).overlays, true);
+  });
+
   test("the default camera belongs to the backend", () => {
     assert.equal(cameraBackend(resolveVideo("/x/a.yaml", { backend: "macos" }).camera), "macos");
   });

@@ -5,7 +5,8 @@
 // "Review a Take", says how each failure is traced and fixed.
 //
 //   node explorations/gui-demo/make.mjs [SCENARIO] [--check] [--setup] [--github live|cache]
-//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame] [--out NAME]
+//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame]
+//     [--overlays | --no-overlays] [--out NAME]
 //
 // The scenario's `video:` block says how the video is made (scenarios/README.md), so the
 // scenario file alone regenerates its video; each flag overrides one field of the block
@@ -84,6 +85,7 @@ steps.push([
     "--camera",
     video.camera,
     ...(video.backend === "macos" ? [video.frame ? "--frame" : "--no-frame"] : []),
+    video.overlays ? "--overlays" : "--no-overlays",
     "--github",
     github,
     "--out",

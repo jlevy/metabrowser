@@ -2,7 +2,8 @@
 // cursor, and keep an event track on the camera's clock. The take is never time-scaled.
 //
 //   node explorations/gui-demo/take.mjs [SCENARIO | --scenario FILE] [--out DIR]
-//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame] [--github live|cache]
+//     [--backend chrome|macos] [--camera NAME] [--frame | --no-frame]
+//     [--overlays | --no-overlays] [--github live|cache]
 //
 // The backend and camera are the scenario's `video:` block (scenarios/README.md), and a
 // flag overrides the block. A camera is `none`, `jpeg` or `png` (Chrome's screencast), or
@@ -150,6 +151,7 @@ function describe(step) {
  *   camera: import("./backends/chrome/camera-screencast.mjs").Camera | null,
  *   github?: import("./corpus.mjs").GithubMode,
  *   fresh?: boolean,
+ *   overlays?: boolean,
  *   log?: (line: string) => void,
  * }} options `fresh` starts from an empty cache and is the setup's; a take starts from the
  *   cache the setup kept. `backend` is what runs the app: headless Chrome, or the app's
@@ -164,11 +166,15 @@ export async function runTake({
   camera,
   github = "live",
   fresh = false,
+  overlays: overlaysOption,
   log = () => {},
 }) {
   const loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
   const { scenario, map } = loaded;
   const backend = backendOption ?? resolveVideo(file, scenario.video).backend;
+  // Whether the render draws its text overlays (scenario.mjs, `overlays`): recorded with
+  // the take, which the stage and the checks read it from.
+  const overlays = overlaysOption ?? resolveVideo(file, scenario.video).overlays;
   if (backend !== "chrome" && backend !== "macos") {
     throw new Error(`unknown backend "${backend}"; choose chrome or macos`);
   }
@@ -442,6 +448,7 @@ export async function runTake({
     ok: failures.length === 0,
     failures,
     title: scenario.title,
+    overlays,
     scenario: relative(loaded.file),
     targets: relative(loaded.mapFile),
     backend,
@@ -545,6 +552,12 @@ export function videoOverrides(argv, outFlag) {
   if (argv.includes("--no-frame")) {
     overrides.frame = false;
   }
+  if (argv.includes("--overlays")) {
+    overrides.overlays = true;
+  }
+  if (argv.includes("--no-overlays")) {
+    overrides.overlays = false;
+  }
   if (outFlag !== undefined && option(argv, outFlag, "") !== "") {
     overrides.output = option(argv, outFlag, "");
   }
@@ -568,6 +581,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       backend: video.backend,
       camera: cameraNamed(video.camera),
       github: option(argv, "--github", "live") === "cache" ? "cache" : "live",
+      overlays: video.overlays,
       log: (line) => console.log(line),
     });
     console.log(

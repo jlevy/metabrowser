@@ -71,6 +71,13 @@
     position: absolute; display: flex; align-items: center; justify-content: center;
     text-align: center; font-size: 25px; font-weight: 500; line-height: 1.25;
   }
+  /*
+    No text overlays: the window fills the stage, so it has no shadow and draws nothing
+    around it. A framed window keeps its corners, whose outside is white like the page.
+  */
+  html.bare, html.bare body, html.bare #stage { background: #fff; }
+  html.bare #window, html.bare #window.framed { box-shadow: none; }
+  html.bare #chapter, html.bare #title, html.bare #badges, html.bare #caption { display: none; }
   /* A still: the window alone, on a transparent background. */
   html.still, html.still body, html.still #stage { background: transparent; }
   html.still #chapter, html.still #title, html.still #badges, html.still #caption,

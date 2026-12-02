@@ -16,7 +16,7 @@
 // | `loading` | 4 | nothing filmed shows a busy state, in a wait or a hold |
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
 // | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
-// | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read |
+// | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read; with overlays off, none is drawn |
 // | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths |
 // | `delivery` | 10 | the web MP4 has the level, pixel format, and color tags its profile sets |
 //
@@ -321,6 +321,16 @@ function checkCursor(records, data, composite, fps) {
  * @returns {Check}
  */
 function checkCaptions(data, composite, minSeconds) {
+  if (!data.overlays) {
+    // No text overlays (scenario.mjs, `overlays`): no caption may be drawn at all.
+    const drawn = composite.filter((entry) => entry.caption !== null).length;
+    return {
+      name: "captions",
+      ok: drawn === 0,
+      summary: `text overlays off: ${drawn} of ${composite.length} drawn frames show a caption`,
+      details: drawn === 0 ? [] : [`${drawn} frames show a caption with overlays off`],
+    };
+  }
   /** @type {Set<string>} */
   const details = new Set();
   let frames = 0;

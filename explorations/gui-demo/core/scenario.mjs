@@ -71,6 +71,10 @@ const Video = z.strictObject({
   backend: z.enum(BACKENDS).optional(),
   camera: z.string().min(1).optional(),
   frame: z.boolean().optional(),
+  // Whether the stage draws its text overlays around the window: a margin with the chapter
+  // and title above it and the key badges and captions below. Off, the video is the window
+  // alone, edge to edge, with only the cursor and its click ripples drawn over it.
+  overlays: z.boolean().optional(),
   // The video's base name: a file name without a directory or extension.
   output: z
     .string()
@@ -328,11 +332,12 @@ export function cameraBackend(name) {
 }
 
 /**
- * @typedef {{backend: "chrome" | "macos", camera: string, frame: boolean, output: string,
- *   still: string | null}} Video
+ * @typedef {{backend: "chrome" | "macos", camera: string, frame: boolean, overlays: boolean,
+ *   output: string, still: string | null}} Video
  *   The video a scenario makes, every default filled in. `frame` is whether the camera
- *   draws the macOS window frame, false off macOS; `still` is the PNG a still scenario
- *   writes, from the repository's root, or null for a video.
+ *   draws the macOS window frame, false off macOS; `overlays` whether the stage draws its
+ *   margin and text overlays, true unless the scenario or a flag turns them off; `still` is
+ *   the PNG a still scenario writes, from the repository's root, or null for a video.
  */
 
 /**
@@ -365,6 +370,7 @@ export function resolveVideo(file, block = {}, overrides = {}) {
     throw new Error(`${name}: output "${output}" is not a file name`);
   }
   const still = block.still ?? null;
+  const overlays = overrides.overlays ?? block.overlays ?? true;
   if (camera !== undefined) {
     const owner = cameraBackend(camera);
     if (owner !== null && owner !== backend) {
@@ -381,7 +387,14 @@ export function resolveVideo(file, block = {}, overrides = {}) {
           "drop it or use the macos backend",
       );
     }
-    return { backend, camera: camera ?? DEFAULT_CAMERA.chrome, frame: false, output, still };
+    return {
+      backend,
+      camera: camera ?? DEFAULT_CAMERA.chrome,
+      frame: false,
+      overlays,
+      output,
+      still,
+    };
   }
   if (camera === undefined) {
     camera = frame === true ? "window-frame" : DEFAULT_CAMERA.macos;
@@ -396,5 +409,5 @@ export function resolveVideo(file, block = {}, overrides = {}) {
       throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
     }
   }
-  return { backend, camera, frame: camera.startsWith("window-frame"), output, still };
+  return { backend, camera, frame: camera.startsWith("window-frame"), overlays, output, still };
 }

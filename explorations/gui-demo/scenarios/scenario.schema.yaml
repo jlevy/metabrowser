@@ -21,6 +21,8 @@ properties:
         minLength: 1
       frame:
         type: boolean
+      overlays:
+        type: boolean
       output:
         type: string
         pattern: ^[A-Za-z0-9][\w.-]*$

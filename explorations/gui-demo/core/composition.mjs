@@ -217,6 +217,8 @@ export function composeStage(takeDir) {
   return {
     ...windowFrame,
     title: String(take.title),
+    // A take made before `overlays` was recorded drew them.
+    overlays: take.overlays !== false,
     window: take.window,
     duration,
     frames,

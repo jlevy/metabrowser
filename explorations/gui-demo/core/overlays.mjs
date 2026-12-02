@@ -18,6 +18,7 @@
  * @typedef {{t: number, x: number, y: number, cursor: string}} PointerPoint window CSS pixels
  * @typedef {{
  *   title: string,
+ *   overlays: boolean,
  *   window: {width: number, height: number, scale: number},
  *   duration: number,
  *   frames: StageFrame[],
@@ -29,7 +30,8 @@
  *   chapters: {t: number, title: string}[],
  *   targets: {t: number, t1: number, step: number, name: string, rect: Rect}[],
  *   windowFrame?: {top: number, bars: {t: number, file: string}[]},
- * }} StageData times in seconds on the take clock; `windowFrame`, when the camera filmed
+ * }} StageData times in seconds on the take clock; `overlays` is whether the stage draws its
+ *   margin, chapter, title, key badges, and captions (scenario.mjs); `windowFrame`, when the camera filmed
  *   the window's frame, is the title bar's height in CSS pixels and its stills, each shown
  *   from `t`, and the stage then draws them above the content in place of a card
  * @typedef {{
@@ -56,6 +58,9 @@ export const LOOK = {
   // shadow (stage.html, `#window.framed`) blurs 56 px and falls 22 px, so it reaches 34 px
   // above the window, 56 px beside it, and 78 px below.
   stillMargin: { top: 36, side: 56, bottom: 80 },
+  // With no text overlays (`overlays: false`), no margin: the video is the window, edge to
+  // edge, with nothing added around it.
+  bareMargin: { top: 0, side: 0, bottom: 0 },
   // A click's ripple: a ring that grows from `from` to `to` in radius while it fades.
   ripple: { seconds: 0.5, from: 5, to: 28, opacity: 0.6 },
   // A key's badge: how long it shows in all, and its fades in and out.
@@ -263,16 +268,28 @@ export function chapterAt(stage, t) {
 /**
  * The stage's size in CSS pixels: the window, its title bar when the frame is drawn, and
  * the margins, rounded up to even numbers, which 4:2:0 video needs. A still has the still
- * margins.
+ * margins, and a stage with no text overlays none.
  * @param {StageData} stage @param {{still?: boolean}} [options]
  */
 export function stageSize(stage, options = {}) {
   const even = (/** @type {number} */ n) => 2 * Math.ceil(n / 2);
-  const { top, side, bottom } = options.still ? LOOK.stillMargin : LOOK.margin;
+  const { top, side, bottom } = marginOf(stage, options);
   return {
     width: even(stage.window.width + 2 * side),
     height: even(stage.window.height + (stage.windowFrame?.top ?? 0) + top + bottom),
   };
+}
+
+/**
+ * The margin around the window: a still's, none with no text overlays, else the margin
+ * the chapter, badges, and captions sit in.
+ * @param {StageData} stage @param {{still?: boolean}} [options]
+ */
+export function marginOf(stage, options = {}) {
+  if (options.still) {
+    return LOOK.stillMargin;
+  }
+  return stage.overlays === false ? LOOK.bareMargin : LOOK.margin;
 }
 
 /** @param {StageData} stage @param {number} t @returns {StageState} */
@@ -285,9 +302,10 @@ export function stateAt(stage, t) {
     seen: stage.frames[seen]?.content ?? seen,
     cursor: cursorAt(stage, t),
     ripples: ripplesAt(stage, t),
-    badges: badgesAt(stage, t),
-    caption: captionAt(stage, t),
-    chapter: chapterAt(stage, t),
+    // With no text overlays, no key badge, caption, or chapter is drawn.
+    badges: stage.overlays === false ? [] : badgesAt(stage, t),
+    caption: stage.overlays === false ? null : captionAt(stage, t),
+    chapter: stage.overlays === false ? "" : chapterAt(stage, t),
     zoom,
     titleBar: stage.windowFrame === undefined ? -1 : frameAt(stage.windowFrame.bars, t),
   };

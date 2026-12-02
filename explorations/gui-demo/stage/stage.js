@@ -7,7 +7,7 @@
 // decoded and laid out, so a screenshot taken after it is that picture and nothing depends
 // on how fast this machine draws. `describe` is an addition: what the last seek drew, as
 // the page measures it, for the checks that ask where the cursor and the caption are.
-import { eventTimes, LOOK, stageSize, stateAt } from "./core/overlays.mjs";
+import { eventTimes, marginOf, stageSize, stateAt } from "./core/overlays.mjs";
 
 const query = new URLSearchParams(location.search);
 const capture = query.get("mode") === "capture";
@@ -25,9 +25,11 @@ try {
   /** @type {import("../core/overlays.mjs").StageData} */
   const data = await (await fetch("take/stage.json")).json();
   const { width, height } = data.window;
-  const { top, side, bottom } = still ? LOOK.stillMargin : LOOK.margin;
+  const { top, side, bottom } = marginOf(data, { still });
   const size = stageSize(data, { still });
   document.documentElement.classList.toggle("still", still);
+  // No text overlays: the window alone, edge to edge (stage.html, `html.bare`).
+  document.documentElement.classList.toggle("bare", !still && data.overlays === false);
   // The window's title bar, when the frame is drawn, sits above the content.
   const inset = data.windowFrame?.top ?? 0;
 

@@ -106,6 +106,19 @@ describe("stateAt and stateKey", () => {
     assert.equal(stateAt(s, 3.5).caption, null);
   });
 
+  test("with overlays off, no caption, key badge, or chapter is drawn", () => {
+    const s = stage({
+      overlays: false,
+      captions: [{ t0: 1, t1: 3, text: "hi" }],
+      keys: [{ t: 1, label: "P" }],
+      chapters: [{ t: 0.5, title: "A" }],
+    });
+    const state = stateAt(s, 1.5);
+    assert.equal(state.caption, null);
+    assert.deepEqual(state.badges, []);
+    assert.equal(state.chapter, "");
+  });
+
   test("the chapter is the newest one begun", () => {
     const s = stage({
       chapters: [
@@ -229,6 +242,11 @@ describe("eventTimes", () => {
 });
 
 describe("stageSize", () => {
+  test("with overlays off, is the window alone, its title bar included", () => {
+    const framed = stage({ overlays: false, windowFrame: { top: 28, bars: [] } });
+    assert.deepEqual(stageSize(framed), { width: 400, height: 328 });
+  });
+
   test("is the window plus margins, rounded up to even numbers", () => {
     const { width, height } = stageSize(stage({ window: { width: 401, height: 301, scale: 1 } }));
     assert.equal(width % 2, 0);

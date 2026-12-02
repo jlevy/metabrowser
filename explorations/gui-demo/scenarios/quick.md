@@ -18,9 +18,10 @@ scenario:
   title: "Metabrowser in 30 seconds"
   # How the video is made (README.md in this folder); a flag of make.mjs overrides it.
   video:
-    backend: chrome
-    camera: jpeg
-    output: quick-chrome
+    backend: macos
+    frame: true # the whole native window, its macOS title bar and border included
+    overlays: false # the window alone, edge to edge: no margin, chapter, badges, or captions
+    output: quick-macos-frame
   target:
     open: $DEMO_CORPUS # this repository, cloned at a tag (corpus.mjs)
     window: { width: 1200, height: 820, scale: 2, theme: light }
