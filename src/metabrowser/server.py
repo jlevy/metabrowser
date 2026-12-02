@@ -43,7 +43,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import escape as html_escape
@@ -66,6 +66,7 @@ from starlette.responses import (
     JSONResponse as _StarletteJSONResponse,
 )
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import (
@@ -286,6 +287,7 @@ from metabrowser.source_routes import (
     source_status,
 )
 from metabrowser.sse import api_stream
+from metabrowser.storage_lease import CacheUseScope, bind_cache_use, cache_use_scope
 from metabrowser.table_source import TableSourceDeclaration, install_table_sources
 from metabrowser.tree import (
     _IGNORE_CACHE,
@@ -6187,6 +6189,22 @@ routes = [
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
 ]
 
+
+class _CacheUseMiddleware:
+    """Request tasks join the lease scope owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        cache_use = scope.get("state", {}).get("cache_use")
+        if isinstance(cache_use, CacheUseScope):
+            with bind_cache_use(cache_use):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -6198,6 +6216,7 @@ middleware = [
     # inner layer never got to shape — still leaves ``/raw`` sandboxed.
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
+    Middleware(_CacheUseMiddleware),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),
@@ -6233,8 +6252,8 @@ def _inventory_root_provider() -> object:
     return root if str(root) and root != Path() else None
 
 
-@asynccontextmanager  # pyright: ignore[reportDeprecated]
-async def _lifespan(app: Starlette) -> AsyncIterator[None]:
+@asynccontextmanager
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
     # refresh jobs start once the pin is attached and are cancelled before it closes.
@@ -6245,6 +6264,7 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
     # A served process's event log pings this loop, so a turn that blocks it is on record.
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
+        _runtime_cache_use() as cache_use,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
@@ -6266,7 +6286,7 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield
+            yield {"cache_use": cache_use}
         finally:
             try:
                 if history_preparation is not None:
@@ -6276,6 +6296,13 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
             finally:
                 # The Markdown child belongs to this loop; a later one starts its own.
                 await shared_worker().aclose()
+
+
+@asynccontextmanager
+async def _runtime_cache_use() -> AsyncGenerator[CacheUseScope]:
+    # The CLI may have opened the served repository before the application starts.
+    with cache_use_scope(reuse=True) as scope:
+        yield scope
 
 
 async def _query_work_limit_response(

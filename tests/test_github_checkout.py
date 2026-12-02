@@ -256,23 +256,77 @@ def test_the_whole_flow_writes_nothing_to_the_checkout_and_runs_no_git(
 def test_comparison_on_a_recognized_checkout_without_a_store_is_no_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
+    from metabrowser.builtin_plugins.github import checkout as provider_checkout
+    from metabrowser.cache.layout import open_cache
+    from metabrowser.storage_lease import cache_use_scope
+
     checkout = clone_checkout(pull_origin, tmp_path / "checkout")
     home = tmp_path / "home"
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
     before = fingerprint(checkout)
+    resolve = provider_checkout._resolve  # pyright: ignore[reportPrivateUsage]
+    resolutions: list[Path] = []
+
+    def counted(root: Path, cache: Path) -> provider_checkout.CheckoutRepository | None:
+        resolutions.append(cache)
+        return resolve(root, cache)
+
+    monkeypatch.setattr(provider_checkout, "_resolve", counted)
     route = (
         "/api/plugin/github/pull-comparison?number=7"
         f"&left={'a' * 40}&right={'b' * 40}&base_policy=merge_base"
     )
-    response = _api(checkout, route, None, tmp_path / "request.json")
+    request = tmp_path / "request.json"
+    with cache_use_scope():
+        response = _api(checkout, route, None, request)
+        assert _api(checkout, route, None, request).payload() == response.payload()
+        assert resolutions == [home]
+        assert not home.exists(), "a comparison GET acquired a store"
+        with cache_use_scope():
+            open_cache(home)
+        # A separate runtime initialized the cache, so the old observation must reload.
+        assert _api(checkout, route, None, request).payload() == response.payload()
+        assert resolutions == [home, home]
     assert response.exit_code == 1, response.stderr
     assert "status: 409\n" in response.stdout
     assert response.payload() == {
         "error": "this comparison has no available repository store",
         "code": "no_store",
     }
-    assert not home.exists(), "a comparison GET acquired a store"
     assert fingerprint(checkout) == before
+
+
+def test_legacy_checkout_records_are_leased_during_a_server_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    from metabrowser.cache.layout import open_cache, read_layout
+    from metabrowser.cache.locks import CACHE_USE_LOCK_PATH
+    from metabrowser.cli.cache_maintenance import CacheMaintenanceError, cache_cleanup
+    from metabrowser.storage_lease import cache_use_scope
+    from tests.golden_harness import isolate_cli
+
+    home = isolate_cli(tmp_path, monkeypatch).home
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    with cache_use_scope():
+        open_cache(home)
+    layout = home / "layout.yml"
+    layout.write_text(layout.read_text().replace("format: f04", "format: f03", 1))
+    (home / CACHE_USE_LOCK_PATH).unlink()
+
+    with cache_use_scope():
+        response = _api(
+            checkout, "/api/plugin/github/pull?number=7", None, tmp_path / "request.json"
+        )
+        assert response.exit_code == 0, response.stderr
+        assert response.payload()["reason"] == "not_cached"
+        observed = read_layout(home, shared="keep")
+        assert observed is not None and observed.format == "f03"
+        with pytest.raises(CacheMaintenanceError, match="the cache is in use"):
+            cache_cleanup(home, all_entries=True, apply=True, admit_legacy=True)
+
+    assert (
+        cache_cleanup(home, all_entries=True, apply=True, admit_legacy=True)["status"] == "applied"
+    )
 
 
 def test_nothing_is_written_under_a_slug_no_source_holds(tmp_path: Path) -> None:
@@ -1418,9 +1472,9 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
     elif damage == "config_corrupt":
         config.write_text("not: [valid\n")
     else:
-        # The layout is at f03 and the configuration, which has its own history, at f01.
+        # The layout is at f04 and the configuration, which has its own history, at f01.
         path = config if damage == "config_future" else layout
-        current, future = ("f01", "f02") if damage == "config_future" else ("f03", "f04")
+        current, future = ("f01", "f02") if damage == "config_future" else ("f04", "f05")
         replacement = "f00" if damage == "unknown" else future
         path.write_text(path.read_text().replace(f"format: {current}", f"format: {replacement}", 1))
 
@@ -1586,12 +1640,16 @@ def test_other_pull_read_crossing_attachment_uses_store_for_every_refresh(
 
 
 @pytest.fixture
-def fresh_checkout_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def fresh_checkout_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from metabrowser.builtin_plugins.github import checkout as checkout_module
+    from metabrowser.storage_lease import cache_use_scope
 
     # Successful pytest temporary directories may be removed and their names reused.
     monkeypatch.setattr(checkout_module, "_RESOLVED", {})
     monkeypatch.setattr(checkout_module, "_PULLS", {})
+    # Several API calls exercise one browser session's held checkout and PR state.
+    with cache_use_scope():
+        yield
 
 
 @pytest.mark.usefixtures("fresh_checkout_state")

@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 from metabrowser.cache import contracts as cache_contracts
 from metabrowser.cache.records import CACHE_LAYOUT_CONTRACT_ID
 from metabrowser.cli.main import _app
+from tests.cache_home_fixture import build_empty_home
 
 _runner = CliRunner()
 # `--doctor` ends with the GitHub status check, which runs gh; this fake answers it as a
@@ -125,6 +126,10 @@ def damaged_cache_schemas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> It
     The registry and its declarations are cached for the process, so they are dropped on
     the way in, to read the copy, and on the way out, so no other test sees the damage.
     """
+
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache))
+    build_empty_home(cache)
 
     damaged = cache_contracts.CACHE_CONTRACT_BY_ID[CACHE_LAYOUT_CONTRACT_ID]
     schemas = tmp_path / "schemas"

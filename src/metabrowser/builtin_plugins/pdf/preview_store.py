@@ -84,14 +84,12 @@ class PreviewStore:
         from metabrowser.home import (
             PrivateStorageError,
             StorageDirectoryError,
-            application_cache,
             ensure_private_directory,
         )
         from metabrowser.plugin_api import PluginCacheUnavailableError, plugin_cache_directory
 
         try:
-            plugin_cache_directory(PLUGIN_NAME)
-            home = application_cache()
+            home = plugin_cache_directory(PLUGIN_NAME).parents[1]
             ensure_private_directory(home, AREA)
         except (PluginCacheUnavailableError, PrivateStorageError, StorageDirectoryError, OSError):
             return None

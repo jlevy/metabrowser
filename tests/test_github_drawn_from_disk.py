@@ -54,6 +54,7 @@ from metabrowser.builtin_plugins.github import pull_list, pull_stack, pulls
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_list_refresh import refresh_pull_list
 from metabrowser.cache.urls import GitSource
+from metabrowser.git import _darwin_group_bootstrap
 from metabrowser.git.tree_source import GitPath
 from tests.github_pull_fixture import (
     CANONICAL,
@@ -150,10 +151,14 @@ def _refusing(spawns: Spawns) -> type[subprocess.Popen[Any]]:
             self, args: str | Sequence[str | os.PathLike[str]], *rest: Any, **kwargs: Any
         ) -> None:
             argv = (args,) if isinstance(args, str) else tuple(os.fspath(arg) for arg in args)
+            prefix: tuple[str, ...] = ()
+            if len(argv) > 7 and argv[1:4] == ("-I", "-S", _darwin_group_bootstrap.__file__):
+                # Keep the supervisory process. Intercept the command it will exec.
+                prefix, argv = argv[:7], argv[7:]
             spawns.seen.append(argv)
             if _is(argv, "git") and git_verb(argv) in NETWORK_VERBS:
                 spawns.refused += 1
-                args = [sys.executable, "-I", "-c", _REFUSED]
+                args = [*prefix, sys.executable, "-I", "-c", _REFUSED]
             super().__init__(args, *rest, **kwargs)
 
     return Refusing

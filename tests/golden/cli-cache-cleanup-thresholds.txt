@@ -1,0 +1,63 @@
+## Size comes from real files. Age comes from records, with a strict cutoff.
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+source github-com-pallets-click-gpnozfvu34k [ok, unattached]
+source github-com-pallets-flask-wl2qiw4376x [ok, unattached]
+source github-com-pallets-jinja-3v76fb6qr7r [ok, unattached]
+source github-com-pallets-markupsafe-secoo45saxc [damaged, unattached]
+source github-com-pallets-werkzeug-g6snsgxla1o [ok, unattached]
+--- stderr ---
+# metab --cache-clean --older-than 30d --format json
+exit: 0
+--- stdout ---
+preview, current, layout f04, incomplete=False
+selected: source github-com-pallets-click-gpnozfvu34k, source github-com-pallets-flask-wl2qiw4376x
+removed: (empty)
+remaining: (empty)
+excluded: source github-com-pallets-markupsafe-secoo45saxc
+--- stderr ---
+# metab --cache-clean --min-size <MINIMUM> --format json
+exit: 0
+--- stdout ---
+preview, current, layout f04, incomplete=False
+selected: source github-com-pallets-click-gpnozfvu34k, source github-com-pallets-jinja-3v76fb6qr7r, source github-com-pallets-markupsafe-secoo45saxc, source github-com-pallets-werkzeug-g6snsgxla1o
+removed: (empty)
+remaining: (empty)
+error: Cannot validate the identity and affected aliases of 'github-com-pallets-markupsafe-secoo45saxc'.
+--- stderr ---
+# metab --cache-clean --older-than 30d --min-size <MINIMUM> --format json
+exit: 0
+--- stdout ---
+preview, current, layout f04, incomplete=False
+selected: source github-com-pallets-click-gpnozfvu34k
+removed: (empty)
+remaining: (empty)
+excluded: source github-com-pallets-markupsafe-secoo45saxc
+--- stderr ---
+# metab --cache-list --older-than 30d --min-size <MINIMUM> --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+source github-com-pallets-click-gpnozfvu34k [ok, unattached]
+--- stderr ---
+## Apply selects again. The large payload moved from one old source to another.
+# metab --cache-clean --older-than 30d --min-size <MINIMUM> --apply --format json
+exit: 0
+--- stdout ---
+applied, current, layout f04, incomplete=False
+selected: source github-com-pallets-flask-wl2qiw4376x
+removed: source github-com-pallets-flask-wl2qiw4376x
+remaining: (empty)
+excluded: source github-com-pallets-markupsafe-secoo45saxc
+--- stderr ---
+# metab --cache-clean --older-than 30d --min-size <MINIMUM> --apply --format json
+exit: 0
+--- stdout ---
+applied, current, layout f04, incomplete=False
+selected: (empty)
+removed: (empty)
+remaining: (empty)
+excluded: source github-com-pallets-markupsafe-secoo45saxc
+--- stderr ---

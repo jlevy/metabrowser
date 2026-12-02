@@ -1780,7 +1780,7 @@ api: /api/cache/source/github-com-octo-demo-9vhngza0oa1
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "source": {
     "slug": "github-com-octo-demo-9vhngza0oa1",
     "publication": "published",
