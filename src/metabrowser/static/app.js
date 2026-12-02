@@ -9847,9 +9847,6 @@ function initQuickFileFinder() {
       quickFileCatalogFeed?.onEventChange([{ op: "remove", path }]);
     },
     openPull: hasPulls ? openQuickSearchPull : undefined,
-    pickPull: hasPulls
-      ? (/** @type {number} */ number) => window.MetabrowserPullsNav?.pickPull?.(number)
-      : undefined,
     openFile: (path) => {
       // Search hits can outlive deep inventory changes that are outside the
       // shallow event stream. Force the existing ETag path to confirm the file

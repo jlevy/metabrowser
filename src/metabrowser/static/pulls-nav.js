@@ -379,12 +379,7 @@
         const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
         return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
       },
-      /**
-       * Quick Search selected a pull request, which Enter opens: the mounted list warms its
-       * page ahead of the open (pulls-panel.js, `pick`). An unmounted list warms nothing.
-       *
-       * @param {number} number
-       */
+      /** Quick Search selected it: warm its page (pulls-panel.js, `pick`). @param {number} number */
       pickPull(number) {
         /** @type {{pick?: (number: number) => void} | null} */ (handle)?.pick?.(number);
       },

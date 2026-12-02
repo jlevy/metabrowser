@@ -3108,8 +3108,6 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
     onOpen?(): void;
     openFile(path: string): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     openPull?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
-    /** A pull request stayed selected, which Enter opens: warm its page (pulls-nav.js). */
-    pickPull?(number: number): void;
     overlay: MetabrowserOverlayRuntime;
     resolveFocusFallback?(previous: HTMLElement | null): HTMLElement | null;
     shortcuts: MetabrowserShortcutRegistry;

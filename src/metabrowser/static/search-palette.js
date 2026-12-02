@@ -3,9 +3,10 @@
 (() => {
   /** Default DOM cap for the transient result list. */
   const DEFAULT_MAX_ROWS = 100;
-  // How long a pull request stays selected before its page is warmed for Enter
-  // (`pickPull`), the Pulls rows' rest before a peek (PEEK_MS, pulls-panel.js): a
-  // selection typing passes through warms nothing.
+  // How long a pull request stays selected before the Pulls list warms its page for
+  // Enter (`MetabrowserPullsNav.pickPull`), the rows' rest before a peek (PEEK_MS,
+  // pulls-panel.js): a selection typing passes through warms nothing. Asked here rather
+  // than through an option from app.js, whose eager bytes the shell's budget holds.
   const PULL_PICK_REST_MS = 60;
   // The registry events that change what the hint row shows, the rule the
   // navigation strip in keyboard-help.js follows: a registration adds or drops
@@ -112,7 +113,6 @@
    *   onOpen?: () => void,
    *   openFile: (path: string) => OpenOutcome | Promise<OpenOutcome>,
    *   openPull?: (number: number) => OpenOutcome | Promise<OpenOutcome>,
-   *   pickPull?: (number: number) => void,
    *   overlay: Window["MetabrowserOverlay"],
    *   resolveFocusFallback?: (previous: HTMLElement | null) => HTMLElement | null,
    *   shortcuts: ReturnType<Window["MetabrowserKeyboardShortcuts"]["create"]>,
@@ -417,12 +417,12 @@
         clearTimeout(pickTimer);
         pickTimer = null;
       }
-      if (activeResult?.kind === "pull" && typeof options.pickPull === "function") {
+      if (activeResult?.kind === "pull" && includesPulls) {
         const { number } = activeResult;
         pickTimer = setTimeout(() => {
           pickTimer = null;
           if (!disposed && !overlay.hidden) {
-            options.pickPull?.(number);
+            window.MetabrowserPullsNav?.pickPull?.(number);
           }
         }, PULL_PICK_REST_MS);
       }
