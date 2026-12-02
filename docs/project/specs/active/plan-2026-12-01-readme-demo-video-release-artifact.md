@@ -1,16 +1,15 @@
 # Feature: The Demo Video as a Release Artifact and the README’s Lead
 
-**Date:** 2026-12-01 (last updated 2026-12-01)
+**Date:** 2026-12-01 (last updated 2026-12-02)
 
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
 **Status:** Draft, for the maintainer’s review.
-Nothing is implemented.
+The publish path and its check (Phase 1) are in the pull request stacked on this one;
+the toolkit’s graduation (Phase 2) and the first recording (Phase 3) are not.
 The plan builds on the GUI demo toolkit stack (#979, #987, #989), which the epic
 `mb-qzgp` lands first.
-The bead for this plan is `mb-44an`. Revised for the maintainer’s correction that the
-README’s video films the whole native macOS window, title bar and border included, and
-measured on that framed take.
+The bead for this plan is `mb-44an`.
 
 ## Overview
 
@@ -22,32 +21,32 @@ backend with the window frame (`backend: macos`, `frame: true`,
 `output: quick-macos-frame`): the app’s own web view in a native window, filmed by
 ScreenCaptureKit, with the macOS title bar and border drawn around it.
 The video is the window alone, edge to edge, with its rounded top corners on white: no
-margin, shadow, chapter title, key badges, or captions (`video.overlays: false`).
-Overlays stay available for later videos.
-The take passes every `verify` check with no busy state shown: 25.8 s, 2400 × 1704 at 60
+margin, shadow, chapter title, key badges, or captions (`video.overlays: false`). The
+take passes every `verify` check with no busy state shown: 25.8 s, 2400 × 1704 at 60
 fps, an 11.8 MB web MP4 and a 15.4 MB GIF at 50 fps.
 
-This plan makes that video part of the release that records it and puts it at the top of
-`README.md`, in place of `images/screenshot-files.jpg`. It follows the sibling
-repository fdu, which shows a GIF in its README, declares its MP4 by size and SHA-256 in
-the tree, and attaches the MP4 to the GitHub release with `make release-demo`. Most of
-fdu’s design carries over.
-What differs comes from four facts: a GUI video is much larger than a terminal one, the
-framed video can only be made on a Mac with the host built from `apps/macos`, the CLI’s
-release flow publishes in one step, and the video films this repository’s own README.
+This plan puts that video at the top of `README.md`, in place of
+`images/screenshot-files.jpg`, **without adding either file to the repository**. Both
+the GIF the README shows and the MP4 it links to are assets of the GitHub release that
+recorded them.
+The tree keeps only a small declaration of their names, sizes, and SHA-256
+digests, and the README names the tagged release in both URLs.
+It follows the sibling repository fdu, which declares its MP4 by digest and attaches it
+with `make release-demo`, and goes one step further: fdu commits its README GIF, and
+this plan does not.
 
 ## Goals
 
 - The README opens with the demo, playing inline without a click, linked to the
   full-resolution video.
-- One command films, renders, verifies, and writes the README copy and the declaration;
-  it writes nothing unless `verify` passes every check.
-- The tree holds only a small README copy and a declaration; the MP4 is a release asset,
-  pinned by size and SHA-256.
+- No demo media in the repository: a recording costs no clone any bytes, and
+  re-recording is free of repository growth.
+- An old commit’s README keeps showing its own recording, because its URLs name a tag.
+- One command attaches a verified recording to a draft release and writes the
+  declaration; a check confirms the README matches the declaration and the release holds
+  the declared bytes.
 - The release that records a new video attaches it before the release is public, so the
   flow works once immutable releases are on.
-- A check in `make lint-check` keeps the README, the declaration, and the README copy
-  consistent, and runs in CI without a Mac, Chrome, or ffmpeg.
 - Everything a viewer can read in the video passes this repository’s public-hygiene
   rules, the same rules the text files pass.
 
@@ -60,8 +59,9 @@ release flow publishes in one step, and the video films this repository’s own 
   A recording is redone when what it shows changed (see [Re-Recording](#re-recording)).
 - Changing the CLI’s release flow.
   The video rides on the macOS app’s release (see [Which Release](#which-release)).
-- The PyPI page. PyPI resolves no relative image, so the README’s image is already absent
-  there; this plan does not change that.
+- The PyPI page. PyPI already shows the README’s images broken, since they are relative
+  `images/...` paths; a release URL is no regression there, and this plan does not fix
+  it.
 - Extracting the toolkit’s core into fdu’s cli-animate, which the research brief keeps
   as a later step.
 
@@ -78,23 +78,35 @@ release flow publishes in one step, and the video films this repository’s own 
 | Gate | Preflight checks the declaration; the announcement publishes the draft only when it holds the video as declared; releases are immutable | `tests/release/test_maintainer.py`, `test_announce.py` |
 | Link | The GIF links to a preview attachment before release, then to the tagged release asset | commit `a0f8796f` |
 
-fdu’s guide also records why the video cannot be the inline image: GitHub serves a
-release asset as a download (`application/octet-stream` with
-`Content-Disposition: attachment`).
+### How GitHub Serves a Release Asset
+
+Verified on 2026-12-01:
+
+- `https://github.com/jlevy/metabrowser/releases/download/<tag>/<file>` answers 302 to
+  `release-assets.githubusercontent.com`, which serves every asset as
+  `application/octet-stream` with `content-disposition: attachment` and no `nosniff`,
+  whatever content type was recorded at upload.
+- GitHub’s Markdown renderer leaves github.com image URLs as they are, not proxied
+  through its image proxy.
+  github.com’s Content Security Policy lists `release-assets.githubusercontent.com` in
+  `img-src` but not in `media-src`.
+- Chromium shows a GIF served with exactly those headers in an `<img>`: the 50 fps GIF
+  loaded at 1200 × 852 from a local server sending `application/octet-stream` and
+  `attachment`, because browsers sniff image formats in `<img>`.
+
+So **an image can be embedded from a release, and a video can only be linked**: a
+`<video>` cannot play a release asset on github.com, and a click on the MP4 link
+downloads it. This is what lets the README’s animated copy leave the tree, which fdu’s
+guide assumed it could not (“an image shown inline cannot come from one”).
 
 ### What Is Different Here
 
-- **Size.** fdu’s GIF is a terminal at 1234 × 922 that changes in small regions.
-  Metabrowser’s quick video scrolls a rendered document and zooms the whole window, so
-  every frame changes widely: its GIF is 9.7 MB at 25 fps against fdu’s 1.4 MB.
 - **A Mac makes it.** The native backend runs the app’s web view in a host built from
   `apps/macos` (`apps/macos/webkit-gate/driver/Drive.swift`) and films only the host’s
   own window, through `SCShareableContent.currentProcess`, which needs no Screen
   Recording grant on macOS 14.4 and later.
   The host shows its window at the top left of the screen for the take’s length and
   never takes focus. The render still composes on Chrome.
-  ScreenCaptureKit delivers 850 to 880 MB of frames per quick take, pruned to 295 to 344
-  MB right after it (the toolkit’s README, “Native Findings”).
 - **Release flow.** The CLI release is created already published (`gh release create`,
   [Publishing](../../../publishing.md#agent-operated-releases)), from any machine.
   The macOS app’s release is built and drafted on a Mac, and the owner approves the
@@ -103,15 +115,13 @@ release asset as a download (`application/octet-stream` with
   are off today (`gh api repos/jlevy/metabrowser/immutable-releases` reports
   `"enabled": false`) and are planned on before the app’s first release (O5 in the
   [macOS publishing plan](plan-2026-11-16-macos-app-publishing.md)).
-- **Assets.** A CLI release attaches nothing; PyPI holds the package.
-  An app release attaches exactly the disk image and its checksum, `release_assets` in
-  `apps/macos/scripts/check-release-lib.sh`. Neither needs the video copied onto every
-  release as fdu does.
+- **Assets.** An app release attaches exactly the disk image and its checksum today:
+  `release_facts` in `apps/macos/scripts/check-release-lib.sh` refuses anything else.
+  It must admit the demo’s two assets.
 - **The film shows the README.** The quick scenario’s second chapter opens `README.md`
   from the filmed commit.
   Once the README leads with the demo, every take films the previous demo playing inside
-  the README: a recursive picture, and a region that changes on every frame, which costs
-  bytes in every delivery.
+  the README: a recursive picture, and a region that changes on every frame.
 - **Hygiene.** The film shows this repository at its HEAD, pull request #974, and the
   Pulls list’s newest open pull requests.
   `verify`’s `hygiene` check covers the machine’s paths, user, and host, but not
@@ -123,25 +133,16 @@ Encoded on 2026-12-01 from the framed take’s lossless master (2400 × 1704, 60
 s, 109 MB; branch `claude/gui-demo-native` at `1cdb439fe`) with the toolkit’s palette
 and scaling settings.
 The window is 1200 × 820 CSS pixels at scale 2, light theme, plus the native title bar,
-so 1× is 1200 × 852. GitHub reports the repository at 73,367 KB
-(`gh api repos/jlevy/metabrowser --jq .size`).
+so 1× is 1200 × 852.
 
 | Delivery | Size | Note |
 | --- | --- | --- |
 | Web MP4, 2400 × 1704, 60 fps, CRF 16 (the toolkit’s `web` profile) | 11.8 MB | H.264 High 5.1; what `verify`’s `delivery` check covers |
-| MP4, 2400 × 1704, 30 fps, CRF 18 | 9.2 MB |  |
-| MP4, 1200 × 852, 30 fps, CRF 20 | 3.5 MB |  |
 | GIF, 1200 × 852, 50 fps (the toolkit’s `gif` profile) | 15.4 MB | 15,352,200 bytes; 2 cs, the shortest GIF delay browsers play as encoded |
 | GIF, 1200 × 852, 33⅓ fps | 12.3 MB | 3 cs |
 | GIF, 1200 × 852, 25 fps | 9.7 MB | The `gif` profile before commit `3a8fc7984` on pull request #989 |
-| GIF, 1200 × 852, 20 fps | 8.5 MB |  |
-| GIF, 960 × 682, 20 fps | 6.0 MB |  |
-| GIF, 800 × 568, 20 fps | 4.5 MB |  |
 | Animated WebP, 1200 × 852, 50 fps, quality 80 | 6.3 MB |  |
 | Animated WebP, 1200 × 852, 50 fps, quality 75 | 5.6 MB |  |
-| Animated WebP, 1200 × 852, 25 fps, quality 80 | 4.2 MB |  |
-| Animated WebP, 1200 × 852, 20 fps, quality 75 | 3.1 MB |  |
-| Animated WebP, 1600 × 1136, 25 fps, quality 80 | 6.0 MB |  |
 | Poster still, 1200 × 852, JPEG | 0.17 MB |  |
 
 A framed take leaves its frames (163 MB after pruning), the 109 MB master, the 81 MB
@@ -152,131 +153,92 @@ ScreenCaptureKit delivers up to 880 MB of frames before they are pruned.
 
 ### Approach
 
-**The README shows an animated WebP from the tree, linked to the MP4 on the macOS app
-release that recorded it.** The MP4 is declared by digest in the tree, as fdu’s is, and
-attached to the app’s draft release before the owner approves it.
+**The README embeds the toolkit’s 50 fps GIF from the macOS app release that recorded
+it, and links the MP4 on the same release.** Nothing but a declaration is committed.
 
 #### Format and Embedding
 
-| Option | Plays without a click | README load | Clone growth per re-record | Scriptable | Verdict |
-| --- | --- | --- | --- | --- | --- |
-| GIF in the tree at full width, 50 fps (fdu’s format; the toolkit’s `gif` profile) | Yes | 15.4 MB | 15.4 MB | Yes | The fallback: smooth, but two and a half times the WebP |
-| GIF in the tree at 800 px, 20 fps | Yes | 4.5 MB | 4.5 MB | Yes | Text too soft for a GUI; 256 colours band the app’s tinted surfaces |
-| **Animated WebP in the tree at 1200 px, 50 fps** | **Yes** | **6.3 MB** | **6.3 MB** | **Yes** | **Chosen** |
-| MP4 as a GitHub user attachment, shown as GitHub’s inline player | No: a click starts it | First frame only | None | No: an attachment is uploaded through the web page, with no API, and capped at 10 MB on free plans | Rejected as the embed |
-| Poster still linking to the video | No | 0.17 MB | 0.17 MB | Yes | Rejected: the README would lead with a still again |
-| MP4 committed in the tree | Depends on GitHub’s sanitizer | n/a | 11.8 MB | Yes | Rejected for the reason fdu gives: Git keeps every version |
-| Animated image as a user attachment | Yes | as its format | None | No | Rejected: not reproducible from the tree, and not checkable by a tree-only check |
+With nothing committed, size no longer costs the repository; it costs each reader who
+opens the README.
 
-An animated WebP plays at the GIF’s 50 fps and full 1200-pixel width in 6.3 MB, against
-the GIF’s 15.4 MB, with full colour instead of a 256-colour palette.
+| Option | Plays without a click | README load | Repository cost | Verdict |
+| --- | --- | --- | --- | --- |
+| **GIF on the release, 1200 px, 50 fps (the toolkit’s `gif` profile)** | **Yes** | **15.4 MB** | **None** | **Chosen** |
+| Animated WebP on the release, 1200 px, 50 fps | Yes | 6.3 MB | None | A smaller page, but a new toolkit profile and a sniffing check of its own; see [Open Questions](#open-questions) |
+| GIF or WebP committed in the tree (fdu’s choice) | Yes | as above | Each re-record grows every clone for good | Rejected: the maintainer wants no demo media in the repository |
+| MP4 as a GitHub user attachment, shown as GitHub’s inline player | No: a click starts it | First frame only | None | Rejected: an attachment is uploaded through the web page, with no API, and capped at 10 MB on free plans |
+| MP4 on the release in a `<video>` | No | n/a | None | Impossible: github.com’s `media-src` does not list the release-asset host |
+| Poster still linking to the video | No | 0.17 MB | None | Rejected: the README would lead with a still again |
+
+The GIF is what the toolkit already makes and checks, plays in every browser that shows
+a GIF, and is what the maintainer sized at about 15 MB for its frame rate.
 The window’s rounded top corners sit on white, which matches GitHub’s light theme and
 shows as two small white corners in its dark theme.
-A WebP could carry those corners on a transparent background instead, as the toolkit’s
-framed still (`scenarios/home.md`) does; that is left for later, since the video is
-filmed without a margin or shadow.
-Current browsers decode WebP, and a WebP in Markdown should render as an ordinary image,
-but this plan has not seen GitHub do so.
-The first implementation step checks it on a branch’s rendered README, on the desktop
-and mobile web, before anything else is built on it.
-If it does not hold, the fallback is the toolkit’s GIF at 1200 px and 50 fps (15.4 MB).
 
-The README embeds it as fdu does, an image inside a link:
+The README embeds it as fdu does, an image inside a link, both naming the tag:
 
 ```markdown
 [![Metabrowser’s macOS app opening a folder’s overview, a document, a file, Quick
-Search, and a pull request’s changes](images/metabrowser-demo.webp)](https://github.com/jlevy/metabrowser/releases/download/macos-v0.1.0/metabrowser-demo.mp4)
+Search, and a pull request’s changes](https://github.com/jlevy/metabrowser/releases/download/macos-v0.1.0/metabrowser-demo.gif)](https://github.com/jlevy/metabrowser/releases/download/macos-v0.1.0/metabrowser-demo.mp4)
 
 *Metabrowser’s macOS app on its own repository, recorded in real time.
 Click for the full-resolution video.*
 ```
 
 The caption says what the film is: the app’s web view in a native window, which is what
-the app runs. Phase 1 settles its exact words against what the host draws.
-The link names the release that recorded the video, not `releases/latest`, so it always
-opens the recording the image shows, and a later release that keeps the recording needs
-no copy of it. `releases/latest` would not work anyway: app releases are published with
-`--latest=false`. A tagged asset opens as a download, not in the browser; see
-[Open Questions](#open-questions).
-
-#### Size
-
-- **Duration.** The README copy is the whole take, 25.8 s, the same recording as the
-  MP4, so the link opens what the image shows.
-  The quick scenario is already the short cut, and cutting the delivery would drop Quick
-  Search and pull requests, which are the point of the video.
-  A shorter video is made by editing the scenario, not by cutting the delivery.
-- **Resolution.** 1200 × 852, the window at 1×, title bar included.
-  GitHub scales it down to the README column.
-- **Frame rate.** 50 fps, the toolkit’s GIF rate, so the README copy plays as smoothly
-  as the GIF. A GIF delay is whole centiseconds and browsers play 1 cs or less as 10 cs,
-  so 2 cs (50 fps) is the fastest a GIF plays as encoded; a WebP’s delays are in
-  milliseconds and could go higher, but 50 fps keeps the two equal.
-  Quality 75 measured 5.6 MB at 50 fps, about a tenth smaller than quality 80; Phase 1
-  picks between them by watching the text in each.
-- **Budget.** A constant in the new checker, `README_DEMO_MAX_BYTES`, set from this
-  measurement with headroom and documented beside its definition with the table above.
-  A re-record that exceeds it fails `make lint-check`. At 6.3 MB, a re-record grows a
-  clone by about 9% of today’s repository, which is why [Re-Recording](#re-recording) is
-  rare.
-- **The release MP4** is the toolkit’s `web` profile unchanged: 2400 × 1704, 60 fps,
-  11.8 MB. Keeping the profile means `verify`’s `delivery` check covers exactly the
-  bytes attached.
+the app runs. Phase 2 settles its exact words against what the host draws.
+The URLs name the release that recorded the video, not `releases/latest`, so each
+commit’s README shows the recording it declared, and a later release that keeps the
+recording needs no copy of it.
+`releases/latest` would not work anyway: app releases are published with
+`--latest=false`.
 
 #### Storage
 
 | Where | What |
 | --- | --- |
-| `images/metabrowser-demo.webp` | The README copy, beside the README’s other images |
-| `images/metabrowser-demo.json` | The declaration, a JSON object with exactly `asset` (always `metabrowser-demo.mp4`), `size`, `sha256` (lowercase hex), and `release` (the tag that attaches it, such as `macos-v0.1.0`); anything else is refused |
-| The release named by `release` | `metabrowser-demo.mp4`, attached once |
-| `attic/gui-demo/` | The take, the master, and the MP4 until it is attached; git ignores it |
+| `images/metabrowser-demo.json` | The declaration, a JSON object with exactly `release` (the tag, such as `macos-v0.1.0`) and `assets`, which holds exactly `image` and `video`, each with exactly `name`, `size`, and `sha256` (lowercase hex); anything else is refused |
+| The release named by `release` | `metabrowser-demo.gif` and `metabrowser-demo.mp4`, attached once |
+| `attic/gui-demo/` | The take, the master, and the deliveries until they are attached; git ignores it |
 
-`images/screenshot-files.jpg` goes: only the README uses it.
-History keeps it. The sdist stops shipping `images/` (`/images/` in
-`[tool.hatch.build] exclude` and in `devtools/check_distribution.py`’s repository-only
-set), since no installed file reads them and the README copy would otherwise add
-megabytes to every sdist.
+`images/screenshot-files.jpg` goes when the README’s demo arrives: only the README uses
+it. History keeps it.
 
-Unlike fdu, later releases do not carry a copy.
-The README links the recording’s own release, and that release keeps the asset for as
-long as it exists, so there is nothing to copy forward and no per-release step when the
-recording is kept.
+#### Publishing a Recording
 
-#### Regeneration and the Gate
-
-One command makes a recording, on the app release’s preparation branch, on a Mac:
+`devtools/demo_video.py` holds the publish path and both checks, and the Makefile names
+them:
 
 ```shell
-make demo RELEASE=macos-v0.1.0
+make release-demo RELEASE=macos-v0.1.0 \
+  DEMO_IMAGE=attic/gui-demo/quick-macos-frame.gif \
+  DEMO_VIDEO=attic/gui-demo/quick-macos-frame.mp4
+make demo-check                                  # offline; part of make lint-check
+make demo-check-release                          # online: the release holds the declared bytes
 ```
 
-It builds the native host if it is missing, then runs the toolkit’s `make.mjs --setup`
-on the quick scenario, which fills the demo cache, films the branch’s HEAD in the framed
-native window, renders, and verifies.
-Only when `verify` reports every check passed does it derive the WebP from the same
-master, write `images/metabrowser-demo.webp` and `images/metabrowser-demo.json` with
-`release: macos-v0.1.0`, and update the README’s link and caption.
-The checker reads `verify`’s verdict and the render receipt itself, so a video that
-failed a check has no path into the tree.
-On success it deletes the take’s frames and the master, keeping the MP4, its receipt,
-and the verdict until the release attaches the MP4.
+`make release-demo` checks each file’s format (a GIF header, an MP4 `ftyp` box) and
+computes its size and SHA-256. It refuses a release that is not a draft, and a draft
+that already holds an asset of that name with other bytes; one that already holds the
+same bytes is left as it is.
+It uploads with `gh release upload`, then reads the release back and requires GitHub’s
+recorded size and `sha256:` digest to match before it writes the declaration and points
+the README’s demo URLs at the release.
+A draft can still be edited or deleted, so a refused or interrupted upload is recovered
+with `gh release delete-asset` and a rerun.
 
-`verify` passing is necessary, not sufficient: “Review a Take” in the toolkit’s README
-still applies (watch the frames; trace every defect to its cause).
-A take that fails is a defect in the app, fixed in the app, and filmed again.
-While a take runs, its window is on the Mac’s screen; nothing else should push to the
-repository or edit the checkout it serves.
+`make demo-check` runs in `make lint-check` on any machine, without the network:
 
-The tree check, `devtools/demo_video.py check`, runs in `make lint-check` on any
-machine, without a Mac, Chrome, or ffmpeg:
+- the declaration, when present, parses strictly;
+- the README’s demo image and link are exactly the declared assets’ URLs on the declared
+  release;
+- the README names no other `metabrowser-demo` release asset, and none at all when no
+  declaration is committed.
 
-- the declaration parses with exactly its four fields;
-- the README embeds `images/metabrowser-demo.webp` once, as the link to
-  `releases/download/<release>/metabrowser-demo.mp4` with the declaration’s `release`;
-- the WebP exists, is an animated WebP, and is within `README_DEMO_MAX_BYTES`;
-- no MP4 is tracked anywhere outside the test fixtures;
-- the quick scenario passes the toolkit’s static `make.mjs --check`.
+`make demo-check-release` reads the declared release with `gh release view` and requires
+each declared asset to be uploaded with the declared size and digest.
+It runs before the declaration is committed and in post-release verification; it is not
+in CI, which should not fail on GitHub’s availability.
 
 #### Which Release
 
@@ -284,37 +246,37 @@ The video is attached to a macOS app release (`macos-v*`):
 
 - Filming needs a Mac and the host built from `apps/macos`, which the app’s release
   already has: it is built, signed, and checked on the owner’s Mac.
-- The app’s release already goes tag, draft, owner’s approval, publish, so the video is
-  attached to the draft before anything is public, with no change to the flow’s shape,
-  and keeps working once immutable releases are on.
+- The app’s release already goes tag, draft, owner’s approval, publish, so the demo is
+  attached to the draft before anything is public, and keeps working once immutable
+  releases are on.
 - The CLI’s release is agent-operated from any machine and published in one step; it
   stays as it is.
 
-The app’s release gains one step and one check:
+Nothing about an app release stops it holding the demo, except its own asset check:
+`release_facts` requires exactly the disk image and its checksum.
+It now also admits `metabrowser-demo.gif` and `metabrowser-demo.mp4`, both or neither,
+and leaves their bytes to `make demo-check-release`, so the app’s check keeps owning the
+image and the demo’s check owns the demo.
 
-1. With the draft created (step 5 of the
-   [App Release Checklist](../../../publishing.md#app-release-checklist)),
-   `make release-demo RELEASE=macos-vX.Y.Z [DEMO=<the MP4>]`. When the tagged commit’s
-   declaration names this release, it checks the file’s size, SHA-256, and MP4 `ftyp`
-   box, uploads it to the draft, and checks the digest GitHub records for the asset.
-   It is a no-op when the declaration names an earlier release, and refuses a published
-   release, a draft holding the asset with other bytes, or a declaration naming a later
-   release.
-2. `release_assets` in `apps/macos/scripts/check-release-lib.sh` names
-   `metabrowser-demo.mp4` exactly when the tag’s declaration names this release, so
-   `make macos-check-release` keeps requiring exactly the release’s assets and compares
-   the video’s digest with the declaration.
-3. The owner’s approval covers the video, as it covers the image and the notes.
+The order, given immutable releases:
 
-`make release-demo` writes only to a draft, which can still be edited or deleted.
-If the maintainer would rather the video ride on the CLI’s release, the CLI flow would
-have to become tag, draft, publish, as the app’s is; see
-[Open Questions](#open-questions).
+1. The app release’s draft is created (step 5 of the
+   [App Release Checklist](../../../publishing.md#app-release-checklist)).
+2. `make release-demo` attaches the recording to the draft and writes the declaration
+   and the README’s URLs in the working tree.
+3. The owner approves and publishes the draft as usual.
+4. A short pull request commits the declaration and the README; `make demo-check` passes
+   in CI, and `make demo-check-release` passes locally.
+
+The declaration lands after publication, so `main` never names an asset that is not
+public yet. The tagged commit does not declare its own demo, which nothing needs: the
+README on `main` and every later commit carry the declaration.
 
 #### Re-Recording
 
 A recording is redone in an app release’s preparation when that release, or the CLI it
-requires, changes something the video shows, and otherwise kept.
+requires, changes something the video shows, and otherwise kept; the README keeps
+pointing at the release that recorded it.
 A take that cannot pass `verify` at release time does not block the release: the release
 keeps the previous recording, and each failure gets a bead.
 The rule that a failing take never ships holds either way.
@@ -322,12 +284,12 @@ The rule that a failing take never ships holds either way.
 When the app changes between releases, the video can break in two ways:
 
 - **A target stops matching.** A changed selector fails the take at release time.
-  `make.mjs --check` in `make lint-check` catches a scenario or target map that no
-  longer parses, but not a selector the DOM no longer has.
+  `make.mjs --check` catches a scenario or target map that no longer parses, but not a
+  selector the DOM no longer has.
   The same scenario runs on the Chrome backend, so a journey audit in CI’s Chrome tier
   (the toolkit’s `audit.mjs`, no camera) would catch that on the pull request that
   causes it; see [Open Questions](#open-questions).
-- **The picture goes stale.** The caption and link name the release, so a stale video
+- **The picture goes stale.** The caption and URLs name the release, so a stale video
   says so.
 
 #### Graduating the Toolkit
@@ -342,26 +304,19 @@ The epic `mb-qzgp` lands the toolkit as an exploration with its docs and status 
 - **The host’s build.** `make demo` builds the native host from `apps/macos` with the
   repository’s existing Swift build, and checks the built host matches the checkout, so
   a take never runs a stale host.
-- **A WebP profile.** `core/profiles.mjs` gains `webp` beside `gif`, with the settings
-  and the measurement that set them recorded beside the constant, and `verify`’s
-  `delivery` check covers it: dimensions, frame rate, loop, and that it is animated.
+- **One command to film.** `make demo` runs `make.mjs --setup` on the quick scenario,
+  and leaves the GIF and MP4 for `make release-demo` only when `verify` reports every
+  check passed.
 - **One set of hygiene rules.** `verify`’s `hygiene` check also runs every dump of
   visible text through `devtools/public_hygiene.py`’s rules, called as a module, not
   copied, so a private name or private issue prefix fails a take exactly as it fails a
   file. The window title the host draws is part of that text.
 - **A README chapter that does not film itself.** The quick scenario’s Markdown chapter
   opens a document other than the README, so no take films the previous demo.
-  Which document is an open question.
 - **A prerequisite check.** `make demo` first checks macOS 14.4 or later, Xcode’s Swift
-  toolchain, Node, Chrome, ffmpeg with libx264 and libwebp, a signed-in `gh`, and this
-  checkout’s `metab`, and names the one that is missing with how to get it.
-- **Disk.** `make demo` says up front how much free space a framed take needs at its
-  peak, a constant set from the framed take’s measurement, and refuses to start with
-  less.
-
-Filming stays local, on a Mac.
-The toolkit’s pure core is already tested in `make test`; the new Python checker and the
-attach step are tested there too, with a stand-in `gh`.
+  toolchain, Node, Chrome, ffmpeg with libx264, a signed-in `gh`, this checkout’s
+  `metab`, and the free disk a framed take needs at its peak, and names what is missing
+  with how to get it.
 
 #### Public Hygiene
 
@@ -376,28 +331,24 @@ Its risks and their guards:
 | A private name or private issue prefix in an open pull request’s title or body | The shared public-hygiene rules, added to `verify` |
 | The filming Mac’s desktop, other windows, or notifications | ScreenCaptureKit films only the host’s own window, and the host draws the title bar in-process with the sharing indicator hidden |
 | The person’s own pointer or keys during a take | The host drops every input event it did not make, and the receipt counts them (`host.dropped`) |
-| The Mac’s appearance settings | The host pins the accent for its process, so a Mac set to Graphite still films coloured traffic lights |
 | An uncommitted file | The corpus is a clone of HEAD; nothing uncommitted is in it |
-| The video itself is a binary that `make public-hygiene` cannot read | The text dumps cover everything a frame shows, and the declaration pins the bytes that were checked |
+| The media are binaries that `make public-hygiene` cannot read | The text dumps cover everything a frame shows, and the declaration pins the bytes that were checked |
 | A new published artifact | Declared by SHA-256 and checked against GitHub’s recorded digest after upload, as `SUPPLY-CHAIN-SECURITY.md` asks of every binary artifact |
 
-No new dependency is added: the toolkit uses `yaml` and `zod`, already locked; the host
-builds with the app’s own Swift toolchain; Chrome and ffmpeg are host tools the
-repository does not install.
-The new release step is reviewed in `SUPPLY-CHAIN-SECURITY.md` as a publish-time change.
+No new dependency is added: the publish path uses `gh`, which the release steps already
+use, and the toolkit uses `yaml` and `zod`, already locked.
 
 ### Components
 
-| Component | Change |
-| --- | --- |
-| `devtools/gui-demo/` | The toolkit’s pipeline, moved from `explorations/gui-demo/`, with the `webp` profile, shared hygiene rules, the host build check, and the new README-free Markdown chapter |
-| `devtools/demo_video.py` | `check` (tree check), `declare` (writes the WebP, declaration, and README link from a verified take), `attach` (`make release-demo`) |
-| `Makefile` | `demo`, `release-demo`; `lint-check` runs `demo_video.py check` |
-| `apps/macos/scripts/check-release-lib.sh` | `release_assets` names the video when the tag declares it |
-| `images/` | `metabrowser-demo.webp` and `metabrowser-demo.json` added; `screenshot-files.jpg` removed |
-| `README.md` | The demo, its link, and its caption replace the screenshot |
-| `pyproject.toml`, `devtools/check_distribution.py` | `images/` leaves the sdist |
-| `tests/test_demo_video.py` | The checker and the attach step |
+| Component | Change | State |
+| --- | --- | --- |
+| `devtools/demo_video.py` | `publish`, `check`, and `check --release` | Stacked pull request |
+| `Makefile` | `release-demo`, `demo-check` (in `lint-check`), `demo-check-release` | Stacked pull request |
+| `apps/macos/scripts/check-release-lib.sh` | `release_facts` admits the demo’s two assets, both or neither | Stacked pull request |
+| `tests/test_demo_video.py`, `apps/macos/scripts/test-release-logic.sh` | The declaration, the README check, the publish path with a stand-in `gh`, and the app check’s new case | Stacked pull request |
+| [Publishing](../../../publishing.md) | The demo steps of an app release | Stacked pull request |
+| `devtools/gui-demo/` | The toolkit’s pipeline, moved, with `make demo`, the shared hygiene rules, the host build check, and the README-free Markdown chapter | Phase 2 |
+| `README.md`, `images/` | The demo’s embed and declaration replace `screenshot-files.jpg` | Phase 3 |
 
 ### API Changes
 
@@ -406,91 +357,87 @@ apply.
 
 ## Implementation Plan
 
-Two phases, each one stack of pull requests.
-Phase 1 needs the toolkit stack landed.
+### Phase 1: The Publish Path
 
-### Phase 1: Graduate the Toolkit
+- [ ] `devtools/demo_video.py` with `publish`, `check`, and `check --release`, and its
+  tests.
+- [ ] `make release-demo`, `make demo-check` in `make lint-check`, and
+  `make demo-check-release`.
+- [ ] `release_facts` admits the demo’s assets, with cases in
+  `apps/macos/scripts/test-release-logic.sh`.
+- [ ] [Publishing](../../../publishing.md): the demo steps of an app release.
 
-- [ ] Render a WebP from the framed take on a scratch branch and confirm the README
-  shows and animates it on github.com, desktop and mobile web, in both themes.
-  If it does not, switch the plan to the GIF fallback before going on.
+### Phase 2: Graduate the Toolkit
+
+- [ ] Confirm by hand that Safari shows a GIF served as `application/octet-stream` with
+  `attachment`, as Chromium does.
 - [ ] Move the pipeline to `devtools/gui-demo/`, leaving the experiments in
   `explorations/gui-demo/`; update the toolkit README, the research brief’s links, and
   `tests/test_gui_demo_*.py`.
-- [ ] Add the `webp` profile and extend `delivery` to it.
+- [ ] `make demo`, with the host build, prerequisite, and disk checks.
 - [ ] Run the public-hygiene rules over the take’s text, window title included, in
   `verify`.
 - [ ] Change the quick scenario’s Markdown chapter away from the README.
-- [ ] Add the host build, prerequisite, and disk checks to the toolkit’s `make.mjs`.
 
-### Phase 2: The Release Artifact
+### Phase 3: The First Recording
 
-- [ ] `devtools/demo_video.py` with `check`, `declare`, and `attach`, and its tests.
-- [ ] `make demo`, `make release-demo`, and the check in `make lint-check`.
-- [ ] `release_assets` and `make macos-check-release` accept the declared video, with
-  cases in `apps/macos/scripts/test-release-logic.sh`.
-- [ ] `images/` out of the sdist.
-- [ ] [Publishing](../../../publishing.md) and the app’s release runbook
-  (`apps/macos/README.md`): the `make release-demo` step and a Demo Video section on
-  recording, re-recording, and recovering from a refused attach.
-- [ ] [Development](../../../development.md): where the toolkit lives and how to run it.
-- [ ] A changelog fragment for the native queue (`apps/macos/changelog.d/`): an app
-  release that records the demo attaches it as `metabrowser-demo.mp4`.
-- [ ] The first recording, in the next app release’s preparation: `make demo`, review
-  the take, and replace the README’s screenshot.
+- [ ] In the next app release: `make demo`, review the take, `make release-demo` on the
+  draft, publish, then commit the declaration and the README’s embed in place of
+  `images/screenshot-files.jpg`.
+- [ ] A changelog fragment for the native queue (`apps/macos/changelog.d/`) in that
+  release, if the maintainer counts the README’s demo as user-visible.
 
 ## Testing Strategy
 
 - `tests/test_demo_video.py`: the declaration is refused with a missing, extra, or
-  mistyped field; the tree check fails on a README link to another release, a second
-  embed, an oversized or still WebP, and a tracked MP4; `declare` refuses a take whose
-  verdict is not every check passed; `attach` with a stand-in `gh` uploads once, is a
-  no-op when the draft holds the declared bytes, and refuses a published release, other
-  bytes, and an upload GitHub reports with another digest.
-- `apps/macos/scripts/test-release-logic.sh`: a release whose tag declares the video
-  requires it with the declared digest; one that does not refuses it.
-- The toolkit’s own tests cover the `webp` profile’s arguments and a hygiene failure on
-  a private name.
-- `devtools/check_distribution.py` fails an sdist that ships `images/`.
-- By hand, once: the rendered README on a branch, on desktop and mobile web in both
-  themes, and the link after the first release.
+  mistyped field; the README check fails on a URL with another tag or asset, a missing
+  embed, and a demo URL without a declaration; `publish` with a stand-in `gh` uploads
+  once, leaves a draft that already holds the bytes alone, and refuses a published
+  release, other bytes already attached, a file that is not a GIF or MP4, and an upload
+  GitHub reports with another digest; `check --release` passes on matching assets and
+  names each one missing, not uploaded, or of another size or digest.
+- `apps/macos/scripts/test-release-logic.sh`: a release with the image, its checksum,
+  and both demo assets passes `release_facts`; one with only one demo asset, or any
+  other extra, is refused.
+- `check --release` was run against fdu’s `v0.6.0` release, whose `fdu-demo.mp4` matches
+  fdu’s own declaration, as a real release’s assets.
+- By hand, once: the rendered README on a branch, on desktop and mobile web, in Chromium
+  and Safari, and the link after the first release.
 
 ## Rollout Plan
 
-Phase 1 lands with no user-visible change.
-Phase 2’s tooling lands next; the README keeps its screenshot until the next app
-release’s preparation records the first video, so main never links a release asset that
-does not exist yet. If the attach step fails, the draft is fixed or deleted and nothing
-is public.
+The publish path lands with no user-visible change.
+The README keeps its screenshot until the first app release that records the demo; the
+macOS app has no published release yet, so the demo waits for that first one, or for the
+maintainer to choose another release (open question 2). If the attach step fails, the
+draft is fixed or deleted and nothing is public.
 
 ## Open Questions
 
-1. **WebP or GIF.** The plan picks an animated WebP (6.3 MB at 1200 px, 50 fps) over the
-   toolkit’s GIF (15.4 MB at the same size and rate), pending the check that GitHub
-   shows it. fdu ships a GIF. Is a WebP acceptable?
-2. **Which release carries it.** The plan attaches the video to the macOS app’s release,
-   which is already built on a Mac and drafted before publication.
-   Would you rather it ride on the CLI’s release, which would then go tag, draft,
-   publish, and need a Mac for each release that re-records?
-3. **Where the click goes.** A tagged release asset downloads rather than plays.
+1. **GIF or WebP.** The plan embeds the toolkit’s 50 fps GIF (15.4 MB). An animated WebP
+   at the same size and rate is 6.3 MB, so each README view would load less than half as
+   much, but it needs a new toolkit profile and its own check that browsers show it from
+   the release host. Is the 15.4 MB GIF the right trade?
+2. **Which release carries it.** The plan attaches the demo to the macOS app’s release,
+   which is built on a Mac and drafted before publication; the app has no published
+   release yet. Would you rather it ride on the CLI’s release, which would then go tag,
+   draft, publish, and need a Mac for each release that re-records?
+3. **Where the click goes.** A release asset downloads rather than plays.
    Should each recording also be uploaded once as a GitHub attachment, which plays in
    the browser, and the README link to that instead?
    It is a manual browser upload each time.
-4. **When to re-record.** The plan re-records only in an app release that changes what
-   the video shows, to limit clone growth (about 6.3 MB each).
-   Would you rather re-record every app release?
-5. **A failing take at release time.** The plan keeps the previous recording and files
+4. **A failing take at release time.** The plan keeps the previous recording and files
    beads rather than blocking the release.
    Should a failing take block it instead?
-6. **The Markdown chapter.** Which document should the quick scenario open instead of
+5. **The Markdown chapter.** Which document should the quick scenario open instead of
    the README?
-7. **The toolkit’s home.** `devtools/gui-demo/`, or leave it in `explorations/` with its
+6. **The toolkit’s home.** `devtools/gui-demo/`, or leave it in `explorations/` with its
    status raised?
-8. **Pull request #989’s README screenshot.** Commit `7ab670902` replaces the README’s
+7. **Pull request #989’s README screenshot.** Commit `7ab670902` replaces the README’s
    image with a framed still of the macOS app’s home (`images/screenshot-home.png`, 2.1
    MB). With the demo leading the README, should that commit leave #989, or the still
    move to another page such as [the macOS app guide](../../../macos-app.md)?
-9. **A journey audit in CI.** Should CI’s Chrome tier run the quick scenario without a
+8. **A journey audit in CI.** Should CI’s Chrome tier run the quick scenario without a
    camera on every pull request, to catch a broken selector before release time?
 
 ## References
