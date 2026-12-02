@@ -4262,7 +4262,6 @@ declare global {
       options?: {
         linkText?: string | null;
         authorTitle?: string | null;
-        newTab?: boolean;
         /** The addresses of images inside the link the page did not load. */
         images?: ReadonlyArray<string>;
       },
@@ -5596,7 +5595,10 @@ declare global {
      * names no site for (`outsideAddress` in static/plugin-sdk-views.js): the one reading
      * the SDK answers `previewLink` with before the card loads and the card reads after.
      */
-    MetabrowserOutsideLinks?: Readonly<{ address(url: unknown): URL | null }>;
+    MetabrowserOutsideLinks?: Readonly<{
+      address(url: unknown): URL | null;
+      label(url: string): string | null;
+    }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;
     MetabrowserSourcePinGuard?: Readonly<{

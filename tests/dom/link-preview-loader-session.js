@@ -233,7 +233,7 @@ async function theFirstRestLoadsIt() {
   await page.point(1800, anchors[ELSEWHERE.name]);
   const elsewhere = await page.look(2200);
   assert(
-    elsewhere?.startsWith("Opens example.com") && elsewhere.includes("A page elsewhere"),
+    elsewhere === "example.com/elsewhere | “A page elsewhere”",
     `the outside link's card said ${elsewhere}`,
   );
   await page.point(2400, page.body);
@@ -491,14 +491,14 @@ async function outsideAddresses() {
       `${link.name} was said to have a card before the load and not after, or the reverse`,
     );
   }
-  for (const [at, name] of [
-    [1000, "a scheme-relative address"],
-    [2000, "another scheme and no slashes"],
+  for (const [at, name, url] of [
+    [1000, "a scheme-relative address", "example.com/docs"],
+    [2000, "another scheme and no slashes", "example.com"],
   ]) {
     await page.point(at, page.body);
     await page.point(at + 200, anchors[name]);
     const card = await page.look(at + 600);
-    assert(card?.startsWith("Opens example.com"), `${name}'s card said ${card}`);
+    assert(card?.split(" | ")[0] === url, `${name}'s card said ${card}`);
   }
   return page.log;
 }
@@ -562,7 +562,7 @@ async function registeredDuringAndAfterTheLoad() {
   await page.point(1400, later);
   const elsewhere = await page.look(1800);
   assert(
-    elsewhere?.startsWith("Opens example.com"),
+    elsewhere === "example.com/elsewhere",
     `a link registered after the load showed ${elsewhere}`,
   );
   const counts = page.log.filter((entry) => "listeners" in entry).map((entry) => entry.listeners);

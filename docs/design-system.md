@@ -7446,15 +7446,14 @@ makes such a link open here.
 | Link | Tooltip |
 | --- | --- |
 | Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card**: what it opens, its title where known, and that it opens here |
-| Leaves for another site, in the same texts | The link card’s one line saying where it goes, “Opens example.com in a new tab”, with “in a new tab” only where the link opens one |
+| Leaves for another site, in the same texts | A readable destination URL such as `example.com/guide#installation` |
 | The app’s own chrome, whose text names what it opens (a Pulls row’s title, a crumb, a Files row) | None, as [Tooltips Add Information](#tooltips-add-information) says |
 
 An outside link has a card because its words do not say where it goes, and nothing else
 there does: the macOS app’s web view has no status bar to show its address, and the
 [External GitHub Links](#external-github-links) mark is only a GitHub address’s. The
-card names the host the address goes to, as the browser follows it from the page, so a
-link whose words or user name name another site still says which one it opens, and an
-in-app card’s “Opens here in Metabrowser” reads against it.
+card shows the actual host, port when present, and a readable path, query, and fragment.
+A long URL keeps its host and both ends of the rest of the address.
 An address the browser reads as one of the page’s own, such as `http:example.com` on an
 `http` page, leaves for no other site and has no such card.
 

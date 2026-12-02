@@ -8,9 +8,8 @@ import Foundation
 /// A page marks a link `data-web-view="open"` (`WebViewRequests`), and a plain click on it
 /// opens the pane, anchored to the link, on the link's page, when the page is one of a
 /// known site's (`page`); any other click, and any link to a site the app does not know,
-/// opens in the default browser. The page names no site: the link's host chooses it. Every
-/// site's pane keeps what it stores in the one store all panes share (`WebDataStore`), as
-/// a browser profile does.
+/// follows the normal link behavior. The external link preference opens ordinary web links
+/// with a temporary data store. Known sites share the persistent `WebDataStore`.
 ///
 /// View on GitHub is the first use (mb-4wqh): every page with a counterpart on github.com
 /// carries a View on GitHub button whose main link is marked. A github.com link handed to
@@ -25,11 +24,21 @@ public nonisolated struct WebSite: Equatable, Sendable {
     /// The hosts a marked link may open the pane on, exactly: the site's own pages, not its
     /// raw files or assets.
     public let pageHosts: [String]
+    /// An ordinary external preview is limited to this exact origin.
+    public let previewOrigin: URL?
 
     public init(name: String, domains: [String], pageHosts: [String]) {
         self.name = name
         self.domains = domains
         self.pageHosts = pageHosts
+        previewOrigin = nil
+    }
+
+    private init(previewOrigin: URL, host: String) {
+        name = host
+        domains = []
+        pageHosts = []
+        self.previewOrigin = previewOrigin
     }
 
     /// github.com, where GitHub signs you in, githubusercontent.com, its raw files, images,
@@ -66,9 +75,26 @@ public nonisolated struct WebSite: Equatable, Sendable {
         return Page(site: site, url: url)
     }
 
-    /// Whether a page at `url` shows in this site's pane: `https`, no port but 443, and a
-    /// host that is one of `domains` or below one.
+    /// An external URL to preview in an isolated web view.
+    static func preview(_ href: String) -> Page? {
+        guard href.utf8.count <= maximumPageLength, let url = URL(string: href),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host(percentEncoded: true), !host.isEmpty, url.user == nil, url.password == nil,
+              var origin = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        origin.path = ""
+        origin.query = nil
+        origin.fragment = nil
+        guard let previewOrigin = origin.url else { return nil }
+        return Page(site: WebSite(previewOrigin: previewOrigin, host: host), url: url)
+    }
+
+    /// Which main-frame URLs stay in the pane: an ordinary preview's exact origin, or a
+    /// known site's HTTPS domains and their subdomains.
     public func staysInView(_ url: URL) -> Bool {
+        if let previewOrigin {
+            return url.user == nil && url.password == nil && NavigationPolicy(origin: previewOrigin).isAppOrigin(url)
+        }
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443,
               let host = url.host(percentEncoded: false)?.lowercased()
@@ -155,7 +181,7 @@ public nonisolated struct WebViewPolicy: Equatable, Sendable {
     /// their scripts can start one.
     public func decideResponse(_ url: URL?, _ response: ResponsePolicy) -> NavigationDecision {
         guard response == .download else { return .allow }
-        guard let url, staysInView(url) else { return .cancel }
+        guard site.previewOrigin == nil, let url, staysInView(url) else { return .cancel }
         return .openExternally(url)
     }
 

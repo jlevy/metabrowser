@@ -91,6 +91,13 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         return (webView, watcher)
     }
 
+    @Test func ordinaryExternalPreviewsHaveTheirOwnTemporaryStore() {
+        let first = WebConfiguration.makeWebPane(preview: true).websiteDataStore
+        let second = WebConfiguration.makeWebPaneView(isInspectable: false, preview: true).configuration.websiteDataStore
+        #expect(!first.isPersistent && !second.isPersistent)
+        #expect(first !== second && first !== WebDataStore.shared)
+    }
+
     // MARK: - The store and the web view
 
     /// Every popover's web view is built on the one persistent store, never a fresh or an
@@ -248,6 +255,32 @@ private final class PageWatcher: NSObject, WKUIDelegate, WKNavigationDelegate {
         click(webView, at: onPlain, in: window)
         #expect(await eventually(within: .seconds(10)) { watcher.windows == 3 })
         #expect(watcher.departures.isEmpty)
+        #expect(requests.count == 1)
+    }
+
+    @Test func ordinaryExternalClicksCanAskForAPreview() async throws {
+        let destination = "https://example.org/guide?q=preview#settings"
+        let html = page.replacingOccurrences(
+            of: "id=\"plain\" target=\"_blank\" href=\"\(readme)\"",
+            with: "id=\"plain\" target=\"_blank\" href=\"\(destination)\"")
+        let requests = Recorder<WebViewRequests.Request>()
+        let handler = WebViewRequests(includesExternalLinks: true) { _, _, request in requests.append(request) }
+        let bounds = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let (webView, watcher) = await load(html, requests: handler, in: bounds)
+        window.contentView = webView
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        click(webView, at: NSPoint(x: 400, y: 100), in: window)
+        #expect(await eventually(within: .seconds(10)) { requests.count == 1 })
+        let request = try #require(requests.all.first)
+        #expect(request.page.url.absoluteString == destination)
+        #expect(request.page.site.previewOrigin != nil)
+        #expect(watcher.departures.isEmpty && watcher.windows == 0)
+
+        click(webView, at: NSPoint(x: 400, y: 230), in: window)
+        #expect(await eventually(within: .seconds(10)) { watcher.windows == 1 })
         #expect(requests.count == 1)
     }
 

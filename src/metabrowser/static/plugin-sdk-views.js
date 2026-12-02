@@ -2563,7 +2563,7 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
-    open.dataset.tipText = counterpart.url.replace(/^https:\/\//, "");
+    open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
@@ -3187,7 +3187,40 @@
       return null;
     }
   }
-  global.MetabrowserOutsideLinks = Object.freeze({ address: outsideAddress });
+  /**
+   * A compact URL for a tooltip. Keep the full authority and the ends of a long
+   * destination. Decode readable escapes while keeping URL delimiters and unsafe
+   * Unicode characters escaped.
+   * @param {string} url The absolute destination.
+   * @returns {string | null}
+   */
+  function outsideUrlLabel(url) {
+    const address = URL.parse(url);
+    if (!address) {
+      return null;
+    }
+    const path = address.pathname === "/" ? "" : address.pathname;
+    const suffix = path + address.search + address.hash;
+    let readable = suffix;
+    try {
+      const decoded = decodeURI(suffix);
+      if (!/\p{C}/u.test(decoded)) {
+        readable = decoded;
+      }
+    } catch (_error) {
+      // A URL may contain a percent escape that is not valid UTF-8.
+    }
+    const characters = Array.from(readable);
+    const compact =
+      characters.length > 100
+        ? `${characters.slice(0, 64).join("")}…${characters.slice(-35).join("")}`
+        : readable;
+    return address.host + compact;
+  }
+  global.MetabrowserOutsideLinks = Object.freeze({
+    address: outsideAddress,
+    label: outsideUrlLabel,
+  });
 
   /** @param {Element} root @returns {PendingRoot} */
   function listenBeforeCards(root) {

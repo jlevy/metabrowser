@@ -1,0 +1,5 @@
+- Show a readable destination URL when hovering over an external link, including the
+  domain and the part of the URL that identifies the page.
+
+- Open matching GitHub links such as `//github.com/owner/repo/blob/main/README.md` in
+  Metabrowser even when their Markdown source omits the URL scheme.

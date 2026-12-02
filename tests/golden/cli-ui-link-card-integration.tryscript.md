@@ -523,7 +523,7 @@ $ node tests/dom/link-card-integration-session.js
   },
   {
    "at": 320,
-   "sees": "Opens example.com in a new tab",
+   "sees": "example.com/elsewhere",
    "on": "elsewhere"
   }
  ]

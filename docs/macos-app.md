@@ -234,9 +234,13 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   A folder already open brings its window forward instead.
 - **Links:** a link to the same server stays in the window, and Command-click opens it
   in a new window of the same folder, which shares its server.
-  A clicked link to another site opens in your default browser; a page cannot open one
-  by itself. The page’s View on GitHub button is the exception: it opens the item’s page
-  on github.com in a popover ([View on GitHub](#view-on-github)).
+  Links to other sites open in your default browser.
+  Turn on **External URL clicks open as preview popover** in Settings → General to
+  preview those links in Metabrowser.
+  The preview’s **Open in Browser** button opens the original URL in your default
+  browser. Hover over a link to see its destination.
+  The **View on GitHub** button has its own popover.
+  [View on GitHub](#view-on-github)
 - **Open:** a PDF’s view has Open, which opens the PDF in the app your Mac uses for
   PDFs, Preview unless you chose another; Download saves a copy instead.
   In a folder, Open opens the file itself.
@@ -302,21 +306,21 @@ the window, without leaving Metabrowser’s page.
   A link to any other site, and a download, opens in your default browser.
   A file you drop on the popover, such as a screenshot on a comment box, goes to
   github.com.
-- **Only the button:** a GitHub link you send to the app, with File > Open URL…,
-  `metab URL --present`, or `open -b`, still opens Metabrowser’s own view of it
-  ([Opening GitHub Links](#opening-github-links)), and a link to github.com anywhere
-  else in a page opens in your default browser.
+- **Opening a GitHub URL directly** with File > Open URL…, `metab URL --present`, or
+  `open -b` opens Metabrowser’s view of it.
+  [Opening GitHub Links](#opening-github-links)
 
 ### Signing In to GitHub
 
 Sign in to github.com once, in any window’s popover, and you stay signed in in every
 window, and after you quit and reopen the app.
 The popover keeps what github.com stores, its sign-in cookies, cache, and other site
-data, in one store of the app’s own, which every site the app shows in its own web views
-shares, as a browser profile does; macOS keeps it under `~/Library/WebKit` in the app’s
-folder. It is apart from your browser, from Metabrowser’s own pages and settings, and
-from your `gh` sign-in, which is what Metabrowser reads repositories and pull requests
-with. A development build keeps a store of its own.
+data, in its own store across all **View on GitHub** popovers.
+Ordinary external previews use temporary website data.
+macOS keeps GitHub’s store under `~/Library/WebKit` in the app’s folder.
+It is apart from your browser, from Metabrowser’s own pages and settings, and from your
+`gh` sign-in, which is what Metabrowser reads repositories and pull requests with.
+A development build keeps a store of its own.
 
 - **Who can use it:** as with a browser, anyone using your Mac account can open the app
   and act as you on github.com.

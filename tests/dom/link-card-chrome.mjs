@@ -76,7 +76,7 @@ const PULLS = "Pull requests";
 // (docs/design-system-icons.md, "Known Departures").
 const BROWSERS_OWN = new Set(["/favicon.ico"]);
 // The document's link to another site, whose card is one line saying where it goes, as the
-// card's own renderer draws it for that address and for whether the link opens a new tab
+// card's own renderer draws it for that address
 // (`card` in static/link-previews.js, read in the page as OUTSIDE_LINK_CARD below).
 const OUTSIDE_LINK = { text: "Another site", url: "https://example.com/elsewhere" };
 // The shell's bug H1: a pointer that moved straight from one link with a card to another
@@ -524,7 +524,7 @@ try {
     phase("the plain folder");
   }
 
-  /** The outside link's card is the renderer's own lines for its address and its tab. */
+  /** The outside link's card is the renderer's own line for its address. */
   async function outsideLink() {
     await away();
     await evaluate(`(() => {
@@ -538,15 +538,15 @@ try {
       const html = previews.card(
         previews.subject({ kind: "external", url: ${JSON.stringify(OUTSIDE_LINK.url)} }),
         null,
-        { linkText: link.textContent, newTab: link.getAttribute("target") === "_blank" },
+        { linkText: link.textContent },
       );
       const box = document.createElement("div");
       box.innerHTML = html;
       return [...box.children].map((line) => line.textContent.replace(/\\s+/g, " ").trim());
     })()`);
     check(
-      "the renderer's card for the outside link is one line naming its host",
-      OUTSIDE_LINK_CARD.length === 1 && OUTSIDE_LINK_CARD[0].startsWith("Opens example.com"),
+      "the renderer's card for the outside link is one line naming its destination",
+      OUTSIDE_LINK_CARD.length === 1 && OUTSIDE_LINK_CARD[0] === "example.com/elsewhere",
       JSON.stringify(OUTSIDE_LINK_CARD),
     );
     const outside = await across(OUTSIDE_LINK.text, 0.5);

@@ -54,8 +54,8 @@ the session read the `tooltip` the reader would see.
   `/` only where that title is.
   A provider’s text is escaped, and an answer that is not data is none.
   An author’s title is quoted, after the identity, which it never takes the place of.
-  A link to another site has one line, where it goes, and “in a new tab” only where the
-  link opens one, with its author’s title after it and no mark.
+  A link to another site shows its readable destination URL, followed by its author’s
+  title when supplied.
 - `states`: a pull request’s state glyph is drawn only where its summary gives the
   state, once the github plugin’s glyphs have loaded, which the first such summary asks
   for.
@@ -592,29 +592,25 @@ $ node tests/dom/link-previews-session.js
    "text": "Commit 0123456 | Opens here in Metabrowser"
   },
   {
-   "label": "another site, in a new tab",
-   "linkText": "elsewhere",
-   "newTab": true,
-   "text": "Opens example.com in a new tab"
-  },
-  {
-   "label": "another site, in the same tab",
-   "linkText": "elsewhere",
-   "newTab": false,
-   "text": "Opens example.com"
-  },
-  {
    "label": "another site, with its author's title",
    "linkText": "elsewhere",
-   "newTab": true,
    "authorTitle": "The other guide",
-   "text": "Opens example.com in a new tab | “The other guide”"
+   "text": "example.com/elsewhere | “The other guide”"
   },
   {
-   "label": "another site, whose link's text is its address",
-   "linkText": "https://example.com/elsewhere",
-   "newTab": true,
-   "text": "Opens example.com in a new tab"
+   "label": "a readable address with its port, query and fragment",
+   "linkText": "notes",
+   "text": "example.com:8443/docs/Design Notes.md?lang=en#load order"
+  },
+  {
+   "label": "escaped delimiters and directional controls",
+   "linkText": "guide",
+   "text": "example.com/docs/a%2Fb%23c#%E2%80%AEtext"
+  },
+  {
+   "label": "a long GitHub address keeps its repository and heading",
+   "linkText": "design",
+   "text": "github.com/octo/demo/blob/main/section/section/section/section/section/sec…section/section/design.md#decisions"
   },
   {
    "label": "not a subject",
@@ -876,7 +872,7 @@ $ node tests/dom/link-previews-session.js
   {
    "at": 0,
    "show": "elsewhere",
-   "card": "Opens example.com in a new tab"
+   "card": "example.com/elsewhere"
   },
   {
    "at": 299,
@@ -884,7 +880,7 @@ $ node tests/dom/link-previews-session.js
   },
   {
    "at": 320,
-   "tooltip": "Opens example.com in a new tab"
+   "tooltip": "example.com/elsewhere"
   },
   {
    "at": 700,
@@ -899,7 +895,7 @@ $ node tests/dom/link-previews-session.js
   },
   "in a link to another site": {
    "the chip's tooltip once registered": null,
-   "card": "Opens example.com | Image from https://img.example/badge.svg",
+   "card": "example.com/build | Image from https://img.example/badge.svg",
    "the chip's tooltip once forgotten": "https://img.example/badge.svg"
   }
  },

@@ -774,28 +774,37 @@ function cards(page) {
     checkCard(html, linkText, preview);
     rows.push({ label: name, linkText, text: lines(html) });
   }
-  // A page on another site: one line saying where it goes, and that it opens a new tab only
-  // where the link does, and after it the author's title.
-  const outside = previews.subject({ kind: "external", url: "https://example.com/elsewhere" });
-  for (const [name, options] of [
-    ["another site, in a new tab", { linkText: "elsewhere", newTab: true }],
-    ["another site, in the same tab", { linkText: "elsewhere", newTab: false }],
+  // A page on another site names the destination independently of how it opens.
+  for (const [name, url, expected, options] of [
     [
       "another site, with its author's title",
-      { linkText: "elsewhere", newTab: true, authorTitle: "The other guide" },
+      "https://example.com/elsewhere",
+      "example.com/elsewhere",
+      { linkText: "elsewhere", authorTitle: "The other guide" },
     ],
     [
-      "another site, whose link's text is its address",
-      { linkText: "https://example.com/elsewhere", newTab: true },
+      "a readable address with its port, query and fragment",
+      "https://other.example@example.com:8443/docs/Design%20Notes.md?lang=en#load%20order",
+      "example.com:8443/docs/Design Notes.md?lang=en#load order",
+      { linkText: "notes" },
+    ],
+    [
+      "escaped delimiters and directional controls",
+      "https://example.com/docs/a%2Fb%23c#%E2%80%AEtext",
+      "example.com/docs/a%2Fb%23c#%E2%80%AEtext",
+      { linkText: "guide" },
+    ],
+    [
+      "a long GitHub address keeps its repository and heading",
+      `https://github.com/octo/demo/blob/main/${"section/".repeat(20)}design.md#decisions`,
+      "github.com/octo/demo/blob/main/section/section/section/section/section/sec…section/section/design.md#decisions",
+      { linkText: "design" },
     ],
   ]) {
+    const outside = previews.subject({ kind: "external", url });
     const html = previews.card(outside, null, options);
     const said = lines(html).split(" | ");
-    assert(
-      said[0] === `Opens example.com${options.newTab ? " in a new tab" : ""}`,
-      `an outside link's card did not say first where it goes: ${html}`,
-    );
-    assert(!STATE_MARK.test(html) && !html.includes("link-card-mark"), `a mark: ${html}`);
+    assert(said[0] === expected, `expected ${expected}, got ${said[0]}`);
     rows.push({ label: name, ...options, text: lines(html) });
   }
   const invalid = previews.card({ kind: "issue", number: 1 }, null, {});
@@ -1000,7 +1009,7 @@ async function outside() {
   await page.look(320);
   await page.point(700, page.document);
   assert(
-    page.log.at(-2).tooltip === "Opens example.com in a new tab",
+    page.log.at(-2).tooltip === "example.com/elsewhere",
     "an outside link's card did not come up saying where it goes",
   );
   assert(

@@ -99,13 +99,11 @@
   /** @typedef {MetabrowserLinkCardSdk} Sdk */
   /**
    * What `card` reads beside its subject and data: the link's own text, its author's
-   * title, whether it opens a new tab, and the addresses of the images inside it that the
-   * page did not load.
+   * title and the addresses of the images inside it that the page did not load.
    *
    * @typedef {{
    *   linkText?: string | null,
    *   authorTitle?: string | null,
-   *   newTab?: boolean,
    *   images?: ReadonlyArray<string>,
    * }} CardOptions
    */
@@ -378,9 +376,8 @@
    * needs the page's SDK and is left out without it. Empty for a subject that is not one.
    *
    * A page on another site has one line of its own, in the tooltip's own ink: where it
-   * goes, "Opens example.com", and "in a new tab" when *newTab* says the link opens one; an
-   * author's title comes after it, as after an identity, and there is no mark and no
-   * provider.
+   * goes, such as "example.com/guide". The author's title comes after it. The outside
+   * card has no mark or provider.
    *
    * @param {Subject} target
    * @param {Preview | null | undefined} preview
@@ -452,7 +449,7 @@
    * @returns {string}
    */
   function outsideCard(target, options) {
-    const goes = `Opens ${target.host}${options.newTab === true ? " in a new tab" : ""}`;
+    const goes = window.MetabrowserOutsideLinks?.label(target.url) ?? target.host;
     const authored = fold(options.authorTitle);
     const lines = [`<div>${escapeHtml(goes)}</div>`];
     if (authored !== "" && authored !== fold(options.linkText) && authored !== fold(goes)) {
@@ -1023,7 +1020,6 @@
     const html = card(entry.subject, preview, {
       linkText: anchor.textContent,
       authorTitle: entry.authorTitle,
-      newTab: anchor.getAttribute("target") === "_blank",
       images: entry.images.map((image) => image.address),
     });
     if (html === rest.html) {

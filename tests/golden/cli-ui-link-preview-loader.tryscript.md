@@ -145,7 +145,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 2200,
-   "sees": "Opens example.com | “A page elsewhere”",
+   "sees": "example.com/elsewhere | “A page elsewhere”",
    "on": "elsewhere"
   },
   {
@@ -486,7 +486,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 350,
-   "sees": "Opens example.com | “About elsewhere”",
+   "sees": "example.com/elsewhere | “About elsewhere”",
    "on": "elsewhere"
   },
   {
@@ -546,7 +546,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1600,
-   "sees": "Opens example.com | “About a scheme-relative address”",
+   "sees": "example.com/docs | “About a scheme-relative address”",
    "on": "a scheme-relative address"
   },
   {
@@ -559,7 +559,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 2600,
-   "sees": "Opens example.com | “About another scheme and no slashes”",
+   "sees": "example.com | “About another scheme and no slashes”",
    "on": "another scheme and no slashes"
   }
  ],
@@ -665,7 +665,7 @@ $ node tests/dom/link-preview-loader-session.js
   },
   {
    "at": 1800,
-   "sees": "Opens example.com",
+   "sees": "example.com/elsewhere",
    "on": "elsewhere"
   }
  ],
@@ -1048,6 +1048,7 @@ $ node tests/dom/link-preview-loader-session.js
   }
  ]
 }
+? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

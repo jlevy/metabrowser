@@ -363,6 +363,26 @@ import Testing
         #expect(request.viewportWidth == 1000)
     }
 
+    @Test func anExternalPreviewKeepsTheOriginalURLAndStaysOnItsOrigin() throws {
+        let href = "https://example.org:8443/docs?q=1#anchor"
+        let request = try #require(WebViewRequests.Request([
+            "href": href, "external": true, "rect": [10, 20, 30, 40], "viewportWidth": 600,
+        ] as [String: Any]))
+        let original = try #require(URL(string: href))
+        let policy = WebViewPolicy(site: request.page.site)
+        #expect(request.page.url == original)
+        #expect(policy.staysInView(original))
+        #expect(policy.staysInView(try #require(URL(string: "https://example.org:8443/another-page"))))
+        for address in [
+            "https://example.org/guide", "http://example.org:8443/guide", "https://docs.example.org:8443/guide",
+        ] {
+            #expect(!policy.staysInView(try #require(URL(string: address))))
+        }
+        #expect(policy.decideResponse(original, .download) == .cancel)
+        #expect(WebSite.preview("mailto:someone@example.org") == nil)
+        #expect(WebSite.preview("https://user@example.org") == nil)
+    }
+
     @Test func aMessageOfAnotherShapeIsDropped() {
         let rect: [Any] = [880, 12, 100, 24]
         for body: Any in [
