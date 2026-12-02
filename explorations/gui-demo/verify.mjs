@@ -35,7 +35,7 @@ import { cursorAt, eventTimes, stageSize, zoomAt } from "./core/overlays.mjs";
 import { h264Level } from "./core/profiles.mjs";
 import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
-import { CORPUS, OUT, REPO } from "./corpus.mjs";
+import { CORPUS, DEMO_HOME, OUT, REPO } from "./corpus.mjs";
 import { probe } from "./render.mjs";
 import { option, overlaysFlag } from "./take.mjs";
 
@@ -377,27 +377,46 @@ export function checkCaptions(data, composite, minSeconds) {
 }
 
 /**
- * @param {import("./core/track.mjs").TrackRecord[]} records
- * @param {import("./core/overlays.mjs").StageData} data @param {string[]} deny
- * @returns {Check}
+ * What the hygiene check denies in visible text: each rule's name and its pattern.
+ *
+ * The demo server runs with the demo home as HOME, so the page shows the corpus as
+ * `~/src/metabrowser` (corpus.mjs), which no rule denies. The demo home's own path, the
+ * corpus's parent, is denied both absolute and as the developer's `~` writes it.
+ * @param {string[]} deny the scenario's own words (`hygiene.deny`)
+ * @returns {[string, RegExp][]}
  */
-function checkHygiene(records, data, deny) {
+export function hygieneRules(deny) {
   const home = os.homedir();
   const host = os.hostname().split(".")[0];
-  /** @type {[string, RegExp][]} */
-  const rules = [
+  const demoHomeFromHome = path.relative(home, DEMO_HOME);
+  return [
     ["the home directory", new RegExp(literal(home))],
     ["a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/],
-    // The name as a word of its own: `jlevy` on a public pull request is not the user `levy`.
-    ["the user name", new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`)],
+    // The name as a word of its own, in any case: `jlevy` on a public pull request is not
+    // the user `levy`, and `Levy` is.
+    ["the user name", new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`, "i")],
     ["the host name", new RegExp(literal(host), "i")],
     ["the checkout's path", new RegExp(literal(path.relative(home, REPO)))],
-    ["the demo corpus's real path", new RegExp(literal(path.relative(REPO, CORPUS)))],
+    ["the demo home's real path", new RegExp(literal(DEMO_HOME))],
+    ...(demoHomeFromHome.startsWith("..") || path.isAbsolute(demoHomeFromHome)
+      ? []
+      : /** @type {[string, RegExp][]} */ ([
+          ["the demo home's real path from ~", new RegExp(literal(`~/${demoHomeFromHome}`))],
+        ])),
     ["an agent's worktree", /\.claude\/worktrees/],
     ...deny.map(
       (word) => /** @type {[string, RegExp]} */ ([`"${word}"`, new RegExp(literal(word), "i")]),
     ),
   ];
+}
+
+/**
+ * @param {import("./core/track.mjs").TrackRecord[]} records
+ * @param {import("./core/overlays.mjs").StageData} data @param {string[]} deny
+ * @returns {Check}
+ */
+function checkHygiene(records, data, deny) {
+  const rules = hygieneRules(deny);
   const texts = [
     ...ofKind(records, "text").map((text) => ({
       where: `step ${text.step + 1} ${text.when}`,

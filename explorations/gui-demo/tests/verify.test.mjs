@@ -1,9 +1,12 @@
 // verify.mjs: the take checks that read only a track and the stage's data, on hand-made
 // records. Nothing here needs a take, a render, Chrome, or ffmpeg.
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import { describe, test } from "node:test";
 import { CAPTION_SECONDS, captionMinSeconds } from "../core/composition.mjs";
-import { checkCaptions, checkLoading } from "../verify.mjs";
+import { CORPUS } from "../corpus.mjs";
+import { checkCaptions, checkLoading, hygieneRules } from "../verify.mjs";
 
 /** @param {number} step @param {number} t @param {number} end */
 const step = (step, t, end) => [
@@ -89,5 +92,35 @@ describe("captionMinSeconds", () => {
     // verify.mjs once defaulted to 0 where the stage defaulted to CAPTION_SECONDS.
     assert.equal(captionMinSeconds({}), CAPTION_SECONDS);
     assert.ok(CAPTION_SECONDS > 0);
+  });
+});
+
+describe("hygieneRules", () => {
+  /** The names of the rules a text breaks. @param {string} text */
+  const broken = (text) =>
+    hygieneRules([])
+      .filter(([, pattern]) => pattern.test(text))
+      .map(([what]) => what);
+
+  test("deny the demo corpus's absolute path", () => {
+    assert.ok(broken(`opened ${CORPUS}/README.md`).some((what) => /demo home/.test(what)));
+  });
+
+  test("deny the demo corpus's path from the developer's home, as ~", () => {
+    const fromHome = path.relative(os.homedir(), CORPUS);
+    if (fromHome.startsWith("..")) {
+      return; // METABROWSER_GUI_DEMO_HOME put the corpus outside the home folder.
+    }
+    assert.ok(broken(`~/${fromHome}/README.md`).some((what) => /demo home/.test(what)));
+  });
+
+  test("allow the corpus as the demo server shows it, under its own home", () => {
+    assert.deepEqual(broken("~/src/metabrowser"), []);
+  });
+
+  test("deny the user name whatever its case, as a word of its own", () => {
+    const name = os.userInfo().username;
+    assert.ok(broken(`by ${name.toUpperCase()}`).includes("the user name"));
+    assert.ok(!broken(`by j${name}`).includes("the user name"));
   });
 });
