@@ -5,12 +5,11 @@
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
 **Status:** Draft, for the maintainer’s review.
-The publish path and its check (Phase 1) are in the pull request stacked on this one.
-The first recording (Phase 2) goes on the CLI’s `v0.15.0` now, at the maintainer’s word.
-Re-recording (Phase 3) waits for the toolkit to become its own package, vidtk, which the
-extraction plan in pull request #1014 describes.
-The recording comes from the GUI demo toolkit stack (#979, #987, #989). The bead for
-this plan is `mb-44an`.
+The publish path (Phase 1) is in the pull request stacked on this one, and runs through
+vidtk, the demo video toolkit, which pull request #1016 vendors.
+The first recording goes on the `demos` release, at the maintainer’s word of 2026-12-02
+(Phase 2). The recording comes from the GUI demo toolkit stack (#979, #987, #989,
+#1014). The bead for this plan is `mb-44an`.
 
 ## Overview
 
@@ -31,9 +30,11 @@ This plan puts that video at the top of `README.md`, in place of
 `images/screenshot-files.jpg`, **without adding any of its files to the repository**.
 The animated WebP the README shows, the GIF that browsers without WebP fall back to, the
 still PNG a reader who asks for reduced motion sees, and the MP4 linked below the image
-are all assets of a GitHub release.
-The tree keeps only a small declaration of their names, sizes, and SHA-256 digests, and
-the README names the tagged release in each URL. It follows the sibling repository fdu,
+are all assets of a GitHub release of their own, `demos`. Each recording is a set whose
+file names carry its content’s digest, so a new recording adds new files and nothing a
+README names is ever replaced.
+The tree keeps only a small declaration of the set’s names, sizes, and SHA-256 digests,
+and the README’s embed names the set in each URL. It follows the sibling repository fdu,
 which declares its MP4 by digest and attaches it with `make release-demo`, and goes one
 step further: fdu commits its README GIF, and this plan does not.
 
@@ -43,12 +44,13 @@ step further: fdu commits its README GIF, and this plan does not.
   full-resolution video.
 - No demo media in the repository: a recording costs no clone any bytes, and
   re-recording is free of repository growth.
-- An old commit’s README keeps showing its own recording, because its URLs name a tag.
-- One command attaches a verified recording to an existing release, named by its tag,
-  and writes the declaration; a check confirms the README matches the declaration and
-  the published release holds the declared bytes.
-- The README never names an asset that is not public: the declaration is committed only
-  once its release is published and holds the bytes.
+- An old commit’s README keeps showing its own recording, because its URLs name a set
+  that is never replaced.
+- One command publishes a prepared recording and, once the release serves every file,
+  writes the declaration and the README’s embed; a check confirms the README matches the
+  declaration and the release serves the declared bytes.
+- The README never names a file that is not public: it changes only after the release
+  serves the whole set.
 - Everything a viewer can read in the video passes this repository’s public-hygiene
   rules, the same rules the text files pass.
 
@@ -170,9 +172,9 @@ ScreenCaptureKit delivers up to 880 MB of frames before they are pruned.
 
 ### Approach
 
-**The README embeds an animated WebP from the release, falls back to the GIF where a
-browser lacks WebP, and links the MP4 on the same release.** Nothing but a declaration
-is committed.
+**The README embeds an animated WebP from the `demos` release, falls back to the GIF
+where a browser lacks WebP, and links the MP4 on the same release.** Nothing but a
+declaration is committed.
 
 #### Format and Embedding
 
@@ -192,156 +194,107 @@ The WebP is lossy at quality 90 with 4:2:0 chroma; on a crop of the first keyfra
 UI text shows no visible fringing at quality 80 or 90, and 90 keeps the margin.
 At 60 fps the WebP keeps every captured frame; a GIF cannot, since browsers play a delay
 under 2 cs as 10 cs, so the fallback stays at 50 fps.
-The toolkit has no WebP profile yet, so this recording’s WebP was encoded from its
-master by hand; the profile arrives with vidtk (#1014). The publish path takes the files
-it is given. The window’s rounded top corners sit on white, which matches GitHub’s light
-theme and shows as two small white corners in its dark theme.
+This recording’s WebP was encoded from its master by hand, before vidtk had a WebP
+profile; vidtk now makes the WebP, the GIF, and the still from the scenario’s `video`
+settings, which the quick scenario pins to these values.
+The window’s rounded top corners sit on white, which matches GitHub’s light theme and
+shows as two small white corners in its dark theme.
 
-The README embeds a `<picture>` and links the MP4 on its own line below it, every URL
-naming the tag:
+`vidtk embed --write` writes the embed between `<!-- vidtk:metabrowser-demo -->`
+comments, and `vidtk check` fails a README whose block strays from its declaration.
+`vidtk guide github` gives the form and the reasons:
 
-```html
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.gif" alt="Metabrowser’s macOS app opening a folder’s overview, a document, a file, Quick Search, and a pull request’s changes"></picture>
-
-[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/v0.15.0/metabrowser-demo.mp4)
-*Metabrowser on its own repository, in the macOS app, recorded in real time.*
-```
-
-A browser takes the first `<source>` that matches, so the reduced-motion still comes
-first.
-The link is not around the picture: a click on the image would download the video.
-
-The caption says what the film is: the app’s web view in a native window, which is what
-the app runs. Phase 2 settles its exact words against what the host draws.
-The URLs name the release that holds the recording, not `releases/latest`, so each
-commit’s README shows the recording it declared, and a later release that keeps the
-recording needs no copy of it.
-`releases/latest` would not work anyway: it follows whichever release is Latest, which
-need not hold the demo, and app releases are published with `--latest=false`.
+- a `<picture>` whose first source is the reduced-motion still, since a browser takes
+  the first `<source>` that matches, then the WebP, then the GIF as its `<img>`, with
+  the scenario’s title as the alt text;
+- the MP4 linked on its own line below, not around the picture: a click on the image
+  would download the video, and GitHub moves the `<img>` out of a linked `<picture>`;
+- absolute URLs that name the set, so each commit’s README shows the recording it
+  declared and nothing replaces it.
 
 #### Storage
 
 | Where | What |
 | --- | --- |
-| `images/metabrowser-demo.json` | The declaration, a JSON object with exactly `release` (the tag, such as `v0.15.0` or `macos-v0.1.0`) and `assets`, which holds exactly `webp`, `gif`, `still`, and `video`, each with exactly `name`, `size`, and `sha256` (lowercase hex); anything else is refused |
-| The release named by `release` | `metabrowser-demo.webp`, `metabrowser-demo.gif`, `metabrowser-demo.png`, and `metabrowser-demo.mp4`, attached once |
-| `attic/gui-demo/` | The take, the master, and the deliveries until they are attached; git ignores it |
+| `images/metabrowser-demo.json` | The declaration vidtk writes: the set’s manifest (its id, and each file’s name, size, and SHA-256), its `base_url`, and the `release` label |
+| The `demos` release | Each set’s `metabrowser-demo-<set>.webp`, `.gif`, `.png`, and `.mp4`, and its manifest, `.json`, where `<set>` is the first 12 hex digits of a SHA-256 over the files’ digests |
+| `attic/gui-demo/quick-macos-frame/` | The take, the master, the deliveries, and the prepared sets; git ignores it |
 
 `images/screenshot-files.jpg` goes when the README’s demo arrives: only the README uses
 it. History keeps it.
 
 #### Publishing a Recording
 
-`devtools/demo_video.py` holds the publish path and both checks, and the Makefile names
-them:
+vidtk prepares, embeds, checks, and lists sets, and reaches no host.
+`explorations/gui-demo/demo.mjs` runs the GitHub steps, the Makefile names them, and
+[Publishing a Demo From a Release](../../../development.md#publishing-a-demo-from-a-release)
+has the loop:
 
 ```shell
-make release-demo RELEASE=v0.15.0 \
-  DEMO_WEBP=attic/gui-demo/quick-macos-frame.60fps-q90.webp \
-  DEMO_GIF=attic/gui-demo/quick-macos-frame.gif \
-  DEMO_STILL=attic/gui-demo/quick-macos-frame.still.png \
-  DEMO_VIDEO=attic/gui-demo/quick-macos-frame.mp4
-make demo-check                                  # offline; part of make lint-check
-make demo-check-release                          # online: the release holds the declared bytes
+make demo DEMO=quick-macos-frame     # film, deliver, verify
+make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
+make release-demo                    # upload, read back over HTTP, then embed
+make demo-check-release              # the release serves every declared file
+make release-demo-prune CONFIRM=1    # later: delete the sets no README names
 ```
 
-`make release-demo` checks each file’s format (a WebP `RIFF` header, a GIF header, a PNG
-signature, an MP4 `ftyp` box) and computes its size and SHA-256. It attaches to the
-release the tag names, draft or published, and never creates, publishes, or deletes a
-release. It refuses a release that already holds an asset of that name with other bytes,
-since it never passes `--clobber`; one that already holds the same bytes is left as it
-is. It uploads with `gh release upload`, then reads the release back and requires
-GitHub’s recorded size and `sha256:` digest to match before it writes the declaration
-and points the README’s demo URLs at the release.
-A refused or interrupted upload is recovered with `gh release delete-asset` and a rerun,
-which works on a draft and on a published release that is not immutable.
+`make release-demo` refuses a missing, draft, or immutable release before it sends
+anything. It uploads only the files the release lacks, never with `--clobber`, and
+refuses a file of the set’s name that holds other bytes.
+Only once vidtk reads every file of the set back over plain HTTP, by size and SHA-256,
+does it run `vidtk embed --write`. Rerunning it after a failed upload finishes the same
+set.
 
-`make demo-check` runs in `make lint-check` on any machine, without the network:
-
-- the declaration, when present, parses strictly;
-- the README holds exactly one `<picture>` as above, whose sources and fallback are the
-  declared images’ URLs on the declared release, and names the MP4’s URL exactly once;
-- the README names no other `metabrowser-demo` file, by any URL or path, and none at all
-  when no declaration is committed; comments and code blocks, which no reader sees, are
-  ignored;
-- git tracks no `metabrowser-demo` media file.
-
-`make demo-check-release` reads the declared release with `gh release view` and requires
-it to be published, since a draft’s assets are not public, and each declared asset to be
-uploaded with the declared size and digest.
-It runs before the declaration is committed and in post-release verification; it is not
-in CI, which should not fail on GitHub’s availability.
+`make demo-check`, in CI’s demo job, holds the README’s block to the declaration offline
+and fails when Git tracks demo media.
+`make demo-check-release` reads the declared set from the release; it is not in CI,
+which should not fail on GitHub’s availability.
 
 #### Which Release
 
-**The first recording goes on the latest published release: the CLI’s `v0.15.0`.** It
-was not made for that release.
-It was filmed on 2026-12-01, after `v0.15.0` was published, on the toolkit’s branch
+**Every recording goes on `demos`, a published release of its own that holds only demo
+sets.** A version’s release would serve no better: an immutable one takes no new files,
+and an app release’s asset check expects only its disk image and checksum.
+`demos` is created once with `gh release create demos --latest=false`, and is never a
+draft, immutable, or Latest.
+`make release-demo` refuses it if it is any of the first two.
+
+The first recording was filmed on 2026-12-01, on the toolkit’s branch
 (`claude/gui-demo-native` at `1cdb439fe`), and the README it films is that branch’s,
 which shows `images/screenshot-home.png` from commit `7ab670902`, a commit pull request
 #989 is reverting. The maintainer judged the take representative of the web app as well
 as the macOS app, and wants it up now rather than at the app’s first release, which has
-no date. `v0.15.0` is mutable and holds no assets, so attaching to it changes nothing
-else about it.
+no date. A test upload put four fixed-name files on the CLI’s `v0.15.0` on 2026-12-02;
+they are deleted once `main`’s README embeds the set on `demos`.
 
-**A later re-record goes on the release it is made for:**
-
-- An app release (`macos-v*`) is built and drafted on a Mac, which filming needs, so the
-  recording is attached to the draft before the owner publishes it, and keeps working
-  once immutable releases are on.
-- A CLI release (`v*`) is created already published, so a re-record for one is attached
-  after publication, which works only while the release is mutable.
-  Once immutable releases are on, a CLI re-record waits for an app release instead.
-
-Nothing about an app release stops it holding the demo, except its own asset check:
-`release_facts` requires exactly the disk image and its checksum.
-It now also admits the demo’s four files, all or none, and leaves their bytes to
-`make demo-check-release`, so the app’s check keeps owning the image and the demo’s
-check owns the demo.
-
-The order for an app release, given immutable releases:
-
-1. The app release’s draft is created (step 5 of the
-   [App Release Checklist](../../../publishing.md#app-release-checklist)).
-2. `make release-demo` attaches the recording to the draft and writes the declaration
-   and the README’s URLs in the working tree.
-3. The owner approves and publishes the draft as usual.
-4. A short pull request commits the declaration and the README; `make demo-check` passes
-   in CI, and `make demo-check-release` passes locally.
-
-For a published release such as `v0.15.0`, step 1 and step 3 fall away: the owner says
-yes to the upload itself, and the pull request follows it.
-Either way the declaration lands after publication, so `main` never names an asset that
-is not public yet. The tagged commit does not declare its own demo, which nothing needs:
-the README on `main` and every later commit carry the declaration.
+The declaration and the README change in one commit, after the release serves the set,
+so `main` never names a file that is not public.
 
 #### Re-Recording
 
 A recording is redone in a release’s preparation when that release changes something the
-video shows, and otherwise kept; the README keeps pointing at the release that recorded
-it. A take that cannot pass `verify` at release time does not block the release: the
-release keeps the previous recording, and each failure gets a bead.
+video shows, and otherwise kept; the README keeps pointing at its set.
+A take that cannot pass `verify` at release time does not block the release: the README
+keeps the previous set, and each failure gets a bead.
 The rule that a failing take never ships holds either way.
 
 When the app changes between releases, the video can break in two ways:
 
 - **A target stops matching.** A changed selector fails the take at release time.
-  `make.mjs --check` catches a scenario or target map that no longer parses, but not a
+  `make demo-check` catches a scenario or target map that no longer parses, but not a
   selector the DOM no longer has.
   The same scenario runs on the Chrome backend, so a journey audit in CI’s Chrome tier
-  (the toolkit’s `audit.mjs`, no camera) would catch that on the pull request that
-  causes it; see [Open Questions](#open-questions).
-- **The picture goes stale.** The caption and URLs name the release, so a stale video
-  says so.
+  would catch that on the pull request that causes it; see
+  [Open Questions](#open-questions).
+- **The picture goes stale.** Nothing marks it, so a release that changes what the video
+  shows re-records it.
 
 #### The Toolkit
 
-The toolkit is still an exploration on pull request #989. Pull request #1014 plans to
-move it into its own package, vidtk, which the maintainer has approved building.
-Re-recording waits for vidtk, which is to bring what release-time filming needs: a WebP
-profile, a build check for the native host, a prerequisite and disk check, the
-repository’s public-hygiene rules in `verify`, and a Markdown chapter that does not film
-the README.
+The toolkit is now vidtk, vendored at `vendor/vidtk` (#1016) until it is on npm.
+It makes the WebP, the GIF, and the still from a scenario’s `video` settings, and holds
+every publishing step that needs no host; `vidtk guide github` documents GitHub hosting,
+and Metabrowser keeps only the `gh` commands.
 
 #### Public Hygiene
 
@@ -358,12 +311,10 @@ Its risks and their guards:
 | The person’s own pointer or keys during a take | The host drops every input event it did not make, and the receipt counts them (`host.dropped`) |
 | An uncommitted file | The corpus is a clone of HEAD; nothing uncommitted is in it |
 | The media are binaries that `make public-hygiene` cannot read | The text dumps cover everything a frame shows, and the declaration pins the bytes that were checked |
-| A new published artifact | Declared by SHA-256 and checked against GitHub’s recorded digest after upload, as `SUPPLY-CHAIN-SECURITY.md` asks of every binary artifact |
+| A new published artifact | Declared by SHA-256, and read back over HTTP by vidtk before the README names it, as `SUPPLY-CHAIN-SECURITY.md` asks of every binary artifact |
 
-The publish path adds no dependency: it uses `gh`, which the release steps already use.
-The toolkit’s own dependencies, `yaml` and `zod` among them, are only transitive here
-through tryscript today; they become vidtk’s declared dependencies (#1014), not this
-repository’s.
+The publish path adds no dependency: it uses `gh`, which the release steps already use,
+and vidtk, which #1016 vendors.
 
 The take passed all nine of `verify`’s checks, `hygiene` among them, which covers the
 filming machine’s paths, user, and host.
@@ -372,12 +323,11 @@ filming machine’s paths, user, and host.
 
 | Component | Change | State |
 | --- | --- | --- |
-| `devtools/demo_video.py` | `publish`, `check`, and `check --release` | Stacked pull request |
-| `Makefile` | `release-demo`, `demo-check` (in `lint-check`), `demo-check-release` | Stacked pull request |
-| `apps/macos/scripts/check-release-lib.sh` | `release_facts` admits the demo’s four files, all or none | Stacked pull request |
-| `tests/test_demo_video.py`, `apps/macos/scripts/test-release-logic.sh` | The declaration, the README check, the publish path with a stand-in `gh`, and the app check’s new case | Stacked pull request |
-| [Publishing](../../../publishing.md) | The demo steps of an app release | Stacked pull request |
-| `README.md`, `images/` | The demo’s embed and declaration replace `screenshot-files.jpg` | Phase 2 |
+| `explorations/gui-demo/demo.mjs` | `--release`, `--check-release`, and `--prune`, the GitHub steps | Stacked pull request |
+| `Makefile` | `release-demo`, `demo-check-release`, and `release-demo-prune` | Stacked pull request |
+| `tests/test_demo_release.py` | The GitHub steps against stand-ins for `gh` and vidtk | Stacked pull request |
+| [Development](../../../development.md) | The publishing loop’s steps and the release | Stacked pull request |
+| `README.md`, `images/` | The demo’s embed and declaration replace `screenshot-files.jpg` | Stacked pull request |
 
 ### API Changes
 
@@ -388,15 +338,14 @@ apply.
 
 ### Phase 1: The Publish Path
 
-- [x] `devtools/demo_video.py` with `publish`, `check`, and `check --release`, and its
-  tests.
-- [x] `make release-demo`, `make demo-check` in `make lint-check`, and
-  `make demo-check-release`.
-- [x] `release_facts` admits the demo’s assets, with cases in
-  `apps/macos/scripts/test-release-logic.sh`.
-- [x] [Publishing](../../../publishing.md): the demo steps of an app release.
+- [x] vidtk’s `prepare`, `embed`, `check`, and `referenced` (vidtk#3), vendored at
+  `vendor/vidtk` (#1016).
+- [x] `demo.mjs --release`, `--check-release`, and `--prune`, and their tests.
+- [x] `make release-demo`, `make demo-check-release`, and `make release-demo-prune`.
+- [x] The loop in
+  [Publishing a Demo From a Release](../../../development.md#publishing-a-demo-from-a-release).
 
-### Phase 2: The First Recording, on `v0.15.0`
+### Phase 2: The First Recording, on `demos`
 
 - [x] Choose the format: an animated WebP at 60 fps and quality 90, the GIF as its
   fallback, a still for reduced motion, and the MP4 linked below the picture.
@@ -404,47 +353,39 @@ apply.
 - [x] Chromium shows the WebP and the GIF in an `<img>` and a `<picture>` when they are
   served as `application/octet-stream` with `attachment` (2026-12-02).
 - [ ] Safari, the same test.
-- [ ] With the maintainer’s yes, delete the test upload’s 50 fps `metabrowser-demo.webp`
-  from `v0.15.0` with `gh release delete-asset`, run `make release-demo RELEASE=v0.15.0`
-  with the take’s WebP, GIF, still, and MP4, then `make demo-check-release`.
-- [ ] Confirm on github.com that the release’s WebP renders in an `<img>`, then a pull
-  request commits the declaration and the README’s embed in place of
-  `images/screenshot-files.jpg`.
+- [ ] Create the `demos` release, prepare the take’s set, run `make release-demo`, then
+  `make demo-check-release`.
+- [ ] Confirm on github.com that the set renders, and commit the declaration and the
+  README’s embed in place of `images/screenshot-files.jpg`.
+- [ ] Once `main` embeds the set, delete the test upload’s four files from `v0.15.0`
+  with `gh release delete-asset`.
 - [ ] A changelog fragment, if the maintainer counts the README’s demo as user-visible.
 
-### Phase 3: Re-Recording with vidtk
+### Phase 3: Re-Recording
 
-- [ ] Once vidtk (#1014) can film the quick scenario with its WebP profile, host build
-  check, and hygiene rules in `verify`, and makes this plan’s format choices its
-  defaults, with GitHub embedding documented in its own help, re-record in the next
-  release that changes what the video shows, and attach it as
-  [Which Release](#which-release) says.
+- [ ] Re-record with `make demo` when a release changes what the video shows, publish it
+  with Phase 2’s loop, and prune the old set with `make release-demo-prune` once `main`
+  embeds the new one.
 
 ## Testing Strategy
 
-- `tests/test_demo_video.py`: the declaration is refused with a missing, extra, or
-  mistyped field; the README check fails on a URL with another tag or asset, a missing
-  embed, and a demo URL without a declaration; `publish` with a stand-in `gh` uploads
-  once to a draft or a published release, leaves a release that already holds the bytes
-  alone, and refuses other bytes already attached, a file that is not a WebP, GIF, PNG,
-  or MP4, and an upload GitHub reports with another digest; `check --release` passes on
-  a published release with matching assets, and names a draft and each asset missing,
-  not uploaded, or of another size or digest.
-- `apps/macos/scripts/test-release-logic.sh`: a release with the image, its checksum,
-  and all four demo files passes `release_facts`; one with only some of them, or any
-  other extra, is refused.
-- `check --release` was run against fdu’s `v0.6.0` release, whose `fdu-demo.mp4` matches
-  fdu’s own declaration, as a real release’s assets.
+- `tests/test_demo_release.py` runs the real `demo.mjs` in a scratch repository against
+  stand-ins for `gh` and vidtk.
+  `--release` uploads only the files the release lacks, never with `--clobber`, embeds
+  only after vidtk’s check passes, leaves the README alone when it fails, and refuses a
+  missing, draft, or immutable release and a held file with other bytes before it sends
+  anything. `--prune` deletes nothing without `--confirm`, and with it exactly the files
+  of the sets vidtk lists.
+- vidtk’s own tests cover `prepare`, `embed`, `check`, and `referenced` (vidtk#3).
 - By hand, once: the rendered README on a branch, on desktop and mobile web, in Chromium
-  and Safari, and the link after the first release.
+  and Safari, and the MP4 link.
 
 ## Rollout Plan
 
-The publish path lands with no user-visible change.
-The README keeps its screenshot until the demo is attached to `v0.15.0` and a pull
-request commits the declaration.
-If the attach step fails, the partial asset is deleted with `gh release delete-asset`
-and nothing names it: the README changes only after `make demo-check-release` passes.
+The publish path and the first recording land together, in the stacked pull request.
+The README keeps its screenshot until `make release-demo` has read the whole set back
+from `demos`. If an upload fails, rerunning `make release-demo` finishes the same set,
+and nothing names it until then.
 
 ## Open Questions
 
