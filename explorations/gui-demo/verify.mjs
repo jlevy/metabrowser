@@ -13,6 +13,7 @@
 // | `waits` | 1 | every wait resolved before its bound |
 // | `input` | 2 | every event the driver sent reached the page, trusted, and nothing untrusted did |
 // | `holds` | 4 | no hold shows a busy state (targets.yaml, `busy`) |
+// | `loading` | 4 | nothing filmed shows a busy state, in a wait or a hold |
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
 // | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
 // | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read |
@@ -162,6 +163,43 @@ function checkHolds(records) {
     name: "holds",
     ok: details.length === 0,
     summary: `${holds} holds, ${details.length} busy states shown in them`,
+    details,
+  };
+}
+
+/**
+ * Nothing the film shows is loading: the holds check's rule over the whole filmed time,
+ * from the scenario's start to its last step's end, waits included. A wait shows what it
+ * waits for, so a placeholder in one is on screen as surely as in a hold (mb-8x43).
+ * @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check}
+ */
+function checkLoading(records) {
+  const steps = ofKind(records, "step");
+  const busy = ofKind(records, "busy");
+  const end = steps.findLast((step) => step.phase === "end")?.t ?? 0;
+  /** @type {string[]} */
+  const details = [];
+  busy.forEach((state, index) => {
+    const from = Math.max(state.t, 0);
+    const until = Math.min(busy[index + 1]?.t ?? Number.POSITIVE_INFINITY, end);
+    if (state.busy.length === 0 || until <= from) {
+      return;
+    }
+    const step = steps.findLast((each) => each.phase === "begin" && each.t <= from);
+    const at =
+      step === undefined
+        ? "before the first step"
+        : `step ${step.step + 1} (${step.verb} ${step.argument})`;
+    const where = (state.where ?? []).slice(0, 2).map((each) => each.slice(0, 60));
+    details.push(
+      `${at}: ${state.busy.join(", ")} shown for ${Math.round((until - from) * 1000)} ms at ` +
+        `${from.toFixed(2)} s${where.length > 0 ? `: ${where.join("; ")}` : ""}`,
+    );
+  });
+  return {
+    name: "loading",
+    ok: details.length === 0,
+    summary: `${details.length} busy states shown in ${end.toFixed(1)} s filmed`,
     details,
   };
 }
@@ -457,6 +495,7 @@ export function verifyStill(takeDir, file) {
     checkWaits(records),
     checkInput(records),
     checkHolds(records),
+    checkLoading(records),
     checkHygiene(records, data, scenario.hygiene?.deny ?? []),
     checkStill(data, file),
   ];
@@ -484,6 +523,7 @@ export function verify(takeDir, out) {
     checkWaits(records),
     checkInput(records),
     checkHolds(records),
+    checkLoading(records),
     checkFrames(data, master, captured.fps, captured.frames),
     checkCursor(records, data, composite, captured.fps),
     checkCaptions(data, composite, take.captions?.min_seconds ?? 0),
