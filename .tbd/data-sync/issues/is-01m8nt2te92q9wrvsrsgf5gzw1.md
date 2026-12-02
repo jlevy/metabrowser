@@ -3,9 +3,9 @@ type: is
 id: is-01m8nt2te92q9wrvsrsgf5gzw1
 title: Release Metabrowser CLI 0.15.0
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 12
+version: 13
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -33,9 +33,14 @@ child_order_hints:
   - is-01m8nsmq4paq6qnxdtbmcy5njj
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T08:45:28.390Z
-updated_at: 2026-11-30T18:02:02.071Z
+updated_at: 2026-12-02T00:44:07.675Z
 started_at: 2026-11-30T08:46:45.795Z
+closed_at: 2026-12-02T00:44:07.674Z
+close_reason: Metabrowser CLI 0.15.0 is published and verified on GitHub and PyPI. Both preparation and publication beads are closed. The separately tracked performance investigations remain open.
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: ccd267a9-26fc-48b4-a59a-335b418f4353
