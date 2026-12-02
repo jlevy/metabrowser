@@ -5,8 +5,12 @@ title: Keep the Darwin cache and offline gates compatible with the process guard
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-01-cache-cleanup-cli.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1018
+    at: 2026-12-02T20:34:45.826Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m8tqbmhvtrxqb1fkasgrtp3h
 hold: null
 hold_until: null
 created_at: 2026-12-02T18:59:04.603Z
-updated_at: 2026-12-02T18:59:14.314Z
+updated_at: 2026-12-02T20:34:45.827Z
 started_at: 2026-12-02T18:59:14.312Z
 ---
 The macOS process guardian already on main wraps Git and gh at spawn and terminates tool groups when their owner dies. Exercise the real tool command in the offline test and verify the fetch lock and refs after a killed macOS server, while preserving the inherited-lock test on other platforms.
