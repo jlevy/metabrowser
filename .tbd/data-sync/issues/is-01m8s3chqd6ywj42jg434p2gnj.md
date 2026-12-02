@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -26,7 +26,7 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-02T00:47:05.777Z
+updated_at: 2026-12-02T00:59:27.469Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -34,3 +34,5 @@ After the focused stability changes land, run make verify and the installed-whee
 ## Notes
 
 2026-12-01 readiness audit. CLI 0.15.0 is published and verified on GitHub and PyPI. Main-head run 46768363833 at a19555fae failed a Chromium dark-theme assertion tracked by mb-80ws. The failed hosted jobs were queued for one retry. The stack sidebar and inline typography candidates passed focused verification, including reruns of the tests from the initial full-gate failures. The stack full gate runs first at two workers, with typography queued behind it. KPress 0.3.12 is published, is pinned on main, and includes upstream PR #88. After the selected stability changes qualify, run the installed-wheel comparison with 0.15.0, assemble the guided release-preparation PR, and record the exact green source and notes for approval. The first signed macOS release depends on publication of this CLI and pins the latest one published on PyPI.
+
+Hosted CI on a19555fae is green after the one tracked retry (run 46768363833 attempt 2). The follow-up paint fixture passed locally. Native Setup and Doctor PR #1000 remains open on review C1/C2 (mb-vwh1 and mb-pcrx); the Settings resize follow-up is still local. The signed app signing doctor reports the missing release keychain, Developer ID G2 intermediate, and notary profile. GitHub immutable releases and protected release tags remain owner setup.
