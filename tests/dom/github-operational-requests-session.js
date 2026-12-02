@@ -385,6 +385,161 @@ async function main() {
     next: "existing admission backoff",
     sentWork: "not cancelled by page",
   });
+  const panel = await load("pulls-panel");
+  const catalogAnswers = require("../fixtures/github-pulls-panel-responses.json");
+  for (const answer of Object.values(catalogAnswers)) {
+    if (Array.isArray(answer.body?.rows)) {
+      answer.body.rows = answer.body.rows.map((row) =>
+        typeof row === "string" ? JSON.parse(row) : row,
+      );
+    }
+  }
+  const catalogScript = [never, catalogAnswers.current, catalogAnswers.more_window];
+  const catalogCalls = [];
+  let catalogModel;
+  const catalog = panel.createPullsController(
+    {
+      request: async (method, route, options) => {
+        if (route.includes("pulls-prefetch")) {
+          return response({ prefetch: "not_due" });
+        }
+        catalogCalls.push({ method, signal: options.signal });
+        const next = catalogScript.shift();
+        assert.ok(next, `scripted catalog ${method}`);
+        return typeof next === "function" ? next() : next;
+      },
+      schedule: () => null,
+      cancel() {},
+      now: () => Date.parse(catalogAnswers.current.body.fetched_at),
+      isVisible: () => true,
+      isOnline: () => true,
+      formatTime: String,
+      formatCount: String,
+      render: (next) => {
+        catalogModel = next;
+      },
+      markCurrent() {},
+      markAnchor() {},
+      reveal() {},
+      open() {},
+      filterChanged() {},
+    },
+    { filter: "all" },
+  );
+  let catalogSettled = false;
+  const catalogStart = catalog.start({ shown: true }).then(() => {
+    catalogSettled = true;
+  });
+  expire();
+  await settle();
+  assert.equal(catalogSettled, true, "catalog timeout releases polling ownership");
+  await catalogStart;
+  await catalog.start({ shown: true });
+  await settle();
+  assert.ok(catalogModel.rows.length > 0);
+  const catalogRows = catalogModel.rows;
+  catalogScript.push(never);
+  let refreshSettled = false;
+  const catalogRefresh = catalog.refresh().then(() => {
+    refreshSettled = true;
+  });
+  assert.equal(catalogCalls.at(-1).method, "POST");
+  expire();
+  await settle();
+  assert.equal(refreshSettled, true, "catalog acknowledgement releases the Refresh latch");
+  await catalogRefresh;
+  assert.deepEqual(catalogModel.rows, catalogRows);
+  catalogScript.push(catalogAnswers.not_due);
+  await catalog.refresh();
+  assert.deepEqual(
+    catalogCalls.map((call) => call.method),
+    ["GET", "GET", "GET", "POST", "POST"],
+  );
+  say("Pulls catalog recovers its read and Refresh owners", {
+    methods: catalogCalls.map((call) => call.method),
+    rowsKept: true,
+  });
+  catalog.dispose();
+
+  const { createStackController: createStacksCatalog } = await load("pull-stacks");
+  const stackCatalogAnswer = {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    reader: null,
+    fetched_at: null,
+    fresh_for_s: 300,
+    refreshing: false,
+    complete: true,
+    last_refresh: null,
+    stacks: [
+      {
+        number: 70,
+        base_ref: "main",
+        open: true,
+        pulls: [7],
+        titles: ["Base"],
+        authors: [null],
+        avatars: [null],
+      },
+    ],
+  };
+  const stackCatalogScript = [never, response(stackCatalogAnswer)];
+  const stackCatalogCalls = [];
+  const stackCatalogTimers = new Map();
+  let now = 0;
+  const stackCatalog = createStacksCatalog({
+    request: async (method, _route, options) => {
+      stackCatalogCalls.push({ method, signal: options.signal });
+      const next = stackCatalogScript.shift();
+      assert.ok(next, `scripted stacks catalog ${method}`);
+      return typeof next === "function" ? next() : next;
+    },
+    now: () => now,
+    isVisible: () => true,
+    schedule: (callback, ms) => {
+      stackCatalogTimers.set(callback, ms);
+      return callback;
+    },
+    cancel: (callback) => stackCatalogTimers.delete(callback),
+  });
+  const hidden = stackCatalog.watch(() => {}, false, true);
+  const shown = stackCatalog.watch(() => {});
+  assert.equal(stackCatalogCalls.length, 1, "visible reader joins the ahead read");
+  expire();
+  await settle();
+  assert.equal(stackCatalogCalls.length, 2, "expired read-ahead releases the visible reader");
+  assert.equal(stackCatalog.snapshot(), stackCatalogAnswer);
+  now = 301000;
+  stackCatalogScript.push({ status: 304, body: null, etag: null }, never);
+  const pollCatalog = async () => {
+    const callback = stackCatalogTimers.keys().next().value;
+    assert.ok(callback, "stacks catalog continues polling");
+    stackCatalogTimers.delete(callback);
+    callback();
+    await settle();
+  };
+  await pollCatalog();
+  assert.equal(stackCatalogCalls.at(-1).method, "POST");
+  const admission = stackCatalogCalls.at(-1).signal;
+  expire();
+  await settle();
+  assert.equal(stackCatalogTimers.size, 1);
+  assert.equal(
+    stackCatalog.snapshot(),
+    stackCatalogAnswer,
+    "timeout retains positive stack membership",
+  );
+  stackCatalogScript.push({ status: 304, body: null, etag: null });
+  await pollCatalog();
+  assert.equal(stackCatalogCalls.at(-1).method, "GET");
+  hidden.dispose();
+  shown.dispose();
+  say("stacks catalog releases ahead-read and acknowledgement latches", {
+    methods: stackCatalogCalls.map((call) => call.method),
+    membershipKept: true,
+    expired: admission.aborted,
+  });
   process.stdout.write(`${JSON.stringify(stories, null, 2)}\n`);
 }
 main()

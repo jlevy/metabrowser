@@ -51,6 +51,7 @@ import {
   unavailableText,
 } from "./copy.js";
 import {
+  acknowledge,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
   readMetadata,
 } from "./operational-requests.js";
@@ -1326,11 +1327,9 @@ export function createPullsController(deps, options = {}) {
     warmRead = controller;
     try {
       const after = warmAfter === null ? "" : `&after=${warmAfter}`;
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`,
-        { signal: controller.signal },
-      );
+      const response = await readList(`${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || warmRead !== controller || !coreLive()) {
         return;
       }
@@ -2748,10 +2747,12 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     render();
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body,
-        signal: controller.signal,
-      });
+      const response = await acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body,
+          signal,
+        }),
+      );
       const answer = /** @type {{pulls?: unknown, code?: unknown} | null} */ (response.body);
       if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
         return;
@@ -2893,7 +2894,7 @@ export function createPullsController(deps, options = {}) {
    * `WARMED_READ_MS`.
    *
    * @param {string} path
-   * @param {{etag?: string | null, signal?: AbortSignal}} options
+   * @param {{etag?: string | null, signal: AbortSignal}} options
    */
   async function listRequest(path, options) {
     const kept = warmedReads.get(path);
@@ -2903,7 +2904,20 @@ export function createPullsController(deps, options = {}) {
         return kept.response;
       }
     }
-    return deps.request("GET", path, options);
+    return readList(path, options);
+  }
+
+  /**
+   * Ordinary catalog windows, including speculative reads, share one bounded policy.
+   * Detail reads that intentionally wait for server work have their own contract.
+   * @param {string} path
+   * @param {{etag?: string | null, signal: AbortSignal}} options
+   */
+  function readList(path, options) {
+    return readMetadata(
+      (signal) => deps.request("GET", path, { ...options, signal }),
+      options.signal,
+    );
   }
 
   /**
@@ -2928,7 +2942,7 @@ export function createPullsController(deps, options = {}) {
     const controller = new AbortController();
     revealRead = controller;
     const get = async (/** @type {string} */ path) => {
-      const response = await deps.request("GET", path, { signal: controller.signal });
+      const response = await readList(path, { signal: controller.signal });
       if (disposed || controller.signal.aborted) {
         throw new Error("superseded");
       }

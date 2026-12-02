@@ -15,6 +15,8 @@
 // shows, `stackUpdatedAt` the time its age tells, and `wholeStackHint` its Stack Overview row's
 // accessible name.
 
+import { acknowledge, readMetadata } from "./operational-requests.js";
+
 /** @typedef {{source: string | null, reader: string | null}} StackIdentity */
 /** @typedef {{number: number, updated_at: string} & Record<string, unknown>} StackLeader */
 /** @typedef {{number: number, base_ref: string, open: boolean, pulls: number[], titles: (string | null)[], authors: (string | null)[], avatars: (string | null)[], labels: (string[] | null)[], updated_at?: string | null, leaders?: Partial<Record<"open" | "closed" | "all", StackLeader>>}} NativeStack */
@@ -682,10 +684,14 @@ export function createStackController(deps) {
     const ticket = epoch;
     owner = mine;
     try {
-      const answer = await deps.request("GET", "/api/plugin/github/stacks", {
-        etag,
-        signal: mine.signal,
-      });
+      const answer = await readMetadata(
+        (signal) =>
+          deps.request("GET", "/api/plugin/github/stacks", {
+            etag,
+            signal,
+          }),
+        mine.signal,
+      );
       if (ticket !== epoch || mine.signal.aborted || !live()) {
         return;
       }
@@ -695,10 +701,12 @@ export function createStackController(deps) {
       }
       if (due()) {
         askedAt = deps.now();
-        const response = await deps.request("POST", "/api/plugin/github/stacks-refresh", {
-          body: {},
-          signal: mine.signal,
-        });
+        const response = await acknowledge((signal) =>
+          deps.request("POST", "/api/plugin/github/stacks-refresh", {
+            body: {},
+            signal,
+          }),
+        );
         if (ticket !== epoch || mine.signal.aborted || !live()) {
           return;
         }
@@ -732,10 +740,14 @@ export function createStackController(deps) {
     owner = mine;
     readingAhead = mine;
     try {
-      const answer = await deps.request("GET", "/api/plugin/github/stacks", {
-        etag,
-        signal: mine.signal,
-      });
+      const answer = await readMetadata(
+        (signal) =>
+          deps.request("GET", "/api/plugin/github/stacks", {
+            etag,
+            signal,
+          }),
+        mine.signal,
+      );
       // Held unless a reader's own read held one first.
       if (envelope === null && answer.status === 200 && isEnvelope(answer.body)) {
         etag = answer.etag;
