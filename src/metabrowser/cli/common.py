@@ -283,12 +283,8 @@ class _CommandConsoleFormatter(logging.Formatter):
         error = record.exc_info[1]
         if error is None:
             return text
-        # The type, and the message too unless the line already says it, as a typed 503's
-        # line does: what the traceback's last line would have said, without the frames.
-        cause, detail = type(error).__name__, str(error)
-        if detail and detail not in text:
-            cause = f"{cause}: {detail}"
-        return f"{text} ({cause})"
+        # The line names the error already, so the type is what the traceback adds.
+        return f"{text} ({type(error).__name__}; --log-level debug shows the traceback)"
 
 
 @contextmanager

@@ -256,7 +256,8 @@ def test_a_command_shows_an_answered_condition_on_its_line_and_every_other_trace
     lines = shown.splitlines()
     if level == logging.INFO:
         assert lines[:3] == [
-            "metabrowser.probe | answering 503: closed (InventoryClosedError)",
+            "metabrowser.probe | answering 503: closed"
+            " (InventoryClosedError; --log-level debug shows the traceback)",
             "metabrowser.probe | could not read the cache",
             "Traceback (most recent call last):",
         ]
