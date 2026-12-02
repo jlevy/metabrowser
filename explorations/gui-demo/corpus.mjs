@@ -29,6 +29,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { onStop } from "./lifecycle.mjs";
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, "..", "..");
@@ -65,6 +66,9 @@ export const CORPUS_ORIGIN = "https://github.com/jlevy/metabrowser.git";
 // How long the server may take to listen and finish its first inventory of the corpus.
 // It took 1.5 to 4 s on a 10-core Mac at a load average of 14 to 17 (2026-11-30).
 const SERVER_READY_MS = 60000;
+// How long `metab --version` may take: 0.8 to 1.6 s here at a load average of 12
+// (2026-12-01), most of it Python starting and Git describing the checkout.
+const VERSION_BOUND_MS = 30000;
 // How long a stopped server is given to exit after SIGTERM before SIGKILL.
 const SERVER_EXIT_MS = 5000;
 const POLL_MS = 100;
@@ -245,7 +249,8 @@ function signedInGh() {
 /**
  * @typedef {"live" | "cache"} GithubMode
  * @typedef {{child: import("node:child_process").ChildProcess, base: string, port: number,
- *   log: string, github: GithubMode, version: string}} DemoServer
+ *   log: string, github: GithubMode, version: string, stop: () => Promise<void>}} DemoServer
+ *   `stop` is registered with lifecycle.mjs as soon as the server is spawned, and runs once.
  */
 
 /**
@@ -296,33 +301,45 @@ export async function startServer({ github }) {
   });
   const base = `http://127.0.0.1:${port}`;
   /** @type {DemoServer} */
-  const server = { child, base, port, log, github, version: "" };
-  const deadline = Date.now() + SERVER_READY_MS;
-  let complete = false;
-  while (!complete && Date.now() < deadline) {
-    if (spawnError !== null) {
-      throw new Error(`metab could not start: ${/** @type {Error} */ (spawnError).message}`);
-    }
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`metab exited: ${fs.readFileSync(log, "utf8").slice(-1500)}`);
-    }
-    try {
-      const answer = await fetch(`${base}/api/index/progress`, {
-        signal: AbortSignal.timeout(2000),
-      });
-      complete = (await answer.json()).complete === true;
-    } catch {
-      // Not listening yet.
+  const server = { child, base, port, log, github, version: "", stop: async () => {} };
+  // The server runs detached, in its own process group, so nothing else stops it: its stop
+  // is registered now, before anything below can throw, and not by the caller once this
+  // returns.
+  server.stop = onStop(() => stopServer(server));
+  try {
+    const deadline = Date.now() + SERVER_READY_MS;
+    let complete = false;
+    while (!complete && Date.now() < deadline) {
+      if (spawnError !== null) {
+        const cause = /** @type {Error} */ (spawnError);
+        throw new Error(`metab could not start: ${cause.message}`, { cause });
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`metab exited: ${fs.readFileSync(log, "utf8").slice(-1500)}`);
+      }
+      try {
+        const answer = await fetch(`${base}/api/index/progress`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        complete = (await answer.json()).complete === true;
+      } catch {
+        // Not listening yet.
+      }
+      if (!complete) {
+        await pause(POLL_MS);
+      }
     }
     if (!complete) {
-      await pause(POLL_MS);
+      throw new Error(`metab did not finish its inventory in ${SERVER_READY_MS / 1000} s`);
     }
+    server.version = execFileSync(METAB, ["--version"], {
+      encoding: "utf8",
+      timeout: VERSION_BOUND_MS,
+    }).trim();
+  } catch (error) {
+    await server.stop();
+    throw error;
   }
-  if (!complete) {
-    await stopServer(server);
-    throw new Error(`metab did not finish its inventory in ${SERVER_READY_MS / 1000} s`);
-  }
-  server.version = execFileSync(METAB, ["--version"], { encoding: "utf8" }).trim();
   return server;
 }
 
@@ -332,7 +349,9 @@ export async function stopServer(server) {
     return;
   }
   const { child } = server;
-  const alive = () => child.exitCode === null && child.signalCode === null;
+  // A server that never spawned has no pid and nothing to stop.
+  const alive = () =>
+    child.pid !== undefined && child.exitCode === null && child.signalCode === null;
   /** @param {NodeJS.Signals} signal */
   const signalGroup = (signal) => {
     try {

@@ -24,16 +24,7 @@ import { windowCamera } from "./backends/macos/camera-window.mjs";
 import { openHost } from "./backends/macos/host.mjs";
 import { loadScenario, resolveVideo, stepsFor } from "./core/scenario.mjs";
 import { TRACK_VERSION, Track } from "./core/track.mjs";
-import {
-  buildCorpus,
-  CORPUS,
-  HERE,
-  OUT,
-  REPO,
-  restoreCache,
-  startServer,
-  stopServer,
-} from "./corpus.mjs";
+import { buildCorpus, CORPUS, HERE, OUT, REPO, restoreCache, startServer } from "./corpus.mjs";
 import { onStop, runBounded } from "./lifecycle.mjs";
 
 // The bound on one whole take: its server's start, Chrome's, the steps, and the writes. A
@@ -233,7 +224,8 @@ export async function runTake({
     throw new Error("the macos backend has no network isolation; film it with --github live");
   }
   const server = await startServer({ github });
-  const stopTheServer = onStop(() => stopServer(server));
+  // Registered by startServer as it spawned the server.
+  const stopTheServer = server.stop;
   const browser =
     backend === "macos"
       ? await openHost({ window: scenario.target.window })
