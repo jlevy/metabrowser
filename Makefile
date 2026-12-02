@@ -210,11 +210,11 @@ ci-report:
 # a recording to the release RELEASE and writes the declaration; `demo-check`, which
 # lint runs, holds the README to the declaration offline; `demo-check-release` reads the
 # published release and requires the declared bytes:
-#   make release-demo RELEASE=v0.15.0 DEMO_IMAGE=<the .gif or .webp> DEMO_VIDEO=<the MP4>
+#   make release-demo RELEASE=v0.15.0 DEMO_WEBP=<the WebP> DEMO_GIF=<the GIF> DEMO_VIDEO=<the MP4>
 .PHONY: release-demo demo-check demo-check-release
 release-demo:
 	$(UV_RUN) python -m devtools.demo_video publish --release "$(RELEASE)" \
-		--image "$(DEMO_IMAGE)" --video "$(DEMO_VIDEO)"
+		--webp "$(DEMO_WEBP)" --gif "$(DEMO_GIF)" --video "$(DEMO_VIDEO)"
 
 demo-check:
 	$(UV_RUN) python -m devtools.demo_video check

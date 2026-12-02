@@ -1,23 +1,26 @@
 """The README's demo video: hosted on a GitHub release, declared by digest in the tree.
 
-Neither the GIF the README shows nor the MP4 it links to is committed. Both are assets of
-the release that recorded them, and ``images/metabrowser-demo.json`` declares that release
-and each asset's name, size, and SHA-256. The README names the tag in both URLs, so an old
-commit's README keeps showing its own recording.
+None of the demo's three files is committed: the animated WebP the README shows, the GIF
+a browser without WebP falls back to, and the MP4 the image links to. All three are assets
+of a release, and ``images/metabrowser-demo.json`` declares that release and each asset's
+name, size, and SHA-256. The README names the tag in each URL, so an old commit's README
+keeps showing its own recording.
 ``docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md`` has
 the design; ``docs/publishing.md`` says when each command runs:
 
     python -m devtools.demo_video check              # offline: the README matches the declaration
     python -m devtools.demo_video check --release    # online: the release holds the declared bytes
-    python -m devtools.demo_video publish --release macos-v0.1.0 \\
-        --image attic/gui-demo/quick-macos-frame.gif --video attic/gui-demo/quick-macos-frame.mp4
+    python -m devtools.demo_video publish --release v0.15.0 \\
+        --webp attic/gui-demo/quick-macos-frame.webp --gif attic/gui-demo/quick-macos-frame.gif \\
+        --video attic/gui-demo/quick-macos-frame.mp4
 
 GitHub serves a release asset as ``application/octet-stream`` with
 ``content-disposition: attachment``, and github.com's Content Security Policy admits the
-asset host for images but not for media. Browsers sniff an image's format, so the GIF can
-be embedded; the MP4 can only be linked, and opens as a download.
+asset host for images but not for media. Browsers sniff an image's format, so the README
+embeds the WebP and the GIF in a ``<picture>``; the MP4 can only be linked, and opens as a
+download.
 
-``publish`` attaches the two files to the release the tag names, a draft or a published
+``publish`` attaches the three files to the release the tag names, a draft or a published
 release that is still mutable; it never creates, publishes, or deletes a release, and
 never replaces an asset.
 """
@@ -41,10 +44,11 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 REPOSITORY: Final = "jlevy/metabrowser"
 README: Final = Path("README.md")
 DECLARATION: Final = Path("images/metabrowser-demo.json")
-# The asset names: the README's image, by its format, and the video it links to.
-# apps/macos/scripts/check-release-lib.sh admits the same names on an app release, and
-# tests/test_demo_video.py pins that copy to these.
-IMAGE_NAMES: Final = {".gif": "metabrowser-demo.gif", ".webp": "metabrowser-demo.webp"}
+# The asset names: the README's animated WebP, its GIF fallback, and the MP4 the image
+# links to. apps/macos/scripts/check-release-lib.sh admits the same names on an app
+# release, and tests/test_demo_video.py pins that copy to these.
+WEBP_NAME: Final = "metabrowser-demo.webp"
+GIF_NAME: Final = "metabrowser-demo.gif"
 VIDEO_NAME: Final = "metabrowser-demo.mp4"
 # Both release series. The first recording goes on the CLI's published v0.15.0, since no
 # macOS app release existed when it was made; a re-record goes on the release it is made
@@ -88,8 +92,13 @@ class Asset:
 @dataclass(frozen=True)
 class Declaration:
     release: str
-    image: Asset
+    webp: Asset
+    gif: Asset
     video: Asset
+
+    @property
+    def assets(self) -> tuple[Asset, Asset, Asset]:
+        return (self.webp, self.gif, self.video)
 
     def url(self, asset: Asset) -> str:
         return f"https://github.com/{REPOSITORY}/releases/download/{self.release}/{asset.name}"
@@ -97,7 +106,11 @@ class Declaration:
     def as_json(self) -> Json:
         return {
             "release": self.release,
-            "assets": {"image": self.image.as_json(), "video": self.video.as_json()},
+            "assets": {
+                "webp": self.webp.as_json(),
+                "gif": self.gif.as_json(),
+                "video": self.video.as_json(),
+            },
         }
 
     def text(self) -> str:
@@ -120,11 +133,11 @@ def _exact_keys(value: object, keys: set[str], where: str) -> Json:
     return cast("Json", value)
 
 
-def _parse_asset(value: object, where: str, names: Sequence[str]) -> Asset:
+def _parse_asset(value: object, where: str, name: str) -> Asset:
     fields = _exact_keys(value, {"name", "size", "sha256"}, where)
-    name, size, sha256 = fields["name"], fields["size"], fields["sha256"]
-    if not isinstance(name, str) or name not in names:
-        raise DemoError(f"{where}.name must be one of {list(names)}, not {name!r}")
+    size, sha256 = fields["size"], fields["sha256"]
+    if fields["name"] != name:
+        raise DemoError(f"{where}.name must be {name!r}, not {fields['name']!r}")
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
         raise DemoError(f"{where}.size must be a positive integer, not {size!r}")
     if not isinstance(sha256, str) or not SHA256.fullmatch(sha256):
@@ -145,11 +158,12 @@ def parse_declaration(text: str) -> Declaration:
         raise DemoError(
             f"{DECLARATION} release must be a tag such as macos-v0.1.0, not {release!r}"
         )
-    assets = _exact_keys(top["assets"], {"image", "video"}, f"{DECLARATION} assets")
+    assets = _exact_keys(top["assets"], {"webp", "gif", "video"}, f"{DECLARATION} assets")
     return Declaration(
         release,
-        _parse_asset(assets["image"], f"{DECLARATION} assets.image", list(IMAGE_NAMES.values())),
-        _parse_asset(assets["video"], f"{DECLARATION} assets.video", [VIDEO_NAME]),
+        _parse_asset(assets["webp"], f"{DECLARATION} assets.webp", WEBP_NAME),
+        _parse_asset(assets["gif"], f"{DECLARATION} assets.gif", GIF_NAME),
+        _parse_asset(assets["video"], f"{DECLARATION} assets.video", VIDEO_NAME),
     )
 
 
@@ -163,11 +177,25 @@ def read_declaration(root: Path) -> Declaration | None:
 # ── The README ──────────────────────────────────────────────────────────────────────────
 
 
-def embed_markdown(declaration: Declaration) -> str:
-    """The README's demo: the GIF from the release, linked to the MP4 beside it."""
+def embed_html(declaration: Declaration) -> str:
+    """The README's demo: the WebP from the release, the GIF where a browser lacks WebP,
+    linked to the MP4 beside them. GitHub keeps ``<picture>`` and ``<source type>``."""
 
-    image, video = declaration.url(declaration.image), declaration.url(declaration.video)
-    return f"[![Metabrowser’s demo video]({image})]({video})"
+    webp, gif, video = (declaration.url(asset) for asset in declaration.assets)
+    return (
+        f'<a href="{video}"><picture><source srcset="{webp}" type="image/webp">'
+        f'<img src="{gif}" alt="Metabrowser’s demo video"></picture></a>'
+    )
+
+
+def _embed_pattern(declaration: Declaration) -> re.Pattern[str]:
+    """``embed_html``'s form, with any whitespace between tags and any alt text."""
+
+    webp, gif, video = (re.escape(declaration.url(asset)) for asset in declaration.assets)
+    return re.compile(
+        rf'<a\s+href="{video}"\s*>\s*<picture>\s*<source\s+srcset="{webp}"\s+'
+        rf'type="image/webp"\s*/?>\s*<img\s+src="{gif}"(?:\s[^>]*)?>\s*</picture>\s*</a>'
+    )
 
 
 def readme_problems(readme: str, declaration: Declaration | None) -> list[str]:
@@ -181,20 +209,21 @@ def readme_problems(readme: str, declaration: Declaration | None) -> list[str]:
             f"{README} names {ref}, but no {DECLARATION} declares a demo"
             for ref in dict.fromkeys(found)
         ]
-    image, video = declaration.url(declaration.image), declaration.url(declaration.video)
+    urls = [declaration.url(asset) for asset in declaration.assets]
     problems = [
-        f"{README} names {ref}, which {DECLARATION} does not declare; it declares {image} and {video}"
+        f"{README} names {ref}, which {DECLARATION} does not declare; it declares "
+        + ", ".join(urls)
         for ref in dict.fromkeys(found)
-        if ref not in (image, video)
+        if ref not in urls
     ]
-    embed = re.compile(r"\[!\[[^\]]*\]\(" + re.escape(image) + r"\)\]\(" + re.escape(video) + r"\)")
-    embeds = len(embed.findall(shown))
+    embeds = len(_embed_pattern(declaration).findall(shown))
     if embeds != 1:
         problems.append(
-            f"{README} must embed the declared demo exactly once, as an image linked to its "
-            f"video, such as {embed_markdown(declaration)}; it does {embeds} times"
+            f"{README} must embed the declared demo exactly once, as a picture of the WebP "
+            f"and the GIF linked to the video, such as {embed_html(declaration)}; it does "
+            f"{embeds} times"
         )
-    elif found.count(image) != 1 or found.count(video) != 1:
+    elif any(found.count(url) != 1 for url in urls):
         problems.append(f"{README} must name each declared demo asset only in its embed")
     return problems
 
@@ -203,8 +232,7 @@ def point_readme(readme: str, declaration: Declaration) -> str:
     """The README with each demo reference pointed at the declared release's asset of its
     kind; a reference of another kind is left for the check to name."""
 
-    image = declaration.url(declaration.image)
-    targets = dict.fromkeys(IMAGE_NAMES, image) | {".mp4": declaration.url(declaration.video)}
+    targets = {Path(asset.name).suffix: declaration.url(asset) for asset in declaration.assets}
     return DEMO_REF.sub(
         lambda match: targets.get(Path(match.group(0)).suffix, match.group(0)), readme
     )
@@ -282,10 +310,7 @@ def assets_problems(declaration: Declaration, release: Json) -> list[str]:
     """Why the release's assets are not the declared ones, draft or not."""
 
     attached = _assets_by_name(release)
-    problems = (
-        asset_problem(asset, attached.get(asset.name))
-        for asset in (declaration.image, declaration.video)
-    )
+    problems = (asset_problem(asset, attached.get(asset.name)) for asset in declaration.assets)
     return [f"{declaration.release}: {problem}" for problem in problems if problem is not None]
 
 
@@ -354,27 +379,29 @@ def describe(path: Path, name: str) -> Asset:
 def publish(
     root: Path,
     tag: str,
-    image_path: Path,
+    webp_path: Path,
+    gif_path: Path,
     video_path: Path,
     *,
     gh: Gh = run_gh,
 ) -> Declaration:
-    """Attach the two files to the release ``tag``, a draft or a published one, check
-    GitHub's digests, and write the declaration and the README's demo URLs. The README's
-    image is a GIF or a WebP, named by its suffix. Returns the declaration."""
+    """Attach the three files to the release ``tag``, a draft or a published one, check
+    GitHub's digests, and write the declaration and the README's demo URLs. Returns the
+    declaration."""
 
     if not RELEASE_TAG.fullmatch(tag):
         raise DemoError(f"RELEASE must be a tag such as v0.15.0 or macos-v0.1.0, not {tag!r}")
-    image_name = IMAGE_NAMES.get(image_path.suffix.lower())
-    if image_name is None:
-        raise DemoError(f"{image_path} must be one of {sorted(IMAGE_NAMES)}, by its suffix")
+    paths = (webp_path, gif_path, video_path)
     declaration = Declaration(
-        tag, describe(image_path, image_name), describe(video_path, VIDEO_NAME)
+        tag,
+        describe(webp_path, WEBP_NAME),
+        describe(gif_path, GIF_NAME),
+        describe(video_path, VIDEO_NAME),
     )
     release = read_release(tag, gh)
     attached = _assets_by_name(release)
     uploads: list[tuple[Asset, Path]] = []
-    for asset, path in ((declaration.image, image_path), (declaration.video, video_path)):
+    for asset, path in zip(declaration.assets, paths, strict=True):
         if asset.name not in attached:
             uploads.append((asset, path))
         elif asset_problem(asset, attached[asset.name]) is not None:
@@ -428,23 +455,22 @@ def main(argv: list[str] | None = None, root: Path = ROOT, gh: Gh = run_gh) -> i
         "publish", help="attach a recording to a release and write the declaration"
     )
     publish_parser.add_argument("--release", required=True, metavar="TAG", help="the release's tag")
-    publish_parser.add_argument(
-        "--image", required=True, type=Path, help="the README's image, a .gif or a .webp"
-    )
-    publish_parser.add_argument("--video", required=True, type=Path, help="the MP4 it links to")
+    publish_parser.add_argument("--webp", required=True, type=Path, help="the README's WebP")
+    publish_parser.add_argument("--gif", required=True, type=Path, help="its GIF fallback")
+    publish_parser.add_argument("--video", required=True, type=Path, help="the MP4 they link to")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "publish":
-            declaration = publish(root, args.release, args.image, args.video, gh=gh)
+            declaration = publish(root, args.release, args.webp, args.gif, args.video, gh=gh)
             print(
-                f"Attached {declaration.image.name} and {VIDEO_NAME} to {declaration.release} "
+                f"Attached {WEBP_NAME}, {GIF_NAME}, and {VIDEO_NAME} to {declaration.release} "
                 f"and wrote {DECLARATION}."
             )
             readme = (root / README).read_text(encoding="utf-8")
             if readme_problems(readme, declaration):
                 print(
-                    f"Put the demo in {README}, then run `make demo-check`:\n\n{embed_markdown(declaration)}"
+                    f"Put the demo in {README}, then run `make demo-check`:\n\n{embed_html(declaration)}"
                 )
             else:
                 print(f"{README} names the new assets.")
