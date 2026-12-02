@@ -5,7 +5,8 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 15
+version: 16
+spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/958
@@ -25,7 +26,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-01T15:27:11.176Z
+updated_at: 2026-12-02T00:48:35.617Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
