@@ -76,8 +76,8 @@ page. Each subsystem document below identifies the implementation and its status
 
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
-  its GIF and MP4 hosted on the app release that records them and declared in the tree
-  by digest, with no media committed
+  an animated WebP with a GIF fallback, linked to the MP4, all hosted on a release
+  (first `v0.15.0`) and declared in the tree by digest, with no media committed
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
   a draft for a second, native fdu provider built after fdu’s own fixes land, with no
   compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
