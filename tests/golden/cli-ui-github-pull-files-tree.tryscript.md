@@ -313,7 +313,7 @@ $ node tests/dom/github-pull-files-tree-session.js
       "capped": false,
       "truncated": false,
       "failure": "cache_unwritable",
-      "says": "Could not list the changed files."
+      "says": "Could not save the GitHub update."
     },
     "a stale list's rows are never covered by progress": {
       "its refresh about to be asked for": {
@@ -430,7 +430,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "cache_unwritable",
-        "says": "Could not list the changed files."
+        "says": "Could not save the GitHub update."
       }
     },
     "an answer for another read starts again at 0": {
