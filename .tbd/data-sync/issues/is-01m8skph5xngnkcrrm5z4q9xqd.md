@@ -1,22 +1,26 @@
 ---
 type: is
 id: is-01m8skph5xngnkcrrm5z4q9xqd
-title: Conformance asserts semantics and bounds, and goldens name no provider
+title: Conformance asserts semantics and bounds
 kind: task
 status: open
 priority: 2
-version: 5
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 delegate: null
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8skpg75k6ade0gc547my2e0
+  - type: blocks
+    target: is-01m8skpgnx13qyh0ccy4ezbm85
 parent_id: is-01m8skpf742kp874gwbn3yf6qf
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:51.965Z
-updated_at: 2026-12-01T23:13:27.288Z
+updated_at: 2026-12-02T00:31:24.097Z
 started_at: 2026-12-01T23:10:54.328Z
 ---
-Plan step 0.2. Python-exact values move to tests/test_python_inventory_provider.py; tests/test_inventory_provider_contract.py asserts meaning and bounds for every factory (#508's idea, rebuilt). The two goldens that print the provider's name match it as [PROVIDER], and one pin golden per installed provider prints it (claude/mb-groundwork-2-test-provider, f3b17e199). Comes second so every later Phase 0 step adds semantic cases. Needs nothing from fdu.
+Plan step 0.2. Python-exact values move to tests/test_python_inventory_provider.py; tests/test_inventory_provider_contract.py asserts meaning and bounds for every factory (#508's idea, rebuilt), and its registration check runs in both directions, which registers the age-band case that was never registered (from f3b17e199). Comes before 0.3 and 0.6, so each rule they change lands once, as a semantic case. Needs nothing from fdu and no other step.
+
+Review B10 on #1003 (2026-12-02): the golden-name half moved to plan step 1.5, the first step a second provider can fail: provider selection from METABROWSER_INVENTORY_PROVIDER in the harness, registry, and goldens; the [PROVIDER] patterns; one pin golden per installed provider; and test_ci_selects_every_provider_but_the_default (f3b17e199 alone, not the five records commits beneath it on claude/mb-groundwork-2-test-provider).
