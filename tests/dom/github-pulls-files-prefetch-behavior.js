@@ -744,7 +744,8 @@ const stories = {
   // rests ahead of the neighbours. Once the stacks are known, the open pull request's
   // neighbours in its stack follow the rests, base side last: the members a Control-N or
   // Control-P reaches. A panel hidden, parked, or offline asks for nothing, which empties the
-  // warmer's queue, and a hidden one names nothing more.
+  // warmer's queue, and a hidden one names nothing more, unless it reads ahead: then it
+  // names its landing and a picked pull request.
   async comparisons({ panel, inView }, facts) {
     const { createStackIndex } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
@@ -802,6 +803,20 @@ const stories = {
     facts.warmStops = stops;
     assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [[]] });
     controller.dispose();
+    // A tab hidden but reading ahead warms what a switch to it opens first: its landing,
+    // the list's top row, and then a pull request picked in Quick Search.
+    const ahead = rig();
+    const hidden = panel.createPullsController(ahead.deps, { filter: "open" });
+    await hidden.start({ refreshAhead: true });
+    await ahead.advance(0);
+    const landing = hidden.topPull();
+    facts.warmHidden = { landing, named: ahead.warmAsks.at(-1) ?? null };
+    assert.deepEqual(facts.warmHidden.named, [landing]);
+    hidden.pick(inView[5]);
+    await ahead.advance(0);
+    facts.warmHiddenPicked = ahead.warmAsks.at(-1);
+    assert.deepEqual(facts.warmHiddenPicked, [landing, inView[5]]);
+    hidden.dispose();
   },
 
   // ── A metadata admission still unanswered counts as reader work ──

@@ -514,6 +514,35 @@ def parse_guide(body: str) -> Collection | None:
     return read.guide
 
 
+# The smallest guide, parsed by :func:`warm`.
+_WARM_GUIDE: Final = """```guided-review
+softschema:
+  contract: metabrowser.collection:Collection/v1
+  envelope: collection
+  status: enforced
+collection:
+  comparison:
+    merge_base: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    head: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  items:
+    - title: Warm
+      note: Warm.
+      references:
+        - {path: warm.py}
+```"""
+
+
+def warm() -> None:
+    """Parse :data:`_WARM_GUIDE`, so a process's first real guide finds the schema's
+    validator built. Blocking.
+
+    The server calls it once, in a worker thread, when it first lists a GitHub repository's
+    pull requests (`_PAGE_MODULES` in sidekick.py has the measurement). Under cProfile, the
+    validator's build was 173 ms of a first guide read's 216 ms of parsing.
+    """
+    parse_guide(_WARM_GUIDE)
+
+
 def parse_stack_guide(body: str) -> Collection | None:
     """Read the description's one top-level `stack-review` block, as :func:`parse_guide`
     reads its guide."""
