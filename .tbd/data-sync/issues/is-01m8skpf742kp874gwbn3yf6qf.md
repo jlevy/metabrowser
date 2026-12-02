@@ -3,11 +3,11 @@ type: is
 id: is-01m8skpf742kp874gwbn3yf6qf
 title: "Phase 0: align the contract with fdu's rules on the Python provider, then vendor fdu"
 kind: feature
-status: open
+status: in_progress
 priority: 1
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
-delegate: null
+delegate: claude-code@vm
 labels: []
 dependencies:
   - type: blocks
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:49.956Z
-updated_at: 2026-12-01T23:13:26.994Z
+updated_at: 2026-12-02T00:29:47.622Z
 started_at: 2026-12-01T23:10:54.319Z
 ---
 Phase 0 of docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md. Starts now: Python is the only provider, and steps 0.1 to 0.7 need nothing from fdu. Step 0.8 waits for fdu stack #228 (#219 to #235 and #242) to merge into fdu main. One stack, one pull request per step, in this order:
