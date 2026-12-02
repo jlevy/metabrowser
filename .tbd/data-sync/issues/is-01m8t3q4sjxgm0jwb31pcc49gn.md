@@ -1,0 +1,16 @@
+---
+type: is
+id: is-01m8t3q4sjxgm0jwb31pcc49gn
+title: Gate native Doctor on the runtime eligibility used for server launches
+kind: bug
+status: open
+priority: 1
+version: 1
+spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
+labels: []
+dependencies: []
+parent_id: is-01m8pycdsqg2smy0x5w4q870fs
+created_at: 2026-12-02T00:50:49.259Z
+updated_at: 2026-12-02T00:50:49.259Z
+---
+Found during exact PR #1000 review. Check Setup uses selection.setup even when the saved executable is held for fingerprint revalidation or fails current trust checks. Apply the existing launch eligibility and add a regression for withheld runtime; keep user-chosen runtime semantics.
