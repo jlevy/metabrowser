@@ -25,7 +25,7 @@ The video is the window alone, edge to edge, with its rounded top corners on whi
 margin, shadow, chapter title, key badges, or captions (`video.overlays: false`).
 Overlays stay available for later videos.
 The take passes every `verify` check with no busy state shown: 25.8 s, 2400 × 1704 at 60
-fps, an 11.8 MB web MP4 and a 9.7 MB GIF.
+fps, an 11.8 MB web MP4 and a 15.4 MB GIF at 50 fps.
 
 This plan makes that video part of the release that records it and puts it at the top of
 `README.md`, in place of `images/screenshot-files.jpg`. It follows the sibling
@@ -86,7 +86,7 @@ release asset as a download (`application/octet-stream` with
 
 - **Size.** fdu’s GIF is a terminal at 1234 × 922 that changes in small regions.
   Metabrowser’s quick video scrolls a rendered document and zooms the whole window, so
-  every frame changes widely: its GIF is 9.7 MB against fdu’s 1.4 MB.
+  every frame changes widely: its GIF is 9.7 MB at 25 fps against fdu’s 1.4 MB.
 - **A Mac makes it.** The native backend runs the app’s web view in a host built from
   `apps/macos` (`apps/macos/webkit-gate/driver/Drive.swift`) and films only the host’s
   own window, through `SCShareableContent.currentProcess`, which needs no Screen
@@ -131,10 +131,14 @@ so 1× is 1200 × 852. GitHub reports the repository at 73,367 KB
 | Web MP4, 2400 × 1704, 60 fps, CRF 16 (the toolkit’s `web` profile) | 11.8 MB | H.264 High 5.1; what `verify`’s `delivery` check covers |
 | MP4, 2400 × 1704, 30 fps, CRF 18 | 9.2 MB |  |
 | MP4, 1200 × 852, 30 fps, CRF 20 | 3.5 MB |  |
-| GIF, 1200 × 852, 25 fps (the toolkit’s `gif` profile) | 9.7 MB |  |
+| GIF, 1200 × 852, 50 fps (the toolkit’s `gif` profile) | 15.4 MB | 15,352,200 bytes; 2 cs, the shortest GIF delay browsers play as encoded |
+| GIF, 1200 × 852, 33⅓ fps | 12.3 MB | 3 cs |
+| GIF, 1200 × 852, 25 fps | 9.7 MB | The `gif` profile before commit `3a8fc7984` on pull request #989 |
 | GIF, 1200 × 852, 20 fps | 8.5 MB |  |
 | GIF, 960 × 682, 20 fps | 6.0 MB |  |
 | GIF, 800 × 568, 20 fps | 4.5 MB |  |
+| Animated WebP, 1200 × 852, 50 fps, quality 80 | 6.3 MB |  |
+| Animated WebP, 1200 × 852, 50 fps, quality 75 | 5.6 MB |  |
 | Animated WebP, 1200 × 852, 25 fps, quality 80 | 4.2 MB |  |
 | Animated WebP, 1200 × 852, 20 fps, quality 75 | 3.1 MB |  |
 | Animated WebP, 1600 × 1136, 25 fps, quality 80 | 6.0 MB |  |
@@ -156,16 +160,16 @@ attached to the app’s draft release before the owner approves it.
 
 | Option | Plays without a click | README load | Clone growth per re-record | Scriptable | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| GIF in the tree at full width (fdu’s choice) | Yes | 9.7 MB | 9.7 MB | Yes | Too large |
+| GIF in the tree at full width, 50 fps (fdu’s format; the toolkit’s `gif` profile) | Yes | 15.4 MB | 15.4 MB | Yes | The fallback: smooth, but two and a half times the WebP |
 | GIF in the tree at 800 px, 20 fps | Yes | 4.5 MB | 4.5 MB | Yes | Text too soft for a GUI; 256 colours band the app’s tinted surfaces |
-| **Animated WebP in the tree at 1200 px, 25 fps** | **Yes** | **4.2 MB** | **4.2 MB** | **Yes** | **Chosen** |
+| **Animated WebP in the tree at 1200 px, 50 fps** | **Yes** | **6.3 MB** | **6.3 MB** | **Yes** | **Chosen** |
 | MP4 as a GitHub user attachment, shown as GitHub’s inline player | No: a click starts it | First frame only | None | No: an attachment is uploaded through the web page, with no API, and capped at 10 MB on free plans | Rejected as the embed |
 | Poster still linking to the video | No | 0.17 MB | 0.17 MB | Yes | Rejected: the README would lead with a still again |
 | MP4 committed in the tree | Depends on GitHub’s sanitizer | n/a | 11.8 MB | Yes | Rejected for the reason fdu gives: Git keeps every version |
 | Animated image as a user attachment | Yes | as its format | None | No | Rejected: not reproducible from the tree, and not checkable by a tree-only check |
 
-An animated WebP keeps the full 1200-pixel width and 25 fps in fewer bytes than an
-800-pixel GIF, with full colour instead of a 256-colour palette.
+An animated WebP plays at the GIF’s 50 fps and full 1200-pixel width in 6.3 MB, against
+the GIF’s 15.4 MB, with full colour instead of a 256-colour palette.
 The window’s rounded top corners sit on white, which matches GitHub’s light theme and
 shows as two small white corners in its dark theme.
 A WebP could carry those corners on a transparent background instead, as the toolkit’s
@@ -175,7 +179,7 @@ Current browsers decode WebP, and a WebP in Markdown should render as an ordinar
 but this plan has not seen GitHub do so.
 The first implementation step checks it on a branch’s rendered README, on the desktop
 and mobile web, before anything else is built on it.
-If it does not hold, the fallback is the GIF at 960 px and 20 fps (6.0 MB).
+If it does not hold, the fallback is the toolkit’s GIF at 1200 px and 50 fps (15.4 MB).
 
 The README embeds it as fdu does, an image inside a link:
 
@@ -204,13 +208,16 @@ no copy of it. `releases/latest` would not work anyway: app releases are publish
   A shorter video is made by editing the scenario, not by cutting the delivery.
 - **Resolution.** 1200 × 852, the window at 1×, title bar included.
   GitHub scales it down to the README column.
-- **Frame rate.** 25 fps, which divides 100, as the GIF profile’s note requires for
-  image delays. 20 fps at quality 75 measured 3.1 MB, a quarter smaller; Phase 1 picks
-  between the two by watching the pointer’s motion in each.
+- **Frame rate.** 50 fps, the toolkit’s GIF rate, so the README copy plays as smoothly
+  as the GIF. A GIF delay is whole centiseconds and browsers play 1 cs or less as 10 cs,
+  so 2 cs (50 fps) is the fastest a GIF plays as encoded; a WebP’s delays are in
+  milliseconds and could go higher, but 50 fps keeps the two equal.
+  Quality 75 measured 5.6 MB at 50 fps, about a tenth smaller than quality 80; Phase 1
+  picks between them by watching the text in each.
 - **Budget.** A constant in the new checker, `README_DEMO_MAX_BYTES`, set from this
   measurement with headroom and documented beside its definition with the table above.
-  A re-record that exceeds it fails `make lint-check`. At 4.2 MB, a re-record grows a
-  clone by about 6% of today’s repository, which is why [Re-Recording](#re-recording) is
+  A re-record that exceeds it fails `make lint-check`. At 6.3 MB, a re-record grows a
+  clone by about 9% of today’s repository, which is why [Re-Recording](#re-recording) is
   rare.
 - **The release MP4** is the toolkit’s `web` profile unchanged: 2400 × 1704, 60 fps,
   11.8 MB. Keeping the profile means `verify`’s `delivery` check covers exactly the
@@ -458,9 +465,9 @@ is public.
 
 ## Open Questions
 
-1. **WebP or GIF.** The plan picks an animated WebP (4.2 MB at 1200 px, 25 fps) over a
-   GIF (9.7 MB at the same size, 4.5 MB at 800 px and 20 fps), pending the check that
-   GitHub shows it. fdu ships a GIF. Is a WebP acceptable?
+1. **WebP or GIF.** The plan picks an animated WebP (6.3 MB at 1200 px, 50 fps) over the
+   toolkit’s GIF (15.4 MB at the same size and rate), pending the check that GitHub
+   shows it. fdu ships a GIF. Is a WebP acceptable?
 2. **Which release carries it.** The plan attaches the video to the macOS app’s release,
    which is already built on a Mac and drafted before publication.
    Would you rather it ride on the CLI’s release, which would then go tag, draft,
@@ -470,7 +477,7 @@ is public.
    the browser, and the README link to that instead?
    It is a manual browser upload each time.
 4. **When to re-record.** The plan re-records only in an app release that changes what
-   the video shows, to limit clone growth (about 4.2 MB each).
+   the video shows, to limit clone growth (about 6.3 MB each).
    Would you rather re-record every app release?
 5. **A failing take at release time.** The plan keeps the previous recording and files
    beads rather than blocking the release.
