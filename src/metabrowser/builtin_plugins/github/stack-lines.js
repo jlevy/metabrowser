@@ -20,8 +20,9 @@
 // When it is read, and what it costs:
 //
 // - Only for the stacks whose rows the list draws, its rows in view and the window's overscan,
-//   one at a time, each when the browser is idle, and only once no comparison is being read,
-//   so a page's own read goes first (`keep.quiet`), as the comparison warmer's are.
+//   one at a time, each within a frame of its heading's drawing (`LINE_IDLE_TIMEOUT_MS`,
+//   pulls-panel.js), beside any comparison a page is reading rather than behind it, as the
+//   rows' lines are (row-lines.js).
 // - Once as the list draws it: its members and each member's head as the catalog's rows report
 //   it, a member the list holds no row of taken as unchanged (`sameStack`), so switching
 //   filters reads nothing again. It is read again, never on a timer (review of #484, A2):
@@ -395,11 +396,6 @@ export function createStackLines(deps) {
     const read = { ...item, controller, sent: false, waits };
     running = read;
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
-        return;
-      }
       read.sent = true;
       if (waits && kept(seen) === undefined) {
         // Its heading waits for the read on its way now.

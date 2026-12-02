@@ -4196,11 +4196,12 @@ A Guided Review reference uses the wider row’s field order and has no readines
 The row’s accessible name includes the verdict after the state icon.
 
 A row is read in one request for the rows a surface draws, when the browser is idle and
-behind any comparison a page is reading, from the cache alone, as a row’s change line
-is. Its answer is kept for the document, the server’s alone, with the head and the state
-it judged and nothing of the surface that asked, so a remounted Pulls tab and a stack
-menu draw what the list read in their first paint, every surface that draws a pull
-request holds one answer of it, and one read settles it for all.
+behind any comparison a page is reading, from the cache alone: its slot shows no
+placeholder, unlike a row’s change line, which is read as it is drawn.
+Its answer is kept for the document, the server’s alone, with the head and the state it
+judged and nothing of the surface that asked, so a remounted Pulls tab and a stack menu
+draw what the list read in their first paint, every surface that draws a pull request
+holds one answer of it, and one read settles it for all.
 A verdict is drawn only beside the head and the state it judged (`readinessForState` in
 `pull-readiness.js`, the page’s rule too), so a pushed row, or one marked a draft or
 ready, draws none until the server judges it anew.

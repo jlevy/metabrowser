@@ -216,6 +216,13 @@ export const MAX_PEEKED = 4;
 // for every comparison read on its way to end before it sends its own (`quiet` in
 // comparison-prefetch.js).
 const WARM_IDLE_TIMEOUT_MS = 1000;
+// How long a row's or a stack's change line read waits for the browser to be free: a frame.
+// A row drawn without its line shows a placeholder after the quiet period
+// (`--loading-state-delay`, 50 ms), and a line read is the cache's alone, 9 to 80 ms here.
+// Read when idle and behind the page's comparisons, as the warms are, the rows a `#974`
+// open revealed in the quick demo waited 0.9 s in placeholders while the page loaded, at a
+// load average of 38 (2026-12-01); within a frame, their read is sent as they are drawn.
+const LINE_IDLE_TIMEOUT_MS = 16;
 const FETCHING = "Fetching pull requests…";
 // Folders start open up to the measured file-list cap. Chrome 152, 2026-11-03: the
 // first 1,183 files of django/django#15387 made 1,503 rows; 3,000 stress files made
@@ -6090,7 +6097,7 @@ export function mountPullsPanel(container, ctx, mb) {
             request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
               signal: readSignal,
             }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
@@ -6111,7 +6118,7 @@ export function mountPullsPanel(container, ctx, mb) {
             request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
             }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
           isVisible: () => document.visibilityState === "visible",
