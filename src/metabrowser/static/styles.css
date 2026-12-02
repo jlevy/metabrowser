@@ -4714,8 +4714,8 @@ a.tab-btn {
 
 /* ── Navigation metadata line ─────────────────────────────────
    The tallies and freshness under each main tab's toolbar: the Files totals and
-   the filter's remarks under them, the Commits tally, and the Pulls count and
-   connection lines (docs/design-system.md, "Navigation Metadata Line"). Each stands
+   the filter's remarks under them, the Commits tally, and the Pulls count
+   (docs/design-system.md, "Navigation Metadata Line"). Each stands
    in the fixed chrome above its panel, never in the panel's scroller (the band,
    below). They were
    three recipes: 13px text 6px under the Files filters, 13px text centred in the

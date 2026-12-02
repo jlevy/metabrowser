@@ -23,9 +23,11 @@ A changed generation stages the displayed range in bounded cache pages and accep
 only when every page has the same source, reader, and generation.
 Changing filters or hiding the panel aborts presentation reads, with late responses
 unable to replace the next request’s ownership.
-One connection row shows progress while no rows are shown, and otherwise the rows’ age,
-breathing while a refresh runs, or recovery, with a Refresh action; nothing spins over
-rows. A failed refresh keeps cached rows.
+One shared operational status shows initial progress or a failure and its available
+remedy. Its text breathes during recovery, while cached rows remain usable.
+The status clears on recovery and returns when a tab with an unresolved failure is shown
+again, including after an unchanged read.
+Nothing spins over cached rows.
 
 Holding a key changes two row marks per step and reads no detail until the walk stops.
 Opening a PR can reuse the one cache-only record read made by a click, focus, or hover.
@@ -671,8 +673,8 @@ The landing pane gives the neutral selection instruction while the list owns sta
 `paint` checks tree roles, absolute positions, numeric-only emphasis, text-only titles,
 cached append behavior, and changed-file tree retention.
 Given the shell’s toolbar slot and the band under it, the filters fill the slot, the
-count and connection lines fill the band, outside the list’s scroller, and a disposed
-list leaves both empty.
+count fills the band, outside the list’s scroller, and operational state occupies the
+shared footer. A disposed list leaves its slots empty.
 `numbers` runs the production shortcut registry and plugin facade around the panel: the
 Open, Closed, and All chips and Refresh take `1` to `4` in reading order, before the
 page’s numbered link, and each number asks for what its control’s click asks for.

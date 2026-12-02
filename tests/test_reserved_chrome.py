@@ -553,13 +553,12 @@ def test_the_pulls_metadata_uses_the_shared_line_boxes() -> None:
     assert "white-space: nowrap;" in total
     assert "text-overflow: ellipsis;" in _rule(css, ".github-pulls-total-lead")
     assert "flex: none;" in _rule(css, ".github-pulls-total-scope")
-    assert ".github-pulls-connection:not([hidden])" not in css
+    assert ".github-pulls-connection" not in css
     panel = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
     assert "status.hidden" not in panel and "connection.hidden" not in panel
     assert 'h("p", { class: "github-pulls-status nav-metadata" })' in panel
-    assert (
-        'h("div", { class: "github-pulls-connection nav-metadata nav-metadata-note" }, [' in panel
-    )
+    assert "mb.mountOperationalStatus(" in panel
+    assert "operational.update(panelShown ? model.operation : null);" in panel
 
 
 def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() -> None:
