@@ -3,14 +3,19 @@ base:
   description_hash: sha256v7:6d9e52ab46e1302caefe7cc21bb77b9d5af48a63a0e3864179f84420c1adcda0
   labels:
     - roadmap
+    - linear
+    - Feature
   priority: 2
-  status: open
+  slot: in_progress
+  status: in_progress
   title: Post-v0.1 MetaBrowser core roadmap
 bead_id: is-01kxnx985gd2k5epmcswersqdk
 external_id: 4bf23327-faca-40ed-b28b-0b3870993e50
 external_key: OS-257
 external_url: https://linear.app/finterm-ai/issue/OS-257/post-v01-metabrowser-core-roadmap
-remote_updated_at: 2026-08-16T21:17:24.698Z
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-11-30T02:35:34.092Z
 state: linked
-synced_at: 2026-08-16T21:18:19.750Z
+synced_at: 2026-11-30T02:43:12.616Z
 type: lk

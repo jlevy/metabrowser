@@ -1,0 +1,20 @@
+base:
+  assignee: null
+  description_hash: sha256v7:cbe817694d60249ef2c58c5dba3c397d9c15a04eb2d5bb1fa49e4816feadc903
+  labels:
+    - linear
+    - Improvement
+  priority: 2
+  slot: in_progress
+  status: in_progress
+  title: "Design system: icon catalog, shared view header, and visual consistency"
+bead_id: is-01m7wysf407hkpj5n35r533gzc
+external_id: 011c03c5-06d7-4b08-aaf2-fe9aa920e54d
+external_key: OS-623
+external_url: https://linear.app/finterm-ai/issue/OS-623/design-system-icon-catalog-shared-view-header-and-visual-consistency
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-12-01T22:42:10.890Z
+state: linked
+synced_at: 2026-12-01T22:42:11.622Z
+type: lk

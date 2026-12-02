@@ -1,0 +1,20 @@
+base:
+  assignee: null
+  description_hash: sha256v7:ac1cd01634de459f713e74884f3bc69a31b6d5a1ec2b8a55e256ed9f17d347e4
+  labels:
+    - linear
+    - Feature
+  priority: 1
+  slot: in_progress
+  status: in_progress
+  title: "Review pull requests well on large repositories: fresh mirror and existing checkout"
+bead_id: is-01m6f3n89kn7ztmfhrzswxnsgz
+external_id: 8ab234b3-0c78-4c45-931a-d9a9944c1c15
+external_key: OS-480
+external_url: https://linear.app/finterm-ai/issue/OS-480/review-pull-requests-well-on-large-repositories-fresh-mirror-and
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-11-25T03:59:15.679Z
+state: linked
+synced_at: 2026-11-25T03:59:15.977Z
+type: lk

@@ -5,9 +5,12 @@ title: "Aggregate delivery: compute once, push incrementally"
 kind: epic
 status: open
 priority: 3
-version: 17
-labels: []
+version: 23
+spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
+labels:
+  - Improvement
 dependencies: []
+parent_id: is-01m0k5wh7jgr0dgs5y78kwwke1
 child_order_hints:
   - is-01m0gfq1vyhcv92j37gedat4xs
   - is-01m0gfq29dg0w2b9s716q2x384
@@ -22,7 +25,11 @@ child_order_hints:
   - is-01m0hfmknkz8znnb2m9gm4x8d4
   - is-01m0jt3f1hdn6aqt75q7ct5bpn
 created_at: 2026-08-20T21:02:05.941Z
-updated_at: 2026-11-14T18:43:35.281Z
+updated_at: 2026-11-25T03:55:10.736Z
+extensions:
+  linear:
+    id: 0a6ffe43-9914-47d3-a43e-d11ff31a7de1
+    linked_at: 2026-11-20T19:16:22.833Z
 ---
 Metabrowser delivers two kinds of inventory state, and only one is done well.
 
@@ -56,3 +63,5 @@ scope or pushing per-directory aggregate deltas rather than entries.
 ## Notes
 
 2026-11-14 audit: the steady state is compute-once through mb-l8oy (ETag) and mb-weoj (coalescing); see arch-state-and-delivery.md, What Is Not Solved. Open: mb-gqci (push deltas, deferred), mb-65mg (per-write tallies; overlaps mb-0cmt, H34, under mb-ww58), and mb-9696 (filtered-tree memo). Priority now matches its open children.
+
+2026-11-20 audit: Aggregate delivery: one deferred feature (mb-gqci) and mb-9696 (a cacheable recency filter) remain.

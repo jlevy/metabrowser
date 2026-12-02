@@ -1,15 +1,20 @@
 base:
   assignee: null
-  description_hash: sha256v7:65e40955897a1546dce53ecf6ebbca05da2cb0c99685ce840bf0d87da18f95b4
-  labels: []
-  priority: 3
-  status: open
-  title: Support safe archive and container browsing
+  description_hash: sha256v7:55ebf471fe8f319ac7352bd4bf8d1f5d94e4ae2b40b118f9feffef8902cb3e17
+  labels:
+    - linear
+    - Feature
+  priority: 2
+  slot: in_progress
+  status: in_progress
+  title: "Spec: Archive contents and browsing archives as folders"
 bead_id: is-01kxj6mrvpkqnkn274rhy3mg2j
-external_id: 48e8dd27-0205-4ace-ba06-3973c5d3c94c
-external_key: OS-260
-external_url: https://linear.app/finterm-ai/issue/OS-260/support-safe-archive-and-container-browsing
-remote_updated_at: 2026-08-16T08:28:08.524Z
+external_id: 7fe6f65e-3f29-477c-9c54-3bcd91ae211a
+external_key: OS-629
+external_url: https://linear.app/finterm-ai/issue/OS-629/spec-archive-contents-and-browsing-archives-as-folders
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-11-25T06:03:04.555Z
 state: linked
-synced_at: 2026-08-16T08:28:55.766Z
+synced_at: 2026-11-25T06:03:04.841Z
 type: lk

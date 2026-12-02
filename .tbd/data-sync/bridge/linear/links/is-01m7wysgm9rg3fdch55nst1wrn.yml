@@ -1,0 +1,20 @@
+base:
+  assignee: null
+  description_hash: sha256v7:ba5e89f874eacfb1c9128a93a7c5ddc61b71798a97bc8780bfd25c1b9860d833
+  labels:
+    - linear
+    - Improvement
+  priority: 2
+  slot: todo
+  status: open
+  title: "CI speed: finish the Fast CI plan and verify its phases"
+bead_id: is-01m7wysgm9rg3fdch55nst1wrn
+external_id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
+external_key: OS-624
+external_url: https://linear.app/finterm-ai/issue/OS-624/ci-speed-finish-the-fast-ci-plan-and-verify-its-phases
+refinement_slot: todo
+refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
+remote_updated_at: 2026-11-25T02:38:18.809Z
+state: linked
+synced_at: 2026-11-25T02:38:19.113Z
+type: lk

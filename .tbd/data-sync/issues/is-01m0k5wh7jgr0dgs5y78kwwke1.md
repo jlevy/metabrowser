@@ -3,11 +3,13 @@ type: is
 id: is-01m0k5wh7jgr0dgs5y78kwwke1
 title: "End-to-end load time: assets, time to first row, server and CLI"
 kind: epic
-status: open
+status: in_progress
 priority: 0
-version: 77
+version: 93
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
-labels: []
+labels:
+  - linear
+  - Improvement
 dependencies: []
 child_order_hints:
   - is-01m0k4p13yqdg3yp2c78rawbhz
@@ -85,8 +87,23 @@ child_order_hints:
   - is-01m0nyyjxbp58dwgp0g5msfafs
   - is-01m0pfhemn9y4t6qeky8kgz202
   - is-01m0nyyk9af0a9wrtfy3b5t70r
+  - is-01m7dqrfppjawy0g7hhnenkebc
+  - is-01m7rapxrkqdp972d6ts7ka7aq
+  - is-01m7pkgzth175ysqyfpp41brk9
+  - is-01m7cmptva96jf076a85g0kabx
+  - is-01m0gfpa3nt74hvrnqbyqhn0ya
+  - is-01m2hs64m7nfagfxyf7b0hxrhr
+  - is-01m8q07z8rm3md5t8avwznqgjr
+  - is-01m8q9sz6hpkmr4nz6px5m68zg
+  - is-01m8qbcybkcrsmxs5emtdgv36h
+  - is-01m8qcz25ev670ner5y3n29856
 created_at: 2026-08-21T22:08:27.377Z
-updated_at: 2026-11-14T18:47:39.956Z
+updated_at: 2026-11-30T23:34:42.589Z
+duplicate_of: null
+extensions:
+  linear:
+    id: c5f1e322-b8de-4351-8877-3b910724f569
+    linked_at: 2026-11-20T19:16:24.040Z
 ---
 Front-to-back performance pass. Measured on this machine, synthetic corpora, Chromium 141.
 
@@ -94,6 +111,10 @@ Browser cold load: 100k files -> FCP 92 ms, first tree row 4,525 ms, 2,550 rows,
 
 Waterfall at 100k: /api/tree returns 387,778 B in 38 ms at t+319 ms; /api/events blocks 3,669 ms; /api/catalog returns 4,580,060 B at t+4,733 ms; first row paints at t+4,936 ms. The tree data is in the browser at 319 ms and the client gates on scan completion anyway.
 
-Backend: start-to-serving 771 ms at 9k, 944 ms at 100k, 2,748 ms at 1M (so startup scales with the tree). Walk ~50 us/file. Warm /api/tree 77 ms at 9k, 866 ms at 100k, 4,990 ms and 3.68 MB at 1M. INVENTORY_MAX_FILES = 500_000 truncates silently.
+Backend: start-to-serving 771 ms at 9k, 944 ms at 100k, 2,748 ms at 1M (so startup scales with the tree). Walk \~50 us/file. Warm /api/tree 77 ms at 9k, 866 ms at 100k, 4,990 ms and 3.68 MB at 1M. INVENTORY_MAX_FILES = 500_000 truncates silently.
 
 Assets: 432,092 B of vendored JS on every page; blocking the Chart.js stack moves load from 853 ms to 479 ms.
+
+## Notes
+
+2026-11-20 audit: Most children are v0.10-era load-time hypotheses (H-numbers) and rules (S-numbers) that no merged PR names; none was closed for lack of evidence. Added here: mb-p6wg (the owner's question whether the startup-script byte gate measures what users feel), mb-u1df (its structural half landed in #550 and #552; only the SDK copy of branch_on_origin, B8, remains), mb-uapv (benchmark: a file change to an open page) and mb-f38n (storage ancestor walk cost).

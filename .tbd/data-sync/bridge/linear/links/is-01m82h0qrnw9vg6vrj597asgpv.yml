@@ -1,0 +1,21 @@
+base:
+  assignee: null
+  description_hash: sha256v7:3778832c9717da6347d91c1f10087df38d403805e565c5f46cd3a8b2d003db43
+  labels:
+    - linear
+    - Feature
+  priority: 1
+  slot: todo
+  status: open
+  title: "Live GitHub updates: what is on screen updates within seconds, everything else
+    every minute or two, inside the rate limit"
+bead_id: is-01m82h0qrnw9vg6vrj597asgpv
+external_id: 0c7789d9-960d-4814-a23b-d2a26e474369
+external_key: OS-627
+external_url: https://linear.app/finterm-ai/issue/OS-627/live-github-updates-what-is-on-screen-updates-within-seconds
+refinement_slot: todo
+refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
+remote_updated_at: 2026-11-27T10:31:44.804Z
+state: linked
+synced_at: 2026-11-27T10:31:45.160Z
+type: lk

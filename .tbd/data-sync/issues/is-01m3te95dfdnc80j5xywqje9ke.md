@@ -5,11 +5,12 @@ title: "v0.12 test-suite review: maximum coverage, minimum test complexity"
 kind: epic
 status: open
 priority: 2
-version: 30
+version: 38
 spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
-labels: []
+labels:
+  - Improvement
 dependencies: []
-parent_id: null
+parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 child_order_hints:
   - is-01m3tet2paxkc94w1fz14sd58k
   - is-01m3teat7c8bvw4b8jwwzspm1n
@@ -34,8 +35,14 @@ child_order_hints:
   - is-01m3vqyz7rb248ygvsq3jpgr9m
   - is-01m3vtwjtsaxwyck7jkwr8m4av
   - is-01m3vxs7p2jb26ezpn8fez74e0
+  - is-01m7vpe4zwhef2vz5br01ykr3a
 created_at: 2026-10-01T00:36:56.339Z
-updated_at: 2026-11-14T18:49:37.978Z
+updated_at: 2026-11-25T03:58:21.856Z
+duplicate_of: null
+extensions:
+  linear:
+    id: 9522c55a-9e04-474a-a3f6-a8899cfc25bc
+    linked_at: 2026-11-20T19:16:35.087Z
 ---
 ## Goal
 
@@ -48,7 +55,7 @@ Over `origin/main`, the stack tip (a896d8fe, `origin/codex/v012-p4-fixes`) adds 
 Measured on 2026-09-30 (lines: `git grep -c ''` on each ref; run time: CI `test (3.13)` job logs, run 35634453594 for main and 36077428696 for the tip):
 
 | Measure | main | tip |
-|---|---|---|
+| -- | -- | -- |
 | `tests/test_*.py` files / lines | 203 / 49,436 | 287 / 83,818 |
 | test helper modules, lines | 323 | 1,839 |
 | `tests/dom` JS files / lines | 84 / 33,638 | 94 / 37,949 |
@@ -72,10 +79,10 @@ Tests grew 1.7x; pytest time grew 4.2x and tryscript time 3.7x. The `test` job r
 
 ## Accept rule (applies to every child)
 
-- Every removed or merged test names, in the PR description, the independent evidence that still covers its contract (test, golden block or session, by path and line).
-- Coverage of public contracts does not drop: `devtools/check_parity.py` stays green, and no route, kind, CLI mode, persisted state or failure class loses its last evidence.
-- `make verify` is green.
-- Test lines (Python, DOM JS, goldens, fixtures) and run time (pytest and tryscript, from the CI `test (3.13)` job) are reported before and after in each PR and totalled here when the epic closes.
+* Every removed or merged test names, in the PR description, the independent evidence that still covers its contract (test, golden block or session, by path and line).
+* Coverage of public contracts does not drop: `devtools/check_parity.py` stays green, and no route, kind, CLI mode, persisted state or failure class loses its last evidence.
+* `make verify` is green.
+* Test lines (Python, DOM JS, goldens, fixtures) and run time (pytest and tryscript, from the CI `test (3.13)` job) are reported before and after in each PR and totalled here when the epic closes.
 
 ## Notes
 
@@ -116,3 +123,5 @@ Rough total if all land: about 15k to 17k of the 85.7k lines of Python tests and
 - Local `pytest --durations` was not run (machine load stayed above 40); the timings come from CI log timestamps at per-file resolution.
 
 2026-11-14 audit: 0.12.0 shipped on 2026-11-09; the release work of this review is #251 to #258, and the 12 open children follow the release.
+
+2026-11-20 audit: Test-suite simplification tasks from the v0.12 review. mb-cexl (check a golden's pin literals against its fixture) was added.

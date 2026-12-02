@@ -3,11 +3,77 @@ type: is
 id: is-01m748xpx7bjg68tfaf3q4nxmj
 title: "Native macOS app: thin AppKit shell over metab"
 kind: epic
-status: open
+status: in_progress
 priority: 1
-version: 119
+version: 172
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
-labels: []
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/564
+    at: 2026-11-20T19:14:51.025Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/587
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/590
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/593
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/596
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/606
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/607
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/628
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/672
+    at: 2026-11-20T19:14:51.026Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/683
+    at: 2026-11-21T19:01:24.470Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/802
+    at: 2026-11-25T00:16:27.476Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/812
+    at: 2026-11-25T02:41:22.981Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/820
+    at: 2026-11-25T04:42:57.230Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/828
+    at: 2026-11-25T08:33:11.759Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/831
+    at: 2026-11-25T09:00:21.836Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/835
+    at: 2026-11-25T10:36:52.815Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/839
+    at: 2026-11-25T11:12:17.656Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/836
+    at: 2026-11-25T11:23:40.732Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/837
+    at: 2026-11-25T11:34:06.865Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/827
+    at: 2026-11-25T12:13:17.607Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/966
+    at: 2026-11-29T21:46:27.365Z
+labels:
+  - linear
+  - Feature
 dependencies: []
 child_order_hints:
   - is-01m748xqaqfxbm3rczqhp869bn
@@ -127,7 +193,46 @@ child_order_hints:
   - is-01m79xstsdj4dkefydj2kj25h1
   - is-01m7b1dkb51yg93bvh8bdx6trv
   - is-01m78t1rx3tqb97bqmekmd49kg
+  - is-01m7tb9kyhdtqaapjn9bcxfxd9
+  - is-01m7tb9q5c69txa1c750dqe79j
+  - is-01m7tb9tfnm9f644mc5sm6ab5e
+  - is-01m7tb9yx38183fpesfy0pme7a
+  - is-01m7tb9zczdct6a3xr7xfd4n91
+  - is-01m7tb9zw4d1mkfhh9kbz4r7mk
+  - is-01m7wysqjj7ps8vx91xva66k54
+  - is-01m7wysrh5ggf7dm4xvqm8dmmp
+  - is-01m7ey9ywz96r1sytxtpsc8ymk
+  - is-01m7s00sfe12d516htcrkccr9s
+  - is-01m7x3ps2aqxta639bre6yj468
+  - is-01m7v81nhc6xr14nbpj9tqb3cw
+  - is-01m7wyamp1mqsprftvcgdhnnpx
+  - is-01m7sad08dwewgwt3hjpqp1fzv
+  - is-01m7rdgssg9wqgd2pzfksjb5es
+  - is-01m7sabvh4ny49k80xtqvcdxrf
+  - is-01m7rmjmzgk91n9czy6g19qk75
+  - is-01m7rj9pgz3qf89emdaz0rbenn
+  - is-01m7zkv1jbvg6gt4sw55ec9rqg
+  - is-01m880qayj5cqxd2vd4bhxfr3x
+  - is-01m7r5cmz107gb7jxq0y6pp7fe
+  - is-01m889qew3456d5yk5b7ep77f0
+  - is-01m882cddxkt1yb0f2knvwkhgf
+  - is-01m882cfw4nt76ex5f7sdx3xjm
+  - is-01m882cj3xtjzd9tveqwc06g6k
+  - is-01m774q0ep0jq6vhb790rart0v
+  - is-01m88neq949qcww91exfehyas3
+  - is-01m88pf9e36vd3c65ybr0cakhc
+  - is-01m8mkf1n9g1pekvvnwg3e4swt
+  - is-01m8mq08gc376p3yqgrgdtpp61
+  - is-01m8pycdsqg2smy0x5w4q870fs
 created_at: 2026-11-11T03:02:47.974Z
-updated_at: 2026-11-14T18:46:49.367Z
+updated_at: 2026-11-30T19:19:51.862Z
+extensions:
+  linear:
+    id: 92793121-e71d-4d48-964f-9c3f40100392
+    linked_at: 2026-11-20T19:16:37.593Z
 ---
 Plan: docs/project/specs/active/plan-2026-11-10-native-macos-app.md. Research: research-2026-11-08-macos-app-packaging.md, research-2026-11-10-native-app-server-topology.md, and research-2026-11-11-uv-and-macos-app-install.md. The app is apps/macos on main: the spike (jlevy/metabrowser#341) and the v1 stack (#359, #361, #362, #363, #377) merged on 2026-11-13, with title-bar follow-ups in #384, #388, #391, #398, and #403. Core metab changes and native app changes land on main through their own pull requests.
+
+## Notes
+
+2026-11-20 audit: The app's v1 (#341, #359-#363, #377), its contract with metab (#593, #596) and folder switching (#565-#578) are merged. Child epics: host mode (mb-ycjx) and web panes (mb-s0o6). Waiting on the owner: the end-to-end check (mb-hwxu, back to open) and the WebKit gate (mb-gvtw: the gate failed; Electron fallback or engine fixes). Still to do: distribution (signing, notarization, DMG, cask) and the warm-folder work.

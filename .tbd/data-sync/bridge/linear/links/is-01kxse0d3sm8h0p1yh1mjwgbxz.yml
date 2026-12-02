@@ -1,16 +1,21 @@
 base:
   assignee: null
-  description_hash: sha256v7:3deac6d0a3153a6168b2596a6dadb1010bd583a9ee76d7638b16d40cb7ad873b
+  description_hash: sha256v7:dbafd3bba6d2027a86132e22f7c93ec3876cad1e37ee8822557911d40a442725
   labels:
     - diff
-  priority: 1
-  status: open
-  title: "Git diff view: staged delivery of the Changes surface and comparison API"
+    - linear
+    - Feature
+  priority: 2
+  slot: in_progress
+  status: in_progress
+  title: "General diff rendering: source-agnostic comparison model, renderer, and adapters"
 bead_id: is-01kxse0d3sm8h0p1yh1mjwgbxz
 external_id: 0390e452-459b-479d-8bc2-d469e35c1dd5
 external_key: OS-281
-external_url: https://linear.app/finterm-ai/issue/OS-281/git-diff-view-staged-delivery-of-the-changes-surface-and-comparison
-remote_updated_at: 2026-08-16T08:06:24.413Z
+external_url: https://linear.app/finterm-ai/issue/OS-281/general-diff-rendering-source-agnostic-comparison-model-renderer-and
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-11-28T17:54:08.119Z
 state: linked
-synced_at: 2026-08-16T08:06:24.658Z
+synced_at: 2026-11-28T17:54:08.326Z
 type: lk

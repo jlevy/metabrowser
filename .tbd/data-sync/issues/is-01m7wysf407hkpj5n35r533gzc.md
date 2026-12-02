@@ -1,0 +1,125 @@
+---
+type: is
+id: is-01m7wysf407hkpj5n35r533gzc
+title: "Design system: icon catalog, shared view header, and visual consistency"
+kind: epic
+status: in_progress
+priority: 2
+version: 48
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/489
+    at: 2026-11-20T19:14:57.176Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/544
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/549
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/550
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/552
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/573
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/580
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/583
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/586
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/591
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/592
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/595
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/600
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/604
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/605
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/608
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/609
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/613
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/642
+    at: 2026-11-20T19:14:57.177Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/997
+    at: 2026-12-01T04:41:02.472Z
+labels:
+  - linear
+  - Improvement
+dependencies: []
+child_order_hints:
+  - is-01m7raatxaeyxam9feb76y6w11
+  - is-01m7raawpj21fndmghy7qyzx1q
+  - is-01m7rab2z29yvkj8nhj8sht7y0
+  - is-01m7raay5nkhktkrn6krtaanph
+  - is-01m7rab0va18g75gs6ztjmc02a
+  - is-01m0ea4d7260d44gkfv5pw9x4d
+  - is-01m7g5yrx2z5bck8g4p1y4g6rx
+  - is-01m7gsnz9qee0eh8pmc5wvzm2j
+  - is-01m7kbg2gkyry2fk74fx0nr2ay
+  - is-01m7kbgbyfkdb8e13waqc1hn3h
+  - is-01m7vzfyq4qjnh3cx5zq4c6f5n
+  - is-01m7tww7mncg1ew8nchqpd1z80
+  - is-01m7tk4x6n6hgq7kadft288045
+  - is-01m7tww6j2g34dmawxh39d1yrk
+  - is-01m7pdw10jp8vpk7fbw4g994r4
+  - is-01m7pjs70jw1s54195e7f84v82
+  - is-01m7sgg8y7t2z88xxfc54fbktn
+  - is-01m7r8jfm690nwt4rbad8ny3k2
+  - is-01m7s7tqeqcwf4j0bew2p8g7h0
+  - is-01m7s7g08bc2khyfmrdj5wkge7
+  - is-01m7pab7r3k7xe521vyg5xmrgb
+  - is-01m7rmdg1n3p2yk50wbpa37s8c
+  - is-01m7r834zk2rwekwh0hkq1at69
+  - is-01m7r7k24sbwrkavevnpb6xrvp
+  - is-01m7tbs4pg3p984ty3ndmjttk5
+  - is-01m7sabtxbpsj2ak4ak4v9ezk1
+  - is-01m7s7er81e7k9rxj2em3n6t9j
+  - is-01m7wyb26hyqsxy8x170g129rr
+  - is-01m7wybeed2wbaee2vkfzj0awa
+  - is-01m7p85p0mg9yybh66113y5101
+  - is-01m7p9wxbnv6essbhr1rask8ve
+  - is-01m7tdygg4z9pkdpff2h98jrgw
+  - is-01m7rfjvq8xafvwfrw85ex2mwj
+  - is-01m85jfacd6d3bg6d57znqgacj
+  - is-01m882cpksb8afqb0v735aaz60
+  - is-01m882cmhfztwz3sd46nhjvf99
+  - is-01m8qjbn97qqk9ynbv5rbty6p2
+  - is-01m8qpz4mnf6n970dzawq6mc8g
+  - is-01m8qpz55dg7wmd9d9528g1e2c
+  - is-01m8svjahx4e3j48a5kh608ett
+  - is-01m8svjby7tv2m01tfnzxv7fj8
+created_at: 2026-11-20T17:06:43.967Z
+updated_at: 2026-12-01T22:28:24.128Z
+extensions:
+  linear:
+    id: 011c03c5-06d7-4b08-aaf2-fe9aa920e54d
+    linked_at: 2026-11-20T19:16:52.889Z
+---
+docs/design-system.md and the checks that hold the code to it: the icon catalog (#580), one view header for files and folders (#550, #592, #608), controls, badges and messages that follow one system (#622), and one type scale.
+
+What remains: icon-catalog gaps (mb-5t9t, mb-slm3, mb-12ky, mb-d06k, mb-59j2); contrast (mb-i3df, mb-8irr, mb-7prx); vocabulary enforcement on every surface (mb-2ozh); the file-type palette (mb-s2on); casing (mb-q5ud) and the type-scale test (mb-oajg); keyboard access for the structured and Charts tree rows (mb-jjcn); the view header's next steps (mb-7t5s, mb-5wb0, mb-adzo); and the 2026-11-14 round's consistency pass (mb-r5jr).
