@@ -10,13 +10,13 @@
 // SDK's `mountCounterpart`, which asks the server where `/stack/<n>` goes: GitHub's page of
 // the whole stack); the members as a stack, top first, each the stack menu's member row
 // (stack-member-row.js), in a card; the merge the stack makes, the top member's head → the
-// base; the status line while the page has something to say; the size line, "1 file
+// base; boxed notices while the page has something to say; the size line, "1 file
 // changed"; and the Diff summary as the last line, drawn from the comparison the page shows,
-// closed, as a pull request's page draws its own. The header, its title, its status line
-// with its numbered controls, and its pending placeholders are built with the pull request
-// page's own builders (`pageHeaderParts`, `titleHeading`, `statusLine`,
+// closed, as a pull request's page draws its own. The header, its title,
+// its numbered controls, and its pending placeholders are built with the pull request
+// page's own builders (`pageHeaderParts`, `titleHeading`,
 // `numberHeaderControls`, `summaryPlaceholders`), so they are a pull request's by
-// construction. Every row but the status line is decided at first paint (`stackHeader`):
+// construction. Every row but the notices is decided at first paint (`stackHeader`):
 // the members come from the shared stack snapshot (pull-stacks.js) before the stack's own
 // answer, and the size line and the summary hold the shell's pending placeholder until
 // theirs, so nothing under the title moves as the answer lands.
@@ -103,7 +103,6 @@ import {
   stackMemberAuthor,
   stackMemberIdentity,
   stateBadge,
-  statusLine,
   summaryPlaceholders,
   textRefusalNote,
   textRouteOpening,
@@ -533,8 +532,26 @@ export function lackingText(envelope) {
   if (lacking.length === 0) {
     return null;
   }
-  const which = lacking.length === 1 ? "its changes" : "each one’s changes";
-  return `The top of this stack does not contain ${named(lacking)}, so this view leaves out ${which}. Open ${lacking.length === 1 ? "it" : "each"} to see them.`;
+  return lackingParts(lacking)
+    .map((part) => (typeof part === "number" ? `#${part}` : part))
+    .join("");
+}
+
+/** The warning's typed pull numbers become links without parsing reader copy.
+ * @param {number[]} numbers
+ * @returns {Array<string | number>}
+ */
+function lackingParts(numbers) {
+  /** @type {Array<string | number>} */
+  const result = ["This comparison omits changes from "];
+  numbers.forEach((number, index) => {
+    if (index > 0) {
+      result.push(index === numbers.length - 1 ? (index === 1 ? " and " : ", and ") : ", ");
+    }
+    result.push(number);
+  });
+  result.push(".");
+  return result;
 }
 
 /** @type {Readonly<Record<string, string>>} */
@@ -580,31 +597,65 @@ export function pollDelay(envelope, visible, busy = false) {
 }
 
 /**
- * A notice on the header's status line: a failed read, a comparison it offers, the stack
+ * A boxed notice about the stack: a failed read, a comparison it offers, the stack
  * moving or ceasing to be one comparison while one stays drawn, members its top lacks, or
  * members it could not fetch. `take` shows the new comparison; `retry` asks again for the
  * members named.
  *
- * @typedef {{text: string, severity: "error" | "warning" | null, action: "take" | "retry" | null}} StackNotice
+ * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "fetching" | "waiting" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "retry" | null, pulls?: number[], loading?: boolean, delayed?: boolean}} StackNotice
  */
 
 /**
- * What the page says about members it is fetching and members it could not, or null.
- *
- * @param {number[]} fetching
+ * Confirmed fetches have progress; pending members between attempts have a quiet waiting
+ * notice. A cached fetching flag is not evidence of current activity after a failed read
+ * or while offline.
+ * @param {StackEnvelope} envelope
  * @param {number[]} failed
- * @param {string} until What the fetches are for: "the stack can be shown".
- * @returns {{fetching: string | null, failed: string | null}}
+ * @param {string} until
+ * @param {boolean} active Whether the browser can confirm activity.
+ * @returns {StackNotice[]}
  */
-function fetchText(fetching, failed, until) {
-  return {
-    fetching: fetching.length === 0 ? null : `Fetching ${named(fetching)} before ${until}.`,
-    failed: failed.length === 0 ? null : `Could not fetch ${named(failed)} from GitHub.`,
-  };
+function fetchNotices(envelope, failed, until, active) {
+  const pending = envelope.pending.filter((number) => !failed.includes(number));
+  const fetching = active
+    ? pending.filter((number) =>
+        envelope.members.some((member) => member.number === number && member.fetching === true),
+      )
+    : [];
+  const waiting = pending.filter((number) => !fetching.includes(number));
+  /** @type {StackNotice[]} */
+  const notices = [];
+  if (fetching.length > 0) {
+    notices.push({
+      kind: "fetching",
+      text: `Fetching ${named(fetching)} before ${until}…`,
+      severity: null,
+      action: null,
+      loading: true,
+    });
+  }
+  if (waiting.length > 0) {
+    notices.push({
+      kind: "waiting",
+      text: `Waiting for ${named(waiting)} before ${until}…`,
+      severity: null,
+      action: null,
+      delayed: true,
+    });
+  }
+  if (failed.length > 0) {
+    notices.push({
+      kind: "failed",
+      text: `Could not fetch ${named(failed)} from GitHub.`,
+      severity: "warning",
+      action: "retry",
+    });
+  }
+  return notices;
 }
 
 /**
- * What the header's status line says, in order: the read's failure, then what became of
+ * What the header's notice boxes say, in order: the read's failure, then what became of
  * the stack since the drawn comparison (`answerAction`): a new comparison offered, saying
  * what changed (`changeText`), or held while a member it waits on is fetched; then the
  * members its top lacks, and its members' fetches. With nothing drawn, the body says why
@@ -615,42 +666,62 @@ function fetchText(fetching, failed, until) {
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
  * @param {boolean} interacted Whether the reader has done anything on the page.
+ * @param {boolean} [online] Whether the browser reports connectivity.
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed, interacted) {
+export function statusNotices(envelope, body, error, failed, interacted, online = true) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
     // A failed read keeps the last answer drawn, so it is a warning; with none, an error.
-    notices.push({ text: error, severity: envelope === null ? "error" : "warning", action: null });
+    notices.push({
+      kind: "read",
+      text: error,
+      severity: envelope === null ? "error" : "warning",
+      action: null,
+    });
   }
   if (envelope === null || body.drawn === null) {
     return notices;
   }
   const action = answerAction(body, envelope, interacted, failed);
   if (action === "offer") {
-    notices.push({ text: changeText(body.answer, envelope), severity: null, action: "take" });
+    notices.push({
+      kind: "change",
+      text: changeText(body.answer, envelope),
+      severity: null,
+      action: "take",
+    });
+  }
+  // Omissions describe the comparison on screen, including while a replacement waits.
+  const lacking = lackingText(body.answer);
+  if (lacking !== null) {
+    notices.push({
+      kind: "lacking",
+      text: lacking,
+      severity: "warning",
+      action: null,
+      pulls: body.answer?.lacking ?? [],
+    });
   }
   if (envelope.state === "absent") {
-    notices.push({ text: absentText(envelope.reason), severity: "warning", action: null });
+    notices.push({
+      kind: "absent",
+      text: absentText(envelope.reason),
+      severity: "warning",
+      action: null,
+    });
     return notices;
   }
-  const lacking = lackingText(envelope);
-  if (lacking !== null) {
-    notices.push({ text: lacking, severity: "warning", action: null });
-  }
-  const waiting = envelope.pending.filter((number) => !failed.includes(number));
-  const said = fetchText(
-    envelope.state === "pending" || action === "hold" ? waiting : [],
-    failed,
-    "its new comparison can be shown",
+  const blocked = envelope.state === "pending" || action === "hold";
+  notices.push(
+    ...fetchNotices(
+      envelope,
+      failed,
+      "its new comparison can be shown",
+      online && error === null,
+    ).filter((notice) => blocked || notice.kind === "failed"),
   );
-  if (said.fetching !== null) {
-    notices.push({ text: said.fetching, severity: null, action: null });
-  }
-  if (said.failed !== null) {
-    notices.push({ text: said.failed, severity: "warning", action: "retry" });
-  }
   return notices;
 }
 
@@ -773,7 +844,7 @@ export function bodyOpened(body, file) {
 }
 
 /**
- * @typedef {{do: "wait"} | {do: "notice", text: string, retry: boolean} | {do: "keep"} | {do: "scroll", file: string} | {do: "mount", key: string, tab: "guided" | "docs" | "changes", comparison: StackComparison}} BodyAction
+ * @typedef {{do: "wait"} | {do: "notice", notices: StackNotice[]} | {do: "keep"} | {do: "scroll", file: string} | {do: "mount", key: string, tab: "guided" | "docs" | "changes", comparison: StackComparison}} BodyAction
  * @typedef {"" | "guided" | "docs" | "changes"} StackTab The tab the page shows, ""
  * while the front page waits for the stack's answer to choose one.
  */
@@ -806,24 +877,28 @@ export function bodyInColumn(body, tab) {
  * @param {StackEnvelope | null} envelope
  * @param {StackTab} tab
  * @param {number[]} failed
+ * @param {boolean} [active] Whether the browser can confirm activity.
  * @returns {{action: BodyAction, body: StackBody}}
  */
-export function bodyPlan(body, envelope, tab, failed) {
+export function bodyPlan(body, envelope, tab, failed, active = true) {
   if (body.drawn === null) {
     if (envelope === null) {
       return { action: { do: "wait" }, body };
     }
-    let text = absentText(envelope.reason);
-    if (envelope.state !== "absent") {
-      const said = fetchText(
-        envelope.pending.filter((number) => !failed.includes(number)),
-        failed,
-        "the stack can be shown",
-      );
-      text = [said.fetching, said.failed].filter((line) => line !== null).join(" ");
+    /** @type {StackNotice[]} */
+    const notices = [];
+    if (envelope.state === "absent") {
+      notices.push({
+        kind: "absent",
+        text: absentText(envelope.reason),
+        severity: "warning",
+        action: null,
+      });
+    } else {
+      notices.push(...fetchNotices(envelope, failed, "the stack can be shown", active));
     }
     return {
-      action: { do: "notice", text, retry: envelope.state !== "absent" && failed.length > 0 },
+      action: { do: "notice", notices },
       body: { ...body, shown: "", ready: false },
     };
   }
@@ -1622,12 +1697,13 @@ export function mountStackPage(container, ctx, mb) {
   // line tall while the answer that names the head is on its way. The status line is there
   // only while it has something to say.
   status.hidden = true;
+  status.classList.add("github-pull-stack-status");
   const { summary: summaryPending, size: sizePending } = summaryPlaceholders();
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Stack" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
   // In the reading column until a diff tab draws (`bodyInColumn`), as a pull request's is.
   const body = h("div", { class: "github-pull-body page-reading-column" });
-  const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
   container.replaceChildren(header, tabColumn, body, live);
 
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
@@ -1642,6 +1718,9 @@ export function mountStackPage(container, ctx, mb) {
   let error = null;
   /** @type {number[]} */
   let failed = [];
+  // Reconnecting does not confirm a cached fetching flag; the next successful read does.
+  let activityConfirmed = true;
+  let connectionGeneration = 0;
   /** The stack as the Pulls tab knows it, and the repository its lists are of.
    * @type {NativeStack | null} */
   let known = null;
@@ -1691,7 +1770,6 @@ export function mountStackPage(container, ctx, mb) {
   let actorNodes = new Map();
   let labelsKey = "";
   let countKey = "";
-  let statusKey = "";
   /** The comparison read once for the Diff summary and Changes, by its key.
    * @type {{key: string, read: Promise<unknown>} | null} */
   let comparisonRead = null;
@@ -1734,13 +1812,11 @@ export function mountStackPage(container, ctx, mb) {
     resolveReady = () => resolve(undefined);
   });
 
-  const take = h(
-    "button",
-    { type: "button", class: "github-pull-text-action github-pull-stack-take" },
-    ["Show the new comparison"],
-  );
+  const take = h("button", { type: "button", class: "btn github-pull-stack-take" }, [
+    "Show the new comparison",
+  ]);
   take.addEventListener("click", () => takeComparison(), { signal: listening.signal });
-  const retry = statusLine.action("Retry");
+  const retry = h("button", { type: "button", class: "btn github-pull-remedy" }, ["Retry"]);
   retry.addEventListener("click", () => retryStack(), { signal: listening.signal });
   /** The status line's numbered controls, as a pull request's (`numberHeaderControls`).
    * @type {Map<string, {handle: MetabrowserPublicPluginShortcutHandle, run: () => unknown}>} */
@@ -1991,47 +2067,158 @@ export function mountStackPage(container, ctx, mb) {
     );
   }
 
-  /**
-   * The status line, a pull request's, from its parts (`statusLine`): a message muted, a
-   * failure or a warning in the warning's ink, and at its end what it asks of the reader,
-   * Retry first, then the offer of a new comparison, each numbered as a pull request's
-   * status line's controls are (`numberHeaderControls`).
-   *
-   * @param {StackNotice[]} notices
+  /** Each message keeps its node while it exists, particularly the loading delay and bar.
+   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, progress: HTMLElement | null, key: string, notice: StackNotice, revealed: boolean}} NoticeRow
+   * @type {Map<string, NoticeRow>}
    */
-  function paintStatus(notices) {
-    const key = JSON.stringify(notices);
-    if (key === statusKey) {
-      return;
-    }
-    statusKey = key;
-    const said = notices.filter((notice) => notice.action !== "take");
-    const offered = notices.find((notice) => notice.action === "take");
-    /** @type {Map<string, {element: HTMLElement, run: () => unknown}>} */
-    const numbered = new Map();
-    const end = statusLine.end();
-    if (notices.some((notice) => notice.action === "retry")) {
-      numbered.set("remedy", { element: retry, run: retryStack });
-      end.append(retry);
-    }
-    if (offered !== undefined) {
-      numbered.set("take", { element: take, run: takeComparison });
-      end.append(statusLine.offer([offered.text], take, listening.signal));
-    }
-    statusLine.failed(
-      status,
-      said.some((notice) => notice.severity !== null),
+  const headerNotices = new Map();
+  /** @type {Map<string, NoticeRow>} */
+  const bodyNotices = new Map();
+
+  /** @type {Map<string, string>} */
+  const announcedNotices = new Map();
+  /** @type {Map<StackNotice["kind"], string>} */
+  let liveBatch = new Map();
+
+  function announceNotices() {
+    // Errors announce through their alert box; everything else uses this one live region.
+    const current = new Map(
+      [...headerNotices.values(), ...bodyNotices.values()]
+        .filter(
+          ({ notice, revealed }) =>
+            notice.severity !== "error" && (!(notice.loading || notice.delayed) || revealed),
+        )
+        .map(({ notice }) => [notice.kind, notice.text]),
     );
-    status.replaceChildren(
-      ...said.map((notice) =>
-        notice.severity === null
-          ? statusLine.message(notice.text)
-          : statusLine.failure(notice.text, listening.signal),
-      ),
-      ...(end.childNodes.length === 0 ? [] : [end]),
+    const changed = [...current].filter(([kind, text]) => announcedNotices.get(kind) !== text);
+    announcedNotices.clear();
+    for (const [kind, text] of current) {
+      announcedNotices.set(kind, text);
+    }
+    if (changed.length > 0) {
+      liveBatch = new Map(changed);
+      live.textContent = changed.map(([, text]) => text).join(" ");
+    } else if ([...liveBatch].some(([kind, text]) => current.get(kind) !== text)) {
+      liveBatch.clear();
+      live.textContent = "";
+    }
+  }
+
+  /** Box each condition with its own remedy. Loading alone waits through the shell's quiet
+   * period; updating another message never restarts its delay or animation. The hidden live
+   * region announces only changed copy, so a steady warning is not repeated by each poll.
+   * @param {HTMLElement} parent
+   * @param {StackNotice[]} notices
+   * @param {Map<string, NoticeRow>} kept
+   */
+  function paintNotices(parent, notices, kept) {
+    const kinds = new Set(notices.map((notice) => notice.kind));
+    for (const kind of kept.keys()) {
+      if (!kinds.has(/** @type {StackNotice["kind"]} */ (kind))) {
+        kept.delete(kind);
+      }
+    }
+    for (const notice of notices) {
+      let held = kept.get(notice.kind);
+      if (held === undefined || held.notice.severity !== notice.severity) {
+        const copy = h("span");
+        const message = h("div", {
+          class: "notice github-pull-notice",
+          ...(notice.severity === "error" ? { role: "alert" } : {}),
+        });
+        const progress = notice.loading
+          ? h("progress", {
+              class: "notice-progress",
+              "aria-label": "Fetching stack pull requests",
+            })
+          : null;
+        message.append(copy, ...(progress === null ? [] : [progress]));
+        const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+        held = {
+          row,
+          message,
+          copy,
+          progress,
+          key: "",
+          notice,
+          revealed: !(notice.loading || notice.delayed),
+        };
+        kept.set(notice.kind, held);
+        if (notice.loading || notice.delayed) {
+          row.classList.add("mb-delayed-loading");
+          const loading = held;
+          row.addEventListener(
+            "animationend",
+            (event) => {
+              if (event.animationName === "mb-delayed-loading-reveal") {
+                loading.revealed = true;
+                row.classList.remove("mb-delayed-loading");
+                announceNotices();
+              }
+            },
+            { signal: listening.signal },
+          );
+        }
+      }
+      const key = JSON.stringify(notice);
+      if (held.key !== key) {
+        held.key = key;
+        held.notice = notice;
+        if (notice.severity === null) {
+          held.message.removeAttribute("data-severity");
+        } else {
+          held.message.setAttribute("data-severity", notice.severity);
+        }
+        const words =
+          notice.pulls === undefined
+            ? [notice.text]
+            : lackingParts(notice.pulls).map((part) =>
+                typeof part === "number"
+                  ? link({ number: part, tab: "files" }, `/pull/${part}/files`, "", [`#${part}`])
+                  : part,
+              );
+        held.copy.replaceChildren(...words);
+        place(held.row, [
+          held.message,
+          ...(notice.action === "retry" ? [retry] : notice.action === "take" ? [take] : []),
+        ]);
+      }
+    }
+    const rows = notices.map((notice) => /** @type {NoticeRow} */ (kept.get(notice.kind)).row);
+    for (const child of [...parent.childNodes]) {
+      if (!rows.includes(/** @type {HTMLElement} */ (child))) {
+        child.remove();
+      }
+    }
+    rows.forEach((row, index) => {
+      const at = parent.childNodes[index] ?? null;
+      if (at !== row) {
+        parent.insertBefore(row, at);
+      }
+    });
+    announceNotices();
+  }
+
+  /** @param {StackNotice[]} notices */
+  function paintStatus(notices) {
+    // Shortcut digits follow DOM order: Retry precedes Take, each beside its own copy.
+    paintNotices(
+      status,
+      [
+        ...notices.filter((notice) => notice.action !== "take"),
+        ...notices.filter((notice) => notice.action === "take"),
+      ],
+      headerNotices,
     );
     status.hidden = notices.length === 0;
-    live.textContent = notices.map((notice) => notice.text).join(" ");
+    /** @type {Map<string, {element: HTMLElement, run: () => unknown}>} */
+    const numbered = new Map();
+    if (notices.some((notice) => notice.action === "retry")) {
+      numbered.set("remedy", { element: retry, run: retryStack });
+    }
+    if (notices.some((notice) => notice.action === "take")) {
+      numbered.set("take", { element: take, run: takeComparison });
+    }
     numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
   }
 
@@ -2055,7 +2242,14 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed, interacted);
+    const notices = statusNotices(
+      envelope,
+      shown,
+      error,
+      failed,
+      interacted,
+      globalThis.navigator?.onLine !== false && activityConfirmed,
+    );
     const model = stackHeader(
       envelope,
       known,
@@ -2368,28 +2562,6 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  /**
-   * A notice in the body, for a stack with no comparison drawn, with its Retry.
-   *
-   * @param {string} text
-   * @param {boolean} retries
-   */
-  function noticeNode(text, retries) {
-    const node = h(
-      "div",
-      retries
-        ? { class: "notice github-pull-notice", "data-severity": "warning", role: "status" }
-        : { class: "notice github-pull-notice" },
-      [text],
-    );
-    if (retries) {
-      const again = h("button", { type: "button", class: "btn" }, ["Retry"]);
-      again.addEventListener("click", () => retryStack(), { signal: listening.signal });
-      node.append(" ", again);
-    }
-    return node;
-  }
-
   function takeComparison() {
     shown = bodyTaken(shown, envelope);
     paintHeader();
@@ -2695,7 +2867,17 @@ export function mountStackPage(container, ctx, mb) {
       }
       if (!view) {
         loading.remove();
-        host.textContent = "Changes could not be shown. Reload the page to try again.";
+        host.replaceChildren(
+          h(
+            "div",
+            { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+            [
+              docs
+                ? "Docs could not be shown. Reload the page to try again."
+                : "Changes could not be shown. Reload the page to try again.",
+            ],
+          ),
+        );
         return;
       }
       const raw =
@@ -2772,17 +2954,24 @@ export function mountStackPage(container, ctx, mb) {
           { signal: listening.signal },
         );
         host.replaceChildren(
-          h("div", { class: "notice github-pull-notice", "data-severity": "error" }, [
-            docs ? "Docs could not load. " : "Changes could not load. ",
-            retry,
-          ]),
+          h(
+            "div",
+            { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+            [docs ? "Docs could not load. " : "Changes could not load. ", retry],
+          ),
         );
       }
     }
   }
 
   async function paintBody() {
-    const plan = bodyPlan(shown, envelope, tab, failed);
+    const plan = bodyPlan(
+      shown,
+      envelope,
+      tab,
+      failed,
+      globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
+    );
     shown = plan.body;
     const action = plan.action;
     body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
@@ -2817,9 +3006,11 @@ export function mountStackPage(container, ctx, mb) {
     }
     if (action.do === "notice") {
       disposeBody();
-      body.replaceChildren(noticeNode(action.text, action.retry));
+      paintNotices(body, action.notices, bodyNotices);
       return;
     }
+    bodyNotices.clear();
+    announceNotices();
     const key = action.key;
     disposeBody();
     const owns = () => !listening.signal.aborted && shown.shown === key;
@@ -2862,9 +3053,11 @@ export function mountStackPage(container, ctx, mb) {
         if (owns()) {
           console.error("metabrowser github: the stack's guide could not load", failure);
           body.replaceChildren(
-            h("p", { class: "github-pull-quiet", role: "status" }, [
-              "Could not load Guided Review.",
-            ]),
+            h(
+              "div",
+              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+              ["Could not load Guided Review."],
+            ),
           );
         }
       }
@@ -2878,6 +3071,7 @@ export function mountStackPage(container, ctx, mb) {
   const controller = createStackController(
     {
       async request(method, route, options) {
+        const generation = connectionGeneration;
         /** @type {Record<string, string>} */
         const headers = {};
         if (method === "GET" && options.etag) {
@@ -2900,6 +3094,14 @@ export function mountStackPage(container, ctx, mb) {
           } catch {
             decoded = null;
           }
+        }
+        if (
+          method === "GET" &&
+          (response.status === 200 || response.status === 304) &&
+          generation === connectionGeneration &&
+          globalThis.navigator?.onLine !== false
+        ) {
+          activityConfirmed = true;
         }
         return { status: response.status, etag: response.headers.get("etag"), body: decoded };
       },
@@ -2955,7 +3157,23 @@ export function mountStackPage(container, ctx, mb) {
       type,
       () => {
         if (!listening.signal.aborted) {
+          connectionGeneration += 1;
+          activityConfirmed = false;
           paintHeader();
+          void paintBody();
+          if (type === "online") {
+            void controller.start().then(() => {
+              if (
+                !listening.signal.aborted &&
+                globalThis.navigator?.onLine !== false &&
+                activityConfirmed &&
+                error === null
+              ) {
+                paintHeader();
+                void paintBody();
+              }
+            });
+          }
         }
       },
       { signal: listening.signal },

@@ -11,8 +11,8 @@ shows; that the running app gives every member its author, merged 8 too, and mar
 member current, since none is the page; that the Diff summary is closed; that View on
 GitHub opens the whole stack; that the tabs are a pull request's without Files; and that
 the Pulls tab's Stack Overview row is current and in view while the page is open and opens it.
-A stack still being fetched is not measured: its status line says what is being fetched
-and then goes, which moves the lines under it. A member row is not measured against the
+The focused status test scripts pending and failed records through Chrome’s request
+interception and checks boxed messages, stable accessible progress, and narrow layouts. A member row is not measured against the
 menu's either: the page draws it with the stack menu's builder (`stackMemberRow`), so it is
 the menu's by construction; only its inset in the members' card, the page's own rule, is
 measured, by the second test.
@@ -224,4 +224,16 @@ def test_the_stack_page_says_what_changed_and_its_button_draws_it_in_chrome(
 ) -> None:
     run = run_measurement(tmp_path, chrome_profile, session=NOTICE, moves=True)
     passed = re.fullmatch(r"stack page notice in Chrome: (\d+) checks passed\n", run.stdout)
+    assert passed is not None and int(passed.group(1)) > 0, run.stdout
+
+
+def test_stack_status_is_boxed_and_loading_has_accessible_progress_in_chrome(
+    tmp_path: Path, chrome_profile: Path
+) -> None:
+    run = run_measurement(
+        tmp_path,
+        chrome_profile,
+        session=Path(__file__).resolve().parent / "dom" / "github-stack-status-chrome.mjs",
+    )
+    passed = re.fullmatch(r"stack status in Chrome: (\d+) checks passed\n", run.stdout)
     assert passed is not None and int(passed.group(1)) > 0, run.stdout

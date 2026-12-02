@@ -37,6 +37,14 @@ class ContentReadError(Exception):
     reader_message: str = "This file could not be read."
 
 
+class SourceChangedError(ContentReadError):
+    """The source captured by this request has been replaced."""
+
+    code = "source_changed"
+    http_status = 409
+    reader_message = "The source changed. Reopen the view to read the current source."
+
+
 class ContentUnavailableError(ContentReadError):
     """The content a reference named is gone, unreadable, or never existed.
 
@@ -56,4 +64,9 @@ def content_error_wire(exc: ContentReadError) -> dict[str, str]:
     return {"error": exc.reader_message, "detail": str(exc), "code": exc.code}
 
 
-__all__ = ["ContentReadError", "ContentUnavailableError", "content_error_wire"]
+__all__ = [
+    "ContentReadError",
+    "ContentUnavailableError",
+    "SourceChangedError",
+    "content_error_wire",
+]

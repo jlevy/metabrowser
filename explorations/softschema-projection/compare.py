@@ -67,11 +67,14 @@ class SourceReads:
     opens: int = 0
     size: int = 0
 
-    def full(self, path: Path, status: os.stat_result, limit: int) -> str:
-        text = READ(path, status, limit)
+    def full_bytes(self, path: Path, status: os.stat_result, limit: int) -> bytes:
+        data = READ(path, status, limit)
         self.opens += 1
         self.size += status.st_size
-        return text
+        return data
+
+    def full(self, path: Path, status: os.stat_result, limit: int) -> str:
+        return self.full_bytes(path, status, limit).decode("utf-8-sig")
 
     def metadata(self, path: Path, status: os.stat_result) -> str:
         if path.suffix.lower() != ".md":
@@ -112,7 +115,7 @@ def summarize(
 def eager(root: Path, database: Path, table: str, prefix: str) -> Stats:
     reads = SourceReads()
     started = perf_counter()
-    with patch.object(api, "_read", reads.full):
+    with patch.object(api, "_read", reads.full_bytes):
         scan = api.scan_collection(root)
     assert scan.complete
     groups = tables._group(scan)
@@ -175,7 +178,7 @@ def projection(root: Path, database: Path, table: str, prefix: str) -> Stats:
     for path, st in files:
         if path.lower().endswith(api._SCHEMA_SUFFIXES):
             text = reads.full(root / path, st, st.st_size)
-            file = api._scan_file(path, api._fingerprint(st), text)
+            file = api._scan_file(path, str(api._fingerprint(st)), text)
             assert file.schema and file.schema_text is not None, "trial needs a complete catalogue"
             schemas[path] = (file.schema, file.schema_text)
             if file.schema.contract:
@@ -185,7 +188,7 @@ def projection(root: Path, database: Path, table: str, prefix: str) -> Stats:
     )
 
     def bound_record(path: str, text: str) -> api.CollectionRecord | None:
-        file = api._scan_file(path, api._fingerprint(stamps[path]), text)
+        file = api._scan_file(path, str(api._fingerprint(stamps[path])), text)
         if file.record:
             return api._bind(file.record, file.record_yaml, schemas, by_contract, True, None)
         return None

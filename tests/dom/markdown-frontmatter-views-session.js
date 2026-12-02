@@ -35,6 +35,12 @@ class Element extends FakeElement {
     return links;
   }
   querySelector(selector) {
+    if (selector === "pre.source-excerpt > code") {
+      return this.find(
+        (node) =>
+          node.localName === "code" && node.parentElement?.classList.contains("source-excerpt"),
+      );
+    }
     if (selector.startsWith(":scope > ")) {
       const [name, classes] = selector.slice(9).split(".");
       return (
@@ -208,7 +214,12 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
       ),
     mountStructuredNodeTable: nodeTable,
     renderSourceView(el, { content }) {
-      el.textContent = content;
+      const pre = doc.createElement("pre");
+      pre.className = "source-excerpt";
+      const code = doc.createElement("code");
+      code.textContent = content;
+      pre.append(code);
+      el.replaceChildren(pre);
     },
   };
   global.window = { metabrowser: mb };
@@ -289,6 +300,39 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     }
     mounted.dispose();
   }
+  const scrollportTabStop = {};
+  for (const scrollPanels of [false, true]) {
+    response = { status: "too_large" };
+    const mounted = mount(host, mb, { ...options, scrollPanels });
+    await turn();
+    response = { status: "ready", source_text: "key: value\r\n" };
+    const sourceTab = findTab(host, "Source");
+    sourceTab.listeners.get("click")();
+    await turn();
+    const panel = visiblePanel(host);
+    const code = panel.querySelector("pre.source-excerpt > code");
+    assert.equal(panel.tabIndex, scrollPanels ? -1 : 0);
+    if (scrollPanels) {
+      assert.equal(code.getAttribute("tabindex"), "0");
+      assert.equal(code.getAttribute("role"), "region");
+      assert.equal(code.getAttribute("aria-labelledby"), sourceTab.id);
+      scrollportTabStop.focusesScrollport = true;
+    } else {
+      assert.equal(code.getAttribute("tabindex"), null);
+      scrollportTabStop.defaultPanel = true;
+    }
+    findTab(host, "Values").listeners.get("click")();
+    response = { status: "missing" };
+    sourceTab.listeners.get("click")();
+    await turn();
+    assert.equal(
+      visiblePanel(host).tabIndex,
+      0,
+      "a failed Source attempt restores the panel tab stop",
+    );
+    scrollportTabStop.unavailablePanel = true;
+    mounted.dispose();
+  }
   const failed = mount(host, mb, { ...options, pages: () => Promise.reject(new Error()) });
   await turn();
   action("View file in Source");
@@ -350,7 +394,98 @@ async function testSourceRecovery(doc, mount, nodeTable, pageReader) {
     excerpt: "Source",
     unavailableExcerpt: embeddedPath,
     staleTabReplyDiscarded: true,
+    scrollportTabStop,
+    pendingScrollportFocus: await testPendingScrollportFocus(doc, mount),
   };
+}
+
+async function testPendingScrollportFocus(doc, mount) {
+  const result = {};
+  for (const label of ["Tree", "Source"]) {
+    result[label] = {};
+    for (const state of ["ready", "movedAway", "failed"]) {
+      let release;
+      let fail;
+      const pending = new Promise((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+      });
+      let scrollport;
+      const focusRequests = [];
+      function draw(panel, source) {
+        scrollport = doc.createElement(source ? "code" : "div");
+        const focus = scrollport.focus.bind(scrollport);
+        scrollport.focus = (options) => {
+          focusRequests.push(options);
+          focus();
+        };
+        if (source) {
+          const pre = doc.createElement("pre");
+          pre.className = "source-excerpt";
+          pre.append(scrollport);
+          panel.append(pre);
+        } else {
+          scrollport.className = "tree-viewport";
+          panel.append(scrollport);
+        }
+      }
+      const host = doc.createElement("div");
+      const handle = mount(
+        host,
+        {
+          mountStructuredNodeTable: async () => ({ dispose() {} }),
+          renderSourceView: (panel) => draw(panel, true),
+          loadStructuredTree: async () => ({
+            renderInlineTree(panel) {
+              draw(panel, false);
+              return { dispose() {} };
+            },
+          }),
+        },
+        {
+          label: "Pending view",
+          ext: ".yaml",
+          path: "pending.md",
+          scrollPanels: true,
+          pages: async () => ({ table() {}, tree: () => pending, source: () => pending }),
+        },
+      );
+      findTab(host, label).listeners.get("click")();
+      await new Promise(setImmediate);
+      const panel = visiblePanel(host);
+      assert.equal(panel.tabIndex, 0, "the pending view keeps the outer panel reachable");
+      panel.focus();
+      const outside = doc.createElement("button");
+      if (state === "movedAway") {
+        outside.focus();
+      }
+      if (state === "failed") {
+        fail(new Error("unavailable"));
+      } else {
+        release(
+          label === "Source" ? { status: "ready", source_text: "key: value" } : { key: "value" },
+        );
+      }
+      await new Promise(setImmediate);
+      const focused =
+        doc.activeElement === scrollport
+          ? "scrollport"
+          : doc.activeElement === panel
+            ? "panel"
+            : "outside";
+      const expected = state === "ready" ? "scrollport" : state === "failed" ? "panel" : "outside";
+      assert.equal(
+        focused,
+        expected,
+        `${label} ${state}: only focus still on the pending panel transfers`,
+      );
+      assert.deepEqual(focusRequests, state === "ready" ? [{ preventScroll: true }] : []);
+      assert.equal(panel.tabIndex, state === "failed" ? 0 : -1);
+      result[label][state] = focused;
+      handle.dispose();
+    }
+  }
+  return result;
 }
 
 async function main() {

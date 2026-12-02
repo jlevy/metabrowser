@@ -2954,7 +2954,7 @@ html.theme-anim .menu {
     scale: 0.85;
   }
 }
-@keyframes key-reveal-fade-in {
+@keyframes chrome-reveal-fade-in {
   from {
     opacity: 0;
   }
@@ -3116,7 +3116,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   border-top: 1px solid var(--kbd-badge-border);
   background: var(--key-reveal-bg);
   color: var(--text);
-  animation: key-reveal-fade-in var(--motion-reveal);
+  animation: chrome-reveal-fade-in var(--motion-reveal);
 }
 .nav-shortcut-reveal[hidden] {
   display: none;
@@ -5895,16 +5895,60 @@ a.tab-btn {
   margin-block-start: 1rem;
 }
 
+/* The drawer's open state stays defined while its element serves as the rail.
+   Resizing to a closed drawer then paints it at zero opacity immediately,
+   while toggling the drawer in place can transition that state. */
+@property --toc-drawer-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.metabrowser-kpress-host .kpress-toc.kpress-mobile-visible {
+  --toc-drawer-opacity: 1;
+}
+
+.metabrowser-kpress-host :is(.kpress-toc, .kpress-toc-toggle, .kpress-toc-backdrop) {
+  --kpress-transition-fade: var(--transition-disclosure);
+}
+
+@container kpress-doc (width < 70rem) {
+  .metabrowser-kpress-host .kpress-doc-layout > .kpress-toc {
+    opacity: var(--toc-drawer-opacity, 0);
+    transition:
+      --toc-drawer-opacity var(--transition-disclosure),
+      transform var(--transition-disclosure),
+      visibility var(--transition-disclosure);
+  }
+}
+
+/* A toggle already in scroll range can return from display: none when the
+   pane switches to the drawer. Give it the same fade as a scroll reveal. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .metabrowser-kpress-host .kpress-toc-toggle.show-toggle {
+      opacity: 0;
+    }
+  }
+}
+
 /* The docked TOC is a quiet navigation rail beside the document, not another
    panel. Keep it scrollable without box chrome; KPress's narrow overlay drawer
    stays bordered and retains its scrollbar for definition. */
-@container kpress-doc (min-width: 75rem) {
+@container kpress-doc (width >= 70rem) {
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;
+    transition-property: none;
   }
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
+  }
+
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .metabrowser-kpress-host .kpress-toc {
+      animation: chrome-reveal-fade-in var(--motion-reveal);
+    }
   }
 }
 
@@ -6155,6 +6199,53 @@ a.tab-btn {
 
 .notice[data-severity="error"] {
   border-color: var(--status-error);
+}
+
+/* A notice's accessible, indeterminate activity bar. No value means work is active with
+   no measured fraction. The neutral spinner tokens describe activity, not severity. */
+.notice-progress {
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.375rem;
+  margin-block-start: var(--nav-toolbar-gap);
+  border: 0;
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+  background: var(--spinner-track);
+  color: var(--spinner-accent);
+}
+.notice-progress:indeterminate {
+  background: linear-gradient(
+    90deg,
+    var(--spinner-track) 0% 35%,
+    var(--spinner-accent) 35% 65%,
+    var(--spinner-track) 65% 100%
+  );
+  background-size: 200% 100%;
+  animation: notice-progress-travel var(--refreshing-text-period) ease-in-out infinite alternate;
+}
+.notice-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.notice-progress::-webkit-progress-value {
+  background: var(--spinner-accent);
+}
+.notice-progress::-moz-progress-bar {
+  background: var(--spinner-accent);
+}
+@keyframes notice-progress-travel {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 100% 0%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice-progress:indeterminate {
+    animation: none;
+  }
 }
 
 /* A KPress render failure: the document could not be rendered at all. */
@@ -6516,12 +6607,33 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* Inline code reads at the size of its containing text, including headings
-   and smaller table cells. Rendered diff blocks use the same prose container.
-   Code under pre keeps the code block's typography. */
+/* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
+   In the native PR Docs probe, equal x-height made two inline samples 5–7% wider
+   than the same text in prose. The scale stays relative to each code span's parent. */
+:root {
+  --inline-code-scale: 0.95;
+  --inline-code-font-size: calc(1em * var(--inline-code-scale));
+}
+
+/* In font-size, ex reads the parent's x-height. The ratio converts the optical
+   target to a font size and adjusts the monospace face to the same target. */
+@supports (font-size-adjust: 0.5) {
+  :root {
+    --inline-code-x-height-ratio: 0.5;
+    --inline-code-font-size: calc(
+      1ex *
+      var(--inline-code-scale) /
+      var(--inline-code-x-height-ratio)
+    );
+  }
+}
+
+/* Documents, messages, rendered diffs, and fallback Markdown share the
+   inline role. Code under pre uses the code block's typography. */
 .kpress-prose code:not(pre *),
 .md-body:not(.metabrowser-kpress-host) code:not(pre *) {
-  font-size: inherit;
+  font-size: var(--inline-code-font-size, inherit);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
 }
 
 /* A KPress document carries md-body as well as the host class. Scope the
@@ -6650,12 +6762,31 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding-inline: 0;
 }
 .structured-excerpt-panel {
+  /* Tree and Source use their own line height for the same visible line budget. */
+  --structured-excerpt-visible-lines: 32;
   padding-block-start: var(--nav-toolbar-gap);
 }
 /* Source joins the same panel inset as Values and Tree. */
 .structured-excerpt-panel .content-copy-wrap > pre.code-block {
   margin-block: 0;
   padding-block: 0;
+}
+/* Front matter keeps Source compact like Tree, with local scrolling in either
+   direction. The code owns the cap so 1lh uses its actual line height, including
+   KPress typography. The copy control stays on the non-scrolling wrapper. */
+.kpress-frontmatter .structured-excerpt-panel .content-copy-wrap > pre.code-block.source-excerpt {
+  max-width: 100%;
+}
+.kpress-frontmatter .structured-excerpt-panel pre.source-excerpt > code {
+  max-block-size: calc(var(--structured-excerpt-visible-lines) * 1lh);
+  overflow: auto;
+}
+.kpress-frontmatter .structured-excerpt-panel .source-excerpt-line {
+  white-space: pre;
+}
+.structured-excerpt-panel :is(.tree-viewport, .source-excerpt > code)[role="region"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .structured-values-notice {
   margin-block-end: var(--content-padding-y);

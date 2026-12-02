@@ -680,7 +680,7 @@ export function createRowReadiness(deps) {
     },
     /**
      * The rows the surface draws, in its order, of *rowsSource*'s list. An ask replaces the
-     * last; the read on its way goes on. An empty ask, as a hidden panel's, reads nothing more.
+     * last; the read on its way goes on. An empty ask, as a list's with no rows drawn, reads nothing more.
      */
     want,
     /**

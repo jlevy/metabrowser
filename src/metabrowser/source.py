@@ -16,6 +16,7 @@ new subject under a new generation and closes the one it replaced. Acquiring a
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
@@ -26,12 +27,13 @@ from typing import IO, TYPE_CHECKING, Protocol, runtime_checkable
 from strif import clean_alphanum_hash
 
 import metabrowser.paths_safe as paths_safe
-from metabrowser.content_errors import ContentReadError, ContentUnavailableError
+from metabrowser.content_errors import ContentReadError, ContentUnavailableError, SourceChangedError
 from metabrowser.gz_io import ArtifactCompressionError, ArtifactPath
 from metabrowser.inventory_engine.contract import canonical_inventory_path, native_inventory_path
 from metabrowser.paths_safe import _is_within, _relativize, register_root_callback
 
 if TYPE_CHECKING:
+    from metabrowser.directory_content import DirectoryReader
     from metabrowser.git.tree_source import GitRevisionSubject
 
 
@@ -219,9 +221,12 @@ class ContentRef:
     fingerprint: str
     stored_size: int | None
     reader: ContentReader = field(repr=False, compare=False)
+    lease: SourceLease | None = field(default=None, repr=False, compare=False)
 
 
 class ContentSource(Protocol):
+    def directory_reader(self) -> DirectoryReader: ...
+
     def resolve(self, identity: str) -> ContentHandle | None:
         """Resolve a canonical inventory identity, or None when it escapes."""
 
@@ -358,9 +363,18 @@ def _fingerprint_and_size(path: Path) -> tuple[str, int]:
     the two equal.
     """
 
-    stat = path.stat()
-    key = f"{path.name}-{stat.st_size}-{stat.st_mtime_ns}"
-    return clean_alphanum_hash(key, max_length=64), stat.st_size
+    status = path.stat()
+    return _filesystem_fingerprint(path.name, status), status.st_size
+
+
+def _filesystem_fingerprint(name: str, status: os.stat_result) -> str:
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        # NUL separates this representation from every native filename.
+        name = "\0" + os.fsencode(name).hex()
+    key = f"{name}-{status.st_size}-{status.st_mtime_ns}"
+    return clean_alphanum_hash(key, max_length=64)
 
 
 class FilesystemContentSource:
@@ -368,6 +382,17 @@ class FilesystemContentSource:
 
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
+        try:
+            status = self._root.stat()
+        except OSError:
+            self._root_identity = None
+        else:
+            self._root_identity = (status.st_dev, status.st_ino)
+
+    def directory_reader(self) -> DirectoryReader:
+        from metabrowser.filesystem_directory import FilesystemDirectoryReader
+
+        return FilesystemDirectoryReader(os.fsencode(self._root), self._root_identity)
 
     def resolve(self, identity: str) -> ContentHandle | None:
         native = native_inventory_path(identity)
@@ -506,6 +531,19 @@ class SourceLease:
     @property
     def held(self) -> bool:
         return self._held
+
+    def require_held(self) -> None:
+        if not self.held:
+            raise SourceChangedError("The captured source lease was released.")
+
+    async def read[T](self, operation: Awaitable[T]) -> T:
+        try:
+            result = await operation
+        except Exception:
+            self.require_held()
+            raise
+        self.require_held()
+        return result
 
     def release(self) -> None:
         self._held = False
@@ -844,7 +882,10 @@ async def resolve_content_container(
 async def stat_content(ref: ContentRef) -> ContentStat:
     """Logical size, change fingerprint, and logical extension for *ref*."""
 
-    return await ref.reader.stat()
+    if ref.lease is None:
+        return await ref.reader.stat()
+    ref.lease.require_held()
+    return await ref.lease.read(ref.reader.stat())
 
 
 async def read_content_window(ref: ContentRef, *, offset: int = 0, max_bytes: int) -> ContentWindow:
@@ -864,7 +905,10 @@ async def read_content_window(ref: ContentRef, *, offset: int = 0, max_bytes: in
         raise ValueError("content offset cannot be negative")
     if max_bytes < 0:
         raise ValueError("content read bound cannot be negative")
-    return await ref.reader.read_window(offset=offset, max_bytes=max_bytes)
+    if ref.lease is None:
+        return await ref.reader.read_window(offset=offset, max_bytes=max_bytes)
+    ref.lease.require_held()
+    return await ref.lease.read(ref.reader.read_window(offset=offset, max_bytes=max_bytes))
 
 
 def _sync_filesystem_subject() -> None:

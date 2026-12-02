@@ -42,7 +42,7 @@ Open a long Markdown file with a table of contents in the built-in browser.
 
 - The document card border starts at the leftmost tab’s outer edge.
   In Source, check the pane gutter and the line-number column.
-- At a preview width of 75 rem or more, the table of contents sits to the right of the
+- At a preview width of 70 rem or more, the table of contents sits to the right of the
   prose, and a heading link follows.
   A thumbnail and a wide table sit where they should beside the rail.
 - Narrow the preview through tablet and phone widths.

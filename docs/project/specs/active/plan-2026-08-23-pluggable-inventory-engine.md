@@ -1,12 +1,16 @@
 # Feature: Pluggable Inventory Engine
 
-**Date:** 2026-08-23 (last updated 2026-11-14)
+**Date:** 2026-08-23 (last updated 2026-12-01)
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
-**Status:** Phase 1, the Python reference provider, shipped in v0.10.0 through #74, #99,
-and #101. Phase 2, the fdu provider (`mb-hej8`), is planned; its native adoption gates
-are `mb-6o0l`, `mb-iyu7`, and `mb-l2eh`.
+**Status:** Superseded on 2026-12-01 by
+[Rebuild the Swappable Inventory Backend on fdu](plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+for everything not yet built, Phase 2 included; the text below is the plan as it was.
+Phase 1, the Python reference provider, shipped in v0.10.0 through #74, #99, and #101.
+Phase 2, the fdu provider (`mb-hej8`), was not built as planned here; the adoption gates
+it named, `mb-6o0l`, `mb-iyu7`, and `mb-l2eh`, are still open beads, and the rebuild
+plan’s Open Question 7 says where each now belongs.
 
 ## Overview
 

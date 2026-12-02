@@ -755,6 +755,7 @@ def test_optional_native_stack_state_is_shared_and_owned() -> None:
         "disposal": True,
         "lateOwnerGuard": True,
         "initialFailureRetry": True,
+        "hiddenReadAhead": True,
     }
 
 
@@ -1006,7 +1007,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "cachedPastPartialCohort": 24,
         "cachedAfterReconnect": 24,
         "completedBeforeDisconnect": 8,
-        "backgroundRequestsAfterCompletion": 17,
+        "backgroundRequestsAfterCompletion": 18,
         # A batch no answer ever comes for: each lane passes over it after two attempts,
         # 1 s apart, which once stalled at 8 of 24 rows. The walk returns to it after its
         # pass once its 30 s have passed: at 41 s, not at the visible lane's 34 s.
@@ -1048,12 +1049,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
     another; an unanswered ask holds up none of the reader's reads."""
 
     facts = run_session("github-pulls-files-prefetch-behavior.js")
-    assert facts["asksBeforeDwell"] == 0
+    # Rows landed on are asked for at once; rows scrolled to once they stay put.
+    assert facts["scrolled"] == {"asksBeforeDwell": 0, "asks": 1}
     # A drawn stack's members whose lists its change line waits for take the last places,
     # and each list the lane refreshes reaches the stack lines (review B of #484, B1, B2).
     assert facts["stackAsk"][-4:] == [9001, 9002, 9003, 9004]
     assert sorted(facts["listedForStacks"]) == sorted(facts["stackAsk"])
-    assert facts["visibleAsk"]["afterMs"] == 500
+    assert facts["visibleAsk"]["afterMs"] == 0
     assert len(facts["visibleAsk"]["files"]) == 16
     assert facts["restedAsk"] == {"afterMs": 0, "first": 89}
     assert all(entry.endswith(" by prefetch") for entry in facts["listed"])
@@ -1069,6 +1071,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
         "refreshAsks": 1,
         "githubReads": ["reader"],
     }
+    # A pick reads ahead the rows its reveal draws, REVEAL_ROWS each side, picked row first.
+    assert facts["revealAsk"] == {
+        "first": facts["revealAsk"]["first"],
+        "count": 25,
+        "aroundPicked": True,
+    }
+    assert facts["revealUnknown"] == []
     assert facts["belowFloor"] == {"asks": 1, "githubReads": 0}
     assert facts["afterFloor"] == {"asks": 1, "firstRead": 97}
     behind = facts["behindMetadata"]
@@ -1114,5 +1123,13 @@ def test_background_freshness_asks_only_while_visible_and_names_one_fetch_age() 
     assert facts["pendingFreshness"] is None
     assert facts["headMoved"] == "New commits were pushed; updating."
     assert facts["headStill"] is None
-    assert facts["breathingWhileRead"] == [111] and facts["breathingAfter"] == []
+    assert facts["breathingWhileRead"] == [] and facts["breathingAfter"] == []
     assert facts["breathingOffline"] == []
+
+
+def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
+    """The Pulls tab's warmer reads the front page of a guided pull request (mb-8x43): once
+    for the document, and only for a record whose description carries a guide."""
+
+    facts = run_session("github-warm-guide-behavior.js")
+    assert facts["asked"] == ["/api/plugin/github/guided-review?number=7&step=1"]

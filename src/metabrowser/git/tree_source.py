@@ -65,6 +65,7 @@ from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol, cast
 
 from metabrowser.content_errors import ContentUnavailableError
+from metabrowser.directory_content import DirectoryReader, PathParts, _DirectoryRecord
 from metabrowser.git.process import (
     BATCH_OBJECT_POLICY,
     GIT_DISABLE_MAILMAP_ARGS,
@@ -1129,6 +1130,18 @@ def _index_blob_records(payload: bytes) -> list[tuple[bytes, str]] | None:
 
 
 def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[GitTreeEntry, ...]:
+    entries, _ = _parse_tree_prefix(payload, parent=parent, oid=oid, limit=None)
+    return entries
+
+
+def _parse_tree_prefix(
+    payload: bytes,
+    *,
+    parent: GitPath,
+    oid: str,
+    limit: int | None,
+    match: bytes | None = None,
+) -> tuple[tuple[GitTreeEntry, ...], bool]:
     """Children of one raw tree object: ``<mode> <name>NUL<binary oid>`` records.
 
     The object format fixes the binary width, so it comes from the tree's own
@@ -1139,12 +1152,16 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
     entries: list[GitTreeEntry] = []
     offset = 0
     length = len(payload)
-    while offset < length:
+    while offset < length and (limit is None or len(entries) < limit):
         space = payload.find(b" ", offset)
         nul = -1 if space < 0 else payload.find(b"\x00", space + 1)
         end = nul + 1 + oid_bytes
         if space < 0 or nul < 0 or end > length:
             raise GitBatchProtocolError("tree object record is truncated")
+        name = payload[space + 1 : nul]
+        if match is not None and name != match:
+            offset = end
+            continue
         mode = payload[offset:space].decode("ascii", errors="replace").zfill(6)
         if len(mode) != 6 or not mode.isdigit():
             raise GitBatchProtocolError("tree object record has an invalid mode")
@@ -1152,7 +1169,7 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
             "tree" if mode == "040000" else "commit" if mode == "160000" else "blob"
         )
         try:
-            path = parent.child(payload[space + 1 : nul])
+            path = parent.child(name)
         except GitPathError as exc:
             raise GitBatchProtocolError("tree object record has an invalid name") from exc
         entries.append(
@@ -1160,7 +1177,7 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
         )
         offset = end
     entries.sort(key=_tree_entry_name)
-    return tuple(entries)
+    return tuple(entries), offset == length
 
 
 class GitTreeSource:
@@ -1269,6 +1286,66 @@ class GitTreeSource:
             raise GitObjectUnavailableError(entry.path.to_wire() or entry.oid)
         return await self._list_tree_oid(entry.oid, parent_path=entry.path)
 
+    def directory_reader(self) -> DirectoryReader:
+        return _GitDirectoryReader(self)
+
+    async def directory_entry(
+        self, path: GitPath, *, anchor: GitTreeEntry | None = None
+    ) -> GitTreeEntry | None:
+        root = GitTreeEntry(GitPath.root(), "040000", "tree", self._root_tree_oid)
+        entry = (
+            anchor
+            if anchor is not None
+            and path.segments[: len(anchor.path.segments)] == anchor.path.segments
+            else root
+        )
+        for name in path.segments[len(entry.path.segments) :]:
+            if not entry.is_tree:
+                return None
+            cached = self._trees.get(entry.oid)
+            wanted = entry.path.child(name)
+            if cached is not None:
+                child = cached.child(wanted)
+            else:
+                async with self._pool.checkout() as reader:
+                    payload = await reader.read_tree(entry.oid)
+                matches, _ = await asyncio.to_thread(
+                    _parse_tree_prefix,
+                    payload,
+                    parent=entry.path,
+                    oid=entry.oid,
+                    limit=1,
+                    match=name,
+                )
+                sized = await self._attach_blob_sizes(matches)
+                child = sized[0] if sized else None
+            if child is None:
+                return None
+            entry = child
+        return entry
+
+    async def list_tree_prefix(
+        self, parent: GitTreeEntry | None, *, max_entries: int
+    ) -> tuple[tuple[GitTreeEntry, ...], bool]:
+        """List at most the remaining names, without sizing or caching a whole wide tree.
+
+        The raw tree is authenticated under the batch object's existing byte limit.
+        Only the returned prefix is decoded and queried for blob sizes.
+        """
+        if max_entries < 0 or (parent is not None and not parent.is_tree):
+            raise ValueError("expected a directory and a nonnegative entry limit")
+        oid = self._root_tree_oid if parent is None else parent.oid
+        path = GitPath.root() if parent is None else parent.path
+        cached = self._trees.get(oid)
+        if cached is not None and len(cached.entries) <= max_entries:
+            return cached.listed_under(path), True
+        async with self._pool.checkout() as reader:
+            payload = await reader.read_tree(oid)
+        entries, complete = await asyncio.to_thread(
+            _parse_tree_prefix, payload, parent=path, oid=oid, limit=max_entries
+        )
+        return await self._attach_blob_sizes(entries), complete
+
     async def read_blob(self, path: GitPath) -> bytes:
         entry = await self.resolve_path(path)
         if entry is None or not entry.is_blob:
@@ -1310,6 +1387,9 @@ class GitTreeSource:
         # extension comes from the resolved leaf, which is what a kind check
         # has to see. The size is the one its tree listing attached, which is
         # absent only for a blob the store does not hold.
+        return self._blob_ref(path, entry)
+
+    def _blob_ref(self, path: GitPath, entry: GitTreeEntry) -> ContentRef:
         return ContentRef(
             identity=path.to_wire(),
             logical_ext=blob_logical_ext(entry.path),
@@ -1615,6 +1695,44 @@ def blob_logical_ext(path: GitPath) -> str:
     if not path.segments:
         return ""
     return Path(display_segment(path.segments[-1])).suffix.lower()
+
+
+@dataclass(frozen=True, slots=True)
+class _GitDirectoryReader:
+    source: GitTreeSource
+    anchor: GitTreeEntry | None = None
+
+    def parse(self, identity: str) -> PathParts | None:
+        try:
+            return GitPath.from_wire(identity).segments
+        except GitPathError:
+            return None
+
+    def identity(self, parts: PathParts) -> str:
+        return GitPath(parts).to_wire()
+
+    async def lookup(self, parts: PathParts) -> _DirectoryRecord | None:
+        entry = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
+        return self._record(entry) if entry is not None else None
+
+    async def list_entries(
+        self, parts: PathParts, max_entries: int
+    ) -> tuple[tuple[_DirectoryRecord, ...], bool]:
+        parent = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
+        if parent is None or not parent.is_tree:
+            raise GitObjectUnavailableError(self.identity(parts))
+        children, complete = await self.source.list_tree_prefix(parent, max_entries=max_entries)
+        return tuple(self._record(entry) for entry in children), complete
+
+    def _record(self, entry: GitTreeEntry) -> _DirectoryRecord:
+        name = entry.path.segments[-1] if entry.path.segments else b""
+        if entry.is_tree:
+            return _DirectoryRecord(
+                name, "directory", reader=_GitDirectoryReader(self.source, entry)
+            )
+        if entry.mode in ("100644", "100755"):
+            return _DirectoryRecord(name, "file", self.source._blob_ref(entry.path, entry))
+        return _DirectoryRecord(name, "other")
 
 
 @dataclass(frozen=True, slots=True)

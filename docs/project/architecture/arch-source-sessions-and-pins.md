@@ -121,6 +121,15 @@ subject kind.
   `tests/test_plugin_content_reader.py` pins them against
   `git_content_failure_response`.
 
+A `DirectoryRef` adds a bounded shallow listing and root-contained relative resolution
+to this contract. Both providers supply exact names and canonical identities, including
+escaped Git names. Directory-derived reads stay on the captured `SourceSession`. A lease
+check on result and failure prevents a plugin request from publishing a response after
+its source has been replaced.
+Git enforces the raw tree-object bound and limits the decoded listing prefix.
+Directory-relative filesystem opens verify the captured root, avoid following links, and
+verify file fingerprints before and after the read.
+
 `resolve_path`, `resolve_directory`, `served_root`, and `open_content` are
 filesystem-only and raise `UnsupportedSourceCapabilityError` on a subject with no
 filesystem root. These calls add to the Python helper surface and leave the browser SDK

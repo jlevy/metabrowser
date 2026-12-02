@@ -220,11 +220,11 @@ def test_plugins_format_numbers_with_the_sdk() -> None:
 ALERT_ROLE = re.compile(
     r"""role=["']alert["']|["']role["']\s*,\s*["']alert["']|role:\s*["']alert["']"""
 )
-# A class assignment, as markup, `className =`, or `setAttribute("class", ...)`, whose value has
+# A class assignment, as markup, an attribute object, `className =`, or `setAttribute`, with
 # the `notice` word, or `setStatusNotice(el, ...)`, which sets it: a variable or a comment
 # named `notice` does not count.
 NOTICE_CLASS = re.compile(
-    r"""setStatusNotice\(|(?:class(?:Name)?\s*=\s*|setAttribute\(\s*["']class["']\s*,\s*)\\?["'\x60][^"'\x60]*"""
+    r"""setStatusNotice\(|(?:class(?:Name)?\s*(?:=|:)\s*|setAttribute\(\s*["']class["']\s*,\s*)\\?["'\x60][^"'\x60]*"""
     r"""(?<![\w-])notice(?![\w-])"""
 )
 ERROR_SEVERITY = re.compile(

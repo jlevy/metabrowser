@@ -499,8 +499,7 @@ function bodySession(page, pending, current, notLinear, left) {
       step,
       do: action.do === "mount" ? `mount ${action.tab}` : action.do,
       ...(action.file ? { file: action.file } : {}),
-      ...(action.text ? { text: action.text } : {}),
-      ...(action.retry ? { retry: true } : {}),
+      ...(action.notices ? { messages: action.notices } : {}),
       drawn: body.drawn === current.comparison ? "current" : body.drawn ? "other" : null,
       // The body's column, a pull request's (`bodyInColumn`): the reading column but for a
       // drawn Docs or Changes.
@@ -1027,6 +1026,68 @@ async function main() {
     unknown: page.absentText("something_new"),
   };
 
+  const activePending = {
+    ...pending,
+    members: pending.members.map((member) => ({ ...member, fetching: member.number === 8 })),
+  };
+  const drawnBody = page.bodyAnswered(page.NO_BODY, current, true, []);
+  const sixMissing = { ...current, lacking: [218, 222, 224, 225, 226, 227] };
+  const activity = {
+    waiting: page.bodyPlan(page.NO_BODY, pending, "changes", []).action,
+    fetching_and_waiting: page.bodyPlan(page.NO_BODY, activePending, "changes", []).action,
+    fetching_and_failed: page.statusNotices(activePending, drawnBody, null, [10], true),
+    offline: page.statusNotices(activePending, drawnBody, null, [10], true, false),
+    unreadable: page.statusNotices(activePending, drawnBody, page.UNREADABLE, [10], true),
+    six_omissions: page.statusNotices(
+      sixMissing,
+      page.bodyAnswered(page.NO_BODY, sixMissing, true, []),
+      null,
+      [],
+      true,
+    ),
+  };
+  const oldMissing = { ...current, lacking: [7] };
+  const newMissing = { ...left, lacking: [8] };
+  const retainedBody = page.bodyAnswered(page.NO_BODY, oldMissing, true, []);
+  const omissionStates = [
+    ["pending", pending],
+    [
+      "held",
+      { ...newMissing, pending: [10], moved: { since: current.comparison.key, members: [] } },
+    ],
+    ["offered", newMissing],
+    ["absent", notLinear],
+  ];
+  activity.retained_omissions = omissionStates.map(([step, envelope]) => {
+    const nextBody = page.bodyAnswered(retainedBody, envelope, true, []);
+    const notices = page.statusNotices(envelope, nextBody, null, [], true);
+    assert.deepEqual(notices.find((notice) => notice.kind === "lacking")?.pulls, [7]);
+    return { step, notices };
+  });
+  const takenBody = page.bodyTaken(retainedBody, newMissing);
+  activity.accepted_omissions = page.statusNotices(newMissing, takenBody, null, [], true);
+  assert.deepEqual(
+    activity.accepted_omissions.find((notice) => notice.kind === "lacking")?.pulls,
+    [8],
+  );
+  activity.expired_with_failure = page.statusNotices(
+    { ...newMissing, moved: null, pending: [8, 10], members: activePending.members },
+    retainedBody,
+    null,
+    [10],
+    true,
+  );
+  assert.ok(activity.expired_with_failure.some((notice) => notice.action === "take"));
+  assert.ok(activity.expired_with_failure.some((notice) => notice.action === "retry"));
+  assert.ok(activity.expired_with_failure.every((notice) => !notice.loading && !notice.delayed));
+
+  for (const notices of [activity.offline, activity.unreadable]) {
+    assert.ok(
+      notices.every((notice) => !notice.loading),
+      "unconfirmed activity has no progress",
+    );
+  }
+
   const delays = {
     pending_visible: page.pollDelay(pending, true, true),
     pending_none_asked: page.pollDelay(pending, true, false),
@@ -1054,6 +1115,7 @@ async function main() {
         guide_current,
         changes,
         notices,
+        activity,
         caught_up,
         reader_keys,
         header,

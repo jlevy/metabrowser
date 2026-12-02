@@ -246,6 +246,8 @@ def test_the_exit_path_kills_live_groups_and_skips_reaped_ones(
         monkeypatch.setattr(process_module.os, "killpg", recording_killpg)
         kill_live_process_groups()
         monkeypatch.setattr(process_module.os, "killpg", real_killpg)
+        await process_module.complete_process_group(hanging)
+        await process_module.complete_process_group(finished)
         await hanging.wait()
         assert finished.pid not in signalled
         return signalled
@@ -256,7 +258,7 @@ def test_the_exit_path_kills_live_groups_and_skips_reaped_ones(
         assert _gone_within(helper), "the forked helper outlived the exit path"
     finally:
         _kill_leftover(helper)
-    assert len(signalled) == 1
+    assert len(signalled) == (0 if sys.platform == "darwin" else 1)
 
 
 # ── A stop while a group is starting ──────────────────────────────────────
@@ -645,6 +647,7 @@ def _group_gone_within(pgid: int, seconds: float = 5.0) -> bool:
     return False
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Darwin admits the guardian before fork")
 @pytest.mark.usefixtures("fresh_stop")
 def test_a_spawn_that_registers_during_the_first_look_is_still_killed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -720,6 +723,9 @@ def test_a_spawn_that_registers_during_the_first_look_is_still_killed(
     assert lock_free, "the fetch lock outlived the stop"
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="Darwin uses a lifeline instead of a PID snapshot"
+)
 @pytest.mark.parametrize("entry", ["registered", "registered-reaped", "unregistered"])
 @pytest.mark.usefixtures("fresh_stop")
 def test_a_child_reaped_after_the_listing_is_never_signalled(
@@ -808,6 +814,7 @@ def _held_git_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> bool
             run_git(_alias_args(pid_file), cwd=tmp_path, policy=ACQUISITION_POLICY)
         )
         await held_until(held.started, 30)
+        await asyncio.to_thread(_wait_for_pid, pid_file)
         process_module.stop_process_groups()
         killed = await asyncio.to_thread(_group_gone_within, held.procs[0].pid)
         if not killed:
@@ -904,7 +911,8 @@ def test_gh_is_known_by_the_file_it_runs(tmp_path: Path, monkeypatch: pytest.Mon
 
     target = _gh_link(tmp_path, monkeypatch)
     asyncio.run(gh_module._run(["--version"], timeout_s=20, max_bytes=1 << 16))
-    assert os.path.realpath(target) in process_module._GROUP_STOP.programs
+    if sys.platform != "darwin":
+        assert os.path.realpath(target) in process_module._GROUP_STOP.programs
 
 
 @pytest.mark.usefixtures("fresh_stop")
@@ -930,7 +938,8 @@ def test_an_absolute_launch_needs_no_current_directory(
         os.getcwd()
     completed = asyncio.run(gh_module._run(["--version"], timeout_s=20, max_bytes=1 << 16))
     assert completed.returncode == 0
-    assert os.path.realpath(target) in process_module._GROUP_STOP.programs
+    if sys.platform != "darwin":
+        assert os.path.realpath(target) in process_module._GROUP_STOP.programs
 
 
 def _apple_git() -> str | None:
@@ -957,10 +966,9 @@ def test_a_stop_knows_apple_git_by_the_tool_its_shim_runs(
 
     Within milliseconds the kernel names that Git, not ``/usr/bin/git``, so a stop that
     knew only the launch file would leave a stuck start of it once the shim had handed
-    over. The spawn records the tool ``xcrun`` finds as well.
+    over. Darwin retains the session across this exec.
     """
 
-    tool = os.path.realpath(_apple_git() or "")
     monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}{os.environ['PATH']}")
     assert process_module.git_executable() == "/usr/bin/git"
     held = _HeldSpawn(monkeypatch)
@@ -972,10 +980,7 @@ def test_a_stop_knows_apple_git_by_the_tool_its_shim_runs(
         )
         await held_until(held.started, 30)
         pid = held.procs[0].pid
-        deadline = time.monotonic() + 10
-        while process_module.executable(pid) != tool:
-            assert time.monotonic() < deadline, "the shim never handed over"
-            await asyncio.sleep(0.01)
+        await asyncio.to_thread(_wait_for_pid, pid_file)
         process_module.stop_process_groups()
         killed = await asyncio.to_thread(_group_gone_within, pid)
         if not killed:
@@ -987,66 +992,232 @@ def test_a_stop_knows_apple_git_by_the_tool_its_shim_runs(
     assert asyncio.run(asyncio.wait_for(scenario(), timeout=50))
 
 
-class _FakeXcrun:
-    """``subprocess.run`` with ``/usr/bin/xcrun`` answering from a script, in turn.
+# The alias's foreground interpreter forks a child and exits. Its child keeps the
+# output pipes and fetch lock open, waits for proof of the original Git's reap, then
+# forks the final helper. The server never learns that helper's PID.
+_FORK_AFTER_REAP = """
+import os, sys, time
+from pathlib import Path
 
-    An answer is the path ``xcrun --find`` prints, or ``None`` for a lookup that times
-    out. Any other command runs for real.
-    """
+root = Path(sys.argv[1])
+if os.fork():
+    os._exit(0)
+while not (root / "leader-reaped").exists():
+    time.sleep(0.005)
+if os.fork():
+    os._exit(0)
+(root / "late-helper.tmp").write_text(str(os.getpid()))
+os.replace(root / "late-helper.tmp", root / "late-helper")
+while not (root / "release").exists():
+    time.sleep(0.05)
+"""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, answers: list[Path | None]) -> None:
-        self.answers = answers
-        self.calls = 0
-        real_run = subprocess.run
+_REAPED_GROUP_DRIVER = """
+import asyncio, fcntl, os, shlex, sys
+from pathlib import Path
+from unittest.mock import patch
+from metabrowser.git import process
 
-        def run(args: Any, *rest: Any, **kwargs: Any) -> Any:
-            if not (isinstance(args, list) and args[:1] == ["/usr/bin/xcrun"]):
-                return real_run(args, *rest, **kwargs)
-            self.calls += 1
-            answer = self.answers.pop(0)
-            if answer is None:
-                raise subprocess.TimeoutExpired(args, 2.0)
-            return subprocess.CompletedProcess(args, 0, stdout=f"{answer}\n", stderr="")
+async def main():
+    root = Path(sys.argv[1])
+    lock = os.open(root / "fetch.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    alias = "alias.late=!" + shlex.join([sys.executable, str(root / "forker.py"), str(root)])
+    spawned = asyncio.Future()
+    original = process.spawn_git_process
+    async def observe(*args, **kwargs):
+        proc = await original(*args, **kwargs)
+        spawned.set_result(proc)
+        return proc
+    with patch.object(process, "spawn_git_process", observe):
+        run = asyncio.create_task(process.run_git(["-c", alias, "late"], cwd=root,
+                                  policy=process.ACQUISITION_POLICY, pass_fds=(lock,)))
+        proc = await spawned
+    os.close(lock)
+    while proc.returncode is None:
+        await asyncio.sleep(0.005)
+    assert proc.returncode == 0
+    (root / "leader-reaped").write_text(str(proc.pid))
+    while not (root / "late-helper").exists():
+        await asyncio.sleep(0.005)
+    if sys.argv[2] == "hard-exit":
+        os._exit(37)
+    run.cancel()
+    try:
+        await run
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("the acquisition did not cancel")
 
-        monkeypatch.setattr(subprocess, "run", run)
-        # Whatever an earlier lookup kept, this test starts without it.
-        cache_clear = getattr(process_module._apple_shim_tool, "cache_clear", None)
-        if callable(cache_clear):
-            cache_clear()
-        monkeypatch.setattr(process_module, "_SHIM_TOOLS", {}, raising=False)
+asyncio.run(asyncio.wait_for(main(), timeout=25))
+"""
 
 
-def _developer_git(tmp_path: Path, name: str) -> Path:
-    git = tmp_path / name / "usr" / "bin" / "git"
-    git.parent.mkdir(parents=True)
-    git.write_text("", encoding="utf-8")
-    return git
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin session guardian")
+@pytest.mark.parametrize("stop", ["normal-cleanup", "hard-exit"])
+def test_a_peer_born_after_git_is_reaped_loses_its_lock(tmp_path: Path, stop: str) -> None:
+    """A saved PGID cannot authorize this kill. Only the guardian still pins the session."""
+    (tmp_path / "forker.py").write_text(_FORK_AFTER_REAP, encoding="utf-8")
+    lock = tmp_path / "fetch.lock"
+    peer_file = tmp_path / "late-helper"
+    sibling = subprocess.Popen(["/bin/sleep", "120"], start_new_session=True)
+    try:
+        driver = subprocess.run(
+            [sys.executable, "-c", _REAPED_GROUP_DRIVER, str(tmp_path), stop],
+            capture_output=True,
+            timeout=35,
+            check=False,
+        )
+        assert driver.returncode == (37 if stop == "hard-exit" else 0), driver.stderr
+        leader = int((tmp_path / "leader-reaped").read_text())
+        peer = int(peer_file.read_text())
+        assert _gone_within(peer), "a peer born after Git was reaped survived"
+        assert _lock_free_within(lock)
+        assert sibling.poll() is None
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(leader, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                pass  # A zombie-only group still exists on Darwin.
+            assert time.monotonic() < deadline, "the original group still exists"
+            time.sleep(0.01)
+    finally:
+        sibling.kill()
+        sibling.wait()
+        (tmp_path / "release").touch()
 
 
-def test_the_shim_tool_follows_a_changed_default_developer_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With no ``DEVELOPER_DIR``, the shim runs the system's selection, which
-    ``xcode-select -s`` may change while the server runs; each lookup asks again.
-    Before, the first answer was kept for the process."""
+_STREAMING_EXIT_DRIVER = """
+import asyncio, os, shlex, sys
+from pathlib import Path
+from metabrowser.git.process import ACQUISITION_POLICY, spawn_git_process, terminate_git_process
 
-    first, second = _developer_git(tmp_path, "A"), _developer_git(tmp_path, "B")
-    _FakeXcrun(monkeypatch, [first, second])
-    assert process_module._apple_shim_tool("git", None) == os.path.realpath(first)
-    assert process_module._apple_shim_tool("git", None) == os.path.realpath(second)
+async def main():
+    root = Path(sys.argv[1])
+    ready = root / "helper"
+    go = root / "go"
+    alias = "alias.stream=!sleep 120 & echo $! > " + shlex.quote(str(ready))
+    alias += "; while [ ! -f " + shlex.quote(str(go)) + " ]; do sleep 0.01; done"
+    proc = await spawn_git_process(["-c", alias, "stream"], cwd=root, policy=ACQUISITION_POLICY)
+    try:
+        while not ready.exists() or not ready.read_text().strip():
+            await asyncio.sleep(0.005)
+        helper = int(ready.read_text())
+        assert os.getpgid(helper) == proc.pid
+        # Register the wait and both pipe drains while the foreground Git is
+        # still alive. Its background child inherits both write ends.
+        waiting = asyncio.gather(proc.wait(), proc.stdout.read(), proc.stderr.read())
+        await asyncio.sleep(0)
+        go.touch()
+        status, stdout, stderr = await asyncio.wait_for(waiting, 5)
+        assert status == 0, (status, stdout, stderr)
+        async with asyncio.timeout(5):
+            while True:
+                try:
+                    os.kill(helper, 0)
+                except ProcessLookupError:
+                    break
+                await asyncio.sleep(0.005)
+    finally:
+        await terminate_git_process(proc)
+
+asyncio.run(asyncio.wait_for(main(), 20))
+"""
 
 
-def test_a_failed_shim_lookup_is_tried_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A lookup that times out is not kept, so a later spawn can still know the tool.
-    An explicit developer directory's answer, once found, is kept. Before, the failure
-    was kept for the process."""
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin kernel leader-exit notification")
+def test_a_normal_streaming_wait_ends_when_a_helper_inherits_the_pipes(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _STREAMING_EXIT_DRIVER, str(tmp_path)],
+        capture_output=True,
+        timeout=25,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
-    tool = _developer_git(tmp_path, "Explicit")
-    xcrun = _FakeXcrun(monkeypatch, [None, tool])
-    developer_dir = str(tmp_path / "Explicit")
-    assert process_module._apple_shim_tool("git", developer_dir) is None
-    assert process_module._apple_shim_tool("git", developer_dir) == os.path.realpath(tool)
-    assert process_module._apple_shim_tool("git", developer_dir) == os.path.realpath(tool)
-    assert xcrun.calls == 2
+
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin exec-status protocol")
+@pytest.mark.parametrize("mode", ["missing", "denied", "invalid"])
+def test_guarded_exec_preserves_the_target_error(tmp_path: Path, mode: str) -> None:
+    import errno
+
+    tool = tmp_path / "tool"
+    expected = {"missing": errno.ENOENT, "denied": errno.EACCES, "invalid": errno.ENOEXEC}[mode]
+    if mode != "missing":
+        tool.write_text("invalid executable format", encoding="utf-8")
+        tool.chmod(0o755 if mode == "invalid" else 0o644)
+    with pytest.raises(OSError) as error:
+        asyncio.run(
+            process_module.spawn_tool(
+                (str(tool),),
+                own_group=True,
+                cwd=tmp_path,
+                env=os.environ,
+                stdin=None,
+            )
+        )
+    assert error.value.errno == expected
+    assert not process_module._GROUP_STOP.guardians
+
+
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin guardian output disposal")
+def test_abandoning_output_after_normal_guardian_cleanup_closes_paused_pipe(tmp_path: Path) -> None:
+    from metabrowser.git import darwin_group
+
+    async def scenario() -> None:
+        # A small reader limit makes a finite write fill asyncio's buffer but
+        # fit in the kernel pipe, so the tool can exit without a reader.
+        guard = darwin_group.Guardian()
+        proc = await guard.start(
+            (sys.executable, "-c", "import os;os.write(1, b'x' * 12288)"),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            limit=1024,
+            cwd=tmp_path,
+        )
+        guard.release_on_exit(proc)
+        async with asyncio.timeout(5):
+            while guard.proc is not None:  # noqa: ASYNC110 - observe natural completion
+                await asyncio.sleep(0.005)
+        assert proc.stdout is not None
+        assert not proc.stdout.at_eof(), "buffered bytes are still the streaming caller's"
+        await process_module.terminate_git_process(proc)
+        assert proc.stdout.at_eof(), "explicit abandonment must release the retained pipe"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.macos_tier
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin guardian protocol descriptors")
+def test_closed_lock_fd_cannot_become_the_guardians_lifeline(tmp_path: Path) -> None:
+    import errno
+
+    async def scenario() -> None:
+        # The guardian's first pipe will reuse this pair. The supplied write
+        # number no longer belongs to the caller: the tool must never receive it.
+        read, stale = os.pipe()
+        os.close(read)
+        os.close(stale)
+        marker = tmp_path / "executed"
+        with pytest.raises(OSError) as error:
+            await process_module.spawn_tool(
+                (sys.executable, "-c", "from pathlib import Path; Path('executed').touch()"),
+                own_group=True,
+                cwd=tmp_path,
+                env=os.environ,
+                stdin=None,
+                pass_fds=(stale,),
+            )
+        assert error.value.errno == errno.EBADF
+        assert not marker.exists()
+        assert not process_module._GROUP_STOP.guardians
+
+    asyncio.run(scenario())

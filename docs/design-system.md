@@ -341,7 +341,7 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | Inherits the containing text’s size | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
 | Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -366,11 +366,12 @@ blocks from `--kpress-host-font-size-base` on `:root`. Its graded families prese
 size differences among these contexts.
 The Contents label uses `--label-font-size` to match app labels.
 
-Inline code inherits the computed size of the text around it and uses the shared
-monospace face. A heading keeps its scale even when an identifier is nested in a link,
-and code in a table cell follows the cell’s text.
-The same rule applies to rendered Markdown in comparisons, commit bodies, and plugin
-prose.
+Inline code uses the shared monospace face and follows the surrounding text’s x-height,
+the height of a lowercase x. The shared `--inline-code-scale` in `static/styles.css`
+keeps fixed-width glyphs slightly smaller than the text around them.
+Code follows the size of its heading, paragraph, or table cell, including inside a link.
+The same rule applies to rendered Markdown in pull request descriptions, comparisons,
+commit bodies, and plugin prose.
 
 Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
 same token and line-height as the rendered rows, so deferred mounting reserves the
@@ -658,7 +659,7 @@ themselves, under a toggle above its Diff summary.
 | Author | The [actor identity](#actor-identity) | The actor identity and its sentence, “wants to merge 2 commits” | Every member’s author, each once, and the sentence, “want to merge 12 commits”, or every merger’s once all are merged |
 | Where it lives | The revision, its copy button, and its refs | The branches, head → base | The top member’s head → the stack’s base |
 | Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …” and Browse code, and at the end the stack chip’s slot | A state badge for each state a member is in, “2 Pulls Open”, then “Last opened 3d ago · Last update 1h ago” |
-| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; the status line, while it has something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
+| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; boxed status notices, while there is something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
 | Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” | “12 commits · 4 files changed · 2.1 MB compressed (7.0 MB raw diff)”, the commits and sizes of the members the top contains, and the files of the stack’s combined comparison |
 | Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison | The last line, drawn from the stack’s comparison |
 | Under the header | The description, a card | The tab bar | The tab bar |
@@ -1118,8 +1119,10 @@ Metabrowser requests KPress’s normalized TOC collapse depth `1`, which keeps t
 top-level section spine visible and lets scroll-follow open the active deeper branch.
 At KPress’s wide document band, the docked TOC is a borderless rail with a hidden but
 scrollable scrollbar.
+The docked rail fades in with the shared reveal motion.
 The narrow overlay drawer keeps its border and visible scrollbar so it remains distinct
 from the document it covers.
+The drawer and its backdrop open and close with the shared disclosure timing.
 
 The overlay’s toggle belongs to its document.
 It fades in once the pane has scrolled past KPress’s threshold and the reader has
@@ -1883,6 +1886,14 @@ Markdown Frontmatter starts open in Values.
 Its tab bar sits close to the heading and leaves the same space before the content in
 Values, Tree, and Source.
 The bar uses the same divider as the Values table rows.
+Tree and Source fit short front matter to its content.
+Their panes scroll vertically when the content exceeds
+`--structured-excerpt-visible-lines` in `src/metabrowser/static/styles.css`. Tree opens
+the document root and budgets initial nested expansion so fields can be scanned at a
+glance. Tree rows fit the pane width.
+Source preserves the original line breaks and scrolls long lines within its pane.
+The scroll pane takes keyboard focus and uses the shared inset focus ring.
+
 Diagnostics starts collapsed and uses the same field and value table styling as
 Frontmatter. These defaults are not saved as user preferences.
 
@@ -4185,11 +4196,12 @@ A Guided Review reference uses the wider row’s field order and has no readines
 The row’s accessible name includes the verdict after the state icon.
 
 A row is read in one request for the rows a surface draws, when the browser is idle and
-behind any comparison a page is reading, from the cache alone, as a row’s change line
-is. Its answer is kept for the document, the server’s alone, with the head and the state
-it judged and nothing of the surface that asked, so a remounted Pulls tab and a stack
-menu draw what the list read in their first paint, every surface that draws a pull
-request holds one answer of it, and one read settles it for all.
+behind any comparison a page is reading, from the cache alone: its slot shows no
+placeholder, unlike a row’s change line, which is read as it is drawn.
+Its answer is kept for the document, the server’s alone, with the head and the state it
+judged and nothing of the surface that asked, so a remounted Pulls tab and a stack menu
+draw what the list read in their first paint, every surface that draws a pull request
+holds one answer of it, and one read settles it for all.
 A verdict is drawn only beside the head and the state it judged (`readinessForState` in
 `pull-readiness.js`, the page’s rule too), so a pushed row, or one marked a draft or
 ready, draws none until the server judges it anew.
@@ -4604,15 +4616,24 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   paint. Where the snapshot does not know every member’s labels the row is held a line
   tall, empty, as a pull request’s is while its record is on its way, and an answer that
   says the stack has none takes it away, as a pull request’s record does.
-- **Status line:** kept.
-  The pull request’s status line and text actions: a failed read, a new comparison
+- **Status notices:** adapted.
+  Each condition has its own [notice box](#notices): a failed read, a new comparison
   offered, members the top does not contain, and members being fetched or that could not
-  be, with Retry. Retry and Show the new comparison are numbered, as a pull request’s
-  status line’s controls are (`numberHeaderControls`). A new comparison is offered only
-  when it would change what the reader sees, the two commits or the files the comparison
-  keeps, and only once the reader has done something on the page: before then, the page
-  is catching up as members’ records arrive, and draws the new one with no notice
-  ([A New Comparison](#a-new-comparison)).
+  be. An omitted pull request’s number links to its Changes.
+  Retry and Show the new comparison sit beside their own messages in a wrapping
+  `.notice-row`, numbered in that order (`numberHeaderControls`). Fetching has a neutral
+  indeterminate [progress bar](#loading-chrome) after the quiet period; a failed fetch
+  and its Retry remain visible while other members load.
+  Polls keep the loading node and its quiet period.
+  Pending members between attempts or while offline have a waiting notice without an
+  animated bar; reconnecting waits for a fresh read before claiming activity.
+  One live region announces only changed messages.
+  The omission warning belongs to the comparison on screen and stays with it while a
+  replacement is pending, unavailable, or offered.
+  A new comparison is offered only when it would change what the reader sees, the two
+  commits or the files the comparison keeps, and only once the reader has done something
+  on the page: before then, the page is catching up as members’ records arrive, and
+  draws the new one with no notice ([A New Comparison](#a-new-comparison)).
 - **Size line:** adapted.
   The pull request’s [change size line](#change-size-line), said of the comparison drawn
   (`stackSizeInput`): the commits the sentence counts, the comparison’s files, and the
@@ -4667,9 +4688,9 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   sentence, and the labels come with the answer alone: an answer within the quiet period
   is the first header the reader sees.
 - **Details for a late or failed read:** dropped for now.
-  The page offers no Details; its failures are said on the status line.
+  The page offers no Details; its failures are said in notice boxes.
 
-Every header row but the status line and the labels is decided at first paint
+Every header row but the notices and the labels is decided at first paint
 (`stackHeader`): the row of ages and the author’s row stand empty at their heights until
 the stack’s answer fills them, the members come from the repository’s stack snapshot
 before it, and the size line and the Diff summary hold the shell’s pending placeholder
@@ -4693,8 +4714,11 @@ closed at first, opens its card under it with the Diff summary below, and closes
 its words and hover ground at the Diff summary’s edges; that the tally’s badges are a
 pull request’s state badges in their states’ ink; that the size line says the commits
 and the files; and that View on GitHub opens the whole stack.
-On a stack still being fetched, the status line says what is being fetched and then
-goes, moving the lines under it; that is not measured.
+A stack still being fetched names its pending members in a delayed notice with a
+progress bar, then removes it when they arrive.
+`github-stack-status-chrome.mjs`, run by the same test module, checks the bar’s native
+progress semantics and lifetime across polls, its quiet period, reduced motion, boxed
+messages and action links, and wrapping in both themes at desktop and phone widths.
 A member row is not measured either: the page draws it with the stack menu’s builder,
 `stackMemberRow` in `stack-member-row.js`, so it is the menu’s row by construction.
 The guide’s ages are a pull request’s page’s, `pullAge` in `pull-page.js`, in their
@@ -4720,10 +4744,10 @@ to a redraw. One rule decides each answer (`answerAction` in `stack-page.js`):
   (no `moved`), and the page draws the new one in its place if it looks the same and
   otherwise offers it at once, so a refusal of what the page draws always has a remedy
   in reach.
-- **While a member it waits on is fetched**, it is held, and the status line says
-  “Fetching #10 before its new comparison can be shown.”
-- **Otherwise it is offered** on the status line, with Show the new comparison, which
-  draws it and clears the notice.
+- **While a member it waits on is fetched**, it is held, and a notice with a progress
+  bar says “Fetching #10 before its new comparison can be shown…”.
+- **Otherwise it is offered** in a notice box, with Show the new comparison, which draws
+  it and clears the notice.
 
 The notice says what became of each member since the comparison drawn, top first, in one
 sentence (`changeText`): “#845 has 2 new commits, #843 was merged, and #848 joined the
@@ -4760,7 +4784,7 @@ stylesheet’s stack page section.
 | Tab bar | In the reading column, its first tab on the header’s content edge |
 | Body | `.github-pull-body`’s padding and gap; in the reading column on Guided Review, for a notice, and before anything is drawn, and across the pane on Docs and Changes, so a diff has room for Split (`bodyInColumn` in `stack-page.js`, as `diffTab` decides it in `pull-page.js`) |
 | Guided Review | `guided-review.js`’s step list and step card ([Guided Review](#guided-review)), their heads, a step’s note, and its references inset by `--github-pull-text-inset` |
-| Notices | `.notice.github-pull-notice`, in the body or the diff’s host |
+| Notices | `.notice.github-pull-notice`, in the header, body, or diff’s host; action buttons beside their own message in `.notice-row` |
 
 The stack’s page before it was rebuilt as a pull request’s was outside the
 `.github-pull` scope, so every part that reads the card inset had none: Guided Review’s
@@ -6578,7 +6602,14 @@ tab.
 
 Files and Pulls each keep their last selection and navigation scroll position.
 A reader who switches to one returns to that tab’s destination, or to its default on the
-first visit. A direct URL or a browser history step selects the tab that owns the
+first visit. Pulls’ default is its top pull request, the first row its list draws, as
+Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
+that only said to choose one read as a page that had not loaded.
+A switch that would land on the list lands there instead.
+While the list holds no pull request yet, the switch lands on the list, marked as a
+landing, and the list replaces that entry with its top pull request once it draws one,
+as Commits replaces its landing with the newest commit, so the pane never stays on a
+prompt to choose. A direct URL or a browser history step selects the tab that owns the
 destination and reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
@@ -8575,6 +8606,15 @@ Motion belongs on the single incoming preview, not on each row crossed while scr
 
 ### Progress Spinners Stay Neutral
 
+A notice that reports active work can contain a native
+`<progress class="notice-progress">`. Omit `value` when no fraction is measured and give
+the element an accessible name.
+The shared bar uses `--spinner-track` and `--spinner-accent`; its indeterminate motion
+stops under reduced motion, leaving the activity mark visible.
+Put a transient loading notice inside `.mb-delayed-loading` and keep that node for the
+whole wait so polling does not restart the quiet period.
+A failure and its remedy do not wait for loading chrome.
+
 Loading and progress spinners use the shared neutral-gray track and accent tokens.
 They must not borrow link, status, file-type, or chart colors because a spinner conveys
 activity, not meaning.
@@ -8654,7 +8694,9 @@ their breathing is paint alone and nothing marks them busy.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
   tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows whose own data GitHub is being read for.
+  rows in view whose own data GitHub is being read for.
+  A record the background prefetch reads ahead of the reader is a refresh the clock asks
+  for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a
   muted line does.
 - **Opacity only**, so the compositor runs it with no main-thread style, layout, or
@@ -8679,6 +8721,11 @@ It names a problem only when no refresh can run: offline, held by GitHub’s rat
 until a stated time, a failure with Retry or Refresh, or a setup message.
 A page left open refreshes again each time its data goes stale, at most once a freshness
 window, rather than settling into a stale state.
+A pull request page breathes its age line only for a refresh that is news: GitHub
+changed the pull request since the record (the envelope’s `changed` or `head_moved`),
+the reader asked for it, or nothing is cached yet.
+A refresh the clock alone asks for runs without a word, and the page repaints if it
+brings anything, since a record nothing says changed almost never has.
 The skeleton and spinner forms above remain for content with nothing usable cached.
 `test_refreshing_text_breathes_on_the_compositor_and_keeps_its_contrast` holds the
 utility, its tokens, and its contrast, and
