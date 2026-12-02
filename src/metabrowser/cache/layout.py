@@ -130,8 +130,11 @@ class FutureLayoutFormatError(Exception):
         )
         super().__init__(
             f"This Metabrowser {storage} directory uses format {found}, and this release reads "
-            f"formats up to {supported}. Upgrade Metabrowser, or set {override} to a "
-            "different directory."
+            f"formats up to {supported}. Upgrade Metabrowser. For an unpinned PyPI install "
+            "managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat "
+            "the install command with a compatible version. If only a development build "
+            f"supports the newer format, use that build. To keep this CLI, set {override} to a "
+            "separate directory."
         )
         self.found: str = found
         self.supported: str = supported

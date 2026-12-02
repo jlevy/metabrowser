@@ -527,6 +527,7 @@ def test_an_older_client_refuses_a_future_home_before_writing(
         migrate_layout(cache_home, version="0.11.0")
 
     assert refused.value.supported == supported
+    assert "uv tool upgrade metabrowser" in str(refused.value)
     assert str(cache_home) not in str(refused.value)
     assert _snapshot(cache_home) == before
     assert all((cache_home / path).read_bytes() == data for path, data in contents.items())

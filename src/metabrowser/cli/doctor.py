@@ -557,11 +557,12 @@ def _overridden(check: Check, servers: str | None) -> Check:
 
 
 def cache_check(*, app_path: str | None = None) -> Check:
-    """The cache directory: where, whether it is private and writable, and its free space.
+    """The cache directory's privacy, write access, format, and free space.
 
     *app_path* is the app ``open_in`` found, whose servers get none of the overrides.
     """
 
+    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, read_layout
     from metabrowser.home import (
         PrivateStorageError,
         StorageDirectoryError,
@@ -584,6 +585,7 @@ def cache_check(*, app_path: str | None = None) -> Check:
         details.append(("free space", size_text(free)))
     try:
         validate_private_home(directory)
+        read_layout(directory, shared="keep")
         writable = private_directory_is_writable(directory, "")
     except FileNotFoundError:
         blocked = _not_creatable(directory)
@@ -599,7 +601,12 @@ def cache_check(*, app_path: str | None = None) -> Check:
             ),
             free,
         )
-    except (PrivateStorageError, StorageDirectoryError) as exc:
+    except (
+        FutureLayoutFormatError,
+        LayoutError,
+        PrivateStorageError,
+        StorageDirectoryError,
+    ) as exc:
         return Check("cache", heading, "problem", str(exc), tuple(details))
     except OSError as exc:
         why = exc.strerror or "it cannot be read"

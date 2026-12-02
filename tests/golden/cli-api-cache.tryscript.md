@@ -406,7 +406,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future metab roo
 api: /api/cache/sources
 status: 409
 {
-  "error": "This Metabrowser cache directory uses format f05, and this release reads formats up to f04. Upgrade Metabrowser, or set METABROWSER_CACHE_DIR to a different directory.",
+  "error": "This Metabrowser cache directory uses format f05, and this release reads formats up to f04. Upgrade Metabrowser. For an unpinned PyPI install managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat the install command with a compatible version. If only a development build supports the newer format, use that build. To keep this CLI, set METABROWSER_CACHE_DIR to a separate directory.",
   "code": "future_format",
   "found": "f05",
   "supported": "f04"

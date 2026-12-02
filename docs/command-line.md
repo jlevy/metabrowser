@@ -994,9 +994,14 @@ is missing. `config.yml` records the cache format it was written for.
 Metabrowser keeps the keys and comments you add, and refuses keys that look like
 credentials. If the file cannot be parsed, Metabrowser names it and exits without
 replacing it: move it aside and start again.
-A newer format asks you to upgrade Metabrowser.
-A cache an older release wrote is migrated the first time a repository in it is opened:
-each mirror’s directory is renamed to a readable name, and nothing is cloned again.
+A newer format leaves the directory intact and asks you to upgrade Metabrowser.
+For an unpinned PyPI install managed by uv, run `uv tool upgrade metabrowser` and retry.
+For a pinned install, repeat the original
+[installation command](installation.md#install-metab) with a compatible version.
+If only a development build supports that format, use that build or give the older CLI a
+separate cache with `--cache-dir`. `metab --doctor` reports the same format mismatch.
+A cache an older release wrote is migrated the first time a repository in it is opened.
+Migration preserves the downloaded mirrors.
 That first open writes to the cache, so it needs a cache you can write once; a read-only
 copy is not migrated.
 Stop older `metab` processes before migrating a shared cache.
