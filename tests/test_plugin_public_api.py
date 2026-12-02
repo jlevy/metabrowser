@@ -105,6 +105,7 @@ PLUGIN_API_EXPORTS = {
     "TableSourceAdapter",
     "TableSourceError",
     "blob_cell",
+    "bound_cache_worker",
     "coerce_filter_value",
     "content_generation",
     "cut_utf8",

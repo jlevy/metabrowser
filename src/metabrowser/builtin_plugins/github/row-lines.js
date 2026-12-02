@@ -12,8 +12,9 @@
 // When it is read, and what it costs:
 //
 // - Only for the rows the list draws, its rows in view and the window's overscan, in one
-//   request for all of them, when the browser is idle and once no comparison is being read, so
-//   a page's own read goes first (`keep.quiet`). The rows it names are the window's once its
+//   request for all of them, within a frame of their drawing (`LINE_IDLE_TIMEOUT_MS`,
+//   pulls-panel.js), beside any comparison a page is reading rather than behind it: a row
+//   drawn waits for its line, and a wait past the quiet period shows its placeholder. The rows it names are the window's once its
 //   rows are measured (`settle`), not the window first placed at estimated heights, which the
 //   measures move by a row or more. A read is the cache alone: no GitHub call, no
 //   Git, and no fetch. The lists themselves are the ones the Pulls tab already has read, the
@@ -33,7 +34,6 @@
 // line and no placeholder.
 
 import { changeLineInput, createBoundedIndex } from "./change-lines.js";
-import { documentComparisons } from "./comparison-prefetch.js";
 
 export const PULL_FILES_SUMMARY_ROUTE = "/api/plugin/github/pull-files-summary";
 // The rows one read names, the server's MAX_SUMMARY_NUMBERS: more than a Pulls window mounts.
@@ -163,7 +163,6 @@ export const documentRowLines = createRowLineIndex();
  * The Pulls tab's lane for its rows' change lines.
  *
  * @param {{
- *   keep?: {quiet(): Promise<void>},
  *   index?: ReturnType<typeof createRowLineIndex>,
  *   read(numbers: number[], signal: AbortSignal): Promise<{status: number, body: unknown}>,
  *   schedule(callback: () => void): unknown,
@@ -176,12 +175,17 @@ export const documentRowLines = createRowLineIndex();
  *   rows drawn up to date, asking `want` again if they changed, before a read names them.
  */
 export function createRowLines(deps) {
-  const keep = deps.keep ?? documentComparisons;
   const index = deps.index ?? documentRowLines;
   /** @type {string | null} */
   let source = null;
   /** The rows the list draws, in its order, as last asked. @type {LineRow[]} */
   let drawn = [];
+  /**
+   * Rows the list does not draw yet whose lines are read as the drawn rows' are, named by
+   * `ahead`: the rows a reveal is about to draw.
+   * @type {LineRow[]}
+   */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /** @type {{numbers: number[], controller: AbortController} | null} */
@@ -240,8 +244,14 @@ export function createRowLines(deps) {
     }
     expireAwaiting();
     const queued = running === null ? [] : running.numbers;
-    return drawn
-      .filter((row) => !queued.includes(row.number) && !settled(row))
+    const seen = new Set();
+    // The rows drawn first: a row read ahead waits behind every row in view.
+    return [...drawn, ...reading]
+      .filter((row) => {
+        const fresh = !seen.has(row.number);
+        seen.add(row.number);
+        return fresh && !queued.includes(row.number) && !settled(row);
+      })
       .slice(0, MAX_SUMMARY_NUMBERS);
   }
 
@@ -275,11 +285,6 @@ export function createRowLines(deps) {
     const controller = new AbortController();
     running = { numbers, controller };
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
-        return;
-      }
       const answer = await deps.read(numbers, controller.signal);
       if (controller.signal.aborted || asked !== source) {
         return;
@@ -411,7 +416,7 @@ export function createRowLines(deps) {
     },
     /**
      * The rows the list draws, in its order, of *rowsSource*'s list. An ask replaces the last;
-     * the read on its way goes on. An empty ask, as a panel hidden asks, reads nothing more.
+     * the read on its way goes on. An empty ask, as a list with no rows drawn asks, reads nothing more.
      *
      * @param {LineRow[]} rows
      * @param {string | null} rowsSource
@@ -430,6 +435,28 @@ export function createRowLines(deps) {
         deps.cancel(handle);
         handle = null;
       }
+      next();
+    },
+    /**
+     * Rows the list will draw next, which a reveal is about to bring into view, read as the
+     * drawn rows are, behind them: the row a reader picked in Quick Search and the rows
+     * around it, so the page that opens on it, and the list that moves to it, find their
+     * lines read rather than a placeholder for each. An ask replaces the last, and an empty
+     * ask reads nothing more ahead.
+     *
+     * @param {LineRow[]} rows
+     * @param {string | null} rowsSource
+     */
+    ahead(rows, rowsSource) {
+      if (disposed) {
+        return;
+      }
+      if (rowsSource !== source) {
+        source = rowsSource;
+        awaiting.clear();
+        refusedAll = false;
+      }
+      reading = rows;
       next();
     },
     /**
@@ -507,6 +534,7 @@ export function createRowLines(deps) {
     dispose() {
       disposed = true;
       drawn = [];
+      reading = [];
       awaiting.clear();
       if (handle !== null) {
         deps.cancel(handle);

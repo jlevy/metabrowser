@@ -61,7 +61,7 @@ Once a server has written a log, `metab --event-log --walk` lists its segments.
 | Status | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | A refusal or failure, printed as one `Error:` line on stderr; `--api` when the route answers outside 2xx; `--present` when the server it started exited first |
+| 1 | A refusal or failure; `--api` when the route answers outside 2xx; `--present` when the server it started exited first; `--cache-clean` when an apply is incomplete |
 | 2 | A usage error, such as two modes or an option the mode does not use; a `--diff` that cannot be computed |
 | 3 | `--present`: ROOT cannot be presented, and the refusal says why |
 | 4 | `--present`: no app takes the target under `open_in` `app`, or a browser would and `present_browser` is false, so nothing was sent; the report’s `code` says why |
@@ -84,12 +84,13 @@ Once a server has written a log, `metab --event-log --walk` lists its segments.
 | `--plugins`, `--plugin NAME`, `--doctor` | List, show, or validate plugins |
 | `--present` | Open a folder, a file, or a GitHub URL in the [macOS app](macos-app.md) or a browser |
 | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | List or change the [recent targets](#recent-targets) |
+| `--cache-list`, `--cache-clean` | Inspect, preview, or apply [repository cache cleanup](#repository-cache-cleanup) |
 
-The modes read, with three exceptions: a Git source is cloned into the cache by
-whichever mode opens it first; `--api` writes when the route it names does, as a refresh
-writes to the cache and `/api/kpress/export` writes a file under `ROOT`; and serving
-records `ROOT` among the [recent targets](#recent-targets), which the three `--recent-`
-modes also change.
+A mode that opens a Git source can populate its cache.
+`--api` writes when the route it names does, as a refresh writes to the cache and
+`/api/kpress/export` writes a file under `ROOT`. Serving records `ROOT` among the
+[recent targets](#recent-targets), which the three `--recent-` modes also change.
+`--cache-clean` changes the cache only when given `--apply`.
 
 ## Serving
 
@@ -917,6 +918,8 @@ metab --recent-clear                # empty the list
 - **Folders that are gone** stay listed until you forget them or open them: the list
   never looks at a listed folder, since a look can raise a macOS privacy prompt or wait
   on a drive that is not there.
+- **Repositories with a cleared cache** stay in Open Recent.
+  Choosing one opens its original address and clones again if the mirror is missing.
 - **`--recent-add`** records `ROOT` without serving it, for a shell that records its own
   opens, as the macOS app records each one.
 - **`METABROWSER_RECORD_RECENT=0`** keeps a `metab` from recording, at a terminal too:
@@ -991,16 +994,54 @@ is missing. `config.yml` records the cache format it was written for.
 Metabrowser keeps the keys and comments you add, and refuses keys that look like
 credentials. If the file cannot be parsed, Metabrowser names it and exits without
 replacing it: move it aside and start again.
-A newer format asks you to upgrade Metabrowser.
-A cache an older release wrote is migrated the first time a repository in it is opened:
-each mirror’s directory is renamed to a readable name, and nothing is cloned again.
+A newer format leaves the directory intact and asks you to upgrade Metabrowser.
+For an unpinned PyPI install managed by uv, run `uv tool upgrade metabrowser` and retry.
+For a pinned install, repeat the original
+[installation command](installation.md#install-metab) with a compatible version.
+If only a development build supports that format, use that build or give the older CLI a
+separate cache with `--cache-dir`. `metab --doctor` reports the same format mismatch.
+A cache an older release wrote is migrated the first time a repository in it is opened.
+Migration preserves the downloaded mirrors.
 That first open writes to the cache, so it needs a cache you can write once; a read-only
 copy is not migrated.
-Stop running `metab` servers first: one of an older release cannot read its mirrors once
-they are renamed. Deleting the cache directory, with no server running, removes every
-mirror and record; the next run clones again.
+Stop older `metab` processes before migrating a shared cache.
 [The repository cache](project/architecture/arch-repository-cache.md) describes the
 layout, and the repair for each refusal that concerns it.
+
+### Repository Cache Cleanup
+
+`metab --cache-list` reports the source and store identities, sizes, and recorded
+activity. Use the same `--cache-dir` and `--config-dir` as the app or server whose cache
+you want to inspect.
+
+```shell
+metab --cache-list --format json
+metab --cache-clean --older-than 30d --min-size 100m
+metab --cache-clean --store STORE_KEY --apply
+metab --cache-clean --all
+```
+
+`--cache-clean` previews the selected entries.
+Pass `--apply` to permanently remove them.
+Use exact keys from `--cache-list`, age and size thresholds, or `--all`. With both
+thresholds an entry must satisfy both.
+The preview reports safety checks that would block removal.
+Apply checks the current selection again.
+The age is recorded cache activity.
+Allocation is an estimate of the bytes held by the entry.
+Use the disk’s free-space reading to confirm how much space you recovered.
+
+Close Metabrowser sessions using the cache before applying.
+Whole-cache cleanup clears repository, provider, staging, and plugin payloads and
+preserves configuration, recent targets, and application state.
+After cleanup, opening a repository fetches its mirror again.
+Cached comparisons and revisions that the origin no longer serves may be lost.
+
+For a recognized older cache you cannot reopen with the upgraded build, stop all older
+app and CLI processes using it, then run
+`metab --cache-clean --all --apply --admit-legacy`. Use a separate cache root for older
+builds you launch later.
+Legacy admission can run offline without cloning.
 
 ### Content Trust
 

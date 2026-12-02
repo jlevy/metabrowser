@@ -53,7 +53,7 @@
  *
  * @typedef {{
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
- *   warm(): void,
+ *   warm(comparison: ComparisonEnds): void,
  *   reading?(comparison: ComparisonEnds): void,
  *   loaded?(comparison: ComparisonEnds, payload: unknown): void,
  *   failed?(comparison: ComparisonEnds): void,
@@ -427,7 +427,7 @@ export function createComparisonPrefetch(deps) {
     if (disposed || current !== entry) {
       return;
     }
-    deps.warm();
+    deps.warm(comparison);
     follow(entry, comparison, readThrough(entry, comparison));
   }
 
@@ -455,7 +455,7 @@ export function createComparisonPrefetch(deps) {
           controller: null,
           payload: Promise.resolve(kept),
         };
-        deps.warm();
+        deps.warm(comparison);
         deps.loaded?.(comparison, kept);
         return;
       }
@@ -477,7 +477,7 @@ export function createComparisonPrefetch(deps) {
       const joined = keep.join(key, entry.controller?.signal);
       if (joined !== undefined) {
         // Another page, or the Pulls tab, is reading it: no request of this page's own.
-        deps.warm();
+        deps.warm(comparison);
         follow(entry, comparison, joined);
         // Its read is on its way, for the page's Diff summary to wait on (mb-onr2).
         deps.reading?.(comparison);

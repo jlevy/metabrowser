@@ -401,6 +401,26 @@ def test_a_configuration_directory_the_app_was_launched_with_is_its_servers(
 _RESERVE: int = FREE_SPACE_RESERVE_MB * 1_000_000
 
 
+def test_doctor_explains_how_to_open_a_newer_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.cache_home_fixture import build_future_home
+
+    cache = tmp_path / "cache"
+    _storage(monkeypatch, tmp_path, METABROWSER_CACHE_DIR=str(cache))
+    build_future_home(cache)
+    layout = cache / "layout.yml"
+    before = layout.read_bytes()
+
+    check = cache_check()
+
+    assert check.state == "problem"
+    assert "uv tool upgrade metabrowser" in check.summary
+    assert "development build" in check.summary
+    assert "METABROWSER_CACHE_DIR" in check.summary
+    assert layout.read_bytes() == before
+
+
 def test_free_space_below_the_first_clone_reserve_is_a_warning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
