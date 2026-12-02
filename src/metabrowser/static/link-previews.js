@@ -19,6 +19,7 @@
 //
 // 1. The pointer arrives on a registered link: the card is asked for at once, with what the
 //    kind's provider holds now (`known`), and the tooltip waits out its own appear delay.
+//    File cards start that appear delay at intent so local metadata can arrive during it.
 // 2. The pointer has rested `INTENT_MS`: the provider is asked for a summary and a prefetch
 //    of what the click opens. At most one of each is in flight; a newer rest waits for them
 //    and none is aborted, since an aborted request counts against the page's `fetch_aborts`
@@ -972,6 +973,7 @@
       () => {
         rest.timer = null;
         rest.intent = true;
+        show(rest);
         work();
       },
       Math.max(0, INTENT_MS - elapsed),
@@ -1047,7 +1049,7 @@
       return;
     }
     const { anchor, entry } = rest;
-    if (rest.answer === undefined && providers.get(entry.subject.kind)?.waitForSummary) {
+    if (!rest.intent && providers.get(entry.subject.kind)?.showOnIntent) {
       return;
     }
     const preview = rest.answer === undefined ? known(entry) : rest.answer;

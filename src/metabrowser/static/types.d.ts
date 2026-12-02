@@ -4216,8 +4216,8 @@ declare global {
    * answers what it keeps now with no read, or null.
    */
   type MetabrowserLinkPreviewProvider = Readonly<{
-    /** Wait to show the card until the first summary settles. */
-    waitForSummary?: boolean;
+    /** Start the tooltip's appear delay when the pointer rest reaches intent. */
+    showOnIntent?: boolean;
     summary(
       subject: MetabrowserLinkPreviewSubject,
       context: { mb: MetabrowserLinkCardSdk },

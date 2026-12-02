@@ -7554,10 +7554,12 @@ changes nothing.
 tooltip’s own appear delay, `TOOLTIP_APPEAR_DELAY` in `static/app.js`. Once the pointer
 has rested for the tree’s own hover delay (`INTENT_MS` in `static/link-previews.js`,
 equal to app.js’s `FILE_PREFETCH_HOVER_DELAY_MS`), the card’s data is read and what the
-link opens is prefetched, from reads the app already makes for that object, all from its
-caches.
-A title that arrives while the tooltip still waits is shown with it, on the delay
-the rest began; one that arrives after the card is up is its provider’s to keep
+link opens is prefetched.
+Providers use local metadata and repository caches for these reads.
+File cards start the tooltip’s appear delay at intent so that file metadata can arrive
+during the delay. The card still shows the destination if the metadata takes longer.
+A title that arrives while the tooltip still waits is shown with it, on the delay the
+rest began; one that arrives after the card is up is its provider’s to keep
 ([A Tooltip Holds Still](#a-tooltip-holds-still)). The card’s registry keeps no answer:
 each provider keeps what it reads for as long as that stays true, reads again what
 failed or was not yet known, and says what it keeps as the pointer arrives, so a card

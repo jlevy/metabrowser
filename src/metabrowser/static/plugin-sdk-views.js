@@ -3168,7 +3168,15 @@
   function previewLink(root, anchor, target, options = {}) {
     if (anchor.tagName === "A") {
       const link = /** @type {HTMLAnchorElement} */ (anchor);
-      const path = target?.kind === "view" ? target.target?.path : "";
+      const head = target?.kind === "view-head";
+      const path =
+        target?.kind === "view"
+          ? target.target?.path
+          : head && target.href.startsWith("/view/")
+            ? target.href.slice("/view/".length).split("#", 1)[0]
+            : "";
+      /** @type {ReturnType<MetabrowserPublicSdk["fileTypeIcon"]> | undefined} */
+      let file;
       if (
         typeof path === "string" &&
         path &&
@@ -3176,13 +3184,13 @@
         anchor.getAttribute("download") === null
       ) {
         const displayPath =
-          mb.sourceKind?.() === "git_revision"
+          head || mb.sourceKind?.() === "git_revision"
             ? global.MetabrowserGitPath?.text(path)
             : path.replaceAll("%25", "%");
-        const file = mb.fileTypeIcon?.(displayPath ?? path);
-        if (file?.svg) {
-          drawLinkMark(link, "file", file);
-        }
+        file = displayPath ? mb.fileTypeIcon?.(displayPath) : undefined;
+      }
+      if (file?.svg) {
+        drawLinkMark(link, "file", file);
       } else if (linkMarks.get(link)?.kind === "file") {
         drawLinkMark(link, null);
       }
@@ -3302,7 +3310,7 @@
    * @returns {string | null}
    */
   function outsideUrlLabel(url) {
-    const address = URL.parse(url);
+    const address = outsideAddress(url);
     if (!address) {
       return null;
     }
@@ -3568,11 +3576,18 @@
   /**
    * Give *anchor*, a link with no card any more, back each title `takeAuthorTitles` took off
    * it and what it holds, and take off it what that added, unless something has changed it
-   * since. A link it took nothing from is left as it is.
+   * since. Release a file mark too when the link no longer opens that destination.
    *
    * @param {Element} anchor
    */
   function giveAuthorTitlesBack(anchor) {
+    // Both pending and loaded cards release links here. A pin change can remove
+    // or replace a diff link's href before disposal, leaving its old file mark.
+    const link = /** @type {HTMLElement} */ (anchor);
+    const mark = linkMarks.get(link);
+    if (mark?.kind === "file" && mark.href !== anchor.getAttribute("href")) {
+      drawLinkMark(link, null);
+    }
     const held = heldTitles.get(anchor);
     if (held === undefined) {
       return;

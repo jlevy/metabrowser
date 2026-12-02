@@ -1,4 +1,7 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 // The real view helper owns its icon node. This DOM keeps authored nodes separate.
@@ -73,10 +76,22 @@ class Element {
   }
 }
 const document = {
+  baseURI: "http://localhost/view/",
   createElement: (tag) => new Element(tag, document),
   createTextNode: (text) => ({ nodeType: 3, nodeValue: text }),
 };
-const sandbox = createSdkSandbox();
+const sandbox = createSdkSandbox({
+  TextDecoder,
+  atob,
+  btoa,
+  URL: class extends URL {
+    static parse = undefined;
+  },
+});
+vm.runInContext(
+  fs.readFileSync(path.join(__dirname, "../../src/metabrowser/static/git-path.js"), "utf8"),
+  sandbox,
+);
 sandbox.document = document;
 let providerCalls = 0;
 sandbox.fetch = globalThis.fetch = () => {
@@ -264,6 +279,7 @@ assert.deepEqual(reused.children, [badge]);
 
 const root = document.createElement("div");
 root.addEventListener = () => {};
+root.removeEventListener = () => {};
 const local = document.createElement("a");
 local.setAttribute("href", "/view/guide.md");
 const documentLabel = document.createTextNode("Read the guide");
@@ -291,6 +307,57 @@ sandbox.metabrowser.previewLink(root, local, { ...target, target: { path: "docs/
 assert.deepEqual(local.children, [documentLabel]);
 assert.deepEqual(filePaths, ["guide.md"]);
 
+// Rendered-diff links always carry GitPath wire identities, even when the helper's
+// page context defaults to filesystem. Their fragment is not part of the filename.
+const headPath = "docs/guide#section%.md";
+const headHref = `/view/${sandbox.MetabrowserGitPath.wire(headPath)}#L4`;
+const headLink = document.createElement("a");
+headLink.setAttribute("href", headHref);
+const headLabel = document.createTextNode("The head's guide");
+headLink.append(headLabel);
+const headTarget = { kind: "view-head", href: headHref };
+sandbox.metabrowser.previewLink(root, headLink, headTarget);
+const headIcon = headLink.firstChild;
+assert.equal(filePaths.at(-1), headPath);
+assert.equal(headIcon.innerHTML, fileIcon.innerHTML);
+assert.equal(headIcon.getAttribute("style"), fileIcon.getAttribute("style"));
+sandbox.metabrowser.giveAuthorTitlesBack(headLink);
+assert.deepEqual(headLink.children, [headIcon, headLabel], "a live destination keeps its icon");
+
+headLink.setAttribute("href", "/view/not-a-git-path");
+sandbox.metabrowser.previewLink(root, headLink, {
+  kind: "view-head",
+  href: "/view/not-a-git-path",
+});
+assert.deepEqual(headLink.children, [headLabel], "an invalid head identity has no file icon");
+
+headLink.setAttribute("href", headHref);
+sandbox.metabrowser.previewLink(root, headLink, headTarget);
+headLink.removeAttribute("href");
+sandbox.metabrowser.forgetPreview(headLink);
+assert.deepEqual(headLink.children, [headLabel], "a forgotten dead link loses its owned icon");
+
+headLink.setAttribute("href", headHref);
+sandbox.metabrowser.previewLink(root, headLink, headTarget);
+headLink.removeAttribute("href");
+sandbox.metabrowser.disposePreviews(root);
+assert.deepEqual(headLink.children, [headLabel], "closing head links restores the authored label");
+const headAfterDisposal = headLink.children.map((node) => node.nodeValue);
+
+headLink.setAttribute("href", headHref);
+sandbox.metabrowser.previewLink(root, headLink, headTarget);
+headLink.setAttribute("href", "https://github.com/octo/demo/blob/main/guide.md");
+sandbox.metabrowser.giveAuthorTitlesBack(headLink);
+decorate(headLink);
+assert.equal(headLink.firstChild.getAttribute("data-external-kind"), "github");
+assert.equal(headLink.lastChild, headLabel);
+
+const outsideLabel = sandbox.MetabrowserOutsideLinks.label(
+  "https://example.com/docs/read%20me?q=1#part",
+);
+assert.equal(outsideLabel, "example.com/docs/read me?q=1#part");
+assert.equal(sandbox.MetabrowserOutsideLinks.label("http://localhost/view/guide.md"), null);
+
 const summary = {
   destinations: report,
   imageOnlyLinks: imageOnly,
@@ -310,13 +377,18 @@ const summary = {
     usesSharedIcon: fileIcon.innerHTML === fileGlyph,
     usesSharedColor: fileIcon.getAttribute("style") === fileColor,
   },
+  resolvedHeadFile: {
+    path: headPath,
+    usesSharedIcon: headIcon.innerHTML === fileIcon.innerHTML,
+    usesSharedColor: headIcon.getAttribute("style") === fileIcon.getAttribute("style"),
+    afterDisposal: headAfterDisposal,
+    externalReplacement: headLink.firstChild.getAttribute("data-external-kind"),
+  },
+  outsideLabel,
   providerCalls: 0,
 };
 
 (async () => {
-  const vm = require("node:vm");
-  const fs = require("node:fs");
-  const path = require("node:path");
   const { pathToFileURL } = require("node:url");
   const root = path.resolve(__dirname, "../..");
   vm.runInContext(

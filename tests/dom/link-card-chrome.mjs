@@ -22,8 +22,8 @@
 //    own clock, within a window the two timers give it: the tooltip's appear delay
 //    (TOOLTIP_APPEAR_DELAY in static/app.js) and the card's intent delay (INTENT_MS in
 //    static/link-previews.js), both read from the page. The card comes on the appear delay
-//    from the pointer's arrival. File cards wait for the metadata read that starts at the
-//    intent delay, and the other cards can take a summary while the tooltip waits to appear.
+//    from the pointer's arrival. File cards start the appear delay at intent, when their
+//    metadata request can start. Summaries can update any card while it waits to appear.
 // 2. What the card says: what the link opens in `.tip-name`, its title once the page has read
 //    it and the author's title, leaving out words the link already shows.
 // 3. Where it is: centered below its link, or above it where there is no room, and nowhere
@@ -426,7 +426,7 @@ try {
    * The first rest on the page, on *text*'s link to a file: the card's bundle loads, and the
    * card comes up for that rest, saying what *identity* says it opens, in the window every
    * rest's card comes in, moved by however long the pointer waited for the bundle: the
-   * registry takes the rest when it arrives and asks the tooltip once file metadata settles.
+   * registry takes the rest when it arrives and starts the tooltip's delay at intent.
    * The bundle load is short on an idle page and
    * several times longer on a fresh server's first page (server.py, `link-previews`, has
    * the measurement), so the window is moved by the load this rest measured. Then the
@@ -481,7 +481,7 @@ try {
       JSON.stringify(bundle),
     );
     check(
-      `${label}: up after reading file metadata and the tooltip's delay`,
+      `${label}: up after intent and the tooltip's delay`,
       delay >= low && delay < high,
       `${Math.round(delay)} ms, window [${low}, ${Math.round(high)})`,
     );

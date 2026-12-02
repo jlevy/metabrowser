@@ -764,6 +764,34 @@ $ node tests/dom/link-previews-session.js
     "hide": "twelve"
    }
   ],
+  "slow file metadata: the destination still appears and holds still": [
+   {
+    "at": 250,
+    "show": "guide",
+    "card": "[md] docs/guide.md"
+   },
+   {
+    "at": 250,
+    "summary": "file docs/guide.md here [object Object]"
+   },
+   {
+    "at": 250,
+    "prefetch": "file docs/guide.md here [object Object]"
+   },
+   {
+    "at": 600,
+    "tooltip": "[md] docs/guide.md"
+   },
+   {
+    "at": 1150,
+    "show": "guide",
+    "card": "[md] docs/guide.md | A late title"
+   },
+   {
+    "at": 1300,
+    "tooltip": "[md] docs/guide.md"
+   }
+  ],
   "a pass across the link: nothing is read": [
    {
     "at": 0,

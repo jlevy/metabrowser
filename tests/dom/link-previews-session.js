@@ -897,6 +897,30 @@ async function timing() {
   }
   {
     const page = createPage();
+    const slow = stub(page, { title: "A late title" }, { summary: 900 });
+    page.previews.provide("file", { ...slow.provider, showOnIntent: true });
+    const { anchors } = page.text("readme", [
+      "guide",
+      "the guide",
+      { kind: "view", target: { path: "docs/guide.md" }, localization: "revision" },
+    ]);
+    await page.point(0, anchors.guide);
+    await page.look(600);
+    const fallback = page.log.at(-1).tooltip;
+    assert(
+      fallback?.endsWith("docs/guide.md"),
+      `a stalled file metadata read hid the destination: ${fallback}`,
+    );
+    await page.look(1300);
+    assert(
+      page.log.some((entry) => entry.card?.includes("A late title")),
+      "no late file answer arrived",
+    );
+    assert(page.log.at(-1).tooltip === fallback, "a late file answer changed the visible tooltip");
+    sessions["slow file metadata: the destination still appears and holds still"] = page.log;
+  }
+  {
+    const page = createPage();
     const crossed = stub(page, { title: "Keep the tail" });
     page.previews.provide("pull", crossed.provider);
     const { anchors } = page.text("description", ["twelve", "#12", pullRoute(12)]);

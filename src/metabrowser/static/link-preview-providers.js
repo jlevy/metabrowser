@@ -51,7 +51,7 @@
   /**
    * @template S
    * @typedef {{
-   *   waitForSummary?: boolean,
+   *   showOnIntent?: boolean,
    *   summary(subject: S, how: {mb: Sdk}): Promise<Summary | null>,
    *   known(subject: S, how: {mb: Sdk}): Summary | null,
    *   prefetch(subject: S, how: {mb: Sdk}): Promise<void>,
@@ -639,7 +639,7 @@
     prefetch: prefetchCommitPage,
   });
   const path = { summary: summarizePath, known: knownPath, prefetch: prefetchPathPage };
-  registry.provide("file", { ...path, waitForSummary: true });
+  registry.provide("file", { ...path, showOnIntent: true });
   registry.provide("folder", path);
   registry.provide("pulls", {
     summary: summarizePulls,
