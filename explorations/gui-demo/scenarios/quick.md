@@ -26,6 +26,11 @@ video:
   webp: { fps: 60, quality: 90, width: 1200 }
   gif: { fps: 50 }
   still: { at: 0 }
+# How `make demo-prepare` names the README demo's set and where its declaration goes: the
+# release assets `metabrowser-demo-<set id>.{webp,gif,png,mp4,json}`, and the committed
+# declaration `images/metabrowser-demo.json` (docs/development.md, "Publishing a Demo From
+# a Release"). The image's alt text is the title.
+publish: { name: metabrowser-demo, declaration: images/metabrowser-demo.json }
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 7 }

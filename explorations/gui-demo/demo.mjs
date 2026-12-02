@@ -5,12 +5,15 @@
 //
 //   node explorations/gui-demo/demo.mjs --check
 //   node explorations/gui-demo/demo.mjs NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]
+//   node explorations/gui-demo/demo.mjs --prepare NAME [-- PREPARE_ARGS...]
 //
 // `--check` dry-runs every named demo through vidtk, offline: each scenario, its target
-// map, and the settings the demo adds must load, and vidtk's checks must find no problem.
-// It starts no server, browser, or host. NAME makes one demo: a setup run first when no
+// map, and the settings the demo adds must load, and vidtk's checks must find no problem;
+// and the README's demo block must embed the set it declares (`checkReadme`). It starts no
+// server, browser, or host. NAME makes one demo: a setup run first when no
 // demo cache is kept or `--setup` asks for one, then `vidtk make` into attic/gui-demo/NAME.
 // Arguments after `--` go to `vidtk make` as they are, such as `--set pointer.seed=9`.
+// `--prepare` readies a made demo for publishing (`prepare` below).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -95,6 +98,9 @@ export const DEMOS = {
   },
 };
 
+/** The demo the README embeds: its scenario's `publish` settings name its set. */
+const README_DEMO = "quick-macos-frame";
+
 /** @param {string[]} set */
 const setFlags = (set) => set.flatMap((value) => ["--set", value]);
 
@@ -161,7 +167,20 @@ async function checkDemo(name, demo) {
   return problems.map((problem) => `${name}: ${problem}`);
 }
 
-/** Every named demo, dry-run, and every scenario file named by one. */
+/**
+ * The committed README against the demo sets it declares, offline: its demo block embeds
+ * exactly the declared set, and Git tracks no demo media. The README demo's scenario holds
+ * the publish settings that name its declaration.
+ * @returns {Promise<number>} vidtk's exit status
+ */
+async function checkReadme() {
+  const scenario = path.join(SCENARIOS, DEMOS[README_DEMO].scenario);
+  const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
+  const { status } = await vidtk(["check", "--settings", scenario], { env });
+  return status;
+}
+
+/** Every named demo, dry-run, every scenario file named by one, and the README's demo. */
 async function checkAll() {
   const named = new Set(Object.values(DEMOS).map((demo) => demo.scenario));
   const problems = fs
@@ -170,6 +189,9 @@ async function checkAll() {
     .map((file) => `scenarios/${file} is in no demo of DEMOS (demo.mjs), so nothing checks it`);
   for (const [name, demo] of Object.entries(DEMOS)) {
     problems.push(...(await checkDemo(name, demo)));
+  }
+  if ((await checkReadme()) !== 0) {
+    problems.push("README.md's demo block does not match its declaration (vidtk check, above)");
   }
   if (problems.length > 0) {
     console.error(problems.join("\n"));
@@ -298,13 +320,90 @@ async function make(name, argv) {
   }
 }
 
+/**
+ * @typedef {{set: string, name: string, manifest: string, declaration: string,
+ *   location: {baseUrl: string} | null, members: {name: string, size: number}[],
+ *   fallback: {role: string, reason: string},
+ *   next: {step: string, what: string, command: string | null}[]}} Prepared
+ *   What `vidtk --json prepare` answers (vidtk's src/publish/prepare.ts, `PrepareResult`).
+ */
+
+/**
+ * Prepare a made demo for publishing: vidtk copies its deliveries to a set named by their
+ * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
+ * would have; and checks the committed README against its declared sets, offline. vidtk
+ * reaches no host, so the steps that upload, check over HTTP, embed, and prune are
+ * printed as commands for a person to run (docs/development.md, "Publishing a Demo From
+ * a Release"). `args` go to `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`,
+ * which says where the set will be served.
+ * @param {string} name @param {string[]} args
+ */
+async function prepare(name, args) {
+  const demo = DEMOS[name];
+  if (demo === undefined) {
+    throw new Error(`no demo "${name}"; the demos are ${Object.keys(DEMOS).join(", ")}`);
+  }
+  // Relative to the checkout, where vidtk runs, so the commands it prints name no path
+  // of this machine.
+  const scenario = path.relative(REPO, path.join(SCENARIOS, demo.scenario));
+  const out = path.relative(REPO, path.join(OUT, name));
+  const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
+  const made = await vidtk(
+    ["--json", "prepare", scenario, ...setFlags(demo.set), "--out", out, ...args],
+    { env, collect: true },
+  );
+  if (made.status !== 0) {
+    throw new Error(
+      `vidtk prepare exited ${made.status}, for the reason above; it prepares what ` +
+        `\`make demo DEMO=${name}\` delivered`,
+    );
+  }
+  const set = /** @type {Prepared} */ (JSON.parse(made.stdout));
+  console.log(`${name}: set ${set.set} of ${set.name}, manifest ${set.manifest}`);
+  for (const member of set.members) {
+    console.log(`  ${member.name}  ${member.size} bytes`);
+  }
+  console.log(`the <img> shows the ${set.fallback.role}: ${set.fallback.reason}`);
+  if (set.location === null) {
+    console.log(
+      "\nNo host named, so no embed: pass --repo and --tag, or --base-url, in DEMO_ARGS.",
+    );
+  } else {
+    console.log(`\nThe README embed, once ${set.location.baseUrl} serves the set:`);
+    const embed = await vidtk(
+      ["embed", set.location.baseUrl, "--manifest", set.manifest, "--settings", scenario],
+      { env },
+    );
+    if (embed.status !== 0) {
+      throw new Error(`vidtk embed exited ${embed.status}`);
+    }
+  }
+  console.log("\nThe committed README against its declared demo sets, offline:");
+  const checked = await checkReadme();
+  console.log(
+    `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, VIDTK)}\`` +
+      " (vidtk runs none of them):",
+  );
+  set.next.forEach((step, index) => {
+    console.log(`${index + 1}. ${step.step}: ${step.what}`);
+    if (step.command !== null) {
+      console.log(`   ${step.command}`);
+    }
+  });
+  process.exitCode = checked;
+}
+
 const argv = process.argv.slice(2);
 try {
   if (argv[0] === "--check") {
     await checkAll();
+  } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
+    const rest = argv.slice(2);
+    await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
-      `usage: demo.mjs --check | NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
+      `usage: demo.mjs --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
+        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}`,
     );
   } else {

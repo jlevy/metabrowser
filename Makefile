@@ -479,11 +479,14 @@ verify: install lint-check test audit build
 #   make demo-check
 #   make demo DEMO=quick-macos-frame
 #   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
+# `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
+# the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
+#   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 VIDTK_DIR := vendor/vidtk
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: vidtk demo demo-check demo-audit
+.PHONY: vidtk demo demo-check demo-audit demo-prepare
 vidtk:
 	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
 	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
@@ -496,6 +499,9 @@ demo-audit: vidtk
 
 demo: vidtk
 	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-prepare: vidtk
+	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.
