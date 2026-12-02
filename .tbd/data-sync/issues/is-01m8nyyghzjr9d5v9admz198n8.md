@@ -5,7 +5,7 @@ title: Fix a macOS Git process group that survives shutdown during helper startu
 kind: bug
 status: in_progress
 priority: 1
-version: 18
+version: 20
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -23,6 +23,10 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1010
     at: 2026-12-02T03:21:05.393Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46798216074
+    title: Twenty paired Darwin shutdown workload timings
+    at: 2026-12-02T03:27:44.994Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -32,7 +36,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-30T10:10:30.020Z
-updated_at: 2026-12-02T03:21:05.394Z
+updated_at: 2026-12-02T03:27:45.619Z
 started_at: 2026-11-30T10:11:45.282Z
 ---
 On the docs-only CLI 0.15.0 prep commit 6fee314a5, the parallel macOS pre-push suite reported one failure in test_git_process_group.py::test_a_stop_knows_git_launched_by_a_relative_path while 11,337 other tests passed. The exact isolated test passed in 0.77 s, and exact current product 996b8c10b passed full hosted verification. The retained helper PID proves launch reached the helper, while the timeout records no information about owned-group recognition, signal delivery, or remaining process state. Capture those phases before altering process ownership or timing.
@@ -60,3 +64,5 @@ Exact final macOS CPython 3.14.7 focused run: 117 passed, four legacy child-list
 Six alternating busy-host pairs on c3aa7a284 measured a median paired increase of 17.54 ms for a local acquisition fetch and 166.62 ms for a sequence of three real GitHub API reads. Outliers varied with host load. The later change only rejects invalid inherited FD numbers; those timings belong to c3aa7a284. Repeat both scenarios on a quiet host to characterize user-visible cost. Full make verify for 38d5abe8f is queued, Linux/hosted verification and merge are pending. Keep this issue in progress.
 
 The final documentation-only follow-up 86b29b59aa7c5e59332e6fc19b2f11383291527a updates the two CLI entry points to describe ownership correctly. AST comparison confirmed executable statements were unchanged. The exact installed wheel passed dependency checks and a real HTTP server stdin-close smoke (HTTP 200, exit 0). Independent technical clearance includes both lifecycle findings and the stale descriptor collision. Exact full verification, the per-request scenario timing repeat, and normal draft publication are queued.
+
+Cloud production commit 3f6a251d796825ab27f4002c9eb9073cf5eeb023 matches the independently reviewed 11 file blobs. Draft PR #1010 excludes the timing workflow and passes all three Metabrowser guided-review route checks. Two Astra reviews cleared correctness and accepted the measured per-launch trade-off for this code, subject to the whole-release hard budgets. Hosted macOS run 46798216074 showed 20 paired samples with +42.07 ms median fresh fetch, +16.22 ms refetch, and +67.18 ms three sequential live gh reads (1.056x). PR CI 46801916503 is the exact hosted gate. Performance review: https://github.com/jlevy/metabrowser/pull/1010#pullrequestreview-6144275489

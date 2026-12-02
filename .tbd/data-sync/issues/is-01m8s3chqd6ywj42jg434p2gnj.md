@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -34,7 +34,7 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-02T03:21:05.752Z
+updated_at: 2026-12-02T03:27:46.345Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -46,3 +46,5 @@ After the focused stability changes land, run make verify and the installed-whee
 Hosted CI on a19555fae is green after the one tracked retry (run 46768363833 attempt 2). The follow-up paint fixture passed locally. Native Setup and Doctor PR #1000 remains open on review C1/C2 (mb-vwh1 and mb-pcrx); the Settings resize follow-up is still local. The signed app signing doctor reports the missing release keychain, Developer ID G2 intermediate, and notary profile. GitHub immutable releases and protected release tags remain owner setup.
 
 CLI-first handoff. Release publication is on hold. The shutdown candidate is 86b29b59aa7c5e59332e6fc19b2f11383291527a with independent technical clearance and a passing installed-wheel server startup and stdin-close test. Full verification and performance follow-up remain required. Existing CLI stack and typography gates continue. Parked the waiting native-only Settings queue so it cannot delay CLI shutdown verification. 0.16.0 still needs the exact post-merge comparison, reviewed release-preparation PR, and full SHA plus notes for approval.
+
+CLI ownership resumed from the cloud. The cloud recovered the macOS shutdown patch byte for byte and measured it on hosted macOS. Opened production-only #1010, verified its guide, and posted exact senior and performance reviews. Current main f2ceeda8853ff6d2beeb645fbfd6a216a227d70a is green. Provisional changelog contains 26 bullets from 17 merged and five pending fragments. Stack f3960e732 and typography are still local or in the verified GitHub handoff patches. The external scratch volume is disconnected, and full candidate make verify and previous-release comparison still need a provisioned build environment. Prepare through the final reviewed SHA and notes for approval.
