@@ -7,9 +7,10 @@
 // It answers the same `send` and `evaluate` the Chrome backend's browser does, for the
 // DevTools methods the driver calls (`TRANSLATED`), so one driver serves both backends and
 // the backend is only the transport.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
+import { promisify } from "node:util";
 import { REPO } from "../../corpus.mjs";
 
 const APP = path.join(REPO, "apps", "macos");
@@ -18,6 +19,13 @@ const APP = path.join(REPO, "apps", "macos");
 export const HOST_BOUND_MS = 15000;
 // How long the host has to show its window and say it is ready, a cold launch included.
 const READY_BOUND_MS = 30000;
+// The bound on each `swift build` that starting the host runs: SwiftPM waits without end
+// on the package's `.build` lock while another build holds it. It is not set by a
+// measurement, since none of this build is recorded here; it stays under TAKE_BOUND_MS
+// (take.mjs, 240 s), which the build runs inside.
+const BUILD_BOUND_MS = 180000;
+
+const run = promisify(execFile);
 
 // The Mac virtual key code of each key the driver presses, by its DevTools `code`, and what
 // the key types with no modifier held (Carbon's kVK_ constants, HIToolbox/Events.h).
@@ -82,17 +90,39 @@ const KEYS = {
 };
 const SHIFT = 8;
 
-/** Build the host, the app package's WebKitDriver target, and return its path. */
-export function buildHost() {
-  const swift = ["build", "--package-path", APP, "--product", "WebKitDriver"];
-  const built = spawnSync("swift", swift, { encoding: "utf8" });
-  if (built.status !== 0) {
-    throw new Error(`swift build failed:\n${built.stderr || built.stdout}`);
+/**
+ * Run `swift build` on the app package with `args`, under BUILD_BOUND_MS, and return its
+ * output; throw, saying why, if it fails or runs past the bound.
+ * @param {string[]} args
+ * @returns {Promise<string>}
+ */
+async function swiftBuild(args) {
+  try {
+    const { stdout } = await run("swift", ["build", "--package-path", APP, ...args], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: BUILD_BOUND_MS,
+    });
+    return stdout;
+  } catch (error) {
+    const failed = /** @type {Error & {stdout?: string, stderr?: string, killed?: boolean}} */ (
+      error
+    );
+    const why = failed.killed
+      ? `not done in ${BUILD_BOUND_MS / 1000} s; another build may hold the package's .build lock`
+      : failed.stderr || failed.stdout || failed.message;
+    throw new Error(`swift build ${args.join(" ")} failed:\n${why}`, { cause: error });
   }
-  const bin = spawnSync("swift", ["build", "--package-path", APP, "--show-bin-path"], {
-    encoding: "utf8",
-  });
-  return path.join(bin.stdout.trim(), "WebKitDriver");
+}
+
+/** Build the host, the app package's WebKitDriver target, and return its path. */
+export async function buildHost() {
+  await swiftBuild(["--product", "WebKitDriver"]);
+  const bin = (await swiftBuild(["--show-bin-path"])).trim();
+  if (bin === "") {
+    throw new Error("swift build --show-bin-path printed no path");
+  }
+  return path.join(bin, "WebKitDriver");
 }
 
 // System settings the host's frames would otherwise take from whichever Mac films them,
@@ -102,16 +132,28 @@ export function buildHost() {
 const PINNED_DEFAULTS = ["-AppleAccentColor", "4", "-AppleAquaColorVariant", "1"];
 
 /**
- * Start the host with a window of the scenario's size and theme.
- * @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
- * @returns {Promise<import("../chrome/browser.mjs").Browser & {
+ * @typedef {import("../chrome/browser.mjs").Browser & {
  *   ready: any, film: (options: Record<string, unknown>) => Promise<void>,
  *   stopFilm: () => Promise<any>, state: () => Promise<any>,
  *   capture: (options: Record<string, unknown>) => Promise<any>,
- *   stopCapture: () => Promise<any>}>}
+ *   stopCapture: () => Promise<any>}} Host
+ */
+
+/**
+ * Start the host with a window of the scenario's size and theme.
+ * @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
+ * @returns {Promise<Host>}
  */
 export async function openHost({ window }) {
-  const binary = buildHost();
+  return connectHost(await buildHost(), { window });
+}
+
+/**
+ * Start the host binary at `binary` and speak its line protocol (Drive.swift).
+ * @param {string} binary @param {{window: import("../chrome/browser.mjs").DemoWindow}} options
+ * @returns {Promise<Host>}
+ */
+export async function connectHost(binary, { window }) {
   const child = spawn(
     binary,
     ["drive", "about:blank", `${window.width}x${window.height}`, window.theme, ...PINNED_DEFAULTS],
@@ -122,20 +164,48 @@ export async function openHost({ window }) {
   const pending = new Map();
   /** @type {(event: any) => void} */
   let onReady = () => {};
+  /** @type {(error: Error) => void} */
+  let notReady = () => {};
   const readyEvent = new Promise((resolve, reject) => {
     onReady = resolve;
-    setTimeout(
-      () => reject(new Error(`the host was not ready in ${READY_BOUND_MS} ms`)),
-      READY_BOUND_MS,
-    );
+    notReady = reject;
   });
-  let exited = false;
-  child.on("exit", (code, signal) => {
-    exited = true;
+  /** @type {Error | null} why the host takes no more commands, once it does not */
+  let broken = null;
+  /**
+   * Fail the ready event and every command waiting, and refuse the commands after them, so
+   * the take fails through its usual stop path rather than an uncaught error or a bound.
+   * @param {Error} error
+   */
+  const fail = (error) => {
+    if (broken !== null) {
+      return;
+    }
+    broken = error;
+    notReady(error);
     for (const { reject } of pending.values()) {
-      reject(new Error(`the host exited (${code ?? signal})`));
+      reject(error);
     }
     pending.clear();
+  };
+  const readyTimer = setTimeout(
+    () => fail(new Error(`the host was not ready in ${READY_BOUND_MS} ms`)),
+    READY_BOUND_MS,
+  );
+  readyEvent.then(
+    () => clearTimeout(readyTimer),
+    () => clearTimeout(readyTimer),
+  );
+  // A binary that cannot start (ENOENT), and a write to a host that stopped reading (EPIPE),
+  // arrive as `error` events, which with no listener end this process unstopped.
+  child.on("error", (error) =>
+    fail(new Error(`the host failed: ${error.message}`, { cause: error })),
+  );
+  child.stdin?.on("error", (error) =>
+    fail(new Error(`the host's input failed: ${error.message}`, { cause: error })),
+  );
+  child.on("exit", (code, signal) => {
+    fail(new Error(`the host exited (${code ?? signal})`));
   });
   readline.createInterface({ input: /** @type {any} */ (child.stdout) }).on("line", (line) => {
     /** @type {any} */
@@ -147,6 +217,14 @@ export async function openHost({ window }) {
     }
     if (message.event === "ready") {
       onReady(message);
+      return;
+    }
+    if (message.id === undefined || message.id === null) {
+      // An error the host could not tie to a command (Drive.swift, `command`): a line whose
+      // id it could not read. The command that sent it would wait out its bound.
+      if (message.ok === false) {
+        fail(new Error(`the host could not read a command: ${message.error}`));
+      }
       return;
     }
     const waiting = pending.get(message.id);
@@ -162,8 +240,8 @@ export async function openHost({ window }) {
 
   /** @param {Record<string, unknown>} command @param {number} [boundMs] */
   const command = (command, boundMs = HOST_BOUND_MS) => {
-    if (exited) {
-      return Promise.reject(new Error("the host has exited"));
+    if (broken !== null) {
+      return Promise.reject(broken);
     }
     const id = ++nextId;
     return new Promise((resolve, reject) => {
@@ -237,13 +315,15 @@ export async function openHost({ window }) {
     return text === null ? undefined : JSON.parse(text);
   };
   const close = async () => {
-    if (!exited) {
-      child.stdin?.end();
-      const gone = new Promise((resolve) => child.once("exit", resolve));
-      const late = setTimeout(() => child.kill("SIGKILL"), 5000);
-      await gone;
-      clearTimeout(late);
+    // A host that never started has no pid, and one that exited has nothing to stop.
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+      return;
     }
+    child.stdin?.end();
+    const gone = new Promise((resolve) => child.once("exit", resolve));
+    const late = setTimeout(() => child.kill("SIGKILL"), 5000);
+    await gone;
+    clearTimeout(late);
   };
   try {
     const ready = await readyEvent;

@@ -81,10 +81,15 @@ const Video = z.strictObject({
     .regex(/^[A-Za-z0-9][\w.-]*$/, "a file name: letters, digits, dot, dash, underscore")
     .optional(),
   // A still instead of a video: the take's last moment, the window alone on a transparent
-  // background, written to this PNG, a path from the repository's root (images/...).
+  // background, written to this PNG, a path down from the repository's root. No segment
+  // starts with a dot, so none is `.` or `..`; make.mjs also checks where it resolves
+  // (`stillPath`).
   still: z
     .string()
-    .regex(/^[\w-]+(\/[\w.-]+)*\.png$/, "a .png path from the repository's root")
+    .regex(
+      /^[\w-]+(\/[\w-][\w.-]*)*\.png$/,
+      "a .png path down from the repository's root, no segment starting with a dot",
+    )
     .optional(),
 });
 
@@ -99,7 +104,16 @@ export const Scenario = z.strictObject({
   pointer: z.strictObject({ seed: z.number().int() }),
   typing: z.strictObject({ seed: z.number().int(), wpm: z.number().positive().optional() }),
   captions: z.strictObject({ min_seconds: z.number().positive() }).optional(),
-  hygiene: z.strictObject({ deny: z.array(z.string().min(1)) }).optional(),
+  hygiene: z
+    .strictObject({
+      deny: z.array(z.string().min(1)).optional(),
+      // An exact string the hygiene check masks before its word rules run, never its path
+      // rules; the reason is what a reviewer reads to accept it.
+      allow: z
+        .array(z.strictObject({ text: z.string().min(1), reason: z.string().min(1) }))
+        .optional(),
+    })
+    .optional(),
   lead_in: z.number().nonnegative().optional(),
   tail: z.number().nonnegative().optional(),
   steps: z.array(Step).min(1),
@@ -398,16 +412,40 @@ export function resolveVideo(file, block = {}, overrides = {}) {
   }
   if (camera === undefined) {
     camera = frame === true ? "window-frame" : DEFAULT_CAMERA.macos;
-  } else if (frame !== undefined) {
-    if (!camera.startsWith("window")) {
-      throw new Error(
-        `${name}: frame needs a window camera, and ${camera} is not one; ` +
-          "use window or window-frame, or drop frame",
-      );
-    }
-    if (camera.startsWith("window-frame") !== frame) {
-      throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
-    }
+  } else if (frame === true && !camera.startsWith("window")) {
+    // Only a frame needs a window camera: no frame agrees with a camera that draws none, as
+    // make.mjs's `--no-frame` beside the snapshot camera does.
+    throw new Error(
+      `${name}: frame needs a window camera, and ${camera} is not one; ` +
+        "use window or window-frame, or drop frame",
+    );
+  } else if (
+    frame !== undefined &&
+    camera.startsWith("window") &&
+    camera.startsWith("window-frame") !== frame
+  ) {
+    throw new Error(`${name}: frame ${frame} contradicts camera ${camera}; drop one of them`);
   }
   return { backend, camera, frame: camera.startsWith("window-frame"), overlays, output, still };
+}
+
+/**
+ * Where a still scenario's PNG is written: `still`, a path from `root`, the repository's
+ * root. The schema refuses a `.` or `..` segment; this refuses whatever else would resolve
+ * outside the root, so a scenario cannot write a file anywhere else.
+ * @param {string} root @param {string} still
+ * @returns {string}
+ */
+export function stillPath(root, still) {
+  const file = path.resolve(root, still);
+  const inside = path.relative(root, file);
+  if (
+    inside === "" ||
+    inside === ".." ||
+    inside.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(inside)
+  ) {
+    throw new Error(`still ${still} is outside the repository`);
+  }
+  return file;
 }

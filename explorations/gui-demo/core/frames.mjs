@@ -6,9 +6,12 @@
 // `changedFramesByHash` is new, and says below why a composite needs it, and so is
 // `pruneRepeatedFrames`, which is not arithmetic. Borrowed code is folded back into
 // cli-animate when the core is extracted (see README.md, "Borrowed Files").
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
 
 /**
  * The frame an event appears in: the first i with event <= i / fps. This repeats the
@@ -93,33 +96,43 @@ export function changedFramesByHash(framehash) {
 }
 
 // The bound on decoding a take's frames to compare their pictures: about 15 s for 1,435
-// frames of 2400x1640 JPEG at a load average of 50 on 10 cores, so a take of a few
-// minutes still fits.
-const DECODE_BOUND_MS = 600000;
+// frames of 2400x1640 JPEG at a load average of 50 on 10 cores, about 0.01 s a frame. A
+// window camera delivers about 57 frames a second, so a take of T seconds decodes in about
+// 0.6 T; a take that fits TAKE_BOUND_MS (take.mjs, 240 s) with its decode is at most about
+// 150 s long and decodes in about 90 s. This stays under the take's bound, and the decode
+// runs asynchronously, so the take's own bound can still fire while it runs.
+const DECODE_BOUND_MS = 120000;
 
 /**
  * Each captured frame's picture, as an MD5 of its decoded pixels, from one ffmpeg pass
  * over the files in order.
  * @param {string} dir @param {string[]} files
- * @returns {string[]}
+ * @returns {Promise<string[]>}
  */
-export function pictureHashes(dir, files) {
+export async function pictureHashes(dir, files) {
   if (files.length === 0) {
     return [];
   }
   const list = path.join(dir, ".pictures.txt");
   fs.writeFileSync(list, files.map((file) => `file '${file.replaceAll("'", "'\\''")}'\n`).join(""));
   try {
-    const result = spawnSync(
-      "ffmpeg",
-      // biome-ignore format: one row of arguments
-      ["-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v", "-pix_fmt", "rgb24", "-f", "framemd5", "-"],
-      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: DECODE_BOUND_MS },
-    );
-    if (result.status !== 0) {
-      throw new Error(`ffmpeg could not decode the frames: ${result.stderr || result.error}`);
+    /** @type {string} */
+    let stdout;
+    try {
+      ({ stdout } = await run(
+        "ffmpeg",
+        // biome-ignore format: one row of arguments
+        ["-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v", "-pix_fmt", "rgb24", "-f", "framemd5", "-"],
+        { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: DECODE_BOUND_MS },
+      ));
+    } catch (error) {
+      const failed = /** @type {Error & {stderr?: string, killed?: boolean}} */ (error);
+      const why = failed.killed
+        ? `not done in ${DECODE_BOUND_MS / 1000} s`
+        : failed.stderr || failed.message;
+      throw new Error(`ffmpeg could not decode the frames: ${why}`, { cause: error });
     }
-    const hashes = result.stdout
+    const hashes = stdout
       .split("\n")
       .filter((line) => line !== "" && !line.startsWith("#"))
       .map((line) => /** @type {string} */ (line.split(",").at(-1)).trim());
@@ -152,11 +165,11 @@ export function pictureHashes(dir, files) {
  * @template {{file: string, bytes: number}} Frame
  * @param {string} dir the frames directory
  * @param {Frame[]} frames in capture order
- * @returns {{kept: (Frame & {picture: string})[], dropped: number, bytes_before: number,
- *   bytes_after: number}}
+ * @returns {Promise<{kept: (Frame & {picture: string})[], dropped: number, bytes_before: number,
+ *   bytes_after: number}>}
  */
-export function pruneRepeatedFrames(dir, frames) {
-  const pictures = pictureHashes(
+export async function pruneRepeatedFrames(dir, frames) {
+  const pictures = await pictureHashes(
     dir,
     frames.map((frame) => frame.file),
   );

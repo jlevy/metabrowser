@@ -34,6 +34,11 @@ export function snapshotCamera({ format, quality = 90, afterScreenUpdates = true
     },
     async stop() {
       const filmed = await host.stopFilm();
+      // A snapshot that failed ended the host's film loop (Drive.swift, `filmLoop`): every
+      // frame after it is missing, and the video would hold the last one.
+      if (filmed.error != null) {
+        throw new Error(`the snapshot camera stopped early: ${filmed.error}`);
+      }
       if (filmed.errors.length > 0) {
         throw new Error(`the snapshot camera could not write: ${filmed.errors.join("; ")}`);
       }

@@ -87,6 +87,7 @@ and `render.mjs` and `verify.mjs` read a finished take.
 | `typing.seed`, `typing.wpm` | Seeds the typing rhythm; `wpm` overrides the profile’s pace (`core/typing.mjs`). |
 | `captions.min_seconds` | The least time a caption stays up; the default is `CAPTION_SECONDS` in `core/composition.mjs`. Optional. |
 | `hygiene.deny` | Strings that must not appear in any frame’s visible text; `verify.mjs` checks them. Optional. |
+| `hygiene.allow` | Exact strings, each with the `reason` a reviewer accepts it for, that `verify.mjs` masks before its word rules: the user’s and host’s names and `hygiene.deny`. The path rules read the text unmasked, so no allowance passes a home path. Optional. |
 | `lead_in`, `tail` | Seconds filmed before the first step and after the last. Optional. |
 | `steps` | The script, at least one step. |
 
@@ -104,7 +105,7 @@ Every field is optional, and a step with none of the action verbs only waits and
 | `scroll` | `{over: target reference, by: pixels}` | Wheels over the target. |
 | `wait` | wait reference | What must hold before the step ends. Without one, an action waits for `settled`: the page showed a change and then stood still. |
 | `hold` | seconds | The one timed pause, after the wait, so the viewer can read. |
-| `caption` | text | A caption shown from the step’s start, for at least `captions.min_seconds`. |
+| `caption` | text | A caption shown from the step’s start, for at least `captions.min_seconds`; `verify` fails one the next caption replaces sooner. |
 | `chapter` | title | Starts a named chapter at the step. |
 | `zoom` | `{to: target reference, scale: 1 to 4}` or `out` | Zooms the video onto a target after the wait, or back out. `out` needs an earlier zoom in. |
 | `label` | text | A name for the step in the receipt and for the scenario’s tests. |
@@ -158,7 +159,7 @@ video:
 | `frame` | none | macOS only. `true` selects the window-frame camera, which draws the real macOS title bar; `false` films the web content alone. Setting it on chrome, or against a camera it contradicts, is an error. |
 | `overlays` | `true` | Whether the render draws its text overlays: a margin around the window with the chapter and title above it and the key badges and captions below. `false` makes the video the window alone, edge to edge, with only the cursor and its click ripples over it; the scenario’s captions and chapters are then not drawn. Flags `--overlays` and `--no-overlays` override it. |
 | `output` | scenario file’s name and backend, such as `quick-chrome` | The video’s base name, written under `attic/gui-demo/` as `NAME.mp4`, with the take beside it in `takes/NAME`. |
-| `still` | none | A still instead of a video: the PNG, a path from the repository’s root, that the take’s last moment is written to, the window alone on a transparent background with room for its shadow and no cursor, caption, or badge. `make.mjs` then renders and checks the still and makes no video. [home.md](home.md) makes the README’s screenshot this way. |
+| `still` | none | A still instead of a video: the PNG, a path down from the repository’s root with no segment starting with a dot, that the take’s last moment is written to, the window alone on a transparent background with room for its shadow and no cursor, caption, or badge. `make.mjs` then renders and checks the still and makes no video. [home.md](home.md) makes a screenshot of the app’s home this way. |
 
 A flag of `make.mjs` or `take.mjs` overrides its field for one run.
 Overriding the backend discards the block’s camera, frame, and output, which belonged to

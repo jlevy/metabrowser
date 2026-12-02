@@ -156,7 +156,7 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var film: Film?
     var capture: WindowCapture?
     var titleWatch: NSKeyValueObservation?
-    var navigated: CheckedContinuation<Void, Never>?
+    var navigated: CheckedContinuation<Void, any Error>?
     /// UI-delegate selectors naming printing that WebKit asked this delegate about. The
     /// app's delegate implements the same public methods as this one, so it answers the
     /// same way: no.
@@ -295,7 +295,20 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
     }
 
+    /// A drive host's `navigate` fails with its load's error, rather than waiting out its bound.
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if mode == "drive" {
+            navigated?.resume(throwing: Failure(description: "load failed: \(error.localizedDescription)"))
+            navigated = nil
+        }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        if mode == "drive", let waiting = navigated {
+            navigated = nil
+            waiting.resume(throwing: Failure(description: "load failed: \(error.localizedDescription)"))
+            return
+        }
         fail("load failed: \(error.localizedDescription)")
     }
 

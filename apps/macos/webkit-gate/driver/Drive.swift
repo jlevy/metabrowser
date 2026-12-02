@@ -80,6 +80,9 @@ final class Film {
     var latencies: [Double] = []
     var finished: CheckedContinuation<Void, Never>?
     var stopped = false
+    /// Why the loop stopped before it was asked to: a snapshot that failed. `stopFilm`
+    /// reports it, and the take fails on it.
+    var error: String?
 
     init(directory: URL, type: UTType, quality: Double, fps: Double, afterScreenUpdates: Bool) {
         self.directory = directory
@@ -137,6 +140,16 @@ final class DriveWindow: NSWindow {
 
 /// Milliseconds since the Unix epoch on the wall clock, the page's `Date.now()` clock.
 func wallMs() -> Double { Date().timeIntervalSince1970 * 1000 }
+
+/// The `id` of a command line that is not a JSON object: the number after its first
+/// `"id":`, or nil when it has none.
+func unreadableLineId(_ line: String) -> Int? {
+    guard let pattern = try? NSRegularExpression(pattern: #""id"\s*:\s*(\d+)"#),
+          let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+          let range = Range(match.range(at: 1), in: line)
+    else { return nil }
+    return Int(line[range])
+}
 
 /// WebKit's own entry for a pointer move, from its testing interface (WKWebViewMac.mm):
 /// WKWebView has no `mouseMoved(with:)` of its own, since its moves arrive through a
@@ -196,7 +209,13 @@ extension Driver {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else {
-            emit(["ok": false, "error": "not a JSON object: \(line.prefix(200))"])
+            // Its id, when one can be read, so the command that sent the line fails now; with
+            // none, host.mjs fails the take on an error reply that names no command.
+            var reply: [String: Any] = ["id": NSNull(), "ok": false, "error": "not a JSON object: \(line.prefix(200))"]
+            if let id = unreadableLineId(line) {
+                reply["id"] = id
+            }
+            emit(reply)
             return
         }
         let id = message["id"] ?? NSNull()
@@ -224,8 +243,9 @@ extension Driver {
             origin.host = url.host(percentEncoded: false)
             origin.port = url.port
             policy.origin = origin.url
-            // Answered once the document has loaded, so no script is run in the one it replaces.
-            await withCheckedContinuation { continuation in
+            // Answered once the document has loaded, so no script is run in the one it replaces,
+            // or with the error of a load that failed (WebKitDriver.swift, `didFail`).
+            try await withCheckedThrowingContinuation { continuation in
                 navigated = continuation
                 webView.load(URLRequest(url: url))
             }
@@ -373,11 +393,19 @@ extension Driver {
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = film.afterScreenUpdates
         let suffix = film.type == .png ? "png" : "jpg"
-        while film.running {
+        filming: while film.running {
             let requested = wallMs()
-            guard let image = try? await webView.takeSnapshot(configuration: configuration),
-                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else { break }
+            let image: NSImage
+            do {
+                image = try await webView.takeSnapshot(configuration: configuration)
+            } catch {
+                film.error = "a snapshot failed: \(error.localizedDescription)"
+                break filming
+            }
+            guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                film.error = "a snapshot had no image"
+                break filming
+            }
             let returned = wallMs()
             film.snapshots += 1
             film.latencies.append(returned - requested)
@@ -418,6 +446,7 @@ extension Driver {
         let sorted = film.latencies.sorted()
         return [
             "frames": film.frames, "snapshots": film.snapshots, "errors": errors,
+            "error": (film.error as Any?) ?? NSNull(),
             "latency_ms": [
                 "min": sorted.first ?? 0, "median": sorted.isEmpty ? 0 : sorted[sorted.count / 2],
                 "max": sorted.last ?? 0,

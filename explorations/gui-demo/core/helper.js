@@ -511,6 +511,10 @@
     });
   }
 
+  // The input types whose value no frame shows as text: never drawn, drawn as dots, or
+  // drawn as a box or a file name.
+  const UNDRAWN_INPUTS = new Set(["hidden", "password", "checkbox", "radio", "file"]);
+
   /**
    * How far the wall clock (`Date.now`, which a camera's frame times are on) is ahead of
    * this clock, in milliseconds: read at the instant `Date.now` ticks, so it is good to
@@ -541,9 +545,21 @@
       busyLog = [];
       return out;
     },
-    /** What a viewer could read now: for the hygiene scan. */
+    /**
+     * What a viewer could read now: for the hygiene scan. `innerText` leaves out what a
+     * form field holds, which a frame shows as surely, so each field's value follows it.
+     */
     visibleText() {
-      return { title: document.title, text: document.body?.innerText ?? "" };
+      /** @type {NodeListOf<HTMLInputElement | HTMLTextAreaElement>} */
+      const fields = document.querySelectorAll("input, textarea");
+      const values = [...fields]
+        .filter((field) => field.tagName !== "INPUT" || !UNDRAWN_INPUTS.has(field.type))
+        .map((field) => field.value)
+        .filter((value) => value !== "");
+      return {
+        title: document.title,
+        text: [document.body?.innerText ?? "", ...values].join("\n"),
+      };
     },
     state() {
       return {

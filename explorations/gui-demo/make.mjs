@@ -19,21 +19,48 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { checkScenario, summarize } from "./core/check.mjs";
-import { loadScenario, resolveVideo } from "./core/scenario.mjs";
+import { loadScenario, resolveVideo, stillPath } from "./core/scenario.mjs";
 import { CORPUS, HERE, OUT, REPO } from "./corpus.mjs";
-import { option, positional, videoOverrides } from "./take.mjs";
+import { RENDER_BOUND_MS } from "./render.mjs";
+import { SETUP_BOUND_MS } from "./setup.mjs";
+import {
+  DEFAULT_SCENARIO,
+  option,
+  positional,
+  TAKE_BOUND_MS,
+  videoOverrides,
+  videoPaths,
+} from "./take.mjs";
+import { VERIFY_BOUND_MS } from "./verify.mjs";
+
+// Each step runs under its own script's bound (lifecycle.mjs, `runBounded`), which stops
+// what the script started and exits. make.mjs gives a step that bound and this much more,
+// for those stops: up to 5 s each for the demo server and the native host to exit before
+// they are killed (corpus.mjs SERVER_EXIT_MS, host.mjs `close`), and Chrome's close. A
+// step still running then is sent SIGTERM, whose handler runs the same stops.
+const STOP_GRACE_MS = 30000;
+/** Each step's bound. */
+const BOUND_MS = /** @type {Record<string, number>} */ ({
+  "setup.mjs": SETUP_BOUND_MS,
+  "take.mjs": TAKE_BOUND_MS,
+  "render.mjs": RENDER_BOUND_MS,
+  "verify.mjs": VERIFY_BOUND_MS,
+});
 
 const argv = process.argv.slice(2);
-const file = path.resolve(positional(argv) ?? path.join(HERE, "scenarios/quick.md"));
+const file = path.resolve(positional(argv) ?? DEFAULT_SCENARIO);
 const github = option(argv, "--github", "live");
 
 /** @type {import("./core/scenario.mjs").Video} */
 let video;
 /** @type {import("./core/scenario.mjs").Loaded} */
 let loaded;
+/** @type {string | null} the still's PNG, or null for a video */
+let stillFile;
 try {
   loaded = loadScenario(file, { DEMO_CORPUS: CORPUS });
   video = resolveVideo(file, loaded.scenario.video, videoOverrides(argv, "--out"));
+  stillFile = video.still === null ? null : stillPath(REPO, video.still);
   if (github !== "live" && github !== "cache") {
     throw new Error(`--github is live or cache, not "${github}"`);
   }
@@ -48,8 +75,7 @@ try {
   process.exit(1);
 }
 
-const take = path.join(OUT, "takes", video.output);
-const out = path.join(OUT, video.output);
+const { take, out } = videoPaths(video.output);
 
 if (argv.includes("--check")) {
   const summary = summarize(loaded, video.backend);
@@ -61,7 +87,7 @@ if (argv.includes("--check")) {
       (summary.chapters.length === 0 ? "" : ` (${summary.chapters.join(", ")})`),
     `backend:  ${video.backend}`,
     `camera:   ${video.camera}${video.backend === "macos" ? (video.frame ? " (macOS window frame)" : " (web content only)") : ""}`,
-    `output:   ${path.relative(process.cwd(), video.still === null ? `${out}.mp4` : path.join(REPO, video.still))}`,
+    `output:   ${path.relative(process.cwd(), stillFile ?? `${out}.mp4`)}`,
     `length:   at least ${summary.minSeconds} s (lead-in, holds, typing, tail; waits add more)`,
     "check ok",
   ];
@@ -92,7 +118,6 @@ steps.push([
     take,
   ],
 ]);
-const stillFile = video.still === null ? null : path.join(REPO, video.still);
 if (stillFile === null) {
   steps.push(["render.mjs", ["--take", take, "--out", out]]);
   steps.push(["verify.mjs", ["--take", take, "--out", out]]);
@@ -107,9 +132,11 @@ for (const [script, args] of steps) {
   );
   const result = spawnSync(process.execPath, [path.join(HERE, script), ...args], {
     stdio: "inherit",
+    timeout: BOUND_MS[script] + STOP_GRACE_MS,
   });
   if (result.status !== 0) {
-    console.error(`${script} failed (exit ${result.status ?? result.signal}); stopping`);
+    const why = result.error === undefined ? "" : `, ${result.error.message}`;
+    console.error(`${script} failed (exit ${result.status ?? result.signal}${why}); stopping`);
     if (script === "verify.mjs") {
       console.error(
         'each failure is a defect to trace and fix in the app: README.md, "Review a Take"',

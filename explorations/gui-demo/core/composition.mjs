@@ -10,7 +10,23 @@ import { LOOK } from "./overlays.mjs";
 import { ofKind, readTrack } from "./track.mjs";
 
 // How long a caption stays when its scenario does not say: long enough to read a line.
-const CAPTION_SECONDS = 2.5;
+// The stage and verify.mjs's readability check both read it through `captionMinSeconds`.
+export const CAPTION_SECONDS = 2.5;
+
+/**
+ * The least time a caption stays on screen: the scenario's `captions.min_seconds`, or
+ * CAPTION_SECONDS.
+ * @param {{captions?: {min_seconds?: number}}} take the take's record, which carries the
+ *   scenario's `captions`
+ * @returns {number}
+ */
+export function captionMinSeconds(take) {
+  return take.captions?.min_seconds ?? CAPTION_SECONDS;
+}
+
+// The bound on decoding one captured frame: a 2400x1704 JPEG of quick-macos-frame decoded
+// to RGB in 0.12 s here at a load average of 20 (2026-12-01).
+const DECODE_FRAME_BOUND_MS = 30000;
 
 /**
  * A frame file's pixels as packed RGB, decoded by ffmpeg.
@@ -20,10 +36,11 @@ function decode(file, bytes) {
   const result = spawnSync(
     "ffmpeg",
     ["-loglevel", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-    { maxBuffer: bytes + 1024 },
+    { maxBuffer: bytes + 1024, timeout: DECODE_FRAME_BOUND_MS },
   );
   if (result.status !== 0 || result.stdout.length !== bytes) {
-    throw new Error(`ffmpeg could not decode ${file}: ${String(result.stderr).trim()}`);
+    const why = String(result.stderr ?? "").trim() || String(result.error ?? result.signal);
+    throw new Error(`ffmpeg could not decode ${file}: ${why}`);
   }
   return result.stdout;
 }
@@ -154,7 +171,7 @@ export function composeStage(takeDir, options = {}) {
 
   // A caption stays until its step ends, and at least long enough to read, but gives way
   // to the next caption and to the end of the take.
-  const minSeconds = take.captions?.min_seconds ?? CAPTION_SECONDS;
+  const minSeconds = captionMinSeconds(take);
   const captionRecords = ofKind(records, "caption");
   const captions = captionRecords.map((caption, index) => {
     const next = captionRecords[index + 1]?.t ?? duration;

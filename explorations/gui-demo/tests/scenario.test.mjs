@@ -11,6 +11,7 @@ import {
   parseReference,
   resolveVideo,
   stepsFor,
+  stillPath,
 } from "../core/scenario.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gui-demo-scenario-"));
@@ -241,6 +242,24 @@ describe("video block", () => {
       /video\.output/,
     );
   });
+
+  test("a still is a .png path down from the repository's root, with no . or .. segment", () => {
+    const ok = load(scenarioText("  - hold: 1", "video: { still: attic/gui-demo/home.png }"));
+    assert.equal(ok.scenario.video?.still, "attic/gui-demo/home.png");
+    for (const still of [
+      "images/../../x.png",
+      "images/./x.png",
+      "../x.png",
+      "/tmp/x.png",
+      "x.jpg",
+    ]) {
+      assert.throws(
+        () => load(scenarioText("  - hold: 1", `video: { still: "${still}" }`)),
+        /video\.still/,
+        still,
+      );
+    }
+  });
 });
 
 describe("resolveVideo", () => {
@@ -290,6 +309,25 @@ describe("resolveVideo", () => {
     );
   });
 
+  test("takes no frame with a camera that draws none, as make.mjs passes it to take.mjs", () => {
+    // make.mjs resolves the video, then hands take.mjs its camera and `--no-frame`.
+    const video = resolveVideo(
+      "/x/a.yaml",
+      { backend: "chrome" },
+      {
+        backend: "macos",
+        camera: "snapshot",
+        frame: false,
+      },
+    );
+    assert.equal(video.camera, "snapshot");
+    assert.equal(video.frame, false);
+    assert.throws(
+      () => resolveVideo("/x/a.yaml", { backend: "macos", camera: "snapshot", frame: true }),
+      /frame needs a window camera/,
+    );
+  });
+
   test("refuses an output that is not a file name", () => {
     assert.throws(() => resolveVideo("/x/a.yaml", {}, { output: "a/b" }), /not a file name/);
   });
@@ -299,5 +337,40 @@ describe("cameraBackend", () => {
   test("none belongs to no backend, and an unknown camera is refused with the choices", () => {
     assert.equal(cameraBackend("none"), null);
     assert.throws(() => cameraBackend("webcam"), /unknown camera "webcam"/);
+  });
+});
+
+describe("stillPath", () => {
+  test("is the still's path under the root", () => {
+    assert.equal(stillPath("/repo", "images/a.png"), path.join("/repo", "images", "a.png"));
+    assert.equal(stillPath("/repo", "images/..a.png"), path.join("/repo", "images", "..a.png"));
+  });
+
+  test("refuses a still that resolves outside the root", () => {
+    for (const still of ["images/../../x.png", "../x.png", "/elsewhere/x.png", "."]) {
+      assert.throws(() => stillPath("/repo", still), /outside the repository/, still);
+    }
+  });
+});
+
+describe("hygiene block", () => {
+  test("allows an exact string only with a reason, and needs no deny list", () => {
+    const ok = load(
+      scenarioText(
+        "  - hold: 1",
+        'hygiene: { allow: [{ text: "{ name: Ada }", reason: "the corpus\'s public authorship" }] }',
+      ),
+    );
+    assert.deepEqual(ok.scenario.hygiene?.allow, [
+      { text: "{ name: Ada }", reason: "the corpus's public authorship" },
+    ]);
+    for (const hygiene of [
+      'hygiene: { allow: [{ text: "Ada" }] }',
+      'hygiene: { allow: [{ text: "Ada", reason: "" }] }',
+      'hygiene: { allow: [{ text: "", reason: "why" }] }',
+      'hygiene: { allow: ["Ada"] }',
+    ]) {
+      assert.throws(() => load(scenarioText("  - hold: 1", hygiene)), /hygiene\.allow/, hygiene);
+    }
   });
 });

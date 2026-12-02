@@ -6,14 +6,15 @@ softschema:
   envelope: scenario
   status: enforced
 scenario:
-  # The README's screenshot: the app's home, the repository's own overview, in the macOS
-  # app's window with its frame. A still, not a video: `video.still` is where it goes.
+  # A screenshot of the app's home, the repository's own overview, in the macOS app's
+  # window with its frame. A still, not a video: `video.still` is where it goes, under
+  # attic/gui-demo, which git ignores, so a retake overwrites no tracked file.
   title: "Metabrowser"
   video:
     backend: macos
     frame: true
     output: home-macos-frame
-    still: images/screenshot-home.png
+    still: attic/gui-demo/home-macos-frame.png
   target:
     open: $DEMO_CORPUS # this repository at HEAD (corpus.mjs)
     window: { width: 1280, height: 1100, scale: 2, theme: light }
@@ -23,27 +24,26 @@ scenario:
   lead_in: 0.5
   tail: 0.3
   steps:
-    # Down far enough that the treemap sits near the top and the README below it shows
-    # the top of its own screenshot.
+    # Down far enough that the treemap sits near the top, with the top of the README
+    # below it.
     - scroll: { over: preview.pane, by: 280 }
       hold: 0.8
     # The pointer leaves the content, so nothing in the still shows a hover.
     - hover: preview.rest
       hold: 1.0
 ---
-# The README’s Screenshot
+# The Home Screenshot
 
 ## Purpose
 
-The screenshot at the top of the project’s README is a still made by this toolkit, so it
-can be retaken at any time with one command.
-It shows what Metabrowser opens on: the repository’s own home, its file overview and
-treemap, with the README rendered below them, in the macOS app’s window with its title
-bar, corners, and shadow, on a transparent background.
+A still of what Metabrowser opens on, made by this toolkit so it can be retaken at any
+time with one command: the repository’s own home, its file overview and treemap, with
+the README rendered below them, in the macOS app’s window with its title bar, corners,
+and shadow, on a transparent background.
 
-The README shows this screenshot, and the screenshot shows the README, so the picture
-contains itself: the top of the README’s screenshot is in view under the treemap.
-Each retake nests the one before it a level deeper.
+It is written under `attic/gui-demo/`, not `images/`: which picture leads the project’s
+README is decided apart from this toolkit, and a retake must not overwrite a tracked
+image. To use a retake there, copy the PNG into `images/` and commit it.
 
 ## Refresh It
 
@@ -53,15 +53,13 @@ The corpus is this repository at HEAD, so a retake shows what is committed:
 node explorations/gui-demo/make.mjs explorations/gui-demo/scenarios/home.md
 ```
 
-It films the native app, writes `images/screenshot-home.png`, and checks it.
-Commit the new image and run it again to bring the nested copy up to date; after two or
-three rounds the nesting is deeper than a pixel shows.
+It films the native app, writes the PNG that `video.still` names, and checks it.
 
 ## Editing the Script
 
 - `target.window` sets how much of the page is in view, and the scroll how far down the
   page the picture starts.
-  Keep the treemap and the top of the README’s screenshot in view.
+  Keep the treemap and the top of the README in view.
 - `video.still` is the PNG written, a path from the repository’s root; the format is in
   [the format reference](README.md).
 

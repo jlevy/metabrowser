@@ -14,11 +14,11 @@
 // | `waits` | 1 | every wait resolved before its bound |
 // | `input` | 2 | every event the driver sent reached the page, trusted, and nothing untrusted did |
 // | `holds` | 4 | no hold shows a busy state (targets.yaml, `busy`) |
-// | `loading` | 4 | nothing filmed shows a busy state, in a wait or a hold |
+// | `loading` | 4 | nothing filmed shows a busy state, in a wait, a hold, or the tail |
 // | `frames` | 5 | the master changes on exactly the frames where the stage's state does |
-// | `cursor` | 6 | at each click's frame the drawn cursor's tip is inside the target's rectangle |
+// | `cursor` | 6 | the page saw one press for each click step, and at each press's frame the modelled and drawn cursor's tip is inside the target's rectangle; with no click and no press, not applicable |
 // | `captions` | 7 | no caption covers the cursor or a target, and each stays long enough to read; with overlays off, none is drawn |
-// | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths |
+// | `hygiene` | 8 | nothing a viewer could read names this machine, its user, or its paths, outside the scenario's allowed strings, which never pass a path |
 // | `delivery` | 10 | the web MP4 has the level, pixel format, and color tags its profile sets |
 //
 // Checks 3 and 9, promptness and camera weight, need bounds that come from measurements;
@@ -29,20 +29,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { composeStage } from "./core/composition.mjs";
+import { captionMinSeconds, composeStage } from "./core/composition.mjs";
 import { changedFramesByHash, expectedChangeFrames, firstFrameAtOrAfter } from "./core/frames.mjs";
 import { cursorAt, eventTimes, stageSize, zoomAt } from "./core/overlays.mjs";
 import { h264Level } from "./core/profiles.mjs";
 import { loadScenario } from "./core/scenario.mjs";
 import { ofKind, readTrack } from "./core/track.mjs";
-import { CORPUS, OUT, REPO } from "./corpus.mjs";
+import { CORPUS, DEMO_HOME, REPO } from "./corpus.mjs";
+import { runBounded } from "./lifecycle.mjs";
 import { probe } from "./render.mjs";
-import { option, overlaysFlag } from "./take.mjs";
+import { defaultVideoPaths, option, overlaysFlag } from "./take.mjs";
 
 /**
  * @typedef {{name: string, ok: boolean, summary: string, details: string[]}} Check
  * @typedef {{x: number, y: number, w: number, h: number}} Rect
  */
+
+// The bound on decoding the master to hash its frames: 73 s for the 1,548 frames of a
+// 2400x1704 master of a 26 s take (quick-macos-frame) at a load average of 20 on 10 cores
+// (2026-12-01), so about 0.05 s a frame. The longest take TAKE_BOUND_MS lets run, 240 s,
+// is about 14,400 frames at 60 fps, which comes to about 670 s.
+const FRAMEHASH_BOUND_MS = 900000;
+// The bound on the whole command: the frame hash, and a minute for the rest, which reads
+// the track and the composite and runs one ffprobe and, under a zoom, a decode a frame
+// (each bounded where it runs). It is the bound make.mjs gives this step.
+export const VERIFY_BOUND_MS = FRAMEHASH_BOUND_MS + 60000;
 
 // How far outside a rectangle a point may be and still count as on it: half a device
 // pixel at scale 2, which is how finely the cursor and a rectangle's edges are placed.
@@ -170,14 +181,17 @@ function checkHolds(records) {
 
 /**
  * Nothing the film shows is loading: the holds check's rule over the whole filmed time,
- * from the scenario's start to its last step's end, waits included. A wait shows what it
- * waits for, so a placeholder in one is on screen as surely as in a hold (mb-8x43).
+ * from the scenario's start to the take's `end` record, waits and the tail included. A
+ * wait shows what it waits for, so a placeholder in one is on screen as surely as in a
+ * hold (mb-8x43), and the film runs, and a still is drawn, up to the end record, past the
+ * last step's end.
  * @param {import("./core/track.mjs").TrackRecord[]} records @returns {Check}
  */
-function checkLoading(records) {
+export function checkLoading(records) {
   const steps = ofKind(records, "step");
   const busy = ofKind(records, "busy");
-  const end = steps.findLast((step) => step.phase === "end")?.t ?? 0;
+  const end =
+    ofKind(records, "end")[0]?.t ?? steps.findLast((step) => step.phase === "end")?.t ?? 0;
   /** @type {string[]} */
   const details = [];
   busy.forEach((state, index) => {
@@ -215,14 +229,14 @@ function checkFrames(data, master, fps, frames) {
   const result = spawnSync(
     "ffmpeg",
     ["-loglevel", "error", "-i", master, "-map", "0:v:0", "-f", "framehash", "-"],
-    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: FRAMEHASH_BOUND_MS },
   );
   if (result.status !== 0) {
     return {
       name: "frames",
       ok: false,
       summary: `ffmpeg could not read ${master}`,
-      details: [result.stderr.trim()],
+      details: [(result.stderr ?? "").trim() || String(result.error ?? result.signal)],
     };
   }
   const observed = changedFramesByHash(result.stdout);
@@ -272,13 +286,30 @@ const toStage = (rect, frame, zoom) => ({
 });
 
 /**
+ * Whether the cursor, modelled and drawn, is on its target at each press.
+ *
+ * A take that clicks nothing, no click step and no press the page saw, has nothing to
+ * check: it passes, and its summary says the check did not apply. A take with a click
+ * step must show the page one press for each, so a click the track lost fails rather
+ * than leaving nothing to check.
  * @param {import("./core/track.mjs").TrackRecord[]} records
  * @param {import("./core/overlays.mjs").StageData} data @param {any[]} composite
  * @param {number} fps
  * @returns {Check}
  */
-function checkCursor(records, data, composite, fps) {
+export function checkCursor(records, data, composite, fps) {
+  const clicks = ofKind(records, "step").filter(
+    (step) => step.phase === "begin" && step.verb === "click",
+  );
   const presses = ofKind(records, "input").filter((input) => input.type === "mousedown");
+  if (clicks.length === 0 && presses.length === 0) {
+    return {
+      name: "cursor",
+      ok: true,
+      summary: "not applicable: no clicks to check, as the scenario has no click step",
+      details: [],
+    };
+  }
   /** @type {string[]} */
   const details = [];
   for (const press of presses) {
@@ -308,10 +339,15 @@ function checkCursor(records, data, composite, fps) {
       }
     }
   }
+  // A press's two misses, modelled and drawn, share the text before the first comma.
+  const onTarget = presses.length - new Set(details.map((line) => line.split(",")[0])).size;
+  if (presses.length !== clicks.length) {
+    details.unshift(`${clicks.length} click steps, and the page saw ${presses.length} presses`);
+  }
   return {
     name: "cursor",
-    ok: details.length === 0 && presses.length > 0,
-    summary: `${presses.length} clicks, the cursor on its target at ${presses.length - new Set(details.map((line) => line.split(",")[0])).size}`,
+    ok: details.length === 0,
+    summary: `${presses.length} clicks, the cursor on its target at ${onTarget}`,
     details,
   };
 }
@@ -321,7 +357,7 @@ function checkCursor(records, data, composite, fps) {
  * @param {number} minSeconds
  * @returns {Check}
  */
-function checkCaptions(data, composite, minSeconds) {
+export function checkCaptions(data, composite, minSeconds) {
   if (!data.overlays) {
     // No text overlays (scenario.mjs, `overlays`): no caption may be drawn at all.
     const drawn = composite.filter((entry) => entry.caption !== null).length;
@@ -353,10 +389,12 @@ function checkCaptions(data, composite, minSeconds) {
     }
   }
   for (const caption of data.captions) {
-    // A caption may be cut short only by the next one or by the end of the take.
-    const cut =
-      data.captions.some((other) => other.t0 === caption.t1) || caption.t1 === data.duration;
-    if (caption.t1 - caption.t0 < minSeconds - 1e-6 && !cut) {
+    // The stage gives a caption way to the next one and to the end of the take
+    // (core/composition.mjs). Only the end may cut one short: a caption the next replaces
+    // before a viewer can read it is the scenario's to fix, by a longer hold or a later
+    // caption.
+    const cutByEnd = caption.t1 === data.duration;
+    if (caption.t1 - caption.t0 < minSeconds - 1e-6 && !cutByEnd) {
       details.add(`"${caption.text}" shows for ${(caption.t1 - caption.t0).toFixed(2)} s`);
     }
   }
@@ -372,27 +410,96 @@ function checkCaptions(data, composite, minSeconds) {
 }
 
 /**
- * @param {import("./core/track.mjs").TrackRecord[]} records
- * @param {import("./core/overlays.mjs").StageData} data @param {string[]} deny
- * @returns {Check}
+ * A hygiene rule: its name, its pattern, and whether an allowed string hides what it
+ * finds. No allowance hides a path: a path names this machine wherever it appears.
+ * @typedef {{name: string, pattern: RegExp, allowable: boolean}} HygieneRule
  */
-function checkHygiene(records, data, deny) {
+
+/**
+ * What the hygiene check denies in visible text.
+ *
+ * The demo server runs with the demo home as HOME, so the page shows the corpus as
+ * `~/src/metabrowser` (corpus.mjs), which no rule denies. The demo home's own path, the
+ * corpus's parent, is denied both absolute and as the developer's `~` writes it.
+ * @param {string[]} deny the scenario's own words (`hygiene.deny`)
+ * @returns {HygieneRule[]}
+ */
+export function hygieneRules(deny) {
   const home = os.homedir();
   const host = os.hostname().split(".")[0];
-  /** @type {[string, RegExp][]} */
-  const rules = [
-    ["the home directory", new RegExp(literal(home))],
-    ["a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/],
-    // The name as a word of its own: `jlevy` on a public pull request is not the user `levy`.
-    ["the user name", new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`)],
-    ["the host name", new RegExp(literal(host), "i")],
-    ["the checkout's path", new RegExp(literal(path.relative(home, REPO)))],
-    ["the demo corpus's real path", new RegExp(literal(path.relative(REPO, CORPUS)))],
-    ["an agent's worktree", /\.claude\/worktrees/],
-    ...deny.map(
-      (word) => /** @type {[string, RegExp]} */ ([`"${word}"`, new RegExp(literal(word), "i")]),
+  const demoHomeFromHome = path.relative(home, DEMO_HOME);
+  /** @param {string} name @param {RegExp} pattern @returns {HygieneRule} */
+  const pathRule = (name, pattern) => ({ name, pattern, allowable: false });
+  /** @param {string} name @param {RegExp} pattern @returns {HygieneRule} */
+  const wordRule = (name, pattern) => ({ name, pattern, allowable: true });
+  return [
+    pathRule("the home directory", new RegExp(literal(home))),
+    pathRule("a path under /Users or /home", /\/(?:Users|home)\/[\w.-]+/),
+    // The name as a word of its own, in any case: `jlevy` on a public pull request is not
+    // the user `levy`, and `Levy` is.
+    wordRule(
+      "the user name",
+      new RegExp(`(?<![\\w-])${literal(os.userInfo().username)}(?![\\w-])`, "i"),
     ),
+    wordRule("the host name", new RegExp(literal(host), "i")),
+    pathRule("the checkout's path", new RegExp(literal(path.relative(home, REPO)))),
+    pathRule("the demo home's real path", new RegExp(literal(DEMO_HOME))),
+    ...(demoHomeFromHome.startsWith("..") || path.isAbsolute(demoHomeFromHome)
+      ? []
+      : [
+          pathRule(
+            "the demo home's real path from ~",
+            new RegExp(literal(`~/${demoHomeFromHome}`)),
+          ),
+        ]),
+    pathRule("an agent's worktree", /\.claude\/worktrees/),
+    ...deny.map((denied) => wordRule(`"${denied}"`, new RegExp(literal(denied), "i"))),
   ];
+}
+
+/** What an allowed string's text becomes: neither a word's character nor a hyphen. */
+const HYGIENE_MASK = "\0";
+
+/**
+ * Where a text breaks the hygiene rules: each rule's first match.
+ *
+ * Every exact occurrence of an allowed string (`hygiene.allow`) is masked before the
+ * allowable rules run, with a character no rule matches as part of a word, so a name the
+ * allowance covers passes and the same name anywhere else fails. The path rules read the
+ * text unmasked. Masking keeps the text's length, so an index is the unmasked text's.
+ * @param {string} text @param {HygieneRule[]} rules @param {string[]} allowed
+ * @returns {{name: string, index: number}[]}
+ */
+export function hygieneBreaks(text, rules, allowed) {
+  // One unit for one unit: indexOf counts UTF-16 units, and so does split("").
+  const masked = text.split("");
+  for (const each of allowed.filter((each) => each !== "")) {
+    for (let at = text.indexOf(each); at !== -1; at = text.indexOf(each, at + 1)) {
+      masked.fill(HYGIENE_MASK, at, at + each.length);
+    }
+  }
+  const maskedText = masked.join("");
+  /** @type {{name: string, index: number}[]} */
+  const found = [];
+  for (const rule of rules) {
+    const match = rule.pattern.exec(rule.allowable ? maskedText : text);
+    if (match) {
+      found.push({ name: rule.name, index: match.index });
+    }
+  }
+  return found;
+}
+
+/**
+ * @param {import("./core/track.mjs").TrackRecord[]} records
+ * @param {import("./core/overlays.mjs").StageData} data
+ * @param {{deny?: string[], allow?: {text: string, reason: string}[]}} hygiene the
+ *   scenario's `hygiene` block
+ * @returns {Check}
+ */
+function checkHygiene(records, data, hygiene) {
+  const rules = hygieneRules(hygiene.deny ?? []);
+  const allowed = (hygiene.allow ?? []).map((allowance) => allowance.text);
   const texts = [
     ...ofKind(records, "text").map((text) => ({
       where: `step ${text.step + 1} ${text.when}`,
@@ -412,19 +519,18 @@ function checkHygiene(records, data, deny) {
   let characters = 0;
   for (const { where, text } of texts) {
     characters += text.length;
-    for (const [what, pattern] of rules) {
-      const found = pattern.exec(text);
-      if (found) {
-        details.push(
-          `${where}: ${what} (${JSON.stringify(text.slice(Math.max(found.index - 20, 0), found.index + 40))})`,
-        );
-      }
+    for (const { name, index } of hygieneBreaks(text, rules, allowed)) {
+      details.push(
+        `${where}: ${name} (${JSON.stringify(text.slice(Math.max(index - 20, 0), index + 40))})`,
+      );
     }
   }
   return {
     name: "hygiene",
     ok: details.length === 0 && texts.length > 1,
-    summary: `${texts.length} dumps of visible text, ${characters} characters, against ${rules.length} rules`,
+    summary:
+      `${texts.length} dumps of visible text, ${characters} characters, against ${rules.length} ` +
+      `rules, with ${allowed.length} allowed strings masked`,
     details: details.slice(0, 12),
   };
 }
@@ -434,7 +540,19 @@ function checkDelivery(out) {
   const web = `${out}.mp4`;
   const receipt = JSON.parse(fs.readFileSync(`${web}.json`, "utf8"));
   const { width, height, fps } = receipt.capture;
-  const stream = probe(web);
+  /** @type {import("./render.mjs").StreamInfo} */
+  let stream;
+  try {
+    stream = probe(web);
+  } catch (error) {
+    // A delivery ffprobe cannot read fails this check, and the others still report.
+    return {
+      name: "delivery",
+      ok: false,
+      summary: `ffprobe could not read ${path.basename(web)}`,
+      details: [/** @type {Error} */ (error).message],
+    };
+  }
   const wanted = {
     codec: "h264",
     profile: "High",
@@ -507,7 +625,7 @@ export function verifyStill(takeDir, file) {
     checkInput(records),
     checkHolds(records),
     checkLoading(records),
-    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkHygiene(records, data, scenario.hygiene ?? {}),
     checkStill(data, file),
   ];
   return { ok: checks.every((check) => check.ok), checks, latencies: [] };
@@ -539,8 +657,8 @@ export function verify(takeDir, out, options = {}) {
     checkLoading(records),
     checkFrames(data, master, captured.fps, captured.frames),
     checkCursor(records, data, composite, captured.fps),
-    checkCaptions(data, composite, take.captions?.min_seconds ?? 0),
-    checkHygiene(records, data, scenario.hygiene?.deny ?? []),
+    checkCaptions(data, composite, captionMinSeconds(take)),
+    checkHygiene(records, data, scenario.hygiene ?? {}),
     checkDelivery(out),
   ];
   const latencies = ofKind(records, "wait").map((wait) => ({
@@ -554,29 +672,32 @@ export function verify(takeDir, out, options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2);
-  const takeDir = path.resolve(option(argv, "--take", path.join(OUT, "takes", "quick")));
-  const out = path.resolve(option(argv, "--out", path.join(OUT, "quick-chrome")));
-  const stillFile = option(argv, "--still", "");
-  const result =
-    stillFile === ""
-      ? verify(takeDir, out, { overlays: overlaysFlag(argv) })
-      : verifyStill(takeDir, path.resolve(stillFile));
-  for (const check of result.checks) {
-    console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
-    for (const detail of check.details) {
-      console.log(`      ${detail}`);
+  await runBounded(VERIFY_BOUND_MS, async () => {
+    const argv = process.argv.slice(2);
+    const defaults = defaultVideoPaths();
+    const takeDir = path.resolve(option(argv, "--take", defaults.take));
+    const out = path.resolve(option(argv, "--out", defaults.out));
+    const stillFile = option(argv, "--still", "");
+    const result =
+      stillFile === ""
+        ? verify(takeDir, out, { overlays: overlaysFlag(argv) })
+        : verifyStill(takeDir, path.resolve(stillFile));
+    for (const check of result.checks) {
+      console.log(`${check.ok ? "pass" : "FAIL"}  ${check.name.padEnd(9)} ${check.summary}`);
+      for (const detail of check.details) {
+        console.log(`      ${detail}`);
+      }
     }
-  }
-  if (result.latencies.length > 0) {
-    console.log("step latencies, input to ready (no bound yet):");
-  }
-  for (const row of result.latencies) {
-    console.log(
-      `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,
-    );
-  }
-  fs.writeFileSync(`${out}.verify.json`, `${JSON.stringify(result, null, 2)}\n`);
-  console.log(result.ok ? "verify ok" : "VERIFY FAILED");
-  process.exitCode = result.ok ? 0 : 1;
+    if (result.latencies.length > 0) {
+      console.log("step latencies, input to ready (no bound yet):");
+    }
+    for (const row of result.latencies) {
+      console.log(
+        `      ${String(row.step).padStart(2)} ${row.action.padEnd(44)} ${row.ready_ms} ms`,
+      );
+    }
+    fs.writeFileSync(`${out}.verify.json`, `${JSON.stringify(result, null, 2)}\n`);
+    console.log(result.ok ? "verify ok" : "VERIFY FAILED");
+    process.exitCode = result.ok ? 0 : 1;
+  });
 }
