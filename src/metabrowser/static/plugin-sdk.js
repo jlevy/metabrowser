@@ -1060,23 +1060,10 @@
   }
 
   function fileTypeIcon(path) {
-    if (global.MetabrowserFileTypes && typeof global.MetabrowserFileTypes.iconFor === "function") {
-      const icon = global.MetabrowserFileTypes.iconFor(path);
-      if (icon && typeof icon === "object") {
-        return {
-          svg: typeof icon.svg === "string" ? icon.svg : "",
-          className: typeof icon.cls === "string" ? icon.cls : "",
-          style: typeof icon.style === "string" ? icon.style : "",
-        };
-      }
-    }
-    return {
-      svg:
-        global.MetabrowserIcons && typeof global.MetabrowserIcons.file === "string"
-          ? global.MetabrowserIcons.file
-          : "",
-      className: "",
-    };
+    const icon = global.MetabrowserFileTypes?.iconFor?.(path);
+    return icon
+      ? { svg: icon.svg, className: icon.cls, style: icon.style }
+      : { svg: global.MetabrowserIcons?.file ?? "", className: "" };
   }
 
   function formatKpressError(payload) {
