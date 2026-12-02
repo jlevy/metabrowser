@@ -34,7 +34,7 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
-import { acknowledge, readMetadata } from "./operational-requests.js";
+import { browserRequests } from "./operational-requests.js";
 
 /**
  * One row of the route's answer, as the shared tree takes it.
@@ -589,16 +589,20 @@ function pullFilesLabel(number) {
  *
  * @param {FileTreeDependencies["request"]} request
  * @param {number} number
+ * @param {import("./operational-requests.js").OperationalRequests} [requests]
  * @returns {FileListSource}
  */
-export function pullFileList(request, number) {
+export function pullFileList(request, number, requests = browserRequests) {
   return {
     label: pullFilesLabel(number),
     read: (query, owner) =>
-      readMetadata((signal) => request("GET", `${FILES_ROUTE}?${query}`, { signal }), owner),
+      requests.readMetadata(
+        (signal) => request("GET", `${FILES_ROUTE}?${query}`, { signal }),
+        owner,
+      ),
     refresh(retry, owner) {
       owner.throwIfAborted();
-      return acknowledge((signal) =>
+      return requests.acknowledge((signal) =>
         request("POST", FILES_REFRESH_ROUTE, { body: { number, retry }, signal }),
       );
     },
@@ -635,6 +639,7 @@ export function isFilesEnvelope(value) {
 
 /**
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -690,7 +695,7 @@ export function isFilesEnvelope(value) {
  */
 export function createFileTreeController(deps, options) {
   const number = options.number;
-  const source = options.list ?? pullFileList(deps.request, number);
+  const source = options.list ?? pullFileList(deps.request, number, deps.requests);
   const holder = holdFileList(number);
   /** The shared tree, once `deps.tree` has given it. @type {MetabrowserChangedFilesTree | null} */
   let shared = null;

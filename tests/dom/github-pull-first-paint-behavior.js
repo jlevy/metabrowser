@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // The conversation's description is final at its first paint: the exact production page
 // holds that paint for the Markdown it asked for, within its bound, and a revisit, or a
 // refreshed record with the same text, paints the render an earlier page kept. Layout is
@@ -514,7 +515,7 @@ async function heldTabKeys(page) {
 }
 
 async function run() {
-  const page = await import(pathToFileURL(pagePath).href);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const facts = {};
   const first = envelope("a".repeat(64), "first text");
   const session = host();
@@ -1091,7 +1092,7 @@ async function run() {
   // list saw a later update; an older list leaves the record's own.
   const states = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
-  );
+  ).then(withOperationalRequests);
   const badge = async (listedAt) => {
     const cached = envelope("d".repeat(64), "first text");
     cached.state = "stale";
@@ -1230,7 +1231,9 @@ async function run() {
 
   // The kept renders are bounded by count and by characters, the oldest dropped first, and
   // descriptions apart from the other parts, so a long conversation keeps them.
-  const bounds = await import(`${pathToFileURL(pagePath).href}?bounds`);
+  const bounds = await import(`${pathToFileURL(pagePath).href}?bounds`).then(
+    withOperationalRequests,
+  );
   bounds.rememberRendered("s", 1, "body", "a description", { html: "d", assets: { kept: 1 } });
   for (let index = 0; index < bounds.RENDERED_PARTS + 10; index += 1) {
     bounds.rememberRendered("s", 1, `issue_comment/${index}`, `text ${index}`, { html: "x" });

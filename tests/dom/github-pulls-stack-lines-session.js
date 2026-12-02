@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: each stack's brief change line in the Pulls tab (mb-9ekj), on its
 // Stack Overview row (mb-tvhs), through the production code.
 //
@@ -324,7 +325,9 @@ async function laneStory(lines, prefetch) {
  * and print each stack's heading as drawn at each step.
  */
 async function headingStory(timeoutCase = false) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const deadlines = [];
   let stalled = null;
   let filterOptions = [];
@@ -631,10 +634,12 @@ async function headingStory(timeoutCase = false) {
       );
       handle.dispose();
       // A fresh panel cancelled locally aborts the same fetch without waiting for its deadline.
-      const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href);
+      const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href).then(
+        withOperationalRequests,
+      );
       const prefetch = await import(
         pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
-      );
+      ).then(withOperationalRequests);
       lines.documentStackLines.clear();
       prefetch.documentComparisons.clear();
       container = new PanelElement("div");
@@ -710,7 +715,7 @@ async function headingStory(timeoutCase = false) {
     // of the stack's line totals alone, with no file statuses (mb-lqkb).
     const { stackLineInput } = await import(
       pathToFileURL(path.join(GITHUB, "stack-lines.js")).href
-    );
+    ).then(withOperationalRequests);
     const said = sdk.changeLine(stackLineInput(changes.current.body));
     assert.deepEqual(said.statusParts ?? [], [], "the line counts no files by status");
     const expected = shape([
@@ -722,8 +727,12 @@ async function headingStory(timeoutCase = false) {
     handle.dispose();
     // Totals a member's list could not count, a binary file, are followed by the muted
     // "(estimated)", which the name says too (B4 of review B on #484): a fresh document.
-    const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href);
-    const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
+    const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href).then(
+      withOperationalRequests,
+    );
+    const prefetch = await import(
+      pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+    ).then(withOperationalRequests);
     lines.documentStackLines.clear();
     prefetch.documentComparisons.clear();
     changeFor = (number) => (number === 286 ? changes.inexact : answerFor(number));
@@ -863,8 +872,12 @@ async function retrySchedule(lines, prefetch) {
 }
 
 (async () => {
-  const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href);
-  const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
+  const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href).then(
+    withOperationalRequests,
+  );
+  const prefetch = await import(
+    pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+  ).then(withOperationalRequests);
   const lane = await laneStory(lines, prefetch);
   // Every step: a heading waits only while its own stack's read is on its way, never for a
   // read queued behind another, and at most one heading waits at a time.

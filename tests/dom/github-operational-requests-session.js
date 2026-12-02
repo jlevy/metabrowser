@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production controllers over stalled transports and the real document comparison keep.
 // Deadlines are explicitly expired; no wall-clock sleeps or mirrored state machines.
 const assert = require("node:assert/strict");
@@ -22,7 +23,8 @@ for (const name of ["navigation.js", "git-path.js"]) {
   );
 }
 globalThis.window = context;
-const load = (name) => import(pathToFileURL(path.join(github, `${name}.js`)).href);
+const load = (name) =>
+  import(pathToFileURL(path.join(github, `${name}.js`)).href).then(withOperationalRequests);
 const settle = async () => {
   for (let i = 0; i < 12; i += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -43,7 +45,10 @@ const expire = (controller = deadlines.at(-1)) =>
   controller.abort(new DOMException("deadline", "TimeoutError"));
 
 async function main() {
-  const { readMetadata, acknowledge, waitForSignal } = await load("operational-requests");
+  const { createOperationalRequests } = await load("operational-requests");
+  const { readMetadata, acknowledge, waitForSignal } = createOperationalRequests(
+    require("./operational-requests-fixture.js").errors,
+  );
   const { createFileTreeController } = await load("pull-files-tree");
   const { createRowReadiness, createReadinessIndex } = await load("row-readiness");
   const { createComparisonKeep } = await load("comparison-prefetch");
@@ -70,7 +75,7 @@ async function main() {
   const cancelled = new AbortController();
   cancelled.abort();
   let started = false;
-  assert.throws(() =>
+  await assert.rejects(() =>
     readMetadata(() => {
       started = true;
       return never();

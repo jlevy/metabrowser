@@ -30,7 +30,7 @@
 // Nothing here touches the DOM: tests/dom/github-pulls-stack-files-session.js runs it from
 // the command line.
 
-import { acknowledge, readMetadata } from "./operational-requests.js";
+import { browserRequests } from "./operational-requests.js";
 import { diffComparison, STACK_ROUTE, stackMemberRefresh } from "./stack-page.js";
 
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
@@ -165,6 +165,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  * refresh acknowledgements, never comparison downloads.
  *
  * @param {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -181,6 +182,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  * @returns {FileListSource}
  */
 export function createStackFileList(deps, stack, label) {
+  const requests = deps.requests ?? browserRequests;
   /** The comparison whose files are held. @type {{key: string, rows: MetabrowserChangedFileRow[]} | null} */
   let held = null;
   /** The comparison whose files are being read. @type {{key: string} | null} */
@@ -273,7 +275,7 @@ export function createStackFileList(deps, stack, label) {
     label,
     async read(query, signal) {
       const read = ++reads;
-      const answer = await readMetadata(
+      const answer = await requests.readMetadata(
         (child) =>
           deps.request("GET", `${STACK_ROUTE}?number=${stack}`, {
             signal: child,
@@ -343,12 +345,14 @@ export function createStackFileList(deps, stack, label) {
         // only its acknowledgement deadline aborts the transport, not the tree's owner.
         signal.throwIfAborted();
         const version = admissionVersion;
-        const answer = await acknowledge((child) =>
-          deps.request("POST", REFRESH_ROUTE, {
-            body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
-            signal: child,
-          }),
-        ).catch(() => null);
+        const answer = await requests
+          .acknowledge((child) =>
+            deps.request("POST", REFRESH_ROUTE, {
+              body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
+              signal: child,
+            }),
+          )
+          .catch(() => null);
         signal.throwIfAborted();
         const accepted = answer?.status === 202;
         const code = /** @type {{code?: unknown} | null | undefined} */ (answer?.body)?.code;

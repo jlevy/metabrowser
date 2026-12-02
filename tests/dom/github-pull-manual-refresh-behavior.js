@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Manual retry stays available for failed comparisons without making reads fetch.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -7,7 +8,7 @@ const root = path.resolve(__dirname, "../..");
 async function run() {
   const { comparisonHeld, describePull, createPullController } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const recorded = JSON.parse(
     fs.readFileSync(path.join(root, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
   );

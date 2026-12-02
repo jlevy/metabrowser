@@ -51,9 +51,9 @@ import {
   unavailableText,
 } from "./copy.js";
 import {
-  acknowledge,
+  browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
-  readMetadata,
+  createOperationalRequests,
 } from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
@@ -746,6 +746,7 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -862,6 +863,7 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
@@ -2747,7 +2749,7 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     render();
     try {
-      const response = await acknowledge((signal) =>
+      const response = await requests.acknowledge((signal) =>
         deps.request("POST", REFRESH_ROUTE, {
           body,
           signal,
@@ -2914,7 +2916,7 @@ export function createPullsController(deps, options = {}) {
    * @param {{etag?: string | null, signal: AbortSignal}} options
    */
   function readList(path, options) {
-    return readMetadata(
+    return requests.readMetadata(
       (signal) => deps.request("GET", path, { ...options, signal }),
       options.signal,
     );
@@ -4464,6 +4466,7 @@ async function request(perf, method, route, options) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullsPanel(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const nav = ctx.pullsNav;
   if (nav === undefined) {
     throw new Error("metabrowser github plugin: the Pulls panel needs its host");
@@ -4914,6 +4917,7 @@ export function mountPullsPanel(container, ctx, mb) {
       const ask = (method, route, options) =>
         request(mb.perf, method, route, { ...options, signal: options.signal ?? signal });
       tree = mountFileTree({
+        requests,
         decorateExternalLink: mb.decorateExternalLink,
         number,
         autoExpandFiles: AUTO_EXPAND_FILES,
@@ -4935,6 +4939,7 @@ export function mountPullsPanel(container, ctx, mb) {
               id: `github-stack-files-${stack}`,
               list: createStackFileList(
                 {
+                  requests,
                   request: ask,
                   rows: comparisonRows,
                   now: () => Date.now(),
@@ -6275,6 +6280,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      requests,
       request: (method, route, options) =>
         request(mb.perf, method, route, {
           ...options,
@@ -6464,7 +6470,7 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createStackLines({
           read: (number, readSignal) =>
-            readMetadata(
+            requests.readMetadata(
               (signal) =>
                 request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
                   signal,
@@ -6489,7 +6495,7 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createRowLines({
           read: (numbers, readSignal) =>
-            readMetadata(
+            requests.readMetadata(
               (signal) =>
                 request(
                   mb.perf,
@@ -6519,6 +6525,7 @@ export function mountPullsPanel(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           read: (numbers, readSignal) =>
             request(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
@@ -6869,6 +6876,7 @@ export function mountPullsPanel(container, ctx, mb) {
     },
     nav.shown,
     nav.refreshAhead === true,
+    requests,
   );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);

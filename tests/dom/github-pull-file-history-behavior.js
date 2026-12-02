@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production route host plus production page: history restores an entry's place; a new
 // selection owns its jump even while a previous entry is still holding its saved place.
 const assert = require("node:assert/strict");
@@ -63,7 +64,7 @@ async function run() {
   );
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const jumps = [];
   let handle = null;
   let claim = 0;

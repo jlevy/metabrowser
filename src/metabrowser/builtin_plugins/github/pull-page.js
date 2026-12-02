@@ -60,6 +60,7 @@ import {
   guideAsks,
   guideReads,
 } from "./guide-reads.js";
+import { createOperationalRequests } from "./operational-requests.js";
 import {
   checkBadge,
   readinessBadge,
@@ -5760,6 +5761,7 @@ const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullPage(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
@@ -5877,6 +5879,7 @@ export function mountPullPage(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           async read(numbers, signal) {
             const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal,
@@ -10537,12 +10540,17 @@ export function mountPullPage(container, ctx, mb) {
       signal: listening.signal,
     });
   }
-  const stacks = watchStacks((index) => {
-    stackIndex = index;
-    if (shown !== null && !listening.signal.aborted) {
-      paintStacks(shown);
-    }
-  });
+  const stacks = watchStacks(
+    (index) => {
+      stackIndex = index;
+      if (shown !== null && !listening.signal.aborted) {
+        paintStacks(shown);
+      }
+    },
+    true,
+    false,
+    requests,
+  );
   void controller.start();
   /** @type {ReturnType<typeof keepPlace> | null} */
   let place = null;

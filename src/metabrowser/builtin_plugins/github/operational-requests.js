@@ -10,59 +10,48 @@
 export const VISIBLE_METADATA_TIMEOUT_MS = 10000;
 
 /**
- * Observe a promise until this waiter leaves. The promise's actual work belongs to its
- * producer: callers may pass the same signal to cooperative transport, or only observe
- * a shared comparison without cancelling it. Late failures remain observed.
- *
- * @template T
- * @param {Promise<T>} promise
- * @param {AbortSignal} signal
- * @returns {Promise<T>}
+ * Route policy over the shell's shared ownership primitive. Each host supplies its own
+ * SDK; the policy holds no active request, owner, queue, or mutable configuration.
+ * @param {Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline" | "waitForSignal">} errors
  */
-export function waitForSignal(promise, signal) {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) {
-      abort();
-    } else {
-      signal.addEventListener("abort", abort, { once: true });
-    }
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", abort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
+export function createOperationalRequests(errors) {
+  return Object.freeze({
+    waitForSignal: errors.waitForSignal,
+    /**
+     * Small metadata belongs to its view. Expiry fails the read, not its owner.
+     * @template T
+     * @param {(signal: AbortSignal) => Promise<T>} read
+     * @param {AbortSignal} owner
+     * @returns {Promise<T>}
+     */
+    readMetadata: (read, owner) =>
+      errors.withRequestDeadline(read, {
+        owner,
+        timeoutMs: VISIBLE_METADATA_TIMEOUT_MS,
+      }),
+    /**
+     * A sent admission can already own shared server work. Its acknowledgement uses
+     * only the deadline; owners stop unsent asks and ignore replies after disposal.
+     * @template T
+     * @param {(signal: AbortSignal) => Promise<T>} send
+     * @returns {Promise<T>}
+     */
+    acknowledge: (send) =>
+      errors.withRequestDeadline(send, {
+        timeoutMs: VISIBLE_METADATA_TIMEOUT_MS,
+      }),
   });
 }
 
-/**
- * A metadata read belongs to the current view; expiry is a failed read, not disposal
- * of that owner. Bound the wait as well as cooperative transport so a queued consumer
- * can proceed even if its adapter does not observe the signal.
- * @template T
- * @param {(signal: AbortSignal) => Promise<T>} read
- * @param {AbortSignal} owner
- * @returns {Promise<T>}
- */
-export function readMetadata(read, owner) {
-  owner.throwIfAborted();
-  const signal = AbortSignal.any([owner, AbortSignal.timeout(VISIBLE_METADATA_TIMEOUT_MS)]);
-  return waitForSignal(read(signal), signal);
-}
+/** @typedef {ReturnType<typeof createOperationalRequests>} OperationalRequests */
 
-/**
- * A sent refresh may already have admitted work on another consumer's behalf. Only
- * its acknowledgement deadline ends this wait; disposing a view stops unsent asks.
- * @template T
- * @param {(signal: AbortSignal) => Promise<T>} send
- * @returns {Promise<T>}
- */
-export function acknowledge(send) {
-  const signal = AbortSignal.timeout(VISIBLE_METADATA_TIMEOUT_MS);
-  return waitForSignal(send(signal), signal);
-}
+// Direct browser services use the current document's public SDK at call time. Pure
+// controller construction accepts an explicit policy instead; there is no alternate
+// implementation or captured first host. No browser is needed merely to import a model.
+/** @type {OperationalRequests} */
+export const browserRequests = Object.freeze({
+  readMetadata: (read, owner) =>
+    createOperationalRequests(window.metabrowser.errors).readMetadata(read, owner),
+  acknowledge: (send) => createOperationalRequests(window.metabrowser.errors).acknowledge(send),
+  waitForSignal: (promise, owner) => window.metabrowser.errors.waitForSignal(promise, owner),
+});

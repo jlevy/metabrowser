@@ -45,7 +45,7 @@
 
 import { createBoundedIndex } from "./change-lines.js";
 import { documentComparisons } from "./comparison-prefetch.js";
-import { readMetadata } from "./operational-requests.js";
+import { browserRequests } from "./operational-requests.js";
 import { readinessForState, TONES, VERDICT_GLYPHS } from "./pull-readiness.js";
 
 export const PULL_STATUSES_ROUTE = "/api/plugin/github/pull-statuses";
@@ -357,6 +357,7 @@ export const documentReadiness = createReadinessIndex();
  * A lane for one surface's rows' readiness.
  *
  * @param {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   keep?: {quiet(signal?: AbortSignal): Promise<void>},
  *   index?: ReturnType<typeof createReadinessIndex>,
  *   read(numbers: number[], signal: AbortSignal): Promise<{status: number, body: unknown}>,
@@ -370,6 +371,7 @@ export const documentReadiness = createReadinessIndex();
  *   rows drawn up to date, asking `want` again if they changed, before a read names them.
  */
 export function createRowReadiness(deps) {
+  const requests = deps.requests ?? browserRequests;
   const keep = deps.keep ?? documentComparisons;
   const index = deps.index ?? documentReadiness;
   /** The repository of the rows last asked for. @type {string | null} */
@@ -559,7 +561,10 @@ export function createRowReadiness(deps) {
         return;
       }
       running = { numbers, controller };
-      const answer = await readMetadata((signal) => deps.read(numbers, signal), controller.signal);
+      const answer = await requests.readMetadata(
+        (signal) => deps.read(numbers, signal),
+        controller.signal,
+      );
       if (controller.signal.aborted || from !== source) {
         return;
       }

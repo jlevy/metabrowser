@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // The production pull controller consumes replies recorded by the CLI checkout golden.
 // Conversation reads metadata; opening Changes attaches a comparison automatically, once,
 // and the page shows progress only while that attempt is on its way or will be sent.
@@ -130,7 +131,7 @@ async function settle() {
 async function run() {
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const story = [];
   function snapshot(run, step) {
     const model = run.model;

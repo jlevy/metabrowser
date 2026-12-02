@@ -71,7 +71,7 @@
 
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
-import { acknowledge, readMetadata } from "./operational-requests.js";
+import { browserRequests, createOperationalRequests } from "./operational-requests.js";
 import {
   actionText,
   actorSentence,
@@ -950,6 +950,7 @@ export function bodyMounted(body, key) {
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -971,6 +972,7 @@ export function bodyMounted(body, key) {
  * @param {{number: number}} options
  */
 export function createStackController(deps, options) {
+  const requests = deps.requests ?? browserRequests;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
@@ -1001,7 +1003,7 @@ export function createStackController(deps, options) {
   async function send(number, held, retry) {
     try {
       owner.signal.throwIfAborted();
-      const response = await acknowledge((signal) =>
+      const response = await requests.acknowledge((signal) =>
         deps.request("POST", REFRESH_ROUTE, {
           body: { number, ...(retry ? { retry: true } : {}), ...(held === null ? {} : { held }) },
           signal,
@@ -1077,7 +1079,7 @@ export function createStackController(deps, options) {
     try {
       const since = deps.since();
       const route = since === null ? stackRoute : `${stackRoute}&since=${since}`;
-      const response = await readMetadata(
+      const response = await requests.readMetadata(
         (signal) => deps.request("GET", route, { etag, signal }),
         owner.signal,
       );
@@ -1577,6 +1579,7 @@ export function diffDrawing(tab, comparison, using) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountStackPage(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const number = Number(ctx.number);
   const given = /** @type {{open?: unknown}} */ (ctx).open;
   /** @type {(route: {number: number, tab: string, file?: string, stack?: boolean}) => Promise<unknown>} */
@@ -1863,6 +1866,7 @@ export function mountStackPage(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           async read(numbers, signal) {
             const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal,
@@ -3089,6 +3093,7 @@ export function mountStackPage(container, ctx, mb) {
   const refreshDetailListeners = new Set();
   const controller = createStackController(
     {
+      requests,
       async request(method, route, options) {
         const generation = connectionGeneration;
         /** @type {Record<string, string>} */
@@ -3152,13 +3157,18 @@ export function mountStackPage(container, ctx, mb) {
   );
   // The stack as the Pulls tab knows it, which the first paint lists its members from; told
   // synchronously, so the first paint below has it.
-  const stacks = watchStacks((index) => {
-    known = knownStack(index, number);
-    knownSource = index.source;
-    if (!listening.signal.aborted) {
-      paintHeader();
-    }
-  });
+  const stacks = watchStacks(
+    (index) => {
+      known = knownStack(index, number);
+      knownSource = index.source;
+      if (!listening.signal.aborted) {
+        paintHeader();
+      }
+    },
+    true,
+    false,
+    requests,
+  );
   paintHeader();
   paintTabs();
   void controller.start().finally(resolveReady);

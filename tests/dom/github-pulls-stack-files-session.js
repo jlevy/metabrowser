@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a native stack's combined changed files, under its Stack Overview row
 // in the Pulls tab (mb-odt4), through the production code.
 //
@@ -75,7 +76,7 @@ async function loadDiffView() {
     writable: true,
   });
   try {
-    await import(pathToFileURL(path.join(repoRoot, DIFF_VIEW)).href);
+    await import(pathToFileURL(path.join(repoRoot, DIFF_VIEW)).href).then(withOperationalRequests);
   } finally {
     if (saved === undefined) {
       delete globalThis.window;
@@ -88,8 +89,12 @@ async function loadDiffView() {
 }
 
 async function main() {
-  const tree = await import(pathToFileURL(path.join(GITHUB, "pull-files-tree.js")).href);
-  const stackFiles = await import(pathToFileURL(path.join(GITHUB, "stack-files.js")).href);
+  const tree = await import(pathToFileURL(path.join(GITHUB, "pull-files-tree.js")).href).then(
+    withOperationalRequests,
+  );
+  const stackFiles = await import(pathToFileURL(path.join(GITHUB, "stack-files.js")).href).then(
+    withOperationalRequests,
+  );
   const view = await loadDiffView();
   const answers = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "tests/fixtures/github-stack-responses.json"), "utf8"),
