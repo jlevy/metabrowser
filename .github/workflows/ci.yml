@@ -115,9 +115,11 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    # 90th percentile 1.7 minutes, longest 2.4, over 317 jobs
-    # (docs/project/research/research-2026-11-16-ci-speed.md).
-    timeout-minutes: 3
+    # 90th percentile 2.8 minutes, longest successful 2.9, over the 30 newest ci.yml
+    # runs on 2026-12-02; it was 1.7 minutes over 317 jobs on 2026-11-16
+    # (docs/project/research/research-2026-11-16-ci-speed.md), so lint has grown, and
+    # run 46951397850 was cancelled at the old 3-minute limit mid-run.
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
