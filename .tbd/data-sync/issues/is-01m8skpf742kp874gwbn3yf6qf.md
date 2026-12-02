@@ -5,7 +5,7 @@ title: "Phase 0: align the contract with fdu's rules on the Python provider, the
 kind: feature
 status: open
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 delegate: null
 labels: []
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:49.956Z
-updated_at: 2026-12-02T00:31:24.091Z
+updated_at: 2026-12-02T01:39:09.021Z
 started_at: 2026-12-01T23:10:54.319Z
 ---
 Phase 0 of docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md. Started: 0.1 is in progress. Steps 0.1 to 0.7 need nothing from fdu; 0.8 waits for fdu stack #228 (#219 to #235 and #242) to merge into fdu main. One pull request per step; a step waits only for the steps it needs (maintainer decision of 2026-12-02 on review B2): 0.2 before 0.3 and 0.6; 0.3 -> 0.4 -> 0.5; 0.1, 0.7, and 0.8 need no other step. So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, 0.8 start from main.
@@ -37,3 +37,7 @@ Phase 0 of docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend
 0.6 mb-bxty: discovery-budget edge per fdu's resource_budget rule (closes mb-8lc3); max_work edge pinned (Q8); outside a Git repository, .gitignore files at or below the root (Q7, decision 4).
 0.7 mb-iyu7: metab --walk reads the selected provider: unfiltered text through the coordinator, --stream through the live feed's snapshot and change projection (decision 6); the contract states that a lifecycle change is a change batch.
 0.8 mb-gkaf: vendor fdu at stack #228's merge.
+
+## Notes
+
+2026-12-02 (review C2, C4 on #1003): order revised. 0.2 comes before 0.3, 0.6, and 0.7 (new dependency mb-1q35 blocks mb-iyu7). 0.2 to 0.5 are one formal stack. 0.6 and 0.7 are not layers of it: each is based on main and lands after 0.2 merges, updated from main first, so its conformance case is written in 0.2's registry. 0.1 and 0.8 need no other step. The GroupedTreeQuery keep-or-delete decision moved from 0.3 to the start of 0.5, after 0.4 lands, so the measurement counts 0.4's Symlinks group. Supersedes the description's "0.6 stacks on 0.2, and 0.1, 0.7, 0.8 start from main".
