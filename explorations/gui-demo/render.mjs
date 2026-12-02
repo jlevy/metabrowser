@@ -124,6 +124,62 @@ function exited(child, what) {
 }
 
 /**
+ * A child that frames are written to on its stdin, with back-pressure: ffmpeg reading the
+ * capture's pictures.
+ * @param {string} command @param {string[]} args @param {string} what its name in errors
+ */
+export function framePipe(command, args, what) {
+  const child = spawn(command, args, { stdio: ["pipe", "inherit", "inherit"] });
+  // If the child dies, report its exit status rather than a broken pipe.
+  /** @type {Error | undefined} */
+  let failed;
+  const done = exited(child, what).catch((error) => {
+    failed = error;
+  });
+  const stdin = /** @type {import("node:stream").Writable} */ (child.stdin);
+  stdin.on("error", () => undefined);
+  return {
+    child,
+    /** @param {Buffer} frame @returns {Promise<void>} */
+    send(frame) {
+      if (failed) {
+        return Promise.reject(failed);
+      }
+      return new Promise((resolve) => {
+        if (stdin.write(frame)) {
+          resolve();
+          return;
+        }
+        const settle = () => {
+          stdin.off("drain", settle);
+          stdin.off("close", settle);
+          resolve();
+        };
+        stdin.on("drain", settle);
+        stdin.on("close", settle);
+      });
+    },
+    /** End the input, wait for the child to exit, and throw if it failed. */
+    async finish() {
+      stdin.end();
+      await done;
+      if (failed) {
+        throw failed;
+      }
+    },
+    /**
+     * Stop the child at once. A capture that fails in its frame loop leaves ffmpeg reading
+     * stdin, and an open pipe keeps this process alive until RENDER_BOUND_MS.
+     */
+    async abort() {
+      stdin.destroy();
+      child.kill("SIGKILL");
+      await done;
+    },
+  };
+}
+
+/**
  * Capture a take into a lossless RGB master at `masterPath`.
  * @param {string} takeDir @param {string} masterPath
  * @param {{fps?: number, holdEnd?: number, workers?: number, overlays?: boolean, onProgress?: (done: number, total: number) => void}} [options]
@@ -149,6 +205,8 @@ export async function capture(takeDir, masterPath, options = {}) {
   const started = performance.now();
   fs.mkdirSync(path.dirname(masterPath), { recursive: true });
   const temporary = `${masterPath}.partial.mp4`;
+  /** @type {ReturnType<typeof framePipe> | null} */
+  let pipe = null;
   try {
     /** Open one Chrome on the stage and wait for it to load. */
     const openStage = async () => {
@@ -201,39 +259,13 @@ export async function capture(takeDir, masterPath, options = {}) {
       jobOf.push(jobs.length - 1);
     }
 
-    const child = spawn(
+    pipe = framePipe(
       "ffmpeg",
       // biome-ignore format: the pipe's arguments in one row, as in the original
       ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-i", "-", ...masterArgs(fps), "-r", String(fps), temporary],
-      { stdio: ["pipe", "inherit", "inherit"] },
+      "ffmpeg",
     );
-    // If ffmpeg dies, report its exit status rather than a broken pipe.
-    /** @type {Error | undefined} */
-    let failed;
-    const done = exited(child, "ffmpeg").catch((error) => {
-      failed = error;
-    });
-    const stdin = /** @type {import("node:stream").Writable} */ (child.stdin);
-    stdin.on("error", () => undefined);
-    /** @param {Buffer} frame @returns {Promise<void>} */
-    const send = (frame) => {
-      if (failed) {
-        return Promise.reject(failed);
-      }
-      return new Promise((resolve) => {
-        if (stdin.write(frame)) {
-          resolve();
-          return;
-        }
-        const settle = () => {
-          stdin.off("drain", settle);
-          stdin.off("close", settle);
-          resolve();
-        };
-        stdin.on("drain", settle);
-        stdin.on("close", settle);
-      });
-    };
+    const { send } = pipe;
 
     const phase = { seek: 0, screenshot: 0, send: 0 };
     /** @type {{picture: Promise<{drawn: object, png: Buffer}>, resolve: Function, reject: Function}[]} */
@@ -317,13 +349,9 @@ export async function capture(takeDir, masterPath, options = {}) {
       }
     }
     await Promise.all(workers);
-    stdin.end();
     const drainStarted = performance.now();
-    await done;
+    await pipe.finish();
     const drainSeconds = (performance.now() - drainStarted) / 1000;
-    if (failed) {
-      throw failed;
-    }
     fs.renameSync(temporary, masterPath);
     const round1 = (/** @type {number} */ ms) => Math.round(ms / 100) / 10;
     return {
@@ -350,6 +378,8 @@ export async function capture(takeDir, masterPath, options = {}) {
       composite,
     };
   } catch (error) {
+    // ffmpeg is still reading stdin when the frame loop throws (`abort`).
+    await pipe?.abort();
     fs.rmSync(temporary, { force: true });
     throw error;
   } finally {
