@@ -5,7 +5,7 @@ title: Fix a macOS Git process group that survives shutdown during helper startu
 kind: bug
 status: in_progress
 priority: 1
-version: 14
+version: 15
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/972
@@ -25,7 +25,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-30T10:10:30.020Z
-updated_at: 2026-12-01T18:25:18.909Z
+updated_at: 2026-12-02T01:48:32.444Z
 started_at: 2026-11-30T10:11:45.282Z
 ---
 On the docs-only CLI 0.15.0 prep commit 6fee314a5, the parallel macOS pre-push suite reported one failure in test_git_process_group.py::test_a_stop_knows_git_launched_by_a_relative_path while 11,337 other tests passed. The exact isolated test passed in 0.77 s, and exact current product 996b8c10b passed full hosted verification. The retained helper PID proves launch reached the helper, while the timeout records no information about owned-group recognition, signal delivery, or remaining process state. Capture those phases before altering process ownership or timing.
@@ -45,3 +45,9 @@ Per-job private-session guardian feasibility. A bounded Darwin STOP-only prototy
 Single-bootstrap launch probe: five alternating pairs on a busy Mac. An isolated bootstrap forks a detached private-session guardian, then execs the original local command. Git --version showed a 63.3 ms median paired increase and one much larger outlier. gh --version showed mixed pair directions and high dispersion, so no speed change is established. The same design's focused delayed-helper proof passed on CPython 3.14.7 and 3.14.7t with GIL disabled. Keep it as an experiment. A production decision needs quiet paired measurements across Git and gh call classes plus stable exec-error and descriptor-lifetime contracts.
 
 Expanded guardian falsification. The original experiment incorrectly tied cleanup to a diagnostics reader. A closed reader reproduced EPIPE and left the tool alive. The corrected experiment treats diagnostics as best effort and passed that case on both 3.14.7 builds. The private-session tests distinguished a zombie-only group (EPERM) from true absence (ESRCH), reaped the intermediate before tool exec, and killed a descendant born after the original leader was reaped. The fetch lock became available and a sibling survived. Five busy-host alternating Python launch pairs showed median paired increases of 74.1 ms startup and 79.9 ms end to end. These results justify the ownership design and rule out assuming zero launch cost. Retain the release hold until actual hard-exit, Git and gh behavior, cleanup ownership, and a cost-acceptable integration are independently verified.
+
+2026-12-01 production candidate on codex/mb-dhfy-guardian-fix at 38d5abe8f2bf80f1475218ad12baef4109b34f82. macOS acquisition Git and gh now register a lifeline before spawning. A guardian in a sibling process group pins the private session through leader reaping and sweeps the work group until ESRCH or a bounded failure. Streaming exits use Darwin NOTE_EXIT independently of pipe EOF. A stale inherited FD reproduced accidental lifeline-writer inheritance on c3aa7a284. The final commit rejects the collision before exec with EBADF. Valid fetch lock descriptors still pass through.
+
+Exact final macOS CPython 3.14.7 focused run: 117 passed, four legacy child-list registry cases skipped on Darwin. Includes real post-reap cancellation and hard exit, lock release, unrelated sibling survival, normal streaming with inherited pipes, timeout/cancellation and late abandonment with paused output, target exec errors, and the FD collision. CPython 3.13.7 passed the same inherited-pipe streaming driver. Ordinary commit hooks and strict production Pyright passed. The final py3-none-any wheel built, installed, reported its matching CLI version, exposed the route inventory and contained both guardian modules. Focused proof: /Volumes/spud-ext2/agent-evidence/mb-dhfy-guardian-fix-38d5abe8f. Wheel and scenario proof: /Volumes/spud-ext2/agent-evidence/mb-dhfy-production-review.
+
+Six alternating busy-host pairs on c3aa7a284 measured a median paired increase of 17.54 ms for a local acquisition fetch and 166.62 ms for a sequence of three real GitHub API reads. Outliers varied with host load. The later change only rejects invalid inherited FD numbers; those timings belong to c3aa7a284. Repeat both scenarios on a quiet host to characterize user-visible cost. Full make verify for 38d5abe8f is queued, Linux/hosted verification and merge are pending. Keep this issue in progress.
