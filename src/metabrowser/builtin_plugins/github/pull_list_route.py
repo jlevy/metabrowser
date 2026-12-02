@@ -28,6 +28,7 @@ from time import monotonic
 from typing import Any, Final, Literal, NotRequired, TypedDict
 from weakref import WeakKeyDictionary
 
+from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
 from metabrowser.builtin_plugins.github.checkout import served_checkout
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
@@ -489,6 +490,10 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
     from metabrowser.builtin_plugins.github.pull_list_refresh import refresh_pull_list
 
     key = _demand_key(repository, coordinator)
+    span = event_log.current()
+    # The coordinator owns this one operation and its initiating request/client. Reads of
+    # the saved outcome, including polls and joined requests, never write another event.
+    span.set(action="refresh", scope="github.pulls")
     try:
         demand = _DEMANDS[key]
         await refresh_pull_list(
@@ -499,9 +504,14 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
             slot=coordinator.slot(),
             demand=lambda: (demand.name, demand.target),
         )
-    except PullDataError:
+    except PullDataError as exc:
+        span.set(refresh_outcome=exc.state)
         return
+    except asyncio.CancelledError:
+        span.set(refresh_outcome="cancelled")
+        raise
     except Exception:
+        span.set(refresh_outcome="gh_failed")
         await run_lock_section(
             partial(
                 write_list_refresh,
@@ -516,6 +526,8 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
             )
         )
         raise
+    else:
+        span.set(refresh_outcome="succeeded")
     finally:
         _DEMANDS.pop(key, None)
 

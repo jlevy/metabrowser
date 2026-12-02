@@ -2797,6 +2797,7 @@ async def index(
             class="sr-only">Loading files…</span></div>
         </div>{git_container}{pulls_container}
       </div>{source_freshness_row}
+      <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
            generic element, so a bare div would drop the label and announce
            the hints and their controls with no grouping context. Not a live

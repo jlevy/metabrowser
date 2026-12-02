@@ -2555,3 +2555,8 @@
 .github-pull-stack-notice-row > .btn {
   flex: none;
 }
+
+/* A content advisory stays with the list, apart from operational navigation status. */
+.github-pulls-advisory {
+  margin: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+}

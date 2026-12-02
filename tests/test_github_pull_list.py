@@ -16,11 +16,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
-from metabrowser import event_log
+from metabrowser import event_log, event_log_views
 from metabrowser.builtin_plugins.github import (
     gh,
     gh_budget,
@@ -238,8 +238,40 @@ def test_catalog_refresh_timing_measures_the_job_and_survives_a_failed_retry(
     assert "refresh_timing" not in pull_list_envelope(view, window)
 
 
+@pytest.mark.parametrize(
+    ("failure", "outcome", "facts"),
+    [
+        (gh.GhServerError(503), "github_unavailable", {"cause": "server_error", "status": 503}),
+        (gh.GhUnavailableError(), "gh_missing", {}),
+        (gh.GhError("could not run gh"), "gh_failed", {}),
+        (
+            gh.GhError("Sign in again", state="not_logged_in", cause="auth_refused"),
+            "not_logged_in",
+            {"cause": "auth_refused"},
+        ),
+        (
+            gh.GhError("GitHub did not answer", state="network_error", cause="no_answer"),
+            "network_error",
+            {"cause": "no_answer"},
+        ),
+        (
+            gh.GhError(
+                "GitHub's API limit is exhausted",
+                state="rate_limited",
+                cause="rate_limited",
+                reset_at="2026-09-17T12:05:00Z",
+            ),
+            "rate_limited",
+            {"cause": "rate_limited", "reset_at": "2026-09-17T12:05:00Z"},
+        ),
+    ],
+)
 def test_catalog_refresh_job_records_a_typed_failure(
-    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: gh.GhError,
+    outcome: str,
+    facts: dict[str, Any],
 ) -> None:
     _provider(monkeypatch, [generated_item(1)])
     asyncio.run(refresh_pull_list(repository, "open"))
@@ -248,13 +280,12 @@ def test_catalog_refresh_job_records_a_typed_failure(
     previous_timing = pull_list_envelope(view, window).get("refresh_timing")
     assert previous_timing is not None
     elapsed_ms = 0
-    unavailable = gh.GhServerError(503)
     monkeypatch.setattr(pull_list_refresh, "monotonic_ns", lambda: elapsed_ms * 1_000_000)
 
     async def unavailable_page(*args: Any, **kwargs: Any) -> dict[str, Any]:
         nonlocal elapsed_ms
         elapsed_ms += 315
-        raise unavailable
+        raise failure
 
     monkeypatch.setattr(pull_list_refresh, "gh_graphql", unavailable_page)
 
@@ -263,10 +294,19 @@ def test_catalog_refresh_job_records_a_typed_failure(
         try:
             running = ListView(repository, coordinator, False)
             ask = RefreshRequest("open", retry=True)
-            assert pull_list_route.start_refresh(running, ask, wanted=True) == "started"
+            request = event_log.begin(
+                "request", "POST /api/plugin/github/pulls-refresh", client="pulls-page-7"
+            )
+            with event_log.within(request):
+                assert pull_list_route.start_refresh(running, ask, wanted=True) == "started"
+                assert pull_list_route.start_refresh(running, ask, wanted=True) == "joined"
+            request.end("ok", status=202)
             task = coordinator.job(pull_list_route.catalog_job_key(repository.source))
             assert task is not None
             await task
+            for _ in range(3):
+                polled = pull_list_envelope(running, window)["last_refresh"]
+                assert polled is not None and polled["outcome"] == outcome
         finally:
             await coordinator.aclose()
 
@@ -278,21 +318,95 @@ def test_catalog_refresh_job_records_a_typed_failure(
 
     assert sink.path is not None
     records = [json.loads(line) for line in sink.path.read_text(encoding="utf-8").splitlines()]
-    failure = next(
+    ended = [
         record
         for record in records
         if record["event"] == "end" and record["name"] == "pull_list_route._run_refresh"
-    )
-    assert failure["outcome"] == "failed"
-    assert failure["attrs"]["failure"] == "github_unavailable"
-    assert failure["attrs"]["failure_message"] == str(unavailable)
-    assert failure["attrs"]["refresh_duration_ms"] == 315
-    assert failure["attrs"]["refresh_pages"] == 0
+    ]
+    (ended_refresh,) = ended
+    assert ended_refresh["outcome"] == "failed"
+    assert ended_refresh["client"] == "pulls-page-7"
+    request = next(record for record in records if record["kind"] == "request")
+    assert ended_refresh["parent"] == request["span"]
+    assert request["outcome"] == "ok" and request["attrs"]["status"] == 202
+    attrs = ended_refresh["attrs"]
+    assert attrs["action"] == "refresh" and attrs["scope"] == "github.pulls"
+    assert attrs["refresh_outcome"] == attrs["failure"] == outcome
+    assert attrs["failure_message"] == str(failure)
+    assert attrs["refresh_duration_ms"] == 315
+    assert attrs["refresh_pages"] == 0
+    assert {key: attrs[key] for key in ("cause", "status", "reset_at") if key in attrs} == facts
+    # The canonical renderer keeps the typed operation on the same correlated span.
+    table = event_log_views.build_table(sink.path.read_bytes())
+    (shown,) = [item for item in table.items if item.name == "pull_list_route._run_refresh"]
+    assert shown.outcome == "failed" and shown.attrs == attrs and shown.client == "pulls-page-7"
     envelope = pull_list_envelope(view, window)
     assert envelope.get("refresh_timing") == previous_timing
     assert [row["number"] for row in envelope["rows"]] == [1]
     stamp = envelope["last_refresh"]
-    assert stamp is not None and stamp["outcome"] == "github_unavailable"
+    assert stamp is not None and stamp["outcome"] == outcome
+
+
+@pytest.mark.parametrize("ending", ["succeeded", "cancelled", "unexpected"])
+def test_catalog_operation_records_success_cancellation_and_unexpected_failure(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    ending: Literal["succeeded", "cancelled", "unexpected"],
+) -> None:
+    _provider(monkeypatch, [generated_item(1)])
+    provider = pull_list_refresh.gh_graphql
+
+    async def exercise() -> None:
+        entered = asyncio.Event()
+
+        async def page(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            entered.set()
+            if ending == "cancelled":
+                await asyncio.Event().wait()
+            if ending == "unexpected":
+                raise RuntimeError("the fixture provider stopped unexpectedly")
+            return await provider(*args, **kwargs)
+
+        monkeypatch.setattr(pull_list_refresh, "gh_graphql", page)
+        coordinator = RefreshCoordinator()
+        try:
+            view = ListView(repository, coordinator, False)
+            assert (
+                pull_list_route.start_refresh(view, RefreshRequest("open"), wanted=True)
+                == "started"
+            )
+            task = coordinator.job(pull_list_route.catalog_job_key(repository.source))
+            assert task is not None
+            await entered.wait()
+            if ending == "cancelled":
+                await coordinator.aclose()
+            else:
+                await task
+        finally:
+            await coordinator.aclose()
+
+    home = repository.home
+    ensure_private_directory(home, event_log.EVENTS_DIRECTORY)
+    sink = event_log.EventLog(home / event_log.EVENTS_DIRECTORY, home)
+    with contextlib.closing(sink), event_log.installed(sink):
+        asyncio.run(exercise())
+        assert not event_log.open_spans()
+    assert sink.path is not None
+    records = list(event_log.parse_lines(sink.path.read_bytes()))
+    (ended,) = [
+        record for record in records if record["event"] == "end" and record["kind"] == "job"
+    ]
+    assert ended["attrs"]["action"] == "refresh"
+    assert ended["attrs"]["scope"] == "github.pulls"
+    assert ended["attrs"]["refresh_outcome"] == ("gh_failed" if ending == "unexpected" else ending)
+    assert (
+        ended["outcome"]
+        == {
+            "succeeded": "ok",
+            "cancelled": "cancelled",
+            "unexpected": "failed",
+        }[ending]
+    )
 
 
 def test_backfill_all_beyond_old_cap_with_small_indexed_windows(

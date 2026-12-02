@@ -2219,6 +2219,20 @@ goes, is the subject of [Reader Messages](design-system-messages.md): one statem
 the reader’s terms and at most one remedy, never a commit list, an internal path, or an
 exception’s text.
 
+### Operational Status
+
+Navigation operations report their state in the shared status area below the scrollable
+list.
+The area uses the navigation’s text size and spacing and keeps pull request counts,
+freshness, and the rows in place.
+It appears while an operation needs attention and clears when that operation recovers or
+the reader changes scope.
+
+Use the shared delayed progress indicator when work takes time.
+Pair a failure with one available action in the same status area.
+The renderer owns the live announcement and keeps focus reachable when the action goes
+away. Content advisories keep the bordered notice beside the affected text or object.
+
 ### Continuing Partial Content
 
 A view that shows part of a file offers the control that loads the rest **at both ends

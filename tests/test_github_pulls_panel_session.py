@@ -635,6 +635,21 @@ def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
     assert paint["the list's part while the list loads"] == "asks nothing"
 
 
+def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
+    story = run_session("github-pulls-panel-session.js", "--part", "all")
+    assert all(story["operationalStatus"].values())
+    recovery = story["paint"]["operational recovery"]
+    assert recovery["heldRows"] > 0
+    assert recovery["browserFailure"] == {
+        "action": "refresh",
+        "scope": "github.pulls",
+        "code": "invalid_response",
+    }
+    assert recovery["retryKeptFocus"] and recovery["retryWasInert"]
+    assert recovery["focusReturnedToList"] and recovery["statusCleared"]
+    assert recovery["contentAdvisorySeparate"]
+
+
 def test_catalog_windows_and_late_request_ownership() -> None:
     assert run_session("github-pulls-catalog-behavior.js") == {
         "defaultFilter": "open",
