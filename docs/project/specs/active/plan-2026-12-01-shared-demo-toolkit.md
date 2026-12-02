@@ -10,14 +10,21 @@
 terminal programs, web GUIs, and native macOS app windows.
 A scenario file says what to do: the commands to run, the clicks, the keys, and the text
 to type. vidtk performs it for real, films it frame-exactly, and renders a lossless
-master, a web MP4, and the animated image a README embeds.
-A `verify` command proves the video shows what happened, with nothing loading, missing,
-or leaking. vidtk then publishes the result to a GitHub release, so a repository never
-stores the media.
+master and every format the target channels need: web video, animated images, and
+stills. A `verify` command proves the video shows what happened, with nothing loading,
+missing, or leaking.
+vidtk then prepares the result for any host, a GitHub release among them, so a
+repository never stores the media.
+
+Its use cases are making a demo in all the formats relevant to each channel (a GitHub
+README, a docs site, npm and PyPI pages, a product page, social posts, chat, release
+notes, slides), and giving agents a tool they can use in any other situation that calls
+for video documenting a terminal or GUI application.
+GitHub is one channel, not the center of the design.
 
 vidtk is an open-source (MIT) TypeScript package in its own repository, `jlevy/vidtk`.
 It is published to npm as `vidtk` and runs with no install through `npx vidtk`. It ships
-an agent skill, so a coding agent can make, check, and publish a demo end to end.
+an agent skill, so a coding agent can make, check, and host a demo end to end.
 
 It replaces two toolkits that grew separately and share much of their design:
 
@@ -41,6 +48,11 @@ replaces it.
 - One toolkit makes demos of CLI programs, web GUIs, and native macOS app windows, with
   one core (driving, capture, delivery, verification, receipts, and publishing) and a
   backend for each kind of target.
+- Delivery is by named channel profiles, each a documented starting point of typical
+  values with every value overridable; `github-readme` is one of them.
+- vidtk calls no host’s API. Its guides give each channel’s hosting and embedding steps,
+  such as the exact `gh` commands and their requirements for GitHub, and the skill
+  points an agent at them.
 - Every part of it reaches a user through npm in one consistent way.
   `npx vidtk@<version> <command>` works on a machine with only Node and the system tools
   `vidtk doctor` names, and so does a pinned dev dependency.
@@ -177,11 +189,11 @@ frames, and everything after the take is shared.
    MP4, GIF, and animated WebP.
 4. **Verify** runs every check against the take and the master, and refuses delivery
    when one fails.
-5. **Publish** attaches the deliveries to a release, reads them back, and writes the
-   declaration and the README embed.
+5. **Prepare** names the deliveries by content, writes their manifest and the README
+   embed, and prints the commands that host them.
 
-`vidtk make` runs setup through verify; `publish` is separate because it changes a
-release.
+`vidtk make` runs setup through verify; hosting is separate because it changes a
+release, and the repository runs it.
 
 ### Command Surface
 
@@ -191,8 +203,10 @@ release.
 | `vidtk make <scenario>` | Setup, take, render, and verify, with deliveries written only on a pass |
 | `vidtk take` / `render` / `verify` / `deliver` | Each stage alone, for review and reruns |
 | `vidtk serve <take>` | The stage in play mode, to scrub a take |
-| `vidtk publish --release <tag>` | Attach the deliveries to a release and write the declaration |
-| `vidtk check [--release]` | The README and declaration check, offline or against the release |
+| `vidtk prepare` | Name the deliveries by content, write the manifest, and print the `gh` commands that host them |
+| `vidtk embed --base-url <url>` | Render the README embed for a host |
+| `vidtk check [--base-url <url>]` | The README and manifest check, offline or over HTTP against the host |
+| `vidtk guide github` | Print the GitHub hosting guide: `gh` commands, versions, and sign-in |
 | `vidtk schema` | Print the scenario JSON Schema |
 | `vidtk fonts` | Fetch the hash-pinned stage fonts into the cache |
 | `vidtk skill [install]` | Print the agent skill, or install it at project or user scope |
@@ -221,7 +235,7 @@ vidtk/
 │   │   └── macos/     host protocol client, window and snapshot cameras
 │   ├── render/        stage server, capture, delivery
 │   ├── verify/        the checks
-│   ├── publish/       release attachment, declaration, README check
+│   ├── publish/       content-addressed sets, manifest, embed, README check
 │   └── cli/           commands and output
 ├── stage/             the compositor pages: terminal and GUI stages
 ├── macos-host/        the generic Swift WebKit host, built on first use
@@ -287,7 +301,7 @@ Only the system tools `vidtk doctor` checks come from elsewhere.
 | ffmpeg and ffprobe | System | System |
 | asciinema 3.x (terminal backend only) | System | System |
 | Swift toolchain (macOS backend only) | Xcode Command Line Tools | System |
-| `gh` (publishing only) | System, signed in by the user | System |
+| `gh` (optional, GitHub hosting only; vidtk never runs it) | System, signed in by the user | System |
 
 The user cache directory is `$XDG_CACHE_HOME/vidtk` or `~/Library/Caches/vidtk`. vidtk
 never writes into its own package, so it runs the same from an `npx` cache, a global
@@ -323,16 +337,23 @@ vidtk is a self-installing CLI (L2 in `cli-agent-skill-patterns`):
 
 ### Release Publishing
 
-`publish` and `check` replace fdu’s `attach_demo` and `demo_check` and #1012’s
-`devtools/demo_video.py`:
+vidtk prepares, embeds, and checks deliveries, and leaves hosting to the repository.
+It never calls `gh` or a GitHub API: it is a general toolkit, and a dependency on one
+host would make every other host second class.
+Instead its guide gives the exact `gh` commands, and their requirements, for hosting on
+GitHub, and the skill points there.
+`prepare` and `check` replace the logic in fdu’s `attach_demo` and `demo_check` and
+#1012’s `devtools/demo_video.py`; each repository’s Make targets run the `gh` steps.
 
-- `publish --release <tag>` attaches the README images and the MP4 to the release with
-  `gh release upload`, never with `--clobber`. It reads them back, checks size and
-  SHA-256, and only then writes the declaration and the README embed.
-  It refuses a same-named asset with other bytes, and skips one with identical bytes.
+- `prepare` writes a delivery set: the WebP, the GIF, the still PNG, and the MP4, each
+  named by a prefix of its SHA-256, and a manifest of names, sizes, and digests.
+  Identical bytes give identical names, so uploading again is a no-op, and no name is
+  ever overwritten in place.
+  It prints the `gh` commands that host the set on a given tag, as text to run.
 
-- The README embed is a `<picture>`:
-  - a reduced-motion source naming a still PNG;
+- `embed --base-url <url>` renders the README embed for any host.
+  It is a `<picture>`:
+  - a reduced-motion source naming the still PNG;
   - an animated WebP source;
   - an `<img>` fallback.
 
@@ -340,18 +361,36 @@ vidtk is a self-installing CLI (L2 in `cli-agent-skill-patterns`):
   A line under it links the MP4.
   [Delivering to a GitHub README](#delivering-to-a-github-readme) sets the defaults.
 
-- `--host release` (the default) uploads to a tagged release.
-  `--host attachments` attaches the files to a named issue with
-  `gh issue comment --attach`, so they are served with an image type.
-  Use it when the README is also a PyPI long description.
-
-- `check` runs offline in each repository’s lint: the declaration is well formed, the
-  README embeds the declared images and links the declared MP4 by tagged URL, and no
-  demo media is tracked in Git.
+- `check` runs offline in each repository’s lint: the manifest is well formed, the
+  README embeds one complete set, and no demo media is tracked in Git.
   Embeds in comments or code fences don’t count.
 
-- `check --release` runs online: the release is published, and every declared asset is
-  uploaded with the declared size and digest.
+- `check --base-url <url>` runs online over plain HTTP: every file of the set the README
+  references resolves with the manifest’s size and digest, all or none.
+  It also lists sets on the manifest that no README references, for pruning.
+
+- `doctor` lists dependencies by purpose: ffmpeg and each backend’s needs are required,
+  and `gh` is optional, reported with its version and sign-in state.
+
+#### Iterating on a Release’s Demo
+
+A release’s demo can be remade any number of times, because GitHub release assets are
+added and deleted independently of the release and of each other.
+The loop, which vidtk’s guide documents with exact commands:
+
+1. Remake the take and `prepare` a new set.
+2. Upload every file of it: `gh release upload <tag> <files…>`, never `--clobber`.
+3. `check --base-url` the new set.
+4. Commit the README change to the new embed.
+5. Later, delete sets no README references: `gh release delete-asset <tag> <name>`.
+
+A reader sees the whole old set or the whole new set, never a mix or a missing image.
+The guide also covers:
+- user-attachments through `gh issue comment --attach`, which needs gh 2.99 or later,
+  for a README that is also a PyPI long description;
+- immutable releases, which refuse new assets after publishing, so such a repository
+  keeps its demos on a separate mutable release;
+- the sign-in scope `gh auth status` must show.
 
 Which release carries a demo stays each repository’s choice.
 
@@ -435,12 +474,15 @@ consumer repository that adopts it.
 
 ### Phase 3: Release Publishing
 
-- [ ] Add `publish`, `check`, and `check --release`, from #1012’s logic and fdu’s
-  `attach_demo` and `demo_check`, with their tests.
+- [ ] Add `prepare`, `embed`, `check`, and `check --base-url`, from #1012’s logic and
+  fdu’s `attach_demo` and `demo_check`, with their tests, and no GitHub calls.
+- [ ] Write the GitHub hosting guide with exact `gh` commands and requirements, and
+  point the skill and `doctor` at it.
 - [x] Test a WebP and a GIF served from a release in Chromium, WebKit, and Firefox.
-- [ ] Add `--host attachments`, and test that its URLs pass pypi-camo on a real PyPI
-  page.
-- [ ] Metabrowser’s Make targets call them, and `devtools/demo_video.py` goes.
+- [ ] Test that user-attachment URLs pass pypi-camo on a real PyPI page, and record the
+  result in the guide.
+- [ ] Metabrowser’s Make targets run the iterate loop through `vendor/vidtk` and `gh`,
+  and `devtools/demo_video.py` goes.
 - [ ] fdu’s release flow calls them, and its README embeds its demo from its release in
   place of `docs/media/fdu-demo.gif`.
 
@@ -458,8 +500,8 @@ consumer repository that adopts it.
   asciinema, ffmpeg, and Chrome; the Chrome backend films a static example page; the
   macOS runner builds the Swift host and drives a static page.
   Filming a real app stays local.
-- **Publishing:** `check` runs on fixtures offline; `publish` and `check --release` run
-  against a fake `gh` that records its calls, and once against a real release by hand.
+- **Publishing:** `check` runs on fixtures offline, and `check --base-url` against a
+  local HTTP fixture; the guide’s `gh` loop runs once against a scratch release.
 - **Consumers:** each repository makes and verifies its demo on the new release before
   deleting its old copy.
 
