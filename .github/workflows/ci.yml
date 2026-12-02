@@ -521,9 +521,10 @@ jobs:
     # audited (docs/development.md, "Demo Videos"). The one job that checks out the vidtk
     # submodule: no other job runs vidtk. It needs Node and no Python.
     runs-on: ubuntu-latest
-    # A first estimate, to be set from measured runs: locally the build and the six dry
-    # runs take under 15 s, and npm ci of vidtk's lock 3 s from a warm cache.
-    timeout-minutes: 5
+    # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took
+    # 37 s of it, and the build, six dry runs, and audit 4 s. Take it again once warm runs
+    # give a 90th percentile.
+    timeout-minutes: 2
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
