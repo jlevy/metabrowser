@@ -266,12 +266,15 @@ is made with the newest vidtk code, fixes not yet merged included.
 `git submodule status vendor/vidtk` names the pinned commit.
 
 ```shell
-# Check every demo's scenario offline through vidtk; CI's demo job runs this.
+# Check every demo's scenario, and the README's demo block against its declaration,
+# offline through vidtk; CI's demo job runs this.
 make demo-check
 # Audit the packages vidtk runs (SUPPLY-CHAIN-SECURITY.md, "vidtk Submodule").
 make demo-audit
 # Make one demo into attic/gui-demo/NAME; without DEMO, list the demos.
 make demo DEMO=quick-macos-frame
+# Prepare a made demo for publishing ("Publishing a Demo From a Release" below).
+make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 ```
 
 `make vidtk` checks the submodule out if it is not, then builds it from vidtk’s own
@@ -303,6 +306,19 @@ Keep the pointer on the newest vidtk stack tip whose CI passes and whose build p
 A pointer at a commit that a force-push later drops cannot be checked out from GitHub
 for long, so bump the pointer after each rewrite of the branch it names.
 
+Moving the pointer is the same loop without the fix, and a move is proved by the demos
+it can change, not by the dry run alone:
+
+1. `git -C vendor/vidtk fetch origin`, then `git -C vendor/vidtk checkout --detach` the
+   tip, once vidtk’s CI passes there.
+2. `make demo-check` rebuilds vidtk and dry-runs every demo.
+3. Make each demo the new tip can film, `make demo DEMO=quick-chrome` and
+   `make demo DEMO=transitions-chrome` while only Chrome films, and read each one’s
+   checks. The first take after a cache is cleared runs the setup first, against GitHub,
+   so it takes minutes longer.
+4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
+   each take passed.
+
 ### Publishing a Demo From a Release
 
 vidtk never talks to GitHub.
@@ -315,8 +331,13 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
 1. Make the demo and let `verify` pass: `make demo DEMO=quick-macos-frame`.
-2. Prepare its set: `make demo-prepare` runs `vidtk prepare` from `vendor/vidtk` into
-   `attic/` and prints the set’s id and its manifest’s path.
+2. Prepare its set:
+   `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`
+   has vidtk copy the deliveries to a set in `attic/gui-demo/quick-macos-frame/sets/`,
+   print the README embed the set would have on that release, check the committed README
+   offline, and print the steps below as commands.
+   The README demo’s scenario names the set and the declaration (`publish` in
+   `quick.md`), and its title is the image’s alt text.
 3. Publish it: `make release-demo` uploads the set with `gh release upload`, has vidtk
    check it over HTTP, and only then switches the README’s embed and the committed
    declaration, `images/metabrowser-demo.json`, to it.
@@ -329,9 +350,9 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
 
 An immutable release takes no new assets, so a demo goes on a release of its own, never
 on an immutable one.
-`demo-prepare` and `demo-check`’s README check arrive with the vidtk pin that includes
-vidtk’s `prepare` and `check`; the README demo change adds `release-demo`,
-`demo-check-release`, and `release-demo-prune`, the GitHub entry points.
+Until the README demo change adds `release-demo`, `demo-check-release`, and
+`release-demo-prune`, the GitHub entry points, run the commands `make demo-prepare`
+prints.
 
 ### Leaving the Submodule
 

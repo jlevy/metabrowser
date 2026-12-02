@@ -2,8 +2,8 @@
 
 **Status:** Metabrowser’s adapter for [vidtk](https://github.com/jlevy/vidtk), the demo
 video toolkit extracted from this exploration’s spike.
-The scenarios check offline in CI (`make demo-check`). Filming waits on a vidtk with its
-GUI backends: the pinned vidtk checks a GUI scenario but refuses to film it.
+The scenarios check offline in CI (`make demo-check`). The pinned vidtk films the Chrome
+demos; the macOS demos wait for its macOS layer.
 
 vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
@@ -26,13 +26,21 @@ make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
 
 `make demo-check` dry-runs every demo through vidtk: each scenario, its target map, and
 its settings load, and vidtk’s checks find no problem.
-It starts no server, browser, or host.
+It also holds the README’s demo block to the set `images/metabrowser-demo.json` declares
+(`vidtk check`). It starts no server, browser, or host.
 
 `make demo DEMO=NAME` makes one demo.
 It clones the corpus, fills the demo cache once if none is kept (or when
 `DEMO_FLAGS=--setup` asks), serves the corpus with `metab`, and runs `vidtk make` into
 `attic/gui-demo/NAME/`. `DEMO_ARGS` go to `vidtk make` as they are, so `--set` changes
 any setting for one run.
+A take reads GitHub through the developer’s signed-in `gh`, as the product is used;
+`DEMO_FLAGS='--github cache'` serves pull requests from the kept cache alone, and the
+product then says on each that it could not refresh it.
+
+`make demo-prepare DEMO=NAME DEMO_ARGS='--repo jlevy/metabrowser --tag demos'` readies a
+made demo for publishing, as the
+[development guide](../../docs/development.md#publishing-a-demo-from-a-release) says.
 `demo.mjs`’s `DEMOS` names each demo, its scenario, and the settings and deliveries it
 adds:
 
@@ -74,7 +82,9 @@ A video is done only when vidtk’s `verify` passes every check and the frames l
 Read `loading` first: every busy state the film shows is a defect in the app, not in the
 film, so fix it in the app rather than hiding it with a longer hold.
 Trace each to a read the page made late (the client) or a read that was slow to answer
-(the server). For the server, `profile_metab.py` runs `metab` under cProfile:
+(the server). `node vendor/vidtk/dist/src/cli/main.js audit attic/gui-demo/NAME/*.take`
+lists, step by step, the busy states the page showed and the reads it made again.
+For the server, `profile_metab.py` runs `metab` under cProfile:
 
 ```shell
 uv --config-file uv.toml run --frozen python explorations/gui-demo/profile_metab.py \
@@ -89,7 +99,7 @@ merges, and never edit the worktree a running take serves.
 | Path | Holds |
 | --- | --- |
 | `scenarios/` | The scenarios and the target map |
-| `demo.mjs` | The demos, the offline check, and the run around `vidtk make` |
+| `demo.mjs` | The demos, the offline check, the run around `vidtk make`, and `demo-prepare` |
 | `corpus.mjs` | The corpus (this repository at HEAD), the demo home in the user’s cache directory, its kept cache, and the `metab` server |
 | `profile_metab.py` | `metab` under cProfile, for tracing a slow first request |
 
