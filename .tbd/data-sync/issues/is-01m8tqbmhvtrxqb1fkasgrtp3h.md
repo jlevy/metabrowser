@@ -5,7 +5,7 @@ title: "Metabrowser CLI: audit and clean the repository cache"
 kind: feature
 status: in_progress
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-01-cache-cleanup-cli.md
 refs:
   - kind: pr
@@ -19,10 +19,11 @@ child_order_hints:
   - is-01m8w1zsrwqb0cw1pdpb3x444f
   - is-01m8w2d9qaa6g5h04apncxgj99
   - is-01m8w2hmwtc63cyynpvvfneb0m
+  - is-01m8w81m04h9f11he92pqzc3aw
 hold: null
 hold_until: null
 created_at: 2026-12-02T06:34:03.706Z
-updated_at: 2026-12-02T20:34:45.052Z
+updated_at: 2026-12-02T20:44:55.683Z
 started_at: 2026-12-02T06:55:20.207Z
 ---
 Implement the reviewed local cache inventory and explicit cleanup workflow, retain safe behavior with active or older clients, and ship end-to-end CLI goldens plus low-disk guidance in the Metabrowser skill.
