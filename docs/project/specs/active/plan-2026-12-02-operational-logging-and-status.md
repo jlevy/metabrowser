@@ -211,6 +211,32 @@ Reuse the current event renderer and failure grouping.
 Consume the pending stack readiness and pull refresh decision records at their existing
 transitions rather than adding another instrumentation layer.
 
+### Bounded Browser Operations
+
+A loading indicator and a serial request queue both need a defined end to each wait.
+Give short metadata reads a shared deadline and the owner’s cancellation signal.
+When a read expires, release the queue slot, preserve usable cached rows, and expose a
+retryable status through the existing renderer.
+Closing the view ends its waits and prevents old responses from updating a new owner.
+An operation waiting on a prerequisite can abandon its own wait.
+Acquire shared claims after prerequisites finish, against the current owner and demand.
+
+Treat a refresh acknowledgement separately from the job it starts.
+Once a request is sent, an expired acknowledgement leaves admission uncertain.
+Use the next status read to resolve that uncertainty before repeating the operation.
+Keep shared jobs available to their other consumers.
+Retry repeats the failed read or refresh, and a later acknowledgement cannot clear an
+unresolved read failure.
+
+Put these rules in the shared browser request or controller boundary that knows the kind
+of work. Start with Pulls, the standalone pull and stack pages, and the file trees that
+they share.
+Large comparisons, imports shared by multiple views, and streamed content use
+their own measured lifecycles.
+The display follows the current request or server job, using the shared progress
+indicator while work is active.
+Log a deadline once through the existing correlated operational outcome.
+
 ## Implementation Plan
 
 ### Phase 1: Truthful Logging Health
@@ -245,6 +271,9 @@ transitions rather than adding another instrumentation layer.
 - [ ] Extend existing browserless sessions and CLI goldens for Details, Pulls, and
   refresh waits. Use the existing early-reporter and late-wait beads for remaining
   coverage; measure before changing load tiers or thresholds.
+- [ ] Apply shared metadata and acknowledgement lifecycles to the related navigation
+  paths. Exercise timeout, cancellation, serial queue release, and Retry through the
+  existing status and logging surfaces.
 - [ ] Qualify the same scenarios in browser and native WebKit, including app Check Setup
   and the two existing log-opening paths.
   Record implementation and remaining limits in the original structured event log plan
@@ -263,6 +292,8 @@ Do not recreate their implementations as new tasks.
 | `mb-fos2` | Pulls refresh failures through shared operational status and logs; Phase 2 consumes this focused work. |
 | `mb-z0yd` | Stack readiness and pull refresh decision logging; pending focused instrumentation is an integration input. |
 | `mb-14w1` | Missing current pulls in a running native app; reproduce with the saved older runtime and verify against the compatible runtime. |
+| `mb-t1vj` | Stack row and file sidebar waits and retry ordering. |
+| `mb-2168` | Shared bounded metadata and acknowledgement handling for related browser operations. |
 | `mb-71qm` | This plan and coordination of existing logging and status work. |
 | `mb-eazg` | Doctor state-home differences between Terminal and app servers; reuse for Phase 1. |
 | `mb-nhf2` | Requests in flight before the on-demand reporter installs; retain honest coverage limits and use the existing work if extending capture. |
@@ -287,6 +318,7 @@ in shallow tests.
 | Browser failures preserve the boundary | Quick transport/HTTP failures and malformed protocol responses reach the existing validated reporter. Semantic refresh failure is not reported twice; expected aborts do not masquerade as failed refreshes. |
 | Typed records stay safe and useful | Assert field bounds, rejection/redaction, absence of raw remote text, renderer acceptance, and grouping on actual emitted records. Retry is a new attempt; cancellation remains cancellation. |
 | Existing waits remain observable | PR/source late waits and pending stack decisions use their established transitions. A request predating reporter installation is not presented as fully captured without evidence. |
+| A stalled wait releases its owner | Hold one metadata response open until its real deadline. The loading state ends, a later item can use the released queue slot, and Retry reissues the failed read. A late acknowledgement preserves a read failure and can reveal an already admitted job. |
 | App, browser, and CLI agree | Pin route and browserless-session goldens; run focused Chrome/WebKit behavior checks and native environment/log-location tests where affected. A one-shot reader is visibly different from a live listener. |
 
 Extend the existing suites: `test_event_log.py`, `test_event_log_reports.py`,
