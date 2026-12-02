@@ -22,8 +22,11 @@
  *   the frame size and rate allow; left alone, `-tune animation` raises the reference
  *   frames and x264 tags levels many hardware decoders refuse. B-frames are off, since
  *   some players freeze on the first frame with them.
- * - `gif` is for READMEs: 25 fps (browsers treat GIF delays of 10 ms or less as 100 ms, so
- *   the rate must divide 100), a 256-colour palette without dithering, at 1× width.
+ * - `gif` is for READMEs: 50 fps, a 256-colour palette without dithering, at 1× width. A GIF
+ *   delay is whole centiseconds and browsers play 1 cs or less as 10 cs, so 2 cs (50 fps)
+ *   is the smoothest rate that plays as encoded. On the 25.3 s framed macOS take (1200 px
+ *   wide), 25 fps came to 9.7 MB, 33⅓ fps (3 cs) to 12.3 MB, and 50 fps to 15.4 MB; a
+ *   palette with a transparent entry made the same bytes.
  */
 
 export const PROFILE_NAMES = /** @type {const} */ (["web", "master", "gif"]);
@@ -110,10 +113,10 @@ export const PROFILES = {
   gif: {
     name: "gif",
     extension: ".gif",
-    description: "25 fps, 256 colours, no dithering, 1× width; for READMEs",
+    description: "50 fps, 256 colours, no dithering, 1× width; for READMEs",
     deriveArgs: ({ width, scale }) => [
       "-vf",
-      `fps=25,scale=${Math.round(width / scale)}:-1:flags=lanczos,split[a][b];` +
+      `fps=50,scale=${Math.round(width / scale)}:-1:flags=lanczos,split[a][b];` +
         "[a]palettegen=max_colors=256:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle",
       "-loop",
       "0",
