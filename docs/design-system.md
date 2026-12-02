@@ -1495,24 +1495,34 @@ the labels this replaced.
 It reads what a reader could see through the reader-message check’s extractor, so a
 console line or an error’s own text is not held to it.
 
-### External GitHub Links
+### Link Destination Icons
 
 An icon that identifies a link’s destination goes before its label in reading order.
-Keep the icon inline so the link’s text can wrap with the surrounding prose.
+The icon stays on the same line as the adjacent label text.
+The rest of the link wraps with the surrounding prose.
+A resolved file link uses the same file-type icon as the file view and its link tooltip.
+The icon is hidden from assistive technology, and the link keeps its authored label and
+navigation.
+
+The shared link decorator owns both kinds of inline icons.
+It groups the icon with the adjacent character and leaves the remaining label in the
+normal inline flow. The Chrome link-card test narrows a paragraph until the icon and
+first word move together and later words wrap.
+
+#### External GitHub Links
+
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
 The explicit **View on GitHub** action uses the GitHub brand mark even when its
 destination is a PR. Other PR references use their entity or state icon.
-The icon is hidden from assistive technology.
-The link keeps its label, focus behavior, and safe external navigation attributes.
+The link keeps its focus behavior and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
-sanitization.
-A link localized to a served file stays internal: it takes no mark, and its
-tooltip is the link card ([Tooltips on Links](#tooltips-on-links)). The decorator adds
-no metadata request, remote image or SVG fetch, observer, or document-wide scan.
+sanitization. The link card uses the same destination icon
+([Tooltips on Links](#tooltips-on-links)). The decorator adds no metadata request,
+remote image or SVG fetch, observer, or document-wide scan.
 It uses the existing on-demand SDK view bundle and app-owned icon markup; document
 sanitization keeps its allowlist.
 Rendered Markdown retains its existing enhancement budget; links beyond the admitted

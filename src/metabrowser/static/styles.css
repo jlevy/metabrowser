@@ -9237,25 +9237,29 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: var(--chip-hover-overlay);
 }
 
-/* Destination marks never make a long link an unbreakable inline-flex box. */
-.external-link-icon {
+/* The icon and the adjacent grapheme share one unbreakable inline span. The rest
+   of the label stays in the surrounding inline flow. */
+.link-icon-and-label {
+  white-space: nowrap;
+}
+.link-destination-icon {
   display: inline-flex;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-start: 0.25em;
   vertical-align: -0.12em;
 }
-.external-link-icon-leading {
+.link-icon-leading {
   margin-inline-start: 0;
   margin-inline-end: 0.25em;
 }
-.external-link-icon > svg,
-.external-link-icon > .github-pull-state-icon,
-.external-link-icon > .github-pull-state-icon > svg {
+.link-destination-icon > svg,
+.link-destination-icon > .github-pull-state-icon,
+.link-destination-icon > .github-pull-state-icon > svg {
   width: 100%;
   height: 100%;
 }
-.kpress .external-link-icon {
+.kpress .link-destination-icon {
   width: 0.85em;
   height: 0.85em;
 }

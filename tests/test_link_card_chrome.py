@@ -148,7 +148,10 @@ def add_plain_folder(folder: Path) -> dict[str, object]:
         "Plain words, where the pointer waits between links.\n\n"
         f'- [The other note](other.md "{PLAIN_TITLE}")\n'
         "- [Another site](https://example.com/elsewhere)\n"
-        "- [An external issue](https://github.com/octo/demo/issues/12)\n",
+        "- [An external issue](https://github.com/octo/demo/issues/12)\n\n"
+        "Some preceding words [**Document** links continue across several words](other.md).\n\n"
+        "Some preceding words [**GitHub** links continue across several words]"
+        "(https://github.com/octo/demo/issues/12).\n",
         encoding="utf-8",
     )
     return {

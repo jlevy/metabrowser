@@ -517,6 +517,12 @@ try {
       card?.lines.some((line) => line.text === `“${expected.authorTitle}”`) === true,
       JSON.stringify(card?.lines),
     );
+    const fileIcon = await evaluate(`(() => {
+      const inline = window.__linkCardProbe.link.querySelector(".file-identity-icon svg");
+      const tooltip = document.querySelector(".custom-tooltip .link-card-mark svg");
+      return inline?.isEqualNode(tooltip) ?? false;
+    })()`);
+    check("a resolved file reuses its file icon in the card", card?.up && fileIcon);
     await outsideLink();
     const issue = await rest("An external issue");
     const marks = await evaluate(`(() => {
@@ -530,8 +536,48 @@ try {
       issue?.up && marks.same,
       JSON.stringify(marks),
     );
+    await away();
+    await checkLinkWrapping();
     check("a page with no GitHub identity asks for no resolver", !asked(RESOLVER_SCRIPT));
     phase("the plain folder");
+  }
+
+  async function checkLinkWrapping() {
+    for (const label of ["Document", "GitHub"]) {
+      const lineBoxes = await evaluate(`(() => {
+        const link = [...document.querySelectorAll(".kpress-prose a")].find((element) =>
+          element.querySelector("strong")?.textContent === ${JSON.stringify(label)});
+        const mark = link?.querySelector(".link-destination-icon");
+        const paragraph = link?.closest("p");
+        if (!mark || !paragraph) return null;
+        const range = document.createRange();
+        const box = (node) => {
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const prefix = paragraph.firstChild;
+        const original = paragraph.style.inlineSize;
+        // The first line has room for the icon alone, but not for the icon and word.
+        paragraph.style.inlineSize = (box(prefix).width + mark.getBoundingClientRect().width + 3) + "px";
+        try {
+          const word = box(link.querySelector("strong").lastChild);
+          const icon = mark.getBoundingClientRect();
+          return { prefix: box(prefix).top, word: word.top, iconCenter: (icon.top + icon.bottom) / 2,
+            wordBottom: word.bottom, labelBottom: box(link).bottom };
+        } finally {
+          paragraph.style.inlineSize = original;
+        }
+      })()`);
+      check(
+        `${label}: the icon follows the first word to the next line and later words can wrap`,
+        lineBoxes !== null &&
+          lineBoxes.prefix < lineBoxes.word &&
+          lineBoxes.iconCenter > lineBoxes.word &&
+          lineBoxes.iconCenter < lineBoxes.wordBottom &&
+          lineBoxes.labelBottom > lineBoxes.wordBottom,
+        JSON.stringify(lineBoxes),
+      );
+    }
   }
 
   /** The outside link's card is the renderer's own line for its address. */

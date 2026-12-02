@@ -44,6 +44,9 @@ class Element {
   getAttribute(key) {
     return this.attributes.get(key) ?? null;
   }
+  removeAttribute(key) {
+    this.attributes.delete(key);
+  }
   append(...nodes) {
     for (const node of nodes) {
       node.remove?.();
@@ -259,6 +262,31 @@ reused.replaceChildren(badge);
 decorate(reused);
 assert.deepEqual(reused.children, [badge]);
 
+const root = document.createElement("div");
+root.addEventListener = () => {};
+const local = document.createElement("a");
+local.setAttribute("href", "/view/guide.md");
+const documentLabel = document.createTextNode("Read the guide");
+local.append(documentLabel);
+const fileGlyph = '<svg data-file-type="markdown"></svg>';
+const filePaths = [];
+sandbox.metabrowser.fileTypeIcon = (file) => {
+  filePaths.push(file);
+  return { svg: fileGlyph, className: "ft-md" };
+};
+const target = { kind: "view", target: { path: "guide.md" }, localization: "revision" };
+sandbox.metabrowser.previewLink(root, local, target);
+const fileIcon = local.firstChild;
+assert.equal(fileIcon.innerHTML, fileGlyph);
+assert.equal(fileIcon.getAttribute("aria-hidden"), "true");
+assert.equal(fileIcon.getAttribute("data-external-kind"), null);
+decorate(local);
+assert.deepEqual(local.children, [fileIcon, documentLabel]);
+local.setAttribute("href", "/view/docs/");
+sandbox.metabrowser.previewLink(root, local, { ...target, target: { path: "docs/" } });
+assert.deepEqual(local.children, [documentLabel]);
+assert.deepEqual(filePaths, ["guide.md"]);
+
 const summary = {
   destinations: report,
   imageOnlyLinks: imageOnly,
@@ -273,6 +301,7 @@ const summary = {
   explicitBrandAction: { position: "before", destination: "github", label: "View on GitHub" },
   defaultOrder,
   trailingOrder,
+  resolvedFile: { path: filePaths[0], usesSharedIcon: fileIcon.innerHTML === fileGlyph },
   providerCalls: 0,
 };
 

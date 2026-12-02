@@ -192,6 +192,10 @@ $ node tests/dom/external-links-session.js
     "View on GitHub",
     "pull"
   ],
+  "resolvedFile": {
+    "path": "guide.md",
+    "usesSharedIcon": true
+  },
   "providerCalls": 0,
   "sanitizedConversation": [
     {
