@@ -415,6 +415,16 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
       []
     ]
   },
+  "warmHidden": {
+    "landing": 106,
+    "named": [
+      106
+    ]
+  },
+  "warmHiddenPicked": [
+    106,
+    101
+  ],
   "admissionHeld": {
     "asks": 0
   },

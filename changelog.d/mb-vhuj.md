@@ -7,3 +7,6 @@
 - The first pull request opened after the server starts no longer shows its guide
   loading: listing a GitHub repository’s pull requests now readies what a pull request’s
   page needs (the code that reads guides and the Markdown renderer) in the background.
+- Switching to Pulls now opens its top pull request with its diff summary already drawn:
+  the hidden tab warms the pull request it lands on, and one picked in Quick Search,
+  from the cache, with no GitHub request.
