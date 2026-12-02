@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 16
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -17,6 +17,10 @@ refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.15.0/
     at: 2026-12-01T15:27:11.176Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46795867881
+    title: Green native baseline on f2ceeda88
+    at: 2026-12-02T03:11:22.762Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -26,7 +30,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-02T00:48:35.617Z
+updated_at: 2026-12-02T03:11:23.757Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -55,3 +59,5 @@ The current proposed 0.1.0 desktop source is main at 2cde5c676d3bde493049d46458a
 The read-only signing doctor found Xcode 26.6 and notarytool available. The dedicated release keychain, installed Developer ID G2 intermediate and metabrowser-notary profile are missing. GitHub reports immutable releases disabled and no repository rulesets. The Mac is on AC, with Low Power Mode enabled and a one-minute load average over 120 at preflight. This is unsuitable for interpreting the live WebKit release benchmark.
 
 2026-12-01 preflight: CLI 0.15.0 is published and validated. The fixed and reviewed Setup and resize layers are preparing for the formal stack. The planned 0.16.0 CLI cut is tracked in mb-a32r. The macOS package will pin the new published CLI after its PyPI checks. An arm64 ad hoc DMG rehearsal and installed-runtime native checks succeeded. The dedicated release keychain, Developer ID G2 intermediate, and notary profile remain missing from the offline signing check.
+
+2026-12-01 native prep. The cloud agent owns CLI 0.16.0. Current main f2ceeda8853ff6d2beeb645fbfd6a216a227d70a passed native workflow 46795867881 and general CI 46795867822. Hosted development DMG and unsigned release rehearsal passed at that baseline. Draft #1000 has one docs index conflict. The reviewed Doctor follow-up and resize transfer are on GitHub, and the matching Check Setup resolution passed Swift syntax parsing. Integrated tests and the unsigned DMG for the final native source await spud-ext2, which the Mac currently does not detect. Release notes are drafted for the planned published CLI 0.16.0 and the two Settings changes. Update the native floor, notes, and installation guide after PyPI verification. Owner signing setup, immutable releases, and tag protections remain pending. No macOS release tag exists.
