@@ -709,7 +709,6 @@ $ node tests/dom/github-pull-files-opening-behavior.js
       "closed",
       "loading line",
       "notice: The server did not answer.",
-      "loading line",
       "4 rows"
     ],
     "drawnAt": 121000

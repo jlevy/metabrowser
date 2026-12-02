@@ -2296,7 +2296,7 @@
     }
     let url;
     try {
-      url = new URL(href, global.location.origin);
+      url = new URL(href, global.location?.origin);
     } catch {
       return null;
     }
@@ -2369,8 +2369,12 @@
     arrowUpRight:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
-  /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: string, supplied: Element | undefined}>} */
+  /** @typedef {"github" | "issue" | "pull" | "file"} LinkMarkKind */
+  /** @typedef {{node: HTMLElement, pair?: HTMLSpanElement, leading?: boolean, kind?: LinkMarkKind, svg?: string, supplied?: Element, href?: string | null}} LinkMark */
+  /** @type {WeakMap<HTMLElement, LinkMark>} */
   const linkMarks = new WeakMap();
+  /** @type {Intl.Segmenter | undefined} */
+  let linkLabelSegments;
   /** The class of the span an image the page does not load becomes (inert_html.py). */
   const IMAGE_FALLBACK_CLASS = "mb-image-fallback";
 
@@ -2404,50 +2408,132 @@
     return images > 0;
   }
 
-  /** Decorate a final external destination without changing authored content or navigation.
-   * The icon leads the label by default. Only the calling view may supply a state icon;
-   * document attributes are never read.
+  /** Unwrap the owned box, leaving its original label text in place. @param {LinkMark} mark */
+  function removeLinkMark(mark) {
+    mark.node.remove();
+    if (mark.pair) {
+      mark.pair.replaceWith(...mark.pair.childNodes);
+      mark.pair = undefined;
+    }
+  }
+
+  /** Bind an icon to the adjacent grapheme in an inline box. The label keeps its styling
+   * and can break at its usual places, including in long URLs in narrow panes.
+   * @param {HTMLElement} anchor @param {LinkMark} mark @param {boolean} leading
+   */
+  function placeLinkMark(anchor, mark, leading) {
+    if (mark.leading === leading && anchor.contains?.(mark.node)) {
+      return;
+    }
+    removeLinkMark(mark);
+    mark.leading = leading;
+    const document = anchor.ownerDocument;
+    const walker = document.createTreeWalker?.(anchor, NodeFilter.SHOW_TEXT);
+    let label = null;
+    for (let node = walker?.nextNode(); node; node = walker?.nextNode()) {
+      if (node.nodeValue?.trim()) {
+        label = node;
+        if (leading) {
+          break;
+        }
+      }
+    }
+    if (label) {
+      const text = label.nodeValue ?? "";
+      linkLabelSegments ??= new Intl.Segmenter();
+      const edge = linkLabelSegments
+        .segment(text)
+        .containing(leading ? text.search(/\S/u) : text.trimEnd().length - 1);
+      if (edge) {
+        const pair = document.createElement("span");
+        pair.className = "link-icon-and-label";
+        const range = document.createRange();
+        range.setStart(label, leading ? 0 : edge.index);
+        range.setEnd(label, leading ? edge.index + edge.segment.length : text.length);
+        range.surroundContents(pair);
+        if (leading) {
+          pair.prepend(mark.node);
+        } else {
+          pair.append(mark.node);
+        }
+        mark.pair = pair;
+        return;
+      }
+    }
+    if (leading) {
+      anchor.insertBefore(mark.node, anchor.firstChild);
+    } else {
+      anchor.append(mark.node);
+    }
+  }
+
+  /** @param {HTMLElement} anchor @param {LinkMarkKind | null} kind
+   * @param {{svg?: string, className?: string, style?: string, supplied?: Element, leading?: boolean}} [options]
+   */
+  function drawLinkMark(
+    anchor,
+    kind,
+    { svg, className = "", style, supplied, leading = true } = {},
+  ) {
+    let mark = linkMarks.get(anchor);
+    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
+      if (mark) {
+        removeLinkMark(mark);
+      }
+      linkMarks.delete(anchor);
+      return;
+    }
+    if (!mark) {
+      const node = anchor.ownerDocument.createElement("span");
+      node.setAttribute("aria-hidden", "true");
+      mark = { node };
+      linkMarks.set(anchor, mark);
+    }
+    if (mark.kind !== kind || mark.svg !== svg || mark.supplied !== supplied) {
+      if (supplied) {
+        mark.node.replaceChildren(supplied);
+      } else {
+        mark.node.innerHTML = kind === "file" ? (svg ?? "") : destinationGlyphs[kind];
+      }
+      if (kind === "file") {
+        mark.node.removeAttribute("data-external-kind");
+      } else {
+        mark.node.setAttribute("data-external-kind", kind);
+      }
+      mark.kind = kind;
+      mark.svg = svg;
+      mark.supplied = supplied;
+    }
+    mark.href = anchor.getAttribute("href");
+    const type = kind === "file" ? "file-identity-icon" : "external-link-icon";
+    mark.node.className = ["link-destination-icon", type, leading && "link-icon-leading", className]
+      .filter(Boolean)
+      .join(" ");
+    if (style) {
+      mark.node.setAttribute("style", style);
+    } else if (mark.node.getAttribute("style") !== null) {
+      mark.node.removeAttribute("style");
+    }
+    placeLinkMark(anchor, mark, leading);
+  }
+
+  /** Decorate a final external destination without changing the link's label or navigation.
+   * Only the calling view may supply a state icon; document attributes are never read.
    * @template {HTMLElement} T
    * @param {T} anchor
    * @param {{icon?: Element | "github", position?: "before" | "after"}} [options]
    * @returns {T}
    */
   function decorateExternalLink(anchor, options = {}) {
-    const destination =
-      anchor.tagName === "A" ? githubDestination(anchor.getAttribute("href")) : null;
-    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
-    let mark = linkMarks.get(anchor);
-    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
-      mark?.node.remove();
-      linkMarks.delete(anchor);
+    const href = anchor.getAttribute("href");
+    const existing = linkMarks.get(anchor);
+    if (existing?.kind === "file" && existing.href === href) {
       return anchor;
     }
+    const destination = anchor.tagName === "A" ? githubDestination(href) : null;
+    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
     const supplied = kind === "github" || options.icon === "github" ? undefined : options.icon;
-    if (!mark || mark.node.parentNode !== anchor) {
-      const node = anchor.ownerDocument.createElement("span");
-      node.setAttribute("aria-hidden", "true");
-      mark = { node, kind: "", supplied: undefined };
-      linkMarks.set(anchor, mark);
-    }
-    if (mark.kind !== kind || mark.supplied !== supplied) {
-      if (supplied) {
-        mark.node.replaceChildren(supplied);
-      } else {
-        mark.node.innerHTML = destinationGlyphs[kind];
-      }
-      mark.node.setAttribute("data-external-kind", kind);
-      mark.kind = kind;
-      mark.supplied = supplied;
-    }
-    const leading = options.position !== "after";
-    mark.node.className = leading
-      ? "external-link-icon external-link-icon-leading"
-      : "external-link-icon";
-    if (leading && anchor.firstChild !== mark.node) {
-      anchor.insertBefore(mark.node, anchor.firstChild);
-    } else if (!leading && anchor.lastChild !== mark.node) {
-      anchor.append(mark.node);
-    }
+    drawLinkMark(anchor, kind, { supplied, leading: options.position !== "after" });
     return anchor;
   }
 
@@ -2563,7 +2649,7 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
-    open.dataset.tipText = counterpart.url.replace(/^https:\/\//, "");
+    open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
@@ -3080,6 +3166,35 @@
    * @returns {boolean}
    */
   function previewLink(root, anchor, target, options = {}) {
+    if (anchor.tagName === "A") {
+      const link = /** @type {HTMLAnchorElement} */ (anchor);
+      const head = target?.kind === "view-head";
+      const path =
+        target?.kind === "view"
+          ? target.target?.path
+          : head && target.href.startsWith("/view/")
+            ? target.href.slice("/view/".length).split("#", 1)[0]
+            : "";
+      /** @type {ReturnType<MetabrowserPublicSdk["fileTypeIcon"]> | undefined} */
+      let file;
+      if (
+        typeof path === "string" &&
+        path &&
+        !path.endsWith("/") &&
+        anchor.getAttribute("download") === null
+      ) {
+        const displayPath =
+          head || mb.sourceKind?.() === "git_revision"
+            ? global.MetabrowserGitPath?.text(path)
+            : path.replaceAll("%25", "%");
+        file = displayPath ? mb.fileTypeIcon?.(displayPath) : undefined;
+      }
+      if (file?.svg) {
+        drawLinkMark(link, "file", file);
+      } else if (linkMarks.get(link)?.kind === "file") {
+        drawLinkMark(link, null);
+      }
+    }
     const registry = linkCardRegistry();
     if (registry !== null) {
       return registry.register(root, anchor, target, mb, options);
@@ -3187,7 +3302,50 @@
       return null;
     }
   }
-  global.MetabrowserOutsideLinks = Object.freeze({ address: outsideAddress });
+  /**
+   * A compact URL for a tooltip. Keep the host, optional port, and ends of a long
+   * destination. Decode readable escapes while keeping URL delimiters and unsafe
+   * Unicode characters escaped.
+   * @param {string} url The absolute destination.
+   * @returns {string | null}
+   */
+  function outsideUrlLabel(url) {
+    const address = outsideAddress(url);
+    if (!address) {
+      return null;
+    }
+    const path = address.pathname === "/" ? "" : address.pathname;
+    const suffix = path + address.search + address.hash;
+    let readable = suffix;
+    try {
+      const decoded = decodeURI(suffix);
+      if (!/\p{C}/u.test(decoded)) {
+        readable = decoded;
+      }
+    } catch (_error) {
+      // A URL may contain a percent escape that is not valid UTF-8.
+    }
+    const characters = Array.from(readable);
+    const compact =
+      characters.length > 100
+        ? `${characters.slice(0, 64).join("")}…${characters.slice(-35).join("")}`
+        : readable;
+    return address.host + compact;
+  }
+  /** @param {string} url @param {Element} [anchor] */
+  function outsideLinkGlyph(url, anchor) {
+    const mark = anchor && linkMarks.get(/** @type {HTMLElement} */ (anchor));
+    const kind = mark?.kind;
+    if (kind && kind !== "file") {
+      return mark.supplied?.outerHTML ?? destinationGlyphs[kind];
+    }
+    return destinationGlyphs[githubDestination(url) ?? "arrowUpRight"];
+  }
+  global.MetabrowserOutsideLinks = Object.freeze({
+    address: outsideAddress,
+    label: outsideUrlLabel,
+    glyph: outsideLinkGlyph,
+  });
 
   /** @param {Element} root @returns {PendingRoot} */
   function listenBeforeCards(root) {
@@ -3418,11 +3576,18 @@
   /**
    * Give *anchor*, a link with no card any more, back each title `takeAuthorTitles` took off
    * it and what it holds, and take off it what that added, unless something has changed it
-   * since. A link it took nothing from is left as it is.
+   * since. Release a file mark too when the link no longer opens that destination.
    *
    * @param {Element} anchor
    */
   function giveAuthorTitlesBack(anchor) {
+    // Both pending and loaded cards release links here. A pin change can remove
+    // or replace a diff link's href before disposal, leaving its old file mark.
+    const link = /** @type {HTMLElement} */ (anchor);
+    const mark = linkMarks.get(link);
+    if (mark?.kind === "file" && mark.href !== anchor.getAttribute("href")) {
+      drawLinkMark(link, null);
+    }
     const held = heldTitles.get(anchor);
     if (held === undefined) {
       return;

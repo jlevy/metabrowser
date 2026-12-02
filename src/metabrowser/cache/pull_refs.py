@@ -57,6 +57,7 @@ from metabrowser.cache.origin import (
     origin_git_args,
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.repository_store import require_store_lease
 from metabrowser.cache.resolve import (
     folded_refs,
     is_valid_ref_name,
@@ -180,6 +181,7 @@ def pull_head_ref(number: int) -> str:
 
 
 def _target(published: PublishedSource) -> RepositoryStoreTarget:
+    require_store_lease(published.home)
     return repository_store_target(git_dir=published.git_dir)
 
 
@@ -188,6 +190,7 @@ async def _read(published: PublishedSource, args: list[str]) -> bytes:
 
 
 def _claim_fetch_lock(published: PublishedSource, owner: LockOrder) -> CacheLock:
+    require_store_lease(published.home)
     return store_fetch_lock(published.home, published.store_key, order=owner)
 
 

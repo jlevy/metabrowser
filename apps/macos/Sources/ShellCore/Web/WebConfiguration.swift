@@ -23,11 +23,11 @@ public enum WebConfiguration {
         return configuration
     }
 
-    /// A web pane's web view (`WebSite`): its site in `WebDataStore.shared`, with element
-    /// full screen and the rules in `restrict(_:)`, and none of the page's scripts.
-    public static func makeWebPane() -> WKWebViewConfiguration {
+    /// A web pane uses a temporary store for an ordinary preview and `WebDataStore.shared`
+    /// for a known site. Both have element full screen and the rules in `restrict(_:)`.
+    public static func makeWebPane(preview: Bool = false) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WebDataStore.shared
+        configuration.websiteDataStore = preview ? .nonPersistent() : WebDataStore.shared
         configuration.preferences.isElementFullscreenEnabled = true
         restrict(configuration)
         return configuration
@@ -37,8 +37,8 @@ public enum WebConfiguration {
     /// it reaches the site, as a screenshot dropped on a GitHub comment box should, where a
     /// folder's page, a `DropAwareWebView`, opens a dropped file in Metabrowser. Its zoom is
     /// its own: it starts at 100%, never at the pages' remembered zoom, and is never saved.
-    public static func makeWebPaneView(isInspectable: Bool) -> WKWebView {
-        let webView = WKWebView(frame: .zero, configuration: makeWebPane())
+    public static func makeWebPaneView(isInspectable: Bool, preview: Bool = false) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: makeWebPane(preview: preview))
         webView.isInspectable = isInspectable
         webView.allowsBackForwardNavigationGestures = true
         return webView

@@ -39,6 +39,7 @@ produce is refused rather than ignored.
 | Plugins and the setup | `--plugins`, `--plugin NAME`, `--doctor` | `plugins.py`, with `doctor.py` for the setup checks |
 | Open a target in the macOS app or a browser | `--present` | `present.py`, with `open_in.py` for the preference |
 | Recent targets | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | `recent_cli.py`, over [`recent_targets.py`](arch-recent-targets.md) |
+| Repository cache | `--cache-list`, `--cache-clean` | `cache_cli.py`, over [repository cache maintenance](arch-repository-cache.md#publication-and-deletion) |
 
 `_classified_root` decides whether ROOT is a local path or a Git source.
 First, `_root_in_full` writes `https://` before an argument that names nothing on disk

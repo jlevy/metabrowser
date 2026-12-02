@@ -686,22 +686,18 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   always opens in the browser `data-web-view="external"`. The View on GitHub button
   marks its main link `open` and its menu’s Open in Browser `external`, and its root
   `data-view-on-github`, which names the button.
-  Only the `open` link is the app’s: Copy Link is the page’s own, and the `external`
-  link is a link to another site, which `NavigationPolicy` opens in the default browser.
-  The marker names no site; the link’s host chooses it.
-- **Only the marked link.** `WebViewRequests` installs a user script in the page’s main
-  frame, in the app’s own content world, that takes a trusted primary click with no
-  modifier key on an `open` link, cancels the link’s new window, and posts its `href`,
-  its client rectangle, and the viewport’s width to a handler in that world, which the
-  page’s scripts cannot reach.
-  It takes only an `href` the window opens as it is (`WebViewRequests.opensHere`, built
-  from every known site’s page hosts), and leaves any other, such as one longer than
-  `WebSite.maximumPageLength` or on a site the app does not know, to the link, which
-  opens in the default browser, rather than cancel a click the window would drop.
-  The window opens the pane only for the main frame of a document of the server’s own
-  origin (`WebViewRequests.allows`, the check the page’s Print button has) and only for
-  an `https` page on a known site’s page hosts (`WebSite.page`). A modified click on the
-  link, and any other link to a site in a page, opens in the default browser.
+  `NavigationPolicy` opens the `external` link in the default browser.
+  The `open` link’s host identifies its site.
+- **Web link clicks.** `WebViewRequests` installs a user script in the page’s main frame
+  in the app’s own content world.
+  A trusted primary click with no modifier key on an eligible link sends its URL and
+  client rectangle to the handler.
+  The window accepts requests from the main frame of the server’s origin
+  (`WebViewRequests.allows`). A marked `open` link to a known site opens its pane
+  (`WebSite.page`). For an ordinary HTTP or HTTPS link to another origin,
+  `WindowPreferences.previewsExternalLinks` determines whether the window opens a
+  preview or sends the link to the default browser.
+  Explicit browser links and modified clicks use the default browser.
 - **The inverse direction.** A github.com link handed to the app (`open -b`, File > Open
   URL…, `metab --present`) resolves to the Metabrowser view of its repository
   ([GitHub Links](#github-links)), never to the pane, and closes the popover of the page
@@ -718,13 +714,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   the pane, and Print and Find are off rather than acting on the hidden page.
 - **The popover.** `WebPopover` hosts the pane in a transient `NSPopover`, which Escape,
   Command-W, or a click outside closes.
-  Each folder page (`FolderPage`) has its own, made at a marked link’s first use, which
-  closes when the page leaves its window, as a window switched to another folder does.
-  It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS rectangle by
-  the web view’s width over the viewport’s, which takes in page zoom, and clips it to
-  the web view. It takes most of the window, and no less than
-  `WebPopoverLayout.minimumSize` where the screen allows (`contentSize`); `NSPopover`
-  has no resize handle, so the size follows the window’s each time it opens.
+  Each folder page (`FolderPage`) creates its popover on first use and closes it when
+  the page leaves its window.
+  **Open in Browser** in an external preview opens the original link with the system
+  browser. It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS
+  rectangle by the web view’s width over the viewport’s, which takes in page zoom, and
+  clips it to the web view.
+  It takes most of the window, and no less than `WebPopoverLayout.minimumSize` where the
+  screen allows (`contentSize`); `NSPopover` has no resize handle, so the size follows
+  the window’s each time it opens.
   `NSPopover` keeps itself on the screen, not in its window, so a popover from the
   window’s upper right extends past the window’s right edge, with its arrow on the link.
 - **Its web view.** `WebConfiguration.makeWebPaneView` makes a plain `WKWebView`, not a
@@ -742,12 +740,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   Pages (`github.io`) runs anyone’s script and is not one of them.
   A link clicked or a form sent to anything else opens in the default browser, and the
   same URL reached by script is cancelled.
-  A `target=_blank` link to the site loads in place, and a download opens in the default
-  browser rather than as a save panel over a popover.
-- **One store, as a browser profile.** Every pane’s web view, for every site, uses
-  `WebDataStore.shared`, one persistent `WKWebsiteDataStore` named by a fixed
-  identifier, the one GitHub’s popover had, so signing in to a site once holds in every
-  window and after a relaunch.
+  An ordinary external preview keeps main-frame navigation on its original origin.
+  `WebViewPolicy` cancels automatic handoffs to the browser, and `WebViewUI` dismisses
+  JavaScript dialogs in these previews.
+  The native **Open in Browser** control opens the original URL, including when the
+  preview encounters an off-origin redirect or a download.
+- **Website data.** Ordinary external previews use temporary website data.
+  Panes for known sites use `WebDataStore.shared`, a persistent `WKWebsiteDataStore`
+  with a fixed identifier.
+  A sign-in to a known site holds in every window and after a relaunch.
   WebKit keeps each site’s cookies and storage apart within it, as a browser does.
   The pages keep the default store, whose host-only cookies hold Metabrowser’s
   preferences across ports and whose local storage stays per origin, so a page a

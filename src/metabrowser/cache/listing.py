@@ -46,7 +46,7 @@ def list_private_directory(
 ) -> tuple[str, ...]:
     """Return the sorted entry names of an owner-only directory below *home*.
 
-    *relative_path* is a POSIX-relative path such as ``"sources"``. Raises
+    *relative_path* is a POSIX-relative path such as ``"sources"``, or empty for the home. Raises
     :class:`FileNotFoundError` when the home or the directory is missing,
     :class:`~metabrowser.home.PrivateStorageError` when any part of the path is not
     private, and :class:`ListingLimitError` rather than reading past *max_entries*.
@@ -58,7 +58,7 @@ def list_private_directory(
     """
 
     _require_home_argument(home)
-    require_canonical_inventory_path(relative_path, "application-home path", allow_root=False)
+    require_canonical_inventory_path(relative_path, "application-home path", allow_root=True)
     names: list[str] = []
     with _verified_directory(home, relative_path, shared=shared, create=False) as (held, _path):
         # The verified descriptor may be held for later calls and used by other threads,

@@ -1,11 +1,10 @@
 """Logical projections of the ``f03`` cache for the read-only ``/api/cache/`` routes.
 
 Each projection resolves the application home per request and never creates it: a
-missing home is the ``absent`` state, not an error. Nothing here changes the home either:
-reads take no lock, because a lock is a file write and a cache hit must be readable from a
-home the process cannot write, and they ask for ``shared="refuse"`` so an entry other
-users can reach is reported rather than tightened while a request is answered. A
-concurrent publication or staging sweep can therefore show an entry mid-move,
+missing home is the ``absent`` state, not an error. A reader opens the existing use
+lease without writing it and asks for ``shared="refuse"`` so an entry other users can
+reach is reported rather than tightened. A concurrent publisher or staging sweep may
+still show an entry mid-move,
 and an entry that disappears between listing and reading is left out rather than
 reported damaged. Records are read only through :func:`~metabrowser.cache.atomic.read_record`,
 :func:`~metabrowser.cache.layout.read_layout`, and :func:`~metabrowser.cache.layout.read_config`,
@@ -49,6 +48,7 @@ from metabrowser.cache.layout import (
     LayoutError,
     read_config,
     read_layout,
+    retain_cache_for_read,
 )
 from metabrowser.cache.lender import lender_present, read_alternates
 from metabrowser.cache.listing import ListingLimitError, list_private_directory
@@ -300,6 +300,8 @@ def _future(error: FutureLayoutFormatError) -> _Refusal:
 def _read_layout(home: Path) -> CacheLayout | None:
     try:
         layout = read_layout(home, shared=_READ_ONLY)
+        if layout is None or layout.format in FORMAT_HISTORY:
+            retain_cache_for_read(home, layout=layout)
     except FutureLayoutFormatError as error:
         raise _future(error) from error
     except LayoutError as error:
@@ -473,7 +475,14 @@ def _exists(home: Path, relative_path: str) -> bool:
     return os.path.lexists(home / relative_path)
 
 
-def _read[M: BaseModel](
+type CatalogRecordReader = Callable[[Path, str, str], BaseModel]
+
+
+def _read_catalog_record(home: Path, relative_path: str, contract_id: str) -> BaseModel:
+    return read_record(home, relative_path, contract_id, shared=_READ_ONLY)
+
+
+def read_catalog_record[M: BaseModel](
     home: Path,
     relative_path: str,
     contract_id: str,
@@ -482,11 +491,12 @@ def _read[M: BaseModel](
     problems: list[RecordProblem],
     *,
     required: bool,
+    reader: CatalogRecordReader = _read_catalog_record,
 ) -> M | None:
     """Read one record, noting why it cannot be reported instead of failing the page."""
 
     try:
-        value = read_record(home, relative_path, contract_id, shared=_READ_ONLY)
+        value = reader(home, relative_path, contract_id)
     except FileNotFoundError:
         if required:
             problems.append({"record": record, "code": "missing", "message": _MISSING_MESSAGE})
@@ -511,6 +521,27 @@ def _read[M: BaseModel](
         )
         return None
     return value
+
+
+def read_catalog_alias(
+    home: Path,
+    relative_path: str,
+    problems: list[RecordProblem],
+    *,
+    reader: CatalogRecordReader = _read_catalog_record,
+) -> RepositoryStoreAlias | None:
+    """Read an optional alias and distinguish absence from unreadable evidence."""
+
+    return read_catalog_record(
+        home,
+        relative_path,
+        REPOSITORY_STORE_ALIAS_CONTRACT_ID,
+        RepositoryStoreAlias,
+        "store-alias.yml",
+        problems,
+        required=False,
+        reader=reader,
+    )
 
 
 # ── Sources ────────────────────────────────────────────────────────
@@ -544,7 +575,7 @@ def _source_row(
     """
 
     problems: list[RecordProblem] = []
-    source = _read(
+    source = read_catalog_record(
         home,
         source_record(slug, "source.yml"),
         REPOSITORY_SOURCE_CONTRACT_ID,
@@ -555,16 +586,8 @@ def _source_row(
     )
     if source is None and not _exists(home, source_directory(slug)):
         return None
-    alias = _read(
-        home,
-        source_record(slug, "store-alias.yml"),
-        REPOSITORY_STORE_ALIAS_CONTRACT_ID,
-        RepositoryStoreAlias,
-        "store-alias.yml",
-        problems,
-        required=False,
-    )
-    state = _read(
+    alias = read_catalog_alias(home, source_record(slug, "store-alias.yml"), problems)
+    state = read_catalog_record(
         home,
         source_record(slug, "state.yml"),
         REPOSITORY_SOURCE_STATE_CONTRACT_ID,
@@ -752,7 +775,7 @@ def _borrowing_disagrees(home: Path, key: str, store: RepositoryStore) -> bool:
 
 def _store_records(home: Path, key: str) -> StoreRecords | None:
     problems: list[RecordProblem] = []
-    store = _read(
+    store = read_catalog_record(
         home,
         store_record(key, "store.yml"),
         REPOSITORY_STORE_CONTRACT_ID,
@@ -763,7 +786,7 @@ def _store_records(home: Path, key: str) -> StoreRecords | None:
     )
     if store is None and not _exists(home, store_directory(key)):
         return None
-    state = _read(
+    state = read_catalog_record(
         home,
         store_record(key, "state.yml"),
         REPOSITORY_STORE_STATE_CONTRACT_ID,
@@ -851,20 +874,11 @@ def _references(home: Path, budget: _Budget) -> tuple[dict[str, list[StoreRefere
         if not budget.reserve(1):
             complete = False
             break
-        try:
-            alias = read_record(
-                home,
-                source_record(slug, "store-alias.yml"),
-                REPOSITORY_STORE_ALIAS_CONTRACT_ID,
-                shared=_READ_ONLY,
-            )
-        except FileNotFoundError:
-            continue
-        except (RecordError, PrivateStorageError, OSError):
+        problems: list[RecordProblem] = []
+        alias = read_catalog_alias(home, source_record(slug, "store-alias.yml"), problems)
+        if problems:
             complete = False
-            continue
-        if not isinstance(alias, RepositoryStoreAlias):
-            complete = False
+        if alias is None:
             continue
         references.setdefault(alias.store_id, []).append(
             {"slug": slug, "generation": alias.generation}
