@@ -335,8 +335,10 @@ A longer guide may gather its steps in groups, as
 [Collection Format](project/architecture/arch-collection-format.md#the-record) shows: a
 group holds steps only, so groups do not nest, and a group without steps is refused, as
 a guide without steps is.
-Steps outside a group may sit between groups, and every step is numbered in reading
-order, through the groups.
+Use one outline style for a new pull request or stack guide.
+Either group every step or use standalone steps throughout.
+A mixed outline has an `authoring_warnings` advisory in the guide response and still
+shows each step in its original reading order.
 A group’s note is for orientation, so the page shows it once, above the group’s first
 step.
 

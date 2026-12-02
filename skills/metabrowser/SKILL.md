@@ -598,12 +598,10 @@ Keep it short:
 
 Give each of these concerns a step, or a run of steps, of its own, in this order, and
 title each step so the list reads as the agenda.
-In a guide of more than about six steps, a concern with two steps or more is a group
-named as below, so the page’s step list shows the agenda as headings, and a concern with
-one step stays a step of its own, outside any group, whose title names the concern, such
-as “Testing: …”: a group of one step only repeats its title.
-A guide of about six steps or fewer stays flat, even when it covers several concerns,
-since its step titles name them:
+Use a single outline style throughout each pull request or stack guide.
+A short guide uses standalone steps whose titles name their concerns.
+When groups help organize a longer guide, put every step in a group.
+Name the groups for the concerns they cover and combine related concerns when useful.
 
 1. **Decisions.** Two kinds of step, in this order:
    - **Key decisions.** The few choices everything else follows from: a data shape, a
@@ -852,8 +850,11 @@ steps:
 
 ```shell
 <invocation> <url> --api '/api/plugin/github/guided-review?number=<n>' --format json > <tmp>/guide.json &&
-  jq -r '.state, (.message // empty), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
+  jq -r '.state, (.message // empty), (.authoring_warnings[]?.message), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
 ```
+
+When the route reports a mixed outline, use one style throughout before presenting the
+guide for review. Published mixed guides remain readable.
 
 Then read each step, with `<k>` from 1 to `.step_count`, and check its title, its note,
 and each reference’s state, with its range:
