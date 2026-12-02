@@ -44,13 +44,19 @@ DECLARATION: Final = Path("images/metabrowser-demo.json")
 # app release, and tests/test_demo_video.py pins that copy to these.
 IMAGE_NAME: Final = "metabrowser-demo.gif"
 VIDEO_NAME: Final = "metabrowser-demo.mp4"
-# The repository's two release series: the CLI's `v*` and the macOS app's `macos-v*`.
-RELEASE_TAG: Final = re.compile(r"(?:macos-)?v\d+\.\d+\.\d+")
+# The macOS app's release tags. Only its releases pass through a draft, which `publish`
+# requires; the CLI's `v*` releases are created published.
+RELEASE_TAG: Final = re.compile(r"macos-v\d+\.\d+\.\d+")
 SHA256: Final = re.compile(r"[0-9a-f]{64}")
-# Any release-asset URL of a demo, in any repository, tag, or format, so a README that
-# names one the declaration does not is caught.
-DEMO_URL: Final = re.compile(
-    r"https://github\.com/[\w.-]+/[\w.-]+/releases/download/[^/\s()\"'<>]+/metabrowser-demo\.\w+"
+# Any reference to a demo file: a release URL in any form, repository, or tag, or a path
+# in the tree. The README may name only the declared URLs. The declaration itself is not
+# a demo file.
+DEMO_REF: Final = re.compile(r"[^\s()\[\]\"'<>`]*metabrowser-demo\.(?!json\b)\w+")
+# What a README shows no reader: HTML comments and fenced code blocks, an unclosed fence
+# running to the end as CommonMark has it.
+HIDDEN: Final = re.compile(
+    r"<!--.*?(?:-->|\Z)|^ {0,3}(?P<fence>`{3,}|~{3,}).*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)",
+    re.DOTALL | re.MULTILINE,
 )
 # `gh release view` answers in about a second; an upload of the two files (about 27 MB
 # for the framed take of 2026-12-01) takes as long as the connection needs.
@@ -82,8 +88,8 @@ class Declaration:
     image: Asset
     video: Asset
 
-    def url(self, asset: Asset, repository: str = REPOSITORY) -> str:
-        return f"https://github.com/{repository}/releases/download/{self.release}/{asset.name}"
+    def url(self, asset: Asset) -> str:
+        return f"https://github.com/{REPOSITORY}/releases/download/{self.release}/{asset.name}"
 
     def as_json(self) -> Json:
         return {
@@ -154,54 +160,51 @@ def read_declaration(root: Path) -> Declaration | None:
 # ── The README ──────────────────────────────────────────────────────────────────────────
 
 
-def embed_markdown(declaration: Declaration, repository: str = REPOSITORY) -> str:
+def embed_markdown(declaration: Declaration) -> str:
     """The README's demo: the GIF from the release, linked to the MP4 beside it."""
 
-    image, video = (
-        declaration.url(declaration.image, repository),
-        declaration.url(declaration.video, repository),
-    )
+    image, video = declaration.url(declaration.image), declaration.url(declaration.video)
     return f"[![Metabrowser’s demo video]({image})]({video})"
 
 
-def readme_problems(
-    readme: str, declaration: Declaration | None, repository: str = REPOSITORY
-) -> list[str]:
-    """What is wrong with the README's demo URLs, given the declaration (or its absence)."""
+def readme_problems(readme: str, declaration: Declaration | None) -> list[str]:
+    """What is wrong with the README's demo references, given the declaration (or its
+    absence). References a reader never sees, in comments and code fences, are ignored."""
 
-    found = DEMO_URL.findall(readme)
+    shown = HIDDEN.sub("", readme)
+    found = DEMO_REF.findall(shown)
     if declaration is None:
         return [
-            f"{README} names {url}, but no {DECLARATION} declares a demo"
-            for url in dict.fromkeys(found)
+            f"{README} names {ref}, but no {DECLARATION} declares a demo"
+            for ref in dict.fromkeys(found)
         ]
-    image = declaration.url(declaration.image, repository)
-    video = declaration.url(declaration.video, repository)
+    image, video = declaration.url(declaration.image), declaration.url(declaration.video)
     problems = [
-        f"{README} names {url}, which {DECLARATION} does not declare; it declares {image} and {video}"
-        for url in dict.fromkeys(found)
-        if url not in (image, video)
+        f"{README} names {ref}, which {DECLARATION} does not declare; it declares {image} and {video}"
+        for ref in dict.fromkeys(found)
+        if ref not in (image, video)
     ]
     embed = re.compile(r"\[!\[[^\]]*\]\(" + re.escape(image) + r"\)\]\(" + re.escape(video) + r"\)")
-    embeds = len(embed.findall(readme))
+    embeds = len(embed.findall(shown))
     if embeds != 1:
         problems.append(
             f"{README} must embed the declared demo exactly once, as an image linked to its "
-            f"video, such as {embed_markdown(declaration, repository)}; it does {embeds} times"
+            f"video, such as {embed_markdown(declaration)}; it does {embeds} times"
         )
     elif found.count(image) != 1 or found.count(video) != 1:
         problems.append(f"{README} must name each declared demo asset only in its embed")
     return problems
 
 
-def point_readme(readme: str, declaration: Declaration, repository: str = REPOSITORY) -> str:
-    """The README with each demo URL pointed at the declared release's asset of its kind."""
+def point_readme(readme: str, declaration: Declaration) -> str:
+    """The README with each demo reference pointed at the declared release's asset of its
+    kind; a reference of another kind is left for the check to name."""
 
     targets = {
-        ".gif": declaration.url(declaration.image, repository),
-        ".mp4": declaration.url(declaration.video, repository),
+        ".gif": declaration.url(declaration.image),
+        ".mp4": declaration.url(declaration.video),
     }
-    return DEMO_URL.sub(
+    return DEMO_REF.sub(
         lambda match: targets.get(Path(match.group(0)).suffix, match.group(0)), readme
     )
 
@@ -224,7 +227,7 @@ def run_gh(args: Sequence[str], timeout: float) -> str:
     return completed.stdout
 
 
-def read_release(tag: str, repository: str, gh: Gh) -> Json:
+def read_release(tag: str, gh: Gh) -> Json:
     """The release's draft and immutable states and its assets, drafts included."""
 
     answer = gh(
@@ -233,7 +236,7 @@ def read_release(tag: str, repository: str, gh: Gh) -> Json:
             "view",
             tag,
             "--repo",
-            repository,
+            REPOSITORY,
             "--json",
             "tagName,isDraft,isImmutable,assets",
         ],
@@ -274,13 +277,52 @@ def asset_problem(asset: Asset, attached: Mapping[str, object] | None) -> str | 
     return None
 
 
-def release_problems(declaration: Declaration, release: Json) -> list[str]:
+def assets_problems(declaration: Declaration, release: Json) -> list[str]:
+    """Why the release's assets are not the declared ones, draft or not."""
+
     attached = _assets_by_name(release)
     problems = (
         asset_problem(asset, attached.get(asset.name))
         for asset in (declaration.image, declaration.video)
     )
     return [f"{declaration.release}: {problem}" for problem in problems if problem is not None]
+
+
+def release_problems(declaration: Declaration, release: Json) -> list[str]:
+    """Why the declared release does not serve the declared assets to everyone: a draft's
+    assets are not public, so a README naming them shows a broken image."""
+
+    problems = assets_problems(declaration, release)
+    if release.get("isDraft") is not False:
+        problems.insert(
+            0,
+            f"{declaration.release} is a draft, so its assets are not public; commit the "
+            "declaration once the owner has published it",
+        )
+    return problems
+
+
+def tracked_demo_files(root: Path) -> list[str]:
+    """The demo files git tracks under ``root``, which must be none: the demo lives only
+    on its release."""
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", "*metabrowser-demo.*"],
+            capture_output=True,
+            text=True,
+            timeout=GH_VIEW_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise DemoError(f"`git ls-files` did not finish: {error}") from error
+    if completed.returncode != 0:
+        raise DemoError(f"`git ls-files` failed: {completed.stderr.strip()}")
+    return [
+        path
+        for path in completed.stdout.split("\0")
+        if path and DEMO_REF.fullmatch(Path(path).name)
+    ]
 
 
 # ── Publishing ──────────────────────────────────────────────────────────────────────────
@@ -312,7 +354,6 @@ def publish(
     image_path: Path,
     video_path: Path,
     *,
-    repository: str = REPOSITORY,
     gh: Gh = run_gh,
 ) -> Declaration:
     """Attach the two files to the draft release ``tag``, check GitHub's digests, and
@@ -323,7 +364,7 @@ def publish(
     declaration = Declaration(
         tag, describe(image_path, IMAGE_NAME), describe(video_path, VIDEO_NAME)
     )
-    release = read_release(tag, repository, gh)
+    release = read_release(tag, gh)
     if release.get("isDraft") is not True:
         raise DemoError(
             f"{tag} is published; the demo is attached to its draft, before the owner "
@@ -335,10 +376,16 @@ def publish(
         if asset.name not in attached:
             uploads.append((asset, path))
         elif asset_problem(asset, attached[asset.name]) is not None:
+            state = attached[asset.name].get("state")
+            held = (
+                "with other bytes. Look at it on the draft"
+                if state == "uploaded"
+                else f"from an upload that did not finish (state {state!r})"
+            )
             raise DemoError(
-                f"{tag} already holds {asset.name} with other bytes. Look at it on the draft; "
-                f"to replace it, run `gh release delete-asset {tag} {asset.name} --repo "
-                f"{repository}`, then this again"
+                f"{tag} already holds {asset.name} {held}; to replace it, run "
+                f"`gh release delete-asset {tag} {asset.name} --repo {REPOSITORY}`, "
+                "then this again"
             )
     if uploads:
         # `gh release upload` names an asset after its file, so each is staged under its name.
@@ -347,16 +394,16 @@ def publish(
             for (_, path), target in zip(uploads, staged, strict=True):
                 shutil.copyfile(path, target)
             gh(
-                ["release", "upload", tag, *map(str, staged), "--repo", repository],
+                ["release", "upload", tag, *map(str, staged), "--repo", REPOSITORY],
                 GH_UPLOAD_TIMEOUT_S,
             )
-    problems = release_problems(declaration, read_release(tag, repository, gh))
+    problems = assets_problems(declaration, read_release(tag, gh))
     if problems:
         raise DemoError("after the upload, " + "; ".join(problems))
     (root / DECLARATION).write_text(declaration.text(), encoding="utf-8")
     readme_path = root / README
     readme = readme_path.read_text(encoding="utf-8")
-    readme_path.write_text(point_readme(readme, declaration, repository), encoding="utf-8")
+    readme_path.write_text(point_readme(readme, declaration), encoding="utf-8")
     return declaration
 
 
@@ -399,10 +446,12 @@ def main(argv: list[str] | None = None, root: Path = ROOT, gh: Gh = run_gh) -> i
             return 0
         declaration = read_declaration(root)
         problems = readme_problems((root / README).read_text(encoding="utf-8"), declaration)
+        problems += [
+            f"{path} is a demo file in the tree; the demo lives only on its release"
+            for path in tracked_demo_files(root)
+        ]
         if args.release and declaration is not None:
-            problems += release_problems(
-                declaration, read_release(declaration.release, REPOSITORY, gh)
-            )
+            problems += release_problems(declaration, read_release(declaration.release, gh))
     except DemoError as error:
         print(error, file=sys.stderr)
         return 1
@@ -411,9 +460,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT, gh: Gh = run_gh) -> i
         print("\n".join(f"- {problem}" for problem in problems))
         return 1
     if declaration is None:
-        print("Demo checks passed: no demo is declared, and the README names none.")
+        unread = ", so there is no release to read" if args.release else ""
+        print(f"Demo checks passed: no demo is declared{unread}, and the README names none.")
     else:
-        where = f" and {declaration.release} holds them" if args.release else ""
+        where = f" and the published {declaration.release} holds them" if args.release else ""
         print(f"Demo checks passed: the README names the declared assets{where}.")
     return 0
 

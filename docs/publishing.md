@@ -329,10 +329,11 @@ to match, writes the declaration, and points the README’s demo URLs at the rel
 the first demo it prints the embed to put in the README instead.
 `make macos-check-release` admits the two demo assets, both or neither, and leaves their
 bytes to `make demo-check-release`, which reads the declared release.
-Commit the declaration and the README once the release is public, so `main` never names
-an asset nobody can read yet.
-`make lint-check` runs `make demo-check`, which needs no network: the README’s demo URLs
-are exactly the declared ones.
+That check fails while the release is a draft, whose assets nobody else can read: commit
+the declaration and the README once the owner has published it, so `main` never shows a
+broken image. `make lint-check` runs `make demo-check`, which needs no network: the
+README’s demo references, outside comments and code blocks, are exactly the declared
+URLs, and git tracks no `metabrowser-demo` media file.
 A release that keeps the recording does nothing: the README keeps naming the release
 that recorded it.
 

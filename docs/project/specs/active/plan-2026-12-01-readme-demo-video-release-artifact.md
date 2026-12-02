@@ -232,11 +232,14 @@ with `gh release delete-asset` and a rerun.
 - the declaration, when present, parses strictly;
 - the README’s demo image and link are exactly the declared assets’ URLs on the declared
   release;
-- the README names no other `metabrowser-demo` release asset, and none at all when no
-  declaration is committed.
+- the README names no other `metabrowser-demo` file, by any URL or path, and none at all
+  when no declaration is committed; comments and code blocks, which no reader sees, are
+  ignored;
+- git tracks no `metabrowser-demo` media file.
 
 `make demo-check-release` reads the declared release with `gh release view` and requires
-each declared asset to be uploaded with the declared size and digest.
+it to be published, since a draft’s assets are not public, and each declared asset to be
+uploaded with the declared size and digest.
 It runs before the declaration is committed and in post-release verification; it is not
 in CI, which should not fail on GitHub’s availability.
 

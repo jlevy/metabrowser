@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -90,6 +91,7 @@ def attached(declared: Asset) -> dict[str, object]:
 
 @pytest.fixture
 def checkout(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "images").mkdir()
     (tmp_path / README).write_text("# Metabrowser\n\n![A screenshot](images/screenshot.jpg)\n")
     (tmp_path / "take.gif").write_bytes(GIF)
@@ -110,6 +112,7 @@ def test_a_declaration_round_trips() -> None:
         (lambda d: d.pop("release"), "missing release"),
         (lambda d: d.update(note="x"), "extra note"),
         (lambda d: d.update(release="0.1.0"), "must be a tag"),
+        (lambda d: d.update(release="v0.1.0"), "must be a tag"),
         (lambda d: d["assets"].pop("video"), "missing video"),
         (lambda d: d["assets"]["image"].update(name="demo.gif"), "must be 'metabrowser-demo.gif'"),
         (lambda d: d["assets"]["video"].update(size=True), "positive integer"),
@@ -168,11 +171,42 @@ def test_an_embed_with_its_alt_text_across_lines_passes() -> None:
         ),
         (embed_markdown(DEMO) + "\n" + embed_markdown(DEMO), "does 2 times"),
         (embed_markdown(DEMO) + f"\n[the video]({DEMO.url(DEMO.video)})", "only in its embed"),
+        (embed_markdown(DEMO) + "\n" + DEMO.url(DEMO.image).replace("https:", "http:"), "http://"),
+        (
+            embed_markdown(DEMO) + "\n" + DEMO.url(DEMO.image).replace("//github", "//www.github"),
+            "www.github.com",
+        ),
+        (
+            embed_markdown(DEMO)
+            + "\n"
+            + DEMO.url(DEMO.video).replace(f"download/{TAG}", "latest/download"),
+            "releases/latest/download",
+        ),
+        (
+            embed_markdown(DEMO) + "\n![still](images/metabrowser-demo.gif)",
+            "images/metabrowser-demo",
+        ),
+        (f"<!--\n{embed_markdown(DEMO)}\n-->\n", "does 0 times"),
+        (f"```markdown\n{embed_markdown(DEMO)}\n```\n", "does 0 times"),
+        (f"~~~~\n{embed_markdown(DEMO)}\n", "does 0 times"),
     ],
 )
 def test_a_readme_that_strays_from_the_declaration_fails(readme: str, message: str) -> None:
     problems = readme_problems(readme, DEMO)
     assert any(message in problem for problem in problems), problems
+
+
+def test_a_readme_without_a_declaration_names_no_demo_file() -> None:
+    problems = readme_problems("![still](images/metabrowser-demo.gif)\n", None)
+    assert problems == [
+        f"{README} names images/metabrowser-demo.gif, but no {DECLARATION} declares a demo"
+    ]
+
+
+def test_references_a_reader_never_sees_are_ignored() -> None:
+    hidden = f"<!-- {DEMO.url(DEMO.image)} -->\n\n```\nimages/metabrowser-demo.gif\n```\n"
+    assert readme_problems(hidden, None) == []
+    assert readme_problems(f"{hidden}\n{embed_markdown(DEMO)}\n", DEMO) == []
 
 
 def test_pointing_the_readme_moves_each_url_to_the_declared_release() -> None:
@@ -217,6 +251,10 @@ def test_publish_leaves_a_readme_without_a_demo_for_a_person(checkout: Path) -> 
         (
             {TAG: draft({**attached(DEMO.image), "size": 7})},
             "already holds metabrowser-demo.gif with other bytes",
+        ),
+        (
+            {TAG: draft({**attached(DEMO.image), "state": "starter"})},
+            "already holds metabrowser-demo.gif from an upload that did not finish (state 'starter')",
         ),
         ({}, "release not found"),
     ],
@@ -266,11 +304,38 @@ def test_check_release_names_each_asset_that_differs(
 ) -> None:
     (checkout / DECLARATION).write_text(DEMO.text())
     (checkout / README).write_text(embed_markdown(DEMO) + "\n")
-    gh = FakeGh({TAG: draft({**attached(DEMO.image), "state": "starter"})})
+    gh = FakeGh({TAG: draft({**attached(DEMO.image), "state": "starter"}, is_draft=False)})
     assert demo_video.main(["check", "--release"], root=checkout, gh=gh) == 1
     out = capsys.readouterr().out
     assert "metabrowser-demo.gif is 'starter', not uploaded" in out
     assert "metabrowser-demo.mp4 is not attached" in out
+
+
+def test_check_release_refuses_a_draft_whose_assets_are_not_public(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (checkout / DECLARATION).write_text(DEMO.text())
+    (checkout / README).write_text(embed_markdown(DEMO) + "\n")
+    gh = FakeGh({TAG: draft(attached(DEMO.image), attached(DEMO.video))})
+    assert demo_video.main(["check", "--release"], root=checkout, gh=gh) == 1
+    assert "macos-v0.1.0 is a draft, so its assets are not public" in capsys.readouterr().out
+
+
+def test_check_release_without_a_declaration_says_so(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert demo_video.main(["check", "--release"], root=checkout, gh=FakeGh({})) == 0
+    assert "no demo is declared, so there is no release to read" in capsys.readouterr().out
+
+
+def test_check_fails_on_a_demo_file_in_the_tree(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (checkout / "images" / IMAGE_NAME).write_bytes(GIF)
+    assert demo_video.main(["check"], root=checkout, gh=FakeGh({})) == 0
+    subprocess.run(["git", "-C", str(checkout), "add", "images"], check=True)
+    assert demo_video.main(["check"], root=checkout, gh=FakeGh({})) == 1
+    assert "images/metabrowser-demo.gif is a demo file in the tree" in capsys.readouterr().out
 
 
 def test_check_without_the_network_reads_no_release(checkout: Path) -> None:
