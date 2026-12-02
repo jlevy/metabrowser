@@ -260,12 +260,13 @@ class _CommandConsoleFormatter(logging.Formatter):
 
     A record that carries ``ANSWERED_LOG_KEY`` (``settings.py``) records a condition the
     application gave a typed answer of its own, such as an inventory read it answered
-    with a typed 503, and the command states that answer itself, in its ``Error:`` line
-    and exit status (``docs/command-line.md``). So the console shows such a record as its
-    line, naming the exception it carries, and leaves the traceback to ``--log-level
-    debug``. Every other record shows as the handler's own formatter lays it out,
-    traceback and all, so no other diagnostic loses anything. The record itself is not
-    changed, so every other handler still gets the traceback.
+    with a typed 503, and the command reports that answer itself: ``--api`` prints the
+    503 and its body, ``--show`` names the code in its ``Error:`` line, and
+    ``--check-api`` prints each step's status. So the console shows such a record as its
+    line, ending with the exception's type and that ``--log-level debug`` shows the
+    traceback. Every other record shows as the handler's own formatter lays it out,
+    traceback and all, so no other diagnostic loses anything.
+    The record itself is not changed, so every other handler still gets the traceback.
     """
 
     def __init__(self, inner: logging.Formatter | None, logger: logging.Logger) -> None:

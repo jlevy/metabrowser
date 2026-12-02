@@ -288,10 +288,10 @@ def test_a_command_shows_an_answered_condition_on_its_line_and_every_other_trace
 
     A condition the application answered itself, such as an inventory read answered with
     a typed 503, shows as its line naming its exception, and leaves the frames to
-    ``--log-level debug``, since the command states the answer in its ``Error:`` line.
+    ``--log-level debug``, since the command reports the answer itself.
     Every other record keeps its traceback, a warning as well as an error. The record
-    stays whole for every other handler, as a served server's log needs, and each handler
-    gets its own formatter back when the client leaves.
+    stays whole for every other handler, and each handler gets its own formatter back
+    when the client leaves.
     """
 
     logger = logging.getLogger("metabrowser")

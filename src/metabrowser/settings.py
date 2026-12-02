@@ -54,11 +54,12 @@ VALID_LOG_LEVELS: tuple[str, ...] = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITI
 
 # The ``extra`` key of a log record that records a condition the application gave a
 # typed answer of its own; its value is that answer's code, such as
-# ``inventory_unavailable`` (`InventoryOutcome.log`). A served server's log shows the
-# record whole, traceback and all. A command that runs the application in process states
-# the answer itself, in its ``Error:`` line, so its console shows the record's line and
-# not its traceback (``command_console`` in ``cli/common.py``). Lives here for the reason
-# VALID_LOG_LEVELS does: the application sets it without importing the CLI.
+# ``inventory_unavailable`` (`InventoryOutcome.log`). A command that runs the application
+# in process reports the answer itself, so its console shows the record's line and not
+# its traceback (``command_console`` in ``cli/common.py``). A served server never enters
+# ``command_console``, so its log shows the record whole, traceback and all. Lives here
+# for the reason VALID_LOG_LEVELS does: the application sets it without importing the
+# CLI.
 ANSWERED_LOG_KEY = "answered"
 
 # ── Document reading width ──────────────────────────────────

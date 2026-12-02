@@ -154,10 +154,16 @@ keys, and status codes, rather than only the library beneath a route; the parity
   (`command_console` in `cli/common.py`). A record that carries `ANSWERED_LOG_KEY`
   (`settings.py`) is a condition the application gave a typed answer of its own, such as
   an inventory read it answered with a `503` (`InventoryOutcome.log`). The command
-  states that answer in its `Error:` line, so the record shows as its line, naming its
-  exception, and leaves its traceback to `--log-level debug`. Every other record keeps
-  its traceback, a warning as well as an error.
-  The record itself is unchanged, so a served server’s log still gets the traceback.
+  reports that answer itself.
+  `--api` prints the `503` and its body, which names the code, and its `Error:` line
+  names the status. `--show` names the code and its sentence in its `Error:` line.
+  `--check-api` prints each step’s status and ends with
+  `Error: navigation API check failed`, so only the console line names the code.
+  So the record shows as its line, ending with its exception’s type and that
+  `--log-level debug` shows the traceback.
+  Every other record keeps its traceback, a warning as well as an error.
+  A served server never enters `command_console`, so its log keeps the traceback.
+  The record is not changed, so every other handler gets it whole.
 - **Output.** With no `--format`, the output is the transcript every golden pins: the
   route, the status, and the envelope.
   An explicit format prints the document alone, for a tool to parse.

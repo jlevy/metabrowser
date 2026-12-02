@@ -145,8 +145,9 @@ class InventoryOutcome(StrEnum):
         WARNING, where the default level shows it, with *error*'s traceback, so the fault
         can be placed. The record names the consumer's line, not this one, and carries
         ``ANSWERED_LOG_KEY`` with this outcome's code, since the consumer answers it: a
-        command that runs the application in process shows the line without the
-        traceback, and states the answer in its ``Error:`` line.
+        command that runs the application in process reports that answer itself, so its
+        console shows the line without the traceback (``command_console`` in
+        ``cli/common.py``).
         """
 
         answered = {ANSWERED_LOG_KEY: self.value}
