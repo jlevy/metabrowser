@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any, cast
 
 import pytest
@@ -144,8 +146,26 @@ def test_an_already_encoded_query_is_not_double_encoded() -> None:
     assert seen["query_string"] == b"path=%E6%97%A5%E6%9C%AC.md"
 
 
+@contextmanager
+def _console_handler() -> Generator[tuple[logging.Handler, logging.Formatter]]:
+    """A handler on the ``metabrowser`` logger with a formatter of its own, as the stderr
+    handler `server.py` attaches has, and that formatter, for the scope."""
+
+    logger = logging.getLogger("metabrowser")
+    handler = logging.StreamHandler(io.StringIO())
+    layout = logging.Formatter("%(name)s | %(message)s")
+    handler.setFormatter(layout)
+    logger.addHandler(handler)
+    try:
+        yield handler, layout
+    finally:
+        logger.removeHandler(handler)
+
+
 def test_a_startup_failure_reports_its_reason_not_a_traceback() -> None:
-    """The app's own exception must not escape in place of the failure message."""
+    """The app's own exception must not escape in place of the failure message, and the
+    console's handlers get their own formatters back, since a later client in the same
+    process would otherwise wrap the wrapper."""
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         assert scope["type"] == "lifespan"
@@ -159,8 +179,52 @@ def test_a_startup_failure_reports_its_reason_not_a_traceback() -> None:
         async with InProcessClient(cast(ASGIApp, app)):
             pass
 
-    with pytest.raises(CLIError, match="index unavailable"):
+    with (
+        _console_handler() as (handler, layout),
+        pytest.raises(CLIError, match="index unavailable"),
+    ):
         asyncio.run(run())
+    assert handler.formatter is layout
+
+
+def test_a_body_that_raises_gives_the_console_its_formatter_back() -> None:
+    """A command that fails while it drives the application leaves no handler wrapped."""
+
+    with _console_handler() as (handler, layout):
+
+        async def run() -> None:
+            async with InProcessClient(cast(ASGIApp, _logging_app)) as client:
+                await client.get("/api/probe")
+                assert handler.formatter is not layout  # the command's console is on
+                raise RuntimeError("body exploded")
+
+        with pytest.raises(RuntimeError, match="body exploded"):
+            asyncio.run(run())
+    assert handler.formatter is layout
+
+
+def test_a_shutdown_failure_reports_its_reason_and_gives_the_console_its_formatter_back() -> None:
+    """A failed shutdown is the command's error, and no handler stays wrapped after it."""
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        assert scope["type"] == "lifespan"
+        await receive()
+        await send({"type": "lifespan.startup.complete"})
+        await receive()
+        await send({"type": "lifespan.shutdown.failed", "message": "index did not close"})
+
+    from metabrowser.errors import CLIError
+
+    async def run() -> None:
+        async with InProcessClient(cast(ASGIApp, app)):
+            pass
+
+    with (
+        _console_handler() as (handler, layout),
+        pytest.raises(CLIError, match="index did not close"),
+    ):
+        asyncio.run(run())
+    assert handler.formatter is layout
 
 
 def test_a_route_raising_after_a_2xx_start_is_not_reported_as_success() -> None:
