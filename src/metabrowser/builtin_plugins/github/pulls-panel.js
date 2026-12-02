@@ -1720,6 +1720,10 @@ export function createPullsController(deps, options = {}) {
     }
     noteOutside();
     landOnTop();
+    if (!shown) {
+      // The landing may be another row now.
+      warmAhead();
+    }
   }
 
   /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
@@ -2744,7 +2748,9 @@ export function createPullsController(deps, options = {}) {
    * so a warm of it already on its way is its page's rather than a second request, then the
    * rows the pointer or focus last rested on, newest first, the open pull request's
    * neighbours in each of its stacks, which Control-N and Control-P reach, and the anchored
-   * row's neighbours in the list. Only while shown, visible, and online (`stopWarming`);
+   * row's neighbours in the list. While hidden, only the landing and the picked pull
+   * request, as the tab reads ahead (`coreLive`); else only while shown, visible, and
+   * online (`stopWarming`);
    * each is local work, a record from the cache and a comparison from the repository store,
    * with no GitHub call, so the budget's floor and the lane's caps do not hold it, and the
    * warmer's own do. Its record reads are not views, so they add nothing to the records the
@@ -2754,12 +2760,25 @@ export function createPullsController(deps, options = {}) {
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !live() ||
       !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
     ) {
+      return;
+    }
+    if (!live()) {
+      // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
+      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
+      if (coreLive()) {
+        const landing = topPull();
+        deps.warmComparisons([
+          ...new Set([
+            ...(landing === null ? [] : [landing]),
+            ...(picked === null ? [] : [picked]),
+          ]),
+        ]);
+      }
       return;
     }
     const identity = { source: list.envelope.source, reader: list.envelope.reader };
