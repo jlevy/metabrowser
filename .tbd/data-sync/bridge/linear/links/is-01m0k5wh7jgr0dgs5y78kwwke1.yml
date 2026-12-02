@@ -5,8 +5,8 @@ base:
     - linear
     - Improvement
   priority: 0
-  slot: in_progress
-  status: in_progress
+  slot: done
+  status: closed
   title: "End-to-end load time: assets, time to first row, server and CLI"
 bead_id: is-01m0k5wh7jgr0dgs5y78kwwke1
 external_id: c5f1e322-b8de-4351-8877-3b910724f569
@@ -14,7 +14,7 @@ external_key: OS-601
 external_url: https://linear.app/finterm-ai/issue/OS-601/end-to-end-load-time-assets-time-to-first-row-server-and-cli
 refinement_slot: in_progress
 refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
-remote_updated_at: 2026-12-01T02:32:53.793Z
+remote_updated_at: 2026-12-02T19:41:18.745Z
 state: linked
-synced_at: 2026-12-01T02:32:54.179Z
+synced_at: 2026-12-02T19:41:18.922Z
 type: lk
