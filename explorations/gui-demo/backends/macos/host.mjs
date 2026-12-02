@@ -7,9 +7,10 @@
 // It answers the same `send` and `evaluate` the Chrome backend's browser does, for the
 // DevTools methods the driver calls (`TRANSLATED`), so one driver serves both backends and
 // the backend is only the transport.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
+import { promisify } from "node:util";
 import { REPO } from "../../corpus.mjs";
 
 const APP = path.join(REPO, "apps", "macos");
@@ -18,6 +19,13 @@ const APP = path.join(REPO, "apps", "macos");
 export const HOST_BOUND_MS = 15000;
 // How long the host has to show its window and say it is ready, a cold launch included.
 const READY_BOUND_MS = 30000;
+// The bound on each `swift build` that starting the host runs: SwiftPM waits without end
+// on the package's `.build` lock while another build holds it. It is not set by a
+// measurement, since none of this build is recorded here; it stays under TAKE_BOUND_MS
+// (take.mjs, 240 s), which the build runs inside.
+const BUILD_BOUND_MS = 180000;
+
+const run = promisify(execFile);
 
 // The Mac virtual key code of each key the driver presses, by its DevTools `code`, and what
 // the key types with no modifier held (Carbon's kVK_ constants, HIToolbox/Events.h).
@@ -82,17 +90,39 @@ const KEYS = {
 };
 const SHIFT = 8;
 
-/** Build the host, the app package's WebKitDriver target, and return its path. */
-export function buildHost() {
-  const swift = ["build", "--package-path", APP, "--product", "WebKitDriver"];
-  const built = spawnSync("swift", swift, { encoding: "utf8" });
-  if (built.status !== 0) {
-    throw new Error(`swift build failed:\n${built.stderr || built.stdout}`);
+/**
+ * Run `swift build` on the app package with `args`, under BUILD_BOUND_MS, and return its
+ * output; throw, saying why, if it fails or runs past the bound.
+ * @param {string[]} args
+ * @returns {Promise<string>}
+ */
+async function swiftBuild(args) {
+  try {
+    const { stdout } = await run("swift", ["build", "--package-path", APP, ...args], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: BUILD_BOUND_MS,
+    });
+    return stdout;
+  } catch (error) {
+    const failed = /** @type {Error & {stdout?: string, stderr?: string, killed?: boolean}} */ (
+      error
+    );
+    const why = failed.killed
+      ? `not done in ${BUILD_BOUND_MS / 1000} s; another build may hold the package's .build lock`
+      : failed.stderr || failed.stdout || failed.message;
+    throw new Error(`swift build ${args.join(" ")} failed:\n${why}`, { cause: error });
   }
-  const bin = spawnSync("swift", ["build", "--package-path", APP, "--show-bin-path"], {
-    encoding: "utf8",
-  });
-  return path.join(bin.stdout.trim(), "WebKitDriver");
+}
+
+/** Build the host, the app package's WebKitDriver target, and return its path. */
+export async function buildHost() {
+  await swiftBuild(["--product", "WebKitDriver"]);
+  const bin = (await swiftBuild(["--show-bin-path"])).trim();
+  if (bin === "") {
+    throw new Error("swift build --show-bin-path printed no path");
+  }
+  return path.join(bin, "WebKitDriver");
 }
 
 // System settings the host's frames would otherwise take from whichever Mac films them,
@@ -111,7 +141,7 @@ const PINNED_DEFAULTS = ["-AppleAccentColor", "4", "-AppleAquaColorVariant", "1"
  *   stopCapture: () => Promise<any>}>}
  */
 export async function openHost({ window }) {
-  const binary = buildHost();
+  const binary = await buildHost();
   const child = spawn(
     binary,
     ["drive", "about:blank", `${window.width}x${window.height}`, window.theme, ...PINNED_DEFAULTS],

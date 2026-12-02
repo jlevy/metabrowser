@@ -71,7 +71,7 @@ export function windowCamera({ frame, format, quality = 90 }) {
       // The cadence is the camera's, so the gaps come from every frame it delivered; only
       // then do repeats go (the disk policy, `pruneRepeatedFrames`).
       const gaps = shot.slice(1).map((one, i) => one.wall_ms - shot[i].wall_ms);
-      const pruned = pruneRepeatedFrames(dir, frames);
+      const pruned = await pruneRepeatedFrames(dir, frames);
       return {
         frames: pruned.kept,
         width: shot[0]?.width ?? started?.width ?? 0,
