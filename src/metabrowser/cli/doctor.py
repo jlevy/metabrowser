@@ -562,7 +562,7 @@ def cache_check(*, app_path: str | None = None) -> Check:
     *app_path* is the app ``open_in`` found, whose servers get none of the overrides.
     """
 
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, read_layout
+    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, check_layout_format
     from metabrowser.home import (
         PrivateStorageError,
         StorageDirectoryError,
@@ -585,7 +585,7 @@ def cache_check(*, app_path: str | None = None) -> Check:
         details.append(("free space", size_text(free)))
     try:
         validate_private_home(directory)
-        read_layout(directory, shared="keep")
+        check_layout_format(directory)
         writable = private_directory_is_writable(directory, "")
     except FileNotFoundError:
         blocked = _not_creatable(directory)

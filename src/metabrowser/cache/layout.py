@@ -229,7 +229,26 @@ def read_layout(
     damage. *shared* follows :func:`~metabrowser.cache.atomic.read_bytes_bounded`, so a
     read route can refuse a shared record instead of repairing it.
     """
+    payload = _read_layout_payload(home, history=history, shared=shared)
+    if payload is None:
+        return None
+    path = home / LAYOUT_RECORD
+    try:
+        layout = parse_record(payload, CACHE_LAYOUT_CONTRACT_ID, path)
+    except RecordError as error:
+        raise LayoutError(str(error), path) from error
+    assert isinstance(layout, CacheLayout)
+    return layout
 
+
+def check_layout_format(home: Path) -> None:
+    """Check for a newer cache format without changing permissions or loading schemas."""
+    _read_layout_payload(home, history=FORMAT_HISTORY, shared="keep")
+
+
+def _read_layout_payload(
+    home: Path, *, history: Sequence[str], shared: SharedEntryPolicy
+) -> bytes | None:
     path = home / LAYOUT_RECORD
     try:
         payload = read_bytes_bounded(home, LAYOUT_RECORD, shared=shared)
@@ -241,12 +260,7 @@ def read_layout(
     envelope = document.get("layout")
     if isinstance(envelope, dict):
         _refuse_future(cast(dict[str, object], envelope).get("format"), history)
-    try:
-        layout = parse_record(payload, CACHE_LAYOUT_CONTRACT_ID, path)
-    except RecordError as error:
-        raise LayoutError(str(error), path) from error
-    assert isinstance(layout, CacheLayout)
-    return layout
+    return payload
 
 
 def read_config(
@@ -614,6 +628,7 @@ __all__ = [
     "LayoutError",
     "LayoutOutcome",
     "Migration",
+    "check_layout_format",
     "format_number",
     "migrate_layout",
     "open_cache",
