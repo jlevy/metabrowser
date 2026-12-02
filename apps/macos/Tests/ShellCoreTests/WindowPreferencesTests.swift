@@ -14,6 +14,15 @@ import Testing
         #expect(WindowPreferences(defaults: defaults()).restoresLastSession)
     }
 
+    @Test func previewsAreOptInAndTheChoicePersists() {
+        let store = defaults()
+        #expect(!WindowPreferences(defaults: store).previewsExternalLinks)
+        WindowPreferences(defaults: store).previewsExternalLinks = true
+        #expect(WindowPreferences(defaults: store).previewsExternalLinks)
+        WindowPreferences(defaults: store).previewsExternalLinks = false
+        #expect(!WindowPreferences(defaults: store).previewsExternalLinks)
+    }
+
     @Test func theChoicePersists() {
         let store = defaults()
         WindowPreferences(defaults: store).restoresLastSession = false

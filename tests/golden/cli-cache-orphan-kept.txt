@@ -6,10 +6,10 @@ api: /api/cache/layout
 status: 200
 {
   "home": "present",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "current",
   "layout": {
-    "format": "f03",
+    "format": "f04",
     "created_by": "0.11.0"
   },
   "config": {
@@ -29,7 +29,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "a-00000000000",
@@ -82,7 +82,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "a-00000000000",
@@ -157,10 +157,10 @@ api: /api/cache/layout
 status: 200
 {
   "home": "present",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "current",
   "layout": {
-    "format": "f03",
+    "format": "f04",
     "created_by": "0.11.0"
   },
   "config": {

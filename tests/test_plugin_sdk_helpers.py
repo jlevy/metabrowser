@@ -370,14 +370,6 @@ def test_sdk_exports_icons_proxy() -> None:
     assert "MetabrowserIcons" in src
 
 
-def test_sdk_exports_file_type_icon_proxy() -> None:
-    src = _sdk_source()
-    assert "fileTypeIcon: fileTypeIcon" in src
-    assert "function fileTypeIcon" in src
-    assert "MetabrowserFileTypes.iconFor" in src
-    assert 'typeof icon.cls === "string"' in src
-
-
 def test_sdk_exports_perf_measure() -> None:
     src = _sdk_source()
     assert "perf: perf" in src
@@ -487,5 +479,8 @@ def test_external_link_destination_session() -> None:
     assert result.returncode == 0, result.stderr
     observed = json.loads(result.stdout)
     assert observed["providerCalls"] == 0
+    assert (
+        observed["resolvedFile"]["usesSharedIcon"] and observed["resolvedFile"]["usesSharedColor"]
+    )
     assert observed["knownStates"] == ["open", "draft", "closed", "merged"]
     assert len(observed["sanitizedConversation"]) == 6

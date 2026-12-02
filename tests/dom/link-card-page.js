@@ -513,7 +513,6 @@ function createPage(options = {}) {
     },
     formatAge: () => ({ label: "" }),
     formatFileCount: (count) => `${count} files`,
-    formatSize: (bytes) => `${bytes} B`,
     plugins: { load: () => new Promise(() => {}) },
     // What static/plugin-sdk-views.js reads of the SDK as it loads.
     registerView() {},
@@ -559,7 +558,9 @@ function createPage(options = {}) {
   context.window = context;
   vm.createContext(context);
   vm.runInContext(
-    ["esc", "eventTargetElement", "isPageElement"].map(appFunction).join("\n") +
+    ["esc", "eventTargetElement", "isPageElement", "formatSize", "sizeClass", "sizeHtml"]
+      .map(appFunction)
+      .join("\n") +
       tooltipSource +
       "\ninitTooltip();",
     context,
@@ -579,6 +580,7 @@ function createPage(options = {}) {
     const file = path.join(staticRoot, name);
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }
+  sdk.sizeHtml = context.sizeHtml;
   // Stand-ins for the view helpers' marks, which draw with a DOM these stand-ins lack.
   sdk.fileTypeIcon = () => ({ svg: "", className: "" });
   sdk.decorateExternalLink = (anchor) => anchor;

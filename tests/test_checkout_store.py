@@ -598,10 +598,9 @@ def test_a_try_a_page_starts_as_the_timer_falls_due_is_the_only_one(
                 await asyncio.sleep(0)
             _hold_the_loop_until(due + 0.05)
             asked, _ = await store.refresh("page")
-            # The try the ask started, the end of the timer's wait, and what the timer does
-            # then each take a turn or two of the loop.
-            for _ in range(10):
-                await asyncio.sleep(0)
+            # The refresh can wait for a cache reservation probe off the event loop.
+            # Observe the work before closing the store and cancelling its jobs.
+            await coordinator.drain(timeout_s=5)
             return asked
         finally:
             await store.aclose()

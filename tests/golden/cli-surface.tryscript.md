@@ -41,6 +41,7 @@ $ metab --help
  Remote serving: --remote. --present opens ROOT in the macOS app or a browser.
  --event-log opens Metabrowser's own event log.
  Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
+ Repository cache: --cache-list and --cache-clean.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────╮
 │   [root]      TEXT  Root directory to serve, check, or walk; a file may be   │
@@ -160,6 +161,9 @@ $ metab --help
 │                                              prints the route and status     │
 │                                              above it, as JSON.              │
 │                                              [default: text]                 │
+│ --min-size                 SIZE              Walk and cache: select items at │
+│                                              least this large. Bytes or a    │
+│                                              k/m/g suffix (10m).             │
 │ --index-timeout            SECONDS [x>=0.1]  Maximum time to wait for the    │
 │                                              inventory to finish. Applies to │
 │                                              --api, --show, and --check-api. │
@@ -204,6 +208,10 @@ $ metab --help
 │                               would, without serving.                        │
 │ --recent-forget               Remove ROOT from the recent targets.           │
 │ --recent-clear                Empty the list of recent targets.              │
+│ --cache-list                  Inspect repository cache entries, their        │
+│                               allocated size, and recorded age.              │
+│ --cache-clean                 Preview selected repository cache removals.    │
+│                               Add --apply to delete them.                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Diff (--diff SPEC) ─────────────────────────────────────────────────────────╮
 │ --diff-patch        PATH  Print one changed file's hunks from the comparison │
@@ -214,6 +222,17 @@ $ metab --help
 ╭─ API (--api ROUTE) ──────────────────────────────────────────────────────────╮
 │ --data        FILE  Send FILE as the request body, making the request a POST │
 │                     (--api only). - reads it from standard input.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Repository cache (--cache-list / --cache-clean) ────────────────────────────╮
+│ --older-than          DAYS  Select entries last used more than this many     │
+│                             days ago (e.g. 30d).                             │
+│ --source              SLUG  Select this exact cache source. Repeatable.      │
+│ --store               KEY   Select this exact Git store. Repeatable.         │
+│ --all                       Select every managed cache payload.              │
+│ --apply                     Permanently remove the selected payloads from an │
+│                             idle cache.                                      │
+│ --admit-legacy              Allow whole-cache cleanup on a recognized older  │
+│                             layout after stopping old clients.               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Serve ──────────────────────────────────────────────────────────────────────╮
 │ --port               INTEGER RANGE               Server port.                │
@@ -275,10 +294,6 @@ $ metab --help
 │                                                       modified within a      │
 │                                                       window: live, 1h, 24h, │
 │                                                       7d, 30d.               │
-│ --min-size                      SIZE                  Keep only files at     │
-│                                                       least this large.      │
-│                                                       Plain bytes or a k/m/g │
-│                                                       suffix (10m).          │
 │ --ignored      --no-ignored                           Include gitignored     │
 │                                                       entries in the         │
 │                                                       filtered result.       │

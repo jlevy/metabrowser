@@ -1,0 +1,9 @@
+## A store's shallow link is removed with the store. The lender stays intact.
+# metab --cache-clean --store github-com-pallets-jinja-yo6ea1up7it --apply --format json
+exit: 0
+--- stdout ---
+applied, current, layout f04, incomplete=False
+selected: store github-com-pallets-jinja-yo6ea1up7it
+removed: store github-com-pallets-jinja-yo6ea1up7it
+remaining: (empty)
+--- stderr ---
