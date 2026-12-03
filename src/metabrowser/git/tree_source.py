@@ -1758,7 +1758,7 @@ class _GitBlobReader:
         # requests, took 0.27 s in all for a 32 MiB blob and 0.38 s for 64 MiB, at worst
         # 56 and 70 ms a request; reading the blob once and slicing took 0.04 and 0.11 s,
         # but only by holding the whole blob in server memory while the view might page.
-        # See docs/large-content-rendering.md.
+        # See docs/arch-large-content-rendering.md.
         window, size = await self.source.read_blob_window(
             self.entry.oid, offset=offset, max_bytes=max_bytes
         )

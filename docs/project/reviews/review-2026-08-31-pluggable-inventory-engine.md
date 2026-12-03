@@ -549,7 +549,7 @@ covered, 5 exempt), supply-chain audits, and distribution inspection.
 
 - [Inventory provider contract](../architecture/arch-inventory-provider.md)
 - [Views, models, and routes](../architecture/arch-views-models-routes.md)
-- [Phase 1 refactor and fdu adoption plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
+- [Phase 1 refactor and fdu adoption plan](../specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
 - [fdu and Metabrowser inventory-engine alignment](../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 - [fdu inventory adapter spike](../../../explorations/fdu-inventory-adapter/README.md)
 

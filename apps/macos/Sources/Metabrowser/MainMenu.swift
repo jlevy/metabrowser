@@ -71,6 +71,12 @@ enum MainMenu {
             findHolder,
         ])
 
+        // AppKit matches "+" separately from "=": Shift-Equals produces "+" even
+        // ignoring modifiers. The hidden alias keeps Command-Equals visible and uses
+        // the same responder-chain action and validation as the visible item.
+        let zoomInPlus = item("Zoom In", #selector(FolderPage.zoomIn(_:)), "+")
+        zoomInPlus.isHidden = true
+        zoomInPlus.allowsKeyEquivalentWhenHidden = true
         main.addSubmenu("View", [
             item("Switch Folder…", #selector(BrowserWindowController.switchFolder(_:)), "o", [.command, .shift]),
             .separator(),
@@ -80,6 +86,7 @@ enum MainMenu {
             .separator(),
             item("Actual Size", #selector(FolderPage.actualSize(_:)), "0"),
             item("Zoom In", #selector(FolderPage.zoomIn(_:)), "="),
+            zoomInPlus,
             item("Zoom Out", #selector(FolderPage.zoomOut(_:)), "-"),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),

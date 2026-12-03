@@ -19,7 +19,7 @@ The exception is narrow on purpose. Deferring an import trades a startup cost
 for a first-call cost and hides an unavailable dependency until run time, so it
 earns its place only where the saving is measured and the dependency is heavy
 and genuinely optional to most callers. Do not copy this pattern without those
-three things; see `docs/development.md`.
+three things; see `docs/dev-workflow.md`.
 """
 
 from __future__ import annotations

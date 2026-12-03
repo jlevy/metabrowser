@@ -1,6 +1,6 @@
 """Structural discipline for durable documents.
 
-Prose drifts silently; these are the parts of `docs/development.md`'s documentation
+Prose drifts silently; these are the parts of `docs/dev-workflow.md`'s documentation
 conventions a machine can hold. Content review stays human: these checks keep a document
 findable, the links and paths that name it true, and its status honest.
 
@@ -24,7 +24,7 @@ findable, the links and paths that name it true, and its status honest.
    changing. The architecture documents in `docs/` may cite one in their status line, as
    every architecture document may.
 4. **Architecture discipline everywhere.** The status, footer, and named-check rules that
-   cover `docs/project/architecture/` also cover `docs/architecture.md` and the standards
+   cover `docs/project/architecture/` also cover `docs/metabrowser-architecture.md` and the standards
    in `docs/` (:data:`ARCHITECTURE_IN_DOCS`).
 
 "In the repository" means a file git tracks, or an untracked one it does not ignore: an
@@ -63,11 +63,11 @@ FOOTER = "This document follows common-doc-guidelines.md."
 # Architecture documents that live in docs/ rather than docs/project/architecture/: the
 # entry point and the contributor standards. Check 4 holds them to the same rules.
 ARCHITECTURE_IN_DOCS = (
-    "docs/architecture.md",
-    "docs/large-content-rendering.md",
-    "docs/web-performance-framework.md",
-    "docs/realtime-debugging.md",
-    "docs/engine-performance-model.md",
+    "docs/metabrowser-architecture.md",
+    "docs/arch-large-content-rendering.md",
+    "docs/arch-web-performance.md",
+    "docs/dev-realtime-debugging.md",
+    "docs/arch-engine-performance-model.md",
 )
 
 # Markdown this repository does not write by hand, so its links are not checked. Links
@@ -377,7 +377,7 @@ def _document_path_findings(
     sources: Iterable[str],
     examples: dict[tuple[str, str], str] = EXAMPLE_PATHS,
 ) -> list[_Finding]:
-    """Document paths named in source, such as a comment's `See docs/plugins.md`.
+    """Document paths named in source, such as a comment's `See docs/plugin-sdk-reference.md`.
 
     A token ending in `.md` that is not inside a URL or an absolute path counts when it
     names a document of this repository:
@@ -386,14 +386,14 @@ def _document_path_findings(
     - with a leading `blob/main/`, from the repository root (a URL built in two parts, as
       `ProjectLinks.swift` builds the installation guide's);
     - with a directory, when its first directory is in the source file's directory or an
-      ancestor up to the root, or in `docs/`: `docs/plugins.md` from anywhere,
+      ancestor up to the root, or in `docs/`: `docs/plugin-sdk-reference.md` from anywhere,
       `AppIcon/README.md` from `apps/macos/scripts/`;
     - as a bare name, when exactly one Markdown file has it, or none does and it has a
       record's shape (`arch-`, `plan-`, `research-`, `qa-`, `review-`), so that a retired
       architecture document's name is caught.
 
     Anything else, such as `folder/a.md`, `/view/a.md`, or `README.md`, is an example, a
-    URL, or a name too common to place. A fragment (`docs/command-line.md#pull-requests`)
+    URL, or a name too common to place. A fragment (`docs/reference-cli.md#pull-requests`)
     must name a heading, and so must a quoted section title right after the path
     (`docs/design-system.md, "Keyboard Shortcuts"`), compared by its slug, or else open a
     paragraph in bold, as a run-in heading does (`**What starts a fetch.**`).

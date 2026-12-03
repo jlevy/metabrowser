@@ -11,7 +11,7 @@ projection does, and takes the same path.
 
 **Projections.** A projection is pure Python. In a thread it holds the GIL, and every
 other request on the server waits up to the interpreter's switch interval at each of its
-event-loop wake-ups. With the 48,719-byte ``docs/reviewing-pull-requests.md`` pair
+event-loop wake-ups. With the 48,719-byte ``docs/reference-plugin-github.md`` pair
 projecting continuously (Python 3.14, development Mac, load average 4, three alternating
 phases), a request of eight wake-ups took 1.41-1.44 ms idle (p50), 32-35 ms beside a
 projection thread and 1.41-1.42 ms (p95 at most 1.83 ms) beside the same projections in
@@ -166,7 +166,7 @@ _PROJECTION_TIMEOUT_S = 10.0
 # 1 MiB in 0.83 s, 2 MiB in 1.88 s, and 4 MiB in 4.03 s, so ordinary prose reaches the
 # deadline near 4 to 5 MiB, and text as table-heavy as report.md near 1.2 MB.
 # METABROWSER_INERT_RENDER_DEADLINE_MS replaces it, as the other budgets in
-# docs/command-line.md are replaced, and must be a positive number of milliseconds.
+# docs/reference-cli.md are replaced, and must be a positive number of milliseconds.
 INERT_RENDER_DEADLINE_MS: Final = 5_000
 
 

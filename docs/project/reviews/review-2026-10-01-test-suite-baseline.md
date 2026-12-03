@@ -22,8 +22,8 @@ tool that produced it are `mb-jqbg`.
 ## How the Numbers Are Taken
 
 `devtools/suite_report.py` reads `tests/` at each commit through Git and reads run times
-from a CI job log. [Measuring the Suite](../../e2e-testing.md#measuring-the-suite) says
-what each number means.
+from a CI job log. [Measuring the Suite](../../dev-e2e-testing.md#measuring-the-suite)
+says what each number means.
 
 ```shell
 # Sizes, and the twelve areas that changed most.

@@ -1627,7 +1627,7 @@ def test_the_projection_replaces_kpress_own_footnote_tail() -> None:
 def test_a_reference_inside_math_is_a_footnote_in_rendered() -> None:
     """Rendered shows math as its source text, so a reference written inside it is a
     footnote there and not in the Document view, which renders math, and the notes after
-    it number differently (docs/reviewing-pull-requests.md says so)."""
+    it number differently (docs/reference-plugin-github.md says so)."""
 
     from kpress.format import parse_markdown
 
@@ -2308,9 +2308,9 @@ def _joins_to_kpress(source: str) -> list[tuple[int, int]]:
 @pytest.mark.parametrize(
     "path",
     [
-        "docs/browsing-files.md",
-        "docs/reviewing-pull-requests.md",
-        "docs/large-content-rendering.md",
+        "docs/reference-files.md",
+        "docs/reference-plugin-github.md",
+        "docs/arch-large-content-rendering.md",
         # Raw HTML: a centered logo and title, aligned and sized images, a table written
         # in HTML, links and lists in HTML, and markup the allowlist drops.
         "README.md",

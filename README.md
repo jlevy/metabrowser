@@ -2,26 +2,14 @@
 
 <h1 align="center">Metabrowser</h1>
 
-Metabrowser is where your coding agents show you their work and where you browse it
-yourself: files, Markdown, logs, data, diffs, commits, and pull requests.
-It runs locally in your web browser or in a [native macOS app](docs/macos-app.md),
-currently available as a developer preview.
-Both show the same files and follow changes as they happen, even in
-[large directory trees](docs/scale-benchmark.md).
-Plugins add views for new file types.
+Metabrowser is a lightweight browser for reading files, data, and Git changes.
+As agents take on more work, people and agents need a shared view of what changed across
+a large file tree or GitHub repository.
 
-![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
-
-## Why
-
-I’ve long been frustrated browsing files in Finder, VS Code, and similar tools,
-especially the Markdown, logs, code, and data that pile up while coding with agents.
-Markdown rendering is often absent or clunky; in a folder of 10,000 files I can’t see
-which are largest or newest; tailing a log or reading a large JSON, JSONL, or YAML file
-is hard; and a graphical view of a new file format seems to need a whole VS Code
-extension or Electron app.
-Metabrowser is the tool I wanted instead, and it is now my preferred way to read
-Markdown.
+Use Recent to find what an agent just changed and Treemap to see where its output takes
+up space. From a folder or stack overview, open the diff, report, log, or dataset behind
+a result. Agents can inspect the same work from the CLI and open a page for you in your
+browser or the [Mac app](docs/guide-macos-app.md).
 
 ## Quick Start
 
@@ -32,125 +20,75 @@ folder, which opens in your web browser:
 uvx metabrowser@latest .
 ```
 
-To keep the command, follow [Installation](#installation).
-With `metab` on your path, you can open a folder, a file, a GitHub repository, or a pull
-request:
+[Install `metab`](docs/guide-installation.md#install-metab) to open a file, folder, or
+GitHub pull request directly.
 
 ```shell
-metab ~/notes
 metab ~/notes/todo.md
-metab https://github.com/owner/repo
 metab https://github.com/owner/repo/pull/123
 ```
 
-On a Mac, you can also [build the app preview](docs/installation.md#the-macos-app) and
-choose **File > Open Folder…**. To open the same folder from a terminal in the installed
-app, use `metab ~/notes --present --open-in app`.
+![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
 
-Run `metab --help` for the available modes and options.
+## What It’s Built For
+
+- **Fast, live folder browsing.** Explore trees of
+  [100,000 files or more](docs/benchmark-scale.md) on local disks or
+  [remote filesystems](docs/reference-cli.md#remote-directories).
+  See which files Git ignores in the working tree.
+- **Reading and review.** Read Markdown, math, tables, and Mermaid with KPress.
+  Review Git history, changes in 100,000-line files, and large pull-request stacks.
+  The diff view loads changes progressively, including large comparisons that hit
+  [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
+  Read a stack’s combined change, open an individual layer, or follow the author’s
+  [guided review](docs/spec-guided-pull-requests.md).
+- **A small, extensible runtime.** A lightweight Python server serves the same HTML and
+  JavaScript interface to your browser or the Mac app, currently in developer preview.
+  [Plugins](docs/plugin-quickstart.md) add views for files and directories with web code
+  and optional Python data handlers.
+- **CLI for agents.** Run `metab --help-topic index` for the installed manuals and
+  `metab TARGET --present` to show someone a page.
+- **Keyboard navigation.** Use one-key shortcuts for common actions.
+  Hold **Shift** to reveal the keys beside the controls they operate.
+
+[Metabrowser System Design and Principles](docs/metabrowser-system-design.md) explains
+the choices behind these features and how Metabrowser fits alongside file managers,
+editors, and agent desktops.
+
+## Built-In Views
+
+- **Folder Overview and Treemap** show recursive file counts and total file sizes.
+  Size the map by bytes or file count, color by file type, and open a folder or file
+  from its rectangle. [Folder views](docs/reference-files.md#folders-overview-and-treemap)
+- **JSON and YAML** have Values, Tree, and Source views.
+  Inspect nested fields, Markdown frontmatter, or structured code blocks.
+  [Structured data](docs/reference-files.md#data-logs-and-code),
+  [Markdown](docs/reference-files.md#markdown)
+- **Tables** open CSV, TSV, and SQLite, and turn
+  [SoftSchema](https://github.com/jlevy/softschema) collections into rows of records
+  with a common JSON Schema.
+  Open a collection row to reach its source file.
+  [SoftSchema collections](docs/reference-files.md#softschema-collections)
+- **Format-specific plugins** also render images, PDFs, code, HTML, and agent logs.
+  Source and Bytes provide general-purpose fallbacks, and a plugin can give a new file
+  type its own view. [File types and views](docs/reference-files.md#reading-files)
 
 ## Installation
 
-### Command line and web browser
+[Installation](docs/guide-installation.md) covers the CLI, GitHub access, and the native
+macOS app. To let a coding agent open a file or review for you, install
+[the Metabrowser agent skill](docs/guide-installation.md#the-agent-skill).
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On macOS and on
-x86-64 or ARM64 Linux, install the CLI with the YAML accelerator and check your setup:
+## Documentation
 
-```shell
-uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
-metab --version
-metab --doctor
-```
-
-See [Install metab](docs/installation.md#install-metab) for upgrades and the plain
-install for other platforms or free-threaded Python.
-If your terminal cannot find `metab`, run `uv tool update-shell` and open a new
-terminal. `uv tool dir --bin` shows where uv put it.
-
-Local file browsing needs only `metab`. To browse repositories, install Git.
-For pull requests and private GitHub repositories, install the GitHub CLI and sign in.
-[Git and GitHub setup](docs/installation.md#git-and-github-setup) gives the commands.
-
-### Native macOS app
-
-The app runs a separately installed `metab` on an Apple silicon Mac with macOS 26 or
-later. The app and the CLI have separate releases.
-Check [release status](docs/installation.md#release-status) for availability.
-
-#### Developer preview
-
-Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
-the app from source.
-The app can use the published CLI installed under [Installation](#installation).
-To use the checkout’s `.venv/bin/metab`, select it in **Settings > Setup > Choose
-metab…**. After a CLI upgrade, choose **Refresh** and restart any servers the app offers
-to restart. **Help > Check Setup…** checks the runtime and tools the app actually uses.
-See [Choosing a metab](docs/macos-app.md#choosing-a-metab) if the app rejects an
-executable.
-
-### Plugins and agent skill
-
-Built-in plugins ship with `metab`. Inspect them with `metab --plugins` or in the app’s
-**Settings > Plugins**. For external plugins, see
-[plugin discovery and dependency checks](docs/plugins.md#trust-model-and-discovery).
-To let a coding agent open a file or review for you, install
-[the Metabrowser agent skill](docs/installation.md#the-agent-skill).
-
-## What You Can Do
-
-- **Read any file:** Markdown rendered by [KPress](https://github.com/jlevy/kpress)
-  beside its source, JSON and YAML as trees, JSONL as event logs, code, logs, images,
-  and HTML in a sandboxed preview.
-  Each folder opens with an Overview of its file types and a Treemap of its sizes.
-  See [browsing files](docs/browsing-files.md).
-- **Watch files and logs live:** the tree and folder totals update as files change, and
-  an open JSONL log that is still being written shows new events as they arrive.
-  See [browsing files](docs/browsing-files.md).
-- **Browse commits and diffs:** the Commits tab lists a repository’s history, and each
-  commit has its own page with per-file diffs.
-  See [browsing history](docs/browsing-history.md).
-- **Review pull requests:** open a pull-request URL, or the Pulls tab of a GitHub
-  repository, to read its conversation, reviews, inline comments, checks, stack, and
-  changes, online or offline from the cache.
-  See [reviewing pull requests](docs/reviewing-pull-requests.md).
-- **Find anything from the keyboard:** Quick Search finds files by name or path and, in
-  a GitHub repository, pull requests by number or title; single-key shortcuts move
-  between tabs, views, and rows, and `0` goes home.
-  See [keyboard shortcuts](docs/keyboard-shortcuts.md).
-- **Work with coding agents:** the `metabrowser` agent skill lets an agent open a
-  folder, file, or pull request and hand you the page, and coding-agent session logs
-  open as timelines. See [working with agents](docs/working-with-agents.md).
-- **Browse a remote machine:** `metab --remote HOST --path DIR` starts Metabrowser on a
-  host over SSH and tunnels it to your browser.
-  See [browsing files](docs/browsing-files.md).
-- **Script it:** `--api` issues any route the browser reads, `--show` reports what the
-  browser would do with one file, `--walk` dumps the inventory, and `--diff` prints a
-  change set, all without a browser or a listening port.
-  See the [command line](docs/command-line.md).
-
-## The Mac App
-
-The optional macOS app opens each folder in its own window, with recent items, session
-restore, and folders dropped on its Dock icon.
-It runs the `metab` you installed, so it shows the same pages.
-See [the Mac app guide](docs/macos-app.md) for using it and
-[Installation](#installation) for setup and troubleshooting.
-
-## Scale
-
-Metabrowser indexes a tree in the background, so the first view does not wait for a full
-crawl. [The scale benchmark](docs/scale-benchmark.md) measures how soon a large tree
-shows counts, how long its scan takes, and the server’s memory, on a corpus anyone can
-regenerate. Indexing stops at 500,000 files; browsing larger trees is planned (see
-Direction).
-
-## Extend It
-
-Each view of a file, folder, or pull request comes from a plugin: a manifest that
-matches files and adds browser views, with optional Python data hooks.
-[Plugin authoring](docs/plugins.md) is the reference, and
-[the plugin system](docs/project/architecture/arch-plugin-system.md) explains how
-plugins load and how to add a file type.
+- [Documentation index](docs/README.md) for features, formats, and contributor
+  procedures
+- [UI Walkthrough](docs/guide-ui-walkthrough.md) for a tour of Files, Commits, and Pulls
+- [Metabrowser Concepts](docs/metabrowser-concepts.md) for sources, models, and views
+- [Command Line](docs/reference-cli.md) and [Agent Workflows](docs/agent-workflows.md)
+  for using Metabrowser.
+  Run `metab --help` for flags
+- [Plugin Quickstart](docs/plugin-quickstart.md) for extending the browser
 
 ## Security
 
@@ -160,82 +98,9 @@ plugins load and how to add a file type.
 > expose it to the internet.
 > See the [security policy](SECURITY.md).
 
-## Direction
-
-Planned work, each linked to its plan:
-
-- **The Mac app and agents:** a signed, notarized download and confirmation of which
-  window opened a target
-  ([native macOS app plan](docs/project/specs/active/plan-2026-11-10-native-macos-app.md))
-- **Editing:** opt-in editing of trusted local files
-  ([trusted-local editing plan](docs/project/specs/active/plan-2026-07-16-trusted-local-file-editing.md))
-- **Larger trees:** a faster native inventory engine behind the existing provider
-  contract
-  ([inventory provider plan](docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)),
-  and million-file trees browsed, not cut off
-  ([load-time plan](docs/project/specs/active/plan-2026-08-21-load-time-performance.md))
-- **Working-tree status and diffs**
-  ([Git status plan](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md))
-
-## Documentation
-
-### Using Metabrowser
-
-- [Metabrowser concepts](docs/concepts.md) introduces the terms used in the guides.
-- [Installation](docs/installation.md) covers the CLI, the macOS preview, and GitHub
-  access.
-- [Browsing files](docs/browsing-files.md),
-  [browsing history](docs/browsing-history.md), and
-  [reviewing pull requests](docs/reviewing-pull-requests.md) cover the views shared by
-  the browser and the app.
-- [The Mac app](docs/macos-app.md) covers opening files from Finder, managing windows,
-  and restoring a session.
-- [Keyboard shortcuts](docs/keyboard-shortcuts.md) and
-  [command-line reference](docs/command-line.md) list the controls, commands, and
-  environment variables.
-
-### Working with Agents and Plugins
-
-- [Working with agents](docs/working-with-agents.md) explains how to hand a page to a
-  reader or browse an agent’s session log.
-- [Plugin authoring](docs/plugins.md) describes manifests, the browser SDK, and data
-  hooks. [Adding a language](docs/adding-a-language.md) covers file types and syntax
-  highlighting.
-
-### Setup, Diagnostics, and Releases
-
-- [Runtime diagnostics](docs/command-line.md#diagnostics-and-plugins) and
-  [the app’s Check Setup report](docs/macos-app.md#checking-the-setup) identify missing
-  tools, plugin errors, and problems accessing local storage.
-- [Scale benchmark](docs/scale-benchmark.md) describes how to measure a local tree.
-- [Publishing](docs/publishing.md) covers CLI and app releases.
-  [Building the Mac app](apps/macos/README.md) has the app’s build and signing commands.
-
-### Development and Project Reference
-
-- [Development](docs/development.md) and [end-to-end testing](docs/e2e-testing.md) cover
-  the contributor setup and verification gates.
-- [Architecture](docs/architecture.md) maps the layers.
-  The
-  [File Rollup Format](docs/project/architecture/file-rollup-format/file-rollup-format.md)
-  and [File Diff Format](docs/project/architecture/file-diff-format/file-diff-format.md)
-  specify the data for directory inventories and changes.
-- [Design system](docs/design-system.md) and
-  [reader messages](docs/design-system-messages.md) describe the interface and its
-  notices.
-- [Rendering large content](docs/large-content-rendering.md),
-  [web performance](docs/web-performance-framework.md),
-  [real-time debugging](docs/realtime-debugging.md), and the
-  [engine performance model](docs/engine-performance-model.md) cover performance work.
-- [Security policy](SECURITY.md) and [supply-chain security](SUPPLY-CHAIN-SECURITY.md)
-  cover trust boundaries, reporting, and dependency review.
-- [Changelog](CHANGELOG.md), [roadmap](TODO.md), and
-  [project records](docs/project/README.md) track released changes, plans, and design
-  decisions.
-
 ## Contributing
 
-See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md).
+See [Contributing](CONTRIBUTING.md) and [Development](docs/dev-workflow.md).
 
 ## License
 

@@ -14,13 +14,13 @@ stack landed.
 This plan supersedes the remaining v0.12 phases in
 [Open Repositories from Git URLs](../active/plan-2026-08-11-open-repo-from-git-url.md)
 (2A onward) and
-[GitHub Provider and Pull Requests](plan-2026-08-27-github-provider-and-pull-requests.md)
+[GitHub Provider and Pull Requests](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 wherever they disagree.
 Those documents stay as background.
 The later [Pulls tab](plan-2026-10-01-github-pulls-tab.md) and
-[checkout review](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) plans
-extend this initial design with a resumable PR catalog, checkout borrowing, explicit
-repair, and optional native-stack metadata.
+[checkout review](plan-2026-11-02-pr-review-mirror-and-checkout.md) plans extend this
+initial design with a resumable PR catalog, checkout borrowing, explicit repair, and
+optional native-stack metadata.
 Their current contracts take precedence over the full-store-only and deferred-discovery
 assumptions retained in this delivery record.
 The repository foundation they record (Phases 0–1B) stays as built, as changed by the
@@ -56,8 +56,8 @@ fresh without making anyone wait, and renders it.
   force-push upstream.
   Staging directories left by a crash are still swept.
   This applies to Metabrowser’s own store;
-  [the checkout plan](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) says
-  what an overlay borrows, which a checkout’s own `gc` can remove.
+  [the checkout plan](plan-2026-11-02-pr-review-mirror-and-checkout.md) says what an
+  overlay borrows, which a checkout’s own `gc` can remove.
 - **Seamless caching, never blocking a request.** A cached page opens from the mirror.
   Network work runs only in background jobs: a server request starts or joins one and
   returns at once. Only a first visit, which has nothing to show yet, waits for its
@@ -308,7 +308,7 @@ other bead tracks.
 | Provider snapshot store, manifests, resource profiles for pull-request data | One JSON file per pull request |
 | Binding and rebind state machine | Records are refetched; canonical sources are stable |
 | New public URL-reducer, router, address-space, and nav-panel SDKs | Existing reducer hook and plugin routes |
-| Attaching user checkouts; fork mirrors | Deferred here; `refs/pull/<n>/head` carries fork commits. The [checkout review plan](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) later lets a named or served checkout lend its objects |
+| Attaching user checkouts; fork mirrors | Deferred here; `refs/pull/<n>/head` carries fork commits. The [checkout review plan](plan-2026-11-02-pr-review-mirror-and-checkout.md) later lets a named or served checkout lend its objects |
 
 `GIT_NO_LAZY_FETCH` and the store-spawn guard stay as defensive settings.
 The Hosted Review Format and `provider_resources` code that was in the stack was removed
@@ -382,7 +382,7 @@ has no row.
 
 The pull-request list and pull requests on a local checkout followed in 0.12.0, through
 the [GitHub Pulls tab](plan-2026-10-01-github-pulls-tab.md) and
-[checkout review](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) plans.
+[checkout review](plan-2026-11-02-pr-review-mirror-and-checkout.md) plans.
 Still later: inline review anchoring, SSH, Enterprise hosts, issues, and rebind.
 
 ## Testing

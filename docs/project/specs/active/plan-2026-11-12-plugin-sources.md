@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, awaiting the owner’s answers to the eleven Key Decisions below.
+**Status:** The plugin loader and source trust work are in progress under `mb-xbw3`. The
+remaining design decisions and the SDK, registry, and execution work stay open.
 Epic `mb-xbw3` tracks every item as a bead.
 No product code is changed.
 The worker spike ran under kernel confinement on Linux and macOS. The Linux spike also
@@ -311,11 +312,11 @@ some modes run plugin code or record trust?
 
 **How to think about it.** The exemption Metabrowser documents is a prefix:
 `metab --present *` in Claude Code’s `excludedCommands`, and the matching Codex rule
-([Working with Agents](../../../working-with-agents.md)). The skill writes `--present`
-first so that the rule matches that mode and nothing else, and `--present` accepts only
-its own five options: `metab --present . --plugins-dir X` is refused today (reproduced).
-The first revision assumed an exemption of `metab *`, which only an older research note
-mentions and which `--remote … --ssh-options` already makes unsafe.
+([Working with Agents](../../../guide-working-with-agents.md)). The skill writes
+`--present` first so that the rule matches that mode and nothing else, and `--present`
+accepts only its own five options: `metab --present . --plugins-dir X` is refused today
+(reproduced). The first revision assumed an exemption of `metab *`, which only an older
+research note mentions and which `--remote … --ssh-options` already makes unsafe.
 
 Two questions remain.
 The first is whether a new flag could reach plugin code through `--present`. The second
@@ -1671,12 +1672,12 @@ This plan changes only Metabrowser.
   a decision, the repository’s own settings can only propose, an undecided clone is only
   reported, and `metab --present TARGET` changes nothing.
 - **Agents.** `--present` accepts no plugin option (Key Decision 5), and a test holds
-  that. [Working with Agents](../../../working-with-agents.md) gains the sentence the
-  `full` consent carries, and recommends that an agent work in a linked worktree, whose
-  code a trusted clone does not run.
-- `SECURITY.md`, the threat model, and the trust section of `docs/plugins.md` describe
-  the served root as never a plugin source; all three change in the pull request that
-  lands repository plugins.
+  that. [Working with Agents](../../../guide-working-with-agents.md) gains the sentence
+  the `full` consent carries, and recommends that an agent work in a linked worktree,
+  whose code a trusted clone does not run.
+- `SECURITY.md`, the threat model, and the trust section of
+  `docs/plugin-sdk-reference.md` describe the served root as never a plugin source; all
+  three change in the pull request that lands repository plugins.
 
 ### Lifecycle
 
@@ -1859,7 +1860,7 @@ Independent pull requests, each useful on its own:
 - [ ] Declare a compatible range for Softschema (`softschema>=0.8.1,<0.10`), keep the
   exact version in `uv.lock`, record the newer end as an audited first-party selection,
   and add a CI job that installs beside a package needing it.
-  KPress stays exact, as [Development](../../../development.md#dependencies) says it
+  KPress stays exact, as [Development](../../../dev-workflow.md#dependencies) says it
   must (`mb-hi06`). The workflow library carries a Softschema override until a release
   does this.
 - [ ] The isolation facility: move the launch, the limits, the backend probe, and the
@@ -1941,7 +1942,7 @@ every folder, which is the requirement’s first half.
 - [ ] Repository discovery, per-clone decisions bound to a clone token, an environment,
   and providers with their origins, worktrees by the clone’s back-pointer, further
   folders, missing-provider reports, the bar’s model, and the `SECURITY.md`, threat
-  model, agents guide, and `docs/plugins.md` changes (`mb-nkc3`).
+  model, agents guide, and `docs/plugin-sdk-reference.md` changes (`mb-nkc3`).
 - [ ] Authority: the manifest’s `[plugin.needs]`, the grant as what is both declared and
   approved, the consent’s wording, a worker confined to its grants, `full` only by
   declaration or by command, and `no_sandbox` where no backend exists.
@@ -2075,9 +2076,9 @@ installer inside Metabrowser.
 - Architecture: [Threat Model](../../architecture/arch-threat-model.md),
   [Plugin System](../../architecture/arch-plugin-system.md),
   [The macOS App’s Contract with metab](../../architecture/arch-app-contract.md)
-- Guides: [Plugin Authoring](../../../plugins.md),
-  [Working with Agents](../../../working-with-agents.md),
-  [Compatibility and Legacy Code](../../../development.md#compatibility-and-legacy-code),
+- Guides: [Plugin Authoring](../../../plugin-sdk-reference.md),
+  [Working with Agents](../../../guide-working-with-agents.md),
+  [Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code),
   [supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md)
 - Code: `src/metabrowser/plugin_loader/`, `src/metabrowser/plugin_api.py`,
   `src/metabrowser/builtin_plugins/pdf/preview_isolation.py`,

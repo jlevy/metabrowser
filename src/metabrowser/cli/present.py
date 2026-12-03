@@ -455,7 +455,7 @@ def _source_page(selection: RepositorySelection) -> str | None:
     """
 
     # Imported for a source only: they load the Git tree source's path encoding and the
-    # revision grammar, which no local target needs (docs/development.md, "Deferred
+    # revision grammar, which no local target needs (docs/dev-workflow.md, "Deferred
     # Imports").
     from metabrowser.cli.selection_href import selection_view_href
     from metabrowser.git.wire import is_full_revision

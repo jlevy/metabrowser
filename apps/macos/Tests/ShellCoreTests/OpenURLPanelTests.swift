@@ -94,7 +94,7 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
         "./jlevy/kpress",
         "jlevy",
         "jlevy/kpress/",
-        "./docs/macos-app.md",
+        "./docs/guide-macos-app.md",
         "../src/main.py",
         "jlevy/kpress/pull/1",
         "jlevy/kpress?tab=readme",
@@ -110,7 +110,7 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
     }
 
     /// Explicit filesystem paths and shorthand for pages inside a repository are refused.
-    @Test(arguments: ["./docs/macos-app.md", "jlevy/kpress/pull/1", "jlevy/kpress#12"])
+    @Test(arguments: ["./docs/guide-macos-app.md", "jlevy/kpress/pull/1", "jlevy/kpress#12"])
     func explicitPathsAndLongerShorthandAreRefused(_ text: String) {
         #expect(OpenURLEntry.corrected(text) == text)
         #expect(OpenURLEntry.link(text) == .failure(.notAFullURL))

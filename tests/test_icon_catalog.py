@@ -537,8 +537,8 @@ def test_a_plugins_readiness_verdicts_draw_the_plugins_glyphs() -> None:
 
     A glyph two verdicts share is one row, so its meaning covers both
     (docs/design-system-icons.md, "Git and GitHub Objects"). The design system's table of
-    each meaning's glyph is the vocabulary, by Lucide id (docs/design-system.md, "Pull Request
-    Status Vocabulary"): each verdict, each met requirement, and each check bucket the module
+    each meaning's glyph is the Pull Request Status Vocabulary in the interface reference, by
+    Lucide id: each verdict, each met requirement, and each check bucket the module
     names a glyph for, in the row that names it.
     """
     readiness = (BUILTIN_PLUGINS / "github" / "pull-readiness.js").read_text(encoding="utf-8")
@@ -549,7 +549,9 @@ def test_a_plugins_readiness_verdicts_draw_the_plugins_glyphs() -> None:
     definitions = _svg_definitions(readiness)
     drawn = {*verdicts.values(), *met.values(), *buckets.values()}
     assert sorted(drawn) == sorted(definitions), "every glyph defined is some meaning's"
-    design = (REPO_ROOT / "docs" / "design-system.md").read_text(encoding="utf-8")
+    design = (REPO_ROOT / "docs/project/architecture/arch-plugin-github-interface.md").read_text(
+        encoding="utf-8"
+    )
     documented: dict[str, dict[str, str]] = {"verdict": {}, "met": {}, "bucket": {}}
     for cell, lucide in _vocabulary_rows(design):
         for part in cell.strip().split("; "):

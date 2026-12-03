@@ -1444,7 +1444,7 @@ def render_markdown_summary(results: list[dict[str, Any]]) -> str:
     Three figures a reader can compare across machines and inventory providers,
     all from the scan with a client attached: when the first folder count
     reached the wire, how long the scan took, and the highest server RSS the
-    harness sampled. ``make benchmark`` prints this; docs/scale-benchmark.md
+    harness sampled. ``make benchmark`` prints this; docs/benchmark-scale.md
     records it.
     """
 

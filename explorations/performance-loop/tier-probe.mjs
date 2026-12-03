@@ -2,7 +2,7 @@
 
 // Loading-tier probe: what one page load fetches, when, and what it paints.
 //
-// A loading tier is a claim about cost (docs/development.md, "Asset Loading Tiers"),
+// A loading tier is a claim about cost (docs/dev-workflow.md, "Asset Loading Tiers"),
 // and this is the instrument that measures it. It drives stock Chrome over the DevTools
 // Protocol with a throwaway profile and loads one address on each named build in turn,
 // every load in a browser context of its own so the HTTP cache starts empty. Builds are

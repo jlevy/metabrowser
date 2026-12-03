@@ -13,6 +13,7 @@ from textwrap import dedent
 from urllib.parse import urlsplit, urlunsplit
 
 from devtools.public_hygiene import find_hygiene_findings
+from metabrowser.cli.help_topics import TOPICS
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -255,6 +256,15 @@ def _inspect_wheel(wheel: Path) -> None:
         for suffix in required_suffixes:
             if not any(name.endswith(suffix) for name in names):
                 raise RuntimeError(f"wheel is missing {suffix}")
+        bundled = {name for name in names if name.startswith("metabrowser/docs/")}
+        expected = {f"metabrowser/docs/{topic.filename}" for topic in TOPICS}
+        if bundled != expected:
+            raise RuntimeError(f"wheel manual set differs: {sorted(bundled ^ expected)}")
+        for topic in TOPICS:
+            source = (ROOT / "docs" / topic.filename).read_bytes()
+            member = f"metabrowser/docs/{topic.filename}"
+            if archive.read(member) != source:
+                raise RuntimeError(f"wheel manual differs from its source: {member}")
         forbidden_parts = REPOSITORY_ONLY_PARTS | {"tests", "devtools"}
         leaked = [
             name
@@ -285,6 +295,7 @@ def _inspect_sdist(sdist: Path) -> None:
             "pyproject.toml",
             "skills/metabrowser/SKILL.md",
             "skills/metabrowser/agents/openai.yaml",
+            *(f"docs/{topic.filename}" for topic in TOPICS),
             "src/metabrowser/data/file-rollup-format/recommended-file-types.toml",
             "src/metabrowser/static/app.js",
             "src/metabrowser/builtin_plugins/markdown/dom-traversal.js",
@@ -397,6 +408,33 @@ def _smoke_installed_contracts(artifact: Path) -> None:
     _run_installed_python_smoke(artifact, CONTRACT_SMOKE_SCRIPT)
 
 
+def _smoke_installed_help(cli_command: list[str], env: dict[str, str]) -> None:
+    # The preceding install warmed uv's cache. Read help offline, with no checkout
+    # or documentation reachable through the command's current directory.
+    with tempfile.TemporaryDirectory(prefix="metabrowser-help-smoke-") as directory:
+        offline = {**env, "UV_OFFLINE": "1"}
+        index = subprocess.run(
+            [*cli_command, "--help-topic", "index"],
+            cwd=directory,
+            env=offline,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        if [line.split()[0] for line in index.splitlines()[1:]] != [topic.name for topic in TOPICS]:
+            raise RuntimeError("installed help did not list all topics")
+        concepts = subprocess.run(
+            [*cli_command, "--help-topic", "concepts"],
+            cwd=directory,
+            env=offline,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        if not concepts.startswith("# Metabrowser Concepts\n"):
+            raise RuntimeError("installed help is not Markdown")
+
+
 def _smoke_install(wheel: Path) -> None:
     env = _isolated_install_environment()
     uv_command = ["uv", "--config-file", str(ROOT / "uv.toml")]
@@ -427,6 +465,9 @@ def _smoke_install(wheel: Path) -> None:
                 f"unexpected {command} --version output: {version_result.stdout!r}; "
                 f"expected {expected_output!r}"
             )
+
+        if command == "metab":
+            _smoke_installed_help(cli_command, env)
 
     doctor_command = [
         *uv_command,

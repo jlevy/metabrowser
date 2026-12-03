@@ -1,7 +1,7 @@
 ---
 # The longer walk through Metabrowser: a folder's overview and treemap, a document and its
 # source, Quick Search, the commit history, a pull request's conversation and changes, and
-# the pane that hides for reading. Every key is in docs/keyboard-shortcuts.md, and every
+# the pane that hides for reading. Every key is in docs/reference-keyboard-shortcuts.md, and every
 # target and wait is a name in targets.yaml.
 title: "A walk through Metabrowser"
 url: $METABROWSER_DEMO_URL
@@ -32,8 +32,8 @@ steps:
     wait: tree.open(docs)
     caption: "The tree opens folders and files with a click."
     hold: 0.4
-  - click: tree.row(docs/keyboard-shortcuts.md)
-    wait: preview.shows(docs/keyboard-shortcuts.md)
+  - click: tree.row(docs/reference-keyboard-shortcuts.md)
+    wait: preview.shows(docs/reference-keyboard-shortcuts.md)
     hold: 1.2
   - scroll: { over: preview.pane, by: 640 }
     caption: "Markdown is shown as a document, ready to read."
@@ -52,10 +52,10 @@ steps:
     caption: "T finds any file by a few letters of its name."
     zoom: { to: palette.dialog, scale: 1.4 }
     hold: 0.5
-  - type: browsing-hist
-    wait: palette.selected(browsing-history.md)
+  - type: reference-git-hist
+    wait: palette.selected(reference-git-history.md)
   - key: Enter
-    wait: preview.shows(docs/browsing-history.md)
+    wait: preview.shows(docs/reference-git-history.md)
     zoom: out
     hold: 1.6
   - chapter: History

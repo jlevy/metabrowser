@@ -302,8 +302,8 @@ artifacts.
 
 ## References
 
-- [Core architecture](../../../architecture.md)
-- [Plugin authoring](../../../plugins.md)
+- [Core architecture](../../../metabrowser-architecture.md)
+- [Plugin authoring](../../../plugin-sdk-reference.md)
 - [Supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md)
 - [uv tools](https://docs.astral.sh/uv/concepts/tools/)
 - [uv-managed Python](https://docs.astral.sh/uv/guides/install-python/)

@@ -31,7 +31,7 @@ execute bit away. The server's ``PATH`` holds the fake and Git and nothing else,
 other ``gh`` answers for it.
 
 Where text sits is computed layout, so this needs a browser; it skips without Chrome, as
-``docs/e2e-testing.md`` lists, and CI runs it. The test owns everything it starts: the
+``docs/dev-e2e-testing.md`` lists, and CI runs it. The test owns everything it starts: the
 server stops when its stdin closes, and the measuring Node process leads a process group
 of its own, which Chrome joins, so a run stopped at its bound stops all of it
 (tests/process_group.py). The browser profile is the ``chrome_profile`` fixture's.

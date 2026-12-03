@@ -392,7 +392,7 @@ async function main() {
       return { pillLive, live, waiting, offered, taken };
     })()`);
     await shot("4-fit");
-    // `cols` names one field a parameter, repeated (docs/plugins.md, "Table Sources").
+    // `cols` names one field a parameter, repeated (docs/plugin-sdk-reference.md, "Table Sources").
     const all = Array.from({ length: 24 }, (_, i) => `cols=column_name_${i + 1}`).join("&");
     await open(`wide.csv?${all}`, 2);
     measured.pinned = await chrome.evaluate(`(async () => {

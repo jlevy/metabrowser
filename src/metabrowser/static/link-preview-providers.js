@@ -1,5 +1,5 @@
 // What a link card says of the page an in-app link opens, and what resting on the link
-// starts loading (docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md,
+// starts loading (docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md,
 // "Data and Prefetch").
 //
 // One provider for each kind of in-app link registers with the card's registry,

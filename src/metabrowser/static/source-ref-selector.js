@@ -418,7 +418,7 @@
       viewTip,
       refText,
       // A pull request's number, which the button sets in its own weight
-      // (docs/design-system.md, "Pull Request Numbers").
+      // (docs/project/architecture/arch-plugin-github-interface.md, "Pull Request Numbers").
       pullNumber: label?.kind === "Pull request" ? label.name : null,
       // A bare commit's ID, which the button sets in the commit-ID face.
       commitId: label?.kind === "Commit" ? label.name : null,
@@ -1465,7 +1465,7 @@
         }
       } else if (model.commitId !== null) {
         // A commit's ID is set in the commit-ID face wherever it appears
-        // (docs/design-system.md, "Short Commit IDs").
+        // (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs").
         for (const target of [parts.label, parts.currentSource]) {
           const id = document.createElement("span");
           id.className = "git-commit-sha";
@@ -1588,7 +1588,8 @@
   /**
    * The state's icon, drawn by the GitHub plugin once it has loaded: the shapes and hues of
    * a pull request's state are the plugin's, in one place, so a row here and a row of the
-   * Pulls tab cannot disagree (docs/design-system.md, "A Pull Request's State"). Until it
+   * Pulls tab cannot disagree (docs/project/architecture/arch-plugin-github-interface.md,
+   * "A Pull Request's State"). Until it
    * has, the slot is as wide as the icon will be, so nothing moves when it arrives.
    * Browser only.
    *
@@ -1606,7 +1607,8 @@
 
   /**
    * A row's pull request line: the first pull request's state icon, its title, and its
-   * number, the order every row of a pull request's fields keeps (docs/design-system.md,
+   * number, the order every row of a pull request's fields keeps
+   * (docs/project/architecture/arch-plugin-github-interface.md,
    * "One Order for a Pull Request's Fields"), and a count of the others. Browser only.
    *
    * @param {MetabrowserSourceRefSelectorModel["rows"][number]} row
@@ -1621,7 +1623,7 @@
     number.className = "source-ref-selector-pull-number";
     number.textContent = `#${first.number}`;
     // A conventional-commit prefix is regular and the rest of the title bold
-    // (docs/design-system.md, "Titles").
+    // (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
     const title = document.createElement("span");
     title.className = "source-ref-selector-pull-title";
     title.append(...window.MetabrowserFormatters.titleNodes(document, first.title));
@@ -1745,7 +1747,7 @@
     // trunk is the server's `is_trunk` on a Git ref, and the mirror's default need not
     // be the branch the history draws solid. The badge below says "default", or
     // "checked out" for the branch a checkout's HEAD is on, in words
-    // (docs/design-system.md, "Branch Chips").
+    // (docs/project/architecture/arch-interface-git-history.md, "Branch Chips").
     name.appendChild(
       window.metabrowser.refChip(row.ref, { label: row.name, kind: row.chip, menu: false }),
     );

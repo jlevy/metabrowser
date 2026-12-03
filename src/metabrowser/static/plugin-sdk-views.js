@@ -905,7 +905,8 @@
 
   /**
    * A merge, in the one notation every surface uses: the source branch, an arrow, then the
-   * target branch, left to right (docs/design-system.md, "Merge Direction"). For a pull
+   * target branch, left to right (docs/project/architecture/arch-interface-git-history.md,
+   * "Merge Direction"). For a pull
    * request the source is its head and the target its base. Each side is a `refChip`, and
    * `options` applies to both.
    *

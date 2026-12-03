@@ -10,7 +10,7 @@
 // (agent-log per-event payloads, a rendered diff's trees) can mount a
 // tree without duplicating the logic: a plugin that declares
 // `requires = ["structured"]` reads them with
-// `await mb.plugins.load("structured")` (docs/plugins.md,
+// `await mb.plugins.load("structured")` (docs/plugin-sdk-reference.md,
 // "Declared Dependencies").
 const mb = window.metabrowser;
 if (!mb) {

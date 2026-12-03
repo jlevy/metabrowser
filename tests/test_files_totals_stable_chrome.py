@@ -44,7 +44,7 @@ default pane and the narrowest. This judges it:
 
 The browserless states of the line are pinned by
 ``tests/golden/cli-ui-tree-summary-line.tryscript.md``. Where text sits is computed
-layout, so this needs a browser; it skips without Chrome (``docs/e2e-testing.md``), and
+layout, so this needs a browser; it skips without Chrome (``docs/dev-e2e-testing.md``), and
 CI runs it. The session leads a process group of its own, which Chrome and both servers
 join, and the whole group is stopped however it ends (``tests/process_group.py``).
 Each server searches for a port from the one after the last server's and the session

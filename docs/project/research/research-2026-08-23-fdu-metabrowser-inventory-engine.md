@@ -17,7 +17,7 @@ the Phase 1 contract described here.
 The maintained design now lives in the
 [inventory-provider architecture](../architecture/arch-inventory-provider.md), and the
 remaining fdu adoption work lives in the
-[implementation plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md).
+[implementation plan](../specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md).
 
 The reviewed implementation names the reference module `python_inventory.py`, treats
 `max_files` as a regular-file scope budget, applies the same hidden-name allowlist to

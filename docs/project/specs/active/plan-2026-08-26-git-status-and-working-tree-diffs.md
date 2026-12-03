@@ -342,9 +342,9 @@ lossy route identity.
 They validate the scope and full digest and reject extra or malformed segments.
 
 This is a deliberate departure from the URL grammar and must be registered as one.
-[`docs/architecture.md`](../../../architecture.md) states the grammar as an address
-space plus a path within it, which is why `/view/<path>` and `/commit/<rev>/<file>` read
-as “the same grammar over two address spaces”.
+[`docs/metabrowser-architecture.md`](../../../metabrowser-architecture.md) states the
+grammar as an address space plus a path within it, which is why `/view/<path>` and
+`/commit/<rev>/<file>` read as “the same grammar over two address spaces”.
 `/status/<scope>/<entry-id>` substitutes an opaque digest for that trailing path,
 because a status row has no addressable path in the grammar’s sense: two rows can share
 one display path, and a path need not be valid UTF-8. A path-shaped alternative would
@@ -904,7 +904,7 @@ into the new root.
 **Documentation**
 
 - `docs/design-system.md` — Git Working Changes.
-- `docs/architecture.md` — status browser route in the URL grammar.
+- `docs/metabrowser-architecture.md` — status browser route in the URL grammar.
 - `docs/project/architecture/arch-views-models-routes.md` — status model, browser route,
   and data routes.
 - `docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md` — keep its

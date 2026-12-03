@@ -26,7 +26,7 @@ why it draws nothing, so a new route fails
 :data:`GAPS` lists what a surface draws that does not answer from disk, each a strict
 expected failure that raises :class:`StillAGap` only for its own reason: a fixed gap
 passes, which fails this module until its row moves to :data:`ELEMENTS`.
-"Drawn From Disk" in ``docs/project/architecture/arch-github-pull-requests.md`` names
+"Drawn From Disk" in ``docs/project/architecture/arch-plugin-github.md`` names
 this module.
 """
 

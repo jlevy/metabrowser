@@ -46,7 +46,7 @@
 // `askAnswered`). A member whose fetch ended without a usable record is named, with a
 // Retry (`asksAfterRead`). While it is open it sends the top member's automatic ask, which
 // keeps the repository's list probed so that the catalog keeps reporting every member's
-// head (docs/project/specs/active/plan-2026-11-24-stack-review.md, "Staying Current").
+// head (docs/project/specs/done/plan-2026-11-24-stack-review.md, "Staying Current").
 //
 // A comparison drawn stays drawn while the stack moves, since the server keeps answering a
 // pair it gave, and keeps the one each poll names `since` (pull_stack_retained.py); a new
