@@ -56,7 +56,7 @@ if (command === "prepare") {
     members: Object.entries(files).map(([name, size]) => ({ name, size })),
     fallback: { role: "gif", reason: "under budget" },
     location: { baseUrl: base, release: tag, github: { repo, tag } },
-    declaration: "images/metabrowser-demo.json", next: [], warnings: [],
+    declaration: "docs/demos/metabrowser-demo.json", next: [], warnings: [],
   }));
 } else if (command === "check") {
   process.exit(Number(process.env.FAKE_CHECK_STATUS ?? "0"));

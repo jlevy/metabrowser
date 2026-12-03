@@ -508,9 +508,8 @@
      words start where it is placed and its hover ground reaches a little past them
      (`.summary-toggle`). */
   --summary-toggle-pull: 4px;
-  /* A tree row's gap from its icon slot to its name (.tree-item), which the paging row's
-     inset and a category heading's icon (--category-icon-gap) also take, so a heading's
-     name and its rows' names stay on one column. */
+  /* A navigation row's gap from its icon slot to its name. Link cards, category
+     headings, and paging rows use it to align their text. */
   --tree-icon-gap: 6px;
   --tree-inline-age-gap: 6px;
   /* The disclosure chevron's glyph (.toggle-chevron), 2px under --icon-glyph. A tree's
@@ -7354,7 +7353,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: var(--icon-box);
+  width: var(--tree-icon-slot);
   height: 1lh;
   color: var(--viz-text-muted);
 }
@@ -9237,25 +9236,33 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: var(--chip-hover-overlay);
 }
 
-/* Destination marks never make a long link an unbreakable inline-flex box. */
-.external-link-icon {
+/* The icon and the adjacent grapheme share one unbreakable inline span. The rest
+   of the label stays in the surrounding inline flow. */
+.link-icon-and-label {
+  white-space: nowrap;
+}
+.link-destination-icon {
+  --link-icon-size: var(--icon-glyph);
   display: inline-flex;
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-  margin-inline-start: 0.25em;
+  flex: none;
+  width: auto;
+  height: auto;
+  line-height: 0;
   vertical-align: -0.12em;
 }
-.external-link-icon-leading {
-  margin-inline-start: 0;
-  margin-inline-end: 0.25em;
+/* The space stays inside the hidden icon and follows the label's typography. */
+.link-destination-icon:not(.link-icon-leading)::before,
+.link-icon-leading::after {
+  content: "\2009";
 }
-.external-link-icon > svg,
-.external-link-icon > .github-pull-state-icon,
-.external-link-icon > .github-pull-state-icon > svg {
-  width: 100%;
-  height: 100%;
+.link-destination-icon > .github-pull-state-icon {
+  width: auto;
 }
-.kpress .external-link-icon {
-  width: 0.85em;
-  height: 0.85em;
+.link-destination-icon > svg,
+.link-destination-icon > .github-pull-state-icon > svg {
+  width: auto;
+  height: var(--link-icon-size);
+}
+.kpress .link-destination-icon {
+  --link-icon-size: 0.85em;
 }

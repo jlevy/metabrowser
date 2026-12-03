@@ -2,8 +2,8 @@
 
 **Status:** Metabrowser’s adapter for [vidtk](https://github.com/jlevy/vidtk), the demo
 video toolkit extracted from this exploration’s spike.
-The scenarios check offline in CI (`make demo-check`). The pinned vidtk films the Chrome
-demos; the macOS demos wait for its macOS layer.
+The scenarios check offline in CI (`make demo-check`). The pinned vidtk films every
+demo, in headless Chrome or in the native macOS window.
 
 vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
@@ -26,8 +26,8 @@ make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
 
 `make demo-check` dry-runs every demo through vidtk: each scenario, its target map, and
 its settings load, and vidtk’s checks find no problem.
-It also holds the README’s demo block to the set `images/metabrowser-demo.json` declares
-(`vidtk check`). It starts no server, browser, or host.
+It also holds the README’s demo block to the set `docs/demos/metabrowser-demo.json`
+declares (`vidtk check`). It starts no server, browser, or host.
 
 `make demo DEMO=NAME` makes one demo.
 It clones the corpus, fills the demo cache once if none is kept (or when

@@ -195,6 +195,7 @@ class Element extends Node {
 function makeDocument() {
   const document = {
     activeElement: null,
+    baseURI: "http://localhost/view/",
     cookie: "",
     capturing: new Map(),
     bubbling: new Map(),

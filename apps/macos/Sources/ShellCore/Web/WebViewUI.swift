@@ -9,6 +9,7 @@ import WebKit
 /// "click to add files" on a GitHub comment box does nothing. `present` shows each as the
 /// app chooses, keeping the pane's popover open behind it, and answers it; a new window
 /// asks the pane's own policy (`WebViewPolicy.decideNewWindow`), through `policy`.
+/// Ordinary external previews dismiss JavaScript dialogs without presenting app-owned UI.
 public final class WebViewUI: NSObject, WKUIDelegate {
     /// What the page asked for.
     public enum Request: Equatable, Sendable {
@@ -73,6 +74,7 @@ public final class WebViewUI: NSObject, WKUIDelegate {
         _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void
     ) {
+        guard policy()?.allowsPageDialogs == true else { return completionHandler() }
         present(.alert(message)) { _ in completionHandler() }
     }
 
@@ -86,6 +88,7 @@ public final class WebViewUI: NSObject, WKUIDelegate {
         _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void
     ) {
+        guard policy()?.allowsPageDialogs == true else { return completionHandler(false) }
         present(.confirm(message)) { completionHandler($0 == .confirmed(true)) }
     }
 
@@ -93,6 +96,7 @@ public final class WebViewUI: NSObject, WKUIDelegate {
         _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void
     ) {
+        guard policy()?.allowsPageDialogs == true else { return completionHandler(nil) }
         present(.prompt(prompt, defaultText: defaultText)) {
             guard case .text(let text) = $0 else { return completionHandler(nil) }
             completionHandler(text)

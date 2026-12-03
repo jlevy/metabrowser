@@ -447,20 +447,22 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         printPage(nil)
     }
 
-    /// Every page's links marked to open in a web pane (`WebViewRequests`), as View on
-    /// GitHub's is: each opens the popover of the page that asked, while a window shows it.
-    static let webViews = WebViewRequests { webView, frame, request in
+    /// Delivers web link clicks (`WebViewRequests`) to the folder page that received them.
+    static let webViews = WebViewRequests(includesExternalLinks: true) { webView, frame, request in
         guard let page = (webView.window?.windowController as? BrowserWindowController)?.page,
               page.webView === webView
         else { return }
         page.pageAskedToShowWeb(request, from: frame)
     }
 
-    /// Opens the web pane's popover below the page's marked link, on the link's page, for a
-    /// click in the main frame of the server's own page.
+    /// Handles a web link click in the main frame of the server's own page.
     private func pageAskedToShowWeb(_ request: WebViewRequests.Request, from frame: WKFrameInfo) {
         guard WebViewRequests.allows(frame, under: policy) else {
             AppLog.app.info("a web pane link's click was not answered: not from this server's own page")
+            return
+        }
+        if request.page.site.previewOrigin != nil, !WindowPreferences().previewsExternalLinks {
+            NSWorkspace.shared.open(request.page.url)
             return
         }
         let popover = webPopover ?? WebPopover(isInspectable: Self.isInspectable)

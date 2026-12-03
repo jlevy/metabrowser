@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
 enum SettingsTab: Int, CaseIterable {
-    /// Whether the last session reopens.
+    /// Last-session restoration and external link previews.
     case general
     /// The `metab` in use, how it was found, and the search for another.
     case runtime

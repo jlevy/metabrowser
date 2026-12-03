@@ -312,10 +312,10 @@ it can change, not by the dry run alone:
 1. `git -C vendor/vidtk fetch origin`, then `git -C vendor/vidtk checkout --detach` the
    tip, once vidtk’s CI passes there.
 2. `make demo-check` rebuilds vidtk and dry-runs every demo.
-3. Make each demo the new tip can film, `make demo DEMO=quick-chrome` and
-   `make demo DEMO=transitions-chrome` while only Chrome films, and read each one’s
-   checks. The first take after a cache is cleared runs the setup first, against GitHub,
-   so it takes minutes longer.
+3. Make the demos the move can change, at least `make demo DEMO=quick-macos-frame` and
+   `make demo DEMO=transitions-chrome`, and read each one’s checks.
+   The first take after a cache is cleared runs the setup first, against GitHub, so it
+   takes minutes longer.
 4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
    each take passed.
 
@@ -330,18 +330,22 @@ replaced within one release as often as it is remade.
 The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
-1. Make the demo and let `verify` pass: `make demo DEMO=quick-macos-frame`.
+1. Make the demo from a freshly filled cache and let `verify` pass:
+   `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup`. The kept cache falls behind
+   GitHub, and a take whose Pulls tab lands on a pull request opened since reads it on
+   camera.
 2. Prepare its set:
    `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`
    has vidtk copy the deliveries to a set in `attic/gui-demo/quick-macos-frame/sets/`,
    print the README embed the set would have on that release, check the committed README
    offline, and print the steps below as commands.
-   The README demo’s scenario names the set and the declaration (`publish` in
-   `quick.md`), and its title is the image’s alt text.
+   The README demo’s scenario names the set (`publish` in `quick.md`), and its title is
+   the image’s alt text.
 3. Publish it: `make release-demo` prepares the set again (a no-op for files already
    there), uploads whichever of its files the release lacks with `gh release upload`,
    has vidtk read the whole set back over HTTP, and only then switches the README’s
-   embed and the committed declaration, `images/metabrowser-demo.json`, to it.
+   embed and the committed declaration, vidtk’s default
+   `docs/demos/metabrowser-demo.json`, to it.
    It never passes `--clobber`: new content has new names, so nothing on the release is
    overwritten, and it refuses a file of the set’s name that holds other bytes.
    Rerun it after a failed upload to finish the same set.

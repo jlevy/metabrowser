@@ -98,7 +98,7 @@ def test_a_page_with_no_github_identity_gives_its_links_cards() -> None:
     assert set(cards) == {"the guide", "the docs folder", "elsewhere"}, cards
     assert cards["the guide"].startswith("docs/guide.md"), cards
     assert cards["the docs folder"].startswith("docs/"), cards
-    assert cards["elsewhere"].startswith("Opens example.com"), cards
+    assert cards["elsewhere"].split(" | ", 1)[0] == "example.com/elsewhere", cards
 
 
 def test_a_rest_that_ended_while_the_bundle_loaded_shows_no_card() -> None:
@@ -155,8 +155,8 @@ def test_the_sdks_answer_for_an_outside_link_is_the_cards() -> None:
     assert before["an address at the bound"] is True
     assert before["an address past the bound"] is False
     cards = {entry["on"]: entry["sees"] for entry in _seen(log)}
-    for name in ("a scheme-relative address", "another scheme and no slashes"):
-        assert cards[name].startswith("Opens example.com"), cards
+    assert cards["a scheme-relative address"].split(" | ", 1)[0] == "example.com/docs", cards
+    assert cards["another scheme and no slashes"].split(" | ", 1)[0] == "example.com", cards
 
 
 def test_the_sdk_keeps_no_document_its_surface_let_go_of() -> None:

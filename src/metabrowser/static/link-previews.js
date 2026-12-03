@@ -19,6 +19,7 @@
 //
 // 1. The pointer arrives on a registered link: the card is asked for at once, with what the
 //    kind's provider holds now (`known`), and the tooltip waits out its own appear delay.
+//    File cards start that appear delay at intent so local metadata can arrive during it.
 // 2. The pointer has rested `INTENT_MS`: the provider is asked for a summary and a prefetch
 //    of what the click opens. At most one of each is in flight; a newer rest waits for them
 //    and none is aborted, since an aborted request counts against the page's `fetch_aborts`
@@ -58,13 +59,11 @@
   // ── Words ──────────────────────────────────────────────────────
 
   /**
-   * Where a link opens, by its subject's `opens`: here, for a page that names what it shows;
-   * and, for a link to the served branch, which opens whatever the page serves rather than
-   * what it named, the served working tree on a folder's page, or the served revision on a
-   * pin's or a mirror's, which serve a revision read from Git objects.
+   * For a link to the served branch, say whether it opens the working tree or a pinned
+   * revision. A link whose destination already names what it opens needs no such line.
    */
   const OPENS = Object.freeze({
-    here: "Opens here in Metabrowser",
+    here: "",
     "working-tree": "Opens in the served working tree",
     "served-revision": "Opens at the served revision",
   });
@@ -99,14 +98,13 @@
   /** @typedef {MetabrowserLinkCardSdk} Sdk */
   /**
    * What `card` reads beside its subject and data: the link's own text, its author's
-   * title, whether it opens a new tab, and the addresses of the images inside it that the
-   * page did not load.
+   * title and the addresses of the images inside it that the page did not load.
    *
    * @typedef {{
    *   linkText?: string | null,
    *   authorTitle?: string | null,
-   *   newTab?: boolean,
    *   images?: ReadonlyArray<string>,
+   *   anchor?: Element,
    * }} CardOptions
    */
 
@@ -351,18 +349,17 @@
 
   /**
    * The link card's markup: data in, markup out, every value escaped. Its lines, in order,
-   * each left out when it says what the reader already sees, the link's own text or a line
-   * above, after case and whitespace folding (docs/design-system.md, "Tooltips Add
-   * Information"):
+   * deduplicated against the link's text and previous lines after case and whitespace
+   * folding. File cards always give the complete path and any front-matter title
+   * (docs/design-system.md, "Tooltips on Links"):
    *
    * 1. `.tip-name`: the object's identity, "Pull request #12 · Changes · src/app.py",
    *    "Stack #3", "Commit a1b2c3d", a path, or "Pull requests";
    * 2. the object's title, as every title is drawn (`titleHtml`, static/formatters.js);
-   * 3. the author's title, which the surface took off the link, in quotation marks, since
-   *    it is the author's words and never the app's;
+   * 3. the author's link title, in quotation marks on cards for destinations other than files;
    * 4. `.tip-detail`: the provider's detail, then, for each image inside the link the page
    *    did not load, the address it would have loaded, which its chip's tooltip said;
-   * 5. `.tip-detail`: where it opens, or the provider's `missing`, always.
+   * 5. `.tip-detail`: the served revision or working tree when relevant, or the provider's `missing`.
    *
    * The first line the card keeps leads with the object's mark (`.link-card-name`), so a
    * link whose text is the identity still shows the state its data gives. A card that says
@@ -378,9 +375,8 @@
    * needs the page's SDK and is left out without it. Empty for a subject that is not one.
    *
    * A page on another site has one line of its own, in the tooltip's own ink: where it
-   * goes, "Opens example.com", and "in a new tab" when *newTab* says the link opens one; an
-   * author's title comes after it, as after an identity, and there is no mark and no
-   * provider.
+   * goes, such as "example.com/guide", with the external-link arrow and an emphasized
+   * host. The author's title comes after it.
    *
    * @param {Subject} target
    * @param {Preview | null | undefined} preview
@@ -408,31 +404,46 @@
     /** @type {Array<[string, string]>} Each line's class and markup. */
     const lines = [];
     const name = identity(target);
+    const file = target.kind === "file";
     const authored = fold(options.authorTitle);
     // Whether the card says the author's title: words of its own, not the link's text, its
     // identity, or the object's title.
     const speaks =
+      !file &&
       authored !== "" &&
       ![options.linkText, name.text, answer?.title].some((said) => fold(said) === authored);
-    if (adds(name.text) || speaks) {
+    if (adds(name.text) || file || speaks) {
       lines.push(["tip-name", name.html]);
     }
-    if (answer?.title && adds(answer.title)) {
+    if (answer?.title && (adds(answer.title) || file)) {
       lines.push(["link-card-title", titleHtml(answer.title)]);
     }
     if (speaks && adds(options.authorTitle)) {
       const words = String(options.authorTitle).trim();
       lines.push(["link-card-title", `${OPEN_QUOTE}${escapeHtml(words)}${CLOSE_QUOTE}`]);
     }
-    if (answer?.detail && adds(answer.detail)) {
-      lines.push(["tip-detail", escapeHtml(answer.detail)]);
+    if (answer) {
+      const details = [
+        answer.detail && adds(answer.detail) ? escapeHtml(answer.detail) : "",
+        window.metabrowser?.sizeHtml?.(answer.bytes),
+        window.MetabrowserFormatters?.ageLabelHtml(answer.timestamp, { style: "relative" }),
+      ].filter(Boolean);
+      if (details.length) {
+        lines.push([
+          "tip-detail",
+          details.join('<span class="summary-punctuation" aria-hidden="true"> · </span>'),
+        ]);
+      }
     }
     for (const line of imageLines(options.images)) {
       if (adds(line)) {
         lines.push(["tip-detail", escapeHtml(line)]);
       }
     }
-    lines.push(["tip-detail", escapeHtml(answer?.missing ?? opensHere(target))]);
+    const opening = answer?.missing ?? opensHere(target);
+    if (adds(opening)) {
+      lines.push(["tip-detail", escapeHtml(opening)]);
+    }
     const glyph = mark(target, answer);
     return lines
       .map(([className, html], index) =>
@@ -452,9 +463,12 @@
    * @returns {string}
    */
   function outsideCard(target, options) {
-    const goes = `Opens ${target.host}${options.newTab === true ? " in a new tab" : ""}`;
+    const goes = window.MetabrowserOutsideLinks?.label(target.url) ?? target.host;
+    const destination = `<strong>${escapeHtml(target.host)}</strong>${escapeHtml(goes.slice(target.host.length))}`;
     const authored = fold(options.authorTitle);
-    const lines = [`<div>${escapeHtml(goes)}</div>`];
+    const lines = [
+      `<div class="link-card-name">${mark(target, null, options.anchor)}<span>${destination}</span></div>`,
+    ];
     if (authored !== "" && authored !== fold(options.linkText) && authored !== fold(goes)) {
       const words = String(options.authorTitle).trim();
       lines.push(
@@ -535,22 +549,29 @@
    *
    * @param {Subject} target
    * @param {Preview | null} answer
+   * @param {Element} [anchor]
    * @returns {string}
    */
-  function mark(target, answer) {
+  function mark(target, answer, anchor) {
     const sdk = window.metabrowser;
     let markup = "";
     let classes = "link-card-mark";
+    let style = "";
     if (target.kind === "pull") {
       markup = pullMark(target.number, answer?.state ?? null);
     } else if (target.kind === "stack") {
       markup = window.MetabrowserIcons?.layers ?? "";
+    } else if (target.kind === "external") {
+      markup = window.MetabrowserOutsideLinks?.glyph(target.url, anchor) ?? "";
     } else if (target.kind === "file" && typeof sdk?.fileTypeIcon === "function") {
       const icon = sdk.fileTypeIcon(target.path);
       markup = icon.svg;
       classes = ["link-card-mark file-identity-icon", icon.className].filter(Boolean).join(" ");
+      style = icon.style ? ` style="${escapeHtml(icon.style)}"` : "";
     }
-    return markup ? `<span class="${escapeHtml(classes)}" aria-hidden="true">${markup}</span>` : "";
+    return markup
+      ? `<span class="${escapeHtml(classes)}" aria-hidden="true"${style}>${markup}</span>`
+      : "";
   }
 
   /**
@@ -579,7 +600,6 @@
     const owner = encodeURIComponent(repository.owner);
     const name = encodeURIComponent(repository.name);
     probe.setAttribute("href", `https://github.com/${owner}/${name}/pull/${number}`);
-    probe.textContent = `#${number}`;
     sdk.decorateExternalLink(
       probe,
       shown === "" || draw === null ? {} : { icon: draw(shown, { named: false }) },
@@ -592,7 +612,7 @@
   }
 
   /**
-   * A provider's answer as the card reads it: its plain-text fields, a known state, or null.
+   * A provider's answer as the card reads it: plain text, measurements and a known state.
    *
    * @param {unknown} value
    * @returns {Preview | null}
@@ -602,7 +622,7 @@
       return null;
     }
     const source = /** @type {Record<string, unknown>} */ (value);
-    /** @type {{title?: string, detail?: string, missing?: string, state?: Preview["state"]}} */
+    /** @type {{title?: string, detail?: string, missing?: string, state?: Preview["state"], bytes?: number, timestamp?: number}} */
     const preview = {};
     for (const field of /** @type {const} */ (["title", "detail", "missing"])) {
       const text = source[field];
@@ -612,6 +632,16 @@
     }
     if (typeof source.state === "string" && STATES.has(source.state)) {
       preview.state = /** @type {Preview["state"]} */ (source.state);
+    }
+    if (typeof source.bytes === "number" && Number.isFinite(source.bytes) && source.bytes >= 0) {
+      preview.bytes = source.bytes;
+    }
+    if (
+      typeof source.timestamp === "number" &&
+      Number.isFinite(source.timestamp) &&
+      source.timestamp > 0
+    ) {
+      preview.timestamp = source.timestamp;
     }
     return Object.keys(preview).length > 0 ? Object.freeze(preview) : null;
   }
@@ -944,6 +974,7 @@
       () => {
         rest.timer = null;
         rest.intent = true;
+        show(rest);
         work();
       },
       Math.max(0, INTENT_MS - elapsed),
@@ -1019,18 +1050,26 @@
       return;
     }
     const { anchor, entry } = rest;
+    if (!rest.intent && providers.get(entry.subject.kind)?.showOnIntent) {
+      return;
+    }
     const preview = rest.answer === undefined ? known(entry) : rest.answer;
     const html = card(entry.subject, preview, {
+      anchor,
       linkText: anchor.textContent,
       authorTitle: entry.authorTitle,
-      newTab: anchor.getAttribute("target") === "_blank",
       images: entry.images.map((image) => image.address),
     });
     if (html === rest.html) {
       return;
     }
+    const previous = rest.html;
     rest.html = html;
-    entry.mb.tooltip.show(html, anchor);
+    if (html) {
+      entry.mb.tooltip.show(html, anchor);
+    } else if (previous) {
+      entry.mb.tooltip.hide(anchor);
+    }
   }
 
   /**

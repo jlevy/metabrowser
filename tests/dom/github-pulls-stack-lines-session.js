@@ -323,8 +323,10 @@ async function laneStory(lines, prefetch) {
  * shared stack snapshot, with the SDK's own painters and idle time in the session's hands,
  * and print each stack's heading as drawn at each step.
  */
-async function headingStory() {
+async function headingStory(timeoutCase = false) {
   const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const deadlines = [];
+  let stalled = null;
   let filterOptions = [];
   class PanelElement extends FakeElement {
     set innerHTML(markup) {
@@ -362,6 +364,17 @@ async function headingStory() {
   const held = [];
   const globals = {
     document,
+    ...(timeoutCase
+      ? {
+          AbortSignal: class extends AbortSignal {
+            static timeout(ms) {
+              const controller = new AbortController();
+              deadlines.push({ ms, controller });
+              return controller.signal;
+            }
+          },
+        }
+      : {}),
     window: {
       addEventListener() {},
       setTimeout: () => 0,
@@ -386,9 +399,17 @@ async function headingStory() {
       observe() {}
       disconnect() {}
     },
-    fetch(route) {
+    fetch(route, options) {
       if (route.startsWith("/api/plugin/github/stack-change?")) {
         requests.push(route);
+        if (timeoutCase && route.endsWith("number=290")) {
+          stalled = { deadline: deadlines.at(-1), signal: options.signal };
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+              once: true,
+            });
+          });
+        }
         const answer = changeFor(Number(new URL(route, "http://x").searchParams.get("number")));
         return new Promise((resolve) => held.push(resolve)).then(() =>
           respond(answer.body, answer.status),
@@ -590,6 +611,62 @@ async function headingStory() {
       pendingBefore,
       "the placeholder is one node across paints, so its quiet period and pulse run once",
     );
+    if (timeoutCase) {
+      assert.ok(stalled?.deadline, "the summary has a deadline independent of the panel lifetime");
+      assert.equal(stalled.signal.aborted, false);
+      stalled.deadline.controller.abort(new DOMException("summary deadline", "TimeoutError"));
+      await paint();
+      assert.equal(changeOf(row290).childNodes.length, 0, "a timed-out summary no longer pulses");
+      assert.equal(held.length, 0, "the next stack still waits for idle time");
+      await idleOnce();
+      assert.equal(held.length, 1, "the next stack is no longer blocked by the first");
+      await release();
+      assert.ok(headings()["Stack #286"].text.length > 0, "the second stack's totals appear");
+      const after = headings();
+      await idleOnce();
+      assert.equal(
+        requests.some((route) => route.endsWith("number=290")),
+        false,
+        "retry waits",
+      );
+      handle.dispose();
+      // A fresh panel cancelled locally aborts the same fetch without waiting for its deadline.
+      const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href);
+      const prefetch = await import(
+        pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+      );
+      lines.documentStackLines.clear();
+      prefetch.documentComparisons.clear();
+      container = new PanelElement("div");
+      handle = mount(container);
+      await paint();
+      await idleOnce();
+      const cancelled = stalled;
+      const askedBeforeDispose = requests.length;
+      handle.dispose();
+      await paint();
+      assert.equal(cancelled.signal.aborted, true);
+      assert.equal(
+        cancelled.deadline.controller.signal.aborted,
+        false,
+        "local cancellation is separate",
+      );
+      assert.equal(requests.length, askedBeforeDispose, "disposal starts no next request");
+      for (const [name, descriptor] of Object.entries(saved)) {
+        if (descriptor === undefined) {
+          delete globalThis[name];
+        } else {
+          Object.defineProperty(globalThis, name, descriptor);
+        }
+      }
+      return {
+        deadlineMs: cancelled.deadline.ms,
+        timedOutPlaceholderCleared: after["Stack #290"].change.length === 0,
+        nextStackShown: after["Stack #286"].text,
+        retryWaits: true,
+        localCancellationPreserved: true,
+      };
+    }
     await release();
     await idleOnce();
     steps.push({
@@ -803,9 +880,12 @@ async function retrySchedule(lines, prefetch) {
     }
   }
   const heading = await headingStory();
+  lines.documentStackLines.clear();
+  prefetch.documentComparisons.clear();
+  const timeouts = await headingStory(true);
   const retries = await retrySchedule(lines, prefetch);
   process.stdout.write(
-    `${JSON.stringify({ lane, heading, retryMinutes: retries, invariants: true }, null, 2)}\n`,
+    `${JSON.stringify({ lane, heading, timeouts, retryMinutes: retries, invariants: true }, null, 2)}\n`,
   );
 })().catch((error) => {
   process.stderr.write(`${error.stack || error}\n`);

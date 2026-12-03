@@ -20,16 +20,17 @@
 // stays open the stack is read again once a freshness window, and a comparison already
 // read is not read again.
 //
-// A stack whose members are not all fetched has no comparison yet (`pending`): the tree
-// asks `pull-refresh` for each such member no fetch is running for, as the stack's page
-// does, once a freshness window, and shows its loading line until the comparison is there.
-// A member still pending two reads after its fetch ended is taken as failed, and the tree
-// says the list could not be had, with Retry.
+// A stack whose members are not all fetched (`pending`) has no comparison yet. Opening
+// the tree asks `pull-refresh` for the missing members, using the stack page's rule for
+// members without a cached comparison. An ask the server did not start is settled. An
+// accepted ask is settled after two later reads find its member still pending and idle.
+// When the server caps admissions, the tree continues when a member frees a slot.
+// Once no fetch is underway, a settled failure offers Retry through the same file tree.
 //
 // Nothing here touches the DOM: tests/dom/github-pulls-stack-files-session.js runs it from
 // the command line.
 
-import { diffComparison, STACK_ROUTE } from "./stack-page.js";
+import { diffComparison, STACK_ROUTE, stackMemberRefresh } from "./stack-page.js";
 
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
 // How long a stack's list read whole is taken as fresh before the open tree reads the stack
@@ -85,7 +86,7 @@ function isStackAnswer(value) {
  * @param {StackEnvelope} answer
  * @param {MetabrowserChangedFileRow[] | null} rows
  * @param {number} offset
- * @param {{failed?: boolean, at?: string}} [how]
+ * @param {{failed?: boolean, refreshing?: boolean, at?: string}} [how]
  * @returns {FilesEnvelope}
  */
 export function stackFilesEnvelope(answer, rows, offset, how = {}) {
@@ -150,7 +151,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
     ...none,
     state: "pending",
     reason: null,
-    refreshing: answer.members.some((member) => member.fetching === true),
+    refreshing: how.refreshing === true,
   };
 }
 
@@ -159,7 +160,8 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *
  * `request` is the panel's; `rows` reads a comparison's files, the Diff summary's rows of it,
  * or null where they cannot be had, which the panel answers through the diff view; `now`
- * says when a failure was found.
+ * says when a failure was found. `metadataTimeoutMs` is the panel's measured metadata
+ * bound, applied to stack reads and refresh acknowledgements, never comparison downloads.
  *
  * @param {{
  *   request(
@@ -172,6 +174,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *     signal: AbortSignal,
  *   ): Promise<MetabrowserChangedFileRow[] | null>,
  *   now(): number,
+ *   metadataTimeoutMs: number,
  * }} deps
  * @param {number} stack
  * @param {string} label What the tree is called, before its count.
@@ -180,88 +183,196 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
 export function createStackFileList(deps, stack, label) {
   /** The comparison whose files are held. @type {{key: string, rows: MetabrowserChangedFileRow[]} | null} */
   let held = null;
+  /** The comparison whose files are being read. @type {{key: string} | null} */
+  let readingRows = null;
   /** The stack's last answer, which a refresh asks about. @type {StackEnvelope | null} */
   let last = null;
-  /** Each member asked for, by number: how many reads since found its fetch ended with the
-   * member still pending. @type {Map<number, number>} */
+  let reads = 0;
+  // A refused admission holds the remaining requests until a read sees a slot free.
+  let admissionBlocked = false;
+  let admissionVersion = 0;
+  /** Only reads sent after an accepted ask can confirm it ended. A declined ask has no
+   * job to wait for. Keys include the held head so a new member version can be asked.
+   * @type {Map<string, {after: number, idleReadsLeft: number}>}
+   */
   const asked = new Map();
 
-  /** The members a refresh asks for: pending, with no fetch running. @param {StackEnvelope} answer */
-  const waiting = (answer) =>
-    answer.members.filter((member) => member.pending && member.fetching !== true);
+  /** @param {StackEnvelope} answer */
+  function fetching(answer) {
+    return (
+      answer.members.some((member) => member.fetching === true) ||
+      [...asked.values()].some((ask) => ask.idleReadsLeft > 0)
+    );
+  }
 
   /** @param {StackEnvelope} answer */
-  function noteEnded(answer) {
-    const ended = new Set(waiting(answer).map((member) => member.number));
-    for (const [number, reads] of asked) {
-      if (ended.has(number)) {
-        asked.set(number, reads + 1);
-      } else if (!answer.members.some((member) => member.number === number && member.pending)) {
-        asked.delete(number);
+  function candidates(answer) {
+    return answer.members
+      .filter((member) => member.pending && member.fetching !== true)
+      .map(stackMemberRefresh)
+      .filter((member) => !asked.has(member.key));
+  }
+
+  /** @param {StackEnvelope} answer */
+  function refreshDue(answer) {
+    return answer.state === "pending" && !admissionBlocked && candidates(answer).length > 0;
+  }
+
+  /** @param {StackEnvelope} answer @param {number} read */
+  function noteEnded(answer, read) {
+    const pending = new Map(
+      answer.members
+        .filter((member) => member.pending)
+        .map((member) => [stackMemberRefresh(member).key, member]),
+    );
+    const stillFetching = new Set(
+      answer.members.filter((member) => member.fetching === true).map((member) => member.number),
+    );
+    let released =
+      last?.members.some(
+        (member) => member.fetching === true && !stillFetching.has(member.number),
+      ) === true;
+    for (const [key, ask] of asked) {
+      const member = pending.get(key);
+      if (member === undefined) {
+        released ||= read > ask.after && ask.idleReadsLeft > 0;
+        asked.delete(key);
+      } else if (read > ask.after && ask.idleReadsLeft > 0) {
+        ask.idleReadsLeft = member.fetching === true ? FAILED_AFTER_READS : ask.idleReadsLeft - 1;
+        released ||= ask.idleReadsLeft === 0;
       }
+    }
+    if (released || (last?.state === "pending" && answer.state !== "pending")) {
+      admissionBlocked = false;
+      admissionVersion += 1;
     }
   }
 
-  const failed = () => [...asked.values()].some((reads) => reads >= FAILED_AFTER_READS);
-  const at = () => new Date(deps.now()).toISOString();
+  /** @param {StackEnvelope} answer @param {number} offset */
+  function fileEnvelope(answer, offset) {
+    const key = answer.state === "current" ? answer.comparison?.key : undefined;
+    const rows = held !== null && held.key === key ? held.rows : null;
+    const refreshing = (readingRows !== null && readingRows.key === key) || fetching(answer);
+    return stackFilesEnvelope(answer, rows, offset, {
+      refreshing,
+      failed: answer.state === "pending" && !refreshing && !refreshDue(answer),
+      at: new Date(deps.now()).toISOString(),
+    });
+  }
 
   return {
     label,
     async read(query, signal) {
-      const answer = await deps.request("GET", `${STACK_ROUTE}?number=${stack}`, { signal });
+      const read = ++reads;
+      const answer = await deps.request("GET", `${STACK_ROUTE}?number=${stack}`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(deps.metadataTimeoutMs)]),
+      });
+      signal.throwIfAborted();
       if (answer.status !== 200 || !isStackAnswer(answer.body)) {
         return { status: answer.status === 200 ? 502 : answer.status, body: null };
       }
+      noteEnded(answer.body, read);
       last = answer.body;
-      noteEnded(last);
       const comparison = last.state === "current" ? last.comparison : null;
       if (comparison === null) {
         held = null;
       } else if (held?.key !== comparison.key) {
-        const rows = await deps.rows(diffComparison(comparison), signal);
-        if (rows === null) {
-          return { status: 502, body: null };
+        const reading = { key: comparison.key };
+        readingRows = reading;
+        try {
+          const rows = await deps.rows(diffComparison(comparison), signal);
+          signal.throwIfAborted();
+          if (rows === null) {
+            return { status: 502, body: null };
+          }
+          held = { key: comparison.key, rows };
+        } finally {
+          if (readingRows === reading) {
+            readingRows = null;
+          }
         }
-        held = { key: comparison.key, rows };
       }
       const offset = Number(/(?:^|&)offset=(\d+)$/.exec(query)?.[1] ?? 0);
       return {
         status: 200,
-        body: stackFilesEnvelope(last, held?.rows ?? null, offset, { failed: failed(), at: at() }),
+        body: fileEnvelope(last, offset),
       };
     },
-    async refresh(retry) {
+    refreshDue: () => last !== null && refreshDue(last),
+    async refresh(retry, signal) {
+      signal.throwIfAborted();
       if (last === null) {
         return { status: 409, body: { code: null } };
       }
       if (retry) {
         asked.clear();
+        admissionBlocked = false;
       }
-      const members = waiting(last).filter((member) => !asked.has(member.number));
       /** @type {string | null} */
       let refused = null;
       let taken = 0;
-      for (const member of members) {
-        const answer = await deps.request("POST", REFRESH_ROUTE, {
-          body: { number: member.number, ...(retry ? { retry: true } : {}) },
-        });
-        if (answer.status === 202) {
-          asked.set(member.number, 0);
+      for (const member of candidates(last)) {
+        if (admissionBlocked || last.state !== "pending") {
+          break;
+        }
+        // The stack may have changed while a previous POST was on its way.
+        if (
+          !last.members.some(
+            (current) =>
+              current.pending &&
+              current.fetching !== true &&
+              stackMemberRefresh(current).key === member.key,
+          )
+        ) {
+          continue;
+        }
+        // Closing the tree drops unsent asks. A POST already sent can admit its job, so
+        // only its acknowledgement deadline aborts the transport, not the tree's owner.
+        signal.throwIfAborted();
+        const version = admissionVersion;
+        const answer = await deps
+          .request("POST", REFRESH_ROUTE, {
+            body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
+            signal: AbortSignal.timeout(deps.metadataTimeoutMs),
+          })
+          .catch(() => null);
+        signal.throwIfAborted();
+        const accepted = answer?.status === 202;
+        const code = /** @type {{code?: unknown} | null | undefined} */ (answer?.body)?.code;
+        if (answer?.status === 429 && code === "too_many") {
+          if (version === admissionVersion) {
+            admissionBlocked = true;
+            refused = code;
+          }
+          break;
+        }
+        if (
+          last.members.some(
+            (current) => current.pending && stackMemberRefresh(current).key === member.key,
+          )
+        ) {
+          asked.set(member.key, {
+            after: reads,
+            // A lost acknowledgement can still have started a job. Observe the same
+            // grace as an accepted ask before treating an idle member as failed.
+            idleReadsLeft: accepted || answer === null ? FAILED_AFTER_READS : 0,
+          });
+        }
+        if (accepted) {
           taken += 1;
-        } else if (answer.status !== 200) {
-          const code = /** @type {{code?: unknown} | null} */ (answer.body)?.code;
+        } else if (answer?.status !== 200) {
           refused ??= typeof code === "string" ? code : "";
         }
       }
-      if (taken === 0 && refused !== null) {
+      const files = fileEnvelope(last, 0);
+      if (refused !== null && files.state === "absent") {
         return { status: 503, body: { code: refused === "" ? null : refused } };
       }
-      const files = stackFilesEnvelope(last, held?.rows ?? null, 0, { failed: failed(), at: at() });
       return {
         status: taken > 0 ? 202 : 200,
         body: {
-          // A refresh's answer carries no rows; a fetch the server took is running.
-          files: { ...files, rows: [], refreshing: files.refreshing || taken > 0 },
+          // A refresh's answer carries no rows.
+          files: { ...files, rows: [] },
         },
       };
     },
