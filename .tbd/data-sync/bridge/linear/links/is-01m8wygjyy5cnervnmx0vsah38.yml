@@ -1,0 +1,20 @@
+base:
+  assignee: null
+  description_hash: sha256v7:16eda6025905d162b7bd8ba72859f31689b338e9162877bad7537378cd0e1e4b
+  labels:
+    - linear
+    - Improvement
+  priority: 2
+  slot: in_progress
+  status: in_progress
+  title: Reorganize Metabrowser documentation around reader needs
+bead_id: is-01m8wygjyy5cnervnmx0vsah38
+external_id: 2b7d50e9-ecd4-4afc-a1bc-0f4d72b95737
+external_key: OS-639
+external_url: https://linear.app/finterm-ai/issue/OS-639/reorganize-metabrowser-documentation-around-reader-needs
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-12-03T04:05:40.599Z
+state: linked
+synced_at: 2026-12-03T04:05:40.962Z
+type: lk
