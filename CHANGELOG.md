@@ -6,6 +6,56 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.17.0
+
+### Features
+
+- Use `metab --settings` to inspect global settings and set or reset the optional
+  `inventory_max_files` override.
+  The setting applies to folder inventories, walks, and Git revision indexes.
+  The default stays out of saved configuration.
+- Read manuals for the installed build with `metab --help-topic index` and
+  `metab --help-topic TOPIC`. Piped output is Markdown.
+- Doctor explains which capabilities a setup issue affects, how to restore them, and how
+  to rerun the same check from the selected CLI.
+- **App contract:** The native plugin inventory uses installed paths from
+  `metab --plugins --json` to open the built-in plugin folder in Metabrowser.
+- Pull request lists, headers, discussions, and checks briefly highlight changed content
+  after a refresh, using the same treatment as live Files updates.
+
+### Fixes
+
+- Diff notices distinguish a Full source excerpt from omitted changes.
+  Open the updated file or copy a Git command to inspect a comparison beyond the inline
+  limits.
+- Stack Overview explains why a comparison can omit member changes after branches
+  advance independently.
+- Guided reviews warm rendered descriptions before opening, and navigating to a Quick
+  Search result keeps nearby pull requests in the changed-files queue.
+- Open the Files revision menu by clicking the current source or its chevron.
+  The menu shows the active branch, tag, or working tree with the available actions.
+- File icons use consistent colors and alignment across navigation, inline links, and
+  File Overview. Details indents file types beneath their categories, and a stationary
+  pointer keeps its tooltip when a refresh leaves the legend unchanged.
+- Mermaid uses patched DOMPurify 3.4.18 and host-controlled sanitizer options for
+  offline diagrams. See
+  [the security advisory](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
+- Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
+  or CSS must send the matching media type.
+  See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
+
+### Guidelines and Content
+
+- The Metabrowser agent skill points to the installed manuals for workflows such as
+  presenting files, reading logs, and preparing guided reviews.
+
+### Documentation
+
+- The [documentation index](docs/README.md) separates installation and everyday
+  workflows from CLI references, plugin authoring, and development guides.
+
+[Full commit history](https://github.com/jlevy/metabrowser/compare/v0.16.0...v0.17.0)
+
 ## 0.16.0
 
 - Guided review authoring checks flag mixed outlines in pull request and stack guides.
