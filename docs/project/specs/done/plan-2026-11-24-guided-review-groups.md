@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phases 1 and 2 are built under epic `mb-bxff` (#807 and #806, merged
+**Status:** Guide groups and rendered document steps shipped in #806 and #807. The
+Whole-Stack Review plan took over the proposed stack rollup.
 2026-11-25). Phase 3, the stack rollup, is superseded by
 [Whole-Stack Review](plan-2026-11-24-stack-review.md); its design is kept below as this
 plan first recorded it.
@@ -100,10 +101,11 @@ collection:
   means the same. The widened entry type is read by one consumer, the server and page
   that ship together. Guides already published in pull-request descriptions are the
   released data, and none of them changes meaning.
-  [Contracts](plan-2026-11-14-object-data-model-and-views.md#contracts) counts removal,
-  renaming, and retyping as breaks; widening an entry to a union with a new shape is
-  none of those. The cost is in the other direction: a release before groups refuses a
-  grouped guide at `items.N`, so its reader needs this release or later.
+  [Contracts](../active/plan-2026-11-14-object-data-model-and-views.md#contracts) counts
+  removal, renaming, and retyping as breaks; widening an entry to a union with a new
+  shape is none of those.
+  The cost is in the other direction: a release before groups refuses a grouped guide at
+  `items.N`, so its reader needs this release or later.
   A `Collection/v2` would not help that reader, whose release refuses v2 as well, so the
   guide stays v1. A reviewer should confirm this reading (it is in the guide’s Open
   questions).

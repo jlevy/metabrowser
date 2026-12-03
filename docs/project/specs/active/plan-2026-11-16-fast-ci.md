@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved for Phases 1 and 2. The owner answered Q1, Q2, Q3, and Q5 on
+**Status:** Phases 1 and 2 shipped in #499 and #504. Later work delivered measured
+sharding and path checks in #554, #698, #700, and #955, and #1039 restored Chrome job
+headroom. Remaining optimization and branch-protection work stays under `mb-3mqe`.
 2026-11-16, and answers relayed on 2026-11-17 decide Q6
 ([Decisions and Open Questions](#decisions-and-open-questions)). On 2026-11-17 the owner
 also decided Q4, on review A8 of #504, and extended Q6 to stacked pull requests, on

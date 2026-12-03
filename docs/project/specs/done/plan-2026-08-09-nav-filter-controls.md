@@ -606,7 +606,7 @@ menu should quietly prefer it.
   for capped responses
 - [Scalable file search](../active/plan-2026-07-17-scalable-file-search.md) (the keyword
   dimension of the same vocabulary)
-- [Scanning state and recent directories](../active/plan-2026-07-16-scanning-state-and-recent-directories.md)
+- [Scanning state and recent directories](../paused/plan-2026-07-16-scanning-state-and-recent-directories.md)
 - [Folder views, treemap, and unified filtering](https://github.com/jlevy/metabrowser/pull/23)
   (the control styling this plan promotes, and the branch that rebases onto it)
 

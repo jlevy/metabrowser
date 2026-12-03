@@ -4,7 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, revised after design review.
+**Status:** Canvas granularity and the denser rollup shipped.
+Commit `5954a3f6f` implements the canvas.
+The open Treemap beads track double layout, the startup script budget, layout under
+hover, and paint measurement.
 Bead `mb-iirq` tracks it, under the treemap epic `mb-bjsy`. It is the fourth and fifth
 layers of the treemap stack, on top of
 [#722](https://github.com/jlevy/metabrowser/pull/722) (heaviest-first rollup),

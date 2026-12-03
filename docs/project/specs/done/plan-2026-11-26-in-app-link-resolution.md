@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Implemented in [#874](https://github.com/jlevy/metabrowser/pull/874), after
+**Status:** Both phases shipped in #874 and #891. The pinned-revision tooltip wording is
+covered by the link-preview tests and golden transcript.
 an engineering review, a security review, and a technical and design review, and
 [Phase 2](#phase-2-routes-in-place) opens every in-app page a link names in place; the
 beads linked to this spec track it
@@ -29,8 +30,8 @@ commit messages.
 > to the corresponding page.
 > Otherwise, it should go ahead and link to the external link.”
 
-The example that did not work was `[Trade Runner](docs/trade-runner/README.md)` in a
-pull request’s text.
+The example that did not work was
+`[Trade Runner](../active/docs/trade-runner/README.md)` in a pull request’s text.
 
 ## Goals
 
@@ -74,8 +75,8 @@ Measured on `origin/main` at `cb3bf843` against a fixture checkout whose origin 
 
 In the Markdown file view, links to the repository root, a pull request, its Changes
 tab, a commit, and a `tree` URL naming the branch root all left for `github.com`, and a
-pull request’s `[the guide](docs/new.md)` opened `github.com/octo/demo/pull/docs/new.md`
-in a new tab.
+pull request’s `[the guide](../active/docs/new.md)` opened
+`github.com/octo/demo/pull/docs/new.md` in a new tab.
 
 The server already reads every `github.com` URL shape (`builtin_plugins/github/urls.py`)
 and maps a selection to an in-app address (`cli/selection_href.py`), reached by
@@ -362,7 +363,7 @@ Beads under the Markdown rendering epic, each from a review of #874:
 
 ## References
 
-- [Markdown Navigation Extensions](plan-2026-08-13-markdown-navigation-extensions.md),
+- [Markdown Navigation Extensions](../paused/plan-2026-08-13-markdown-navigation-extensions.md),
   whose Verified GitHub URL Localization this plan widens
 - [View on Branch](plan-2026-11-17-view-on-branch.md), for the rule on rendered links in
   diffs

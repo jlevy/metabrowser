@@ -17,9 +17,11 @@ group, the cache’s provider-store reservations, and the GitHub coverage oracle
 It is kept, unmaintained, on the `reference/v012-hosted-review` branch, tagged
 `reference/v012-hosted-review-2026-09-30`.
 
-**Status:** Superseded by the [thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md)
-and the [Pulls tab plan](plan-2026-10-01-github-pulls-tab.md), both shipped in 0.12.0.
-None of this plan’s hosted-review design is in the tree.
+**Status:** Superseded by the Thin Mirror plan.
+The historical hosted-review implementation below was removed from the release stack.
+Follow-up work remains tracked in beads.
+and the [Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md), both shipped in
+0.12.0. None of this plan’s hosted-review design is in the tree.
 The Phase 0 through 0D foundation was built on stack
 [#218](https://github.com/jlevy/metabrowser/stack/218) and then removed, as the addendum
 above records. Phases 2 through 4A are superseded: the thin-mirror plan’s
@@ -27,8 +29,8 @@ above records. Phases 2 through 4A are superseded: the thin-mirror plan’s
 requests that open GitHub URLs, read pull-request records with `gh`, and render the
 pull-request page in their place, so the unchecked items in those phases will not be
 done as written. The pull-request index and panel (Phases 3C and 4B) are implemented by
-the later [Pulls tab plan](plan-2026-10-01-github-pulls-tab.md), without this plan’s
-retired provider-neutral model.
+the later [Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md), without this
+plan’s retired provider-neutral model.
 Anchored review threads (Phase 4C) remain deferred.
 Optional native GitHub membership is implemented separately; it does not complete Phase
 6’s stack derivation, aggregate state, or comparison projections.
@@ -1240,8 +1242,8 @@ below will not be done as written.
 **Addendum (2026-09-30):** deferred by the user’s 2026-09-23 decision (`mb-lnkl`), and
 to be re-planned against the thin mirror before work starts.
 The re-planned list landed through the
-[Pulls tab plan](plan-2026-10-01-github-pulls-tab.md) as a lightweight catalog, so the
-unchecked items below will not be done as written.
+[Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md) as a lightweight catalog,
+so the unchecked items below will not be done as written.
 
 - [ ] Publish a bounded `ChangeRequestIndex/v1` with explicit query, pages, cursors,
   stable sort/tie-breaker, per-page provenance, first/last observation times, remote
@@ -1282,9 +1284,9 @@ as written.
 
 **Addendum (2026-09-30):** deferred by the user’s 2026-09-23 decision (`mb-iw1v`). The
 public nav-panel SDK (`mb-uh6p`) is retired.
-The [Pulls tab plan](plan-2026-10-01-github-pulls-tab.md) implements the panel inside
-the GitHub plugin, without this SDK or `RepositoryActivity/v1`, so the unchecked items
-below will not be done as written.
+The [Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md) implements the panel
+inside the GitHub plugin, without this SDK or `RepositoryActivity/v1`, so the unchecked
+items below will not be done as written.
 
 - [ ] Add the repository-scoped plugin SDK surface (`mb-uh6p`) for virtual nav
   collections, including loading, error, replacement, restoration, and disposal.
@@ -1323,7 +1325,7 @@ pull-request page lists each review comment with its file and line.
 
 **Addendum (2026-11-14):** native GitHub stack membership and navigation landed
 separately, in the Pulls tab plan’s
-[Optional Stacks](plan-2026-10-01-github-pulls-tab.md#optional-stacks-and-presentation-revision)
+[Optional Stacks](../done/plan-2026-10-01-github-pulls-tab.md#optional-stacks-and-presentation-revision)
 revision. At the owner’s request it reads GitHub’s native membership and never infers a
 stack from base branches.
 

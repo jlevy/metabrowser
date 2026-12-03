@@ -4,8 +4,12 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phases 0 (`mb-mxcm`, `mb-kkib`), 1 (`mb-vad1`), 2 (`mb-9dmv`), and 3
-(`mb-ri96`) are built.
+**Status:** The stack page, guide contract, and skill workflow landed in phases 0–3,
+including #838 and #848. Stack Overview links to the native GitHub stack.
+#1032 documents what happens when a lower layer advances.
+The remaining cold-open and Docs measurements are tracked in beads.
+
+3 (`mb-ri96`) are built.
 Phase 2 addresses a `{pull, path}` this copy cannot read at the file in that pull
 request’s Changes, which loads it, rather than at the pull request alone.
 Phase 3’s `stack` answer names the guide’s member and its record revision only while the
@@ -372,8 +376,8 @@ references:
 - **It stays `Collection/v1`.** `path` stops being required of a reference and two
   optional fields join it; every record v1 accepts still means the same.
   This is the reading of
-  [Contracts](plan-2026-11-14-object-data-model-and-views.md#contracts) that groups
-  took. The compiled schema states which fields each kind takes without losing a
+  [Contracts](../active/plan-2026-11-14-object-data-model-and-views.md#contracts) that
+  groups took. The compiled schema states which fields each kind takes without losing a
   refusal’s place, as groups’ `if` on `items` does.
 - **`MAX_REFERENCES` stays one bound.** The worst step of each kind is measured beside
   it in `guided_review.py`. A `{pull, path}` is the costliest, one run of the diff
@@ -491,8 +495,8 @@ collection:
   `merge_base` if given, else the merge base of `base` and the new side.
 - **Today’s guides are the fully pinned case,** valid and unchanged.
   Fields become optional and gain siblings, which
-  [Contracts](plan-2026-11-14-object-data-model-and-views.md#contracts) does not count
-  as a break, so there is no new version and no alias.
+  [Contracts](../active/plan-2026-11-14-object-data-model-and-views.md#contracts) does
+  not count as a break, so there is no new version and no alias.
 - **Staleness follows from what is filled.** A side pinned to a commit is stale when its
   branch has moved off it, with today’s warning and `changed_steps`. A side left to its
   branch follows it and is never stale.
@@ -569,7 +573,7 @@ Related work this plan leans on and does not own: `mb-enj3` and `mb-szxu` (#807,
 and rationale), `mb-qgz1` (#806, rendered documents), `mb-8viy` (a rendered excerpt for
 a range), `mb-qn7e` (Full, Concise, and Source, and windowed drawing), and `mb-uqwl`
 (the draft check of
-[Guided Reviews in the Agent Skill](plan-2026-11-24-guided-reviews-skill.md)).
+[Guided Reviews in the Agent Skill](../active/plan-2026-11-24-guided-reviews-skill.md)).
 
 ## Testing Strategy
 
@@ -627,12 +631,12 @@ a range), `mb-qn7e` (Full, Concise, and Source, and windowed drawing), and `mb-u
 - [Collection Format](../../architecture/arch-collection-format.md) and
   [GitHub Pull Requests](../../architecture/arch-plugin-github.md)
 - [Guided Review Groups](plan-2026-11-24-guided-review-groups.md) and
-  [Guided Reviews in the Agent Skill](plan-2026-11-24-guided-reviews-skill.md)
+  [Guided Reviews in the Agent Skill](../active/plan-2026-11-24-guided-reviews-skill.md)
 - [Reviewing Pull Requests](../../../reference-plugin-github.md#stacks) and
   [the agent skill](../../../../skills/metabrowser/SKILL.md)
 - [Pull Request Update Cadence](plan-2026-11-22-pull-request-update-cadence.md),
   [The Diff | Current Chooser](plan-2026-11-23-diff-current-chooser.md), and
-  [General Diff Rendering](plan-2026-08-17-general-diff-rendering.md)
+  [General Diff Rendering](../active/plan-2026-08-17-general-diff-rendering.md)
 - [Rendering large content](../../../arch-large-content-rendering.md)
 - The collections research on [#679](https://github.com/jlevy/metabrowser/pull/679):
   Annotated Collections, Collection Documents with its design memo, and their technical

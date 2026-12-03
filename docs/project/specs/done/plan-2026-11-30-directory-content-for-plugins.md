@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Design reviewed.
+**Status:** Directory content for working trees and Git revisions shipped in #937. The
+SoftSchema folder table uses the shared content API, with cross-source selection and
+containment covered by the merged tests.
 Implementation is in progress.
 
 ## Outcome
@@ -31,7 +33,7 @@ bounded Git objects yields the 577-row Universe People table with working revisi
 links. Its `pinned_offer`, `pinned_adapter`, and Table-specific Git view selection cross
 the wrong boundary. This plan replaces those interfaces and supersedes the integration
 design in
-[SoftSchema collection tables, Phase 5](plan-2026-11-26-softschema-collection-tables.md#phase-5-tables-over-cached-git-revisions).
+[SoftSchema collection tables, Phase 5](../active/plan-2026-11-26-softschema-collection-tables.md#phase-5-tables-over-cached-git-revisions).
 [SoftSchema #81](https://github.com/jlevy/softschema/pull/81) provides the generic
 scanner consumer contract.
 

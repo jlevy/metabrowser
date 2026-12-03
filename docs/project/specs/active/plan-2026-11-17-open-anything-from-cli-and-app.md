@@ -4,8 +4,11 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 partly built, Phase 2 not started; [Progress](#progress) says what
-landed where. Epic `mb-jl8o` tracks every item below as a bead.
+**Status:** `metab --present` and desktop handoff are implemented.
+Native application discovery checks the resolved app’s location and capability marker.
+The remaining root registry, reuse, and command-catalog work stays active under
+`mb-jl8o`. landed where.
+Epic `mb-jl8o` tracks every item below as a bead.
 It assesses what exists and sets the path for one invocation that opens any folder,
 file, or GitHub URL in the native app or a browser, whichever applies.
 It takes a first-release slice out of Phase 3 of the
@@ -162,7 +165,8 @@ and invoke.
 ## Non-Goals
 
 - GitHub Enterprise and other forges: `GH_HOSTNAME` is fixed to github.com, as the
-  [pull request mirror plan](plan-2026-11-02-pr-review-mirror-and-checkout.md) records.
+  [pull request mirror plan](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+  records.
 - Registering the app as the handler for `https://github.com` links.
   Browsers own `https`; the app receives a GitHub URL only when it is sent there.
 - Running `gh auth login`, an installer, or any credential flow from the app.
@@ -237,8 +241,8 @@ that own them.
   `main-tabs.pulls`, `tree.next`, `pulls.open`, and `diff.layout`, and `invoke(id)` runs
   one if its scope and target are live.
   No route lists them, and the
-  [menu primitives plan](plan-2026-08-06-menu-primitives-and-file-actions.md)’s action
-  registry is not built.
+  [menu primitives plan](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)’s
+  action registry is not built.
 - **Push to a page:** `/api/events` carries file-system and capability events to
   anonymous connections; there is no `navigate` event and no client identity.
 - **Parity machinery** ([registry](../../architecture/arch-parity-registry.md)) already
@@ -540,8 +544,8 @@ Questions 1, 2, 5, and 6 are answered; 3 and 4 wait for the owner.
 - [Native macOS app plan](plan-2026-11-10-native-macos-app.md), Phase 3 and 4
 - [Server topology brief](../../research/research-2026-11-10-native-app-server-topology.md)
 - [Open a repository from a Git URL](plan-2026-08-11-open-repo-from-git-url.md) and
-  [pull request mirror and checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md)
-- [Menu primitives and file actions](plan-2026-08-06-menu-primitives-and-file-actions.md)
+  [pull request mirror and checkout](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+- [Menu primitives and file actions](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)
 - [Functional UI and CLI parity](plan-2026-09-10-functional-ui-cli-parity.md)
 - [Publishing the macOS app](plan-2026-11-16-macos-app-publishing.md)
 - `skills/metabrowser/SKILL.md`

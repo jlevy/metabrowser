@@ -653,8 +653,8 @@ Documentation lands with the phase that makes it true, per the documentation pla
 - [Core architecture](../../../metabrowser-architecture.md)
 - [Plugin authoring](../../../plugin-sdk-reference.md) — trust model and discovery
 - [Security policy](../../../../SECURITY.md)
-- [Menu primitives and gated file actions](../active/plan-2026-08-06-menu-primitives-and-file-actions.md)
-- [Trusted-local file editing](../active/plan-2026-07-16-trusted-local-file-editing.md)
+- [Menu primitives and gated file actions](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)
+- [Trusted-local file editing](../paused/plan-2026-07-16-trusted-local-file-editing.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

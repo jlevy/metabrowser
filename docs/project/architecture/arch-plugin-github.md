@@ -7,14 +7,11 @@ record, a pull request’s operational status and merge verdict beside its recor
 Conversation timeline, native stack metadata, the repository’s label set, revision
 snapshots, rendered Markdown diffs, background prefetch, the page’s comparison keep, and
 pull requests beside a served checkout.
-Not built: opening a timeline commit in Metabrowser rather than on GitHub; the rest of
-the
-[merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md),
-whose record still holds its checks and mergeability, and whose Pulls tab reads no
-status and whose pages draw no verdict; and hosted releases and other providers, which
-the
-[GitHub provider plan](../specs/done/plan-2026-08-27-github-provider-and-pull-requests.md)
-leaves to later work.
+Pulls, pull-request pages, and stack rows show readiness from the same operational
+status model. Real-browsing request measurements and tuning remain in the
+[merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md).
+Opening timeline commits locally, hosted releases, and other providers remain
+follow-ups.
 
 GitHub support is the built-in `github` plugin under `builtin_plugins/github/`. It keeps
 a pull request’s **data**, which `gh api` reads into files beside the source, apart from
@@ -26,7 +23,7 @@ The store, its layout, and its locks are in
 service the Changes tab uses is in [Diff Pipeline](arch-diff-pipeline.md).
 The designs come from the
 [Pulls tab plan](../specs/done/plan-2026-10-01-github-pulls-tab.md) and the
-[pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md);
+[pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md);
 what a reader does with them is in
 [Reviewing Pull Requests](../../reference-plugin-github.md).
 
@@ -550,7 +547,7 @@ The provider hands it `ServedPulls` (`served_pull.py`), a `PullRequestSet` that 
   keeps asking every `probe_every_s`. What a probe cannot see is that much later below
   the floor. The same ask keeps the repository’s list probed (see
   [The Catalog](#the-catalog)). The
-  [update cadence plan](../specs/active/plan-2026-11-22-pull-request-update-cadence.md)
+  [update cadence plan](../specs/done/plan-2026-11-22-pull-request-update-cadence.md)
   records the measurements and the design.
 - **One-shot commands:** the CLI fetches a pull request only when it has no usable
   record or its commit URL names a commit only `refs/pull/<n>/head` can bring;
@@ -850,7 +847,7 @@ switches the shown page’s tab without mounting it again; a link to a commit’
 the list opens in place through the shell’s `metabrowser.navigation.openRoute`, as the
 same links in a Markdown file, a commit’s message, and a rendered diff do.
 A modified click on any of them is the browser’s. See
-[In-App Link Resolution](../specs/active/plan-2026-11-26-in-app-link-resolution.md).
+[In-App Link Resolution](../specs/done/plan-2026-11-26-in-app-link-resolution.md).
 A text whose render keeps a `pre[lang="mermaid"]` is drawn as an image on every page,
 through the Markdown plugin’s exported `drawDiagrams` with `isolated: true`
 (`drawTextDiagrams` in `pull-page.js`): the page then loads Metabrowser’s own KPress
@@ -1300,7 +1297,7 @@ The plugin registers three views: `pull-request`, which the shell mounts at `/pu
 ### The Stack Page
 
 A native stack’s page shows the whole stack as one comparison
-([Whole-Stack Review](../specs/active/plan-2026-11-24-stack-review.md#phase-1-the-stack-page-mb-vad1)).
+([Whole-Stack Review](../specs/done/plan-2026-11-24-stack-review.md#phase-1-the-stack-page-mb-vad1)).
 [Stack Comparisons](../../reference-plugin-github.md#stack-comparisons) describes what a
 reader can infer from the combined result.
 `pull_stack.py` holds the rules, and its module docstring states them with the
@@ -1606,7 +1603,7 @@ done here; mb-y0en tracks it, with a way to check a guide before it is published
 ### The Stack’s Guide
 
 A native stack’s guide is the collection carrier of a whole stack
-([Whole-Stack Review](../specs/active/plan-2026-11-24-stack-review.md#phase-3-the-stack-guide-mb-ri96)):
+([Whole-Stack Review](../specs/done/plan-2026-11-24-stack-review.md#phase-3-the-stack-guide-mb-ri96)):
 a top-level `stack-review` block in a member’s description, read by the parser that
 reads a `guided-review` block (`_guide_fence` takes the fence’s name).
 A description may hold one block of each name, and two of either is refused; a block

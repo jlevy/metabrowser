@@ -1662,7 +1662,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   another. A pinned revision, a GitHub repository, or a folder served `--untrusted` shows
   a note and the same actions in place of the inline viewer, which its content policy
   blocks
-  ([the PDF plan](docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+  ([the PDF plan](docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
 
 - **Raw files without an extension:** `/raw` answers a file whose name gives no type by
   its leading bytes where they name one, so a PDF without a `.pdf` extension opens in

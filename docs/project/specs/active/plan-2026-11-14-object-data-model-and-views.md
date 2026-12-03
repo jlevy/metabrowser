@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft. A design direction for review: every item under
+**Status:** Design and first implementation slices are in review.
+`mb-aumr` tracks the revision against main and the open stack.
+The proposed unified model remains in review.
 [Key Decisions](#key-decisions) is open, and nothing here is built.
 
 ## Overview
@@ -267,7 +269,7 @@ validates in two layers, structural and semantic, at one of three maturities: `s
 The registry is general, but only the cache declares contracts in it.
 
 An earlier plan,
-[A Machine-Readable Contract for the API Envelopes](plan-2026-08-30-api-schema-and-contract.md),
+[A Machine-Readable Contract for the API Envelopes](../paused/plan-2026-08-30-api-schema-and-contract.md),
 looked at describing what each route answers.
 It closed one question, that envelopes stay internal, and recommended generating JSON
 Schema from the `TypedDict`s. It set SoftSchema aside for envelopes, on the ground that
@@ -610,8 +612,8 @@ A break in a *core* type a plugin reads is a break in the SDK, and moves
 The collection format’s plans apply this rule to changes it does not name, a required
 field made optional and an entry or a reference widened to a further shape, and record
 each reading for a reviewer to confirm
-([Guided Review Groups](plan-2026-11-24-guided-review-groups.md),
-[Whole-Stack Review](plan-2026-11-24-stack-review.md#open-questions)).
+([Guided Review Groups](../done/plan-2026-11-24-guided-review-groups.md),
+[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#open-questions)).
 
 **How they are validated.**
 
@@ -1610,7 +1612,7 @@ Phase 3 items ship singly.
   Commit Summary, Navigational Row Collections, Folder Views Are Tabs
 - [Plugin Authoring](../../../plugin-sdk-reference.md) and
   [Rendering Large Content](../../../arch-large-content-rendering.md)
-- [A Machine-Readable Contract for the API Envelopes](plan-2026-08-30-api-schema-and-contract.md)
+- [A Machine-Readable Contract for the API Envelopes](../paused/plan-2026-08-30-api-schema-and-contract.md)
   and [Functional UI and CLI Parity](plan-2026-09-10-functional-ui-cli-parity.md)
 - [SoftSchema](https://github.com/jlevy/softschema): its guide and specification
 

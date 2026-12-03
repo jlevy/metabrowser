@@ -5,7 +5,7 @@ plugins, declarative kind classification, the SDK version gate, Python data hook
 adapters, table sources served by the `table` plugin’s routes, and two container kinds,
 directories and patch files.
 Planned: editing through plugins
-([trusted-local editing plan](../specs/active/plan-2026-07-16-trusted-local-file-editing.md)).
+([trusted-local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)).
 Proposed, with no plan yet: archive containers and re-rooting the tree at a container.
 
 Metabrowser shows any file type through plugins.
@@ -297,7 +297,7 @@ Tables inside one file, such as a database’s, are its container children
 file, and hands its source the inner path as the table, so a source’s table ids are its
 address segments and every route but `tables` answers at the table’s address.
 The SQLite source (`builtin_plugins/sqlite/source.py`) answers through reader processes
-([Tabular Data Browsing and Live SQLite](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md),
+([Tabular Data Browsing and Live SQLite](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md),
 The SQLite Source); `tests/test_sqlite_tables.py` checks it, and
 `tests/golden/cli-api-sqlite-tables.tryscript.md` pins its answers.
 The fsqlite store’s source (`builtin_plugins/fsqlite/source.py`) is that source with an
@@ -332,7 +332,7 @@ The built-in `sqlite` plugin claims any SQLite database by a `magic` rule and re
 as a guest: never writing to it or its log, never creating or removing a file beside it,
 never rolling back another process’s journal, and never taking a lock that can refuse
 its owner’s commit. The rules are the plan’s
-([Tabular Data Browsing and Live SQLite](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#the-sqlite-source))
+([Tabular Data Browsing and Live SQLite](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#the-sqlite-source))
 and the measurements behind them are
 [Reading Another Application’s SQLite Database](../../../explorations/sqlite-guest-reads/README.md).
 

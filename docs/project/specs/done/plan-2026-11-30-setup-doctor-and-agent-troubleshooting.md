@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In review.
+**Status:** Native Setup, actionable Doctor output, and log and plugin browsing landed
+in #1000 and #1029, then qualified with CLI 0.16.0 in #1036. `mb-v3ll` retains the
+remaining manual troubleshooting walkthrough on a rebuilt app.
 Epic `mb-u2vd` tracks implementation.
 
 ## Goal
@@ -128,17 +130,18 @@ The CLI and native pieces can be developed independently.
 The guided review follows an issue from startup or a failed operation through diagnosis
 and verification.
 
-- [ ] `mb-o672` Make Doctor’s action and impact clear for each affected capability and
+- [x] `mb-o672` Make Doctor’s action and impact clear for each affected capability and
   expose the context that an agent needs.
-- [ ] `mb-nykv` Consolidate General and Runtime as Setup.
-- [ ] `mb-wbh0` Present the actual Doctor invocation, readable results, and agent
+- [x] `mb-nykv` Consolidate General and Runtime as Setup.
+- [x] `mb-wbh0` Present the actual Doctor invocation, readable results, and agent
   handoff in Check Setup.
-- [ ] `mb-eq0l` Open logs and the built-in plugin directory in Metabrowser.
-- [ ] `mb-v3ll` Update the setup documentation and CLI and skill discovery paths.
-  Exercise the full troubleshooting workflow using the rebuilt development app.
-- [ ] `mb-bb0d` Make native Settings resizable while keeping its frame through pane and
+- [x] `mb-eq0l` Open logs and the built-in plugin directory in Metabrowser.
+- [x] Update the setup documentation and CLI and skill discovery paths.
+- [ ] `mb-v3ll` Exercise the full troubleshooting workflow using the rebuilt development
+  app.
+- [x] `mb-bb0d` Make native Settings resizable while keeping its frame through pane and
   report changes; exercise real AppKit window sizing and scrolling.
-- [ ] `mb-9rcy` Keep path values readable on one line with full selection, copying, and
+- [x] `mb-9rcy` Keep path values readable on one line with full selection, copying, and
   accessibility; exercise long paths at small and large window sizes.
 
 ## Verification and Rollout
@@ -164,8 +167,8 @@ and verification.
 - [macOS Settings and Check Setup](../../../guide-macos-app.md#settings)
 - [CLI architecture](../../architecture/arch-cli.md)
 - [Design system messages](../../../design-system-messages.md)
-- [Opening from the CLI and app](plan-2026-11-17-open-anything-from-cli-and-app.md)
-- [Structured event log](plan-2026-11-19-structured-event-log.md)
+- [Opening from the CLI and app](../active/plan-2026-11-17-open-anything-from-cli-and-app.md)
+- [Structured event log](../active/plan-2026-11-19-structured-event-log.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -29,7 +29,7 @@ The CLI parity mechanism and its route, kind, model, persisted-state, and functi
 aspect checks shipped in v0.10.0. The remaining workstreams are
 [Git status](../active/plan-2026-08-26-git-status-and-working-tree-diffs.md), the
 [repository library](../active/plan-2026-08-11-open-repo-from-git-url.md), and the
-[hosted-review and GitHub provider](plan-2026-08-27-github-provider-and-pull-requests.md).
+[hosted-review and GitHub provider](../archive/plan-2026-08-27-github-provider-and-pull-requests.md).
 This document records the delivered foundation, sequences the v0.12.0 PR-first slice,
 and states how backend work is proved end to end without a browser.
 
@@ -682,7 +682,7 @@ Still open:
 - [CLI parity and golden coverage](../done/plan-2026-08-21-cli-parity-and-golden-coverage.md)
 - [Git status and working-tree diffs](../active/plan-2026-08-26-git-status-and-working-tree-diffs.md)
 - [Repository library and open from a Git URL](../active/plan-2026-08-11-open-repo-from-git-url.md)
-- [Hosted review model and GitHub provider](plan-2026-08-27-github-provider-and-pull-requests.md)
+- [Hosted review model and GitHub provider](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 - [Delivery order review](../../reviews/review-2026-08-27-delivery-order-for-status-cache-and-providers.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 - `tbd guidelines golden-testing-guidelines`

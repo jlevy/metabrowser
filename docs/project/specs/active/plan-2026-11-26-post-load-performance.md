@@ -2,7 +2,9 @@
 
 **Date:** 2026-11-26
 
-**Status:** Active
+**Status:** Active under `mb-ih4a`. The replay-spool cleanup, outbound slot limit, and
+readiness-poll timeout fixes landed.
+Recorder work and measured navigation and fetch improvements remain open.
 
 ## Overview
 

@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, for review.
+**Status:** The update cadence, budgeted refresh lanes, and store refresh are
+implemented, including #761. The real-browsing hour measurement (`mb-mg37`) and probe
+fairness under flood (`mb-yirk`) remain open.
 Bead `mb-sjgl`.
 
 ## Overview
@@ -737,7 +739,7 @@ account check and the bounds on probes.
 
 ## References
 
-- [Plan for Watching GitHub Pull Requests](../done/plan-2026-11-06-pr-watch-and-reconnect.md),
+- [Plan for Watching GitHub Pull Requests](plan-2026-11-06-pr-watch-and-reconnect.md),
   which set today’s 30 s and 60 s cadences.
 - [GitHub Pull Requests](../../architecture/arch-plugin-github.md) and
   [Mirror Acquisition and Refresh](../../architecture/arch-mirror-acquisition-and-refresh.md).

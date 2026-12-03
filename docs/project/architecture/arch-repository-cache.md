@@ -518,7 +518,7 @@ An interrupted run leaves the detached payloads available for the next cleanup t
 finish. The root and its stable lock files remain in place.
 Removing a store keeps any source aliases, which appear dangling until reacquisition.
 Configuration and Open Recent live outside the cache.
-See the [cleanup plan](../specs/active/plan-2026-12-01-cache-cleanup-cli.md).
+See the [cleanup plan](../specs/done/plan-2026-12-01-cache-cleanup-cli.md).
 
 ## Read-Only Cache Routes
 

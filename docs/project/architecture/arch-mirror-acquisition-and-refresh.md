@@ -6,7 +6,7 @@ github.com, clone progress, background refresh with typed outcomes, pin switchin
 ref listing, and explicit object recovery.
 Not built: SSH transport, which the root-argument grammar classifies and acquisition
 refuses, and converting a store between full and overlay, which the
-[pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md#conversions)
+[pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md#conversions)
 leaves to future work.
 
 A **mirror** is a published repository store and the source alias that names it, kept
@@ -153,7 +153,7 @@ checkout the reader named, so the fetch brings only what that checkout lacks.
 Every reader of a store is the same for both modes: the served pin, the batch readers,
 `pull_refs.py`, `update.py`, the freshness window, the fetch lock, and the pull-request
 records. The design and its experiments are in the
-[pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md),
+[pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md),
 and what borrowing means for content trust is in
 [Borrowed Objects](arch-server-and-content.md#borrowed-objects).
 

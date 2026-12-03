@@ -1,8 +1,9 @@
 # Native macOS App Architecture
 
 **Status:** The AppKit and `WKWebView` shell runs from a source build.
-The CLI can hand a target to the app with `metab --present`. A reply identifying the
-window that opened it, host mode, and updates are [planned](#planned).
+The native alpha was qualified against CLI 0.16.0 in #1036. The CLI can hand a target to
+the app with `metab --present`. A reply identifying the window that opened it, host
+mode, and updates are [planned](#planned).
 App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
 The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
 ID signing and notarization.
@@ -800,7 +801,7 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
 
 A page can ask the app to open a file in the app macOS assigns to its type, as the `pdf`
 plugin’s Open does for a PDF, which opens in Preview unless the user chose another
-([the PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+([the PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
 The page asks for a download, which a browser carries out by its own rule for the type,
 and never asks which host it is in.
 

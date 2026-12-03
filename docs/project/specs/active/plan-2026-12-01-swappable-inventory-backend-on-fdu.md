@@ -14,9 +14,10 @@ Phase 1 waits for one fdu release carrying the items named under it, Phase
 The epic is `mb-14ro`.
 
 This plan supersedes
-[Inventory Provider Refactor and fdu Adoption](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
-and [Pluggable Inventory Engine](plan-2026-08-23-pluggable-inventory-engine.md) for
-everything not yet built.
+[Inventory Provider Refactor and fdu Adoption](../archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
+and
+[Pluggable Inventory Engine](../archive/plan-2026-08-23-pluggable-inventory-engine.md)
+for everything not yet built.
 It also supersedes the groundwork plan drafted on 2026-11-30,
 `plan-2026-11-30-fdu-integration-groundwork.md`, which exists only on the unmerged
 branch `claude/mb-groundwork-1-records`. The shipped Phase 1 of the 2026-08-23 plans,
@@ -933,8 +934,9 @@ The fourth, `claude/mb-groundwork-5-typed-503`, is step 0.1.
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md) and the
   [Parity Registry](../../architecture/arch-parity-registry.md)
 - Superseded:
-  [Inventory Provider Refactor and fdu Adoption](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
-  [Pluggable Inventory Engine](plan-2026-08-23-pluggable-inventory-engine.md), and the
+  [Inventory Provider Refactor and fdu Adoption](../archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
+  [Pluggable Inventory Engine](../archive/plan-2026-08-23-pluggable-inventory-engine.md),
+  and the
   [2026-08-23 research](../../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 - The retrospective and its evidence: branch `claude/mb-groundwork-1-records` at
   `c03b53ecf`, under `docs/project/reviews/`

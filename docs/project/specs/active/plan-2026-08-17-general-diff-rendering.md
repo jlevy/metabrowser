@@ -22,7 +22,7 @@ design. Working-tree and index comparisons and their staleness are the
 Broader presets, `/compare/`, and patch anchoring remain outside this delivered subset.
 A stack’s combined comparison, two commits restricted to the files the stack’s layers
 change, is planned in
-[Whole-Stack Review](plan-2026-11-24-stack-review.md#the-combined-comparison).
+[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#the-combined-comparison).
 
 ## Overview
 
@@ -260,7 +260,8 @@ emitted shape and `validate_manifest`, `validate_file_patch`,
 The [repository-library plan](plan-2026-08-11-open-repo-from-git-url.md) owns durable
 Git objects, publication, and worktree materialization; its `mb-jlon` extraction owns
 provider jobs and selected-ref fetching.
-The [GitHub provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md)
+The
+[GitHub provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 owns PR metadata, the bounded PR index, and selected-PR bundles.
 The diff service consumes resolved object IDs and remains independent of how those
 objects arrived.
@@ -461,12 +462,12 @@ sessions (#349): `GET github/pull-rendered-diff`, `diff/markdown_projection.py`,
 The rendered answer keeps the server’s current subject in place: its images load from
 the admitted pair’s image route, and its links to files of the head are their `/view/`
 addresses, which the page keeps only while it shows the head
-([View on branch](plan-2026-11-17-view-on-branch.md)). Each side is parsed once by
-KPress’s own MarkdownIt core, and every top-level block is rendered from its own tokens,
-so a block’s source range is the token map that rendered it; a test checks the joined
-blocks against KPress’s `parse_markdown`. One changed list item or quoted paragraph is
-shown on its own, and changed words are marked by a bounded word diff whose span must
-occur exactly once in the changed source lines.
+([View on branch](../done/plan-2026-11-17-view-on-branch.md)). Each side is parsed once
+by KPress’s own MarkdownIt core, and every top-level block is rendered from its own
+tokens, so a block’s source range is the token map that rendered it; a test checks the
+joined blocks against KPress’s `parse_markdown`. One changed list item or quoted
+paragraph is shown on its own, and changed words are marked by a bounded word diff whose
+span must occur exactly once in the changed source lines.
 Documents past the projection’s budgets, each measured beside its constant in
 `diff/markdown_projection.py`, remain readable only in Source.
 A footnote’s note renders where its definition is written, numbered as the Document view
@@ -586,7 +587,7 @@ markers.
 #### Full File at the Reviewed Revision
 
 **Status:** Superseded on 2026-11-17 by
-[View on branch](plan-2026-11-17-view-on-branch.md).
+[View on branch](../done/plan-2026-11-17-view-on-branch.md).
 The standalone revision page this section specified (`GET github/pull-snapshot`) is
 deleted: a changed file opens at the pull request’s head in the main UI, and the old
 side, a merge base on no branch, has no control.
@@ -621,7 +622,7 @@ flag. The scoped viewer must take its trust policy from the admitted snapshot.
 If the original snapshot is unavailable, show that state instead of resolving a branch
 or reading the live file.
 Read full blobs from the
-[shared Git cache](plan-2026-11-02-pr-review-mirror-and-checkout.md#shared-loading-contract-for-pr-review).
+[shared Git cache](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md#shared-loading-contract-for-pr-review).
 Do not fetch diff patches from GitHub or cache a duplicate copy of the repository.
 
 #### Acceptance

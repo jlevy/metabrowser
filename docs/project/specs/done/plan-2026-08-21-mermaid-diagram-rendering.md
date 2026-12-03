@@ -4,10 +4,12 @@
 
 **Author:** Metabrowser maintainers
 
-**Status:** In progress.
-Tracked by `mb-qz51`. Revised on 2026-11-18 against GitHub’s served renderer and KPress
-0.3.8, which changed four things since the first draft: GitHub now ships Mermaid 12.3.0,
-it draws pan, zoom, and expand controls, it renders `.mmd` and `.mermaid` files, and the
+**Status:** The original Markdown and standalone Mermaid scope shipped in #597 and #616.
+#719 pins the released KPress runtime, and the Chrome tests cover trusted and untrusted
+folders. Markdown Full comparison rendering remains a follow-up under `mb-we29`. Tracked
+by `mb-qz51`. Revised on 2026-11-18 against GitHub’s served renderer and KPress 0.3.8,
+which changed four things since the first draft: GitHub now ships Mermaid 12.3.0, it
+draws pan, zoom, and expand controls, it renders `.mmd` and `.mermaid` files, and the
 documents Metabrowser most often shows from GitHub, a mirror’s and a revision’s, are
 rendered inert, where the first draft rendered nothing.
 
@@ -296,9 +298,9 @@ on GitHub rendering here.
   `diagrams="mermaid"` (jlevy/kpress#80, `mb-1g14`)
 - [x] Draw a pull request’s description and comments’ diagrams as images on a pinned
   revision’s page, through the Markdown plugin’s published host (review A3)
-- [ ] Draw them on a folder’s page served untrusted too, which needs the SDK to say the
+- [x] Draw them on a folder’s page served untrusted too, which needs the SDK to say the
   page’s trust
-- [ ] Return the KPress pin to an exact release once jlevy/kpress#80 is released
+- [x] Return the KPress pin to an exact release once jlevy/kpress#80 is released
 
 ## Testing Strategy
 
@@ -349,7 +351,8 @@ measured and recorded beside `TOTAL_CAP_BYTES`.
 
 - [Mermaid diagram support](../../research/research-2026-08-21-mermaid-diagram-support.md)
   — the August research behind this plan
-- [End-to-end load time](plan-2026-08-21-load-time-performance.md) — the loading tier
+- [End-to-end load time](../active/plan-2026-08-21-load-time-performance.md) — the
+  loading tier
 - [Asset loading tiers](../../architecture/arch-browser-shell.md#asset-loading-tiers)
 - [Inert Markdown](../../architecture/arch-server-and-content.md#inert-markdown) — the
   allowlist and the untrusted page’s CSP

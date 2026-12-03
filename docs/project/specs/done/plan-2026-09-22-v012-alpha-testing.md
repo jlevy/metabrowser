@@ -29,12 +29,12 @@ are closed.
 
 The [thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md) records the initial v0.12
 design. The [Pulls tab](plan-2026-10-01-github-pulls-tab.md) and
-[checkout review](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) plans
-extend its scope with discovery, local checkout comparisons, explicit recovery, and
-optional native-stack metadata.
+[checkout review](plan-2026-11-02-pr-review-mirror-and-checkout.md) plans extend its
+scope with discovery, local checkout comparisons, explicit recovery, and optional
+native-stack metadata.
 The [repository plan](../active/plan-2026-08-11-open-repo-from-git-url.md) and
-[GitHub plan](plan-2026-08-27-github-provider-and-pull-requests.md) are background for
-the foundation it kept.
+[GitHub plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md) are
+background for the foundation it kept.
 This plan owns the testing milestones, the evidence requirements, and the landing
 checklist. Reviews and run results belong on PRs, beads, and QA records, not in this
 procedure. Tooling maintenance, including tbd releases or shortcut cleanup, is not a

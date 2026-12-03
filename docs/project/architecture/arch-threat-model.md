@@ -343,7 +343,7 @@ Each has a bead, and the fix updates this list.
 - [Open Modes: Security Requirements](arch-open-modes.md#security-requirements)
 - [macOS App: The Trust Boundary](arch-macos-app.md#the-trust-boundary)
 - [Plugins: Trust Model and Discovery](../../plugin-sdk-reference.md#trust-model-and-discovery)
-- [The PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)
+- [The PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)
 - [SUPPLY-CHAIN-SECURITY.md](../../../SUPPLY-CHAIN-SECURITY.md)
 
 <!-- This document follows common-doc-guidelines.md.

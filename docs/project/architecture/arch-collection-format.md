@@ -165,13 +165,13 @@ route of its own until a carrier of another kind needs one.
 
 ## Other Carriers
 
-See [Other Carriers](../specs/active/plan-2026-11-24-stack-review.md#other-carriers) for
+See [Other Carriers](../specs/done/plan-2026-11-24-stack-review.md#other-carriers) for
 proposals that extend the collection format.
 
 ### Planned Changes to the Record
 
 See
-[Planned Changes to the Record](../specs/active/plan-2026-11-24-stack-review.md#planned-changes-to-the-record).
+[Planned Changes to the Record](../specs/done/plan-2026-11-24-stack-review.md#planned-changes-to-the-record).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

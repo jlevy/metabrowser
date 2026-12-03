@@ -1,6 +1,7 @@
 # Feature: Diff Presentation
 
-**Status:** Implemented
+**Status:** The shared comparison and guided-review presentation shipped in #871. The
+implementation beads under `mb-s25a` are closed.
 
 Use the same comparison controls for pull requests, stacks, commits, patch files, and
 files cited together in a guided review.

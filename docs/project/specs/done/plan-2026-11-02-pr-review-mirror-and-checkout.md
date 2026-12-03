@@ -1,7 +1,10 @@
 # Plan: Pull-Request Review from a Mirror or an Existing Checkout
 
-**Status:** Overlay acquisition, bounded explicit recovery, and checkout-backed PR
-comparisons are implemented in [#283](https://github.com/jlevy/metabrowser/pull/283) and
+**Status:** Overlay acquisition, checkout-backed pull-request comparisons, and bounded
+recovery are on main.
+Store conversions (`mb-fu5b`) and large-repository deepening (`mb-dqvj`) remain
+follow-ups. comparisons are implemented in
+[#283](https://github.com/jlevy/metabrowser/pull/283) and
 [#288](https://github.com/jlevy/metabrowser/pull/288) and shipped in 0.12.0, published
 on 2026-11-09. The [shared loading contract](#shared-loading-contract-for-pr-review)
 landed after that release, in #346 to #349 on 2026-11-11. [Delivery](#delivery) maps the
@@ -21,12 +24,12 @@ proofs from inferences.
 [Open Decisions for the User](#open-decisions-for-the-user) records the original
 decisions.
 
-This plan extends the [Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md) and
-the [thin-mirror plan](../done/plan-2026-09-23-v012-thin-mirror.md).
+This plan extends the [Pulls tab plan](plan-2026-10-01-github-pulls-tab.md) and the
+[thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md).
 It revised the original
-[alternates decision](../done/plan-2026-10-01-github-pulls-tab.md#local-checkouts), a
-Files changed case, and the store invariant;
-[The Rule This Changes](#the-rule-this-changes) records that design change.
+[alternates decision](plan-2026-10-01-github-pulls-tab.md#local-checkouts), a Files
+changed case, and the store invariant; [The Rule This Changes](#the-rule-this-changes)
+records that design change.
 Current runtime contracts are in
 [Repository Sources and Provider Mirrors](../../architecture/arch-mirror-acquisition-and-refresh.md)
 and [Views, Models, and Routes](../../architecture/arch-views-models-routes.md).
@@ -420,7 +423,7 @@ side-effect free, and validated preparation requests submit work to the loader.
 | Store and Git objects | Admitted repository and store identity, object format, and full object ID. Use the checkout as a lender, with validation and explicit repair when its identity or availability changes. |
 | Snapshot and comparison | Store binding, resolved immutable revisions, comparison policy, and exact path bytes where applicable. Bind the displayed comparison until the reader selects a newer one. |
 | Rendered projection | Snapshot or comparison identity, file side and path, renderer version, options, and trust profile. A bounded, recomputable projection can expire independently of Git objects. |
-| GitHub observations | Repository and provider authorization context, resource, and request variant. Refresh mutable metadata independently of immutable content. See [Coalescing GitHub Reads](../done/plan-2026-10-01-github-pulls-tab.md#coalescing-github-reads). |
+| GitHub observations | Repository and provider authorization context, resource, and request variant. Refresh mutable metadata independently of immutable content. See [Coalescing GitHub Reads](plan-2026-10-01-github-pulls-tab.md#coalescing-github-reads). |
 
 Reuse the refresh coordinator for in-process ownership and the existing source, store,
 and fetch locks for durable writes.
@@ -447,7 +450,7 @@ another still waits, a killed producer, a force-push during load, and a stale re
 that finishes after a newer one.
 
 The
-[rendered file design](plan-2026-08-17-general-diff-rendering.md#rendered-diffs-and-revision-file-links)
+[rendered file design](../active/plan-2026-08-17-general-diff-rendering.md#rendered-diffs-and-revision-file-links)
 defines what the comparison’s immutable sides expose.
 
 ### Open Modes
@@ -623,7 +626,7 @@ That relaxation is item 1 of the decisions, which the owner accepted.
 Three written rules say an overlay is not allowed or read the checkout instead:
 
 - The Pulls tab plan,
-  [Local Checkouts](../done/plan-2026-10-01-github-pulls-tab.md#local-checkouts): “The
+  [Local Checkouts](plan-2026-10-01-github-pulls-tab.md#local-checkouts): “The
   alternates option … is left out at first: a `gc`, a repack, or a move of the user’s
   repository can remove objects the borrowing store depends on, which breaks the rule
   that no object Metabrowser showed is ever lost.”
@@ -1030,8 +1033,8 @@ weighed.
 
 ## References
 
-- [GitHub Pulls Tab for Mirrors and Local Checkouts](../done/plan-2026-10-01-github-pulls-tab.md)
-- [v0.12 Thin Mirror for Git and GitHub Browsing](../done/plan-2026-09-23-v012-thin-mirror.md)
+- [GitHub Pulls Tab for Mirrors and Local Checkouts](plan-2026-10-01-github-pulls-tab.md)
+- [v0.12 Thin Mirror for Git and GitHub Browsing](plan-2026-09-23-v012-thin-mirror.md)
 - [Repository Sources and Provider Mirrors](../../architecture/arch-mirror-acquisition-and-refresh.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 - Git: `gitrepository-layout` (`objects/info/alternates`, `shallow`), `git-fetch`

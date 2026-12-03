@@ -3,7 +3,7 @@
 **Status:** Built, in `server.py`, `paths_safe.py`, `http_caching.py`,
 `capabilities.py`, and `inert_html.py`. Planned: write routes; `--allow-edits` publishes
 the `mutations` capability, and no route consumes it yet
-([trusted-local editing plan](../specs/active/plan-2026-07-16-trusted-local-file-editing.md)).
+([trusted-local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)).
 
 The server is a Starlette application that serves one subject, a folder or a pinned Git
 revision, to a browser on the same machine.

@@ -4,8 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In progress (epic `mb-zuiq`: `mb-h91v` upgrade, `mb-znlo` SoftSchema API,
-`mb-ibo7` plugin). The plugin depends on a released upstream collection API. Research:
+**Status:** Filesystem and pinned-revision collection tables shipped in #915 and #937.
+Schema-first discovery, disk-backed paging, operations, and large-data work remain
+active under `mb-zuiq`. `mb-ibo7` plugin).
+The plugin depends on a released upstream collection API. Research:
 [Tables Over Folders of SoftSchema Records](../../research/research-2026-11-26-softschema-collection-tables.md).
 
 ## Overview
@@ -136,7 +138,7 @@ The facts that shape this plan:
   What is missing is a source over a folder: `open_table_source` resolves one file and
   classifies it, and no kind can match a directory.
 - **The tabular plan left this open**
-  ([plan-2026-11-19-tabular-data-and-live-sqlite.md](plan-2026-11-19-tabular-data-and-live-sqlite.md#open-questions)):
+  ([plan-2026-11-19-tabular-data-and-live-sqlite.md](../done/plan-2026-11-19-tabular-data-and-live-sqlite.md#open-questions)):
   “the open question is the kind rule and the cost of reading every file.”
   This plan answers the kind rule with a folder offer, and the cost with the index.
 
@@ -696,7 +698,7 @@ work per page and efficient changes to individual rows.
 ### Phase 5: Tables over Cached Git Revisions
 
 The
-[Directory Content for Plugins plan](plan-2026-11-30-directory-content-for-plugins.md)
+[Directory Content for Plugins plan](../done/plan-2026-11-30-directory-content-for-plugins.md)
 defines the shared directory provider, folder view selection, and SoftSchema integration
 for this phase.
 
@@ -784,7 +786,7 @@ built-in manifest.
 - [Paraverse](https://github.com/jlevy/paraverse) `db/src/paraverse_graph/`:
   `schemas.py`, `web/js/table.js`, `web/js/record.js`, and its
   [browser plan](https://github.com/jlevy/paraverse/blob/main/docs/project/specs/done/plan-2026-10-24-kb-browser.md)
-- [Tabular data plan](plan-2026-11-19-tabular-data-and-live-sqlite.md) and
+- [Tabular data plan](../done/plan-2026-11-19-tabular-data-and-live-sqlite.md) and
   [object data model plan](plan-2026-11-14-object-data-model-and-views.md)
 - [Plugin System](../../architecture/arch-plugin-system.md),
   [Parity Registry](../../architecture/arch-parity-registry.md)

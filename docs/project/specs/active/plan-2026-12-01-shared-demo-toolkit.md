@@ -2,7 +2,9 @@
 
 **Date:** 2026-12-01
 
-**Status:** Draft
+**Status:** Metabrowser’s CLI and native capture paths use the vidtk preview through the
+adapter landed in #1016 and updated in #1035 and #1038. A published toolkit release,
+shared hosting checks, and the remaining consumer migration stay in progress.
 
 ## Overview
 

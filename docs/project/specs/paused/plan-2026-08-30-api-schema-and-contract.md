@@ -4,8 +4,9 @@
 
 **Author:** Joshua Levy (with LLM assistance)
 
-**Status:** Draft. The gating decision is closed: the envelopes stay internal.
-No phase has started; epic `mb-xzb1` tracks each phase as a bead.
+**Status:** The internal-envelope decision is settled.
+Schema generation, `/api/schema`, and strict declaration checks remain paused under
+`mb-xzb1`. No phase has started; epic `mb-xzb1` tracks each phase as a bead.
 
 ## The Gap
 
@@ -128,8 +129,9 @@ noticing.
 ### Why not SoftSchema
 
 SoftSchema is for durable records — written now, read by a later release, which is why
-the [repository cache](plan-2026-08-11-open-repo-from-git-url.md) adopts it for identity
-and state. An envelope is produced and consumed by one artifact in one request.
+the [repository cache](../active/plan-2026-08-11-open-repo-from-git-url.md) adopts it
+for identity and state.
+An envelope is produced and consumed by one artifact in one request.
 
 ## Phases
 

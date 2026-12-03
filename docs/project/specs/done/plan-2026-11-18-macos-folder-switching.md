@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In implementation, as a stack of four pull requests.
+**Status:** The core folder switcher shipped in #578. Relaunch ordering, controller
+lifetime, app-level checks, and window event naming remain tracked as follow-ups.
 Epic `mb-32yq` tracks it.
 The design follows a survey of `origin/main` at `a1100bca6`; the open questions at the
 end took their recommended answers, under Decisions.
@@ -458,8 +459,8 @@ recommended answer:
 
 ## References
 
-- Plans: [Native macOS app](plan-2026-11-10-native-macos-app.md), whose Phase 2 and
-  Phase 4 this plan builds on.
+- Plans: [Native macOS app](../active/plan-2026-11-10-native-macos-app.md), whose Phase
+  2 and Phase 4 this plan builds on.
 - Research:
   [Server Topology, Lifecycle, and Agent Handoff](../../research/research-2026-11-10-native-app-server-topology.md)
 - Architecture: [The macOS app](../../architecture/arch-macos-app.md),

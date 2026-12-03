@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-02
 
-**Status:** In review.
+**Status:** In review in [#1034](https://github.com/jlevy/metabrowser/pull/1034). The
+plan-status and bead reconciliation is a separate review layer above it.
 
 ## Overview
 
@@ -13,7 +14,7 @@ design, and put workflows, formats, and implementation details where each reader
 find them.
 
 The earlier
-[documentation reorganization](plan-2026-11-14-documentation-from-first-principles.md)
+[documentation reorganization](../done/plan-2026-11-14-documentation-from-first-principles.md)
 established one owner per fact, link checks, and stable paths.
 Keep those rules.
 Reassign material by audience, ownership, and what causes it to change.

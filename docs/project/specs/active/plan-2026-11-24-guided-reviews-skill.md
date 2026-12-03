@@ -4,12 +4,14 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 in progress; bead `mb-uqwl`. The skill’s **Write a Guided Review**
+**Status:** The publication and readback workflow shipped in #785, #841, and #848.
+`mb-uqwl` remains active for checking a draft guide before publication and for the
+remaining handoff documentation.
 section shipped in #785, with the block skeleton and the recipes to publish, confirm,
 and refresh a guide; the check route and its recipes, the handoff line, and the
 person-facing guide remain.
-[Whole-Stack Review](plan-2026-11-24-stack-review.md) plans the section’s later changes:
-shorter guides, Markdown notes, more reference kinds, and a stack’s guide
+[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md) plans the section’s later
+changes: shorter guides, Markdown notes, more reference kinds, and a stack’s guide
 ([What Other Plans Change](#what-other-plans-change)).
 
 ## Overview
@@ -152,11 +154,11 @@ The skill’s later changes belong to the plans that make them:
 
 | Section of the skill | Change | Plan |
 | --- | --- | --- |
-| **Write a Guided Review**: what a guide covers, and the refresh recipe | Concise guides: a summary of the end state opening the description, one step for each area of change and for each concern with something to say, either all steps grouped or all steps standalone, notes of one to three sentences, no every-file rule, a stacked layer’s place in one line (`mb-mxcm`) | [Whole-Stack Review](plan-2026-11-24-stack-review.md#phase-0-concise-guides-mb-mxcm-mb-kkib) |
+| **Write a Guided Review**: what a guide covers, and the refresh recipe | Concise guides: a summary of the end state opening the description, one step for each area of change and for each concern with something to say, either all steps grouped or all steps standalone, notes of one to three sentences, no every-file rule, a stacked layer’s place in one line (`mb-mxcm`) | [Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#phase-0-concise-guides-mb-mxcm-mb-kkib) |
 | **Write a Guided Review**: the paragraph on plain text | Notes are Markdown, rendered inert; titles stay plain (`mb-kkib`) | The same phase |
-| **Write a Guided Review**: the groups and the rationale step | On #807 (`mb-szxu`) | [Guided Review Groups](plan-2026-11-24-guided-review-groups.md) |
-| **Write the Block**: the reference rules | A pull request, a file as a pull request changes it, and a commit (`mb-9dmv`) | [Whole-Stack Review](plan-2026-11-24-stack-review.md#phase-2-reference-kinds-mb-9dmv) |
-| **Route the Task**, and a new **Write a Stack Guide** | A stack’s guide in a `stack-review` block, with its template and recipe (`mb-ri96`) | [Whole-Stack Review](plan-2026-11-24-stack-review.md#phase-3-the-stack-guide-mb-ri96) |
+| **Write a Guided Review**: the groups and the rationale step | On #807 (`mb-szxu`) | [Guided Review Groups](../done/plan-2026-11-24-guided-review-groups.md) |
+| **Write the Block**: the reference rules | A pull request, a file as a pull request changes it, and a commit (`mb-9dmv`) | [Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#phase-2-reference-kinds-mb-9dmv) |
+| **Route the Task**, and a new **Write a Stack Guide** | A stack’s guide in a `stack-review` block, with its template and recipe (`mb-ri96`) | [Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#phase-3-the-stack-guide-mb-ri96) |
 
 This plan keeps the check, its recipes, the person-facing guide, and the handoff line.
 
@@ -229,7 +231,7 @@ for an unreleased route.
   description file the agent will publish, so it also confirms there is exactly one
   block?
 - Should the check also read a `stack-review` block, against the stack’s comparison,
-  once [Whole-Stack Review](plan-2026-11-24-stack-review.md) builds one?
+  once [Whole-Stack Review](../done/plan-2026-11-24-stack-review.md) builds one?
 
 ## References
 
@@ -239,8 +241,8 @@ for an unreleased route.
 - `src/metabrowser/builtin_plugins/github/guided_review.py` (`parse_guide`, `MAX_ITEMS`,
   `MAX_REFERENCES`)
 - #677 (guided reviews) and #679 (the collection format’s research)
-- [Whole-Stack Review](plan-2026-11-24-stack-review.md) and
-  [Guided Review Groups](plan-2026-11-24-guided-review-groups.md)
+- [Whole-Stack Review](../done/plan-2026-11-24-stack-review.md) and
+  [Guided Review Groups](../done/plan-2026-11-24-guided-review-groups.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -4,8 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved 2026-11-26 from the owner’s request; in implementation on a pull
-request stacked on #891.
+**Status:** The link preview card and its prefetch behavior shipped in #912. Escape
+handling and links to folders without a trailing slash remain tracked in `mb-7oll` and
+`mb-apfx`. request stacked on #891.
 
 ## Overview
 

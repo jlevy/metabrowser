@@ -22,7 +22,7 @@ Read: the
 the
 [repository-library plan](../specs/active/plan-2026-08-11-open-repo-from-git-url.md),
 the
-[GitHub provider plan](../specs/done/plan-2026-08-27-github-provider-and-pull-requests.md),
+[GitHub provider plan](../specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md),
 the [HTML trust plan](../specs/done/plan-2026-08-06-html-rendering-and-trust-model.md),
 [Git and comparison sources](../architecture/arch-git.md), the bead graph, the `f46bc26`
 diff, the pre-revision plan at `3d04a78`, and the shipped code in
@@ -291,7 +291,7 @@ reclamation rule is how a cache silently becomes the largest directory in a home
 327–351). The provider store does not apply its own lesson: `objects/` accumulates one
 immutable snapshot per observed change of every fetched resource, `manifests/` one file
 per refresh, forever
-([provider plan](../specs/done/plan-2026-08-27-github-provider-and-pull-requests.md)
+([provider plan](../specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 lines 266–307), and the only stated removal is entry-level explicit purge (lines
 425–428). Old manifests are never superseded-and-swept, and nothing defines which
 snapshots are still referenced.
@@ -496,7 +496,7 @@ Recorded so the next reviewer does not repeat the work:
 
 - [Git status and working-tree diffs](../specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md)
 - [Repository library and open from a Git URL](../specs/active/plan-2026-08-11-open-repo-from-git-url.md)
-- [GitHub provider — content model, acquisition, and pull requests](../specs/done/plan-2026-08-27-github-provider-and-pull-requests.md)
+- [GitHub provider — content model, acquisition, and pull requests](../specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 - [HTML rendering and an explicit content-trust model](../specs/done/plan-2026-08-06-html-rendering-and-trust-model.md)
 - [Git and comparison sources](../architecture/arch-git.md)
 - [Delivery order for Git status, the repository cache, and providers](review-2026-08-27-delivery-order-for-status-cache-and-providers.md)

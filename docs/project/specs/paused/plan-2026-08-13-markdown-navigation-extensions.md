@@ -4,7 +4,9 @@
 
 **Author:** Metabrowser maintainers
 
-**Status:** Partly delivered.
+**Status:** Baseline link navigation and source-line fragments shipped.
+Reserved query keys, alias lookup, mounted roots, and the navigation graph remain paused
+and tracked in beads.
 Configured static-site adapters, verified GitHub URL localization, bounded Obsidian
 transclusion, and source-view line locations are implemented.
 Line locations shipped as GitHub-style `#L` fragments (#235 and #239, on `main` through
@@ -19,7 +21,7 @@ Remaining work includes:
 - **Explicit mounted roots** (`mb-hvze`) — multi-repository and cross-vault navigation.
 - **Graph analysis** (`mb-614c`) — a bounded server route backed by a KPress-owned
   intent manifest, as described in
-  [functional UI parity](plan-2026-09-10-functional-ui-cli-parity.md).
+  [functional UI parity](../active/plan-2026-09-10-functional-ui-cli-parity.md).
 
 The reserved `_mb_` namespace is still carried verbatim with no key interpreted;
 `mb-npkt` implements the codec split when a feature first needs a reserved key.
@@ -137,9 +139,9 @@ Acceptance criteria:
 
 **Status:** Implemented with bounded Git metadata discovery, pure URL localization, and
 rendered-link integration coverage.
-[In-App Link Resolution](plan-2026-11-26-in-app-link-resolution.md) widens it to the
-repository root, pull requests, commits, and the pull request list, and to every surface
-that shows authored text, in `static/repository-links.js`.
+[In-App Link Resolution](../done/plan-2026-11-26-in-app-link-resolution.md) widens it to
+the repository root, pull requests, commits, and the pull request list, and to every
+surface that shows authored text, in `static/repository-links.js`.
 
 Absolute `https://github.com/<owner>/<repo>/blob/...` and `/tree/...` links become local
 only when their host and repository match the mounted Git context.

@@ -1,6 +1,8 @@
 # Shared Values, Tree, and Source Views for Structured Data
 
-**Status:** In progress, November 2026. This is follow-up work to
+**Status:** The shared Values, Tree, and Source views and their source links landed in
+#967 and #978. Comparison integration, collection rendering, and larger-data work remain
+active under `mb-wb0x`.
 [SoftSchema Collection Tables](plan-2026-11-26-softschema-collection-tables.md).
 The collection preview can ship independently.
 

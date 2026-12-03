@@ -4,8 +4,10 @@
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
-**Status:** Superseded on 2026-12-01 by
-[Rebuild the Swappable Inventory Backend on fdu](plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+**Status:** Superseded by the December 1 Swappable Inventory Backend plan.
+The Python provider contract and the measurements below are historical evidence.
+Outstanding provider work remains tracked in beads.
+[Rebuild the Swappable Inventory Backend on fdu](../active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
 for everything not yet built; the text below is the plan as it was.
 Phase 1 and Checkpoint 2B shipped in v0.10.0 through #74, #99, and #101; Checkpoint 2A
 was measured. Checkpoints 2C and 2D (`mb-hej8`) have not started: Python is the only
@@ -574,7 +576,7 @@ Two Phase 2 optimizations remain measurement-gated:
 - [fdu and Metabrowser inventory-engine alignment](../../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 - [State and delivery](../../architecture/arch-live-delivery.md)
 - [File Rollup Format](../../architecture/file-rollup-format/file-rollup-format.md)
-- [End-to-end load time](plan-2026-08-21-load-time-performance.md)
+- [End-to-end load time](../active/plan-2026-08-21-load-time-performance.md)
 - [Metabrowser performance loop](../../../../explorations/performance-loop/README.md)
 - [fdu pull request 44](https://github.com/jlevy/fdu/pull/44)
 - [fdu pull request 47](https://github.com/jlevy/fdu/pull/47)

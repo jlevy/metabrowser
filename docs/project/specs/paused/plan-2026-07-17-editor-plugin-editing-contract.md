@@ -4,7 +4,8 @@
 
 **Author:** Metabrowser maintainers
 
-**Status:** Draft. Nothing is implemented: plugins declare views only, and the
+**Status:** The editor lifecycle and write contract remain unimplemented.
+The paused design stays with `mb-i80r`.
 [trusted-local editing plan](plan-2026-07-16-trusted-local-file-editing.md) owns the
 mutation workflow this contract builds on.
 

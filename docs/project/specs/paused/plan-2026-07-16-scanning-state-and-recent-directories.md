@@ -4,11 +4,13 @@
 
 **Author:** Metabrowser maintainers
 
-**Status:** Partly implemented; recent-directory items remain planned (`mb-f42e`).
+**Status:** Scan progress, pending directory totals, and Recent file updates are
+implemented. Adding recently modified directories to Recent remains paused under
+`mb-f42e`. App and CLI Open Recent track recently opened roots separately.
 
 Inventory lifecycle and coverage, bounded Recent counts, and pending directory
 aggregates are implemented, under the
-[inventory provider contract](plan-2026-08-23-pluggable-inventory-engine.md).
+[inventory provider contract](../archive/plan-2026-08-23-pluggable-inventory-engine.md).
 `/api/index/progress` reports scan status, indexed and maximum file counts, truncation,
 and completion. Tree ages represent the newest descendant; the Recent API still returns
 file leaves, with ancestor directories used only for presentation.
@@ -19,7 +21,7 @@ directories inside one served root, as the Recent tab and `/api/recent` list the
 The list of recently opened folders and repositories, which File > Open Recent in the
 macOS app and `metab --recent` show, is a different thing with its own store:
 [Recent Targets](../../architecture/arch-recent-targets.md), planned in the
-[native macOS app plan](plan-2026-11-10-native-macos-app.md#phase-4-recent-targets-the-switcher-and-the-mcp-adapter).
+[native macOS app plan](../active/plan-2026-11-10-native-macos-app.md#phase-4-recent-targets-the-switcher-and-the-mcp-adapter).
 Nothing in this plan decided or built it.
 
 ## Overview
@@ -125,7 +127,7 @@ directories.
 ## References
 
 - [Core architecture](../../../metabrowser-architecture.md)
-- [Quick file finder and search providers](plan-2026-07-17-scalable-file-search.md)
+- [Quick file finder and search providers](../active/plan-2026-07-17-scalable-file-search.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

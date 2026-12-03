@@ -4,8 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In review.
-Bead `mb-hl2i`, under the 0.13 release epic `mb-wzsl`, tracks this design; each
+**Status:** The app has an ad hoc release rehearsal and the alpha was qualified against
+CLI 0.16.0 in #1036. Signed distribution, notarization, and the release workflow remain
+open. Bead `mb-hl2i`, under the 0.13 release epic `mb-wzsl`, tracks this design; each
 agent-implementable step below is a bead under it.
 It details the open items of `mb-e9fm` (Developer ID signing, notarization, a DMG, and a
 Homebrew cask) in the [native macOS app plan](plan-2026-11-10-native-macos-app.md).

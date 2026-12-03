@@ -4,8 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Implemented on branch `claude/stoic-dijkstra-iyonj6`, in review.
-Epic `mb-h7f9` tracks it.
+**Status:** Lean recognition, source and diff rendering, and the language recipe shipped
+in #860. The upstream Lean fence and future Docs proposal remain tracked in `mb-upj9`
+and `mb-k8jw`. Epic `mb-h7f9` tracks it.
 
 ## Overview
 

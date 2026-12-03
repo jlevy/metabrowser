@@ -482,7 +482,7 @@ verifies that every row resolves to a provider-parametrized test in
 - [Live Delivery](arch-live-delivery.md): what the application does with `changes()`
 - [Engine Performance Model](../../arch-engine-performance-model.md): measurement
   discipline
-- [Pluggable inventory engine](../specs/active/plan-2026-08-23-pluggable-inventory-engine.md)
+- [Pluggable inventory engine](../specs/archive/plan-2026-08-23-pluggable-inventory-engine.md)
 - [fdu and Metabrowser inventory-engine alignment](../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 
 <!-- This document follows common-doc-guidelines.md.

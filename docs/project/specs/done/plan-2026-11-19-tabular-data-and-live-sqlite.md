@@ -4,7 +4,11 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved and in progress.
+**Status:** The shared grid, CSV/TSV and SQLite sources, record-list tables, and live
+table updates are on main.
+#617, #649, #678, and #805 record the implementation and refinement.
+The linked follow-ups cover provider lifecycle, grid convergence, and remaining
+file-size and reload cases.
 On 2026-11-20 the owner directed implementation, adopting each Key Decision’s
 recommendation as written;
 [Decision 12](#decision-12-where-a-record-list-gets-its-table) may be revisited before
@@ -138,7 +142,7 @@ contract. The approach for reading live databases follows the SQLite research in
   SQLite does not conflict with that rule: Python’s `sqlite3` is in the standard library
   and the repository already depends on it.
 - **The object data model draft**
-  ([Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md))
+  ([Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md))
   proposes a collection envelope (`rows`, `next_after`, `complete`, `truncated`,
   `generation`) and a shared list host with windowing and an arrival rule.
   This plan adopts the envelope spelling and the arrival rule so the two converge.
@@ -1468,7 +1472,7 @@ The SDK version bump in Phase 1 is a hard gate for installed plugins, as intende
   [backup API](https://sqlite.org/backup.html),
   [security](https://sqlite.org/security.html),
   [How To Corrupt](https://sqlite.org/howtocorrupt.html) (section 2.2, POSIX locks)
-- [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md)
+- [Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md)
 - [Plugin System](../../architecture/arch-plugin-system.md),
   [Live Delivery](../../architecture/arch-live-delivery.md),
   [Parity Registry](../../architecture/arch-parity-registry.md)

@@ -278,7 +278,7 @@ It carries out “in local mode, … the cache layers are still the same as mirr
 local branches are what it adds.
 Fetching into Metabrowser’s own store is safe to repeat, so how often is a matter of
 cost alone
-([Metabrowser’s Own Stores](../specs/active/plan-2026-11-22-pull-request-update-cadence.md#metabrowsers-own-stores)).
+([Metabrowser’s Own Stores](../specs/done/plan-2026-11-22-pull-request-update-cadence.md#metabrowsers-own-stores)).
 
 - **The store** is the cache’s store for the address the checkout’s `origin` remote
   names, the one `metab <URL> --checkout <folder>` would make: an overlay with the
@@ -464,7 +464,7 @@ a folder below a repository’s root.
 - **Git decides, through the process boundary, and its answer is checked.** Discovery is
   `git rev-parse` run by `git/process.py`, never a walk for a `.git` marker.
   A planted `.git` is the attack that
-  [Finding the Checkout](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
+  [Finding the Checkout](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
   records: one under any directory can name any repository as its `origin`.
 - **The root holds its own `.git`.** Asking Git does not close that attack alone,
   because a planted repository’s `core.worktree` makes Git report a root above it, which
@@ -771,8 +771,8 @@ A pull request that builds a part updates its row.
 - [Server and Content](arch-server-and-content.md)
 - [GitHub Pull Requests](arch-plugin-github.md)
 - [macOS App](arch-macos-app.md)
-- [The pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md)
-- [The View on branch plan](../specs/active/plan-2026-11-17-view-on-branch.md)
+- [The pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+- [The View on branch plan](../specs/done/plan-2026-11-17-view-on-branch.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

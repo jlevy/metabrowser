@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, awaiting the owner’s answers to the eleven Key Decisions below.
+**Status:** The plugin loader and source trust work are in progress under `mb-xbw3`. The
+remaining design decisions and the SDK, registry, and execution work stay open.
 Epic `mb-xbw3` tracks every item as a bead.
 No product code is changed.
 The worker spike ran under kernel confinement on Linux and macOS. The Linux spike also

@@ -4,7 +4,8 @@
 
 **Author:** Metabrowser maintainers
 
-**Status:** Mutation workflow planned; startup capability gate implemented.
+**Status:** The trusted-local startup gate is implemented.
+Rename, move, trash, and editing are paused under `mb-wcb0`.
 
 `--allow-edits` and `METAB_ALLOW_EDITS` already publish the mutations capability
 (`capabilities.py`, #209). No built-in write route consumes it.

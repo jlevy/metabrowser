@@ -42,7 +42,7 @@ localization, and bounded note transclusion shipped with it; see the
 [delivered plan](../specs/done/plan-2026-08-13-markdown-link-navigation.md).
 What this record still informs is unbuilt: source-line location targets, metadata-alias
 lookup, multi-root navigation, backlinks, and graph analysis, tracked on the
-[extensions plan](../specs/active/plan-2026-08-13-markdown-navigation-extensions.md).
+[extensions plan](../specs/paused/plan-2026-08-13-markdown-navigation-extensions.md).
 
 ## Questions Answered
 

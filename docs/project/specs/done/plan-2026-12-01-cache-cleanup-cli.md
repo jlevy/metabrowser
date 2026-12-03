@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Design reviewed.
+**Status:** The cache inventory, cleanup plan, and explicit apply landed in #1018 and
+shipped in CLI 0.16.0. The merged PR includes CLI goldens and cache lease, recovery, and
+deletion invariants.
 Implementation is in progress under `mb-6kg8`.
 
 ## Overview
@@ -44,7 +46,7 @@ The store holds a bare Git database, provider manifests, and computed change siz
 Some stores borrow objects from a checkout.
 The cache also holds abandoned staging work and plugin results.
 See [Repository Cache](../../architecture/arch-repository-cache.md) and the
-[thin-mirror plan](../done/plan-2026-09-23-v012-thin-mirror.md).
+[thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md).
 
 The home, alias, store, fetch, and staging locks coordinate writers.
 Published stores have lockless readers because publishing and fetching preserve their
@@ -293,19 +295,19 @@ There is no server-side mutation path.
 
 ### Phase 1. Ship Audit and Explicit Cleanup Together
 
-- [ ] Add the shared inventory and local CLI modes.
+- [x] Add the shared inventory and local CLI modes.
   Register mode applicability in `cli/main.py`, reuse the existing storage-root and
   record helpers, and cover command help and precedence.
-- [ ] Add the shared and exclusive lease and layout admission.
+- [x] Add the shared and exclusive lease and layout admission.
   Wire store subjects, readers, writers, and plugin cache consumers to the lifetime of
   their cache access.
-- [ ] Implement verified plans and restartable removal.
+- [x] Implement verified plans and restartable removal.
   Preserve the lock identities during whole cleanup and check both mutual exclusion and
   no-follow traversal.
-- [ ] Add CLI golden sessions and focused process and filesystem invariants.
+- [x] Add CLI golden sessions and focused process and filesystem invariants.
   Document the commands and upgrade in the command-line guide and cache architecture,
   and add the changelog fragment.
-- [ ] Add the recipes below to the shipped Metabrowser skill and the operator’s macOS
+- [x] Add the recipes below to the shipped Metabrowser skill and the operator’s macOS
   disk-reclamation skill in their respective sources.
   Run `make verify` for handoff.
 

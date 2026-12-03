@@ -4,8 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 implemented (bead `mb-df0r`, with `mb-ns7s` for the plugin and SDK,
-`mb-hwyo` for the app’s bridge, and `mb-klkl` for verification).
+**Status:** The PDF plugin, the native open action, and the link policy landed in #799,
+#800, #804, and #808. The cross-browser and app verification (`mb-klkl`) remains open.
+The wider default-link effort stays tracked separately (`mb-8nnc`). `mb-hwyo` for the
+app’s bridge, and `mb-klkl` for verification).
 Phase 2 planned: the owner’s decisions of 2026-11-24 are in
 [Decisions for Phase 2](#decisions-for-phase-2), and its two policy changes wait for the
 threat model (`mb-31vb`).
@@ -50,8 +52,8 @@ The page never asks which host it is in.
   (`sips`, `qlmanage`, `pdftoppm`); Phase 1’s card shows the name and size, and Phase 2
   adds a server-rendered preview.
 - **A generic action registry.** Per-file actions belong to the action menu of the
-  [menu primitives plan](plan-2026-08-06-menu-primitives-and-file-actions.md) (Phase 1,
-  `mb-ojvf`), which is not built.
+  [menu primitives plan](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)
+  (Phase 1, `mb-ojvf`), which is not built.
   The plugin draws its own controls inside its view until then.
 - **Opening a file from a browser in a native app.** No web API launches a native
   handler; see [Options Considered](#options-considered).
@@ -510,8 +512,8 @@ descriptor.
 ## References
 
 - Bead `mb-df0r`: the survey, measurements, and options
-- [Menu primitives and file actions](plan-2026-08-06-menu-primitives-and-file-actions.md)
-- [Opening anything from the CLI and the app](plan-2026-11-17-open-anything-from-cli-and-app.md)
+- [Menu primitives and file actions](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)
+- [Opening anything from the CLI and the app](../active/plan-2026-11-17-open-anything-from-cli-and-app.md)
 - [Rendering large content](../../../arch-large-content-rendering.md)
 - [Plugin system](../../architecture/arch-plugin-system.md) and
   [Parity Registry](../../architecture/arch-parity-registry.md)

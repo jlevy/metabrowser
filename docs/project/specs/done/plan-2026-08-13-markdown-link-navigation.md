@@ -33,7 +33,7 @@ fixtures.
 Static-site routing, GitHub remote-URL localization, backlinks, graph features,
 and note transclusion were originally deferred from this baseline.
 Their later delivery, retired interfaces, and remaining scope belong to the
-[Markdown navigation extensions plan](../active/plan-2026-08-13-markdown-navigation-extensions.md);
+[Markdown navigation extensions plan](../paused/plan-2026-08-13-markdown-navigation-extensions.md);
 this completion status does not assert that every later extension is finished.
 
 ## Goals
@@ -540,7 +540,7 @@ change baseline semantics silently.
 
 These are separate features after the baseline, not unresolved acceptance work.
 The
-[future Markdown navigation extensions plan](../active/plan-2026-08-13-markdown-navigation-extensions.md)
+[future Markdown navigation extensions plan](../paused/plan-2026-08-13-markdown-navigation-extensions.md)
 maps their beads, preserved seams, and activation requirements.
 
 ## Open Questions

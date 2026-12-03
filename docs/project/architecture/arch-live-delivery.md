@@ -147,7 +147,7 @@ does through its `-wal`. So a view that shows a live file registers that file on
 page’s own connection, and hears of a change on the stream it already holds rather than
 on a second one: a browser opens six connections to a host, and a stream per view would
 spend them
-([Decision 4](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-4-how-an-open-file-learns-it-changed)).
+([Decision 4](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-4-how-an-open-file-learns-it-changed)).
 
 - **The connection.** `snapshot_and_attach` gives each connection an id, which its
   `fs.snapshot` carries as its first key; the browser compares two snapshots without it,

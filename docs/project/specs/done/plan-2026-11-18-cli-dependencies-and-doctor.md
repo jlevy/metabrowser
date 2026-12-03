@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 (the versioning contract) shipped in jlevy/metabrowser#590. Phases 2
+**Status:** The versioning, dependency checks, and Doctor phases shipped in #590 and
+#596. Later work on the native Setup and Check Setup surfaces has its own plan.
 and 3 are in the pull request that checks them off below, on top of the GitHub status
 check (`mb-si2g`, jlevy/metabrowser#581). The checks Phase 2 did not build, and why, are
 under [What Phase 2 Built](#what-phase-2-built).
@@ -437,9 +438,9 @@ Each is a proposal until the owner decides it.
 
 ## References
 
-- [Native macOS app](plan-2026-11-10-native-macos-app.md) and
-  [publishing the macOS app](plan-2026-11-16-macos-app-publishing.md)
-- [Opening anything from the CLI and the app](plan-2026-11-17-open-anything-from-cli-and-app.md),
+- [Native macOS app](../active/plan-2026-11-10-native-macos-app.md) and
+  [publishing the macOS app](../active/plan-2026-11-16-macos-app-publishing.md)
+- [Opening anything from the CLI and the app](../active/plan-2026-11-17-open-anything-from-cli-and-app.md),
   whose Sign-In section jlevy/metabrowser#581 implements
 - [macOS app architecture](../../architecture/arch-macos-app.md)
 - [Publishing](../../../dev-publishing.md) and

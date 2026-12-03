@@ -4,7 +4,9 @@
 
 **Author:** Drafted with LLM assistance for the project owner’s review
 
-**Status:** Implemented in review: layers 0 to 6 are open as one stack.
+**Status:** The readiness model and all seven implementation layers are on main,
+including #886. Phase 3’s real-browsing workload and GitHub-request tuning remain in
+progress under `mb-om2v` and `mb-3i1s`.
 
 Epic `mb-u16j`; Phase 1 is `mb-pcvm` and Phase 2 is `mb-ntnz`, built as one stack (see
 [Implementation Plan](#implementation-plan)); Phase 3, `mb-om2v`, follows it.
@@ -444,9 +446,10 @@ For the record:
 - `_same_mergeability` (`pulls.py`) compares `mergeable` alone, so a known answer that
   GitHub recomputes, for example after the base moved, waits for the full read.
 
-The [update cadence plan](plan-2026-11-22-pull-request-update-cadence.md) measured all
-of this. It found REST to be the scarce budget and GraphQL nearly unused: 28 of 5,000
-points in an hour on an account whose agents spent 1,500 REST calls.
+The [update cadence plan](../done/plan-2026-11-22-pull-request-update-cadence.md)
+measured all of this.
+It found REST to be the scarce budget and GraphQL nearly unused: 28 of 5,000 points in
+an hour on an account whose agents spent 1,500 REST calls.
 
 ### How It Is Shown
 
@@ -989,8 +992,8 @@ scan), so this phase measures after it, and it lands as a stack of its own (`mb-
 It builds on what is already there: every `gh` subprocess is a span in the event log
 with its arguments and HTTP status (`gh.py`); `gh_budget.py` counts what each answer
 spent and holds the ceilings and floors; the
-[update cadence plan](plan-2026-11-22-pull-request-update-cadence.md) measured what each
-job costs; and the performance loop
+[update cadence plan](../done/plan-2026-11-22-pull-request-update-cadence.md) measured
+what each job costs; and the performance loop
 ([explorations/performance-loop](../../../../explorations/performance-loop/README.md))
 drives pull request navigation in a real browser.
 It absorbs `mb-mg37`, the hour of real browsing that `AUTOMATIC_CORE_PER_HOUR` and
@@ -1162,7 +1165,7 @@ The owner’s decisions of 2026-11-26:
 - [Primer primitives](https://github.com/primer/primitives) (functional color themes)
   and [Primer React `StateLabel`](https://primer.style/product/components/state-label)
 - [GitHub Pull Requests](../../architecture/arch-plugin-github.md)
-- [Pull Request Update Cadence and GitHub Budget](plan-2026-11-22-pull-request-update-cadence.md)
+- [Pull Request Update Cadence and GitHub Budget](../done/plan-2026-11-22-pull-request-update-cadence.md)
 - [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md)
 - [Design System](../../../design-system.md) and
   [Icon Catalog](../../../design-system-icons.md)

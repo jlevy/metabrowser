@@ -4,8 +4,10 @@
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
-**Status:** Superseded on 2026-12-01 by
-[Rebuild the Swappable Inventory Backend on fdu](plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+**Status:** Superseded by the December 1 Swappable Inventory Backend plan.
+The shipped provider contract remains in use.
+Open implementation and review beads remain visible.
+[Rebuild the Swappable Inventory Backend on fdu](../active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
 for everything not yet built, Phase 2 included; the text below is the plan as it was.
 Phase 1, the Python reference provider, shipped in v0.10.0 through #74, #99, and #101.
 Phase 2, the fdu provider (`mb-hej8`), was not built as planned here; the adoption gates
@@ -282,7 +284,7 @@ share the ancestor merge path.
 ### Performance Contract
 
 The provider becomes a first-class axis of the existing
-[load-time plan](plan-2026-08-21-load-time-performance.md) and
+[load-time plan](../active/plan-2026-08-21-load-time-performance.md) and
 [performance loop](../../../../explorations/performance-loop/README.md).
 Existing browser-perception budgets remain the product gates; this plan does not copy
 values that the benchmark source already reports.
@@ -434,7 +436,7 @@ verifies its own registry packet.
 - [File Rollup Format](../../architecture/file-rollup-format/file-rollup-format.md)
 - [File Rollup maintenance and packet export](../../architecture/file-rollup-format/README.md)
 - [State and delivery](../../architecture/arch-live-delivery.md)
-- [End-to-end load-time plan](plan-2026-08-21-load-time-performance.md)
+- [End-to-end load-time plan](../active/plan-2026-08-21-load-time-performance.md)
 - [Load-time performance review](../../reviews/review-2026-08-22-load-time-performance.md)
 - [Metabrowser performance loop](../../../../explorations/performance-loop/README.md)
 - [fdu pull request 44](https://github.com/jlevy/fdu/pull/44)

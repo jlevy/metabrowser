@@ -4,7 +4,7 @@ A programming language reaches four registries in Metabrowser.
 Each copies an upstream source of truth instead of deciding anything here, so adding a
 language is mostly reading upstream carefully and changing one entry in each place.
 Lean was added this way
-([plan](project/specs/active/plan-2026-11-25-lean-language-support.md)); its diff is the
+([plan](project/specs/done/plan-2026-11-25-lean-language-support.md)); its diff is the
 worked example.
 
 | Step | What the reader gets | Upstream source |

@@ -6,7 +6,7 @@
 // description, comments, reviews, and Guided Review notes (builtin_plugins/github), a
 // commit's message (static/git-panel.js), and Markdown rendered in a diff
 // (builtin_plugins/diff). One decision, so the surfaces cannot drift apart;
-// docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md is its design.
+// docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md is its design.
 //
 // A GitHub URL is `https://github.com/<owner>/<repo>/<page>/<args>`, and this module reads
 // it in that order: the host and the repository (`readRepositoryUrl`), then the page, each

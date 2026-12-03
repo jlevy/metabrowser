@@ -13,7 +13,7 @@ Markdown rendered in a diff.
 A `github.com` link into the served repository opens its page in Metabrowser when one
 exists here and shows the same thing; anything else stays the link it was.
 The
-[in-app link resolution plan](../../docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md)
+[in-app link resolution plan](../../docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md)
 is the design.
 
 This session loads the exact production module whole, beside `static/git-path.js`, the

@@ -4,9 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved 2026-11-14, with the decisions below.
-Implemented in one pull request, including the baseline benchmark results (recorded
-2026-11-15).
+**Status:** The documentation reorganization and discipline checks shipped in #452.
+`mb-knrt` is closed.
+Code defects found during the review remain tracked under `mb-tlt1`. Implemented in one
+pull request, including the baseline benchmark results (recorded 2026-11-15).
 
 ## Overview
 
@@ -74,12 +75,12 @@ The README states the shipped part and links the plan for the rest.
 
 | Pillar | Ships today | Evidence | Planned |
 | --- | --- | --- | --- |
-| Agents show you content | The `metabrowser` agent skill. An agent can serve a path or a pull-request URL and hand you the page. `--api`, `--show`, and `--walk` give an agent the same data the UI draws. JSONL timelines for coding-agent logs. | `skills/metabrowser/SKILL.md`; `devtools/check_parity.py`; the `agents` built-in plugin | `metab --present`: one front door that shows content in the running app or browser ([native macOS app plan](plan-2026-11-10-native-macos-app.md), Phase 3) |
+| Agents show you content | The `metabrowser` agent skill. An agent can serve a path or a pull-request URL and hand you the page. `--api`, `--show`, and `--walk` give an agent the same data the UI draws. JSONL timelines for coding-agent logs. | `skills/metabrowser/SKILL.md`; `devtools/check_parity.py`; the `agents` built-in plugin | `metab --present`: one front door that shows content in the running app or browser ([native macOS app plan](../active/plan-2026-11-10-native-macos-app.md), Phase 3) |
 | Local, in your browser | A server bound to `127.0.0.1` that any browser opens; remote hosts over an SSH tunnel; cached repositories readable offline | `SECURITY.md`; `cli/remote.py` | None |
 | A native Mac app for convenience | An alpha AppKit shell over `metab`, built from source: a window per folder, tabs, recent folders, and session restore | `apps/macos/` | A signed, notarized download |
-| Any file type, through plugins | Manifest-based plugins with browser views and optional Python data hooks; every built-in view is a plugin | `docs/plugin-sdk-reference.md`; `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` | Editing ([trusted-local editing plan](plan-2026-07-16-trusted-local-file-editing.md)); more formats as plugins |
-| Live and large | `watchfiles` watching streams tree and file changes to the page; indexing runs in the background, so the first view does not wait for a full crawl; serving stops at 500,000 files | `watch_backends.py`; `INVENTORY_MAX_FILES` in `settings.py`; the baseline benchmark (new, below) | The fdu inventory engine behind the existing provider contract ([provider plan](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md), Phase 2); a million-file tree browsed, not cut off ([load-time plan](plan-2026-08-21-load-time-performance.md)) |
-| Git and GitHub review | The Commits tab and `/commit/<rev>` pages; diffs of any range; the Pulls tab and pull-request pages with conversation, reviews, inline comments, checks, and stacks; offline reading from the cache | `docs/reference-plugin-github.md`; `git/routes.py`; the `github` built-in plugin | Working-tree status and diffs ([Git status plan](plan-2026-08-26-git-status-and-working-tree-diffs.md)) |
+| Any file type, through plugins | Manifest-based plugins with browser views and optional Python data hooks; every built-in view is a plugin | `docs/plugin-sdk-reference.md`; `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` | Editing ([trusted-local editing plan](../paused/plan-2026-07-16-trusted-local-file-editing.md)); more formats as plugins |
+| Live and large | `watchfiles` watching streams tree and file changes to the page; indexing runs in the background, so the first view does not wait for a full crawl; serving stops at 500,000 files | `watch_backends.py`; `INVENTORY_MAX_FILES` in `settings.py`; the baseline benchmark (new, below) | The fdu inventory engine behind the existing provider contract ([provider plan](../archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md), Phase 2); a million-file tree browsed, not cut off ([load-time plan](../active/plan-2026-08-21-load-time-performance.md)) |
+| Git and GitHub review | The Commits tab and `/commit/<rev>` pages; diffs of any range; the Pulls tab and pull-request pages with conversation, reviews, inline comments, checks, and stacks; offline reading from the cache | `docs/reference-plugin-github.md`; `git/routes.py`; the `github` built-in plugin | Working-tree status and diffs ([Git status plan](../active/plan-2026-08-26-git-status-and-working-tree-diffs.md)) |
 
 The goal includes trees of millions of files.
 Serving is capped at 500,000 files today, and the fdu engine is expected to improve both
@@ -633,9 +634,9 @@ Architecture Documents.
 - [Common documentation guidelines](https://github.com/jlevy/practical-prose), applied
   with `tbd guidelines common-doc-guidelines`
 - [Development: Architecture Documents](../../../dev-workflow.md#architecture-documents)
-- [Native macOS app plan](plan-2026-11-10-native-macos-app.md)
-- [Inventory provider refactor and fdu adoption](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
-- [End-to-end load time plan](plan-2026-08-21-load-time-performance.md)
+- [Native macOS app plan](../active/plan-2026-11-10-native-macos-app.md)
+- [Inventory provider refactor and fdu adoption](../archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
+- [End-to-end load time plan](../active/plan-2026-08-21-load-time-performance.md)
 - [App icon](../../../../apps/macos/AppIcon/README.md)
 
 <!-- This document follows common-doc-guidelines.md.

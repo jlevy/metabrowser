@@ -487,7 +487,7 @@ Worth keeping as an opt-in under the conservative profile, not as the default.
 ## Next Steps
 
 Carried into
-[Mermaid diagram rendering](../specs/active/plan-2026-08-21-mermaid-diagram-rendering.md),
+[Mermaid diagram rendering](../specs/done/plan-2026-08-21-mermaid-diagram-rendering.md),
 which owns the implementation.
 The loading decision below is generalized in
 [end-to-end load time](../specs/active/plan-2026-08-21-load-time-performance.md).
