@@ -5,8 +5,8 @@ title: Reorganize Metabrowser documentation around reader needs
 kind: epic
 status: in_progress
 priority: 2
-version: 13
-spec_path: docs/project/specs/active/plan-2026-12-02-documentation-refactor.md
+version: 14
+spec_path: docs/project/specs/done/plan-2026-12-02-documentation-refactor.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1034
@@ -30,7 +30,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T03:17:34.802Z
-updated_at: 2026-12-03T18:36:06.007Z
+updated_at: 2026-12-03T18:46:46.126Z
 started_at: 2026-12-03T03:20:03.951Z
 extensions:
   linear:

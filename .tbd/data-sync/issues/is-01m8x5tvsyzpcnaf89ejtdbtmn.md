@@ -5,8 +5,8 @@ title: Expand Metabrowser concepts and document design rationale
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-02-documentation-refactor.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-02-documentation-refactor.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-03T05:25:31.580Z
-updated_at: 2026-12-03T05:54:50.064Z
+updated_at: 2026-12-03T18:46:48.173Z
 started_at: 2026-12-03T05:25:59.115Z
 closed_at: 2026-12-03T05:54:50.062Z
 close_reason: "Expanded the concepts guide, documented the product design principles and their evidence, and updated the README and installed help in PR #1034."
