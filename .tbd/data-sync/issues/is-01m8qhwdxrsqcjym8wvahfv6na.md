@@ -3,9 +3,9 @@ type: is
 id: is-01m8qhwdxrsqcjym8wvahfv6na
 title: Isolate variability in the release tally performance comparison
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 refs:
   - kind: other
@@ -21,9 +21,14 @@ child_order_hints:
   - is-01m8wvmafsezw1qf6t09na3vng
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T01:00:39.222Z
-updated_at: 2026-12-03T02:27:11.480Z
+updated_at: 2026-12-03T05:00:02.166Z
 started_at: 2026-12-01T01:00:39.942Z
+closed_at: 2026-12-03T05:00:02.165Z
+close_reason: Both release comparisons verified five backend pairs with identical ordered rows and tallies and no deciding backend slowdown. Hosted exp-143 and exp-145 retained. The independent frontend p95 observation remains tracked in mb-3dwk and was accepted for publication.
+resolution: null
+duplicate_of: null
 ---
 The first five release rehearsal pairs matched rows and tallies with tally median 522.6 to 525.1 ms. The independent repeat preserved equivalent results but measured 730.2 to 1293.3 ms across marginal medians amid concurrent shared-host checks. The slowdown is in the post-index concurrent tally measurement. Separate native and CLI feature branches from current main with identical locked dependencies and repeat in both orders before accepting the release performance result.
 

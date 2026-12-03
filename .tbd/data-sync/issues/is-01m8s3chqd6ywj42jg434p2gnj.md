@@ -3,9 +3,9 @@ type: is
 id: is-01m8s3chqd6ywj42jg434p2gnj
 title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 30
+version: 33
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -56,6 +56,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47033347281
     at: 2026-12-03T04:12:25.366Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.16.0/
+    at: 2026-12-03T05:00:01.115Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47039008960
+    at: 2026-12-03T05:00:01.116Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -67,9 +73,14 @@ child_order_hints:
   - is-01m8x1nm1dnmn0s5hr86de704s
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T04:12:45.484Z
+updated_at: 2026-12-03T05:00:02.560Z
 started_at: 2026-12-01T15:25:48.361Z
+closed_at: 2026-12-03T05:00:02.559Z
+close_reason: Published approved v0.16.0 on GitHub and PyPI, passed trusted publishing and independent released artifact/CLI/Skill checks, and verified the global uv install with YAML acceleration.
+resolution: null
+duplicate_of: null
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
 
@@ -98,3 +109,5 @@ Release-preparation PR #1033 merged at 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6 
 RELEASE_COMMIT=86902f246ac4d6b2ca93155d17d38fd1f3d42bb6. Main CI 47030282828 attempt 2 completed green after retrying only the tracked seven-minute Python 3.12 unit shard cancellation (attempt 1 job 143993281859 reached 99%; retry 143998618142 passed). Only changelog.d/README.md remains in the CLI fragment queue. v0.16.0 tag is absent. Complete GitHub notes from #1033 match .bench/cli-0160-release/release-notes-0.16.0.md at SHA-256 6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed. Waiting for maintainer approval of exact commit and notes, including explicit disposition of exp-143; exp-144 diagnosis and passing exp-145 retained. Once approved publish from exact SHA, watch PyPI, run isolated released CLI and public Skill probes, and update the global CLI before qualifying the native floor.
 
 Maintainer approved publishing CLI 0.16.0 after seeing exact source, full release notes and remaining exp-143 uncertainty. GitHub release and tag v0.16.0 published at 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6; GitHub tag resolution confirmed. PyPI workflow 47033347281 in progress. Keep release tracking open through registry and fresh-install verification.
+
+GitHub v0.16.0 published on approved 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6. Approved notes match the published body byte-for-byte. Official trusted PyPI publish and its full exact-tag verification succeeded in 47033347281. PyPI wheel SHA-256 4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795; sdist SHA-256 55b63dab1e7448d7d2a315f7b22a690e53296aa1f5d3cd11a911a4dee0495039. Independent hosted run 47039008960 succeeded on both artifacts, three fresh CLI invocations, Doctor, and an exact-SHA fresh project-local Metabrowser Skill installation. Global uv install upgraded both real launchers to 0.16.0 on CPython 3.14.7, preserving ruamel.yaml.clib 0.2.15. The initial local launch stall cleared; repeated version, Doctor, and local Git identity checks passed. The signed native release remains independent. Retain exp-143 interaction-p95 evidence and mb-3dwk for any later attribution work.
