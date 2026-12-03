@@ -1,1 +1,0 @@
-- Inline code backgrounds sit closer to the center of the surrounding text.
