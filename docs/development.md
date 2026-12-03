@@ -343,8 +343,7 @@ it can change, not by the dry run alone:
 2. `make demo-check` rebuilds vidtk and dry-runs every demo.
 3. Make the demos the move can change, at least `make demo DEMO=quick-macos-frame` and
    `make demo DEMO=transitions-chrome`, and read each one’s checks.
-   The first take after a cache is cleared runs setup first.
-   Demos that open Pulls use live GitHub during setup.
+   A Pulls demo fills an empty cache using live GitHub.
 4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
    each take passed.
 
