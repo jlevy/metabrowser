@@ -1181,13 +1181,10 @@
 }
 /* PR titles, list rows, status labels and stack links use the shell's text-adjacent
    optical alignment. Only ink moves; slots, badges and their hit targets do not. */
-:is(
-    .github-pull-state-icon,
-    .github-pull-readiness-icon,
-    .github-pull-badge-glyph,
-    .github-pull-stack-icon
-  )
-  > svg {
+.github-pull-state-icon > svg,
+.github-pull-readiness-icon > svg,
+.github-pull-badge-glyph > svg,
+.github-pull-stack-icon > svg {
   translate: 0 var(--text-icon-offset-y);
 }
 /* Center the title-size glyph in the first line even when the title wraps. */
