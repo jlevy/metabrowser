@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 15
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -29,6 +29,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47008925055
     at: 2026-12-03T02:09:09.339Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.16.0/
+    at: 2026-12-03T05:18:05.959Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47039008960
+    at: 2026-12-03T05:18:05.960Z
 delegate: codex@spud10
 labels:
   - release
@@ -42,7 +48,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T02:09:09.339Z
+updated_at: 2026-12-03T05:18:07.533Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -105,3 +111,5 @@ CI signing and the cask remain later work.
 This reconciliation updates bead notes and refs only.
 Public source, the user app, PRs, signing credentials, and release state are unchanged
 by this work.
+
+CLI 0.16.0 is published and its independent package/Skill gate passed. Verified published --doctor --json and --plugins --json against the active native contract, including all 18 built-in roots. Reinstalled global accelerated runtime and checksum-verified hosted native development archive from run 47008925055 (app artifact 15672939972, source d41ef657a6863b2ef79d812733c4301e0dab1e3a; native tree equals #1029 64ce9794). Replaced the preview with rollback preserved, gracefully stopped old servers, reopened Trading through metab, verified fresh app 54544 / child 54626 and the loopback Git identity. Native release floor is still to be raised above the refreshed Setup and Settings stack, then exact published-runtime hosted qualification. Signing doctor still reports missing release keychain, G2 intermediate installation, and notary profile. GitHub immutable releases is false. No signed build or release tag created.
