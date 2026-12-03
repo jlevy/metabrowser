@@ -3,9 +3,9 @@ type: is
 id: is-01m8xdc7qdc4x5s69ehevfqcde
 title: Match the Markdown icon hue to link blue
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1042
@@ -19,9 +19,14 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T07:37:20.876Z
-updated_at: 2026-12-03T07:55:11.171Z
+updated_at: 2026-12-03T08:02:55.495Z
 started_at: 2026-12-03T07:38:35.047Z
+closed_at: 2026-12-03T08:02:55.494Z
+close_reason: "Palette and generated CLI outputs shipped in #1042 at 301fb76f, with independent exact-head review and hosted CI."
+resolution: null
+duplicate_of: null
 ---
 Tune Markdown's shared file-family color. Use the link hue and a slightly darker tone in both themes. Preserve the file palette's measured separation and the one family color used across surfaces.
 
