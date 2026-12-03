@@ -122,9 +122,9 @@ by default, top of the stack first; pull requests in no stack follow, and a stac
 opens and closes like a folder.
 The row shows how many pull requests the stack has and how long ago one of them last
 changed, such as **Stack #286 · 4 pulls** and **2h**. Under it, beside the stack’s pull
-requests, **Stack Overview** shows the lines the whole stack changes; press that line or
-the chevron after it to list every file the stack changes, as the stack’s page does, and
-press anywhere else on the row to open that page.
+requests, **Stack Overview** shows the lines changed across the member pull requests.
+The line and its chevron list the files in the stack comparison.
+The rest of the row opens the stack’s page.
 A member’s row shows its place after its title and before its number, such as **Fix the
 reader · 1/6 · #455 · jlevy**, and its readiness as any row does; a pull request in no
 stack shows no place.
@@ -153,6 +153,18 @@ requests themselves under **N Pulls**, top first, each as the menu lists it, clo
 first as the Diff summary is; then the Diff summary of that change, and **Docs** and
 **Changes** of it, with **Guided Review** first when the stack has a guide.
 **View on GitHub** there opens the stack on github.com.
+
+The combined comparison ends at the top branch.
+A lower pull request can advance while the branches above it still contain an earlier
+revision. Stack Overview identifies those pull requests and links to their individual
+changes. The overview may omit files from an earlier revision when only an affected pull
+request changed them.
+
+Updating the dependent branches brings the overview up to date.
+Merge the updated lower branch into each dependent branch in order, or rebase the stack
+with the team’s usual workflow.
+The overview reflects the new comparison after Metabrowser reads the updated branches.
+
 While that page is open, the stack’s **Stack Overview** row in the Pulls tab is marked
 as the current row, as a pull request’s row is on its page; J and K stop on it and open
 the page, as they open a pull request’s. Metabrowser reads stacks and never changes
