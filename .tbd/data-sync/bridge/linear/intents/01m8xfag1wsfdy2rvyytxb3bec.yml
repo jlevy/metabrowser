@@ -1,0 +1,115 @@
+created_at: 2026-12-03T08:11:21.020Z
+ops:
+  - bead_id: is-01m0r7eg6f4a4xee33ryv8sjfs
+    block: |-
+      ⟦tbd⟧
+      `mb-8127` · epic · in_progress · P1
+      Children: 15 (7 ready)
+      Bead: `tbd show mb-8127`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: e8ad825b-dd2e-48f1-9eda-b392dc667ebf
+    kind: splice_description
+  - bead_id: is-01m1b5mzft281epbec7m4mmca0
+    block: |-
+      ⟦tbd⟧
+      `mb-xzb1` · epic · open · P2
+      Children: 7 (3 ready)
+      Bead: `tbd show mb-xzb1`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: deb20028-0e7e-4533-a9ac-d3390d1da4e3
+    kind: splice_description
+  - bead_id: is-01m7ey9fq9v53mp3c974mg2d89
+    block: |-
+      ⟦tbd⟧
+      `mb-tlt1` · epic · open · P2
+      Children: 10 (8 ready)
+      Bead: `tbd show mb-tlt1`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 3bb54022-1406-4f22-a768-5cbc30bfae86
+    kind: splice_description
+  - bead_id: is-01m7r5cmz107gb7jxq0y6pp7fe
+    block: |-
+      ⟦tbd⟧
+      `mb-32yq` · epic · closed · P2
+      Children: 16 (3 ready)
+      Bead: `tbd show mb-32yq`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: a5bc7383-f482-43be-b175-4c736bc3650d
+    kind: splice_description
+  - bead_id: is-01m7tv7gz4yk6tygqfexgtw0s2
+    block: |-
+      ⟦tbd⟧
+      `mb-lra6` · epic · closed · P2
+      Children: 17 (4 ready)
+      Bead: `tbd show mb-lra6`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: da4dab2f-0682-4c31-8c9a-29da1bda661e
+    kind: splice_description
+  - bead_id: is-01m82h0qrnw9vg6vrj597asgpv
+    block: |-
+      ⟦tbd⟧
+      `mb-dip2` · epic · closed · P1
+      Children: 47 (2 ready)
+      Bead: `tbd show mb-dip2`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 0c7789d9-960d-4814-a23b-d2a26e474369
+    kind: splice_description
+  - bead_id: is-01m82yzrw40w07dnw6zhsg8jep
+    block: |-
+      ⟦tbd⟧
+      `mb-bjsy` · epic · closed · P2
+      Children: 33 (4 ready)
+      Bead: `tbd show mb-bjsy`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: a1f2ad9a-4950-49f4-a746-607f45b67213
+    kind: splice_description
+  - bead_id: is-01m87bky1pb8rhr10p26bsp6w6
+    block: |-
+      ⟦tbd⟧
+      `mb-df0r` · epic · closed · P2
+      Children: 10 (2 ready)
+      Bead: `tbd show mb-df0r`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 78d2f6ac-e82a-4191-9213-8e1b1bcf07c9
+    kind: splice_description
+  - bead_id: is-01m8ahev7t0174z3a2vhhnpw81
+    block: |-
+      ⟦tbd⟧
+      `mb-h7f9` · epic · closed · P2
+      Children: 17 (1 ready)
+      Bead: `tbd show mb-h7f9`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 6f903eec-ab37-494d-8aa0-dde216250a32
+    kind: splice_description
+  - bead_id: is-01m8wygjyy5cnervnmx0vsah38
+    block: |-
+      ⟦tbd⟧
+      `mb-l3js` · epic · in_progress · P2
+      Children: 6 (0 ready)
+      Bead: `tbd show mb-l3js`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 2b7d50e9-ecd4-4afc-a1bc-0f4d72b95737
+    kind: splice_description
+provider: linear
+run_id: 01m8xfag1wsfdy2rvyytxb3bec
+type: in
