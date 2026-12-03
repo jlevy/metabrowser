@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 23
+version: 25
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -47,6 +47,15 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/commit/d0e2e37c36b9ac3e2ea2e3b436067a6daca074b4
     at: 2026-12-03T06:13:26.432Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47044105423
+    at: 2026-12-03T06:33:02.778Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47048312401
+    at: 2026-12-03T06:33:02.778Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47048312508
+    at: 2026-12-03T06:33:02.779Z
 delegate: codex@spud10
 labels:
   - release
@@ -62,7 +71,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T06:13:26.433Z
+updated_at: 2026-12-03T06:33:02.779Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -133,3 +142,7 @@ CLI 0.16.0 is published and its independent package/Skill gate passed. Verified 
 The global CLI is now metab 0.16.0. The installed local developer build is 0.1.0, build 6906, source 5ea6d29c6290a0562d4e094de58fdbaa7b3903fa from hosted native run 47042643306. It requires CLI 0.16.0. Its archive digest and native bundle signature passed. The prior preview bundle was retained for rollback. The app and its owned servers restarted, Trading opened through metab, and its fresh server completed indexing.
 
 The published PyPI runtime run 47043315514 passed all 881 Swift tests, 40 Node tests, and the release script checks. It loaded the accelerated YAML parser and decoded Doctor and all 18 built-in plugin records in the production native readers. The native and runtime source trees are identical after the installation-only correction at 43bb3817. This qualifies the developer candidate. Signed publication still needs the separate owner controls, signing credentials, and clean-account download and launch checks.
+
+### Stabilization merged
+
+Stack #1030 landed atomically at d0e2e37c36b9ac3e2ea2e3b436067a6daca074b4 after exact green PR checks and a successful permitted retry of the earlier main navigation flake. The resulting Git tree exactly matches the preflight. The local developer bundle contains identical native source. The separate full make verify run 47044105423 on reviewed head 43bb3817 exited 0, including 11,416 parallel tests, 84 serial tests, 102 Chrome tests, 169 golden files, dependency audits and installed-wheel checks. The post-merge native packaging and downloader run 47048312401 passed. The release prep bead remains open for signing and the clean-account release checks.
