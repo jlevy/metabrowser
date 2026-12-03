@@ -5,7 +5,7 @@ title: Follow ordinary text, JSONL, and rewritten structured files
 kind: feature
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 delegate: claude-code@spud10.local
 labels:
@@ -14,10 +14,11 @@ dependencies: []
 parent_id: is-01m8ypthmn6m5dscxfsk8t4wm5
 child_order_hints:
   - is-01m8z048fn9rg4cxr9bb95whww
+  - is-01m8z33a5vqkj11nj61d6wnq1a
 hold: null
 hold_until: null
 created_at: 2026-12-03T20:05:23.074Z
-updated_at: 2026-12-03T22:24:16.884Z
+updated_at: 2026-12-03T23:16:11.578Z
 started_at: 2026-12-03T22:23:50.558Z
 ---
 Expose local file and folder following for plain text, structured records, and YAML or JSON snapshots. Keep following independent of rendering and show append, replacement and recovery explicitly.
