@@ -330,26 +330,22 @@ replaced within one release as often as it is remade.
 The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
-1. Make the demo from a freshly filled cache and let `verify` pass:
-   `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup`. The kept cache falls behind
-   GitHub, and a take whose Pulls tab lands on a pull request opened since reads it on
-   camera.
-2. Prepare its set:
-   `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`
-   has vidtk copy the deliveries to a set in `attic/gui-demo/quick-macos-frame/sets/`,
-   print the README embed the set would have on that release, check the committed README
-   offline, and print the steps below as commands.
-   The README demo’s scenario names the set (`publish` in `quick.md`), and its title is
-   the image’s alt text.
-3. Publish it: `make release-demo` uploads the set with `gh release upload`, has vidtk
-   check it over HTTP, and only then switches the README’s embed and the committed
-   declaration, vidtk’s default `docs/demos/metabrowser-demo.json`, to it.
-   New content has new names, so nothing on the release is overwritten.
-4. Check it: `make demo-check-release` has vidtk check every declared file on the
-   release over HTTP, and `make demo-check` holds the README’s embed to the declaration
-   offline, through `vidtk check` with no base URL.
-5. Prune: `make release-demo-prune` has vidtk list the sets the README still references
-   and deletes every other set’s files with `gh release delete-asset`.
+1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
+   Setup records the actual pull-request views and fills their neighboring file lists.
+   Before filming, the server prepares those views and refreshes the current landing.
+2. Run
+   `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`.
+   This copies the deliveries and their manifest to
+   `attic/gui-demo/quick-macos-frame/sets/`, prints the proposed README embed, and
+   checks the committed README against its declarations offline.
+   The scenario supplies the asset name and the image’s alt text.
+3. When a set is approved for publication, follow the operator commands printed by
+   `demo-prepare`. Upload the content-named files to the `demos` release, check them
+   over HTTP, then update the README embed and its declaration in
+   `docs/demos/metabrowser-demo.json`. Run `make demo-check` for the offline check.
+   The
+   [shared demo toolkit plan](project/specs/active/plan-2026-12-01-shared-demo-toolkit.md)
+   tracks release, remote checking, and pruning automation.
 
 An immutable release takes no new assets, so a demo goes on a release of its own, never
 on an immutable one.
