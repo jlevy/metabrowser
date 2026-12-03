@@ -3,9 +3,9 @@ type: is
 id: is-01m8xdc87aknjm41bxsynn9p8j
 title: Indent file-type families under Overview Details headings
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1043
@@ -19,9 +19,14 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T07:37:21.385Z
-updated_at: 2026-12-03T07:55:11.527Z
+updated_at: 2026-12-03T08:23:10.457Z
 started_at: 2026-12-03T07:39:02.893Z
+closed_at: 2026-12-03T08:23:10.456Z
+close_reason: "Landed as #1043 at be2421f0 after independent review and hosted Chrome tests for both the Overview hierarchy and metric alignment."
+resolution: null
+duplicate_of: null
 ---
 In Files Overview Details, nest family labels below each category heading and distinguish extensions from their parent family. Keep metric columns aligned and check the narrow layout.
 
