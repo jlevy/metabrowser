@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 27
+version: 29
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -50,6 +50,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47030282828
     at: 2026-12-03T03:53:37.515Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/releases/tag/v0.16.0
+    at: 2026-12-03T04:12:25.365Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47033347281
+    at: 2026-12-03T04:12:25.366Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -61,7 +67,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T04:05:45.673Z
+updated_at: 2026-12-03T04:12:25.366Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -89,3 +95,5 @@ Draft release-preparation PR #1033 at 266b9e886e192da62cdec623487cd53b20e13445 p
 Release-preparation PR #1033 merged at 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6 after exact 87fbd613 CI 47027481896 and prior main CI 47016665059 passed. The merged diff only assembles 35 fragments and records the three performance experiments. The fragment queue contains only README.md and the CLI runtime, app, locks, and workflows are unchanged from the fully verified 541f4ddb. The release commit CI is 47030282828. Complete proposed notes are in #1033, byte-verified at SHA-256 6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed. Tag v0.16.0 is unused. Ask for exact SHA and notes approval plus acceptance of remaining exp-143 uncertainty after merged CI passes. Do not publish before approval.
 
 RELEASE_COMMIT=86902f246ac4d6b2ca93155d17d38fd1f3d42bb6. Main CI 47030282828 attempt 2 completed green after retrying only the tracked seven-minute Python 3.12 unit shard cancellation (attempt 1 job 143993281859 reached 99%; retry 143998618142 passed). Only changelog.d/README.md remains in the CLI fragment queue. v0.16.0 tag is absent. Complete GitHub notes from #1033 match .bench/cli-0160-release/release-notes-0.16.0.md at SHA-256 6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed. Waiting for maintainer approval of exact commit and notes, including explicit disposition of exp-143; exp-144 diagnosis and passing exp-145 retained. Once approved publish from exact SHA, watch PyPI, run isolated released CLI and public Skill probes, and update the global CLI before qualifying the native floor.
+
+Maintainer approved publishing CLI 0.16.0 after seeing exact source, full release notes and remaining exp-143 uncertainty. GitHub release and tag v0.16.0 published at 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6; GitHub tag resolution confirmed. PyPI workflow 47033347281 in progress. Keep release tracking open through registry and fresh-install verification.
