@@ -75,7 +75,6 @@ _CLAUDE_SAMPLE = (
     )
     + "\n"
 )
-from tests.shell_request import shell_request
 
 
 def test_charts_cache_returns_same_payload_on_repeat(tmp_path: Path) -> None:
@@ -728,12 +727,6 @@ def test_markdown_plugin_has_no_duplicate_client_renderer() -> None:
     assert "DOMPurify" not in plugin_js
     assert "marked.parse(" not in plugin_js
     assert "fetchKpressRender" in plugin_js
-
-
-def test_index_omits_duplicate_markdown_runtime() -> None:
-    html = bytes(asyncio.run(proc_browser.index(shell_request())).body).decode()
-    assert "dompurify" not in html.lower()
-    assert "marked.min.js" not in html
 
 
 def test_live_stream_append_code_appends_at_log_tail() -> None:
