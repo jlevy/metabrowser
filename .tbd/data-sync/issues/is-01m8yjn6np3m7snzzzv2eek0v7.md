@@ -5,7 +5,7 @@ title: Use the same file-type colors in Files Overview and file icons
 kind: bug
 status: in_progress
 priority: 2
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1053
@@ -17,11 +17,15 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-03T18:28:52.020Z
-updated_at: 2026-12-03T19:10:45.369Z
+updated_at: 2026-12-03T19:32:33.891Z
 started_at: 2026-12-03T18:29:51.414Z
 ---
 Verify Markdown and other concrete file types use the same palette hue in file icons and Files Overview. Keep category-heading icons like Documentation neutral and color family and extension icons by construction. Evaluate a tunable, shared pair of tones for compact icon ink and larger Treemap fills, using theme-appropriate contrast and avoiding per-family or per-surface color overrides. Verify both themes visually.
 
 ## Notes
 
-Local implementation commit 7afc779e5be0caaae054a25b3016408d7c2536b9 is ready for parent review. Complete required fileTypeIcon descriptors now reach Overview Details, table source links, folder/Treemap tooltips, and descriptor-keyed canvas color probes; link-card and inline-link adapters already forwarded style. One measured 85% file-ink share gives every registered family at least 3:1 contrast in both themes, with neutral category headings and unchanged chart/Treemap fill recipes. Frozen make format and lint-check passed; 52 focused tests passed, including both Chrome fixtures and canvas pixel checks. Startup transfer is unchanged at 225776 bytes, 15 bytes below the current gate. Review screenshots and color readings are retained outside temporary scratch. No push, PR, app update, or restart; parent owns combined-tree review and hosted/full verification.
+Local implementation 7afc779e5be0caaae054a25b3016408d7c2536b9 is followed by contrast/docs fix 7eb86383b8416b686f8601d582067d14fcac14a8 and Chrome oracle follow-up 5ce72038207e89ff2eb9f74add2a33b714c0d7fd. The complete required fileTypeIcon descriptor reaches Overview Details, table source links, folder/Treemap tooltips, and descriptor-keyed canvas probes; existing inline/link-card adapters already forwarded style. Category icons remain neutral and chart/Treemap fill recipes are unchanged.
+
+Astra identified that the initial 85% ink measurement covered only the page background. The final shared 72% ink token is measured across page, navigation, hover/focus, selection overlays, panel, tooltip, and actual normal Treemap tinted cells for every registry family in both themes. The lowest normal-cell contrast is TypeScript 3.0696:1 in light and Markdown 4.4422:1 in dark. All other covered surfaces clear 3.3646:1 light and 5.3082:1 dark. The pre-existing filtered Treemap hover gap is explicit in docs/tests and tracked separately as mb-zzu1 (light minimum 1.4810:1, dark 3.1567:1); this change preserves hover semantics.
+
+Frozen make format and lint-check passed. The initial implementation passed 52 focused tests; final Overview palette and Treemap Chrome fixtures passed together (2 passed in 28.95s). The latter also checks that opaque SVG and ImageBitmap swatches exactly equal direct CSS-to-canvas ink in both themes. Measured six-pixel antialias drift is bounded separately; deliberately forcing production probes to raw-fill and neutral makes the oracle fail with errors far above its tolerance. Startup transfer is unchanged at 225776 bytes, 15 bytes under this branch's gate. Both follow-up commits passed normal applicable hooks, and the worktree is clean. Review screenshots/readings for the final tone are retained outside temporary scratch. Parent owns publishing, combined/full verification, preview deployment, and restart.
