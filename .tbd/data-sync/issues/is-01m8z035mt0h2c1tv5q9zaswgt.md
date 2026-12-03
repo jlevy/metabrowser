@@ -5,7 +5,7 @@ title: CLI-first installation and GitHub onboarding
 kind: epic
 status: in_progress
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10
 labels:
   - linear
@@ -15,7 +15,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T22:23:41.208Z
-updated_at: 2026-12-03T22:24:07.074Z
+updated_at: 2026-12-03T22:24:30.907Z
 started_at: 2026-12-03T22:24:07.073Z
+extensions:
+  linear:
+    id: b6524a8d-5567-4ec2-a55a-4cbb6cd4fd16
+    linked_at: 2026-12-03T22:24:30.907Z
 ---
 Review the complete onboarding path against actual CLI, GitHub provider, agent, and macOS setup behavior. Make focused documentation and self-documenting help corrections; keep local/public Git independent of optional GitHub features. Follow-up to the completed documentation reorganization mb-l3js.
