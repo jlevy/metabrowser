@@ -590,6 +590,9 @@ _app = typer.Typer(add_completion=False)
         "metab ./notes/report.md --present\n\n"
         "metab --event-log\n\n"
         "metab --plugins\n\n"
+        "Setup: metab --doctor; metab --help-topic installation\n\n"
+        "Git history and public clones need Git.\n\n"
+        "Private GitHub access and fresh PR data also need signed-in gh.\n\n"
         "Manuals: metab --help-topic index\n\n"
         "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md"
     ),

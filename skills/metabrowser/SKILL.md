@@ -75,6 +75,14 @@ front end over the same server, and this skill hands it pages with `--present`. 
 
 ## Route the Task
 
+For a first run or a setup failure, read `metab --help-topic installation` and run
+`metab --doctor` in the environment that will perform the task.
+Local files need no GitHub sign-in; Git history and public clones need Git.
+Private GitHub HTTPS access and fresh pull-request data also need `gh` signed in with
+access to the repository.
+Follow the installation manual for sign-in and verification; do not request tokens in
+chat. The Mac app’s **Help > Check Setup…** checks the runtime it actually selected.
+
 Run `metab --help-topic index` to list the manuals bundled with this build.
 For a release that predates `--help-topic`, use the linked workflow and check each
 command against that release’s `--help`.

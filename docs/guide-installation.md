@@ -26,7 +26,8 @@ For this preview, the app needs `metab` 0.16.0 or later, available from PyPI. Se
 | To | You need |
 | --- | --- |
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
-| Read commits, open repositories, and review pull requests | Git, and the GitHub CLI for GitHub, as [Git and GitHub Setup](#git-and-github-setup) describes |
+| Read local Git history or clone public repositories | Git |
+| Open private GitHub repositories or fetch pull-request data | Git and GitHub CLI (`gh`), signed in with access, as [Git and GitHub Setup](#git-and-github-setup) describes |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
 
@@ -96,6 +97,21 @@ Metabrowser installs KPress, its Markdown renderer, at the exact version that
 Do not install a second KPress beside it or override it with a workspace source.
 No Node.js, npm, or database is needed to run Metabrowser.
 
+Check the installation before adding GitHub access or the Mac app:
+
+```shell
+metab --version
+metab --doctor
+metab --help-topic index
+```
+
+Doctor can report missing optional tools while local files still work.
+Read the affected capability and remedy in each row;
+[Diagnose Your Setup](#diagnose-your-setup) explains the report.
+The manuals are bundled with the installed build and work offline.
+If an older release does not recognize `--help-topic`, use `metab --help` and this
+guide.
+
 To run the code on `main` before it is released, use a source checkout:
 [Development](dev-workflow.md#set-up) has the setup, and then
 
@@ -144,8 +160,8 @@ neither.
 | --- | --- |
 | Browse local files | None |
 | Read commits and diffs | Git |
-| Open a public repository URL | Git; cloning is anonymous |
-| Fetch a repository’s pull requests | `gh`, signed in to github.com |
+| Open a public repository URL | Git; cloning is anonymous and needs no GitHub sign-in |
+| Open or refresh a GitHub pull request, including a public one | Git and `gh`, signed in to github.com |
 | Open a private GitHub repository | Git and `gh`, signed in with access to it |
 
 On macOS with Homebrew:
@@ -167,7 +183,8 @@ Opening a pull request that is not cached, and the doctor’s GitHub check, need
 command that upgrades it.
 A public clone and a pull request already cached still open with an older `gh`.
 
-Check the tools and the signed-in account in the terminal that runs `metab`:
+For GitHub pull requests or private repositories, check the tools and active account
+from the terminal that runs `metab`:
 
 ```shell
 git --version
@@ -175,14 +192,34 @@ gh --version
 gh auth status --active --hostname github.com
 ```
 
+If `gh auth status` already reports a working account with access to the repository,
+keep that sign-in. If you are not signed in, run:
+
+```shell
+gh auth login --hostname github.com
+gh auth status --active --hostname github.com
+```
+
+Then check Metabrowser and open a repository or pull request using its HTTPS URL:
+
+```shell
+metab --doctor
+metab https://github.com/owner/repo
+metab https://github.com/owner/repo/pull/123
+```
+
 [Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by
 `metab`. A private repository needs a token with the `repo` scope, which `gh auth login`
 grants by default.
 
-If `gh` says you are not signed in, run `gh auth login --hostname github.com` and check
-again. A saved login is enough; for headless use `gh` also reads an
+A saved login is enough; for headless use `gh` also reads an
 [environment token](https://cli.github.com/manual/gh_help_environment). Metabrowser
 takes GitHub credentials only from `gh` and never asks for a token itself.
+Its repository cache uses HTTPS and does not use your SSH keys or other configured Git
+credential helpers. A successful ordinary `git clone` therefore does not establish that
+Metabrowser can open a private GitHub URL. SSH clone URLs are refused; use the HTTPS URL
+or open an existing local checkout.
+Local history and anonymous public clones need no `gh` sign-in.
 
 If a command is not found, install it or put it on `PATH` in the terminal that starts
 Metabrowser.
