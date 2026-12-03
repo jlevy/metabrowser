@@ -1,0 +1,141 @@
+{
+  "kind": "gui-demo.exp1",
+  "at": "2026-11-30T18:55:30.975Z",
+  "scenario": "explorations/gui-demo/scenarios/quick.yaml",
+  "runs": 5,
+  "pass": true,
+  "all_completed": true,
+  "same_steps": true,
+  "same_target_rectangles": true,
+  "same_input_sent": true,
+  "steps": 13,
+  "targets": 3,
+  "events_sent_per_run": [142, 142, 142, 142, 142],
+  "events_seen_per_run": [144, 144, 144, 144, 144],
+  "untrusted_events": 0,
+  "waits_resolved": "55 of 55",
+  "duration_seconds": [22.787, 22.836, 23.011, 23.006, 22.866],
+  "latency": [
+    {
+      "step": 2,
+      "action": "click tree.row(docs)",
+      "wait": "tree.open(docs)",
+      "ready_ms": {
+        "min": 15.5,
+        "median": 30.2,
+        "max": 33.8
+      }
+    },
+    {
+      "step": 3,
+      "action": "click tree.row(docs/keyboard-shortcuts.md)",
+      "wait": "preview.shows(docs/keyboard-shortcuts.md)",
+      "ready_ms": {
+        "min": 114.1,
+        "median": 115.6,
+        "max": 115.7
+      }
+    },
+    {
+      "step": 5,
+      "action": "key T",
+      "wait": "palette.open",
+      "ready_ms": {
+        "min": 23.1,
+        "median": 27,
+        "max": 36
+      }
+    },
+    {
+      "step": 6,
+      "action": "type browsing-hist",
+      "wait": "palette.selected(browsing-history.md)",
+      "ready_ms": {
+        "min": 3.3,
+        "median": 17.2,
+        "max": 29.9
+      }
+    },
+    {
+      "step": 7,
+      "action": "key Enter",
+      "wait": "preview.shows(docs/browsing-history.md)",
+      "ready_ms": {
+        "min": 91.7,
+        "median": 112.5,
+        "max": 116.7
+      }
+    },
+    {
+      "step": 8,
+      "action": "key P",
+      "wait": "pulls.listed",
+      "ready_ms": {
+        "min": 25,
+        "median": 26.4,
+        "max": 40
+      }
+    },
+    {
+      "step": 9,
+      "action": "key #",
+      "wait": "palette.ready",
+      "ready_ms": {
+        "min": 24.9,
+        "median": 26.1,
+        "max": 27.6
+      }
+    },
+    {
+      "step": 10,
+      "action": "type 974",
+      "wait": "palette.selected(#974)",
+      "ready_ms": {
+        "min": 130.6,
+        "median": 137.9,
+        "max": 156
+      }
+    },
+    {
+      "step": 11,
+      "action": "key Enter",
+      "wait": "pull.header",
+      "ready_ms": {
+        "min": 621.2,
+        "median": 733.7,
+        "max": 852.9
+      }
+    },
+    {
+      "step": 12,
+      "action": "key G",
+      "wait": "pull.on(Changes)",
+      "ready_ms": {
+        "min": 114.8,
+        "median": 122.2,
+        "max": 124.1
+      }
+    },
+    {
+      "step": 13,
+      "action": "key 0",
+      "wait": "home",
+      "ready_ms": {
+        "min": 94.1,
+        "median": 103.9,
+        "max": 124.3
+      }
+    }
+  ],
+  "machine": {
+    "cpus": 10,
+    "loadavg_per_run": [
+      [14.32, 15.72, 15.15],
+      [12.06, 14.99, 14.9],
+      [13.19, 14.96, 14.89],
+      [14.15, 14.98, 14.9],
+      [12.39, 14.46, 14.71]
+    ]
+  },
+  "failures": []
+}

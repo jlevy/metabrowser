@@ -8,6 +8,7 @@ rule, and a ledger generated from the record.
 | Loop | Subject |
 | --- | --- |
 | [git-history](git-history/README.md) | The server and browser cost shape for continuous, virtualized Git history, including the frozen v0.9.0 structural budgets |
+| [gui-demo](gui-demo/README.md) | Not a loop: Metabrowser’s adapter for vidtk, the demo video toolkit its spike became (the scenarios, the target map, and the demo home a take serves), and the spike’s experiment results |
 | [performance-loop](performance-loop/README.md) | How fast Metabrowser becomes usable — loading, responsiveness, visual stability, assets, the scan, and the server underneath, using the reusable [Web Performance Framework](../docs/web-performance-framework.md) |
 | [plugin-worker-spike](plugin-worker-spike/README.md) | One-time spikes, not a loop: Python data hooks and log parsing served from a plugin’s own environment over stdio and what that costs, the worker’s failure modes, and a child process confined on Linux |
 | [repository-cache](repository-cache/README.md) | Acquisition strategy and layout for the worktree-free repository store, blobless reads and lazy fetch, concurrent readers and fetches, maintenance, and the lock and rename primitives behind cache publication |
@@ -16,8 +17,9 @@ The [SoftSchema collection projection](softschema-projection/README.md) explorat
 compares the eager table preview with a reference-first prototype on GitHub Universe and
 on a synthetic mixed-format tree.
 
-Nothing here runs in CI. An exploration answers a question once; a benchmark defends an
-answer forever, and only the second earns a place in the release gate — which is what
+Nothing here runs in CI but `make demo-check`, which checks gui-demo’s scenarios
+offline. An exploration answers a question once; a benchmark defends an answer forever,
+and only the second earns a place in the release gate — which is what
 [`devtools/bench_serving.py`](../devtools/bench_serving.py) is for.
 
 <!-- This document follows common-doc-guidelines.md.

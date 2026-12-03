@@ -35,8 +35,8 @@ The keys move the one focus proxy along the folder and file cells in layout orde
 opens the cell it is on, and Backspace opens the enclosing folder’s Treemap.
 The view asks for the tree at the route’s largest node budget in the compact encoding,
 and Show ignored turned off asks again for it without its ignored nodes.
-Show ignored, a refreshed rollup, or the view’s disposal under the pointer puts the
-hover away, and the browser’s entering the rebuilt entry brings it back.
+A refreshed rollup with the same legend keeps the tooltip on its original entry.
+Changing Show ignored or disposing the view clears it.
 
 ```console
 $ node tests/dom/treemap-legend-session.js
@@ -356,15 +356,6 @@ $ node tests/dom/treemap-legend-session.js
     "anchoredOn": "legend family:python"
   },
   "the rollup refreshed under the pointer": {
-    "legend": "Markdown 50% JSON 25% Python 25%",
-    "legendName": "Share of Files (4 files)",
-    "marked": [],
-    "pointer": null,
-    "shimmers": false,
-    "tooltip": null,
-    "anchoredOn": null
-  },
-  "the browser entered the rebuilt entry": {
     "legend": "Markdown 50% JSON 25% Python 25%",
     "legendName": "Share of Files (4 files)",
     "marked": [
