@@ -288,8 +288,8 @@ Size and encoding limits protect browser memory and synchronous server work.
 
 ## References
 
-- [Core architecture](../../../architecture.md)
-- [Plugin authoring](../../../plugins.md)
+- [Core architecture](../../../metabrowser-architecture.md)
+- [Plugin authoring](../../../plugin-sdk-reference.md)
 - [Trusted-local file editing](plan-2026-07-16-trusted-local-file-editing.md)
 
 <!-- This document follows common-doc-guidelines.md.

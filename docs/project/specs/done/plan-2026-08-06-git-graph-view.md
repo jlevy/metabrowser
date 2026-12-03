@@ -8,7 +8,7 @@
 
 This archived plan records the original implementation.
 Later Git history, comparison, and repository-source work is covered by the current
-[architecture](../../../architecture.md) and
+[architecture](../../../metabrowser-architecture.md) and
 [Git and comparison sources](../../architecture/arch-git.md).
 The outstanding manual visual pass in the dated 2026-08-11 addendum remains a historical
 receipt gap; archiving this plan does not mark that pass complete.
@@ -563,8 +563,8 @@ apply, so run it before and after.
 
 ## References
 
-- [Architecture](../../../architecture.md)
-- [Plugin authoring](../../../plugins.md)
+- [Architecture](../../../metabrowser-architecture.md)
+- [Plugin authoring](../../../plugin-sdk-reference.md)
 - [Design system](../../../design-system.md)
 - [Quick file finder and search providers](../active/plan-2026-07-17-scalable-file-search.md)
 - [VS Code graph layout and renderer](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/scm/browser/scmHistory.ts)

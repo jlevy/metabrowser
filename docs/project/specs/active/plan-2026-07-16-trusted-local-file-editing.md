@@ -117,7 +117,7 @@ a tested host implementation.
 
 ## References
 
-- [Core architecture](../../../architecture.md)
+- [Core architecture](../../../metabrowser-architecture.md)
 - [Editor plugin editing contract](plan-2026-07-17-editor-plugin-editing-contract.md)
 
 <!-- This document follows common-doc-guidelines.md.

@@ -4,8 +4,7 @@
 in one place: guided reviews of GitHub pull requests and the guides of native stacks,
 both in a pull request’s description, whose notes render as Markdown, and whose
 references name a file, a pull request, a file as a pull request changes it, or a
-commit. Designed, not built: collections in repository files, URL references, a Markdown
-form, and the other carriers below.
+commit.
 
 A collection is an ordered list of annotated items, which may be gathered in titled
 groups: each item is a title, a note, and the references it is about.
@@ -147,8 +146,8 @@ read from the store.
 Nothing is fetched to resolve one, and none of the three is ever stale: only a path
 counts toward what a push to the pull request changed.
 The `guided-review` route answers it, and the pull page’s Guided Review tab draws it
-([GitHub Pull Requests](arch-github-pull-requests.md#guided-review),
-[Reviewing Pull Requests](../../reviewing-pull-requests.md#guided-review)).
+([GitHub Pull Requests](arch-plugin-github.md#guided-review),
+[Guided Pull Requests](../../spec-guided-pull-requests.md)).
 
 **A stack’s guide** is the same carrier with another comparison: a `stack-review` fence
 in a member’s description, the top-most member’s that has one, pinned to the stack’s
@@ -156,7 +155,7 @@ combined comparison, its bottom member’s merge base and its top member’s hea
 A path is a file some member changes and a range lies in one hunk of the combined diff;
 the record is stale when a member moves past those pins.
 The same route answers it, by `stack` in place of `number`, and the stack’s page draws
-it ([The Stack’s Guide](arch-github-pull-requests.md#the-stacks-guide)).
+it ([The Stack’s Guide](arch-plugin-github.md#the-stacks-guide)).
 
 The fence names the carrier, not the format, so the same record could be written
 elsewhere under its own marker.
@@ -166,43 +165,13 @@ route of its own until a carrier of another kind needs one.
 
 ## Other Carriers
 
-None of these is built.
-Each would reuse the record and add only its carrier’s rules:
-
-- **Other review scenarios.** A guide to a commit, or to a comparison of two branches or
-  tags, would pin `comparison` as a guided review does and resolve paths against that
-  diff. A working tree’s uncommitted changes have no commit for `head`, so a guide to
-  them needs a pin of another kind.
-  A review of a set of documents would cite files without a change.
-- **Collections in repository files** (mb-2sft): a YAML file in the served tree, read by
-  a built-in `collection` plugin that takes over the format module, with Rows, Table,
-  and Source views. Paths are relative to the file, and `comparison` is optional.
-  A stack’s guide could move to one later, by copying its block.
-- **URL references** (mb-1rte): a `{url}` reference, `https` only and never fetched, so
-  a guide can cite a design document or an issue.
-- **A Markdown form** (mb-tzbp): a Markdown link list read into the same record, each
-  heading a group and each link an item.
-  Groups nest one level, so the form reads one level of headings.
-- **Later uses** (mb-z9ox): references to other types of object, cards, and a Documents
-  view.
-
-The research brief on [#679](https://github.com/jlevy/metabrowser/pull/679) records the
-design and the owner’s decisions behind this split, and
-[Whole-Stack Review](../specs/active/plan-2026-11-24-stack-review.md#earlier-decisions-kept-or-revised)
-says which of them it keeps and which it revises.
-Moving the models out of the GitHub plugin is a module move: the contract ID already
-names the `collection` plugin that will own it, so it does not change.
+See [Other Carriers](../specs/active/plan-2026-11-24-stack-review.md#other-carriers) for
+proposals that extend the collection format.
 
 ### Planned Changes to the Record
 
-[Whole-Stack Review](../specs/active/plan-2026-11-24-stack-review.md) plans this, and it
-is not built. It keeps v1, since it removes, renames, or retypes no field.
-
-- **Loose and pinned comparisons**, with collections in repository files: `comparison`
-  becomes optional and gains an optional `base` and `branch` beside its two pins.
-  A side pinned to a commit can be stale; a side left to its branch follows it and never
-  is. A line range needs both pins, and a reference may override the collection’s
-  comparison. Today’s guides are the fully pinned case.
+See
+[Planned Changes to the Record](../specs/active/plan-2026-11-24-stack-review.md#planned-changes-to-the-record).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

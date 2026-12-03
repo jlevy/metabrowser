@@ -366,7 +366,7 @@ bytes recovered.
 
 ## References
 
-- [Storage locations](../../../command-line.md#storage-locations)
+- [Storage locations](../../../reference-cli.md#storage-locations)
 - [Repository cache locks](../../architecture/arch-repository-cache.md#locks)
 - [Mirror acquisition and refresh](../../architecture/arch-mirror-acquisition-and-refresh.md)
 - [Metabrowser agent skill](../../../../skills/metabrowser/SKILL.md)

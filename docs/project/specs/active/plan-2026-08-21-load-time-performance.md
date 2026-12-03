@@ -196,9 +196,9 @@ Nothing needs it until the finder opens.
 
 **The tree renders every row it knows about.** 25,122 rows and 276,789 DOM nodes at a
 million files, with no windowing.
-[Rendering large content](../../../large-content-rendering.md) already establishes that
-element count and memory are the real ceiling, and this is well past where that document
-puts it.
+[Rendering large content](../../../arch-large-content-rendering.md) already establishes
+that element count and memory are the real ceiling, and this is well past where that
+document puts it.
 
 After the first row, the tree hydrates each visible folder with its own request: of 42
 API calls on that load, most are `/api/tree?path=…&depth=2` at about 5,230 bytes each,
@@ -256,7 +256,7 @@ This plan extends existing machinery rather than introducing a parallel one.
 
 `devtools/bench_serving.py` measures scan and serve, writes JSON, and diffs a labelled
 run against a baseline.
-[Its documentation](../../../development.md#benchmarking-scan-and-serve) is explicit
+[Its documentation](../../../dev-workflow.md#benchmarking-scan-and-serve) is explicit
 that only a back-to-back comparison carries, which is the discipline this plan adopts
 throughout. `devtools/bench-browser-probe.js` measures request coalescing from inside an
 open page by reading the `Server-Timing` header every route emits.
@@ -500,7 +500,7 @@ Each keeps its number in the registry, so no id means two things:
   a fetch: 1,604 ms to 242 ms at 300,000 files —
   [exp-004](../../../../explorations/performance-loop/experiments/exp-004-the-shell-carries-the-first-rows.md)
 - [x] Show scan progress in place rather than as an empty tree, so an incomplete tree
-  reads as incomplete — [degrade visibly](../../../large-content-rendering.md).
+  reads as incomplete — [degrade visibly](../../../arch-large-content-rendering.md).
   `#index-progress` and `renderIndexProgress` show a scan count in place of an empty
   tree (`mb-s8yx`)
 - [ ] Window the rendered rows so the count follows the viewport, keeping find-in-page
@@ -893,7 +893,7 @@ Phase 1 closing round is exp-079.
 | H98 | A file revisit rebuilds the pane. A detached LRU of surfaces with suspend and resume makes revisits a re-attach. | Revisit and history painted-ready; requests; retained memory | **Merged into H112** (2026-11-14; `mb-d1uo` closed as a duplicate of `mb-wki1`): its detached tier is H112’s beyond the node budget. Its reserved exp-071 stays unused |
 | H99 | View tabs hidden with `display: none` lose their layout, so a heavy view costs a full layout on every return. (a) Keeping shown views laid out under `content-visibility: hidden` removes that layout. (b) Chunking long source with `content-visibility: auto` cuts its first layout; this half is inferred from measured costs, not prototyped. | (a) Heavy view-tab revisit painted-ready and longest task, with retained memory and DOM nodes as guards. (b) First layout time and longest task on a large source view, with find-in-page and anchor scrolling checked | (a) **Merged into H112** (2026-11-14): a shown view stays laid out in its kept host. (b) **Open**, one row with H101 after U6 (`mb-1bh1`, now H99 (b) only and blocked on `mb-xws3`; reserved exp-072). (b) needs a first-layout-time reading, and it cuts the same longest task as H101 |
 | H100 | A Markdown mount is laid out twice: once forced in the stage and again after re-parenting. One layout per mount saves the second pass. | Layout passes over 10 ms per mount; painted-ready | **Merged into H112** (2026-11-14; `mb-jak8` closed as a duplicate of `mb-wki1`): a mount in its own host is laid out once, which is H112 (a). Its reserved exp-073 stays unused |
-| H101 | Highlighting a large source file is one main-thread task of up to 103 ms. A worker moves its lexing share off the main thread; the token spans it returns must still be parsed, styled, and laid out there ([rendering large content](../../../large-content-rendering.md#syntax-highlighting-spends-elements-and-main-thread-time)), so the gain is less than the whole task. | Longest task on large source files; time to highlighted | **Open** (`mb-y04k`, reserved exp-074), **one row with H99 (b) after U6** (`mb-xws3`): if highlight.js can continue a lexer state, highlighting the visible lines first and the rest at idle replaces the worker. First blocker: U6, then a time-to-highlighted milestone, which recorder revision 6 adds (`mb-tpol`), and named guards |
+| H101 | Highlighting a large source file is one main-thread task of up to 103 ms. A worker moves its lexing share off the main thread; the token spans it returns must still be parsed, styled, and laid out there ([rendering large content](../../../arch-large-content-rendering.md#syntax-highlighting-spends-elements-and-main-thread-time)), so the gain is less than the whole task. | Longest task on large source files; time to highlighted | **Open** (`mb-y04k`, reserved exp-074), **one row with H99 (b) after U6** (`mb-xws3`): if highlight.js can continue a lexer state, highlighting the visible lines first and the rest at idle replaces the worker. First blocker: U6, then a time-to-highlighted milestone, which recorder revision 6 adds (`mb-tpol`), and named guards |
 | H102 | Renders are cached in memory only, so a restart pays cold renders again. A disk cache keyed by source digest returns them at warm cost. | Render route time after restart | **Open** (`mb-4ufj`, reserved exp-075). First blocker: named guards and a restart script; `run.py probe-server --path` samples one route but does not restart the server. The bead also covers retained encoded bodies, which this row does not. It runs after H113, keyed by source digest, and its disk cache would serve H113’s render `GET` after a restart |
 | H103 | Compressing for a loopback client costs event-loop time the client does not need. An opt-in uncompressed mode removes it. | Event-loop compression time per cold landing; cold ready | **Widened into H115** (2026-11-14; `mb-e500` closed as a duplicate of `mb-9uyq`): H115 (b) is this row, and (a) adds stamped assets compressed once. Its reserved exp-076 stays unused |
 | H104 | The Pulls walk issues about two requests a second for most of a minute after every load, even when steps only read the cache. Bulk preparation removes that traffic. The walk is H84’s, accepted in exp-055, so this row revises an accepted result. | Background requests per minute after settle; H84’s guards: viewport and catalog coverage, prepared-click description readiness beyond the first eight rows (71–80 ms in exp-055), provider calls and bytes, prolonged busy admission, and foreground latency while the walk runs | **Open** (`mb-b7ru`, reserved exp-077). First blocker: a count of background requests per minute after settle; the recorder’s `requests_background` is per transition and shown, not judged. After H93, which caps the requests it governs |
@@ -1152,7 +1152,7 @@ Three things cost time to discover and are worth stating once.
 
 Every phase reports through `devtools/bench_serving.py` with `--label` and `--baseline`,
 taken back to back on one machine, as
-[the existing guidance](../../../development.md#benchmarking-scan-and-serve) requires.
+[the existing guidance](../../../dev-workflow.md#benchmarking-scan-and-serve) requires.
 Page load is the exception: its planned `bench_serving.py` phase was superseded by
 `explorations/performance-loop/run.py` (`mb-pwnw`), which records and compares page-load
 runs itself. A uniform shift across every row is machine noise; a real change moves the
@@ -1195,8 +1195,9 @@ comparison says so before the change ships.
   project-10 in `performance-budgets.toml`, with a 450 ms ratchet for the flat shape in
   `performance-budgets-flat-stress.toml`.
 - Does row windowing cost find-in-page and select-all across the whole tree?
-  [Rendering large content](../../../large-content-rendering.md) measures that trade for
-  document content; the tree is a different surface and needs its own measurement.
+  [Rendering large content](../../../arch-large-content-rendering.md) measures that
+  trade for document content; the tree is a different surface and needs its own
+  measurement.
 - Should the index persist between runs?
   It would make a second open instant, and it would also hide a slow first open.
   Worth investigating after Phase 3, when the un-cached path is fast enough that a cache
@@ -1206,9 +1207,9 @@ comparison says so before the change ships.
 
 ## References
 
-- [Rendering large content](../../../large-content-rendering.md) — the cost model this
-  follows
-- [Benchmarking scan and serve](../../../development.md#benchmarking-scan-and-serve) —
+- [Rendering large content](../../../arch-large-content-rendering.md) — the cost model
+  this follows
+- [Benchmarking scan and serve](../../../dev-workflow.md#benchmarking-scan-and-serve) —
   the existing harness and its discipline
 - [Asset loading tiers](../../architecture/arch-browser-shell.md#asset-loading-tiers) —
   the policy Phase 1 implements

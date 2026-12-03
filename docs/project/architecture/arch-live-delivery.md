@@ -394,7 +394,7 @@ Each has a test that fails when it breaks.
   guarantees
 - [Server and Content](arch-server-and-content.md#validators-and-caching): validators
   and retained bodies
-- [Real-Time Debugging](../../realtime-debugging.md): observing this path
+- [Real-Time Debugging](../../dev-realtime-debugging.md): observing this path
 - [File Rollup Format](file-rollup-format/file-rollup-format.md): the aggregation
   contract
 

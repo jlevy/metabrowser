@@ -521,7 +521,7 @@ dependencies.
   The decision rests on a paired measurement on the tree `build_corpus` makes at the
   larger size in `BENCHMARK_SIZES` (`Makefile`), which its fixed seed makes the same
   every time (`devtools/bench_serving.py`;
-  [Scale Benchmark](../../../scale-benchmark.md)). Time Group by type, the Symlinks
+  [Scale Benchmark](../../../benchmark-scale.md)). Time Group by type, the Symlinks
   group included, and Group by age, each as one `grouped_tree` and as one
   `filtered_tree` per group in one read, interleaved in one run.
   Delete `GroupedTreeQuery` and `MAX_TREE_GROUPS`, which leaves eight kinds, unless the
@@ -593,7 +593,7 @@ dependencies.
     answering `fs.resync_required` with a new snapshot as the browser does.
     `stream_entries` and its walker path go.
     Its docstring (`walk.py`), which says the stream mirrors the server’s `fs.change`
-    upserts, and the user guide’s `--stream` line (`docs/command-line.md`), which says
+    upserts, and the user guide’s `--stream` line (`docs/reference-cli.md`), which says
     it gives walker records as the live feed sends them, are corrected to say what it
     now prints.
   - The stream ends at the first settled phase that the snapshot’s own read or a later
@@ -716,7 +716,7 @@ Bead `mb-8ujo`.
   without the five records commits beneath it.
 - [ ] **1.6 The engine document and a benchmark.** `arch-inventory-engine-fdu.md`, and a
   serving-benchmark run with `--provider fdu` recorded in
-  [Scale Benchmark](../../../scale-benchmark.md), as Adding a Provider requires; the run
+  [Scale Benchmark](../../../benchmark-scale.md), as Adding a Provider requires; the run
   records the cost of a dirty batch’s reread, which closes `mb-l2eh`.
 
 ### Phase 2: Close the Differences

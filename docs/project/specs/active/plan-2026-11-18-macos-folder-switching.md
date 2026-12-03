@@ -360,7 +360,7 @@ exemption as the saved windows
 ## Implementation Plan
 
 One phase, as one stack of four pull requests, layers 1 to 4 below.
-Each pull request updates the user guide (`docs/macos-app.md`), the architecture
+Each pull request updates the user guide (`docs/guide-macos-app.md`), the architecture
 document (`arch-macos-app.md`), and `CHANGELOG.md` for what it changes.
 Layer 2 also rewords “Closing a folder’s last window stops it” in the architecture
 document (the user guide’s sentence stays true as written), since a folder’s last page
@@ -449,8 +449,9 @@ recommended answer:
   Recommended: the shared mark, so the three menus that list roots match the page.
 - **Q4, the switcher’s shortcut.** Command-Shift-O is free in the app’s menus and is
   Xcode’s Open Quickly; the page’s own shortcuts are single unmodified keys and
-  Control-N and Control-P ([keyboard shortcuts](../../../keyboard-shortcuts.md)). Is it
-  the right chord?
+  Control-N and Control-P
+  ([keyboard shortcuts](../../../reference-keyboard-shortcuts.md)). Is it the right
+  chord?
 - **Q5, a repository’s mark.** The page draws no mark for a repository opened by its URL
   today, and the app draws a cloud.
   Which Lucide glyph should both use?

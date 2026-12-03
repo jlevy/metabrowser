@@ -278,7 +278,7 @@ envelope is produced and consumed by one artifact in one request.
 ### The Plugin Surface Today
 
 [Plugin System](../../architecture/arch-plugin-system.md) and
-[Plugin Authoring](../../../plugins.md) describe the contract.
+[Plugin Authoring](../../../plugin-sdk-reference.md) describe the contract.
 A manifest declares `[[kind]]` rules, `[[view]]` tabs, and `[[data_hook]]` routes
 (`plugin_loader/manifest.py:164`, `:184`, `:275`); the browser side is
 `mb.registerView(kind, viewId, {render, dispose})` (`static/plugin-sdk.js:456`).
@@ -291,7 +291,7 @@ Four facts shape what follows:
   chips, and data fetches (`static/plugin-sdk.js:1777`).
 - **One composition contract exists already.** Folder Overview panels register with
   `resolve`, `mount`, and `update`, and a composer owns order and layout
-  ([Folder Overview Contributions](../../../plugins.md#folder-overview-contributions)).
+  ([Folder Overview Contributions](../../../plugin-sdk-reference.md#folder-overview-contributions)).
 - **A container is the one list a plugin supplies.** A kind declared with
   `container = { children = "<route>" }` answers
   `{children: [{name, path, badge?, muted?}]}`, and the tree draws those as rows
@@ -323,7 +323,7 @@ Four facts shape what follows:
   ([Folder Views Are Tabs](../../../design-system.md#folder-views-are-tabs)).
 - **Measured bounds.** A limit records the measurement that set it, and virtualizing is
   the last rung of the ladder
-  ([Rendering Large Content](../../../large-content-rendering.md)).
+  ([Rendering Large Content](../../../arch-large-content-rendering.md)).
 - **Fast by default.** A return to anything already shown makes no data request, and the
   work a click waits on is prepared before the click
   ([Instant Transitions and Stable Layout](plan-2026-11-11-ui-apparent-performance.md));
@@ -334,7 +334,7 @@ Four facts shape what follows:
   ([Asset Loading Tiers](../../architecture/arch-browser-shell.md#asset-loading-tiers)).
 - **One artifact.** The server, shell, and built-in plugins change together, so an
   internal shape changes everywhere in one commit, with no second reader
-  ([Compatibility and Legacy Code](../../../development.md#compatibility-and-legacy-code)).
+  ([Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code)).
 
 ### Prior Art
 
@@ -604,7 +604,7 @@ renamed, or retyped.
 An added optional field is not a break.
 There is one reader per contract, in the same artifact, so a version is an identity and
 never a negotiation, the standing answer for file formats in
-[Compatibility and Legacy Code](../../../development.md#standing-compatibility-answers).
+[Compatibility and Legacy Code](../../../dev-workflow.md#standing-compatibility-answers).
 A break in a *core* type a plugin reads is a break in the SDK, and moves
 `PLUGIN_SDK_VERSION` with every built-in manifest.
 The collection format’s plans apply this rule to changes it does not name, a required
@@ -964,7 +964,8 @@ panel is a small step, and it is not part of this plan.
 - **Bounded rows.** Windowed lists mount the viewport and an overscan.
   A timeline of cards may instead use `content-visibility` with an intrinsic size, which
   keeps find-in-page; the measurement chooses, as
-  [the strategy ladder](../../../large-content-rendering.md#the-strategy-ladder) asks.
+  [the strategy ladder](../../../arch-large-content-rendering.md#the-strategy-ladder)
+  asks.
 - **Nothing per file at scale.** File objects are views over entries already held.
   The Files tree, the catalog, and their feeds are untouched.
 - **Prefetch.** A row in view may ask for its facets in the batch that
@@ -1492,8 +1493,8 @@ with the architecture document’s tables.
   (`devtools/check_artifact_contracts.py:10`, `:19`), so it gains a second pair: the
   object registry that `objects/registry.py` builds, and the new document’s contract
   table. A test compares the declarations table with `/api/object-types`.
-  [Architecture Documents](../../../development.md#architecture-documents) asks for both
-  in the change that registers the surfaces.
+  [Architecture Documents](../../../dev-workflow.md#architecture-documents) asks for
+  both in the change that registers the surfaces.
 - [ ] Record the wide list’s measured row estimate and overscan; add the design-system
   sections for object views and for a list in the pane; register the map and the parity
   rows.
@@ -1518,8 +1519,8 @@ with the architecture document’s tables.
   free letter of its label by
   [Scopes and Collisions](../../../design-system.md#scopes-and-collisions), `I`; Recent
   Changes takes `R`, which no shell key or folder view holds today.
-- [ ] Document the surface in [Plugin Authoring](../../../plugins.md), and extend the
-  object model’s architecture document with the core types and their tables.
+- [ ] Document the surface in [Plugin Authoring](../../../plugin-sdk-reference.md), and
+  extend the object model’s architecture document with the core types and their tables.
 
 ### Phase 3: Converge the Existing Surfaces
 
@@ -1554,7 +1555,7 @@ replaces, and may be declined.
 - **Performance:** performance-loop rounds for the Pulls tab before and after its row
   change, for `/pulls` (first paint from a held collection, scroll, and return), and for
   each Phase 3 item, as
-  [the web performance framework](../../../web-performance-framework.md) sets out.
+  [the web performance framework](../../../arch-web-performance.md) sets out.
 
 ## Rollout Plan
 
@@ -1602,13 +1603,13 @@ Phase 3 items ship singly.
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md),
   [Plugin System](../../architecture/arch-plugin-system.md),
   [Browser Shell](../../architecture/arch-browser-shell.md),
-  [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md),
+  [GitHub Pull Requests](../../architecture/arch-plugin-github.md),
   [Git](../../architecture/arch-git.md), and
   [Parity Registry](../../architecture/arch-parity-registry.md)
 - [Design System](../../../design-system.md): Rows and Disclosures, The Pulls Tab, Git
   Commit Summary, Navigational Row Collections, Folder Views Are Tabs
-- [Plugin Authoring](../../../plugins.md) and
-  [Rendering Large Content](../../../large-content-rendering.md)
+- [Plugin Authoring](../../../plugin-sdk-reference.md) and
+  [Rendering Large Content](../../../arch-large-content-rendering.md)
 - [A Machine-Readable Contract for the API Envelopes](plan-2026-08-30-api-schema-and-contract.md)
   and [Functional UI and CLI Parity](plan-2026-09-10-functional-ui-cli-parity.md)
 - [SoftSchema](https://github.com/jlevy/softschema): its guide and specification

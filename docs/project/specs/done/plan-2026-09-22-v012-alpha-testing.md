@@ -363,7 +363,7 @@ installed scenarios above must extend that evidence.
 
 Before tagging 0.12.0, resolve or explicitly disposition every finding, reconcile
 beads/specs, and confirm green CI on the exact commit to be tagged.
-The [release checklist](../../../publishing.md#release-checklist) is the procedure.
+The [release checklist](../../../dev-publishing.md#release-checklist) is the procedure.
 Tag only after the agreed milestone has passed and the user authorizes the release; this
 testing plan performs neither.
 
@@ -573,7 +573,7 @@ Its #267 row holds that pull request’s independent review, which reported on 2
 - Approval to tag and release 0.12.0 (`mb-4bd2`), given on 2026-11-09.
 
 **Release method.** Steps 6 to 10 of the
-[release checklist](../../../publishing.md#release-checklist), from `main`, on the
+[release checklist](../../../dev-publishing.md#release-checklist), from `main`, on the
 user’s explicit approval; they ran on 2026-11-09, as `mb-4bd2` records.
 
 <!-- This document follows common-doc-guidelines.md.

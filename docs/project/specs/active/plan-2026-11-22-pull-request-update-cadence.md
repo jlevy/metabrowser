@@ -603,7 +603,7 @@ account check and the bounds on probes.
   `probe_every_s` while the page is visible, and a stale one a window after its last ask
   for a stale one.
 - [x] The architecture documents: Serving Pull Requests and Freshness Verdicts in
-  `arch-github-pull-requests.md`, and Refresh Cadence in
+  `arch-plugin-github.md`, and Refresh Cadence in
   `arch-mirror-acquisition-and-refresh.md`.
 - [x] A conditional account check in `gh_lists.active_account`, which every job’s
   account check uses (bead `mb-1bir`).
@@ -739,7 +739,7 @@ account check and the bounds on probes.
 
 - [Plan for Watching GitHub Pull Requests](../done/plan-2026-11-06-pr-watch-and-reconnect.md),
   which set today’s 30 s and 60 s cadences.
-- [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md) and
+- [GitHub Pull Requests](../../architecture/arch-plugin-github.md) and
   [Mirror Acquisition and Refresh](../../architecture/arch-mirror-acquisition-and-refresh.md).
 - GitHub’s REST documentation on
   [conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)

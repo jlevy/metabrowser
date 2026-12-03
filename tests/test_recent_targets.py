@@ -179,7 +179,7 @@ def test_on_macos_a_folder_is_spelled_as_the_volume_spells_it(tmp_path: Path) ->
     """``realpath(3)``'s spelling, which the macOS app keys a folder's session by.
 
     In the macOS tier, as the other tests of its case-insensitive file system are
-    (``docs/e2e-testing.md``): elsewhere, and on a Mac volume that tells case apart, two
+    (``docs/dev-e2e-testing.md``): elsewhere, and on a Mac volume that tells case apart, two
     spellings are two folders and there is nothing to respell.
     """
 

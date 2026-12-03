@@ -828,7 +828,7 @@ Still open, deliberate or evidence-gated:
 
 ## References
 
-- [Core architecture](../../../architecture.md)
+- [Core architecture](../../../metabrowser-architecture.md)
 - [Design system](../../../design-system.md)
 - [Scanning state and recent directories](plan-2026-07-16-scanning-state-and-recent-directories.md)
 - [VS Code Quick Access provider](https://github.com/microsoft/vscode/blob/main/src/vs/platform/quickinput/browser/pickerQuickAccess.ts)

@@ -433,7 +433,7 @@ def test_dotenv_never_drives_plugin_discovery(tmp_path: Path) -> None:
     Directory plugins are JavaScript that runs in the application page. A
     repository browsed from inside itself reaches its own `.env` through the
     chain, so honoring the name there would make the served root an automatic
-    plugin source, which docs/plugins.md names as a security boundary. The
+    plugin source, which docs/plugin-sdk-reference.md names as a security boundary. The
     real environment still works; `--plugins-dir` is untouched.
 
     Uses subprocess so the python-dotenv side effects don't leak into

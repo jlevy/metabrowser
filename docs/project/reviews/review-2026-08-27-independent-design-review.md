@@ -69,10 +69,11 @@ lines 564–575), and the acceptance criteria promise “a `/blob/<ref>/<path>` 
 that file” (line 1042). But the cache entry is an ordinary checkout **pinned to
 `active_revision`** — the clone’s default `HEAD` — and Metabrowser’s browser grammar has
 exactly two content address spaces: `/view/<path>` over the working tree and
-`/commit/<rev>[/<inner>]` over one commit’s *change set* (`docs/architecture.md` lines
-333–335). There is no route that serves file content or a tree listing at an arbitrary
-revision (`src/metabrowser/git/routes.py` lines 268–274), and `/commit/<rev>/<file>`
-shows the file’s diff within that commit, not the file at that revision.
+`/commit/<rev>[/<inner>]` over one commit’s *change set*
+(`docs/metabrowser-architecture.md` lines 333–335). There is no route that serves file
+content or a tree listing at an arbitrary revision (`src/metabrowser/git/routes.py`
+lines 268–274), and `/commit/<rev>/<file>` shows the file’s diff within that commit, not
+the file at that revision.
 
 So the design resolves the ref/path split correctly and then has nowhere to open the
 result unless the resolved ref happens to be the pinned revision.

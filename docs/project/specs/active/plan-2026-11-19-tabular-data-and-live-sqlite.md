@@ -118,9 +118,9 @@ contract. The approach for reading live databases follows the SQLite research in
   consumer reads it only at render time, after awaiting the provider kind’s assets.
   Nothing declares the dependency, so nothing checks it.
   Phase 1 replaced this with
-  [Declared Dependencies](../../../plugins.md#declared-dependencies).
+  [Declared Dependencies](../../../plugin-sdk-reference.md#declared-dependencies).
 - **An open file does not refresh.**
-  [Live Updates](../../../browsing-files.md#live-updates) says an open file shows new
+  [Live Updates](../../../reference-files.md#live-updates) says an open file shows new
   content on reopen or reload; only files under `.logs` and `.state` with a few
   extensions auto-reload.
   The page’s one `/api/events` stream carries tree entries only to depth two and catalog
@@ -377,11 +377,11 @@ type, contract, or store entry, and the hover card is the table’s own.
 The only shared surface is the collection envelope’s five keys and the arrival rule.
 
 **Bounds.** Every route is bounded by named constants defined beside their code and
-listed in [Rendering Large Content](../../../large-content-rendering.md): rows per page,
-characters per cell preview, bytes per record value, references resolved per page, a
-count cap, the row count past which an unindexed sort is refused, a key token’s length,
-and a work budget per request (a wall-clock deadline for every source, plus SQLite
-opcodes through a progress handler).
+listed in [Rendering Large Content](../../../arch-large-content-rendering.md): rows per
+page, characters per cell preview, bytes per record value, references resolved per page,
+a count cap, the row count past which an unindexed sort is refused, a key token’s
+length, and a work budget per request (a wall-clock deadline for every source, plus
+SQLite opcodes through a progress handler).
 Each value is set from a measurement recorded beside the constant, per the repository’s
 [measure-before-bounding rule](../../../../AGENTS.md#browser-and-plugin-boundary).
 
@@ -709,7 +709,7 @@ Columns the reader chose live only there.
   A larger table uses the grid’s own fixed-row-height window with measured overscan,
   where search is the stated replacement for native find, copying a selection of rows
   yields TSV, and printing prints the loaded rows, as
-  [Rendering Large Content](../../../large-content-rendering.md) requires.
+  [Rendering Large Content](../../../arch-large-content-rendering.md) requires.
 
 **Accessibility.**
 
@@ -934,10 +934,11 @@ proves to be noise. A dedicated kind is not an option: its list predicate, under
 classifier’s byte bounds, would miss exactly the large files that most need a table.
 
 **Follow-on (2026-11-24):** the owner found the tab and its notice on every other file
-noise, so B landed as a file kind’s `offer` ([Plugins](../../../plugins.md#views)). It
-reads the file’s first bytes rather than its parse, since a YAML parse on every open
-would cost seconds, so it decides how a file starts (`structured/offer.py`), and a list
-that starts with a mapping but is not one of records still has the tab and its notice.
+noise, so B landed as a file kind’s `offer`
+([Plugins](../../../plugin-sdk-reference.md#views)). It reads the file’s first bytes
+rather than its parse, since a YAML parse on every open would cost seconds, so it
+decides how a file starts (`structured/offer.py`), and a list that starts with a mapping
+but is not one of records still has the tab and its notice.
 
 ### Decision 13: Where SQLite Connections Run
 
@@ -970,7 +971,8 @@ on everything else. Each source brings its generation token in the phase that ad
 
 - [x] Manifest `requires`, loader validation (load order left as discovered, by design:
   a dependent loads its provider on demand), `mb.plugins.load`, doctor report; move
-  every `mb.builtins` consumer; update [Plugin Authoring](../../../plugins.md) and
+  every `mb.builtins` consumer; update
+  [Plugin Authoring](../../../plugin-sdk-reference.md) and
   [Plugin System](../../architecture/arch-plugin-system.md)
 - [x] `PLUGIN_SDK_VERSION` bump with every built-in manifest updated
 
@@ -1470,7 +1472,7 @@ The SDK version bump in Phase 1 is a hard gate for installed plugins, as intende
 - [Plugin System](../../architecture/arch-plugin-system.md),
   [Live Delivery](../../architecture/arch-live-delivery.md),
   [Parity Registry](../../architecture/arch-parity-registry.md)
-- [Rendering Large Content](../../../large-content-rendering.md),
+- [Rendering Large Content](../../../arch-large-content-rendering.md),
   [Design System](../../../design-system.md)
 
 <!-- This document follows common-doc-guidelines.md.

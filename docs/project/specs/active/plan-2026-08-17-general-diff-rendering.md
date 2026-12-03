@@ -1254,7 +1254,7 @@ Git-status plan specifies.
 - [Historical Diff View Spike Results](../../research/archive/research-2026-07-18-diff-view-spike-results.md)
 - [Browser Contributor Toolchain and Distribution](../../research/research-2026-07-18-browser-contributor-toolchain.md)
 - [Git graph nav panel and read-only Git API](../done/plan-2026-08-06-git-graph-view.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [File Patch Formats](../../research/archive/research-2026-08-19-file-patch-formats.md)
 - [Git `diff-highlight`](https://github.com/git/git/tree/master/contrib/diff-highlight)
 - [VS Code default diff computer at the reviewed revision](https://github.com/microsoft/vscode/tree/77f86f3d3a05cf5d6f765705e816341c918b7dae/src/vs/editor/common/diff/defaultLinesDiffComputer)

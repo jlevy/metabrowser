@@ -374,7 +374,7 @@ All bundled code and documentation change atomically.
 
 Decided per the shared `backward-compatibility-rules` guideline; the standing structural
 facts are in
-[Compatibility and Legacy Code](../../../development.md#compatibility-and-legacy-code).
+[Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code).
 
 - **Internal code:** DO NOT MAINTAIN. The server, browser shell, and built-in plugins
   ship as one artifact and the index response stamps every asset, so a browser cannot
@@ -553,7 +553,7 @@ Obsidian behaviors are fixed decisions.
 ## References
 
 - [Markdown link navigation research](../../research/research-2026-08-13-markdown-link-navigation.md)
-- [Development guide](../../../development.md)
+- [Development guide](../../../dev-workflow.md)
 - [Supply-chain security policy](../../../../SUPPLY-CHAIN-SECURITY.md)
 - [GitHub basic writing and formatting syntax](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax)
 - [Obsidian internal links](https://obsidian.md/help/links)

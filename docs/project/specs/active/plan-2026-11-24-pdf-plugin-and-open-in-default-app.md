@@ -339,13 +339,13 @@ Phase 2 is stacked on it, one pull request for each group below that is ready.
   `test_plugin_requirements.py`, `check_distribution.py`, `cli-plugins` and the plugin
   counts in other goldens)
 - [x] SDK: `mb.host` and `mb.capabilities()`, their types in `types.d.ts`, and
-  `docs/plugins.md`
+  `docs/plugin-sdk-reference.md`
 - [x] Parity: `kind: pdf` in `cli-show.tryscript.md`, the `pdf.preview` functional row
   with a browserless session and golden, and a paint exemption for the native viewer
 - [x] App: host descriptor, open-file requests, the opening and type policy, alerts,
   their tests, `metab-contract.toml` entries, and the app documents
-- [x] Map row in `arch-views-models-routes.md`, a `docs/plugins.md` note, and a
-  changelog fragment
+- [x] Map row in `arch-views-models-routes.md`, a `docs/plugin-sdk-reference.md` note,
+  and a changelog fragment
 - [ ] Verification: the inline viewer and each action in Safari, Chrome, and the app, on
   a folder, a pinned revision, and an `--untrusted` folder
 
@@ -512,7 +512,7 @@ descriptor.
 - Bead `mb-df0r`: the survey, measurements, and options
 - [Menu primitives and file actions](plan-2026-08-06-menu-primitives-and-file-actions.md)
 - [Opening anything from the CLI and the app](plan-2026-11-17-open-anything-from-cli-and-app.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [Plugin system](../../architecture/arch-plugin-system.md) and
   [Parity Registry](../../architecture/arch-parity-registry.md)
 

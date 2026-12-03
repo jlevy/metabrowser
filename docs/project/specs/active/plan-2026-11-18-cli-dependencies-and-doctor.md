@@ -161,7 +161,7 @@ version. AGENTS.md gains no rule without the check.
 ### The Versioning Contract
 
 The rule, its reason, and how to raise the minimum are written once, in
-[Choosing a Version](../../../publishing.md#choosing-a-version); AGENTS.md,
+[Choosing a Version](../../../dev-publishing.md#choosing-a-version); AGENTS.md,
 `MetabRequirement`’s doc comment, and the architecture document link to it.
 In short, a `metab` change the app depends on is a new minor or major release, a bug fix
 that keeps what the app reads may be a patch, and so `MetabRequirement.minimumRelease`
@@ -356,8 +356,8 @@ Of the other ways a setup breaks that [Background](#background) lists:
   `[tool.uv]` `cache-keys` rebuild a checkout’s version after each commit or tag.
 - [x] `tests/test_macos_app_pins.py` checks the four things above, and
   `MetabVersionTests` the first.
-- [x] [Choosing a Version](../../../publishing.md#choosing-a-version) in Publishing,
-  linked from AGENTS.md, [Development](../../../development.md),
+- [x] [Choosing a Version](../../../dev-publishing.md#choosing-a-version) in Publishing,
+  linked from AGENTS.md, [Development](../../../dev-workflow.md),
   [the version floor](../../architecture/arch-macos-app.md#the-version-floor), and
   `MetabRequirement`’s doc comment.
 - [x] The guides and the skill that state the minimum, held by
@@ -377,8 +377,8 @@ Of the other ways a setup breaks that [Background](#background) lists:
 - [x] The app’s `Info.plist` key for its minimum `metab`, and its pin.
 - [x] The golden, the parity row, and the installed-wheel smoke run, which now gives the
   doctor a private cache directory of its own.
-- [x] `docs/command-line.md` and [installation](../../../installation.md) name the
-  doctor as the first step when something fails.
+- [x] `docs/reference-cli.md` and [installation](../../../guide-installation.md) name
+  the doctor as the first step when something fails.
 
 ### Phase 3: Requirements and Check Setup… in the App
 
@@ -389,7 +389,7 @@ Of the other ways a setup breaks that [Background](#background) lists:
   item, Copy Report, and Check Again; Settings’ Check Setup… opens it.
 - [x] `MetabRequirement.minimumRelease` is already `0.13.0`, the unreleased minor
   release that adds `checks`.
-- [x] `docs/macos-app.md` says where Check Setup… is and what it shows, and the
+- [x] `docs/guide-macos-app.md` says where Check Setup… is and what it shows, and the
   [hand checks](../../qa/qa-macos-app-hand-checks.md) cover the window.
 
 ### Follow-Up
@@ -442,7 +442,8 @@ Each is a proposal until the owner decides it.
 - [Opening anything from the CLI and the app](plan-2026-11-17-open-anything-from-cli-and-app.md),
   whose Sign-In section jlevy/metabrowser#581 implements
 - [macOS app architecture](../../architecture/arch-macos-app.md)
-- [Publishing](../../../publishing.md) and [Installation](../../../installation.md)
+- [Publishing](../../../dev-publishing.md) and
+  [Installation](../../../guide-installation.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -18,7 +18,7 @@ A separate [View on GitHub web pane](#web-panes-and-view-on-github) loads GitHub
 The app adds what a browser tab cannot: a Dock icon, folders opened with Open With or
 dropped on it, native menus and windows, a session that comes back at the next launch,
 and server lifetimes it controls.
-[Using the app](../../macos-app.md) is a user guide, and building, testing, and
+[Using the app](../../guide-macos-app.md) is a user guide, and building, testing, and
 releasing it is [the app’s README](../../../apps/macos/README.md).
 
 ## Modules
@@ -441,7 +441,7 @@ doctor in a terminal can compare its `metab` with the app `--present` would open
 Check Setup… with the app that runs it.
 
 During alpha, each app release uses the latest published CLI as its floor, as described
-in [Choosing a Version](../../publishing.md#choosing-a-version).
+in [Choosing a Version](../../dev-publishing.md#choosing-a-version).
 `accepts` compares the release segments, so a development build can meet the floor.
 
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
@@ -1011,8 +1011,8 @@ The page is the one any browser opens, and the app handles what WebKit does diff
 
 The [packaging brief](../research/research-2026-11-08-macos-app-packaging.md) keeps the
 `WKWebView` shell only if WebKit holds the large-content bounds that
-[rendering large content](../../large-content-rendering.md) sets in Chrome, within 1.3
-times Chrome in every back-to-back pair on one machine.
+[rendering large content](../../arch-large-content-rendering.md) sets in Chrome, within
+1.3 times Chrome in every back-to-back pair on one machine.
 `make macos-webkit-gate` measures that.
 Its run of 2026-11-11 failed: layout is where WebKit falls behind, most in the source
 and binary views.

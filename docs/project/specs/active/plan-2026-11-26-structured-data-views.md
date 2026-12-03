@@ -321,7 +321,7 @@ or paging for column discovery and distinguish missing data from data outside th
 The original Source remains reachable within existing content limits.
 Benchmark cold file mounts, opening a disclosure, first visible rows, nested expansion
 and moving between excerpts.
-[Rendering large content](../../../large-content-rendering.md).
+[Rendering large content](../../../arch-large-content-rendering.md).
 
 ## Delivery and Acceptance
 

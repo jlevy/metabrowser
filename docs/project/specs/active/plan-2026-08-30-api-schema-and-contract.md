@@ -45,7 +45,7 @@ things they are**, and the answer decides the shape of the work.
 OpenAPI is the interface description for an API other people build against.
 The moment one exists, `/api/*` reads as a supported surface, and the freedom to change
 an envelope in the same commit as the shell that reads it — which
-[Compatibility and Legacy Code](../../../development.md#compatibility-and-legacy-code)
+[Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code)
 depends on — is what pays for it.
 
 **The gap is real anyway**, because “internal” is a statement about who may depend on

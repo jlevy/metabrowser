@@ -393,7 +393,7 @@ API, which the owner weighs again before the first CI release.
 
 Both paths follow one order, so the tag exists before anything is signed and the owner
 accepts a download before anything is published.
-[macOS App Releases](../../../publishing.md#macos-app-releases) holds the tag rule:
+[macOS App Releases](../../../dev-publishing.md#macos-app-releases) holds the tag rule:
 
 1. **Approve the commit.** The version change lands on `main`, and the owner approves
    `RELEASE_COMMIT`, its full SHA.
@@ -414,7 +414,7 @@ accepts a download before anything is published.
 
 Once the tag exists it is permanent: a failure after step 2 that needs a change is
 released under the next version, and a transient failure is retried at the same tag
-([Failure Handling](../../../publishing.md#failure-handling)).
+([Failure Handling](../../../dev-publishing.md#failure-handling)).
 
 Local, for 0.1.0, once O1 to O3 are done:
 
@@ -481,9 +481,9 @@ function in `common.sh` that `release.sh`, the workflow’s upload and attestati
   `macos-app.yml`: rehearses the keychain script, launches the development build, and
   lints the cask.
 - `devtools/check_supply_chain.py` and its tests: an allowlist for the release workflow.
-- `apps/macos/README.md`, `docs/publishing.md`, `SUPPLY-CHAIN-SECURITY.md`: the runbook,
-  the release checklist, and the reviews of each new action, Homebrew, and the committed
-  certificate.
+- `apps/macos/README.md`, `docs/dev-publishing.md`, `SUPPLY-CHAIN-SECURITY.md`: the
+  runbook, the release checklist, and the reviews of each new action, Homebrew, and the
+  committed certificate.
 
 ### API Changes
 
@@ -595,7 +595,7 @@ approves `macos-release` deployments only in the web UI ([Who Can Sign](#who-can
 
 - [ ] **O7. Approve each release,** in this order:
   1. the exact `RELEASE_COMMIT`, after which its tag is created
-     ([macOS App Releases](../../../publishing.md#macos-app-releases));
+     ([macOS App Releases](../../../dev-publishing.md#macos-app-releases));
   2. the go-ahead for its notarizations: locally, by unlocking the release keychain;
      from CI, by confirming that the waiting run’s commit, shown on the run page, is
      `RELEASE_COMMIT`, then approving the `macos-release` deployment in the web UI;
@@ -712,7 +712,7 @@ owner’s Mac.
   moved), the notes template, and the approval record.
   The matrix runs as part of the clean-account matrix (`mb-5fp7`), which the runbook
   links rather than repeats.
-  `docs/publishing.md`: the app release in the release checklist; its tag rule and
+  `docs/dev-publishing.md`: the app release in the release checklist; its tag rule and
   failure handling are already there.
 
 ### Phase 2: Release From CI
@@ -833,7 +833,7 @@ owner’s Mac.
   the workflow runs from the tagged commit and the tag cannot be reused.
   An app tag is created before signing, so a rejected notarization or a draft that fails
   its check needs a new version as well; only a transient failure is retried at the same
-  tag ([Failure Handling](../../../publishing.md#failure-handling)).
+  tag ([Failure Handling](../../../dev-publishing.md#failure-handling)).
 - **Two notarizations per release** double the wait and count against 75 a day; Apple’s
   simplest path notarizes the DMG only, and loses the dragged-out app’s own ticket (Q7).
 - **The certificate term:** new G2 certificates last a year, so renewal is a yearly
@@ -862,7 +862,7 @@ owner’s Mac.
   With the tag ruleset, every published version and every `macos-v*` tag is permanent: a
   `publish.yml` failure that needs a code or workflow change spends its version, and so
   does an app release whose notarization or draft check fails after its tag exists
-  ([Failure Handling](../../../publishing.md#failure-handling)).
+  ([Failure Handling](../../../dev-publishing.md#failure-handling)).
 - **Q4. Updates for the alpha** (open; `mb-fl72` tracks them): recommendation: the
   Homebrew cask in a personal tap plus the release page, and an in-app “update
   available” notice from the GitHub releases API next; Sparkle 2 (2.10.1 or later, EdDSA
@@ -883,11 +883,11 @@ owner’s Mac.
 - **Q8. Who creates the tag.** Decided 2026-11-17: the agent, as recommended.
   The question was whether, after the owner approves `RELEASE_COMMIT`, the agent or the
   owner runs the `gh api` command that creates the `macos-v*` tag
-  ([macOS App Releases](../../../publishing.md#macos-app-releases)). The recommendation
-  was the agent, as it creates the Python package’s tag; from Phase 2 that command
-  starts the release workflow, whose deployment only the owner approves, in the web UI.
-  The order is Release Flow’s: the agent creates the tag after the owner approves
-  `RELEASE_COMMIT`, at its step 2, before the build and the draft
+  ([macOS App Releases](../../../dev-publishing.md#macos-app-releases)). The
+  recommendation was the agent, as it creates the Python package’s tag; from Phase 2
+  that command starts the release workflow, whose deployment only the owner approves, in
+  the web UI. The order is Release Flow’s: the agent creates the tag after the owner
+  approves `RELEASE_COMMIT`, at its step 2, before the build and the draft
   (`gh release create --verify-tag` refuses a missing tag), and the owner approves the
   image’s SHA-256 and the notes before the draft is published.
 
@@ -896,8 +896,8 @@ owner’s Mac.
 - [Native macOS app plan](plan-2026-11-10-native-macos-app.md) and its bead `mb-e9fm`
 - [macOS packaging brief](../../research/research-2026-11-08-macos-app-packaging.md)
 - [apps/macos/README.md](../../../../apps/macos/README.md), Building a Release, and the
-  [macOS app guide](../../../macos-app.md), for what a downloader meets
-- [Publishing](../../../publishing.md) and
+  [macOS app guide](../../../guide-macos-app.md), for what a downloader meets
+- [Publishing](../../../dev-publishing.md) and
   [Supply-Chain Security](../../../../SUPPLY-CHAIN-SECURITY.md)
 - Apple:
   [Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),

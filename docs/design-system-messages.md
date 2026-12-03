@@ -151,7 +151,7 @@ Everything a message leaves out stays reachable for the people and agents who ne
   full.
 - **The console and the logs.** The browser writes a caught exception to
   `console.error`; the server records its exceptions in the event log
-  ([Real-Time Debugging](realtime-debugging.md)).
+  ([Real-Time Debugging](dev-realtime-debugging.md)).
 - **Operation outcomes are structured events.** Record an operational failure when the
   action finishes, including the action, its scope, and a stable outcome code.
   A refresh can fail while the route continues to serve previously loaded data.

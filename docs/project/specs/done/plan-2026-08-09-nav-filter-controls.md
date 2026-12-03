@@ -601,9 +601,9 @@ menu should quietly prefer it.
 ## References
 
 - [Design system](../../../design-system.md)
-- [Architecture](../../../architecture.md), “Where Filtering Happens” — which tier owns
-  each dimension, what moving one upstream buys and costs, and the rule for capped
-  responses
+- [Architecture](../../../metabrowser-architecture.md), “Where Filtering Happens” —
+  which tier owns each dimension, what moving one upstream buys and costs, and the rule
+  for capped responses
 - [Scalable file search](../active/plan-2026-07-17-scalable-file-search.md) (the keyword
   dimension of the same vocabulary)
 - [Scanning state and recent directories](../active/plan-2026-07-16-scanning-state-and-recent-directories.md)

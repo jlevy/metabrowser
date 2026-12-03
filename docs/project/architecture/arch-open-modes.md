@@ -77,7 +77,7 @@ directory”.
 
 A URL opens a mirror, and its root is the repository’s address, whatever branch, pull
 request, or file the URL selects inside it.
-[The command-line guide](../../command-line.md#what-root-names) says how an argument is
+[The command-line guide](../../reference-cli.md#what-root-names) says how an argument is
 told apart as a URL or a path.
 
 A path opens a folder, by these steps:
@@ -256,7 +256,7 @@ are deferred.
 
 **Not built.** Today a checkout’s pull-request pages are pages of the folder, which
 keeps showing its working tree
-([Beside a Checkout](arch-github-pull-requests.md#beside-a-checkout)).
+([Beside a Checkout](arch-plugin-github.md#beside-a-checkout)).
 
 Pulls and View on GitHub stay when a repository folder shows a revision: the repository
 comes from the root, and the commit from the view.
@@ -769,7 +769,7 @@ A pull request that builds a part updates its row.
 - [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md)
 - [Repository Cache](arch-repository-cache.md)
 - [Server and Content](arch-server-and-content.md)
-- [GitHub Pull Requests](arch-github-pull-requests.md)
+- [GitHub Pull Requests](arch-plugin-github.md)
 - [macOS App](arch-macos-app.md)
 - [The pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md)
 - [The View on branch plan](../specs/active/plan-2026-11-17-view-on-branch.md)

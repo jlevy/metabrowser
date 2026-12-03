@@ -901,21 +901,21 @@ Steps 3 and 5 are each a route and a transcript.
 
 For a documentation agent, after step 1 and again after step 2:
 
-- `docs/command-line.md`: the two scenarios under “Pull requests” with the exact
+- `docs/reference-cli.md`: the two scenarios under “Pull requests” with the exact
   commands above, `--checkout`, what `borrowing objects from` means, the shallow note
   with `base_uncertain`, the printed suggestion, and `borrows` and `shallow` in the
   status envelope’s field list.
 - `docs/project/architecture/arch-repository-cache.md`,
-  `arch-mirror-acquisition-and-refresh.md`, and `arch-github-pull-requests.md`, which
-  replaced the retired `arch-repository-sources-and-provider-mirrors.md` this list first
-  named (the sections below are that document’s): the self-contained invariant under
-  “Shared Repository Store” rewritten for two modes; the `lender` field in the cache
-  record contracts table; the overlay’s acquisition, the sweep, and the healing order in
-  the acquisition and refresh state machines; `borrows` and `shallow` under “What a
-  mirror’s page is called”; the merge-base certainty rule under “Pull-request records”;
-  a note under “Read path and performance” that the diff commands pass no
-  `--no-textconv` to the patch a page shows, which runs and which flags pass, and what
-  that means for a served checkout.
+  `arch-mirror-acquisition-and-refresh.md`, and `arch-plugin-github.md`, which replaced
+  the retired `arch-repository-sources-and-provider-mirrors.md` this list first named
+  (the sections below are that document’s): the self-contained invariant under “Shared
+  Repository Store” rewritten for two modes; the `lender` field in the cache record
+  contracts table; the overlay’s acquisition, the sweep, and the healing order in the
+  acquisition and refresh state machines; `borrows` and `shallow` under “What a mirror’s
+  page is called”; the merge-base certainty rule under “Pull-request records”; a note
+  under “Read path and performance” that the diff commands pass no `--no-textconv` to
+  the patch a page shows, which runs and which flags pass, and what that means for a
+  served checkout.
 - `docs/project/architecture/arch-parity-registry.md`: parity rows for the new fields,
   states, and routes, with their goldens.
 - `docs/project/architecture/arch-server-and-content.md`, Content Trust Model (moved

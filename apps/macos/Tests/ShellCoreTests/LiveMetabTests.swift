@@ -343,7 +343,7 @@ struct LiveMetabTests {
     /// for window placement on success and shows `metab`'s reason on refusal.
     @Test(arguments: [
         ("https://github.com/jlevy/metabrowser/pull/540", true),
-        ("https://github.com/jlevy/metabrowser/blob/main/docs/macos-app.md", true),
+        ("https://github.com/jlevy/metabrowser/blob/main/docs/guide-macos-app.md", true),
         ("https://github.com/jlevy/metabrowser/issues/1", false),
         ("https://github.com/jlevy/metabrowser/pull/0", false),
     ])

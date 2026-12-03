@@ -4,8 +4,8 @@
 
 These are the checks only a person in a real browser can judge.
 Each behavior with a deterministic contract also has an automated test, as
-[End-to-End Testing](../../e2e-testing.md) describes; a check here never stands in for
-one.
+[End-to-End Testing](../../dev-e2e-testing.md) describes; a check here never stands in
+for one.
 
 ## The Manual Corpus
 
@@ -110,7 +110,7 @@ After Git discovery:
   browser tabs;
 - in a plain folder, `F` still opens Files and `P` and `H` leave the selection alone.
 
-[Keyboard Shortcuts](../../keyboard-shortcuts.md) has the full scheme.
+[Keyboard Shortcuts](../../reference-keyboard-shortcuts.md) has the full scheme.
 
 ## Pulls Watch and Reconnect
 

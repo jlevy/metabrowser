@@ -181,7 +181,7 @@ included.
   A note written as plain text reads the same unless it used Markdown syntax, which now
   renders as its author likely meant.
 - The skill and
-  [Reviewing Pull Requests](../../../reviewing-pull-requests.md#guided-review) stop
+  [Reviewing Pull Requests](../../../reference-plugin-github.md#guided-review) stop
   saying Markdown prints literally.
 
 A stack guide’s overview is its first steps’ notes, so this lands before the stack guide
@@ -246,8 +246,8 @@ does.
 - Both routes arrive with a row in the
   [Parity Registry](../../architecture/arch-parity-registry.md), a golden, a row in the
   plugin’s route table
-  ([GitHub Pull Requests](../../architecture/arch-github-pull-requests.md#routes)), and
-  the [map](../../architecture/arch-views-models-routes.md).
+  ([GitHub Pull Requests](../../architecture/arch-plugin-github.md#routes)), and the
+  [map](../../architecture/arch-views-models-routes.md).
 
 #### The Page
 
@@ -625,19 +625,59 @@ a range), `mb-qn7e` (Full, Concise, and Source, and windowed drawing), and `mb-u
 ## References
 
 - [Collection Format](../../architecture/arch-collection-format.md) and
-  [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md)
+  [GitHub Pull Requests](../../architecture/arch-plugin-github.md)
 - [Guided Review Groups](plan-2026-11-24-guided-review-groups.md) and
   [Guided Reviews in the Agent Skill](plan-2026-11-24-guided-reviews-skill.md)
-- [Reviewing Pull Requests](../../../reviewing-pull-requests.md#stacks) and
+- [Reviewing Pull Requests](../../../reference-plugin-github.md#stacks) and
   [the agent skill](../../../../skills/metabrowser/SKILL.md)
 - [Pull Request Update Cadence](plan-2026-11-22-pull-request-update-cadence.md),
   [The Diff | Current Chooser](plan-2026-11-23-diff-current-chooser.md), and
   [General Diff Rendering](plan-2026-08-17-general-diff-rendering.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - The collections research on [#679](https://github.com/jlevy/metabrowser/pull/679):
   Annotated Collections, Collection Documents with its design memo, and their technical
   review
 - #807 (groups and rationale) and #806 (rendered documents in steps)
+
+## Other Carriers
+
+None of these is built.
+Each would reuse the record and add only its carrier’s rules:
+
+- **Other review scenarios.** A guide to a commit, or to a comparison of two branches or
+  tags, would pin `comparison` as a guided review does and resolve paths against that
+  diff. A working tree’s uncommitted changes have no commit for `head`, so a guide to
+  them needs a pin of another kind.
+  A review of a set of documents would cite files without a change.
+- **Collections in repository files** (mb-2sft): a YAML file in the served tree, read by
+  a built-in `collection` plugin that takes over the format module, with Rows, Table,
+  and Source views. Paths are relative to the file, and `comparison` is optional.
+  A stack’s guide could move to one later, by copying its block.
+- **URL references** (mb-1rte): a `{url}` reference, `https` only and never fetched, so
+  a guide can cite a design document or an issue.
+- **A Markdown form** (mb-tzbp): a Markdown link list read into the same record, each
+  heading a group and each link an item.
+  Groups nest one level, so the form reads one level of headings.
+- **Later uses** (mb-z9ox): references to other types of object, cards, and a Documents
+  view.
+
+The research brief on [#679](https://github.com/jlevy/metabrowser/pull/679) records the
+design and the owner’s decisions behind this split, and
+[Whole-Stack Review](#earlier-decisions-kept-or-revised) says which of them it keeps and
+which it revises. Moving the models out of the GitHub plugin is a module move: the
+contract ID already names the `collection` plugin that will own it, so it does not
+change.
+
+### Planned Changes to the Record
+
+This change is planned.
+It keeps v1, since it removes, renames, or retypes no field.
+
+- **Loose and pinned comparisons**, with collections in repository files: `comparison`
+  becomes optional and gains an optional `base` and `branch` beside its two pins.
+  A side pinned to a commit can be stale; a side left to its branch follows it and never
+  is. A line range needs both pins, and a reference may override the collection’s
+  comparison. Today’s guides are the fully pinned case.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

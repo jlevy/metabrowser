@@ -363,9 +363,9 @@ eager path.
 
 ## Bounds to Measure
 
-Per [rendering large content](../../../large-content-rendering.md), each bound is set
-from a measurement in a real browser and recorded beside its constant, in Chrome and in
-the macOS app’s WKWebView through the WebKit measurement gate
+Per [rendering large content](../../../arch-large-content-rendering.md), each bound is
+set from a measurement in a real browser and recorded beside its constant, in Chrome and
+in the macOS app’s WKWebView through the WebKit measurement gate
 (`apps/macos/webkit-gate/run.mjs`), on this repository’s main checkout and on a
 synthetic tree of 100k files.
 The gate judges WebKit against Chrome and leaves times under 5 ms unjudged, so each
@@ -489,7 +489,7 @@ rollup at other budgets, and found:
 ## References
 
 - [Drawing dense, deep treemaps in the browser](../../research/research-2026-11-22-dense-treemap-rendering.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
 - `docs/design-system.md`, “Folder Treemap”
 - Beads: `mb-iirq` (this plan), under the epic `mb-bjsy`; `mb-3m31`, `mb-9xaz`,

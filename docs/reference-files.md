@@ -1,15 +1,24 @@
-# Browsing Files
+# Files and Live Updates
+
+The Files tab shows the inventory of a served root beside the selected file or folder.
+The source determines which bytes and paths are available.
+The file’s kind determines which views can read them.
+A working-tree source can follow writes on disk, while a pinned Git source keeps showing
+the selected revision.
+[Metabrowser Concepts](metabrowser-concepts.md) defines these terms.
 
 Open a folder with `metab ROOT` in your terminal or **File > Open Folder…** in the
-[macOS app](macos-app.md#opening-folders-and-files).
+[macOS app](guide-macos-app.md#opening-folders-and-files).
 Select a file in the **Files** tab to read it, or select a folder to explore what it
 contains. In a terminal, `metab FILE` opens the file directly in its folder.
 
 See [Reading Files](#reading-files) for views by file type,
 [Filters and the Recent View](#filters-and-the-recent-view) to find what changed, and
 [Live Updates](#live-updates) to follow a file as it is written.
-For commits or pull requests, see [Browsing History](browsing-history.md) or
-[Reviewing Pull Requests](reviewing-pull-requests.md).
+The [Files and Folder Views Interface](project/architecture/arch-interface-files.md)
+explains how grouping, Overview, and Treemap use the inventory.
+For commits or pull requests, see [Browsing History](reference-git-history.md) or
+[Reviewing Pull Requests](reference-plugin-github.md).
 
 ## The Files Tab
 
@@ -24,7 +33,7 @@ When the folder is a checkout of a repository on github.com, or a mirror of one,
 header’s upper right holds two marks: Metabrowser’s, the view you are in, and GitHub’s,
 which opens the same file or folder on github.com.
 In a browser, **View on GitHub** opens a new tab.
-In the app, it opens a [GitHub popover](macos-app.md#view-on-github).
+In the app, it opens a [GitHub popover](guide-macos-app.md#view-on-github).
 Command-click the button to open it in your default browser instead.
 In a narrow pane only the GitHub mark is shown.
 It opens the page at the branch you are on when your last fetch saw that branch on
@@ -52,14 +61,14 @@ The link is set when the page loads, so after switching branches, reload the pag
 Large trees are indexed in the background: the first view does not wait for the whole
 walk, and counts fill in as it goes.
 The index stops at 500,000 files; past it, the tree and Quick Search say that the index
-is incomplete. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key.
+is incomplete. [Keyboard shortcuts](reference-keyboard-shortcuts.md) lists every key.
 
 ### Folders: Overview and Treemap
 
 A folder opens on **Overview** (`O`). Choose **Treemap** (`M`) to compare sizes.
 A [SoftSchema collection](#softschema-collections) on disk also offers **Table**. If
 your installed CLI shows different tabs, check
-[Release Status](installation.md#release-status).
+[Release Status](guide-installation.md#release-status).
 
 **Overview** has a **File Overview** section and, when the folder has one, its
 **README** rendered as a document, with the table of contents it has opened as a file;
@@ -175,7 +184,7 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 A patch file also expands in the tree like a folder, with one row per changed file.
 A compressed copy of a supported file, whose name ends in `.gz` or `.zlib`, opens as the
 file it holds. A large source file opens with its beginning and a **Load more** button.
-Plugins add views for other formats ([plugin authoring](plugins.md)).
+Plugins add views for other formats ([plugin authoring](plugin-sdk-reference.md)).
 
 ### SQLite
 
@@ -316,11 +325,12 @@ folder’s Markdown is not changed.
   text, tool calls, and tool results, and each row expands to its raw JSON. For the
   session logs of Claude Code, Codex, Gemini CLI, and Pi, Metabrowser shows the agent in
   the header, opens on **Session**, and adds **Charts**.
-  [Working with agents](working-with-agents.md#reading-agent-logs) has more.
+  [Agent Sessions and Logs](reference-plugin-agents.md#reading-agent-logs) describes the
+  session views.
 - **Event logs:** a file named `events-*.jsonl`, which a served `metab` writes about
   itself, opens as spans nested under what started them, the slowest spans, each kind’s
   timings, and failures by cause.
-  [Browsing the log](realtime-debugging.md#browsing-the-log) has more.
+  [Browsing the log](dev-realtime-debugging.md#browsing-the-log) has more.
 - **Code and text:** Source highlights common programming, markup, and configuration
   languages, and Lean, by file extension, and names such as `Makefile` by file name; it
   shows plain text for the rest, `.log` files among them.
@@ -331,7 +341,7 @@ folder’s Markdown is not changed.
 Preview shows the page in a sandboxed frame that cannot reach Metabrowser’s own page.
 **Open as full page** opens the same document as its own browser tab, under the same
 sandbox. With active content off (`--untrusted` or `--no-active-content`), HTML files
-show Source only; [the command-line guide](command-line.md#serving) explains those
+show Source only; [the command-line guide](reference-cli.md#serving) explains those
 settings.
 
 ## Live Updates
@@ -389,7 +399,7 @@ and **Run ended** when the tail closes because the file was removed or replaced.
    from a fresh snapshot.
    If that repeats, report it with the size of the tree and its filesystem.
 
-[Real-time debugging](realtime-debugging.md) has the diagnostics for a deeper look.
+[Real-time debugging](dev-realtime-debugging.md) has the diagnostics for a deeper look.
 
 ## Quick Search
 
@@ -403,7 +413,7 @@ proceeds and says when the index is incomplete.
 It leaves out gitignored files.
 In a GitHub repository it also finds pull requests: type `#` for recent ones, then a
 number or words from the title
-([reviewing pull requests](reviewing-pull-requests.md#find-a-pull-request-with-quick-search)).
+([reviewing pull requests](reference-plugin-github.md#find-a-pull-request-with-quick-search)).
 
 ## Browsing a Remote Host
 
@@ -424,7 +434,7 @@ Ctrl-C closes the tunnel and stops the remote server, and so does losing the con
 - **SSH settings** come from your SSH configuration; `--ssh-options` adds flags, and
   `--gcp` connects with `gcloud compute ssh`.
 
-[Remote directories](command-line.md#remote-directories) in the command-line guide has
+[Remote directories](reference-cli.md#remote-directories) in the command-line guide has
 every option.
 
 <!-- This document follows common-doc-guidelines.md.

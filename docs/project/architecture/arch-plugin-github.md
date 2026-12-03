@@ -1,4 +1,4 @@
-# GitHub Pull Requests
+# GitHub Plugin Architecture
 
 **Status:** Built: the GitHub provider (URL reducer, `gh` runner, and rate-budget
 governor), pull-request records with their commits fetched into the store, the
@@ -28,7 +28,7 @@ The designs come from the
 [Pulls tab plan](../specs/done/plan-2026-10-01-github-pulls-tab.md) and the
 [pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md);
 what a reader does with them is in
-[Reviewing Pull Requests](../../reviewing-pull-requests.md).
+[Reviewing Pull Requests](../../reference-plugin-github.md).
 
 ## The Provider Boundary
 
@@ -159,8 +159,9 @@ is `ok`, since only a repository’s own read can tell what it reaches.
 
 ### The Request Report
 
-Every `gh` process is a span in the [event log](../../realtime-debugging.md#event-log),
-and its record says what the report needs to measure browsing:
+Every `gh` process is a span in the
+[event log](../../dev-realtime-debugging.md#event-log), and its record says what the
+report needs to measure browsing:
 
 - `budget`, the count `gh_budget.current_budget` charges the call to (`reader`,
   `automatic`, `speculative`, or `walk`), the same rule `gh_budget.spent` counts by;
@@ -1200,7 +1201,7 @@ no store.
 
 `GET` routes never acquire or fetch.
 What a reader sees for each failure name, and what to do, is in
-[Reviewing Pull Requests](../../reviewing-pull-requests.md).
+[Reviewing Pull Requests](../../reference-plugin-github.md).
 
 ## Drawn From Disk
 
@@ -1294,12 +1295,14 @@ The plugin registers three views: `pull-request`, which the shell mounts at `/pu
 `/stack/<n>/guided`, `/stack/<n>/docs`, and `/stack/<n>/changes[/<path>]`
 (`stack-page.js`); and `pull-request-list`, the Pulls tab and `/pulls`
 (`pulls-panel.js`). Their visual rules are in the
-[design system](../../design-system.md#the-pulls-tab).
+[interface reference](arch-plugin-github-interface.md#the-pulls-tab).
 
 ### The Stack Page
 
 A native stack’s page shows the whole stack as one comparison
 ([Whole-Stack Review](../specs/active/plan-2026-11-24-stack-review.md#phase-1-the-stack-page-mb-vad1)).
+[Stack Comparisons](../../reference-plugin-github.md#stack-comparisons) describes what a
+reader can infer from the combined result.
 `pull_stack.py` holds the rules, and its module docstring states them with the
 measurements that set them:
 

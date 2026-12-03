@@ -2,7 +2,7 @@
 
 **Status:** Current for the built server and browser.
 A standard for contributors diagnosing a slow preview or a live update that did not
-arrive; what a user sees while files change is in [Browsing Files](browsing-files.md).
+arrive; what a user sees while files change is in [Browsing Files](reference-files.md).
 
 Metabrowser reports timing on both sides of the HTTP boundary, so a slow preview can be
 classified as server work, transport delay, event-loop queueing, or browser rendering.
@@ -314,8 +314,8 @@ asked before them, `repeats` which reads repeated, and `pid` keeps one server’
 when several share the log.
 `unrecorded` names what the log does not hold, such as when a page first showed GitHub’s
 answer.
-[The Request Report](project/architecture/arch-github-pull-requests.md#the-request-report)
-says what each call records.
+[The Request Report](project/architecture/arch-plugin-github.md#the-request-report) says
+what each call records.
 
 ## Debug Endpoints
 
@@ -408,7 +408,7 @@ Then check that `/api/file` chose the expected kind, the manifest declares the v
 manifest’s plugin and route names.
 A renderer that works once and then fails usually retains state its disposer does not
 release; views survive tab switches and are disposed when the preview pane is replaced.
-See [Plugins](plugins.md).
+See [Plugins](plugin-sdk-reference.md).
 
 ## Reporting a Performance Defect
 

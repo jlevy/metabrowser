@@ -23,7 +23,7 @@ This module is core so that core imports no plugin, and is re-exported from
 :func:`open_table_source` resolves a path to its kind's adapter, and the ``*_wire``
 functions are the JSON every route answers. The plan that specifies the protocol is
 ``docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md``; the
-author's reference is ``docs/plugins.md`` ("Table Sources").
+author's reference is ``docs/plugin-sdk-reference.md`` ("Table Sources").
 """
 
 from __future__ import annotations

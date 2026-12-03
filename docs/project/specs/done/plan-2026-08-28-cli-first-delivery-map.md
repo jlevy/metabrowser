@@ -12,8 +12,8 @@ The parity mechanism and the rule it rests on stand.
 Three parts below record the earlier design: the cache module table in Part 2, the
 GitHub rows of the golden table, and the sequence under “What lands for the v0.12.0
 PR-first slice”. The modules as built are in
-[Implementation Seams](../../../architecture.md#layers), and the goldens as built are in
-the [parity table](../../architecture/arch-parity-registry.md).
+[Implementation Seams](../../../metabrowser-architecture.md#layers), and the goldens as
+built are in the [parity table](../../architecture/arch-parity-registry.md).
 
 **Status:** Done. v0.11.0 released after the parity foundation, with the #209
 content-trust foundation; the v0.12.0 implementation,
@@ -238,7 +238,7 @@ command appearing in no golden.
 - `cli/main.py` — add `--api`, `--show`, `--format`, `--data`; root type unchanged in
   this phase.
 - `cli/check_api.py` — import the shared client; delete the private copy.
-- `AGENTS.md`, `docs/development.md` — the principle and its reasoning (`mb-zodq`).
+- `AGENTS.md`, `docs/dev-workflow.md` — the principle and its reasoning (`mb-zodq`).
 
 ## Part 1: Git Status — Module and Function Map
 
@@ -515,7 +515,7 @@ state is a far better test than any unit test of the same code.
 > and its reasons live in `docs/project/architecture/arch-views-models-routes.md`.
 
 The reasoning — the four layers, why the view is exempt, why state needed its own clause
-— goes in `docs/development.md`, which today does not mention parity at all.
+— goes in `docs/dev-workflow.md`, which today does not mention parity at all.
 
 ## Execution Plan
 
@@ -589,7 +589,7 @@ candidate:
 | 2 | `mb-ian3` | `metab . --api '<route>'` reaches every registered route; `cli-api.tryscript.md` green |
 | 3 | `mb-y5wm` | `--show` reports route, kind, views, model; `cli-show.tryscript.md` covers one file per built-in kind |
 | 4 | `mb-esht` | `check_parity.py` fails on a missing row, a bad command, and an unpinned row; wired into `make lint-check` |
-| 5 | `mb-zodq` | The three clauses in `AGENTS.md`, the reasoning in `docs/development.md` |
+| 5 | `mb-zodq` | The three clauses in `AGENTS.md`, the reasoning in `docs/dev-workflow.md` |
 
 ### What lands for the v0.12.0 PR-first slice
 

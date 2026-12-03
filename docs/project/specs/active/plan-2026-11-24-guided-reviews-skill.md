@@ -130,7 +130,7 @@ Review**, with:
 The skeleton is held to `parse_guide` by `tests/test_skill_commands.py`, so an agent can
 write a guide from the section alone.
 The format’s limits and full rules stay in
-[Reviewing Pull Requests](../../../reviewing-pull-requests.md#guided-review); the skill
+[Reviewing Pull Requests](../../../reference-plugin-github.md#guided-review); the skill
 names the limits and links there rather than restating their values.
 If the skill grows past a routing layer, the format summary moves to
 `skills/metabrowser/references/guided-reviews.md`, once the skill installer is confirmed
@@ -200,8 +200,8 @@ The check is the guided-review carrier’s, as each carrier keeps its own route.
   mutation.
 - [ ] Once the check route exists, add its recipes to the section and to
   `tests/golden/cli-skill-recipes.tryscript.md`.
-- [ ] Repeat the person-facing part in `docs/working-with-agents.md` (“ask an agent to
-  add a guided review”).
+- [ ] Repeat the person-facing part in `docs/guide-working-with-agents.md` (“ask an
+  agent to add a guided review”).
 - [ ] Add the handoff line to `AGENTS.md`.
 - [x] Changelog fragment.
 
@@ -233,9 +233,9 @@ for an unreleased route.
 
 ## References
 
-- [Reviewing Pull Requests: Guided Review](../../../reviewing-pull-requests.md#guided-review)
+- [Reviewing Pull Requests: Guided Review](../../../reference-plugin-github.md#guided-review)
 - [The agent skill](../../../../skills/metabrowser/SKILL.md) and
-  [Working With Agents](../../../working-with-agents.md)
+  [Working With Agents](../../../guide-working-with-agents.md)
 - `src/metabrowser/builtin_plugins/github/guided_review.py` (`parse_guide`, `MAX_ITEMS`,
   `MAX_REFERENCES`)
 - #677 (guided reviews) and #679 (the collection format’s research)

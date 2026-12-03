@@ -1,16 +1,29 @@
-# Browsing History
+# Git History and Comparisons
+
+The Commits tab shows the history reachable from its selected source.
+A commit page shows that commit’s change against its first parent.
+Files at a pinned revision come from Git objects and keep the same contents while local
+edits continue.
+An explicit comparison selects two revisions or uses their merge base, so
+the two ends can be chosen independently of the displayed history.
+Commits, pull requests, and patch files share the same
+[change-set format](project/architecture/file-diff-format/file-diff-format.md).
 
 Open a checkout’s root folder or a repository URL and choose **Commits** (`H`). Select a
 commit to see its message and the files it changed.
-The browser and the [macOS app](macos-app.md#opening-github-links) show the same graph
-and diffs.
+The browser and the [macOS app](guide-macos-app.md#opening-github-links) show the same
+graph and diffs.
 
 To read a file as it was on another branch or tag, use the revision chooser for a
 [local checkout](#branches-and-tags-of-a-local-checkout) or a
 [repository URL](#branches-and-tags-of-a-repository-url).
 To compare two revisions without opening a window, use
 [`metab --diff`](#diffs-from-a-terminal).
-[Git setup](installation.md#git-and-github-setup) lists the requirements.
+[Git setup](guide-installation.md#git-and-github-setup) lists the requirements.
+See the [Git History Interface](project/architecture/arch-interface-git-history.md) for
+the graph and ref chip rules, and the
+[Diff Interface](project/architecture/arch-plugin-diff-interface.md) for shared
+comparison controls and change summaries.
 
 ![The Commits tab with a commit’s summary and diff](../images/screenshot-commits.jpg)
 
@@ -74,10 +87,10 @@ The diff draws **Split** or **Unified**; press `L` or use the layout control to 
 and a pane too narrow for Split draws Unified until there is room.
 **Diff** | **Excerpt** | **Full** chooses how much of the comparison to show.
 Press `N` to switch between Diff and Excerpt.
-See [Comparison View](reviewing-pull-requests.md#comparison-view).
+See [Comparison View](reference-plugin-github.md#comparison-view).
 Full can fall back to an excerpt of the updated file even when Diff has all its changes.
 The notice identifies what is missing and offers a way to see it.
-See [Current Limits](large-content-rendering.md#current-limits).
+See [Current Limits](arch-large-content-rendering.md#current-limits).
 A commit that changes more than one file has a **File type** menu ahead of the
 comparison and layout choosers, the same menu as the Files tab’s, which counts the
 commit’s changed files by group, family, and extension.
@@ -93,7 +106,7 @@ opens the file the commit made, at the commit, switching the served commit first
 the page shows another; a deleted file has none.
 
 A repository URL serves a mirror of the repository (see
-[the command line](command-line.md#serving-a-git-source)), which holds what its last
+[the command line](reference-cli.md#serving-a-git-source)), which holds what its last
 fetch brought. A commit address the mirror does not have yet starts a fetch when the
 mirror is older than its freshness window, and the page opens the commit if the fetch
 brings it. Otherwise the page says the commit is not in the mirror and offers **Retry**.
@@ -198,8 +211,8 @@ again or the server stops: Files shows the branch’s files and Commits its hist
 whichever tab you chose it on.
 `metab <folder>` starts on the working tree, and `metab <folder> --ref <name>` starts on
 that branch or tag
-([the command line](command-line.md#a-branch-or-tag-of-a-local-checkout)). A tab left on
-the other one says so and offers **Reload page**.
+([the command line](reference-cli.md#a-branch-or-tag-of-a-local-checkout)). A tab left
+on the other one says so and offers **Reload page**.
 
 A branch or tag you chose follows that branch or tag.
 Metabrowser fetches nothing into a checkout, so your own branches, and another remote’s,
@@ -219,8 +232,8 @@ The button follows the folder you opened: it is there when that folder is a repo
 root, as the Commits tab is.
 
 Showing a branch or tag needs a Git as recent as cloning does
-([installation](installation.md#git-and-github-setup)), and in a partial clone, one made
-with `git clone --filter`, a newer one still.
+([installation](guide-installation.md#git-and-github-setup)), and in a partial clone,
+one made with `git clone --filter`, a newer one still.
 With an older one the list says which release it needs, and the working tree and its
 Commits tab work as before.
 
@@ -281,7 +294,7 @@ metab ./repo --show /commit/<revision>/README.md     # one file in it
 ```
 
 `--show` accepts any revision Git resolves, such as `HEAD~2` or a tag; the page’s
-address takes a full commit ID. [The command-line guide](command-line.md) has every
+address takes a full commit ID. [The command-line guide](reference-cli.md) has every
 option.
 
 ## What It Does Not Do Yet

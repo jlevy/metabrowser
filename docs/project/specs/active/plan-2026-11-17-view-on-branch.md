@@ -98,8 +98,8 @@ request.
 ### The Pin Is Server-Wide
 
 This reverses a documented guarantee, that Changes never switches the pin
-(`arch-github-pull-requests.md`, `arch-source-sessions-and-pins.md`), as Browse code
-already does for the whole tree.
+(`arch-plugin-github.md`, `arch-source-sessions-and-pins.md`), as Browse code already
+does for the whole tree.
 A switch makes every other tab’s data request answer `409 pin_changed` until it reloads,
 and Back to Changes reloads once (measured 204 to 541 ms by the pin guard).
 Two consequences to handle in this change:
@@ -122,7 +122,7 @@ Two consequences to handle in this change:
   `plan-2026-11-02-pr-review-mirror-and-checkout.md`), the two architecture documents
   above, the routes map, `docs/design-system.md` (“Diff File Bar”, and the rule that a
   pull request’s controls are always links to the revision page),
-  `docs/reviewing-pull-requests.md`, `arch-parity-registry.md`, and the Unreleased
+  `docs/reference-plugin-github.md`, `arch-parity-registry.md`, and the Unreleased
   changelog entry.
 
 **Kept:** the route’s admission and its `mode=image` branch, which rendered Markdown’s
@@ -194,7 +194,7 @@ still never switches the pin.
 
 - Survey and review of `origin/main` at `e442ed10d`, 2026-11-16 and 2026-11-17.
 - [Source Sessions and Pins](../../architecture/arch-source-sessions-and-pins.md)
-- [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md)
+- [GitHub Pull Requests](../../architecture/arch-plugin-github.md)
 - [Design System: Diff File Bar](../../../design-system.md#diff-file-bar)
 
 <!-- This document follows common-doc-guidelines.md.

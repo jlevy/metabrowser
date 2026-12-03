@@ -445,7 +445,8 @@ transport.
   (Claude Code `excludedCommands`, Codex prefix approval).
   This is `mb-ko5d`’s Phase 1 part.
   Landed in jlevy/metabrowser#562.
-- [x] Docs: [command line](../../../command-line.md), [the app](../../../macos-app.md),
+- [x] Docs: [command line](../../../reference-cli.md),
+  [the app](../../../guide-macos-app.md),
   [the app’s architecture](../../architecture/arch-macos-app.md), and
   [the CLI architecture](../../architecture/arch-cli.md).
   Each describes what has landed; each remaining item updates them in its own change.

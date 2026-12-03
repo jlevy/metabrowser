@@ -367,7 +367,8 @@ of scope and puts a new page on the `folder` kind instead (its Decision 19).
     colored by event kind at close zoom.
   - Clicking a bar opens its session.
   - The rendering technique (DOM, SVG, or canvas) and its bounds are set from a Chrome
-    measurement, per [rendering large content](../../../large-content-rendering.md).
+    measurement, per
+    [rendering large content](../../../arch-large-content-rendering.md).
 
 - **Live events.** One merged, following tail of new events across running sessions,
   colored by kind.
@@ -742,9 +743,9 @@ masking. This plan adds:
 ## References
 
 - [Agent home visibility research brief](../../research/research-2026-11-19-agent-home-visibility.md)
-- [Plugin Authoring](../../../plugins.md)
+- [Plugin Authoring](../../../plugin-sdk-reference.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [Command-line dependencies and doctor plan](plan-2026-11-18-cli-dependencies-and-doctor.md)
 - [Design System](../../../design-system.md)
 - [Object data model plan](plan-2026-11-14-object-data-model-and-views.md)

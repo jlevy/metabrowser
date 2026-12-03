@@ -7,6 +7,15 @@ goldens, and Node contract tests.
 [AGENTS.md](../AGENTS.md) holds the rules every change follows; this guide says how to
 work within them and why they are what they are.
 
+- [Set up a checkout](#set-up) and find the [everyday commands](#everyday-commands).
+- Run the [verification gate](#the-verify-gate).
+  See [End-to-End Testing](dev-e2e-testing.md) for the test layers and how to choose
+  one.
+- Follow the [pull request procedure](#pull-requests) and
+  [Publishing](dev-publishing.md) for CLI and macOS releases.
+- Trace the running system from [Architecture](metabrowser-architecture.md).
+  Start a plugin with the [Plugin Quickstart](plugin-quickstart.md).
+
 ## Set Up
 
 Install uv at the version `required-version` in `uv.toml` names, using the
@@ -15,7 +24,7 @@ Install the Node release `.nvmrc` and `.node-version` pin, with an npm in the ra
 `engines` in `package.json` gives, and select it with `fnm use`, `nvm use`, or
 `mise install`; `npm ci` refuses an older Node with an `EBADENGINE` error.
 The tests also need Git and jq on `PATH`, and stop when Node, Git, or jq is missing
-([Running Tests](e2e-testing.md#running-tests)). Then clone the repository and run:
+([Running Tests](dev-e2e-testing.md#running-tests)). Then clone the repository and run:
 
 ```shell
 make install
@@ -80,12 +89,12 @@ uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --check-api
 uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --no-open
 ```
 
-[End-to-End Testing](e2e-testing.md) covers the test layers, the four parts of
+[End-to-End Testing](dev-e2e-testing.md) covers the test layers, the four parts of
 `make test` and the markers that choose them, the outer tiers (`make test-admitted-git`,
 `make test-macos`, and `make test-live-github`), the skips each tier allows, and
 `make test-report`, `make ci-report`, and `make shard-weights`. Its
-[Transient Output](e2e-testing.md#transient-output) says where a run’s temporary files
-live and when they are removed.
+[Transient Output](dev-e2e-testing.md#transient-output) says where a run’s temporary
+files live and when they are removed.
 `tests/golden/cli-check-api.tryscript.md` pins a normalized transcript of the
 `--check-api` sequence against a small fixture.
 
@@ -124,7 +133,7 @@ KPress rendering, the in-process navigation API check, and `metab --doctor`. The
 makes the release gate validate the plugin diagnostics a user sees rather than only
 importing plugin internals.
 
-The macOS app has its own [test and build checks](e2e-testing.md#native-macos-app).
+The macOS app has its own [test and build checks](dev-e2e-testing.md#native-macos-app).
 
 ## Inventory Providers
 
@@ -141,9 +150,9 @@ The performance tools cover three different stages of a browsing session.
 [`explorations/performance-loop/`](../explorations/performance-loop/README.md) is the
 measured-improvement loop: one hypothesis per round, measured against the unchanged
 build on the same corpus, with the verdict written down either way; its browser half
-follows the [Web Performance Framework](web-performance-framework.md).
+follows the [Web Performance Framework](arch-web-performance.md).
 `devtools/bench_serving.py` is the standing benchmark, which
-[Scale Benchmark](scale-benchmark.md) runs at fixed sizes.
+[Scale Benchmark](benchmark-scale.md) runs at fixed sizes.
 An exploration answers a question once; a benchmark defends an answer, and only the
 second belongs in a release gate.
 The scan and startup scenarios share a generated corpus, built from locked installs
@@ -194,7 +203,7 @@ enforcing the completeness and equal-work checks above.
 `explorations/performance-loop/run.py` owns the performance loop’s gates.
 `make verify` checks the harnesses but runs no timing experiment.
 The per-entry rule these measure is in the
-[Engine Performance Model](engine-performance-model.md).
+[Engine Performance Model](arch-engine-performance-model.md).
 
 ### Comparing File Navigation Without a Browser
 
@@ -595,8 +604,8 @@ link opens (`PresentDryRun`) and whether its cache holds a repository
 Change an affected flag or route and the app in the same commit.
 Qualify each desktop alpha with the latest published CLI and set that version as the
 [app’s minimum](project/architecture/arch-macos-app.md#the-version-floor).
-[Choosing a Version](publishing.md#choosing-a-version) describes when the CLI release
-ships ahead of the app.
+[Choosing a Version](dev-publishing.md#choosing-a-version) describes when the CLI
+release ships ahead of the app.
 
 **The one external artifact** is an exported File Rollup Format packet, which leaves the
 repository for another implementation.
@@ -632,7 +641,7 @@ These are this repository’s answers to the template in
 | Plugin and extension APIs | UPGRADE + GATE | `PLUGIN_SDK_VERSION` refuses a mismatch at load |
 | File formats | VERSION + FAIL FAST | Exported packets carry an identity; one reader |
 | Persisted client state | DO NOT MAINTAIN | No released version wrote a key needing migration |
-| Database schemas | VERSION + FAIL FAST, else REBUILD | The GitHub plugin’s PR catalog is a disposable cache that names its versions: one newer or unreadable is kept and refused with the command that clears it, any other rebuilt; see [the catalog](project/architecture/arch-github-pull-requests.md#the-catalog) |
+| Database schemas | VERSION + FAIL FAST, else REBUILD | The GitHub plugin’s PR catalog is a disposable cache that names its versions: one newer or unreadable is kept and refused with the command that clears it, any other rebuilt; see [the catalog](project/architecture/arch-plugin-github.md#the-catalog) |
 
 Raise it with the maintainers if a change needs a different answer, and revisit the
 table when the deciding question’s answer changes: a first external plugin author, a
@@ -755,20 +764,51 @@ Three conventions apply to every document:
 Metabrowser’s own skills are named `mb-*` and kept minimal: each routes an agent to the
 document that holds the procedure, so the procedure is written once.
 They live in `.agents/skills/`, and `.claude/skills/` links to each, so one copy serves
-every agent. `mb-add-language` routes to [Adding a Language](adding-a-language.md), and
-`mb-add-plugin` to [Plugin Authoring](plugins.md) and
+every agent. `mb-add-language` routes to
+[Adding a Language](plugin-adding-a-language.md), and `mb-add-plugin` to the
+[Plugin SDK Reference](plugin-sdk-reference.md) and
 [Adding a File Type](project/architecture/arch-plugin-system.md#adding-a-file-type).
 The `metabrowser` skill under `skills/` is different: it ships to users and is installed
 by that name. `tbd` and `simple-modern-uv` are installed by their tools, not written
 here.
+
+### Document Names
+
+Start at the [documentation index](README.md).
+Name the file for the reader’s job.
+
+| Filename | Use |
+| --- | --- |
+| `guide-*.md` | One task or walkthrough for someone using the product |
+| `agent-*.md` | An agent workflow that uses the CLI or presents a page |
+| `reference-*.md` | User-visible behavior, controls, and data |
+| `spec-*.md` | A durable format and its contract |
+| `plugin-*.md` | Extension authoring and the plugin SDK |
+| `arch-*.md` | Implementation of a subsystem |
+| `arch-plugin-<name>*.md` | Implementation owned by the built-in plugin named in its manifest |
+| `dev-*.md` | Contributor procedures |
+| `design-system*.md` | Shared interface rules |
+| `benchmark-*.md` | Measurement method and results |
+
+[Metabrowser System Design](metabrowser-system-design.md) owns product-wide rationale.
+[Metabrowser Technical Architecture](metabrowser-architecture.md) owns the
+implementation map. Dated plans use `plan-YYYY-MM-DD-*.md`; the
+[project index](project/README.md) lists plans, research, and reviews.
+
+Released agent skills link to [`installation.md`](installation.md),
+[`command-line.md`](command-line.md),
+[`reviewing-pull-requests.md`](reviewing-pull-requests.md), and
+[`working-with-agents.md`](working-with-agents.md) on `main`. Installed Mac apps also
+link to the old Setup help anchor.
+These forwarding pages preserve those links and direct readers to the current manuals.
 
 ### Architecture Documents
 
 Architecture documents are reference material, so their layout is a convention, and
 `tests/test_docs_discipline.py` enforces the parts a machine can hold:
 
-- **Start at the entry point.** [Architecture](architecture.md) maps the layers and
-  links every architecture document; each one is also linked from
+- **Start at the entry point.** [Architecture](metabrowser-architecture.md) maps the
+  layers and links every architecture document; each one is also linked from
   `docs/project/README.md`, and the test fails when one is not.
 - **State status first.** A `**Status:**` line near the top says whether the document
   describes what exists, what is partly built, or what is only designed.
@@ -899,7 +939,8 @@ diff for unintended files or private residue.
 ships them. Separate files avoid merge conflicts between pull requests.
 Each release assembles its own entries.
 `make lint-check` validates both queues and checks the CLI Unreleased section against
-`origin/main`. [Release Notes](publishing.md#release-notes) describes both histories.
+`origin/main`. [Release Notes](dev-publishing.md#release-notes) describes both
+histories.
 
 **A reference pull request can read as merged.** GitHub marks a pull request merged, and
 deletes its branch, as soon as its head commit is reachable from `main`. A reference

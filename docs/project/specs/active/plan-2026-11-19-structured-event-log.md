@@ -334,7 +334,7 @@ One stack of pull requests.
   comparison listing, and every `git` and `gh` process, with the `gh` timeout’s stall
   point and stderr tail.
 - [x] `GET /api/event-log` with its golden, parity row, and route map row; the location
-  in `docs/realtime-debugging.md`; overhead and sizes measured beside the constants.
+  in `docs/dev-realtime-debugging.md`; overhead and sizes measured beside the constants.
 - [x] The shared cause classifier, the connectivity probe, cause-led messages with the
   recent count, `GET /api/event-log/failures` and the `cause` filter, with stand-in `gh`
   and `git` for each class and a golden of recent failures with their causes.
@@ -402,11 +402,11 @@ holds the routes to the same answer for a folder and a pin.
   itself, and never when the probe goes through a proxy, which a direct connection would
   bypass. A host named in `METABROWSER_NETWORK_PROBE_CONTROL` runs on any platform, never
   through a proxy. The host, its purpose, and both variables are named in the changelog
-  and in [GitHub Failures](../../../realtime-debugging.md#github-failures).
+  and in [GitHub Failures](../../../dev-realtime-debugging.md#github-failures).
 
 ## References
 
-- [Real-Time Debugging](../../../realtime-debugging.md#event-log)
+- [Real-Time Debugging](../../../dev-realtime-debugging.md#event-log)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 

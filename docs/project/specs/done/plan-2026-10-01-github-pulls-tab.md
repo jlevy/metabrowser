@@ -962,7 +962,7 @@ The state icons get a line in that document.
 
 **Large lists.** The tab appends plain rows a page at a time, as the ref selector does.
 Step 3 measures in a real browser what the row cap costs to render and to keep, by the
-method in [rendering large content](../../../large-content-rendering.md).
+method in [rendering large content](../../../arch-large-content-rendering.md).
 If the cap’s worth of rows is past the budget, the panel uses the Commits tab’s
 windowing module.
 
@@ -1067,7 +1067,7 @@ diff:
   It answers at once with a typed kind: `jumped`, `not_in_comparison` (nothing moves),
   `no_diff`, or `disposed`. From Conversation, the panel switches to Files changed and
   waits for `whenFilesReady()` first.
-  That work’s `docs/large-content-rendering.md` and its file-jump session are the
+  That work’s `docs/arch-large-content-rendering.md` and its file-jump session are the
   contract’s authority, so this plan does not restate it.
 - The panel calls it on every key repeat, with no debounce of its own, and never drives
   a jump by scrolling to markup it then hydrates: in the study, neighbours hydrating
@@ -1106,7 +1106,7 @@ Before each prefix publication and the final list, the worker checks that the ac
 account still matches the list’s reader.
 An observed account change stops publication and marks previously checked prefixes
 stale; the
-[changed-file contract](../../architecture/arch-github-pull-requests.md#changed-files)
+[changed-file contract](../../architecture/arch-plugin-github.md#changed-files)
 describes the ownership and cache behavior.
 While it fills, the panel says how much it has: N files with the page count from the
 `Link` header, since that gives pages and not files.

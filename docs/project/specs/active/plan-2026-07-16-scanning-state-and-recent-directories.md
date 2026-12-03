@@ -124,7 +124,7 @@ directories.
 
 ## References
 
-- [Core architecture](../../../architecture.md)
+- [Core architecture](../../../metabrowser-architecture.md)
 - [Quick file finder and search providers](plan-2026-07-17-scalable-file-search.md)
 
 <!-- This document follows common-doc-guidelines.md.

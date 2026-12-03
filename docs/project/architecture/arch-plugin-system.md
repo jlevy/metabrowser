@@ -12,7 +12,8 @@ Metabrowser shows any file type through plugins.
 Every built-in view is a plugin in `src/metabrowser/builtin_plugins/`, loaded through
 the same manifest, browser SDK, and data-hook contract an installed plugin uses, so core
 holds no renderer for any format.
-[Plugin Authoring](../../plugins.md) is the author’s reference for that contract.
+[Plugin SDK Reference](../../plugin-sdk-reference.md) defines that contract.
+The [Plugin Quickstart](../../plugin-quickstart.md) builds a view using it.
 This document is how the host implements it, and the path for adding a file type.
 
 ## Modules
@@ -40,8 +41,8 @@ needs a restart. Every CLI mode resolves operator directories through
 `cli/plugin_paths.py`: the diagnostic modes pass them to `discover_plugins`, and a mode
 that imports the server publishes them in `METABROWSER_PLUGINS_DIRS` first, so every
 mode sees one plugin set.
-[Plugin Authoring](../../plugins.md#trust-model-and-discovery) owns the source order and
-the trust boundary it enforces.
+[Plugin Authoring](../../plugin-sdk-reference.md#trust-model-and-discovery) owns the
+source order and the trust boundary it enforces.
 
 - **Collisions:** plugins are kept by name, and a later source replaces an earlier one,
   with a log line, in the earlier one’s place.
@@ -66,9 +67,9 @@ the trust boundary it enforces.
 
 A manifest’s `[plugin] requires` names the plugins whose exports its browser code loads
 with `metabrowser.plugins.load(name)`
-([Plugin Authoring](../../plugins.md#declared-dependencies)). `resolve_requirements` in
-`discovery.py` runs on the plugin in use for each name, once collisions are settled, so
-it sees the plugin set the server serves:
+([Plugin Authoring](../../plugin-sdk-reference.md#declared-dependencies)).
+`resolve_requirements` in `discovery.py` runs on the plugin in use for each name, once
+collisions are settled, so it sees the plugin set the server serves:
 
 - A plugin that requires itself fails its own manifest’s validation.
 - A plugin on a longer cycle is refused, with the shortest cycle back to it, since two
@@ -122,7 +123,7 @@ naming the required version, and `metab --doctor` reports it first.
 There is no negotiation and no shim.
 An additive SDK method does not change the version; a break bumps it and every built-in
 manifest in one commit.
-[Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code)
+[Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
 gives the reasons.
 
 ## Classification
@@ -479,7 +480,7 @@ for core modules that is not part of the SDK.
 The steps below take a format from unknown to fully supported.
 Each is optional except the kind and one view.
 A programming language needs only steps 6 and 7, and
-[Adding a Language](../../adding-a-language.md) is the recipe for them.
+[Adding a Language](../../plugin-adding-a-language.md) is the recipe for them.
 
 1. **Claim the kind.** Add a `[[kind]]` rule to a plugin manifest.
    An extension or basename is cheapest; a content predicate is for a format that shares
@@ -490,8 +491,9 @@ A programming language needs only steps 6 and 7, and
    `metab . --plugins-dir <dir> --show <file>`, which prints the kind and its views.
 2. **Draw it.** Add a `[[view]]` and its `mb.registerView` call.
    The renderer owns its container, returns a disposer, and loads anything large on
-   demand, as [Plugin Authoring](../../plugins.md#registration-and-lifecycle) requires.
-   A kind with two or more views gives each a key.
+   demand, as
+   [Plugin Authoring](../../plugin-sdk-reference.md#registration-and-lifecycle)
+   requires. A kind with two or more views gives each a key.
 3. **Serve structured data,** when the browser should not parse the bytes itself.
    An installed plugin adds a `[[data_hook]]` whose sidekick reads through the content
    reader (`resolve_content`, `read_content_window`), which answers on a folder and on a

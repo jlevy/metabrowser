@@ -409,7 +409,7 @@ Otherwise it runs as host root through `sudo -n unshare --mount`, which runs thi
 project’s interpreter and every module it imports as root, so it takes that route only
 on a disposable machine: a GitHub-hosted runner, which is how CI runs it, or one whose
 owner sets `METABROWSER_TEST_PRIVILEGED_MOUNT=1`. Elsewhere it skips;
-[the test tiers](../../../e2e-testing.md#skips) say when.
+[the test tiers](../../../dev-e2e-testing.md#skips) say when.
 
 Nothing about privacy is remembered between calls, only descriptors.
 `_HELD_DIRECTORY_LIMIT` (`home.py` records the measurement behind it) bounds the

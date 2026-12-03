@@ -130,8 +130,8 @@ procedure.
 - [x] Load the port in the prefetched tier; `.lean`/`.hlean` in
   `SYNTAX_LANGUAGE_BY_EXTENSION`; `sorry` styled with a design token.
 - [x] Verify in Chrome: Source view, diff highlighting, file color, Markdown fence.
-- [x] [Adding a Language](../../../adding-a-language.md), linked from Adding a File
-  Type, the README, and Development.
+- [x] [Adding a Language](../../../plugin-adding-a-language.md), linked from Adding a
+  File Type, the README, and Development.
 - [x] `mb-add-language` and `mb-add-plugin` skills.
 - [x] Revise the documents this touches: plugin authoring, browsing files, the plugin
   system, and Development.
@@ -193,7 +193,7 @@ lists it and the recipe mirrors linguist rather than editing it.
 
 ## References
 
-- [Adding a Language](../../../adding-a-language.md), the recipe this plan writes
+- [Adding a Language](../../../plugin-adding-a-language.md), the recipe this plan writes
 - [Adding a File Type](../../architecture/arch-plugin-system.md#adding-a-file-type)
 - [File Rollup Format](../../architecture/file-rollup-format/file-rollup-format.md)
 - [Lean language reference](https://lean-lang.org/doc/reference/latest/)

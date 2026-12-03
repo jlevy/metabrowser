@@ -8,11 +8,11 @@ by the `metab` the app runs for that folder.
 
 The app is a developer preview.
 To build it and select a compatible `metab`, follow
-[the installation guide](installation.md#the-macos-app).
+[the installation guide](guide-installation.md#the-macos-app).
 Once the app is open:
 
 - Press **Command-O** to open a folder or file.
-  To explore its contents, see [Browsing Files](browsing-files.md).
+  To explore its contents, see [Browsing Files](reference-files.md).
 - Press **Command-L** to open a GitHub repository or pull request.
   See [Opening GitHub Links](#opening-github-links).
 - To show a file or review from a terminal, see
@@ -21,7 +21,7 @@ Once the app is open:
   the runtime and **Help > Open Logs Folder** to read that folder’s server output.
 - If a running server is slow or a request fails, **Help > Open Event Log** shows
   request timings and errors.
-  See [Browsing the Log](realtime-debugging.md#browsing-the-log).
+  See [Browsing the Log](dev-realtime-debugging.md#browsing-the-log).
 
 ## Opening Folders and Files
 
@@ -75,7 +75,7 @@ metab https://github.com/owner/repo/pull/123 --present
 starts the app if needed.
 With the default settings, it opens a browser when no app is installed.
 Use `--open-in app` to require the app.
-The [command-line guide](command-line.md#presenting-a-target---present) describes the
+The [command-line guide](reference-cli.md#presenting-a-target---present) describes the
 report, exit codes, and `--dry-run`, which checks a target without sending it.
 
 - **Which app:** `--present` asks LaunchServices, so it finds the app wherever macOS has
@@ -87,7 +87,7 @@ report, exit codes, and `--dry-run`, which checks a target without sending it.
   A build elsewhere, such as one left where it was built, is refused with
   `app_not_installed`, and an older build, or another app an override names, with
   `app_not_marked`, rather than send what it would drop or run.
-  [The command-line guide](command-line.md#presenting-a-target---present) lists the
+  [The command-line guide](reference-cli.md#presenting-a-target---present) lists the
   checks and the developer setting that lifts the first.
 - **A file:** a file named alone joins the most specific folder the app has open that
   holds it, and otherwise opens in its own folder.
@@ -99,13 +99,13 @@ report, exit codes, and `--dry-run`, which checks a target without sending it.
   in your browser instead, on a `metab` server it starts and leaves running, and reports
   the server’s address and process ID. Set `open_in` to `app` to send only to the app,
   or to `browser` to skip it, in `config.yml`, `METABROWSER_OPEN_IN`, or `--open-in`
-  ([choosing the app or a browser](command-line.md#choosing-the-app-or-a-browser)).
+  ([choosing the app or a browser](reference-cli.md#choosing-the-app-or-a-browser)).
 - **No confirmation yet:** the app does not answer, so `--present` reports what
   LaunchServices accepted, never that a window shows it.
 - **In an agent’s sandbox,** LaunchServices may not answer; the report says
   `lookup_failed` or `open_failed`, with its own exit status, rather than that no app is
   installed.
-  [Working with agents](working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
+  [Working with agents](guide-working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
   has the settings that let an agent run `--present` outside its sandbox, and the
   `metabrowser` skill uses `--present` to hand you pages.
 
@@ -263,8 +263,8 @@ The menus add what a browser would: File > Restart Server, Open in Default Brows
 Server Log (each folder has its own log), and Print; View > Back, Forward, Reload Page,
 and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Documentation,
 Check Setup…, Open Logs Folder, and Open Event Log, which opens Metabrowser’s own
-[event log](realtime-debugging.md#browsing-the-log), the record of what the servers it
-runs did and how long each took, at its newest segment in a window on the log’s own
+[event log](dev-realtime-debugging.md#browsing-the-log), the record of what the servers
+it runs did and how long each took, at its newest segment in a window on the log’s own
 folder, which Open Recent does not list.
 The mark at the title bar’s trailing end opens the project on GitHub.
 
@@ -280,7 +280,7 @@ The search string is the one other apps’ Find shares.
 ## View on GitHub
 
 A page whose file, folder, pull request, or commit has a page on github.com shows a View
-on GitHub button in its upper right ([Browsing Files](browsing-files.md)). In the app,
+on GitHub button in its upper right ([Browsing Files](reference-files.md)). In the app,
 clicking it opens that page on github.com in a popover below the button, over most of
 the window, without leaving Metabrowser’s page.
 
@@ -340,7 +340,7 @@ A development build keeps a store of its own.
 File > Open Recent, the Dock icon’s menu, and the folder chooser’s Recent section list
 what you opened lately, most recent first: the folders and GitHub repositories you
 opened in the app, in either build of it, and those `metab` served in Terminal.
-It is `metab`’s own list of [recent targets](command-line.md#recent-targets), so
+It is `metab`’s own list of [recent targets](reference-cli.md#recent-targets), so
 `metab --recent` shows the same entries, and a folder stays in it however many others
 you open, up to the list’s length.
 
@@ -411,11 +411,11 @@ Invisible characters are shown safely.
   or the log window’s server fails to start.
 - **Plugins:** the plugins a new server started with this runtime discovers, each with
   its name, ID, version, source, and the plugins it requires, then any discovery errors.
-  The app runs [the CLI’s plugin inventory](plugins.md#inspecting-plugins) with the same
-  environment it uses to start its servers, the first time the tab shows a runtime and
-  again on **Refresh**, so the list is the inventory `metab --plugins` reports for that
-  runtime. **Open Built-in Plugins Folder** opens its installed plugin directory in
-  Metabrowser.
+  The app runs [the CLI’s plugin inventory](plugin-sdk-reference.md#inspecting-plugins)
+  with the same environment it uses to start its servers, the first time the tab shows a
+  runtime and again on **Refresh**, so the list is the inventory `metab --plugins`
+  reports for that runtime.
+  **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup).
 
 **Metabrowser → About Metabrowser** shows the app build and links to the
@@ -431,7 +431,7 @@ miss `metab`, `git`, or `gh`, and it runs your shell’s startup files in the ap
 which can take seconds.
 
 - **The version:** see the
-  [current runtime requirement](installation.md#release-status).
+  [current runtime requirement](guide-installation.md#release-status).
   The app checks each candidate with `metab --exit-on-eof --present --recent --version`
   and prompts you to upgrade an older installation.
 - **Trust:** the app runs a `metab` it found only if no other account can change it.
@@ -461,7 +461,7 @@ A shell outside the app can select different tools or configuration.
 Review the report for private paths or account names before you share it.
 If the command fails to return a report, the tab shows the reason and available process
 output. Without a selected CLI, **Copy Report** includes runtime discovery results.
-[Diagnose Your Setup](installation.md#diagnose-your-setup) gives the CLI workflow.
+[Diagnose Your Setup](guide-installation.md#diagnose-your-setup) gives the CLI workflow.
 
 ## What the App Shows Without a Usable metab
 

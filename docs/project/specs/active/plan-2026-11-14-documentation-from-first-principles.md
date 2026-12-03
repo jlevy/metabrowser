@@ -77,9 +77,9 @@ The README states the shipped part and links the plan for the rest.
 | Agents show you content | The `metabrowser` agent skill. An agent can serve a path or a pull-request URL and hand you the page. `--api`, `--show`, and `--walk` give an agent the same data the UI draws. JSONL timelines for coding-agent logs. | `skills/metabrowser/SKILL.md`; `devtools/check_parity.py`; the `agents` built-in plugin | `metab --present`: one front door that shows content in the running app or browser ([native macOS app plan](plan-2026-11-10-native-macos-app.md), Phase 3) |
 | Local, in your browser | A server bound to `127.0.0.1` that any browser opens; remote hosts over an SSH tunnel; cached repositories readable offline | `SECURITY.md`; `cli/remote.py` | None |
 | A native Mac app for convenience | An alpha AppKit shell over `metab`, built from source: a window per folder, tabs, recent folders, and session restore | `apps/macos/` | A signed, notarized download |
-| Any file type, through plugins | Manifest-based plugins with browser views and optional Python data hooks; every built-in view is a plugin | `docs/plugins.md`; `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` | Editing ([trusted-local editing plan](plan-2026-07-16-trusted-local-file-editing.md)); more formats as plugins |
+| Any file type, through plugins | Manifest-based plugins with browser views and optional Python data hooks; every built-in view is a plugin | `docs/plugin-sdk-reference.md`; `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` | Editing ([trusted-local editing plan](plan-2026-07-16-trusted-local-file-editing.md)); more formats as plugins |
 | Live and large | `watchfiles` watching streams tree and file changes to the page; indexing runs in the background, so the first view does not wait for a full crawl; serving stops at 500,000 files | `watch_backends.py`; `INVENTORY_MAX_FILES` in `settings.py`; the baseline benchmark (new, below) | The fdu inventory engine behind the existing provider contract ([provider plan](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md), Phase 2); a million-file tree browsed, not cut off ([load-time plan](plan-2026-08-21-load-time-performance.md)) |
-| Git and GitHub review | The Commits tab and `/commit/<rev>` pages; diffs of any range; the Pulls tab and pull-request pages with conversation, reviews, inline comments, checks, and stacks; offline reading from the cache | `docs/reviewing-pull-requests.md`; `git/routes.py`; the `github` built-in plugin | Working-tree status and diffs ([Git status plan](plan-2026-08-26-git-status-and-working-tree-diffs.md)) |
+| Git and GitHub review | The Commits tab and `/commit/<rev>` pages; diffs of any range; the Pulls tab and pull-request pages with conversation, reviews, inline comments, checks, and stacks; offline reading from the cache | `docs/reference-plugin-github.md`; `git/routes.py`; the `github` built-in plugin | Working-tree status and diffs ([Git status plan](plan-2026-08-26-git-status-and-working-tree-diffs.md)) |
 
 The goal includes trees of millions of files.
 Serving is capped at 500,000 files today, and the fdu engine is expected to improve both
@@ -96,15 +96,15 @@ Line counts are from `wc -l` at that commit.
 | Document | Lines | Main problems |
 | --- | --- | --- |
 | `README.md` | 407 | No thesis; Pulls, Commits, live watching, scale, and the app are buried or missing; duplicates five other docs; stale scale and commit-graph claims |
-| `docs/command-line.md` | 1,025 | About 650 lines of Git-source and pull-request internals; five `--remote` options undocumented; inconsistent heading case |
-| `docs/reviewing-pull-requests.md` | 540 | About half is preparation, cache, and styling internals |
-| `docs/plugins.md` | 1,032 | A sound reference with Worker, staging, and console-tool internals mixed in |
-| `docs/installation.md` | 268 | Describes app behavior that belongs in an app guide, and two release states at once |
+| `docs/reference-cli.md` | 1,025 | About 650 lines of Git-source and pull-request internals; five `--remote` options undocumented; inconsistent heading case |
+| `docs/reference-plugin-github.md` | 540 | About half is preparation, cache, and styling internals |
+| `docs/plugin-sdk-reference.md` | 1,032 | A sound reference with Worker, staging, and console-tool internals mixed in |
+| `docs/guide-installation.md` | 268 | Describes app behavior that belongs in an app guide, and two release states at once |
 | `SECURITY.md` | 308 | A 47-line policy followed by a 260-line content-trust threat model |
 | `apps/macos/README.md` | 1,318 | Four documents in one: user notes, build and release, hand checks, and 723 lines of architecture |
 | `docs/design-system.md` | 3,545 | Replacement history, measurement narratives, and the palette derivation mixed into the design rules; the user keyboard reference lives here, split across four sections |
-| `docs/development.md` | 1,067 | Nineteen subjects, including browser architecture, experiment storage, and rationale that duplicates `AGENTS.md` |
-| `docs/e2e-testing.md` | 643 | 220 lines of manual QA recipes and a performance playbook |
+| `docs/dev-workflow.md` | 1,067 | Nineteen subjects, including browser architecture, experiment storage, and rationale that duplicates `AGENTS.md` |
+| `docs/dev-e2e-testing.md` | 643 | 220 lines of manual QA recipes and a performance playbook |
 | `docs/qa-v012-repository-library.md` | 2,298 | A one-release runbook with stale status, in the durable docs folder |
 | `docs/project/README.md` | 170 | Omits seven project documents; lists shipped plans as active |
 
@@ -160,7 +160,7 @@ Five rules beyond them answer what the survey found:
    says 60,000 where the constant is 400,000, and the README’s file count trails the
    cap. A document may restate a value only when a test pins the copy to the code, as
    `tests/test_keymap.py` does for the keyboard table.
-3. **Figures have one home each.** Benchmark figures live in `docs/scale-benchmark.md`,
+3. **Figures have one home each.** Benchmark figures live in `docs/benchmark-scale.md`,
    the Python engine’s unit costs in its engine document, and a bound’s measurement
    beside its constant, as `AGENTS.md` requires.
    The README and every other document state ranges and link; an adjective with no
@@ -177,26 +177,27 @@ Five rules beyond them answer what the survey found:
 
 | Fact | Owner | Others link from |
 | --- | --- | --- |
-| Install, upgrade, and tool requirements (uv, Git, `gh`, the app, the skill) | `docs/installation.md` | README, `docs/reviewing-pull-requests.md`, `SKILL.md` |
-| Release-bound status of the app and `metab` | `docs/installation.md` | README, `docs/macos-app.md` |
-| Trust flags and environment variables | `docs/command-line.md` | README, `SECURITY.md`, `docs/plugins.md` |
-| The content-trust model | `arch-server-and-content.md` (new) | `SECURITY.md`, `docs/command-line.md` |
-| Plugin discovery order | `docs/plugins.md` | README, `SECURITY.md` |
-| Failure reasons for a pull request and what to do | `docs/reviewing-pull-requests.md` | `docs/command-line.md` |
-| Beside-a-checkout cases and mirror internals | `arch-mirror-acquisition-and-refresh.md` (new) | `docs/command-line.md`, `docs/reviewing-pull-requests.md` |
-| Keyboard shortcuts for users | `docs/keyboard-shortcuts.md` (new) | README, `docs/design-system.md` |
-| The baseline benchmark and its figures | `docs/scale-benchmark.md` (new) | README, architecture documents |
-| Running a source checkout, tool versions, and the engineering benchmark method | `docs/development.md`, citing `package.json` and `.nvmrc` | README, `docs/installation.md`, `docs/engine-performance-model.md` |
-| Parity rules and their rationale | `AGENTS.md` (rules) and `docs/development.md` (rationale) | `arch-parity-registry.md`, which holds only the checked tables |
+| Install, upgrade, and tool requirements (uv, Git, `gh`, the app, the skill) | `docs/guide-installation.md` | README, `docs/reference-plugin-github.md`, `SKILL.md` |
+| Release-bound status of the app and `metab` | `docs/guide-installation.md` | README, `docs/guide-macos-app.md` |
+| Trust flags and environment variables | `docs/reference-cli.md` | README, `SECURITY.md`, `docs/plugin-sdk-reference.md` |
+| The content-trust model | `arch-server-and-content.md` (new) | `SECURITY.md`, `docs/reference-cli.md` |
+| Plugin discovery order | `docs/plugin-sdk-reference.md` | README, `SECURITY.md` |
+| Failure reasons for a pull request and what to do | `docs/reference-plugin-github.md` | `docs/reference-cli.md` |
+| Beside-a-checkout cases and mirror internals | `arch-mirror-acquisition-and-refresh.md` (new) | `docs/reference-cli.md`, `docs/reference-plugin-github.md` |
+| Keyboard shortcuts for users | `docs/reference-keyboard-shortcuts.md` (new) | README, `docs/design-system.md` |
+| The baseline benchmark and its figures | `docs/benchmark-scale.md` (new) | README, architecture documents |
+| Running a source checkout, tool versions, and the engineering benchmark method | `docs/dev-workflow.md`, citing `package.json` and `.nvmrc` | README, `docs/guide-installation.md`, `docs/arch-engine-performance-model.md` |
+| Parity rules and their rationale | `AGENTS.md` (rules) and `docs/dev-workflow.md` (rationale) | `arch-parity-registry.md`, which holds only the checked tables |
 
 ### Stable Paths
 
 Released code and installed skills link to documents by path on `main`, so these paths
 and anchors keep working through every move:
 
-- `README.md`, `docs/command-line.md` (the CLI’s help text), `docs/installation.md` (the
-  app’s `ProjectLinks.swift`), `docs/reviewing-pull-requests.md`, and
-  `docs/command-line.md#pull-requests` (the skill).
+- `README.md`, `docs/reference-cli.md` (the CLI’s help text),
+  `docs/guide-installation.md` (the app’s `ProjectLinks.swift`),
+  `docs/reference-plugin-github.md`, and `docs/reference-cli.md#pull-requests` (the
+  skill).
 - `SECURITY.md` keeps a short trust-settings section, because CLI messages and the
   `cli-surface` golden say “see SECURITY.md” for `METABROWSER_ALLOWED_HOSTS` and `.env`
   rules. That section summarizes and links the trust model.
@@ -213,34 +214,34 @@ Five were raised again on 2026-11-16, when merging main brought in the rules sta
 added: the design system’s Home, Titles, Navigation Reveals the Item, Tooltips Add
 Information, Count Summaries Bold Their Numbers, Label Colors, Heading Tallies, Keys in
 a Menu, and Brief Change Line; the SDK’s count-parts and change-line helpers in
-`docs/plugins.md`; Keys in a Menu in `docs/keyboard-shortcuts.md`; Home, stack groups,
-and the header’s Diff summary in `docs/reviewing-pull-requests.md`; and the comparison
-keep and label sets in `arch-github-pull-requests.md`. The design system’s measurements
-that came with them moved to
+`docs/plugin-sdk-reference.md`; Keys in a Menu in
+`docs/reference-keyboard-shortcuts.md`; Home, stack groups, and the header’s Diff
+summary in `docs/reference-plugin-github.md`; and the comparison keep and label sets in
+`arch-plugin-github.md`. The design system’s measurements that came with them moved to
 `explorations/performance-loop/design-rule-measurements.md`. A guide that needs more
 than its target is a sign that it covers two subjects.
 
 | Document | Audience | Target lines | Subject |
 | --- | --- | --- | --- |
 | `README.md` | Everyone | 200 | The thesis, the icon, quick start, and the map |
-| `docs/installation.md` | Users | 250 | Install and upgrade `metab`, the app, and the skill; tool requirements; release-bound status |
-| `docs/browsing-files.md` (new) | Users | 250 | The Files tab: tree, Overview, Treemap, Recent, and filters; reading Markdown, data, code, logs, images, and HTML; live updates and log tailing; Quick Search for files; remote hosts |
-| `docs/browsing-history.md` (new) | Users | 150 | The Commits tab, commit pages, diffs of any range, and `--diff` |
-| `docs/reviewing-pull-requests.md` | Users | 350 | The Pulls tab and pull-request pages |
-| `docs/working-with-agents.md` (new) | Users | 150 | The skill; an agent showing you a page; agent-log timelines; `--api` and `--show` for agents |
-| `docs/macos-app.md` (new) | Users | 200 | Using the app: windows, tabs, recents, restore, drops, settings, and choosing a `metab` |
-| `docs/keyboard-shortcuts.md` (new) | Users | 120 | The shortcut reference, pinned to the keymap registry by `tests/test_keymap.py` |
-| `docs/command-line.md` | Users and scripts | 600 | Every mode, every option, configuration, and environment variables |
-| `docs/scale-benchmark.md` (new) | Everyone | 100 | What the baseline benchmark measures, how to run it, and its results |
-| `docs/plugins.md` | Plugin authors | 1,000 | Manifest, SDK, data hooks, packaging, and the security boundary |
+| `docs/guide-installation.md` | Users | 250 | Install and upgrade `metab`, the app, and the skill; tool requirements; release-bound status |
+| `docs/reference-files.md` (new) | Users | 250 | The Files tab: tree, Overview, Treemap, Recent, and filters; reading Markdown, data, code, logs, images, and HTML; live updates and log tailing; Quick Search for files; remote hosts |
+| `docs/reference-git-history.md` (new) | Users | 150 | The Commits tab, commit pages, diffs of any range, and `--diff` |
+| `docs/reference-plugin-github.md` | Users | 350 | The Pulls tab and pull-request pages |
+| `docs/guide-working-with-agents.md` (new) | Users | 150 | The skill; an agent showing you a page; agent-log timelines; `--api` and `--show` for agents |
+| `docs/guide-macos-app.md` (new) | Users | 200 | Using the app: windows, tabs, recents, restore, drops, settings, and choosing a `metab` |
+| `docs/reference-keyboard-shortcuts.md` (new) | Users | 120 | The shortcut reference, pinned to the keymap registry by `tests/test_keymap.py` |
+| `docs/reference-cli.md` | Users and scripts | 600 | Every mode, every option, configuration, and environment variables |
+| `docs/benchmark-scale.md` (new) | Everyone | 100 | What the baseline benchmark measures, how to run it, and its results |
+| `docs/plugin-sdk-reference.md` | Plugin authors | 1,000 | Manifest, SDK, data hooks, packaging, and the security boundary |
 | `skills/metabrowser/SKILL.md` | Agents | 200 | Adds commits, `--diff`, live logs, and handing the user any page |
 | `SECURITY.md` | Everyone | 100 | Reporting, the served-root boundary, and trust settings, linking the trust model |
 | `CONTRIBUTING.md` | Contributors | 100 | Matches `AGENTS.md` on internal contracts |
 | `TODO.md` | Everyone | 250 | Current release state; no replacement history |
-| `docs/development.md` | Contributors | 650 | Setup, commands, the gate, conventions, docs, tbd, pull requests, troubleshooting |
-| `docs/e2e-testing.md` | Contributors | 420 | Test layers, tiers, skips, and measuring the suite |
+| `docs/dev-workflow.md` | Contributors | 650 | Setup, commands, the gate, conventions, docs, tbd, pull requests, troubleshooting |
+| `docs/dev-e2e-testing.md` | Contributors | 420 | Test layers, tiers, skips, and measuring the suite |
 | `docs/design-system.md` | Designers and implementers | 4,950 | Tokens, color, type, components, and interaction design, with one keyboard section |
-| `docs/publishing.md` | Maintainers | 190 | Unchanged |
+| `docs/dev-publishing.md` | Maintainers | 190 | Unchanged |
 | `apps/macos/README.md` | App developers | 450 | Build, test, and release the app |
 | Architecture documents | Architecture readers | See below | One per layer |
 
@@ -307,7 +308,7 @@ switcher shows, centered above a centered title.
    - Browse a remote machine
    - Script it with `--api`, `--show`, `--walk`, and `--diff`
 7. The Mac App: what it adds, its status, and a link
-8. Scale: hundreds of thousands of files, linking `docs/scale-benchmark.md`
+8. Scale: hundreds of thousands of files, linking `docs/benchmark-scale.md`
 9. Extend It: plugins in two sentences and a link
 10. Security: the local-trust warning in three lines and a link
 11. Direction: the planned pillars from the thesis table, each linking its plan; the
@@ -335,7 +336,7 @@ figure.
   - time from start to the first folder counts
   - wall time of the scan with a client attached
   - peak server memory
-- **Record:** `docs/scale-benchmark.md` holds the table with the date, `metab` version,
+- **Record:** `docs/benchmark-scale.md` holds the table with the date, `metab` version,
   provider, and machine, and says how long a run takes.
 - **After the swap:** once the fdu provider is registered (`INVENTORY_PROVIDERS` lists
   only `python` today), the same command runs with `--provider fdu` and its results go
@@ -351,43 +352,46 @@ Measuring it is new harness work, left for a follow-up bead.
 Each new guide starts from material that exists and is checked against the code at the
 pull request’s head:
 
-- **`docs/browsing-files.md`:** the README’s Files features, the user parts of
-  `docs/realtime-debugging.md` (which that pull request removes there), and the file
+- **`docs/reference-files.md`:** the README’s Files features, the user parts of
+  `docs/dev-realtime-debugging.md` (which that pull request removes there), and the file
   half of Quick Search.
-- **`docs/browsing-history.md`:** the README’s Git bullet, `docs/command-line.md`’s
-  `--diff` section, and the Commits sections of the design system.
-- **`docs/working-with-agents.md`:** the README’s agent section, `SKILL.md`, and the
-  agent-log plugin. Sandbox settings wait for `metab --present`.
-- **`docs/macos-app.md`:** the user sections of `apps/macos/README.md` and
-  `docs/installation.md`’s section on what the app shows without a usable `metab`, both
-  removed at their sources in the same pull request.
-- **`docs/keyboard-shortcuts.md`:** the user table from the design system, with the
-  `tests/test_keymap.py` pin moving to the new file.
+- **`docs/reference-git-history.md`:** the README’s Git bullet,
+  `docs/reference-cli.md`’s `--diff` section, and the Commits sections of the design
+  system.
+- **`docs/guide-working-with-agents.md`:** the README’s agent section, `SKILL.md`, and
+  the agent-log plugin.
+  Sandbox settings wait for `metab --present`.
+- **`docs/guide-macos-app.md`:** the user sections of `apps/macos/README.md` and
+  `docs/guide-installation.md`’s section on what the app shows without a usable `metab`,
+  both removed at their sources in the same pull request.
+- **`docs/reference-keyboard-shortcuts.md`:** the user table from the design system,
+  with the `tests/test_keymap.py` pin moving to the new file.
 
 Internals leave the user guides for the layer documents that own them:
 
-- `docs/command-line.md`: mirror refresh and pin routes, clone progress, mirror page
+- `docs/reference-cli.md`: mirror refresh and pin routes, clone progress, mirror page
   naming, the beside-a-checkout table, and application-home repair go to the mirror and
   cache documents; `--exit-on-eof` process handling goes to `arch-cli.md`.
-- `docs/reviewing-pull-requests.md`: background preparation and cache refusals go to
-  `arch-github-pull-requests.md`; visual styling is cut where the design system’s
-  pull-request page section already says it.
-- `docs/plugins.md`: retained-navigation staging, the Markdown Worker lifecycle, and the
-  diagnostic console tools go to `arch-browser-shell.md`.
+- `docs/reference-plugin-github.md`: background preparation and cache refusals go to
+  `arch-plugin-github.md`; visual styling is cut where the design system’s pull-request
+  page section already says it.
+- `docs/plugin-sdk-reference.md`: retained-navigation staging, the Markdown Worker
+  lifecycle, and the diagnostic console tools go to `arch-browser-shell.md`.
 
 ### Architecture Documents
 
 A technical review read the architecture documents against the code: about 10,300 lines
-across `docs/architecture.md`, `docs/project/architecture/`, and four standards in
-`docs/`. It found:
+across `docs/metabrowser-architecture.md`, `docs/project/architecture/`, and four
+standards in `docs/`. It found:
 
 - **Layers with no document:** the CLI (22 modules), the plugin system, the browser
-  shell, and the native macOS shell, which `docs/architecture.md` never mentions.
-  The GitHub provider has none of its own; its contracts are split between two documents
-  and `docs/command-line.md`.
-- **Two entry points:** `docs/architecture.md` calls itself the architecture, while
-  `docs/development.md` and the project index call `arch-views-models-routes.md` the
-  map. Neither maps the layers, and there is no reading order.
+  shell, and the native macOS shell, which `docs/metabrowser-architecture.md` never
+  mentions. The GitHub provider has none of its own; its contracts are split between two
+  documents and `docs/reference-cli.md`.
+- **Two entry points:** `docs/metabrowser-architecture.md` calls itself the
+  architecture, while `docs/dev-workflow.md` and the project index call
+  `arch-views-models-routes.md` the map.
+  Neither maps the layers, and there is no reading order.
 - **Documents of many subjects:** `arch-repository-sources-and-provider-mirrors.md` is
   1,768 lines on nine subjects and `arch-state-and-delivery.md` is 810 lines on twelve.
 - **Engine detail above the engine:** the Python engine’s interpreter lock, worker
@@ -405,25 +409,25 @@ and the four standards, which stay in `docs/`.
 
 | Document | Subject | Target lines | From |
 | --- | --- | --- | --- |
-| `docs/architecture.md` | The thesis, the layers with their module paths, a reading order, and a link to every architecture document | 250 | Itself, less folder composition, URL and Markdown detail, and filtering |
-| `arch-cli.md` | Modes, the serve lifecycle, in-process `--api` dispatch, remote tunnels, and process exit | 250 | New; `docs/command-line.md` |
-| `arch-server-and-content.md` | Request flow, safe paths, validators, and the content-trust model | 400 | `docs/architecture.md`, `arch-state-and-delivery.md`, `SECURITY.md` |
+| `docs/metabrowser-architecture.md` | The thesis, the layers with their module paths, a reading order, and a link to every architecture document | 250 | Itself, less folder composition, URL and Markdown detail, and filtering |
+| `arch-cli.md` | Modes, the serve lifecycle, in-process `--api` dispatch, remote tunnels, and process exit | 250 | New; `docs/reference-cli.md` |
+| `arch-server-and-content.md` | Request flow, safe paths, validators, and the content-trust model | 400 | `docs/metabrowser-architecture.md`, `arch-state-and-delivery.md`, `SECURITY.md` |
 | `arch-views-models-routes.md` | Kinds, views, formats, and the route index | 250 | Its first 176 lines; route contracts go to their layer documents |
 | `arch-parity-registry.md` | The two tables `devtools/check_parity.py` reads, and nothing else | Tables | `arch-views-models-routes.md` |
-| `arch-inventory-provider.md` | The engine-independent contract: queries, lifecycle, the cap, and change feeds | 500 | Itself, `docs/engine-performance-model.md` |
+| `arch-inventory-provider.md` | The engine-independent contract: queries, lifecycle, the cap, and change feeds | 500 | Itself, `docs/arch-engine-performance-model.md` |
 | `arch-inventory-engine-python.md` | The only engine-specific document: walker, concurrency, watcher backend, and unit costs | 300 | `arch-python-inventory-cost.md`, `arch-state-and-delivery.md`, `arch-inventory-provider.md` |
-| `arch-live-delivery.md` | From the provider’s change feed to the browser’s stores: events, recovery, and invariants | 300 | `arch-state-and-delivery.md`, `docs/architecture.md` |
+| `arch-live-delivery.md` | From the provider’s change feed to the browser’s stores: events, recovery, and invariants | 300 | `arch-state-and-delivery.md`, `docs/metabrowser-architecture.md` |
 | `arch-git.md` | The process boundary, history sessions, graph checkpoints, and commit detail | 400 | `arch-git-and-comparison-sources.md` |
 | `arch-source-sessions-and-pins.md` | Subjects, capabilities, path projection, and the pin guard | 250 | The repository and Git documents |
-| `arch-diff-pipeline.md` | Sources, hydration, caches, and Markdown projection | 300 | `file-diff-format/`, the Git document, `docs/large-content-rendering.md` |
+| `arch-diff-pipeline.md` | Sources, hydration, caches, and Markdown projection | 300 | `file-diff-format/`, the Git document, `docs/arch-large-content-rendering.md` |
 | `arch-repository-cache.md` | Layout, identity, record contracts, locks, and sweep | 350 | The repository document |
 | `arch-mirror-acquisition-and-refresh.md` | Transports, credentials, the lending checkout, and refresh cadence | 450 | The repository document |
-| `arch-github-pull-requests.md` | Records, the catalog, files, checks, stacks, and routes | 550 | The repository document, `arch-views-models-routes.md` |
+| `arch-plugin-github.md` | Records, the catalog, files, checks, stacks, and routes | 550 | The repository document, `arch-views-models-routes.md` |
 | `arch-plugin-system.md` | Manifests, discovery, classification, the SDK gate, containers, and how to add a file type | 300 | New; `arch-nav-containers.md` |
-| `arch-browser-shell.md` | Shell modules, stores, lifecycle, and asset loading tiers | 350 | New; `docs/development.md`, `docs/plugins.md` |
-| `arch-macos-app.md` | Server supervision, windows and tabs, restore, and WebKit differences | 350 | `apps/macos/README.md`, `docs/large-content-rendering.md` |
+| `arch-browser-shell.md` | Shell modules, stores, lifecycle, and asset loading tiers | 350 | New; `docs/dev-workflow.md`, `docs/plugin-sdk-reference.md` |
+| `arch-macos-app.md` | Server supervision, windows and tabs, restore, and WebKit differences | 350 | `apps/macos/README.md`, `docs/arch-large-content-rendering.md` |
 | `file-diff-format/`, `file-rollup-format/` | Format specifications | As now | The rollup palette moves to the design system |
-| `docs/large-content-rendering.md`, `docs/web-performance-framework.md`, `docs/realtime-debugging.md`, `docs/engine-performance-model.md` | Contributor standards | 250, 200, 120, 80 | Benchmark method moves to `docs/development.md`; the WebKit gate log to the app document; the limits table names its constants without restating their values |
+| `docs/arch-large-content-rendering.md`, `docs/arch-web-performance.md`, `docs/dev-realtime-debugging.md`, `docs/arch-engine-performance-model.md` | Contributor standards | 250, 200, 120, 80 | Benchmark method moves to `docs/dev-workflow.md`; the WebKit gate log to the app document; the limits table names its constants without restating their values |
 
 Retired:
 
@@ -442,7 +446,7 @@ state only what the provider guarantees.
 The walker, its threads, the watcher backend, and unit costs live only in
 `arch-inventory-engine-python.md`. When the fdu provider ships, its pull request adds an
 engine document beside the Python one, reruns `make benchmark`, and updates the provider
-contract’s status line and `docs/development.md`’s provider section.
+contract’s status line and `docs/dev-workflow.md`’s provider section.
 Nothing else changes.
 
 ### Design and Development Documents
@@ -453,18 +457,18 @@ Nothing else changes.
   (`git ls-files | xargs grep -l design-system.md`). Instead it loses its replacement
   history, its measurement narratives (to `explorations/`, with one-line links), and its
   palette derivation (to `color_oklch.py` docstrings); the user keyboard table moves to
-  `docs/keyboard-shortcuts.md`; and its four keyboard sections become one.
-- **`docs/development.md`:** asset loading tiers move to `arch-browser-shell.md`,
+  `docs/reference-keyboard-shortcuts.md`; and its four keyboard sections become one.
+- **`docs/dev-workflow.md`:** asset loading tiers move to `arch-browser-shell.md`,
   durable storage and experiment-record rules to
   `explorations/performance-loop/README.md`, inventory-provider development to
   `arch-inventory-provider.md`, and rollup format maintenance to the format’s directory.
-  It gains the engineering benchmark method from `docs/engine-performance-model.md` and
-  the parity rationale from `arch-views-models-routes.md`, merged with its own.
+  It gains the engineering benchmark method from `docs/arch-engine-performance-model.md`
+  and the parity rationale from `arch-views-models-routes.md`, merged with its own.
   Text that restates `AGENTS.md` becomes a link.
-- **`docs/e2e-testing.md`:** the manual browser recipes move to a QA checklist under
+- **`docs/dev-e2e-testing.md`:** the manual browser recipes move to a QA checklist under
   `docs/project/qa/`, and the navigation performance playbook to
   `explorations/performance-loop/`.
-- **`apps/macos/README.md`:** user material moves to `docs/macos-app.md` and
+- **`apps/macos/README.md`:** user material moves to `docs/guide-macos-app.md` and
   architecture to `arch-macos-app.md`, with measurement tables beside `TabDiscardPolicy`
   and `RestoreBudget`; build, test, and release instructions stay.
 
@@ -498,9 +502,9 @@ is proven by a failing fixture, as `tests/test_experiment_storage.py` does.
    `SKILL.md`, and `apps/macos/README.md` contain no bead ID, matched as a whole token
    so that identifiers such as `data-mb-copy` do not count.
 4. **Architecture discipline everywhere.** The status, footer, and named-check rules
-   that cover `docs/project/architecture/` also cover `docs/architecture.md` and the
-   four standards in `docs/`, which are outside them today.
-   That gap is how `docs/large-content-rendering.md` drifted.
+   that cover `docs/project/architecture/` also cover `docs/metabrowser-architecture.md`
+   and the four standards in `docs/`, which are outside them today.
+   That gap is how `docs/arch-large-content-rendering.md` drifted.
 
 All four checks run on the finished pull request.
 
@@ -534,27 +538,28 @@ two groups keep their phase names.
 
 - [x] Add checks 1 to 3 with their failing fixtures, and fix what they find; add the
   values-live-in-code rule (Rules, item 2) to the documentation conventions in
-  `docs/development.md` and to the Documentation section of `AGENTS.md`, with its
+  `docs/dev-workflow.md` and to the Documentation section of `AGENTS.md`, with its
   reason, so every later rewrite follows it.
 - [x] Rewrite `README.md` with the icon block, the thesis, a refreshed screenshot, and
   the outline above, linking the documents that exist; extend
   `apps/macos/scripts/build-icon.sh` to write the README image.
-- [x] Rewrite `docs/installation.md` as the owner of requirements and release-bound
-  status; write `docs/macos-app.md` and remove its material from `apps/macos/README.md`.
-- [x] Write `docs/browsing-files.md` and `docs/keyboard-shortcuts.md`, moving the user
-  keyboard table and its pin out of the design system and the user parts out of
-  `docs/realtime-debugging.md`; correct the tab order in `static/main-tabs.js`’s header
-  comment.
-- [x] Write `docs/browsing-history.md`; cut `docs/command-line.md` and
-  `docs/reviewing-pull-requests.md` to their subjects, linking internals the repository
+- [x] Rewrite `docs/guide-installation.md` as the owner of requirements and
+  release-bound status; write `docs/guide-macos-app.md` and remove its material from
+  `apps/macos/README.md`.
+- [x] Write `docs/reference-files.md` and `docs/reference-keyboard-shortcuts.md`, moving
+  the user keyboard table and its pin out of the design system and the user parts out of
+  `docs/dev-realtime-debugging.md`; correct the tab order in `static/main-tabs.js`’s
+  header comment.
+- [x] Write `docs/reference-git-history.md`; cut `docs/reference-cli.md` and
+  `docs/reference-plugin-github.md` to their subjects, linking internals the repository
   document already holds and moving the rest into it; document the five missing
   `--remote` options and the configuration file and environment variables.
-- [x] Write `docs/working-with-agents.md` and update `SKILL.md`, keeping the anchors
-  installed skills link to.
+- [x] Write `docs/guide-working-with-agents.md` and update `SKILL.md`, keeping the
+  anchors installed skills link to.
 - [x] Cut `SECURITY.md` to its policy and trust-settings section, moving the trust model
   into a new `arch-server-and-content.md`; make `CONTRIBUTING.md` agree with
   `AGENTS.md`; bring `TODO.md` to the current release.
-- [x] Add `make benchmark` and `docs/scale-benchmark.md` with the Python-provider
+- [x] Add `make benchmark` and `docs/benchmark-scale.md` with the Python-provider
   baseline, and link it from the README’s Scale section.
 
 ### Phase 2: The Builder’s Path
@@ -563,29 +568,29 @@ two groups keep their phase names.
   `arch-inventory-engine-python.md`, and `arch-live-delivery.md`; make
   `arch-inventory-provider.md` engine-independent; complete
   `arch-server-and-content.md`; retire `arch-state-and-delivery.md` and
-  `arch-python-inventory-cost.md`; trim `docs/realtime-debugging.md`.
+  `arch-python-inventory-cost.md`; trim `docs/dev-realtime-debugging.md`.
 - [x] Git and diffs: write `arch-git.md`, `arch-source-sessions-and-pins.md`, and
   `arch-diff-pipeline.md`, folding in the general diff rendering plan’s design; retire
   the Git document, moving the paths `tests/test_git_arch_doc.py` reads.
 - [x] Repository and GitHub: write `arch-repository-cache.md`,
-  `arch-mirror-acquisition-and-refresh.md`, and `arch-github-pull-requests.md`, folding
-  in the Pulls tab and pull-request review plans’ designs; retire the repository
-  document, moving the paths `devtools/check_artifact_contracts.py` reads.
+  `arch-mirror-acquisition-and-refresh.md`, and `arch-plugin-github.md`, folding in the
+  Pulls tab and pull-request review plans’ designs; retire the repository document,
+  moving the paths `devtools/check_artifact_contracts.py` reads.
 - [x] Plugins and the browser: write `arch-plugin-system.md`, with how to add a file
   type, and `arch-browser-shell.md`, folding in the Quick Search plan’s design; trim
-  `docs/plugins.md` and `docs/web-performance-framework.md`; retire
+  `docs/plugin-sdk-reference.md` and `docs/arch-web-performance.md`; retire
   `arch-nav-containers.md`.
 - [x] The app: write `arch-macos-app.md`; cut `apps/macos/README.md` to build, test, and
   release; refresh the native app plan’s status.
 - [x] Contributor documents: cut `docs/design-system.md` as described above; revise
-  `docs/development.md` and `docs/e2e-testing.md`; trim
-  `docs/engine-performance-model.md`, moving its benchmark method into
-  `docs/development.md`; move the rollup palette out of `file-rollup-format/` and its
+  `docs/dev-workflow.md` and `docs/dev-e2e-testing.md`; trim
+  `docs/arch-engine-performance-model.md`, moving its benchmark method into
+  `docs/dev-workflow.md`; move the rollup palette out of `file-rollup-format/` and its
   maintenance notes in.
 - [x] The map and the entry point: split `arch-views-models-routes.md` into the map and
   `arch-parity-registry.md`, moving the paths `devtools/check_parity.py` and three tests
-  read; rewrite `docs/architecture.md` as the entry point; cut and correct
-  `docs/large-content-rendering.md`.
+  read; rewrite `docs/metabrowser-architecture.md` as the entry point; cut and correct
+  `docs/arch-large-content-rendering.md`.
 - [x] Records: retire the four documents listed above; move shipped specs, the v0.12
   runbook, and superseded research; correct `docs/project/README.md`; add check 4.
 
@@ -627,7 +632,7 @@ Architecture Documents.
 
 - [Common documentation guidelines](https://github.com/jlevy/practical-prose), applied
   with `tbd guidelines common-doc-guidelines`
-- [Development: Architecture Documents](../../../development.md#architecture-documents)
+- [Development: Architecture Documents](../../../dev-workflow.md#architecture-documents)
 - [Native macOS app plan](plan-2026-11-10-native-macos-app.md)
 - [Inventory provider refactor and fdu adoption](plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
 - [End-to-end load time plan](plan-2026-08-21-load-time-performance.md)

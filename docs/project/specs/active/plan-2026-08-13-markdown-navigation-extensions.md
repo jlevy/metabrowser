@@ -164,7 +164,7 @@ resolvers and returned nodes, resolved and unresolved edges, backlinks, diagnost
 completeness. It is no longer exported.
 The replacement must use KPress’s parser and sanitizer transaction rather than a second
 Markdown grammar, following the
-[current architecture](../../../development.md#cli-and-functional-ui-parity).
+[current architecture](../../../dev-workflow.md#cli-and-functional-ui-parity).
 
 Original acceptance criteria, retained as design history:
 

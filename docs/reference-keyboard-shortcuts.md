@@ -142,7 +142,7 @@ keeps it, because Safari moves focus with Option-Tab.
 Command-R (Control-R or F5 elsewhere) always reloads, whatever has focus.
 In the macOS app it is View > Reload Page, which also restarts a folder whose server
 failed. The app’s other keys are the ones its menus show, which
-[the app guide](macos-app.md) describes.
+[the app guide](guide-macos-app.md) describes.
 
 Command-P (Control-P elsewhere) prints the view shown, as the browser’s Print, and in
 the macOS app it is File > Print.
@@ -153,9 +153,9 @@ document as a card, and it prints the same way.
 ## For Plugin Authors
 
 A plugin’s view tabs and controls take keys under the same rules.
-[Keyboard shortcuts in the plugin guide](plugins.md#keyboard-shortcuts) has the API, and
-the [design system](design-system.md#keyboard-shortcuts) has the rules for choosing a
-letter.
+[Keyboard shortcuts in the plugin guide](plugin-sdk-reference.md#keyboard-shortcuts) has
+the API, and the [design system](design-system.md#keyboard-shortcuts) has the rules for
+choosing a letter.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

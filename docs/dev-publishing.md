@@ -217,7 +217,7 @@ Versions are semantic, `X.Y.Z`. The CLI and desktop app advance on their own sch
 For each desktop alpha, use the latest published `metab` as the app’s minimum.
 Set it in `MetabRequirement.minimumRelease`, verify the app against that version, and
 document the requirement in the app notes and
-[installation guide](installation.md#release-status).
+[installation guide](guide-installation.md#release-status).
 Earlier installations get an upgrade prompt.
 Revisit the compatibility policy as the app matures.
 

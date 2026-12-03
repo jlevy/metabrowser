@@ -270,11 +270,11 @@ Cost against diagram size, same flowchart shape scaled up:
 
 Doubling node count roughly doubles render time from 100 nodes upward.
 That is close to linear, unlike the quadratic CSS-wrapping path documented in
-[rendering large content](../../large-content-rendering.md), so this is a cost that can
-be bounded by a number rather than one that has to be fixed by changing the mechanism.
-The synthetic flowchart carries one edge per node, so Mermaid’s own `maxEdges: 500`
-default lands near where the measured cost becomes noticeable, which is a reason to keep
-it rather than raise it.
+[rendering large content](../../arch-large-content-rendering.md), so this is a cost that
+can be bounded by a number rather than one that has to be fixed by changing the
+mechanism. The synthetic flowchart carries one edge per node, so Mermaid’s own
+`maxEdges: 500` default lands near where the measured cost becomes noticeable, which is
+a reason to keep it rather than raise it.
 
 Repeated diagrams of one type on a single page, 20 flowcharts:
 
@@ -347,8 +347,8 @@ printing with the surrounding page.
 Metabrowser serves one user their own files on loopback.
 Rendering in the page yields a diagram that inherits the design tokens, prints with the
 document, and behaves like the rest of the prose — which is what
-“[prefer native behavior](../../large-content-rendering.md)” already asks for elsewhere
-in this codebase.
+“[prefer native behavior](../../arch-large-content-rendering.md)” already asks for
+elsewhere in this codebase.
 
 **The marginal cost is per diagram type, which changes what to bound.** A document with
 20 flowcharts costs no more to load than one with a single flowchart, and 750 ms to
@@ -480,7 +480,7 @@ Worth keeping as an opt-in under the conservative profile, not as the default.
    host supplies the message.
 6. Keep Mermaid’s `maxTextSize` and `maxEdges` defaults and surface the failure visibly
    rather than silently, per “degrade visibly” in
-   [rendering large content](../../large-content-rendering.md).
+   [rendering large content](../../arch-large-content-rendering.md).
 7. Treat Option D as the conservative-profile behavior when the HTML trust model lands,
    not as a second default to maintain now.
 
@@ -543,8 +543,8 @@ Neither changes the recommendation.
   — GitHub community discussion, includes a staff reply
 - [What is the version of Mermaid used in GitHub Markdown?](https://github.com/orgs/community/discussions/37498)
   — GitHub community discussion
-- [Rendering large content](../../large-content-rendering.md) — this repository’s cost
-  model
+- [Rendering large content](../../arch-large-content-rendering.md) — this repository’s
+  cost model
 - [Full-page HTML rendering and an explicit trust model](../specs/done/plan-2026-08-06-html-rendering-and-trust-model.md)
   — this repository’s trust posture
 

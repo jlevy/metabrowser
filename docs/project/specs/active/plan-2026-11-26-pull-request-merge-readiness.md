@@ -939,8 +939,8 @@ The two phases are the data, which `metab` shows, and the surfaces that draw it.
 - [x] `mergeability_pending`, `checks_settling`, `record_freshness`, and
   `_same_mergeability` read the status.
 - [x] The Checks tab draws its list from the envelope’s `checks`, in GitHub’s buckets.
-- [x] [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md) describes
-  the split.
+- [x] [GitHub Pull Requests](../../architecture/arch-plugin-github.md) describes the
+  split.
 
 **Layer 4: every open pull request’s status** (`mb-0vb0`).
 
@@ -974,7 +974,7 @@ The two phases are the data, which `metab` shows, and the surfaces that draw it.
   row’s tint.
 - [x] Stack member rows.
 - [x] The user guide’s sentence that the list does not track checks or mergeability
-  ([Reviewing Pull Requests](../../../reviewing-pull-requests.md)) and the design
+  ([Reviewing Pull Requests](../../../reference-plugin-github.md)) and the design
   system’s Pulls Tab section.
 - [x] A changelog fragment.
 
@@ -1003,7 +1003,7 @@ It absorbs `mb-mg37`, the hour of real browsing that `AUTOMATIC_CORE_PER_HOUR` a
   duplicate reads, cache hits, and the time to the first answer the reader sees.
   It is a route, so `metab --api` reaches it, with a golden over a synthetic event log.
   Built as `GET gh-requests`
-  ([The Request Report](../../architecture/arch-github-pull-requests.md#the-request-report)).
+  ([The Request Report](../../architecture/arch-plugin-github.md#the-request-report)).
   Each `gh` span now records its HTTP status, its cost, the budget it is charged to, and
   a fingerprint, and times gh alone; every wait for a network slot is added to the
   waiting span’s `queued_ms`. A call records its budget (reader, automatic, speculative,
@@ -1161,7 +1161,7 @@ The owner’s decisions of 2026-11-26:
 - [Merging a pull request with a merge queue](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/merging-a-pull-request-with-a-merge-queue)
 - [Primer primitives](https://github.com/primer/primitives) (functional color themes)
   and [Primer React `StateLabel`](https://primer.style/product/components/state-label)
-- [GitHub Pull Requests](../../architecture/arch-github-pull-requests.md)
+- [GitHub Pull Requests](../../architecture/arch-plugin-github.md)
 - [Pull Request Update Cadence and GitHub Budget](plan-2026-11-22-pull-request-update-cadence.md)
 - [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md)
 - [Design System](../../../design-system.md) and

@@ -54,8 +54,7 @@ The
 starts on a new document and traces subprocess calls.
 That cost is distinct from opening a PR or its Changes tab in the current document.
 
-The
-[GitHub architecture](../../architecture/arch-github-pull-requests.md#background-prefetch)
+The [GitHub architecture](../../architecture/arch-plugin-github.md#background-prefetch)
 describes several independent kinds of preparation.
 The pull catalog, detailed records, file lists, Git objects, route payloads, and mounted
 views can each be in a different state for the same click.
@@ -176,7 +175,7 @@ and regression checks.
 
 - [Performance runbook](../../../../explorations/performance-loop/README.md)
 
-- [Web performance framework](../../../web-performance-framework.md)
+- [Web performance framework](../../../arch-web-performance.md)
 
 - [Instant transitions and stable layout](plan-2026-11-11-ui-apparent-performance.md)
 

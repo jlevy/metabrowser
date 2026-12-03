@@ -193,7 +193,7 @@ through the same path as a click.
   file at the pane’s top, which `mb-s5ui` removed with the per-bar choosers.
 
 `tests/test_keymap.py` reads the letter beside `diff.show` in `diff-view.js`, as it
-reads `diff.layout`’s, and `docs/keyboard-shortcuts.md` gets its row.
+reads `diff.layout`’s, and `docs/reference-keyboard-shortcuts.md` gets its row.
 
 ### Accessible Names
 
@@ -251,7 +251,7 @@ Current adds no data: it selects, from what the comparison route
 Unified and Split are projections of the same hunks.
 So it adds no route; one that answered the same selection would repeat in Python the
 rule the browser draws by, which
-[CLI and Functional UI Parity](../../../development.md#cli-and-functional-ui-parity)
+[CLI and Functional UI Parity](../../../dev-workflow.md#cli-and-functional-ui-parity)
 rules out. It is an interaction row of the
 [parity registry](../../architecture/arch-parity-registry.md), `diff.show-current`,
 whose session `tests/dom/diff-current-session.js` mounts a comparison of six files and

@@ -160,8 +160,8 @@ and verification.
 
 ## References
 
-- [Installation and troubleshooting](../../../installation.md)
-- [macOS Settings and Check Setup](../../../macos-app.md#settings)
+- [Installation and troubleshooting](../../../guide-installation.md)
+- [macOS Settings and Check Setup](../../../guide-macos-app.md#settings)
 - [CLI architecture](../../architecture/arch-cli.md)
 - [Design system messages](../../../design-system-messages.md)
 - [Opening from the CLI and app](plan-2026-11-17-open-anything-from-cli-and-app.md)

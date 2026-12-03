@@ -63,7 +63,7 @@ has not finished. This judges the record:
   after the name through every value the session writes.
 
 Where text sits is computed layout, so this needs a browser; it skips without Chrome
-(``docs/e2e-testing.md``), and CI runs it. The session leads a process group of its own,
+(``docs/dev-e2e-testing.md``), and CI runs it. The session leads a process group of its own,
 which Chrome and the server join (``tests/process_group.py``).
 """
 

@@ -624,7 +624,7 @@ not a public-facing server, and loopback binding alone does not make mutation sa
 ## References
 
 - [Design system](../../../design-system.md)
-- [Core architecture](../../../architecture.md)
+- [Core architecture](../../../metabrowser-architecture.md)
 - [Trusted-local file editing](plan-2026-07-16-trusted-local-file-editing.md)
 - [Editor plugin editing contract](plan-2026-07-17-editor-plugin-editing-contract.md)
 - [Supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md)

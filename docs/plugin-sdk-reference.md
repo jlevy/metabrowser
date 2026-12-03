@@ -1,11 +1,9 @@
-# Plugin Authoring
+# Plugin SDK Reference
 
-A Metabrowser plugin is a directory with a `manifest.toml` and an `index.js`. The
-manifest declares file kinds, preview views, optional assets, and optional Python data
-hooks. The JavaScript entry point registers renderers with the browser SDK. Every
-built-in view is a plugin of this shape;
-[Plugin System](project/architecture/arch-plugin-system.md) describes how the host loads
-them and walks through adding a file type.
+Metabrowser’s plugin interface consists of the manifest, the browser SDK, and data
+hooks. Start with the [Plugin Quickstart](plugin-quickstart.md) to build and verify a
+view. The [Plugin System](project/architecture/arch-plugin-system.md) describes the host
+implementation.
 
 ## Trust Model and Discovery
 
@@ -17,7 +15,7 @@ Metabrowser discovers plugins in this order:
    the process environment.
    A `.env` file cannot supply that variable: the `.env` chain walks up from the working
    directory, so a repository browsed from inside itself would otherwise become a plugin
-   source. [Command Line](command-line.md#environment-variables) lists the variables a
+   source. [Command Line](reference-cli.md#environment-variables) lists the variables a
    `.env` file may set.
 
 Later plugins win plugin-name collisions.
@@ -51,15 +49,15 @@ metab --doctor --plugins-dir ./examples
 operator-directory JavaScript-only boundaries, view keys, and high-priority kind
 conflicts, and checks that the packaged repository-cache record schemas are intact.
 After the verdict it reports GitHub CLI’s state, which never changes the exit status
-([diagnostics](command-line.md#diagnostics-and-plugins)). All three modes take `--json`,
-write data to standard output and errors to standard error, and exit nonzero on any
-problem, including a discovery error beside plugins that loaded, so a script cannot
-mistake a partial registry for a complete one.
+([diagnostics](reference-cli.md#diagnostics-and-plugins)). All three modes take
+`--json`, write data to standard output and errors to standard error, and exit nonzero
+on any problem, including a discovery error beside plugins that loaded, so a script
+cannot mistake a partial registry for a complete one.
 
 The Mac app shows the same discovery inventory for its selected runtime under **Settings
 → Plugins**. This is what a new app server discovers.
 Browser renderers load as their views are needed.
-See [Mac app settings](macos-app.md#settings).
+See [Mac app settings](guide-macos-app.md#settings).
 
 ## Built-in Agent Support
 
@@ -78,8 +76,8 @@ The `sqlite` plugin separately provides general-purpose database browsing and re
 `sqlite` and `table`. `metab --plugins` lists these edges in its `REQUIRES` column.
 The Mac app shows them in Settings → Plugins alongside each plugin.
 
-The [agent browsing guide](working-with-agents.md#browsing-agent-history) explains what
-Agents reads and how the session lists work.
+The [agent browsing guide](reference-plugin-agents.md#browsing-agent-history) explains
+what Agents reads and how the session lists work.
 
 ## Path Identity
 
@@ -98,68 +96,7 @@ specifies the encoding and scope.
 
 ## Minimal Plugin
 
-This plugin gives a Markdown file with a `hello` frontmatter field a **Hello** view.
-In an empty working directory, create a folder for plugins and another for the files you
-want to browse. The shell example uses `jq` to read the SDK version from the installed
-Markdown plugin.
-
-```shell
-mkdir -p plugins/hello notes
-sdk_version=$(metab --plugin markdown --json | jq -er '.plugin.sdk_version')
-cat > plugins/hello/manifest.toml <<EOF
-[plugin]
-name = "hello"
-display_name = "Hello"
-version = "0.1.0"
-sdk_version = "$sdk_version"
-
-[[kind]]
-id = "hello-document"
-match = { ext = ".md", frontmatter_has_key = "hello" }
-priority = 100
-
-[[view]]
-kind = "hello-document"
-id = "card"
-label = "Hello"
-default = true
-EOF
-```
-
-Save this renderer as `plugins/hello/index.js`.
-
-```javascript
-(function () {
-  const mb = window.metabrowser;
-
-  mb.registerView("hello-document", "card", {
-    render(container, ctx) {
-      container.innerHTML = mb.render(
-        '<section class="mb-plugin-hello">Hello, {{frontmatter.hello}}!</section>',
-        ctx,
-      );
-    },
-  });
-})();
-```
-
-Create a matching file and check which view the host selected.
-
-```shell
-cat > notes/greeting.md <<'EOF'
----
-hello: Ada
----
-EOF
-metab notes --plugins-dir plugins --show greeting.md
-```
-
-The report names the kind `hello-document` and the default view `card`. Open the same
-file with `metab notes/greeting.md --plugins-dir plugins` to see “Hello, Ada!”
-in the **Hello** tab.
-
-Plugin discovery happens at startup, so restart the server after changing a manifest or
-entry point.
+[Build and verify a minimal plugin](plugin-quickstart.md#minimal-plugin).
 
 ## Manifest
 
@@ -1172,7 +1109,7 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
   The underlying operation can complete for its other callers.
 - `eventReports`, once `await mb.ensureAsset("event-reports")` has loaded it, tells the
   event log what the page waits for
-  ([What the Page Reports](realtime-debugging.md#what-the-page-reports)).
+  ([What the Page Reports](dev-realtime-debugging.md#what-the-page-reports)).
   `eventReports.wait(name, { startedAt, detail, onLate })` names a wait that reports
   nothing unless it has run `eventReports.lateMs` while the page was shown; then it is
   reported, `onLate(ms)` lets the view say so, and the handle’s `end(outcome)` reports
@@ -1567,7 +1504,7 @@ There is no negotiation and no shim for an older surface: update the plugin agai
 release it targets and set `sdk_version` to match.
 A break is recorded in `CHANGELOG.md`, and until its release in
 [`changelog.d/`](../changelog.d/README.md);
-[Compatibility and Legacy Code](development.md#compatibility-and-legacy-code) explains
+[Compatibility and Legacy Code](dev-workflow.md#compatibility-and-legacy-code) explains
 the policy.
 
 ## Packaging a Python Plugin
@@ -1732,7 +1669,7 @@ Before publishing a plugin:
 7. Build the wheel and confirm all static assets are present.
 8. Browse data with the plugin absent to verify core fallbacks remain usable.
 
-See [end-to-end testing](e2e-testing.md) for the repository’s browser-side contract
+See [end-to-end testing](dev-e2e-testing.md) for the repository’s browser-side contract
 tests.
 
 <!-- This document follows common-doc-guidelines.md.

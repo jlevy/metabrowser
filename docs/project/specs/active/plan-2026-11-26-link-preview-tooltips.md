@@ -250,10 +250,10 @@ with a link the bundle, so a page loads it at the rest.
   `metabrowser.previewLink(root, anchor, target, { authorTitle })`,
   `metabrowser.forgetPreview(anchor)`, and `metabrowser.disposePreviews(root)`, which
   keep each registration until the bundle loads
-  ([docs/plugins.md](../../../plugins.md)). Before then `previewLink` answers whether
-  the target is one a card is about, an in-app answer or an address on another site, and
-  the registry decides once it loads; for an address on another site the two read it
-  with one function, so they agree.
+  ([docs/plugin-sdk-reference.md](../../../plugin-sdk-reference.md)). Before then
+  `previewLink` answers whether the target is one a card is about, an in-app answer or
+  an address on another site, and the registry decides once it loads; for an address on
+  another site the two read it with one function, so they agree.
 - `MetabrowserGitPanel.commitSummary(revision)`: the subject, author, time, and whether
   the repository has it, from the panel’s own cache, and
   `MetabrowserGitPanel.keptCommitSummary(revision)`: the same from what the panel holds

@@ -1,9 +1,10 @@
 # Project Design and Plans
 
-For a first look at Metabrowser, start with [Concepts](../concepts.md) or the
-[guide to browsing files](../browsing-files.md).
-For a change to the implementation, use the [architecture overview](../architecture.md)
-to find the layer that owns it.
+For a first look at Metabrowser, start with
+[Metabrowser Concepts](../metabrowser-concepts.md) or the
+[guide to browsing files](../reference-files.md).
+For a change to the implementation, use the
+[architecture overview](../metabrowser-architecture.md) to find the layer that owns it.
 
 | Question | Where to look |
 | --- | --- |
@@ -14,8 +15,9 @@ to find the layer that owns it.
 
 ## Architecture
 
-The [architecture overview](../architecture.md) follows a request from a target to a
-page. Each subsystem document below identifies the implementation and its status.
+The [architecture overview](../metabrowser-architecture.md) follows a request from a
+target to a page. Each subsystem document below identifies the implementation and its
+status.
 
 - [CLI](architecture/arch-cli.md): modes, the serve lifecycle, in-process `--api`
   dispatch, remote tunnels, and process exit
@@ -46,8 +48,6 @@ page. Each subsystem document below identifies the implementation and its status
   contracts, locks, and the sweep
 - [Mirror acquisition and refresh](architecture/arch-mirror-acquisition-and-refresh.md):
   transports, credentials, the lending checkout, and refresh cadence
-- [GitHub pull requests](architecture/arch-github-pull-requests.md): records, the
-  catalog, files, checks, stacks, and routes
 - [Plugin system](architecture/arch-plugin-system.md): manifests, discovery,
   classification, the SDK gate, containers, and how to add a file type
 - [Browser shell](architecture/arch-browser-shell.md): shell modules, stores, lifecycle,
@@ -59,6 +59,24 @@ page. Each subsystem document below identifies the implementation and its status
   that hold both sides to it
 - [Recent targets](architecture/arch-recent-targets.md): the list of folders and
   repositories opened lately, what records an open, and the shells that read it
+
+### Interface Implementation
+
+- [Files](architecture/arch-interface-files.md) covers grouping, rollups, and the folder
+  overview and treemap.
+- [Git History](architecture/arch-interface-git-history.md) covers the history list,
+  graph, and navigation.
+
+### Built-In Plugin Architecture
+
+- [Agents plugin](architecture/arch-plugin-agents.md) covers the session list and views
+  of session records.
+- [Diff plugin interface](architecture/arch-plugin-diff-interface.md) covers comparison
+  modes, file cards, and rendered diffs.
+- [GitHub plugin architecture](architecture/arch-plugin-github.md) covers records,
+  catalogs, files, checks, stacks, and routes.
+- [GitHub plugin interface](architecture/arch-plugin-github-interface.md) covers the PR
+  page, Pulls tab, and stack interface.
 
 ### Formats
 
@@ -74,6 +92,8 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Documentation refactor](specs/active/plan-2026-12-02-documentation-refactor.md):
+  reorganize the manuals around readers’ needs, beginning with Guided Pull Requests.
 - [Setup, Doctor, and agent troubleshooting](specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md):
   native Setup, capabilities and remedies in Doctor, an agent handoff, and in-app
   browsing of logs and built-in plugins
@@ -111,8 +131,8 @@ page. Each subsystem document below identifies the implementation and its status
   modeled apart from the core record, after the background of GitHub’s own model
 - [Lean language support](specs/active/plan-2026-11-25-lean-language-support.md): Lean
   as a code family with GitHub’s color and a tested port of the official Lean 4 grammar,
-  and the [Adding a Language](../adding-a-language.md) recipe and the `mb-*` skills that
-  make the next language or plugin repeatable
+  and the [Adding a Language](../plugin-adding-a-language.md) recipe and the `mb-*`
+  skills that make the next language or plugin repeatable
 - [Diff presentation](specs/active/plan-2026-11-25-diff-presentation.md): shared
   comparison controls, file formats, and guide reference blocks
 - [Whole-stack review](specs/active/plan-2026-11-24-stack-review.md): a page for a

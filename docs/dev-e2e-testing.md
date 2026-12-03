@@ -76,7 +76,7 @@ Fixtures pin mtimes with `touch -t` and Git identity and dates, so commit revisi
 byte-identical on every machine and transcripts assert real values.
 Regenerate with `make golden-update` only to record an intended change, then read the
 diff line by line.
-[CLI and Functional UI Parity](development.md#cli-and-functional-ui-parity) gives the
+[CLI and Functional UI Parity](dev-workflow.md#cli-and-functional-ui-parity) gives the
 reasons: why `--walk` and `--diff` prove a model and not the wire, what counts as
 evidence for a route, and why only what no fixture can pin is normalized.
 
@@ -198,7 +198,7 @@ requires a person at a Mac, such as opening from Finder or restoring windows.
 
 ## Running Tests
 
-[Everyday Commands](development.md#everyday-commands) lists the commands.
+[Everyday Commands](dev-workflow.md#everyday-commands) lists the commands.
 Node, Git, and jq are prerequisites; jq runs the CI workflow’s `plan` and `ci-ok`
 scripts, which their tests run too.
 The first test that needs one and finds it missing stops the run, with one message that
@@ -373,7 +373,7 @@ says why each check runs where it does.
 | `goldens and serial` | `make test-goldens`, then `make test-serial`, each in parts by `SHARD` | the same |
 | `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
-| `demo` | `make demo-check` and `make demo-audit`: every demo scenario checked offline through the vidtk submodule, and the packages vidtk runs audited ([Demo Videos](development.md#demo-videos)); the one job that checks out the submodule | every run |
+| `demo` | `make demo-check` and `make demo-audit`: every demo scenario checked offline through the vidtk submodule, and the packages vidtk runs audited ([Demo Videos](dev-workflow.md#demo-videos)); the one job that checks out the submodule | every run |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
 | `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
 
@@ -762,8 +762,8 @@ Two approaches work instead:
 
 Keep these harnesses in the worktree’s gitignored `attic/`; they are debugging aids, not
 fixtures. The same driver answers rendering-cost questions no contract test can, and
-[Rendering Large Content](large-content-rendering.md) holds the procedure for measuring
-the shape of a cost before setting a bound.
+[Rendering Large Content](arch-large-content-rendering.md) holds the procedure for
+measuring the shape of a cost before setting a bound.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

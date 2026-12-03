@@ -22,12 +22,12 @@ its own: the Python reference provider’s are in
 [the Python inventory engine](project/architecture/arch-inventory-engine-python.md#unit-costs).
 
 It is the backend counterpart to the
-[Web Performance Framework](web-performance-framework.md), which measures what a reader
-sees, and the same measure-before-you-bound rule that
-[Rendering Large Content](large-content-rendering.md) applies to one file, applied to
-the number of files.
+[Web Performance Framework](arch-web-performance.md), which measures what a reader sees,
+and the same measure-before-you-bound rule that
+[Rendering Large Content](arch-large-content-rendering.md) applies to one file, applied
+to the number of files.
 How to measure a claim under it is in
-[Benchmarking Scan and Serve](development.md#benchmarking-scan-and-serve).
+[Benchmarking Scan and Serve](dev-workflow.md#benchmarking-scan-and-serve).
 
 ## The Per-Entry Rule
 
@@ -68,7 +68,7 @@ neither. The Python engine’s document has the worked case.
   boundary this model says not to cross per entry
 - [Python inventory engine](project/architecture/arch-inventory-engine-python.md): the
   reference engine’s unit costs
-- [Benchmarking Scan and Serve](development.md#benchmarking-scan-and-serve): the
+- [Benchmarking Scan and Serve](dev-workflow.md#benchmarking-scan-and-serve): the
   measurement discipline and the harnesses
 - [Load-time explorations](../explorations/performance-loop/README.md): the loop, the
   corpora, and the experiment records

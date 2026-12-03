@@ -84,7 +84,7 @@ PROBE_ID: Final = "version-probe"
 
 # A changelog entry that names a change to the contract, and one that names a fix: metab
 # answered the same surface wrongly. The first ships in a minor or major release; the
-# second may ship in a patch (docs/publishing.md, "Choosing a Version").
+# second may ship in a patch (docs/dev-publishing.md, "Choosing a Version").
 CHANGE_MARK: Final = "- **App contract:**"
 FIX_MARK: Final = "- **App contract fix:**"
 

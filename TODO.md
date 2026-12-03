@@ -124,7 +124,7 @@ One navigation gap sits outside that plan:
   [Git status and working-tree diffs](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md),
   with conflicts, staged, unstaged, and untracked groups above history
 - [ ] Build the `/compare/<base>..<head>` route, which
-  [the URL grammar](docs/architecture.md) specifies and nothing serves yet
+  [the URL grammar](docs/metabrowser-architecture.md) specifies and nothing serves yet
 
 The Git routes only read, every `git` subprocess is bounded by
 `GIT_SUBPROCESS_TIMEOUT_S` and `GIT_SUBPROCESS_MAX_BYTES`, and the history and commit

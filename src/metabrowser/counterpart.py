@@ -356,7 +356,7 @@ def _parse(page: str, pin: GitRevisionSubject | None) -> _Page | None:
     if not raw.startswith(VIEW_ROUTE_PREFIX.encode()):
         return None
     if pin is not None:
-        # Imported for a pin only, as every revision module is (docs/development.md,
+        # Imported for a pin only, as every revision module is (docs/dev-workflow.md,
         # "Deferred Imports").
         from metabrowser.git.content_routes import decode_git_view_path
         from metabrowser.git.tree_source import split_git_container_wire

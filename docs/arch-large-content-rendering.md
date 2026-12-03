@@ -293,7 +293,7 @@ rendering, and the re-render happens at most once per view.
 ## Adding or Changing a Limit
 
 1. Reproduce the cost. Serve a fixture at the size in question and drive a real browser,
-   following the DevTools recipe in [end-to-end testing](e2e-testing.md).
+   following the DevTools recipe in [end-to-end testing](dev-e2e-testing.md).
 2. Establish the shape.
    Measure at least three sizes at 2x or 4x steps.
    A constant ratio per doubling means quadratic, and means fixing the mechanism.
@@ -397,7 +397,7 @@ explicit expansion can be tuned independently.
 
 - [Bounded binary byte preview](project/specs/done/plan-2026-08-11-binary-byte-preview.md)
 - [Design system](design-system.md)
-- [End-to-end testing](e2e-testing.md)
+- [End-to-end testing](dev-e2e-testing.md)
 - [MDN: `content-visibility`](https://developer.mozilla.org/en-US/docs/Web/CSS/content-visibility)
 - [MDN: `contain-intrinsic-size`](https://developer.mozilla.org/en-US/docs/Web/CSS/contain-intrinsic-size)
 - [web.dev: content-visibility](https://web.dev/articles/content-visibility)

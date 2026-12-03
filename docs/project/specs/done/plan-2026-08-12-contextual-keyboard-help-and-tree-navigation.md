@@ -962,9 +962,9 @@ plugins.
 Python HTML tests verify script order and the footer structure.
 Node DOM suites exercise deterministic interaction contracts.
 A real-browser pass uses the public-safe manual fixtures from
-[end-to-end testing](../../../e2e-testing.md) to verify focus rings, scrolling, pointer
-parity, modal containment, responsive wrapping, both themes, and no unexpected console
-errors.
+[end-to-end testing](../../../dev-e2e-testing.md) to verify focus rings, scrolling,
+pointer parity, modal containment, responsive wrapping, both themes, and no unexpected
+console errors.
 
 ## Acceptance Criteria
 
@@ -1018,7 +1018,7 @@ The registry leaves room for them without implementing their policy now.
 - [Menu primitives and gated file actions](../active/plan-2026-08-06-menu-primitives-and-file-actions.md)
 - [Filter controls and fine-grained navigation filtering](plan-2026-08-09-nav-filter-controls.md)
 - [Design system](../../../design-system.md)
-- [End-to-end testing](../../../e2e-testing.md)
+- [End-to-end testing](../../../dev-e2e-testing.md)
 - [Metabrowser on GitHub](https://github.com/jlevy/metabrowser)
 - [WAI-ARIA Authoring Practices tree view pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/)
 

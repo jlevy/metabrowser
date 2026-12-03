@@ -28,7 +28,7 @@ single fuzzy path heuristic:
 
 The recommended canonical rendered-file URL is
 `/view/<served-root-relative-path>#<document-fragment>`. For example,
-`/view/docs/development.md#browser-development` identifies both a file and a heading.
+`/view/docs/dev-workflow.md#browser-development` identifies both a file and a heading.
 This removes the current collision in which `location.hash` sometimes means a selected
 file and sometimes means a heading.
 It also makes ordinary sibling and parent-relative links behave naturally in new tabs,
