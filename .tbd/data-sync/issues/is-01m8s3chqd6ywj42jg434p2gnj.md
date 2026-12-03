@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -38,10 +38,12 @@ dependencies:
   - type: blocks
     target: is-01m7hhr43k5rc7ytbxg1vx031s
 parent_id: is-01m8mq08gc376p3yqgrgdtpp61
+child_order_hints:
+  - is-01m8wpk9pvp8v6ckrqp4f5feqd
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T00:28:05.273Z
+updated_at: 2026-12-03T00:59:15.034Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
