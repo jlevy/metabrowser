@@ -5609,7 +5609,7 @@ export function mountPullsPanel(container, ctx, mb) {
         // the totals. The accessible name also identifies estimates.
         const estimated = line.change.exact === false;
         if (estimated) {
-          entry.change.setAttribute("data-tip-text", `Estimated across member PRs: ${said.text}`);
+          entry.change.setAttribute("data-tip-text", `${said.text} (estimated across member PRs)`);
         }
         entry.line.replaceChildren(
           ...mb.countPartsNodes([{ separator: "·" }]),
