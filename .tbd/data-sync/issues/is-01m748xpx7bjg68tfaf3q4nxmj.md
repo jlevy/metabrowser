@@ -5,7 +5,7 @@ title: "Native macOS app: thin AppKit shell over metab"
 kind: epic
 status: in_progress
 priority: 1
-version: 176
+version: 177
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -74,6 +74,15 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1017
     at: 2026-12-02T20:08:59.806Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1000
+    at: 2026-12-03T05:41:52.286Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1029
+    at: 2026-12-03T05:41:52.287Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1036
+    at: 2026-12-03T05:41:52.287Z
 delegate: codex@spud10
 labels:
   - linear
@@ -233,7 +242,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-11T03:02:47.974Z
-updated_at: 2026-12-03T05:41:46.457Z
+updated_at: 2026-12-03T05:41:52.287Z
 started_at: 2026-12-03T05:41:46.456Z
 extensions:
   linear:
