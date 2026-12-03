@@ -123,9 +123,8 @@ The measurement beside that token sets the share for every family and caller.
 against a graphical mark’s contrast floor in both themes on navigation, interaction,
 panel, tooltip, and normal tinted Treemap backgrounds, and compares navigation,
 inline-link, and Details icon ink.
-The matrix excludes Treemap’s filtered hover fill: its marks layer changes the
-background independently of the glyph ink.
-`mb-zzu1` tracks that hover-contrast treatment.
+Hovered Treemap cells use a separate mark filter that changes the background
+independently of the glyph ink.
 `tests/test_treemap_containment_chrome.py` compares canvas glyph pixels with the shared
 file identity. Category-heading icons, such as Documentation, keep their heading’s
 neutral ink.
