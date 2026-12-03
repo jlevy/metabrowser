@@ -161,8 +161,8 @@ found by discovery in `/opt/homebrew/bin`.
   `exclude-newer` timestamp or, for `--exclude-newer "14 days"`, both a timestamp and
   `exclude-newer-span = "P14D"`. So the documented upgrade,
   `uv tool install --upgrade metabrowser==<version>`
-  ([installation](../../installation.md)), pins that version for good, and a later bare
-  `uv tool upgrade` will not move it (inferred from the docs).
+  ([installation](../../guide-installation.md)), pins that version for good, and a later
+  bare `uv tool upgrade` will not move it (inferred from the docs).
 
 ### Dev and Release Variants
 
@@ -365,8 +365,8 @@ kept in short form:
 ## Recommendations
 
 1. **Make Flow 1 the documented standard.** Add the app to
-   [Installation](../../installation.md) after `uv tool install metabrowser`: the DMG or
-   the cask, Applications rather than the DMG, and `uv tool update-shell` for the
+   [Installation](../../guide-installation.md) after `uv tool install metabrowser`: the
+   DMG or the cask, Applications rather than the DMG, and `uv tool update-shell` for the
    terminal. The app needs nothing on `PATH`.
 2. **Give the app a version policy:**
    - **A required minimum** (later, the one host-protocol version), checked when a
@@ -536,7 +536,7 @@ itself, which is not built.
   [Native macOS App for Metabrowser](research-2026-11-08-macos-app-packaging.md),
   [Server Topology, Lifecycle, and Agent Handoff](research-2026-11-10-native-app-server-topology.md),
   [Plan for the Native macOS App](../specs/active/plan-2026-11-10-native-macos-app.md)
-- Repository: [Installation](../../installation.md),
+- Repository: [Installation](../../guide-installation.md),
   [Views, Models, and Routes](../architecture/arch-views-models-routes.md),
   [supply-chain policy](../../../SUPPLY-CHAIN-SECURITY.md); on the spike branch,
   `apps/macos/README.md`, `RuntimeDiscovery.swift`, `RuntimeWindow.swift`, and

@@ -2,7 +2,7 @@
 
 A machine with IPv6 turned off (some containers) has no IPv6 loopback, and a test that
 binds one skips there. CI's runners have one, so strict mode fails the skip
-(``docs/e2e-testing.md``, "Skips").
+(``docs/dev-e2e-testing.md``, "Skips").
 """
 
 from __future__ import annotations

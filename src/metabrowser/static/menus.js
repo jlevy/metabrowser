@@ -7,7 +7,7 @@
 // focus that press moves and through its click, wherever they land, and no longer.
 //
 // Every menu in the shell and its built-in plugins closes through this, and a plugin's
-// menu does through `metabrowser.menus.dismissible` (docs/plugins.md, "Menus");
+// menu does through `metabrowser.menus.dismissible` (docs/plugin-sdk-reference.md, "Menus");
 // tests/test_menu_dismissal.py fails a menu surface that does not. It arrives with the
 // shell's tools, after the first tree, since nothing here is needed to paint one; the
 // SDK's `menus.dismissible`, in static/filter-controls.js, asks for it when a menu opens

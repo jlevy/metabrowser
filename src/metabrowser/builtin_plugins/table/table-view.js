@@ -22,7 +22,7 @@
 // stands in for find in page, Shift with Up, Down, Home, or End selects rows that copy as
 // tab-separated values (a chord such as Command-A stays the browser's), and print draws
 // every row held, saying on the page when rows past them were not read, as
-// docs/large-content-rendering.md asks of a windowed view. Either way the table is a
+// docs/arch-large-content-rendering.md asks of a windowed view. Either way the table is a
 // role="grid", since its rows take focus and can be selected.
 //
 // The keyboard. The grid is one Tab stop with roving focus: Up and Down, or `k` and `j`,

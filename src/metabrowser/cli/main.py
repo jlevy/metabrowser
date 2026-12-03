@@ -18,6 +18,7 @@ macOS. Every other operation is a mode flag on the same command:
     metab --plugins                    # what's discovered?
     metab --plugin example             # one plugin's manifest
     metab --doctor                     # diagnose this installation
+    metab --help-topic index           # browse the installed manuals
 
 Exactly one mode applies per invocation. Options that do not apply to
 the selected mode are rejected with a usage error, using Click's
@@ -79,6 +80,7 @@ _PANEL_CACHE = "Repository cache (--cache-list / --cache-clean)"
 # parameter name. Options outside every set (ROOT, --version, the mode
 # selectors) are never applicability-checked.
 _MODE_OPTIONS: dict[str, frozenset[str]] = {
+    "help-topic": frozenset(),
     "serve": frozenset(
         {
             "path",
@@ -181,6 +183,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
 }
 
 _MODE_LABELS: dict[str, str] = {
+    "help-topic": "--help-topic",
     "serve": "serve mode (the default)",
     "walk": "--walk",
     "diff": "--diff",
@@ -298,6 +301,7 @@ def _resolve_mode(
     recent_clear: bool,
     cache_list: bool,
     cache_clean: bool,
+    help_topic: str | None,
 ) -> str:
     """Pick the single mode for this invocation or reject conflicting flags."""
     selected = [
@@ -320,6 +324,7 @@ def _resolve_mode(
             ("--recent-clear", recent_clear),
             ("--cache-list", cache_list),
             ("--cache-clean", cache_clean),
+            ("--help-topic", help_topic is not None),
         )
         if on
     ]
@@ -579,7 +584,8 @@ _app = typer.Typer(add_completion=False)
         "metab ./notes/report.md --present\n\n"
         "metab --event-log\n\n"
         "metab --plugins\n\n"
-        "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/command-line.md"
+        "Manuals: metab --help-topic index\n\n"
+        "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md"
     ),
 )
 def _metab(
@@ -1071,6 +1077,13 @@ def _metab(
         show_default=False,
     ),
     # ── General ────────────────────────────────────────────────────
+    help_topic: str | None = typer.Option(
+        None,
+        "--help-topic",
+        metavar="TOPIC",
+        help="Read an installed manual. Use 'index' for the topic list.",
+        show_default=False,
+    ),
     show_version: bool = typer.Option(
         False,
         "--version",
@@ -1097,21 +1110,6 @@ def _metab(
     Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
     Repository cache: --cache-list and --cache-clean.
     """
-    for variable, directory in (
-        ("METABROWSER_CACHE_DIR", cache_dir),
-        ("METABROWSER_CONFIG_DIR", config_dir),
-    ):
-        if directory is not None:
-            previous = os.environ.get(variable)
-
-            def restore(name: str = variable, value: str | None = previous) -> None:
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-
-            ctx.call_on_close(restore)
-            os.environ[variable] = str(directory.absolute())
     mode = _resolve_mode(
         ctx,
         walk=walk,
@@ -1131,10 +1129,36 @@ def _metab(
         recent_clear=recent_clear,
         cache_list=cache_list,
         cache_clean=cache_clean,
+        help_topic=help_topic,
     )
     explicit = _explicit_params(ctx)
     _check_option_applicability(ctx, mode, explicit)
     _check_format_applicability(ctx, mode, fmt, explicit)
+    if mode == "help-topic":
+        _reject_root(ctx, root, mode)
+        if cache_dir is not None or config_dir is not None:
+            ctx.fail("--cache-dir and --config-dir are not valid with --help-topic")
+        from metabrowser.cli.help_topics import print_topic
+
+        assert help_topic is not None
+        print_topic(help_topic)
+        return
+
+    for variable, directory in (
+        ("METABROWSER_CACHE_DIR", cache_dir),
+        ("METABROWSER_CONFIG_DIR", config_dir),
+    ):
+        if directory is not None:
+            previous = os.environ.get(variable)
+
+            def restore(name: str = variable, value: str | None = previous) -> None:
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+            ctx.call_on_close(restore)
+            os.environ[variable] = str(directory.absolute())
     if mode in {"api", "check-api", "no-serve", "show", "cache-list", "cache-clean"} or (
         mode == "serve" and (root is not None or open_event_log)
     ):

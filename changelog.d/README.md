@@ -38,8 +38,9 @@ is what `main` has that the last release lacks.
 
 The release-preparation pull request runs `... changelog assemble`, which writes every
 fragment’s bullets at the top of Unreleased, the most recently landed first, and deletes
-the fragments; the [Release Checklist](../docs/publishing.md#release-checklist) has the
-steps around it. `devtools/changelog.py` holds the details.
+the fragments; the [Release Checklist](../docs/dev-publishing.md#release-checklist) has
+the steps around it.
+`devtools/changelog.py` holds the details.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

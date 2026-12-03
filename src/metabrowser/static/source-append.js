@@ -1,7 +1,7 @@
 // Incremental growth for the source view's chunked loading.
 //
 // Two decisions live here because both were wrong in the shell and both are
-// worth testing directly. See docs/large-content-rendering.md for the
+// worth testing directly. See docs/arch-large-content-rendering.md for the
 // measurements.
 //
 // 1. Appending, not re-rendering. Rebuilding the preview pane on every
@@ -26,7 +26,7 @@
    * into (Chrome's does not split). Loading a 16 MiB source file in this view,
    * 2026-11-12, M1 Pro, medians of five back-to-back rounds: the 8 MiB click took
    * 8,063 ms in WebKit and 1,633 ms in Chrome as one node, and 1,794 ms against
-   * 1,584 ms in nodes of this size. docs/large-content-rendering.md, "WebKit lays
+   * 1,584 ms in nodes of this size. docs/arch-large-content-rendering.md, "WebKit lays
    * out a long text node slowly", has the method and the other clicks.
    */
   const TEXT_NODE_MAX_LENGTH = 65_536;

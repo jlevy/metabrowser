@@ -18,7 +18,7 @@ For changes to behavior supplied by the separately installed runtime, write the 
 the [CLI queue](../../../changelog.d/README.md).
 A desktop note can link the runtime’s release notes when the change affects
 compatibility or introduces an optional capability.
-See [Release Notes](../../../docs/publishing.md#release-notes).
+See [Release Notes](../../../docs/dev-publishing.md#release-notes).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

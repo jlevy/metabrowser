@@ -183,7 +183,7 @@ budgets in `performance-budgets.toml`. The unchanged PR head would therefore hav
 immediately on its first 6,393 ms task, even if its primary load-time metric improved.
 
 The collector, adapter, policy, and orchestrator contract are documented in the
-[Web Performance Framework](../../../docs/web-performance-framework.md), including the
+[Web Performance Framework](../../../docs/arch-web-performance.md), including the
 cold-load, warm-reopen, progressive-load, churn-recovery, steady-interaction,
 visual-stability, endurance, and backend-delivery loops another web application can
 reuse.

@@ -14,7 +14,7 @@
 //
 //   plugins.load(name)                   — a required plugin's index.js exports
 //
-//   View lifecycle ("Registration and Lifecycle" in docs/plugins.md):
+//   View lifecycle ("Registration and Lifecycle" in docs/plugin-sdk-reference.md):
 //     render(container, ctx)             — own container; may return a Promise, or a
 //                                          handle with ready and dispose()
 //     dispose(container)                 — the pane was replaced, never on a tab switch:
@@ -104,7 +104,7 @@
 //                                          selecting text, even on a double or triple
 //                                          click
 //
-//   Keyboard ("Keyboard Shortcuts" in docs/plugins.md):
+//   Keyboard ("Keyboard Shortcuts" in docs/plugin-sdk-reference.md):
 //     shortcuts.attach(element, spec)     — a letter key and badge for a view's control,
 //                                          or with `numbered: true` a positional
 //                                          number; returns {retarget, detach}
@@ -403,7 +403,7 @@
     }
   }
 
-  // "Declared Dependencies" in docs/plugins.md.
+  // "Declared Dependencies" in docs/plugin-sdk-reference.md.
   async function loadPluginExports(name) {
     const descriptor = _plugins.get(name);
     if (!descriptor) {

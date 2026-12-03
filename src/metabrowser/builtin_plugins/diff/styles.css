@@ -690,14 +690,6 @@
   margin-block: 8px;
 }
 
-/* Patch chrome remains complete on one line in the existing horizontal scroller.
-   Code keeps its independent wrapping behavior; outer warnings still wrap. */
-.metabrowser-diff-host .diff-file-body > .diff-patch-truncated {
-  font-size: var(--body-font-size);
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
 /* Where a bar with a view chooser wraps (`.diff-file-lead`), the chooser's
    group takes a line after the name's, at the bar's end (`.diff-file-end`). Where that
    group alone is wider than the bar, it wraps too, each of its lines at the bar's end, so

@@ -1610,7 +1610,7 @@ export function createMarkdownViews(deps) {
   // before, the hold took a median 130 ms cold against 106 ms warm in the live app (mb-8274
   // review C1). A failure is not kept here, so the next load asks again, but the SDK
   // answers a provider that failed to load with that failure until the page is reloaded
-  // ("Declared Dependencies" in docs/plugins.md).
+  // ("Declared Dependencies" in docs/plugin-sdk-reference.md).
   function ensureStructured() {
     structuredReady ??= Promise.resolve()
       .then(() => deps.ensureStructured?.())

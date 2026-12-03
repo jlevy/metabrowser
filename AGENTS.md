@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Start with [development](docs/development.md),
+Start with [development](docs/dev-workflow.md),
 [supply-chain security](SUPPLY-CHAIN-SECURITY.md), and the documentation relevant to the
 change.
 
@@ -27,7 +27,7 @@ pre-push gates.
 Prefer a construction that makes a mistake impossible to a test that catches it, and
 test invariants, never a restatement of the source: a test that repeats a colour, class,
 or order the code spells out doubles every change and still passes when both copies are
-wrong. [Correct by Construction](docs/development.md#correct-by-construction) has the
+wrong. [Correct by Construction](docs/dev-workflow.md#correct-by-construction) has the
 rules.
 
 ## CLI and Functional UI Parity
@@ -64,7 +64,7 @@ Every user-visible functional aspect is also runnable from a command line.
 
 **Speculative compatibility layers are forbidden.** Apply
 `tbd guidelines backward-compatibility-rules` for the general rules, and
-[Compatibility and Legacy Code](docs/development.md#compatibility-and-legacy-code) for
+[Compatibility and Legacy Code](docs/dev-workflow.md#compatibility-and-legacy-code) for
 this repository’s structural facts and standing answers.
 
 - Name the consumer or released data that cannot update alongside the producer, in the
@@ -78,7 +78,7 @@ this repository’s structural facts and standing answers.
   contract change in a CLI minor or major release.
   During alpha, qualify each desktop release against the latest published CLI and set
   that version as the app’s minimum.
-  [Choosing a Version](docs/publishing.md#choosing-a-version) describes the release
+  [Choosing a Version](docs/dev-publishing.md#choosing-a-version) describes the release
   order.
 - `PLUGIN_SDK_VERSION` is a hard gate, not a compatibility layer: bump it on a break and
   update every built-in manifest in the same commit.
@@ -111,7 +111,7 @@ this repository’s structural facts and standing answers.
 - Measure before bounding.
   A size limit is a claim about cost: establish the shape of that cost in a real
   browser, set the limit at a size you measured, and record the measurement beside the
-  constant. See [rendering large content](docs/large-content-rendering.md).
+  constant. See [rendering large content](docs/arch-large-content-rendering.md).
 - Use design tokens instead of local color literals in core components.
 - Run Biome and TypeScript check-JS through the Make targets for browser changes.
 - Keep new browser modules under the fully strict `tsconfig.json` gate.
@@ -141,7 +141,7 @@ this repository’s structural facts and standing answers.
   checks the rest: that links and document paths in source resolve, and that every
   document is reachable from its index.
 - Architecture documents follow the layout convention in
-  [Architecture Documents](docs/development.md#architecture-documents): status first,
+  [Architecture Documents](docs/dev-workflow.md#architecture-documents): status first,
   one subject per document, and a named check for any table of registered surfaces.
   Registering a kind, view, route, or format includes updating
   [the map](docs/project/architecture/arch-views-models-routes.md) in the same change.
@@ -167,7 +167,7 @@ checks experiment records.
 
 ## Changing This Guidance
 
-Do not add a rule or restriction here or in `docs/development.md` without deciding from
+Do not add a rule or restriction here or in `docs/dev-workflow.md` without deciding from
 first principles that it is necessary.
 
 - State the reason with the rule, so a later reader can tell when it stops applying.
@@ -183,7 +183,7 @@ first principles that it is necessary.
 Keep changes focused and preserve unrelated work.
 Before handoff: review the diff, run `make verify`, update and close the relevant tbd
 issues, run `tbd sync`, commit, push, open or update the pull request, and watch CI to
-completion. Keep Linear current as [Linear](docs/development.md#linear) describes: the
+completion. Keep Linear current as [Linear](docs/dev-workflow.md#linear) describes: the
 work’s bead sits under its effort epic, the pull request is recorded on that epic, and
 the epic is `in_progress` while the work is open.
 

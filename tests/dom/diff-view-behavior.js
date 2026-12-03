@@ -1810,16 +1810,17 @@ async function headLinkChecks(mountDiffView, byName) {
     const chooser = choosers.at(-1);
     const said = unreadContainer
       .querySelectorAll("div")
-      .filter((node) => node.className === "diff-availability")
+      .filter((node) => node.classList.contains("diff-availability"))
       .map((node) => node.textContent);
     check(
       "a Markdown file whose changes did not load keeps its chooser, its views unavailable for the reason its body gives",
       chooser?.value === "source" &&
         JSON.stringify(chooser.options.map((option) => option.value)) ===
           JSON.stringify(["rendered", "source"]) &&
-        chooser.options[0].tip === "This change is too large to show inline." &&
+        chooser.options[0].tip ===
+          "This file’s patch exceeds the inline limit. Its changes are omitted." &&
         chooser.options[1].tip === undefined &&
-        said.includes("This change is too large to show inline.") &&
+        said.includes("This file’s patch exceeds the inline limit. Its changes are omitted.") &&
         requested.length === asked,
       JSON.stringify({ choosers, said, requested }),
     );
@@ -3741,7 +3742,7 @@ async function main() {
   check("a file past its limit needs only its inline reason", failureNote.hidden === true);
   check(
     "a file too large to hydrate says so, as a reason",
-    partialBodies[1].text().includes("too large to show inline"),
+    partialBodies[1].text().includes("Its changes are omitted"),
     partialBodies[1].text(),
   );
 

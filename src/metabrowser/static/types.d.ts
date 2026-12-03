@@ -2123,7 +2123,7 @@ type MetabrowserSdk = {
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
   filterControls?: MetabrowserFilterControls;
-  /** How every menu closes (docs/plugins.md, "Menus"); feature-detect `menus?.dismissible`.
+  /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
    *  static/filter-controls.js sets it, so a load where that script failed has none, and
    *  the shell's own callers feature-detect it too (tests/test_menu_dismissal.py). */
   menus?: MetabrowserMenus;
@@ -3442,7 +3442,7 @@ type MetabrowserShellKeymapRuntime = Readonly<{
 }>;
 
 /**
- * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugins.md. A letter
+ * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugin-sdk-reference.md. A letter
  * key names a known meaning; a situational control asks for `numbered: true` instead and
  * takes its number from its place on screen, with no letter, group, order, or copy.
  */
