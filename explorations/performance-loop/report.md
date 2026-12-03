@@ -163,6 +163,7 @@ against one that did.
 | exp-139 | [Local Shell Responses During and After Inventory Scanning](experiments/exp-139-local-shell-active-settled.md) | H57 | `srv_ms` | diagnostic |
 | exp-140 | [CLI 0.15.0 First-Navigation Server Phase Diagnosis](experiments/exp-140-cli-0150-server-phase-diagnosis.md) | H57 | `ttfb_ms` | diagnostic |
 | exp-142 | [CLI 0.15.0 Interaction Endpoint Diagnosis](experiments/exp-142-cli-0150-interaction-endpoint-diagnosis.md) | H57 | `interaction_p95_ms` | diagnostic |
+| exp-143 | [CLI 0.16.0 Installed Release Comparison](experiments/exp-143-cli-0160-installed-release-comparison.md) | H57 | `browser_interaction_p95_ms` | unresolved |
 
 ## Absolute numbers, per condition
 
@@ -7068,6 +7069,116 @@ Corpus `532a9ace6e057d4d`, shape `2`, harness `23`.
 Walk elapsed across these runs: 15,876-16,688 ms.
 A run loaded during a walk and a run loaded after one are different regimes.
 
+### 260,960 files — exp-143 / tree-5314bfca
+
+Corpus `ca92a5110d405fed`, shape `2`, harness `23`.
+
+**What a reader gets** — browser probe
+
+| metric | exp-143-cli-0160-541f4ddb73fc-candidate (n=8) | exp-143-cli-0160-541f4ddb73fc-v0150 (n=7) |
+| --- | ---: | ---: |
+| `ttfb_ms` | 14 (9-26) | 17 (8-20) |
+| `response_download_ms` | 1 (0-1) | 0 (0-1) |
+| `dom_interactive_ms` | 145 (128-183) | 158 (137-191) |
+| `first_row_ms` | 138 (120-175) | 156 (131-184) |
+| `first_row_render_ms` | 3 (3-5) | 3 (3-3) |
+| `load_tree_ms` | 47 (10-55) | 44 (9-49) |
+| `tree_fetch_srv_ms` | 40 (4-45) | 38 (4-42) |
+| `tree_fetch_wait_ms` | 44 (5-49) | 40 (5-43) |
+| `tree_fetch_total_ms` | 44 (6-50) | 41 (5-45) |
+| `tree_fetch_kb` | 1 (1-1) | 1 (1-1) |
+| `dcl_ms` | 152 (135-190) | 166 (144-199) |
+| `load_ms` | 152 (136-191) | 167 (145-200) |
+| `last_resource_ms` | 17,770 (17,243-18,312) | 17,771 (17,500-18,069) |
+| `subtree_requests` | 13 (0-13) | 13 (0-13) |
+| `tree_items` | 10 (10-10) | 10 (10-10) |
+| `lazy_stubs` | 10 (10-10) | 10 (10-10) |
+| `collapsed_diff_rows_materialized` | 0 (0-0) | 0 (0-0) |
+| `dom_nodes` | 1,082 (1,082-1,082) | 1,081 (1,081-1,081) |
+| `transferred_kb` | 1,856 (1,285-1,860) | 1,854 (1,277-1,855) |
+| `vendor_first_start_ms` | 159 (140-194) | 176 (149-204) |
+| `fcp_ms` | 78 (76-96) | 84 (72-96) |
+| `lcp_ms` | 214 (76-240) | 200 (188-248) |
+| `cls` | 0 (0-0) | 0 (0-0) |
+| `cls_shifts` | 1 (0-1) | 1 (1-1) |
+| `frame_missing_px` | 680 (680-680) | 680 (680-680) |
+| `filter_bar_shift_px` | 0 (0-0) | 0 (0-0) |
+| `summary_shift_px` | 0 (0-0) | 0 (0-0) |
+| `reserved_region_shift_px` | 0 (0-0) | 0 (0-0) |
+| `tree_region_repaints` | 1 (1-1) | 1 (1-1) |
+| `long_tasks` | 0 (0-0) | 0 (0-0) |
+| `long_task_ms_total` | 0 (0-0) | 0 (0-0) |
+| `total_blocking_time_ms` | 0 (0-0) | 0 (0-0) |
+| `long_task_max_ms` | 0 (0-0) | 0 (0-0) |
+| `long_task_max_ms_first_5s` | 0 (0-0) | 0 (0-0) |
+| `long_tasks_over_200ms` | 0 (0-0) | 0 (0-0) |
+| `main_thread_blocked_pct` | 0 (0-0) | 0 (0-0) |
+| `inventory_delivery_attribution_missing` | 0 (0-0) | 0 (0-0) |
+| `inventory_delivery_batches` | 1,121 (1,112-1,121) | 1,118 (1,114-1,121) |
+| `inventory_delivery_items` | 259,553 (258,134-259,586) | 259,490 (258,646-259,690) |
+| `inventory_delivery_batch_items_max` | 4,096 (4,096-4,096) | 4,096 (4,096-4,096) |
+| `inventory_delivery_max_ms` | 6 (5-7) | 4 (4-7) |
+| `inventory_delivery_work_ms_total` | 704 (693-742) | 715 (691-755) |
+| `inventory_delivery_work_pct` | 4 (3.9-4.1) | 4 (3.9-4.2) |
+| `animation_frames` | 0 (0-1) | 0 (0-1) |
+| `animation_frame_max_ms` | 0 (0-57) | 0 (0-56) |
+| `animation_frames_over_200ms` | 0 (0-0) | 0 (0-0) |
+| `animation_frame_blocking_ms_total` | 0 (0-0) | 0 (0-0) |
+| `animation_frame_blocking_ms_max` | 0 (0-0) | 0 (0-0) |
+| `animation_frames_blocking_over_200ms` | 0 (0-0) | 0 (0-0) |
+| `forced_style_layout_ms_max` | 0 (0-0) | 0 (0-0) |
+| `interactions` | 65 (62-66) | 65 (61-67) |
+| `interaction_inputs` | 66 (64-68) | 66 (65-67) |
+| `interaction_input_first_ms` | 254 (154-260) | 249 (241-265) |
+| `interaction_input_last_ms` | 17,580 (17,054-18,121) | 17,580 (17,310-17,878) |
+| `interaction_input_span_ms` | 17,330 (16,802-17,862) | 17,331 (17,064-17,613) |
+| `interaction_input_coverage_pct` | 98 (97.9-98.6) | 98 (97.9-98) |
+| `interaction_samples_retained` | 65 (62-66) | 65 (61-67) |
+| `interaction_p50_ms` | 16 (16-16) | 16 (16-16) |
+| `interaction_p95_ms` | 32 (16-32) | 16 (16-32) |
+| `interaction_max_ms` | 32 (16-48) | 32 (16-48) |
+| `render_spans` | 2 (2-2) | 2 (2-2) |
+| `render_ms_total` | 7 (7-11) | 7 (7-7) |
+| `tree_reprobe_ms` | 4 (3-4) | 4 (3-4) |
+| `tree_reprobe_srv_ms` | 1 (1-1) | 1 (1-1) |
+| `walk_elapsed_ms` | 16,826 (16,139-17,169) | 16,707 (16,421-17,016) |
+| `spawn_to_profile_start_ms` | 2,604 (2,589-2,656) | 2,601 (2,586-2,714) |
+| `requests` | 142 (131-144) | 141 (129-143) |
+| `fetches_in_flight` | 0 (0-0) | 0 (0-0) |
+| `fetch_network_errors` | 0 (0-0) | 0 (0-0) |
+| `fetch_aborts` | 0 (0-0) | 0 (0-0) |
+| `fetch_http_4xx` | 1 (1-1) | 1 (1-1) |
+| `fetch_http_5xx` | 0 (0-0) | 0 (0-0) |
+| `rendered_preview_errors` | 0 (0-0) | 0 (0-0) |
+| `page_exceptions` | 0 (0-0) | 0 (0-0) |
+| `resource_timing_capacity` | 500 (500-500) | 500 (500-500) |
+| `resource_timing_buffer_full` | 0 (0-0) | 0 (0-0) |
+| `script_transfer_kb` | 659 (659-659) | 654 (654-654) |
+| `startup_script_requests` | 20 (20-20) | 20 (20-20) |
+| `startup_script_transfer_kb` | 220 (220-220) | 220 (220-220) |
+| `startup_script_loopback_transfer_kb` | 220 (220-220) | 220 (220-220) |
+| `startup_script_last_response_ms` | 123 (108-162) | 142 (117-171) |
+| `startup_script_duration_max_ms` | 102 (88-130) | 119 (92-145) |
+| `startup_style_server_ms_max` | 15 (10.4-22.9) | 14 (8-18.8) |
+| `startup_style_wait_ms_max` | 24 (22-33) | 25 (17-29) |
+| `startup_style_last_response_ms` | 46 (41-64) | 50 (39-55) |
+| `style_transfer_kb` | 139 (139-139) | 138 (138-138) |
+| `image_transfer_kb` | 0 (0-0) | 0 (0-0) |
+| `api_transfer_kb` | 876 (304-880) | 879 (302-881) |
+| `largest_resource_kb` | 191 (189-195) | 195 (189-195) |
+| `resource_duration_max_ms` | 810 (667-868) | 857 (673-870) |
+| `js_heap_mb` | 38 (27.1-47.6) | 27 (21.4-44.9) |
+| `js_heap_after_gc_mb` | 18 (18.4-18.5) | 18 (18.4-21.2) |
+| `plugin_view_containers` | 2 (2-2) | 2 (2-2) |
+| `plugin_view_nonempty` | 1 (1-1) | 1 (1-1) |
+| `shell_tools_missing` | 0 (0-0) | 0 (0-0) |
+| `file_catalog_incomplete` | 0 (0-0) | 0 (0-0) |
+| `viewport_w` | 1,600 (1,600-1,600) | 1,600 (1,600-1,600) |
+| `viewport_h` | 1,040 (1,040-1,040) | 1,040 (1,040-1,040) |
+
+Walk elapsed across these runs: 16,139-17,169 ms.
+A run loaded during a walk and a run loaded after one are different regimes.
+
 ## Provenance
 
 | experiment | label | provider | contract | recorded | build | identity | commit | corpus | shape | harness | walk |
@@ -7739,6 +7850,21 @@ A run loaded during a walk and a run loaded after one are different regimes.
 | exp-142 | frame-trace-996b8c10b062-aa-candidate-a | python | inventory-provider-v1 | 2026-11-30T10:53 | metab 0.15.0.dev86+996b8c1 | `wheel:sha256:eb4e01ef0a25ac604c00cc330a5d76cb0e541fc6b7f188fcd7a3621c773abf00` | 996b8c10b0627d6f9c9e6a03e1800900bec079c4 | tree-6135c6fa | 2 | 23 | 16,388 ms |
 | exp-142 | frame-trace-996b8c10b062-ab-candidate | python | inventory-provider-v1 | 2026-11-30T10:54 | metab 0.15.0.dev86+996b8c1 | `wheel:sha256:eb4e01ef0a25ac604c00cc330a5d76cb0e541fc6b7f188fcd7a3621c773abf00` | 996b8c10b0627d6f9c9e6a03e1800900bec079c4 | tree-6135c6fa | 2 | 23 | 16,688 ms |
 | exp-142 | frame-trace-996b8c10b062-ab-control | python | inventory-provider-v1 | 2026-11-30T10:54 | metab 0.14.0 | `wheel:sha256:b1906784ae60fd6de276af6d03c40399a2dc86f27c093225df9135471f1a18fb` | b0c894fe71f927827b0a30ea9f366e3ad04f24d3 | tree-6135c6fa | 2 | 23 | 16,421 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:12 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,773 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:13 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,891 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:14 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 16,901 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:15 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 17,006 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:15 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,139 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:17 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 17,169 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:17 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 17,016 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:19 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 16,707 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:20 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,812 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:20 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 17,000 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:21 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 16,421 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:22 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,541 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:23 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 16,584 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-candidate | python | inventory-provider-v1 | 2026-12-03T02:23 | metab 0.16.0.dev161+541f4dd | `wheel:sha256:8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575` | 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 | tree-5314bfca | 2 | 23 | 16,841 ms |
+| exp-143 | exp-143-cli-0160-541f4ddb73fc-v0150 | python | inventory-provider-v1 | 2026-12-03T02:24 | metab 0.15.0 | `wheel:sha256:917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2` | 32575b57390ddebaa082075b5107aa966fba7f55 | tree-5314bfca | 2 | 23 | 16,447 ms |
 
 <!-- Generated file.
 Regenerate with `explorations/performance-loop/run.py report`. -->
