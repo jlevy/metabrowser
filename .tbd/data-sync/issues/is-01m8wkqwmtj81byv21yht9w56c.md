@@ -5,14 +5,18 @@ title: Keep Stack Overview totals visible and explain excluded members
 kind: bug
 status: in_progress
 priority: 1
-version: 2
+version: 3
 delegate: codex@spud10
 labels: []
 dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-03T00:09:19.767Z
-updated_at: 2026-12-03T00:10:20.383Z
+updated_at: 2026-12-03T00:19:27.750Z
 started_at: 2026-12-03T00:10:20.376Z
 ---
 Trading Stack Overview #1335 rendered the compact Pulls aggregate as an ellipsis because the visible estimated qualifier consumed the available width. The overview diff is available. Keep sidebar totals visible at supported widths, retain estimate context off the compact line, and explain that members are omitted when their changes are outside the top branch history.
+
+## Notes
+
+Draft #1028 at 5bae6410. Live 45-member diff 741 files; four genuine Git ancestry negatives confirmed exit 1. Chrome proved six-digit counts whole at 299 px and above, narrow one-line layout retains tooltip and accessibility. Existing compact and stack-page goldens, 46 route and Git tests, and six exact-head regressions passed. Astra cleared display, tri-state, v2 retained/manifest identity, and 409 handling. Hosted gate pending.
