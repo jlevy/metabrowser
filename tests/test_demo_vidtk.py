@@ -114,7 +114,7 @@ def test_quick_demo_rehearses_opened_pull_windows_and_local_renders(tmp_path: Pa
         "pull-markdown?number=974&part=body",
     ]
     events = [{"kind": "request", "method": "GET", "status": 200, "url": prefix + r} for r in reads]
-    events.append({**events[-1], "url": "https://elsewhere.invalid" + events[-1]["url"]})
+    events.append({**events[-1], "url": f"https://elsewhere.invalid{prefix}{reads[-1]}"})
     events.append({**events[-1], "url": prefix + "pull?number=12", "status": 404})
     track = tmp_path / "track.jsonl"
     track.write_text("\n".join(json.dumps(e) for e in events))
