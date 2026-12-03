@@ -516,13 +516,18 @@ The browser imports the entry only for a document with a diagram, and Mermaid ru
 
 ### DOMPurify for Mermaid (December 3, 2026)
 
-The explicit `dompurify` pin upgrades Mermaid’s existing transitive dependency from
-3.4.17 to 3.4.18 for
+The npm lock selects DOMPurify 3.4.18, the first release that addresses
 [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). The patched
 release was published November 14, 2026, and clears the unchanged 14-day cool-off.
 Its source is [cure53/DOMPurify](https://github.com/cure53/DOMPurify), its license is
 MPL-2.0 or Apache-2.0, and it has no install scripts.
-The lock delta is that dependency alone and the root’s explicit pin.
+The explicit root pin matches Mermaid’s transitive selection and keeps vendor generation
+tied to that release without adding another dependency branch.
+
+Metabrowser also protects `dompurifyConfig` through KPress’s Mermaid host settings in
+`builtin_plugins/markdown/diagrams.js`, so diagram sources cannot select sanitizer
+options. The host retains the pinned Mermaid release’s protected defaults and adds this
+setting to them; the diagram session and its golden pin that configuration.
 
 Updating the lock does not replace the sanitizer embedded in Mermaid’s published ESM
 build.

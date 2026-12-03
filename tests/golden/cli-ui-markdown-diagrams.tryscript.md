@@ -62,6 +62,7 @@ $ node tests/dom/markdown-diagrams-session.js
     ],
     "wrapped": 0,
     "options": [
+      "config",
       "controls",
       "mermaid",
       "placement",

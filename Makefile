@@ -496,6 +496,10 @@ vidtk:
 demo-check: vidtk
 	node explorations/gui-demo/demo.mjs --check
 
+.PHONY: demo-check-ui
+demo-check-ui: vidtk
+	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
+
 demo-audit: vidtk
 	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash $(CURDIR)/devtools/npm_audit.sh
 
