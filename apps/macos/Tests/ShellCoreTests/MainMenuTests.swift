@@ -16,6 +16,75 @@ struct MainMenuTests {
         @objc func toggleFullScreen(_ sender: Any?) { actions.append(#selector(toggleFullScreen(_:))) }
     }
 
+    private final class ZoomActions: NSResponder, NSMenuItemValidation {
+        var actions: [Selector] = []
+        var isEnabled = true
+
+        @objc func zoomIn(_ sender: Any?) { actions.append(#selector(zoomIn(_:))) }
+        @objc func zoomOut(_ sender: Any?) { actions.append(#selector(zoomOut(_:))) }
+        @objc func actualSize(_ sender: Any?) { actions.append(#selector(actualSize(_:))) }
+        func validateMenuItem(_ item: NSMenuItem) -> Bool { isEnabled }
+    }
+
+    /// Exercise AppKit's character and modifier lookup, not a copy of the menu's
+    /// declarations: Shift-Equals produces "+", including when ignoring modifiers.
+    @Test func zoomShortcutsFollowTheResponderAndDispatchOnce() throws {
+        let app = NSApplication.shared
+        let previousWindowMenu = app.windowsMenu
+        let previousHelpMenu = app.helpMenu
+        let previousResponder = app.nextResponder
+        defer {
+            app.windowsMenu = previousWindowMenu
+            app.helpMenu = previousHelpMenu
+            app.nextResponder = previousResponder
+        }
+        let recentFolders = RecentFolders()
+        let menu = MainMenu.build(appName: "Metabrowser", recentFolders: recentFolders)
+        let zoomIn = #selector(FolderPage.zoomIn(_:))
+        let zoomOut = #selector(FolderPage.zoomOut(_:))
+        let actualSize = #selector(FolderPage.actualSize(_:))
+        let receivers = [ZoomActions(), ZoomActions()]
+        for receiver in receivers {
+            app.nextResponder = receiver
+            for (characters, keyCode, modifiers, action) in [
+                ("=", kVK_ANSI_Equal, NSEvent.ModifierFlags.command, zoomIn),
+                ("+", kVK_ANSI_Equal, [.command, .shift], zoomIn),
+                ("+", kVK_ANSI_KeypadPlus, [.command, .numericPad], zoomIn),
+                ("-", kVK_ANSI_Minus, .command, zoomOut),
+                ("-", kVK_ANSI_Minus, [.command, .shift], zoomOut),
+                ("0", kVK_ANSI_0, .command, actualSize),
+            ] {
+                let before = receivers.map(\.actions)
+                #expect(
+                    menu.performKeyEquivalent(with: try keyEvent(characters, keyCode, modifiers)),
+                    "key \(characters), modifiers \(modifiers)")
+                for (other, actions) in zip(receivers, before) {
+                    #expect(other.actions == actions + (other === receiver ? [action] : []))
+                }
+            }
+        }
+
+        let receiver = try #require(receivers.last)
+        let before = receiver.actions
+        for modifiers: NSEvent.ModifierFlags in [.shift, [.command, .option], [.command, .control]] {
+            #expect(!menu.performKeyEquivalent(with: try keyEvent("+", kVK_ANSI_Equal, modifiers)))
+        }
+        receiver.isEnabled = false
+        for (characters, modifiers) in [("=", NSEvent.ModifierFlags.command), ("+", [.command, .shift])] {
+            _ = menu.performKeyEquivalent(with: try keyEvent(characters, kVK_ANSI_Equal, modifiers))
+        }
+        #expect(receiver.actions == before)
+    }
+
+    private func keyEvent(
+        _ characters: String, _ keyCode: Int, _ modifiers: NSEvent.ModifierFlags
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: 0, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: UInt16(keyCode)))
+    }
+
     @Test func windowShortcutsDispatchThroughAppKit() throws {
         let app = NSApplication.shared
         let previousWindowMenu = app.windowsMenu
