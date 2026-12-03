@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -45,10 +45,11 @@ child_order_hints:
   - is-01m8pwgrmxc3bks0q02j72qq34
   - is-01m8qggczycmm87fjykkd43ef9
   - is-01m8s3chqd6ywj42jg434p2gnj
+  - is-01m8x5dbhkh5h5js6v3089arcx
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T05:18:07.533Z
+updated_at: 2026-12-03T05:18:08.946Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
