@@ -1,0 +1,17 @@
+created_at: 2026-12-03T19:42:46.036Z
+ops:
+  - bead_id: is-01m7wysc4mfcdyek4vgsexz8y9
+    block: |-
+      ⟦tbd⟧
+      `mb-elct` · epic · open · P2
+      Spec: [plan-2026-11-19-agent-operations-views.md](https://github.com/jlevy/metabrowser/blob/main/docs/project/specs/active/plan-2026-11-19-agent-operations-views.md)
+      Children: 9 (2 ready)
+      Bead: `tbd show mb-elct`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 99cce315-e87d-462e-9e07-3cb1b8e5f249
+    kind: splice_description
+provider: linear
+run_id: 01m8ypwgrk676j8t8f01ez20pe
+type: in
