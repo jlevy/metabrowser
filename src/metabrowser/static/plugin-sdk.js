@@ -1773,21 +1773,23 @@
       return;
     }
     element.classList.add("tree-item-flash-in");
-    for (const animation of element.getAnimations?.() ?? []) {
-      if (animation.animationName !== "tree-row-flash-in") {
-        continue;
-      }
-      animation.currentTime = 0;
-      changeHighlights.set(element, animation);
-      const clear = () => {
-        if (changeHighlights.get(element) === animation) {
-          clearChangeHighlight(element);
-        }
-        options.signal?.removeEventListener("abort", clear);
-      };
-      animation.finished.then(clear, clear);
-      options.signal?.addEventListener("abort", clear, { once: true });
+    const animation = element
+      .getAnimations?.()
+      .find((item) => item.animationName === "tree-row-flash-in");
+    if (!animation) {
+      clearChangeHighlight(element);
+      return;
     }
+    animation.currentTime = 0;
+    changeHighlights.set(element, animation);
+    const clear = () => {
+      if (changeHighlights.get(element) === animation) {
+        clearChangeHighlight(element);
+      }
+      options.signal?.removeEventListener("abort", clear);
+    };
+    animation.finished.then(clear, clear);
+    options.signal?.addEventListener("abort", clear, { once: true });
   }
 
   function clearChangeHighlight(element) {

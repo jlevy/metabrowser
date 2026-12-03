@@ -8539,6 +8539,8 @@ Files and Pulls use the SDK’s `highlightChange(element, {signal})` for live ar
 visible data updates.
 It owns `.tree-item-flash-in`, restarts its existing animation when another change
 arrives, and clears it on animation end, cancellation, or the owner’s abort.
+If a hidden ancestor prevents the animation from starting, it consumes the mark at once,
+so revealing the item cannot replay the change.
 `clearChangeHighlight(element)` ends it when a row leaves the viewport or the surface is
 hidden. The shared `--row-flash-bg` tint and the animation’s duration live in
 `static/styles.css`, including the near-instant reduced-motion treatment.

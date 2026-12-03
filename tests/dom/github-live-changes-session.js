@@ -96,6 +96,34 @@ const root = path.resolve(__dirname, "../..");
   const secondCheck = structuredClone(repeatedNames);
   secondCheck.checks.items[1].label = "Fail";
   assert.deepEqual(step("second duplicate check changed", repeatedNames, secondCheck).checks, [1]);
+  const bucketed = structuredClone(recorded.current.body);
+  bucketed.checks.items = bucketed.checks.items
+    .slice(0, 2)
+    .map((item) => ({ ...item, name: "Build" }));
+  const checksModel = (body) =>
+    describePull(body, {
+      number: 7,
+      tab: "checks",
+      nowMs: Date.parse(body.fetched_at),
+    });
+  const beforeBucket = checksModel(bucketed);
+  const movedCheck = bucketed.checks.items[1];
+  assert.equal(
+    beforeBucket.checks.items[0].action.href,
+    movedCheck.details_url,
+    "pending is sorted ahead of the unchanged passed check",
+  );
+  Object.assign(movedCheck, { bucket: "pass", status: "COMPLETED", conclusion: "SUCCESS" });
+  const afterBucket = checksModel(bucketed);
+  assert.equal(
+    afterBucket.checks.items[1].action.href,
+    movedCheck.details_url,
+    "both now pass, so source order puts the changed check second",
+  );
+  assert.deepEqual(
+    step("duplicate check moves from pending to passed", beforeBucket, afterBucket).checks,
+    [1],
+  );
   assert.deepEqual(
     step(
       "first checks listing",
@@ -125,6 +153,18 @@ const root = path.resolve(__dirname, "../..");
     }
   }
   const item = new Item();
+  const hidden = new Item();
+  hidden.getAnimations = () => [];
+  highlightChange(hidden);
+  assert.equal(
+    hidden.classes.size,
+    0,
+    "a hidden item consumes its change without retaining a flash mark",
+  );
+  const otherAnimation = new Item();
+  otherAnimation.animation.animationName = "another-animation";
+  highlightChange(otherAnimation);
+  assert.equal(otherAnimation.classes.size, 0, "unrelated motion cannot own the flash mark");
   const owner = new AbortController();
   highlightChange(item, { signal: owner.signal });
   assert(item.classes.has("tree-item-flash-in"));
@@ -160,7 +200,10 @@ const root = path.resolve(__dirname, "../..");
   assert.equal(item.classes.size, 0);
   console.log(
     JSON.stringify(
-      { steps, lifecycle: "restart, own animation end, clear and disposal passed" },
+      {
+        steps,
+        lifecycle: "restart, own animation end, hidden consumption, clear and disposal passed",
+      },
       null,
       2,
     ),

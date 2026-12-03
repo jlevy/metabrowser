@@ -112,6 +112,16 @@ $ node tests/dom/github-live-changes-session.js
       ]
     },
     {
+      "name": "duplicate check moves from pending to passed",
+      "headers": [],
+      "description": false,
+      "events": [],
+      "threads": [],
+      "checks": [
+        1
+      ]
+    },
+    {
       "name": "first checks listing",
       "headers": [],
       "description": false,
@@ -120,7 +130,7 @@ $ node tests/dom/github-live-changes-session.js
       "checks": []
     }
   ],
-  "lifecycle": "restart, own animation end, clear and disposal passed"
+  "lifecycle": "restart, own animation end, hidden consumption, clear and disposal passed"
 }
 ? 0
 ```
