@@ -5,7 +5,7 @@ title: Reorganize Metabrowser documentation around reader needs
 kind: epic
 status: in_progress
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-02-documentation-refactor.md
 refs:
   - kind: pr
@@ -26,10 +26,11 @@ child_order_hints:
   - is-01m8x5tvsyzpcnaf89ejtdbtmn
   - is-01m8x955f2q4m0hzbvmfs0ywcj
   - is-01m8xdwq2bxrvxmw9ztd9hneqh
+  - is-01m8yk2efrgvfwwjhpm998ha9e
 hold: null
 hold_until: null
 created_at: 2026-12-03T03:17:34.802Z
-updated_at: 2026-12-03T08:02:26.039Z
+updated_at: 2026-12-03T18:36:06.007Z
 started_at: 2026-12-03T03:20:03.951Z
 extensions:
   linear:
