@@ -553,14 +553,14 @@ export function lackingText(envelope) {
  */
 function lackingParts(numbers) {
   /** @type {Array<string | number>} */
-  const result = ["This comparison omits changes from "];
+  const result = ["The top branch does not include the latest revisions of "];
   numbers.forEach((number, index) => {
     if (index > 0) {
       result.push(index === numbers.length - 1 ? (index === 1 ? " and " : ", and ") : ", ");
     }
     result.push(number);
   });
-  result.push(" because the top branch does not contain their commits.");
+  result.push(". This overview may omit some of their changes.");
   return result;
 }
 
