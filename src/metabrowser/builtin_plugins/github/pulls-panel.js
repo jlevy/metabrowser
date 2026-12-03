@@ -5611,22 +5611,22 @@ export function mountPullsPanel(container, ctx, mb) {
     if (entry.key !== key) {
       entry.key = key;
       let name = wholeStackHint(whole.stack);
+      entry.change.removeAttribute("data-tip-text");
       if (line.phase === "shown") {
         // Its line totals alone, with no file statuses, a total of zero left out, as a pull
         // request's row says its own (mb-lqkb, mb-efum).
         const said = mb.changeLine(stackLineInput(line.change));
         // "Stack Overview · +1,234 −567": the dot is a count summary's separator, which the
         // name, saying the line in words, needs no word for.
-        // Totals a member's list could not count, a binary file it listed, are not exact:
-        // the Diff summary's muted "(estimated)" follows them, and the name says so (B4 of
-        // review B on #484).
+        // Keep the estimate explanation off the compact line so it takes no room from
+        // the totals. The accessible name also identifies estimates.
         const estimated = line.change.exact === false;
+        if (estimated) {
+          entry.change.setAttribute("data-tip-text", `${said.text} (estimated across member PRs)`);
+        }
         entry.line.replaceChildren(
           ...mb.countPartsNodes([{ separator: "·" }]),
           ...mb.changeLineNodes(said),
-          ...(estimated
-            ? [h("span", { class: "github-pulls-stack-change-note" }, ["(estimated)"])]
-            : []),
         );
         name = wholeStackHint(whole.stack, estimated ? `${said.label}, estimated` : said.label);
       } else if (line.phase === "waiting") {

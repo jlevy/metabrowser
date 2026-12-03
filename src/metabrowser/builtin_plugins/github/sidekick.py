@@ -1146,8 +1146,8 @@ async def stack_comparison_handler(request: Request) -> Response:
     answered before and keeps (:mod:`.pull_stack_retained`), through the diff plugin's
     ``comparison_at`` with the stack's restricted manifest, so ``group=``, ``types=``,
     ``file=``, and ``view=types`` work as on a pull request. An address neither names
-    answers ``410 stack_moved``, and one whose retained pairs cannot be read now ``409
-    snapshot_unavailable``.
+    answers ``410 stack_moved``. An unavailable ancestry check or retained pair file answers
+    ``409 snapshot_unavailable``.
     """
 
     from metabrowser.builtin_plugins.diff.sidekick import comparison_at
@@ -1194,6 +1194,8 @@ async def stack_comparison_handler(request: Request) -> Response:
             headers=_NO_STORE,
         )
     read = await read_stack(repository, published, number, reader)
+    if read.reason == "commits_unavailable":
+        return JSONResponse({"code": "snapshot_unavailable"}, status_code=409, headers=_NO_STORE)
     current = read.pair
     pair = (
         current

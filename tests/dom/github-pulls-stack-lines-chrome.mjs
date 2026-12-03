@@ -33,9 +33,7 @@
 //   had no line does not pulse and go blank again (review of #484, A4).
 //
 // It then serves #286 a long line, exact and then estimated, at every width in the light
-// theme: while "(estimated)" shows, the totals before it are whole and it follows them at the
-// line's gap; it gives way whole first, then the line; and the estimated line goes from view
-// where the exact one does (review A on #529, H2 and L1).
+// theme. The estimate is explained in a tooltip and fits wherever the exact line does.
 //
 // It then serves #286 a change of no lines, in each theme at every width (mb-efum): the
 // heading shows a muted "0 lines" at the line's weight, whole wherever the long line is.
@@ -271,8 +269,8 @@ const READ = `(() => {
         text: stackRow.textContent,
       },
       label: box(label), labelCut: label.scrollWidth > label.clientWidth + 0.5,
-      change: box(change), pending: box(pending), pendingShown: pending !== null && getComputedStyle(pending).visibility === "visible",
-      line: box(line), stats: box(stats), note: box(change.querySelector(".github-pulls-stack-change-note")),
+      change: box(change), uncut: change.scrollWidth <= change.clientWidth + 0.5, pending: box(pending), pendingShown: pending !== null && getComputedStyle(pending).visibility === "visible",
+      line: box(line), stats: box(stats), tip: row.querySelector(".github-pulls-whole-change").getAttribute("data-tip-text"),
       statsWhole: stats === null || stats.scrollWidth <= stats.clientWidth + 0.5,
       // The line counts no files by status (mb-lqkb).
       statuses: change.querySelectorAll(".change-line-statuses, .change-line-group, .file-change-status").length,
@@ -595,17 +593,14 @@ async function main() {
       measured["420 px light"]?.shown === "whole",
       JSON.stringify(measured["420 px light"]?.shown),
     );
-    // A long line, exact and then estimated (review A on #529, H2 and L1): while
-    // "(estimated)" shows, the totals before it are whole and it follows them at the line's
-    // gap; it gives way whole before the line does, leaving no blank run; and the estimated
-    // line goes from view at the widths where the exact one does.
+    // The same six-digit line fits at the same widths, whether it is an estimate or not.
     const long = (exact) => ({
       status: 200,
       body: {
         ...ANSWERS.changes.inexact.body,
         files: 43,
-        additions: 1234,
-        deletions: 567,
+        additions: 123456,
+        deletions: 23456,
         exact,
         statuses: [
           { status: "added", count: 21 },
@@ -635,26 +630,14 @@ async function main() {
           part.top >= now.heading.top - TOLERANCE_PX &&
           part.bottom <= now.heading.bottom + TOLERANCE_PX &&
           part.right <= now.change.right + TOLERANCE_PX;
-        const shown = inView(now.line);
-        const noteShown = inView(now.note);
+        const shown = inView(now.line) && now.uncut;
         check(
-          `${at}: the note is there exactly when the line is estimated`,
-          (now.note !== null) === !exact,
+          `${at}: only an estimate adds a tooltip to the change line`,
+          exact ? now.tip === null : now.tip?.includes("+123,456 −23,456") === true,
+          JSON.stringify({ tip: now.tip, text: now.text }),
         );
-        const state = !shown ? "cut" : noteShown ? "whole, noted" : "whole";
+        const state = shown ? "whole" : "cut";
         states[kind][width] = state;
-        if (noteShown) {
-          check(
-            `${at}: the totals before "(estimated)" are whole`,
-            shown && now.statsWhole && near(now.stats.left, now.line.left),
-            JSON.stringify({ stats: now.stats, line: now.line }),
-          );
-          check(
-            `${at}: "(estimated)" follows the totals at the line's gap, no blank run`,
-            Math.abs(now.note.left - now.stats.right - 6) <= 1,
-            JSON.stringify({ stats: now.stats, note: now.note }),
-          );
-        }
         if (shown) {
           check(
             `${at}: its totals start the line, and count no files by status`,
@@ -738,16 +721,9 @@ async function main() {
     await browser.evaluate(`(window.__line286 = null, true)`);
     measured.long = states;
     measured.noLines = noLines;
-    const order = ["whole, noted", "whole", "cut"];
-    const ranks = WIDTHS.map((width) => order.indexOf(states.estimated[width]));
     check(
-      "the estimated line shows its note at the widest pane",
-      states.estimated[420] === "whole, noted",
-      JSON.stringify(states.estimated),
-    );
-    check(
-      "the estimated line gives way note first, then the line, as the pane narrows",
-      ranks.every((rank, index) => index === 0 || rank >= ranks[index - 1]),
+      "six-digit estimated totals are whole at 299 px and wider",
+      WIDTHS.filter((width) => width >= 299).every((width) => states.estimated[width] === "whole"),
       JSON.stringify(states.estimated),
     );
     check(
