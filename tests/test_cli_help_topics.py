@@ -41,6 +41,7 @@ def test_concept_topic_prints_markdown_when_piped() -> None:
         (["--help-topic", "unknown"], "unknown topic 'unknown'"),
         ([".", "--help-topic", "index"], "ROOT is not used with --help-topic"),
         (["--help-topic", "index", "--walk"], "mode flags are mutually exclusive"),
+        (["--help-topic", "index", "--settings"], "mode flags are mutually exclusive"),
         (["--help-topic", "index", "--no-open"], "--no-open not valid with --help-topic"),
     ],
 )

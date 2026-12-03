@@ -243,10 +243,11 @@ function familyRow() {
   };
   const fileTypeIcon = (name) =>
     name === "file" || name === "x.bin"
-      ? { className: "", svg: '<svg data-file-icon="generic"></svg>' }
+      ? { className: "", svg: '<svg data-file-icon="generic"></svg>', style: "" }
       : {
           className: name === "x.md" ? "ft-md" : "ft-code",
           svg: `<svg data-file-icon="${name}"></svg>`,
+          style: `--fixture-file-identity:${name}`,
         };
   const first = {
     state: "populated",
@@ -786,7 +787,7 @@ function familyRow() {
   check(
     "the family carries the icon and its extensions carry none",
     family.icon.hidden === false &&
-      family.icon.className.includes("file-identity-icon-family") &&
+      family.icon.attributes.style === fileTypeIcon("x.js").style &&
       jsChild.icon.hidden === true &&
       jsChild.icon.innerHTML === "",
   );

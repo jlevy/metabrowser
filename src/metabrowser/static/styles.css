@@ -555,6 +555,16 @@
      tests/test_design_vocabulary.py holds the 4.5:1 for every family; see
      "Aggregate Distributions" in docs/design-system.md. */
   --mb-distribution-ink-share: 60%;
+  /* Compact file glyphs deepen the shared family fill toward text ink on light
+     surfaces and lift it on dark ones. Headless Chrome on macOS, 2026-12-03:
+     every registered family's ink clears 3:1 on page, navigation (rest, hover,
+     selected), panel, tooltip, and normal tinted Treemap backgrounds. The lowest
+     is 3.07:1 in light (TypeScript's Treemap tint) and 4.44:1 in dark (Markdown's).
+     A 75% share left TypeScript at 2.90:1 on its light Treemap tint.
+     tests/test_overview_legend_hover_chrome.py holds the surface matrix and equal
+     navigation, inline-link and Details ink. Filtered Treemap hover fills need a
+     separate hover-ink treatment (mb-zzu1); their glyphs are on another layer. */
+  --mb-file-ink-share: 72%;
 
   /* Icons — one glyph size for every icon in the chrome, whether it is a
      button (gear, printer, copy), a file-type mark in a row, or a menu
@@ -570,8 +580,15 @@
   --icon-glyph: 14px;
   --icon-box: 16px;
   --icon-btn-size: 24px;
+  /* Centered text-adjacent marks sit optically above their slots. Translate the
+     SVG so the label, slot and hit target keep their geometry. */
+  --text-icon-offset-y: -1px;
+  /* Files navigation centers a fixed slot before text. On the live README at
+     13px, Source Sans 3's name ink centered about 0.55px above the file glyph.
+     An additional half-pixel lift brings the two together (Chrome, 2026-12-03). */
+  --nav-icon-lift: -0.5px;
   /* Center heading glyphs on the capital band, above the full line-box center. */
-  --heading-icon-offset-y: -1px;
+  --heading-icon-offset-y: var(--text-icon-offset-y);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
@@ -3172,7 +3189,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 }
 
 /* The served revision sits above the Files filters and the Commits tally, the two tabs
-   that show it. The adjacent chooser opens a menu as wide as the row so branch names,
+   that show it. Its button opens a menu as wide as the row so branch names,
    commit IDs, and ages have room. */
 .nav-source-ref {
   position: relative;
@@ -3184,7 +3201,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-ref-selector[hidden] {
   display: none;
 }
-/* The row is one line whatever it names, its label and the chooser's button, so nothing
+/* The row is one line whatever it names, its button's label and caret, so nothing
    in it moves when the page shows something else or the chooser opens. A checkout's row
    on its files on disk says so before the branch (docs/design-system.md, "The Ref
    Selector"): "Working tree" in the row's ink, a muted dot, then the ref, which is cut
@@ -3208,8 +3225,23 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   gap: 4px;
   min-width: 0;
   max-width: 100%;
+  width: auto;
+  flex-shrink: 1;
+  /* The caret's centered box already supplies the trailing inset. */
+  padding-inline: var(--compact-chip-padding-inline) 0;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
 }
-.source-ref-selector-toggle > svg {
+.source-ref-selector-caret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-btn-size);
+  color: var(--muted);
+}
+.source-ref-selector-caret > svg {
   rotate: 90deg;
 }
 .source-ref-selector-label {
@@ -3222,8 +3254,15 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   flex-shrink: 1;
   min-width: 0;
 }
-.source-ref-selector-label .git-ref-menu-caret {
-  display: none;
+.source-ref-selector-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px var(--menu-row-inset);
+  white-space: nowrap;
+}
+.source-ref-selector-current > .git-ref {
+  min-width: 0;
 }
 .source-ref-selector-pull-number {
   font-weight: var(--pull-number-weight);
@@ -3873,8 +3912,27 @@ html[data-prose-font="sans"] .kpress-prose h2,
   color: var(--muted);
 }
 .file-identity-icon svg {
-  width: var(--icon-glyph);
+  width: auto;
   height: var(--icon-glyph);
+}
+/* Place the drawing inside its slot. Links resolve the offset from their font's
+   baseline below, while centered controls and plugin marks inherit the shell lift. */
+:is(
+    .file-identity-icon,
+    .menu-item-icon,
+    .search-palette-icon,
+    .counterpart-mark,
+    .link-destination-icon
+  )
+  > svg,
+svg.category-icon {
+  translate: 0 var(--text-icon-offset-y);
+}
+.tree-item-icon > svg {
+  translate: 0 var(--nav-icon-lift);
+}
+.tree-item-icon.file-identity-icon > svg {
+  translate: 0 calc(var(--text-icon-offset-y) + var(--nav-icon-lift));
 }
 /* In a tree row the file's icon is in the row's one slot, as a chevron is
    (--tree-icon-slot). */
@@ -4111,17 +4169,6 @@ html[data-prose-font="sans"] .kpress-prose h2,
 .file-identity-icon.ft-code,
 .file-identity-icon.ft-csv {
   color: var(--ft-color);
-}
-/* A family's icon is painted in that family's own colour, so the glyph, the
-   bar beside it and the row all name the same family.
-
-   After the ft-* rules above deliberately: those colour a glyph from the old
-   sixteen-entry extension table, which does not know about registry families —
-   it is the second taxonomy mb-xrh8 is about. On a family row the registry is
-   the authority, so its colour wins. The fallback keeps a family the palette
-   has no colour for looking like every other muted glyph. */
-.file-identity-icon.file-identity-icon-family {
-  color: var(--mb-distribution-color, var(--muted));
 }
 /* `.icon-state` is a folder variant (logs/state dirs), not a file-type. */
 .tree-item-icon.icon-state {
@@ -4997,8 +5044,9 @@ a.tab-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* By age, a section's name takes its band's age ink (docs/design-system.md, "Grouping
-   the Files Tree"): the ink every file age in the band reads in, and the one the
+/* By age, a section's name takes its band's age ink
+   (docs/project/architecture/arch-interface-files.md, "Grouping the Files Tree"):
+   the ink every file age in the band reads in, and the one the
    Modified within row for that window wears (FILTER_RECENCY_OPTIONS in app.js). Each
    band lies inside one tier of AGE_TIERS (formatters.js); Live is the activity state,
    as the Live badge and the Live row are. The band is the route's group id
@@ -5024,7 +5072,8 @@ a.tab-btn {
 .tree-section[data-tree-group="age:older"] .tree-section-label {
   color: var(--file-age-old);
 }
-/* Regrouping (docs/design-system.md, "Grouping the Files Tree", Waiting): while a
+/* Regrouping (docs/project/architecture/arch-interface-files.md,
+   "Grouping the Files Tree", Waiting): while a
    grouping's first sections are on their way, the tree on screen is the arrangement
    the reader left, so once the wait passes the quiet period it dims to
    --loading-dim-opacity, and the scan row below says what is coming. The metadata band,
@@ -8389,7 +8438,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-shrink: 1000;
   /* A commit's subject is a title, bold as a title is wherever it appears, so a
      conventional-commit prefix that starts it reads regular against the rest
-     (docs/design-system.md, "Titles"). The row keeps its 22px and the subject its one
+     (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
+     The row keeps its 22px and the subject its one
      line: the bolder face is only wider, so a long subject is cut short sooner. */
   font-weight: var(--weight-bold);
 }
@@ -8419,7 +8469,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-shrink: 0;
 }
 /* In a column too narrow for both, the author gives way and the age stays whole: "never
-   the age" (docs/design-system.md, "History Rows"), where the column's own clip cut the
+   the age" (docs/project/architecture/arch-interface-git-history.md, "History Rows"),
+   where the column's own clip cut the
    age's end at the narrowest pane. */
 .git-graph-meta > .actor-name {
   min-width: 0;
@@ -8667,7 +8718,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* ── Merge direction ────────────────────────────────────────── */
 
 /* A merge is source → target, left to right, wherever it appears
-   (docs/design-system.md, "Merge Direction"); `mergeRefs` writes it.
+   (docs/project/architecture/arch-interface-git-history.md, "Merge Direction");
+   `mergeRefs` writes it.
    The group is `dir="ltr"`, so the arrow points from source to target
    in a right-to-left page too. In a narrow place the two names share
    the room equally — a name that fits in its half keeps all of it, and
@@ -8735,8 +8787,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   font-size: var(--body-font-size);
 }
 
-/* A short commit ID, wherever a line names a commit (docs/design-system.md, "Short
-   Commit IDs"): the one face and the one gray, whatever the line around it is in, so
+/* A short commit ID, wherever a line names a commit
+   (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs"):
+   the one face and the one gray, whatever the line around it is in, so
    every ID reads as the same kind of thing. Its text is `shortCommit`'s, a fixed length
    cut from the full ID. It sets no size, so it is its line's, and its face is scaled to
    the sans's x-height (--font-sans-ex-height); no context sizes it (mb-qq4e). Its line
@@ -8821,7 +8874,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 /* A commit's changes in its hover card, in the Diff summary's words and paint: "32 files
    changed · 4 A, 28 M · +1,921 −160" (git-panel.js, renderCommitChangeStats;
-   docs/design-system.md, "Git Commit Summary"). Its file count is the shell's bold
+   docs/project/architecture/arch-interface-git-history.md, "Git Commit Summary").
+   Its file count is the shell's bold
    `.summary-number` in the line's ink, its status counts `.summary-status-count`, number
    and letter bold in their status's ink, its commas and dots `.summary-punctuation`, and its
    line totals the inline change stats: its file count, then the brief change line
@@ -9055,25 +9109,27 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* A file row's identity colour, taken from the rollup registry.
  *
  * The two custom properties arrive per row because the colour belongs to the
- * family, not to a fixed class: 56 families cannot be 56 hand-written rules,
+ * family, not to a fixed class: per-family rules would duplicate the registry,
  * and the server has already resolved each hue against both themes (sRGB
  * cannot hold the target chroma everywhere, and a browser handed an
  * out-of-gamut oklch() clips it — moving hue further than the separation the
  * palette is built on).
  *
- * The same colours paint the distribution bars, from the same source, which is
- * what makes a family look like itself wherever it appears. */
+ * Distribution bars and Treemap cells use these colours as fills. Compact file
+ * glyphs use --mb-file-ink-share to mix the same family colour toward --text,
+ * giving every filename and Details icon one stronger ink tone. */
 .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-light);
+  --mb-file-color: var(--mb-file-color-light);
+  color: color-mix(in oklab, var(--mb-file-color) var(--mb-file-ink-share), var(--text));
 }
 
 :root[data-theme="dark"] .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-dark);
+  --mb-file-color: var(--mb-file-color-dark);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .file-identity-icon.file-identity-color {
-    color: var(--mb-file-color-dark);
+    --mb-file-color: var(--mb-file-color-dark);
   }
 }
 
@@ -9276,12 +9332,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .link-destination-icon {
   --link-icon-size: var(--icon-glyph);
+  /* The inline-flex slot ends this far below the baseline. Center the drawing on
+     the font's capital band within that slot. On the live 15px PT Serif README,
+     the document glyph's bottom moved from −0.37px to +0.58px (Chrome, 2026-12-03). */
+  --link-icon-baseline-sink: 0.12em;
+  --text-icon-offset-y: calc((var(--link-icon-size) - 1cap) / 2 - var(--link-icon-baseline-sink));
   display: inline-flex;
   flex: none;
   width: auto;
   height: auto;
   line-height: 0;
-  vertical-align: -0.12em;
+  vertical-align: calc(-1 * var(--link-icon-baseline-sink));
 }
 /* The space stays inside the hidden icon and follows the label's typography. */
 .link-destination-icon:not(.link-icon-leading)::before,
@@ -9296,6 +9357,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   width: auto;
   height: var(--link-icon-size);
 }
-.kpress .link-destination-icon {
+.kpress .link-destination-icon:not(.file-identity-icon) {
   --link-icon-size: 0.85em;
 }

@@ -2883,6 +2883,16 @@ optically centered. In a text heading, lay out adjacent icons on one flex center
 align their ink with the visual center of the text.
 Apply any optical adjustment to the SVG inside its slot so the click target stays
 centered in the row.
+Centered text-adjacent marks read `--text-icon-offset-y` in `static/styles.css`. Files
+navigation applies `--nav-icon-lift` to its fixed slots.
+Inline links use the surrounding font’s capital height to center their glyphs.
+A drawing taller than that band extends below the baseline.
+Icon-only controls retain their geometric center.
+`tests/test_text_icons_chrome.py` checks the production CSS and renderers with the
+shipped fonts, including ordinary navigation beside KPress prose, enlarged text, file
+and PR titles, and PR rows.
+The test checks inline position against the text baseline and the effect of moving
+centered glyphs without repositioning slots or labels.
 In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
 capital-height band.
 Info uses the source mark’s ink center as its reference.
@@ -2900,10 +2910,15 @@ a file icon fills the slot, the row’s gap from its name.
 the slots and where the names start in Chrome.
 
 Files and exact file extensions use the `.file-identity-icon` alignment-box primitive.
-Resolve its host-owned SVG and subtype class with `window.metabrowser.fileTypeIcon()`;
-do not copy the filename matcher, SVG, or `ft-*` mapping into a component.
+Resolve its complete host-owned `svg`, `className`, and `style` descriptor with
+`window.metabrowser.fileTypeIcon()` and carry all three into the box; do not copy the
+filename matcher, SVG, or palette into a component.
 The navigation tree, plugin views, and aggregate rows therefore change together when a
-file type is added.
+file type is added. Ordinary inline file links draw at the same `--icon-glyph` height as
+navigation, with their SVG’s intrinsic aspect ratio and a thin space before the text.
+They reserve no fixed-width slot; navigation keeps its column.
+Display contexts such as a view header and measured treemap labels keep their explicit
+glyph sizing.
 
 There are two deliberate exceptions, each documented at its rule.
 `.menu-seg svg`, in the segmented theme and font choosers, is the segment’s label rather
@@ -4517,17 +4532,23 @@ A served mirror or a served checkout has a revision row directly below the tab b
 above the Files filters, including Group by, and above the Commits tally
 (`static/source-ref-selector.js`). The row names what the page shows in one form: a ref
 alone, and, for a checkout’s files on disk, **Working tree** and the branch they are on.
-The row has two targets, and the same two whatever the page shows:
+The source indicator, name, and down chevron form one button that opens the revision
+chooser. It stays visually quiet at rest, and hover and keyboard focus surface the whole
+target with the icon button’s shared tokens.
+The button’s leading inset uses `--compact-chip-padding-inline` in
+[`static/styles.css`](../src/metabrowser/static/styles.css); the centered caret box
+supplies the trailing inset.
+Its tooltip says “Switch branch or tag”; its accessible name adds the visible current
+source to that action.
+The `W` shortcut opens the same list.
+The list spans the pane to give ref names, commit IDs, and ages room.
 
-- **The branch or tag chip** names the ref the page shows, or, on a checkout’s working
-  tree, the branch its `HEAD` is on.
-  Click its name to open that ref’s
-  [action menu](project/architecture/arch-interface-git-history.md#action-menu).
-- **The standalone down chevron** opens the revision chooser.
-  Its tooltip and accessible name say “Switch branch or tag”.
-  The `W` shortcut opens the same list.
-  It remains visible beside the chip and keeps its open highlight while the chooser is
-  open. The list spans the pane to give ref names, commit IDs, and ages room.
+The chooser begins with a compact current-source summary: **Working tree** and its
+branch or detached commit, or **Pinned revision** and the ref or commit being served.
+A named branch or tag has its shared
+[action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
+summary, with copy and open actions.
+Closing that action menu with Escape returns focus to the outer chooser button.
 
 The chooser has a tab for each list, a filter box, and one row per ref.
 A mirror’s tabs are **Branches** and **Tags**, and a checkout’s are **Working tree**,

@@ -663,14 +663,16 @@ _sys.modules[__name__].__class__ = _ProcBrowserModule
 STATIC_DIR: Path = Path(__file__).parent / "static"
 # The stamp `?v=` names: each static file's own bytes (asset_stamps.StampedStaticFiles).
 _STATIC_TREE = StampedTree(STATIC_DIR, live=editable_install("metabrowser"))
-# Mermaid's chunks, which its build names `<name>-<hash>.mjs` by a hash of each one's
-# content and its entry imports by relative specifiers that drop the entry's `?v=`. The
-# name names the bytes, so a chunk the stamp holds is answered immutable at its plain
-# address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
+# Mermaid's chunks live in a namespace naming the exact graph and sanitizer versions;
+# the reviewed sanitizer replacement changes that namespace for the whole graph, since
+# chunk imports themselves retain upstream names. Relative imports drop the entry's
+# `?v=`. The versioned path names the bytes, so a chunk the stamp holds is immutable
+# at its plain address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
 # `no-cache` and asked for again on every load with a conditional request answered 304
 # (measured 2026-11-19). Its bytes change only with its name: `devtools/vendor_assets.py
 # --check` refuses vendored bytes its manifest does not pin.
-_SELF_NAMED_STATIC = ("vendor/mermaid/chunks/",)
+_MERMAID_VENDOR = "vendor/mermaid-12.3.0-dompurify-3.4.18"
+_SELF_NAMED_STATIC = (f"{_MERMAID_VENDOR}/chunks/",)
 # The reading-width state machine is first-paint configuration and only 1 KiB
 # compressed. Embed its exact tested source once instead of spending a startup
 # request on it; keeping the file authoritative preserves the browserless
@@ -1989,11 +1991,15 @@ async def index(
         )
         source_ref_selector = (
             f'<div class="source-ref-selector" id="source-ref-selector"{view_attrs}>'
-            '<span class="source-ref-selector-button">'
-            f'<span class="source-ref-selector-label">{label}</span>'
-            '<button type="button" class="icon-btn source-ref-selector-toggle disclosure-toggle"'
-            ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
-            ' data-tip-text="Switch branch or tag"></button></span></div>'
+            '<button type="button" id="source-ref-selector-toggle"'
+            ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
+            ' aria-label="Switch branch or tag"'
+            ' aria-labelledby="source-ref-selector-toggle source-ref-selector-label"'
+            ' aria-haspopup="dialog" aria-expanded="false"'
+            ' data-tip-text="Switch branch or tag">'
+            f'<span class="source-ref-selector-label" id="source-ref-selector-label">{label}</span>'
+            '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+            "</button></div>"
         )
     # The Pulls tab follows a hosted mirror or a GitHub checkout, including a
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
@@ -2366,13 +2372,13 @@ async def index(
         # Not a startup script, nor a call in app.js: the startup budget had 99 bytes left
         # when it was written, and #622's changes left 2 after such a call (2026-11-19).
         "event-reports": [{"src": event_reports_url}],
-        # Mermaid 12.3.0's ESM entry (static/vendor/mermaid/), imported by the Markdown
+        # Mermaid's versioned ESM graph, imported by the Markdown
         # plugin's diagram renderer only when a mounted view holds a diagram. The entry
         # imports the chunks of each diagram type it draws by relative specifiers, so a
         # document fetches the 30,936-byte entry and its types' chunks, and a document
         # with no diagram fetches nothing (docs/project/specs/active/
         # plan-2026-08-21-mermaid-diagram-rendering.md has the measurement).
-        "mermaid": [{"module": _static_asset_url("vendor/mermaid/mermaid.esm.min.mjs")}],
+        "mermaid": [{"module": _static_asset_url(f"{_MERMAID_VENDOR}/mermaid.esm.min.mjs")}],
         # KPress's diagram renderer and its opt-in controls, at the stamped URLs a
         # render's asset manifest names, so they import the one KPress runtime the
         # document's other modules share. Fetched with the first diagram, beside Mermaid.

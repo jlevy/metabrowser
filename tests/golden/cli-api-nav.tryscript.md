@@ -23,10 +23,11 @@ None had a transcript.
 
 Mtimes are pinned so the recency window and rollup tallies are deterministic.
 
-`truncated` is reported here as `false`. The true case is not reachable from a golden
-fixture: `max_files` is a hard-coded 500,000, with no request parameter to lower it.
-`test_rollup_route_reports_a_truncated_index` in `tests/test_rollup_route.py` pins it
-in-process by lowering the discovery budget.
+This transcript uses the default discovery budget, so `truncated` is `false`. The budget
+comes from the global inventory setting.
+The rollup request has no parameter that changes it.
+`test_rollup_route_reports_a_truncated_index` in `tests/test_rollup_route.py` pins the
+truncated case by lowering the budget.
 
 ## Test: a folder rollup
 

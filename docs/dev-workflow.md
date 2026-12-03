@@ -473,6 +473,13 @@ Imports go at the top of a module.
 An import inside a function argues for itself, and each kind has a test that holds its
 boundary:
 
+- **The portable operator-config parser**, in `config_file.configured_value`, only after
+  an override key is present.
+  A sparse config without the key follows the built-in setting without importing schema
+  machinery or the cache package;
+  `test_absent_override_loads_no_schema_or_cache_package` in
+  `tests/test_user_settings.py` holds that boundary.
+  Existing delivery preferences keep their own reader.
 - **The KPress runtime**, in `metabrowser/kpress_adapter.py`, and the projection module
   the Markdown child runs, in `metabrowser/diff/markdown_projection_worker.py`, which
   the server imports to manage the child.

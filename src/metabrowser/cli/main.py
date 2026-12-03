@@ -163,6 +163,7 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
     "plugin": frozenset({"plugins_dir", "as_json"}),
     "doctor": frozenset({"plugins_dir", "as_json"}),
     "present": frozenset({"path", "fmt", "dry_run", "app_bundle_id", "open_in"}),
+    "settings": frozenset({"as_json", "set_setting", "reset_setting"}),
     "recent": frozenset({"as_json"}),
     "recent-add": frozenset(),
     "recent-forget": frozenset(),
@@ -196,6 +197,7 @@ _MODE_LABELS: dict[str, str] = {
     "plugin": "--plugin",
     "doctor": "--doctor",
     "present": "--present",
+    "settings": "--settings",
     "recent": "--recent",
     "recent-add": "--recent-add",
     "recent-forget": "--recent-forget",
@@ -205,6 +207,8 @@ _MODE_LABELS: dict[str, str] = {
 }
 
 _OPTION_LABELS: dict[str, str] = {
+    "set_setting": "--set",
+    "reset_setting": "--reset",
     "path": "--path",
     "port": "--port",
     "host": "--host",
@@ -301,6 +305,7 @@ def _resolve_mode(
     recent_clear: bool,
     cache_list: bool,
     cache_clean: bool,
+    settings: bool,
     help_topic: str | None,
 ) -> str:
     """Pick the single mode for this invocation or reject conflicting flags."""
@@ -318,6 +323,7 @@ def _resolve_mode(
             ("--plugin", plugin is not None),
             ("--doctor", doctor),
             ("--present", present),
+            ("--settings", settings),
             ("--recent", recent),
             ("--recent-add", recent_add),
             ("--recent-forget", recent_forget),
@@ -645,6 +651,26 @@ def _metab(
         rich_help_panel=_PANEL_SHARED,
     ),
     # ── Mode selectors ─────────────────────────────────────────────
+    settings: bool = typer.Option(
+        False,
+        "--settings",
+        help="List global settings and their defaults; use --set or --reset to change one.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    set_setting: tuple[str, str] | None = typer.Option(
+        None,
+        "--set",
+        metavar="NAME VALUE",
+        help="Save a global setting (--settings only). Saving its default removes the override.",
+        rich_help_panel="Settings (--settings)",
+    ),
+    reset_setting: str | None = typer.Option(
+        None,
+        "--reset",
+        metavar="NAME",
+        help="Remove one global setting override (--settings only).",
+        rich_help_panel="Settings (--settings)",
+    ),
     walk: bool = typer.Option(
         False,
         "--walk",
@@ -954,11 +980,11 @@ def _metab(
         help="Max walk depth.",
         rich_help_panel=_PANEL_WALK,
     ),
-    max_files: int = typer.Option(
-        500_000,
+    max_files: int | None = typer.Option(
+        None,
         "--max-files",
         min=1,
-        help="Max files before truncation.",
+        help="Max files before truncation for this walk; otherwise use the global inventory_max_files setting.",
         rich_help_panel=_PANEL_WALK,
     ),
     # ── Walk filter options ───────────────────────────────────────
@@ -1044,8 +1070,8 @@ def _metab(
     as_json: bool = typer.Option(
         False,
         "--json",
-        help="Emit structured JSON (plugin modes and --recent).",
-        rich_help_panel=_PANEL_PLUGINS,
+        help="Emit structured JSON (plugin modes, --recent, and --settings).",
+        rich_help_panel=_PANEL_SHARED,
     ),
     # ── Present options ────────────────────────────────────────────
     dry_run: bool = typer.Option(
@@ -1129,6 +1155,7 @@ def _metab(
         recent_clear=recent_clear,
         cache_list=cache_list,
         cache_clean=cache_clean,
+        settings=settings,
         help_topic=help_topic,
     )
     explicit = _explicit_params(ctx)
@@ -1223,7 +1250,16 @@ def _metab(
                 allow_edits=allow_edits,
                 checkout=checkout,
             )
+    elif mode == "settings":
+        _reject_root(ctx, root, mode)
+        from metabrowser.cli.settings_cli import run_settings
+
+        run_settings(set_value=set_setting, reset=reset_setting, as_json=as_json)
     elif mode == "walk":
+        if max_files is None:
+            from metabrowser.user_settings import inventory_max_files
+
+            max_files = inventory_max_files()
         run_walk(
             _require_root(ctx, root, mode),
             fmt=fmt,

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import pytest
 from starlette.routing import Route
@@ -533,10 +534,21 @@ def test_the_shell_names_the_repository_and_its_pinned_revision(
     )
     tip = attributes[attributes.index('data-mirror-tip="') :].split('"', 2)[1]
     assert tip == "Bare Git mirror with no checked-out files."
-    assert (
-        '<span class="source-ref-selector-label"><span class="git-ref git-ref-remote">'
-        '<span class="git-ref-label">topic</span></span></span>'
-    ) in shell.text, "the Files source row names the branch as a remote ref chip"
+    chooser = re.search(
+        r'<button\b[^>]*\bid="source-ref-selector-toggle"[^>]*>.*?</button>', shell.text, re.S
+    )
+    assert chooser is not None
+    # Parse the button's span-only subtree so label attributes do not obscure the
+    # source identity: a mirror's pinned branch remains a remote ref in the chooser.
+    button = ElementTree.fromstring(chooser.group(0))
+    label = button.find(".//span[@id='source-ref-selector-label']")
+    assert label is not None and "".join(label.itertext()) == "topic"
+    ref = label.find(".//span[@class='git-ref git-ref-remote']")
+    assert ref is not None and "".join(ref.itertext()) == "topic", (
+        "the Files source row names the branch as a remote ref chip"
+    )
+    assert button.get("aria-haspopup") == "dialog"
+    assert len(list(button.iter("button"))) == 1, "the source row has one interactive trigger"
     # The tab is called by the repository's name, as a folder's is by its own: the
     # title is /api/identity's.
     assert "<title>origin \u2022 Metabrowser</title>" in shell.text

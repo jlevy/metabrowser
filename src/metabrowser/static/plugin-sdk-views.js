@@ -905,7 +905,8 @@
 
   /**
    * A merge, in the one notation every surface uses: the source branch, an arrow, then the
-   * target branch, left to right (docs/design-system.md, "Merge Direction"). For a pull
+   * target branch, left to right (docs/project/architecture/arch-interface-git-history.md,
+   * "Merge Direction"). For a pull
    * request the source is its head and the target its base. Each side is a `refChip`, and
    * `options` applies to both.
    *
@@ -1297,11 +1298,13 @@
     observer.observe(doc.body, { childList: true, subtree: true });
 
     const sourceChip = refMenuSourceChips.get(trigger);
+    // A chooser can close beneath these actions, leaving its visible button as the owner.
+    const owner = doc.getElementById(trigger.dataset.returnFocus ?? "") ?? trigger;
     // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike"); a
     // press on the source chip beneath its overlay is the trigger's.
     const dismissal = global.metabrowser.menus?.dismissible({
       name: "git-ref-menu",
-      trigger,
+      trigger: owner,
       inside: (node) => menu.contains(node) || Boolean(sourceChip?.contains(node)),
       isOpen: () => menu.isConnected,
       close: () => close(false),
@@ -1314,8 +1317,8 @@
       activeRefMenu = null;
       menu.remove();
       trigger.setAttribute("aria-expanded", "false");
-      if (focus && trigger.isConnected) {
-        trigger.focus({ preventScroll: true });
+      if (focus && owner.isConnected) {
+        owner.focus({ preventScroll: true });
       }
     }
     activeRefMenu = { trigger, menu, close };
