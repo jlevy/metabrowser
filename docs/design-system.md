@@ -2076,9 +2076,9 @@ still say where it is.
 Below the last hunk a bar with no separator reads `Rest of the file` until the diff
 knows where the file ends.
 One open shows at most `DIFF_GAP_LINES` (settings.py) of a gap, or of very long lines
-what one answer holds (`MAX_LINES_ANSWER_BYTES`, `diff/side_lines.py`), the ones nearest
-its hunk, and a bar of the same kind stands for the rest at the far end of the group;
-the open bar counts every line it shows, its steps’ among them (`Hide 50 lines`).
+what one answer holds (`DIFF_LINE_ANSWER_MAX_BYTES`, settings.py), the ones nearest its
+hunk, and a bar of the same kind stands for the rest at the far end of the group; the
+open bar counts every line it shows, its steps’ among them (`Hide 50 lines`).
 `Rest of the file` below a hunk that turns out to end the file goes when pressed, and
 the keyboard goes on from the file’s bar.
 While its lines load the bar is `aria-busy` beside the app’s delayed spinner; a load

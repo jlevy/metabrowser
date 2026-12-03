@@ -75,6 +75,9 @@ and a pane too narrow for Split draws Unified until there is room.
 **Diff** | **Excerpt** | **Full** chooses how much of the comparison to show.
 Press `N` to switch between Diff and Excerpt.
 See [Comparison View](reviewing-pull-requests.md#comparison-view).
+Full can fall back to an excerpt of the updated file even when Diff has all its changes.
+The notice identifies what is missing and offers a way to see it.
+See [Current Limits](large-content-rendering.md#current-limits).
 A commit that changes more than one file has a **File type** menu ahead of the
 comparison and layout choosers, the same menu as the Files tab’s, which counts the
 commit’s changed files by group, family, and extension.

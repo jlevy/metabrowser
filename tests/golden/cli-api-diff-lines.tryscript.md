@@ -40,10 +40,10 @@ fold bar (docs/design-system.md, “Fold Expanders”). It reads them here: `vie
 the comparison route answers a run of one changed file’s new side, from `start`
 (1-based), or before `end` for a gap the page opens upward to a hunk, `count` lines long
 and at most `DIFF_GAP_LINES` (settings.py).
-A run of long lines stops at `MAX_LINES_ANSWER_BYTES` of text (`diff/side_lines.py`),
-keeping the lines nearest the line it was asked from, so `start` says where an answer
-begins. The answer says how many lines the side has and whether it ends in a newline,
-which is how the page learns where the file ends below its last hunk.
+A run of long lines stops at `DIFF_LINE_ANSWER_MAX_BYTES` of text (settings.py), keeping
+the lines nearest the line it was asked from, so `start` says where an answer begins.
+The answer says how many lines the side has and whether it ends in a newline, which is
+how the page learns where the file ends below its last hunk.
 A pull request’s comparison route (`/api/plugin/github/pull-comparison`) answers the
 same view, as it answers the comparison itself.
 

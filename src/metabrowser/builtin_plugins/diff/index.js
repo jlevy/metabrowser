@@ -821,6 +821,9 @@ const diffView = {
       ...(ctx.embedded ? { embedded: true } : {}),
       ...(typeof ctx.showPreference === "string" ? { showPreference: ctx.showPreference } : {}),
       ...(typeof ctx.emptyText === "string" ? { emptyText: ctx.emptyText } : {}),
+      ...(!revision && ctx.path && mb.sourceKind() === "filesystem"
+        ? { rawPatchHref: `/raw?${new URLSearchParams({ path: ctx.path })}` }
+        : {}),
       viewFile,
       ...(!rendered
         ? {}
