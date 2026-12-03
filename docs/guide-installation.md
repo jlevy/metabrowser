@@ -217,8 +217,8 @@ pull request checks the additional access its metadata needs.
 If a view reports missing data or a permission error, check the account’s repository
 access and the token’s permissions for that operation.
 
-Classic OAuth and personal access tokens need the `repo` scope for private repositories;
-`gh auth login` requests it by default.
+OAuth tokens and classic personal access tokens need the `repo` scope for private
+repositories; `gh auth login` requests it by default.
 Fine-grained and GitHub App tokens use repository permissions instead of that scope.
 They must cover the selected repository and the data the operation reads.
 See
@@ -228,9 +228,11 @@ A saved login is enough; for headless use `gh` also reads an
 [environment token](https://cli.github.com/manual/gh_help_environment). Metabrowser
 takes GitHub credentials only from `gh` and never asks for a token itself.
 Its GitHub cache uses HTTPS and does not use your SSH keys or other configured Git
-credential helpers. A successful ordinary `git clone` therefore does not establish that
-Metabrowser can open a private GitHub URL. SSH clone URLs are refused; use the HTTPS URL
-or open an existing local checkout.
+credential helpers. GitHub SSH and scp spellings, such as
+`git@github.com:owner/repo.git`, are accepted and converted to HTTPS; private URLs still
+need the signed-in `gh` account.
+A successful ordinary `git clone` therefore does not establish that Metabrowser can open
+a private GitHub URL. You can also open an existing local checkout.
 Local history and anonymous public clones need no `gh` sign-in.
 
 If a command is not found, install it or put it on `PATH` in the terminal that starts
