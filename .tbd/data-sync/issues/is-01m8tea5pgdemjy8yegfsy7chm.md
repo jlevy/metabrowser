@@ -5,9 +5,9 @@ title: "Plan: the demo video as a release artifact and the README's lead"
 kind: task
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
-delegate: claude-code@spud10.local
+delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
@@ -17,7 +17,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-02T03:55:58.543Z
-updated_at: 2026-12-03T20:35:58.879Z
+updated_at: 2026-12-03T21:23:28.353Z
 started_at: 2026-12-02T03:56:02.316Z
 ---
 Spec under docs/project/specs/active/ for making the gui-demo quick video a release artifact (MP4 declared by digest, attached to a draft release) and embedding it at the top of README.md in place of images/screenshot-files.jpg, modelled on fdu's make release-demo. Deliverable: a draft plan PR; it waits for the implementation before merging.
