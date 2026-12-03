@@ -136,5 +136,16 @@ def test_quick_demo_rehearses_opened_pull_windows_and_local_renders(tmp_path: Pa
     assert json.loads(result.stdout) == {
         "opened": [974],
         "reveals": [prefix + reads[0]],
+        "headers": [974, 977, 978],
         "renders": [prefix + reads[4], prefix + reads[6]],
     }
+
+
+def test_quick_demo_prepares_live_revealed_headers(tmp_path: Path) -> None:
+    require_node()
+    repo = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        ["node", str(repo / "tests/dom/demo-revealed-headers.mjs"), str(tmp_path)],
+        check=True,
+        timeout=30,
+    )

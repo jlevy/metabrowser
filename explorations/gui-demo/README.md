@@ -37,8 +37,9 @@ any setting for one run.
 For the quick scenario, setup also fills the file lists beside the selected pull
 request.
 Before capture, a headless rehearsal opens the Pulls landing after the UI groups
-its stacks. The filming server prepares the guide and diff views from that trace and
-refreshes the pull requests the rehearsal opened.
+its stacks. The filming server prepares the guide and diff views from that trace.
+With live GitHub access, it also fetches headers for the neighboring rows that come into
+view and refreshes the pull requests the rehearsal opened.
 A take reads GitHub through the developer’s signed-in `gh`, as the product is used;
 `DEMO_FLAGS='--github cache'` serves pull requests from the kept cache alone, and the
 product then says on each that it could not refresh it.

@@ -37,7 +37,7 @@ export function pullFixtures(track) {
     } else if (route === "pull-files-summary") {
       const numbers = (url.searchParams.get("numbers") ?? "").split(",").map(Number);
       if (numbers.every((n) => Number.isSafeInteger(n) && n > 0) && numbers.length > 1) {
-        windows.set(url.pathname + url.search, numbers[0]);
+        windows.set(url.pathname + url.search, numbers);
       }
     } else if (RENDERED.has(route)) {
       renders.add(url.pathname + url.search);
@@ -45,8 +45,10 @@ export function pullFixtures(track) {
   }
   // The picked PR leads the reveal read. Other batches belong to rows the reader
   // scrolled past or to background work elsewhere in the list.
-  const reveals = [...windows].filter(([, first]) => opened.has(first)).map(([route]) => route);
-  return { opened, reveals, renders };
+  const visible = [...windows].filter(([, numbers]) => opened.has(numbers[0]));
+  const reveals = visible.map(([route]) => route);
+  const headers = [...new Set(visible.flatMap(([, numbers]) => numbers))];
+  return { opened, reveals, headers, renders };
 }
 
 /** @param {string} base @param {string} route @param {Record<string, unknown>} [body] */
@@ -95,16 +97,46 @@ export async function keepRevealFiles(base, track) {
   }
 }
 
+/** Prepare the lightweight headers read when the Pulls tab reveals each selected row.
+ * The server admits up to eight numbers against the current catalog generation.
+ * @param {string} base @param {number[]} numbers */
+async function warmRevealHeaders(base, numbers) {
+  for (let start = 0; start < numbers.length; start += 8) {
+    const batch = numbers.slice(start, start + 8);
+    const deadline = Date.now() + 120000;
+    let outcome;
+    do {
+      const { generation } = await request(base, `${API}pulls?state=all&limit=1`);
+      outcome = await request(base, `${API}pull-cores-prepare`, {
+        state: "all",
+        lane: "visible",
+        window: { id: "demo-reveal", generation },
+        numbers: batch,
+      });
+      if (outcome.preparation === "ready") {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    } while (Date.now() < deadline);
+    if (outcome.preparation !== "ready") {
+      throw new Error(
+        `demo prewarm: headers for ${batch.join(", ")} did not settle: ${JSON.stringify(outcome)}`,
+      );
+    }
+  }
+}
+
 /** Prime the real views on this server, then refresh the records nearest filming time.
  * @param {string} base @param {string} track @param {"cache" | "live"} github */
 export async function warmPullViews(base, track, github) {
-  const { opened, renders } = pullFixtures(track);
+  const { opened, headers, renders } = pullFixtures(track);
   for (const route of renders) {
     await request(base, route);
   }
   if (github === "cache") {
     return;
   }
+  await warmRevealHeaders(base, headers);
   for (const number of opened) {
     await request(base, `${API}pull-refresh`, { number, retry: true });
     await settled(base, `${API}pull?number=${number}`);
