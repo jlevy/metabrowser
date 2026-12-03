@@ -212,14 +212,14 @@ last hunk.
 start by counting newlines rather than splitting the side; the route reads the side
 within `MAX_LINES_SIDE_BYTES` (`builtin_plugins/diff/sidekick.py`), through the store’s
 shared readers or a folder’s `cat-file`, and an answer carries at most
-`MAX_LINES_ANSWER_BYTES` of line text, keeping the lines nearest the line it was asked
-from, and one longer line whole.
+`DIFF_LINE_ANSWER_MAX_BYTES` of line text, keeping the lines nearest the line it was
+asked from, and one longer line whole.
 A side the hunks do not number as its bytes, or cannot be read, is refused with 409 and
 a `code`: a deleted file’s, which has no new side (`no_side`), not a file’s text
 (`not_text`), past the bound (`blob_too_large`), or converted by a textconv driver in a
 folder (`textconv`), whose hunks number the conversion’s lines.
-`view=lines&whole=1` reads from the first line for Full source, using the single
-answer’s line and byte bounds.
+`view=lines&whole=1` reads from the first line for Full source, using
+`DIFF_FULL_SOURCE_MAX_LINES` and the same byte bound.
 The client compares the returned line count with the file’s total before it draws the
 result as Full. It keeps the excerpt if the file exceeds either bound.
 `cli-api-diff-lines.tryscript.md` pins both reads.

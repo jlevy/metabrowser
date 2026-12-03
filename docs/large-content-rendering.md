@@ -314,8 +314,25 @@ rendering, and the re-render happens at most once per view.
 Each constant’s value is in its file, with the measurement that set it beside it or in
 this standard. Paths are under `src/metabrowser/`.
 
+**Full source and patch coverage are independent.** Full tries to show the updated file
+inline, including its unchanged lines.
+When the file exceeds the Full source bounds, it shows an excerpt around the changes and
+offers the standalone file where available.
+The **Diff** view still shows all hunks when the patch fits.
+Its context folds can reveal unchanged lines in batches.
+If a patch or a comparison’s file list hits its own limit, its notice names what was
+left out. For comparisons between pinned Git commits, **Copy Git command** provides the
+comparison in a checkout containing those commits.
+
+The inventory coverage budget trades memory and scan time for how much of a repository
+is indexed. Diff line, byte, and file limits bound a single read, parse, or render.
+They are fixed ceilings.
+Full source and hunk expansion have distinct line limits so the first paint and an
+explicit expansion can be tuned independently.
+
 | Constant | File | Bounds |
 | --- | --- | --- |
+| `INVENTORY_MAX_FILES` | `settings.py` | Retained inventory coverage per root. Partial coverage is reported. See [The Cap](project/architecture/arch-inventory-provider.md#the-cap) |
 | `TEXT_PREVIEW_CHUNK_BYTES` | `settings.py` | The source view’s first chunk: opening latency |
 | `TEXT_PREVIEW_MAX_CHUNK_BYTES` | `settings.py` | The largest Load more: per-click main-thread time |
 | `TEXT_PREVIEW_REQUEST_MAX_BYTES` | `settings.py` | One text request, and the stream window of a compressed file or Git blob |
@@ -330,10 +347,10 @@ this standard. Paths are under `src/metabrowser/`.
 | `ROLLUP_MAX_NODES` | `settings.py` | The nodes one Treemap rollup carries: its bytes, the server’s build, and the browser’s parse and decode |
 | `PAINT_MAX_CELLS` | `builtin_plugins/folder/treemap-map.js` | The cells a treemap lays out and paints: one relayout’s main-thread time, and the marks a family hover draws |
 | `LAYOUT_PROJECTION_BATCH_FILES`, `FOLD_MATERIALIZATION_BATCH_ROWS`, `JUMP_QUIET_MS` | `builtin_plugins/diff/diff-view.js` | Diff main-thread work per task, and when a burst of file jumps asks for its file |
-| `MAX_FILE_PATCH_BYTES`, `MAX_MANIFEST_FILES` | `diff/adapters/git.py` | One file’s patch in a comparison, and a comparison’s file list |
-| `DIFF_GAP_LINES` | `settings.py` | The unchanged lines one open of a gap between a code diff’s hunks draws and highlights, and the most one `view=lines` answer of the comparison route holds |
+| `DIFF_PATCH_MAX_BYTES`, `DIFF_CHANGE_LIST_MAX_FILES` | `settings.py` | Bytes in one Git patch or imported patch input, and the number of files in a comparison’s list |
+| `DIFF_FULL_SOURCE_MAX_LINES`, `DIFF_LINE_ANSWER_MAX_BYTES` | `settings.py` | Lines and bytes of the updated file admitted to Full inline |
+| `DIFF_GAP_LINES`, `DIFF_LINE_ANSWER_MAX_BYTES` | `settings.py` | Unchanged lines and text bytes each hunk expansion adds, keeping at least one line |
 | `MAX_LINES_SIDE_BYTES` | `builtin_plugins/diff/sidekick.py` | The side of a changed file a `view=lines` answer reads; past it the file’s separators stay plain |
-| `MAX_LINES_ANSWER_BYTES` | `diff/side_lines.py` | The line text one `view=lines` answer carries, and so one press of a gap’s bar draws, which only a side of very long lines meets |
 | `MAX_CACHED_MANIFESTS`, `MAX_CACHED_BODY_BYTES` | `builtin_plugins/diff/comparison_cache.py` | Server memory for kept comparisons |
 | `KEPT_COMPARISON_CHARS` | `builtin_plugins/github/comparison-prefetch.js` | The document’s memory for the pull-request comparisons its pages read, which outlives every page; the Commits panel keeps its own within `GIT_COMPARISON_CACHE_BYTES` (`settings.py`), so a document holds both |
 | `WINDOW_ROWS`, `DISPLAY_ROWS`, `PULL_ROWS_OVERSCAN` | `builtin_plugins/github/pulls-panel.js` | Pulls rows per cached-page request, read at first, and mounted beyond the viewport |

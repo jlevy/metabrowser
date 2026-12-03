@@ -1117,6 +1117,17 @@ $ node tests/dom/diff-current-session.js
           ]
         }
       }
+    },
+    {
+      "step": "a Full source refusal leaves the complete patch available",
+      "notice": "This file has 7 lines. Full is showing an excerpt around the changes. The Diff view has the complete patch.",
+      "action": "Show diff",
+      "after": "diff"
+    },
+    {
+      "step": "a cut patch says it omits changed lines and offers recovery",
+      "notice": "Some changed lines are omitted from this patch.",
+      "action": "Copy Git command"
     }
   ]
 }

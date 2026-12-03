@@ -990,7 +990,7 @@ async function main() {
    * A diff mounted in the pane under *stored* preferences, a plain object or a store shared
    * with another mount, and the host's *options*: none for Changes, a commit page and a patch.
    */
-  function mount(stored, options = {}) {
+  function mount(stored, options = {}, fixture = comparison) {
     const prefs = stored instanceof Map ? stored : new Map(Object.entries(stored));
     const writes = [];
     const binds = [];
@@ -1002,6 +1002,7 @@ async function main() {
       isLargeTextPreview: () => true,
       langForPath: () => "",
       ensureAsset: async () => {},
+      ownDelegate: (element) => element,
       // The structured plugin's exports, as `mb.plugins.load` hands them to the diff.
       plugins: { load: async () => helpers },
       prefs: {
@@ -1042,7 +1043,7 @@ async function main() {
     const host = element("div");
     pane.replaceChildren(host);
     pane.scrollTop = 0;
-    const document_ = { ...structuredClone(comparison), __revision: "fixture-head" };
+    const document_ = { ...structuredClone(fixture), __revision: "fixture-head" };
     const handle = view.mountDiffView(host, document_, api, {
       showSummary: false,
       markdownViews,
@@ -1421,6 +1422,63 @@ async function main() {
     "Excerpt returns to the lines in the patch",
   );
   full.handle.dispose();
+
+  view.setGapLoader(async (_revision, path) => ({
+    comparison_id: comparison.resolved.comparison_id,
+    path,
+    start: 1,
+    lines: codeLines.slice(0, 3),
+    line_count: codeLines.length,
+    ends_with_newline: true,
+  }));
+  const bounded = mount({ "diff.show": "full" });
+  reveal();
+  await settle();
+  const boundedNotice = bounded.root
+    .find("diff-full-source-refused")
+    .find((notice) => notice.textContent.includes(`${codeLines.length} lines`));
+  assert(boundedNotice, "Full explains how large the updated file is");
+  const recovery = boundedNotice.find("diff-file-view")[0];
+  assert(recovery?.textContent === "Show diff", "The fallback offers the complete patch");
+  const noticeCopy = boundedNotice.textContent.slice(0, -recovery.textContent.length);
+  recovery.dispatch("click");
+  assert(
+    bounded.root.find("diff-full-source-refused").length === 0 &&
+      bounded.root.find("diff-hunk-header").length > 0 &&
+      bounded.writes.length === 0,
+    "The action shows the patch without changing the default presentation",
+  );
+  steps.push({
+    step: "a Full source refusal leaves the complete patch available",
+    notice: noticeCopy,
+    action: recovery.textContent,
+    after: bounded.line("After showing the diff").shows,
+  });
+  bounded.handle.dispose();
+
+  const limited = structuredClone(comparison);
+  limited.resolved.source = { name: "git" };
+  limited.resolved.left = { kind: "commit", id: "a".repeat(40) };
+  limited.resolved.right = { kind: "commit", id: "b".repeat(40) };
+  const code = limited.manifest.files.find((change) => change.new?.path === "a.py");
+  limited.patches[code.id].truncated = true;
+  const cut = mount({}, {}, limited);
+  const patchNotice = cut.root.find("diff-patch-truncated")[0];
+  const copyCommand = patchNotice.find("diff-file-view")[0];
+  assert(
+    cut.root.find("diff-full-source-refused").length === 0 &&
+      copyCommand.getAttribute("data-mb-copy") === "text" &&
+      copyCommand
+        .getAttribute("data-mb-copy-text")
+        .endsWith(` ${limited.resolved.left.id} ${limited.resolved.right.id} -- 'a.py'`),
+    "A cut patch offers its pinned comparison and file through the shared copy action",
+  );
+  steps.push({
+    step: "a cut patch says it omits changed lines and offers recovery",
+    notice: patchNotice.textContent.slice(0, -copyCommand.textContent.length),
+    action: copyCommand.textContent,
+  });
+  cut.handle.dispose();
 
   console.log(JSON.stringify({ steps }, null, 2));
   finished = true;

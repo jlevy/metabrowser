@@ -94,6 +94,7 @@ function repositoryLinksSdk(api) {
  *   null where this diff has none to read, so each hunk's separator is a plain header.
  * @property {GapLines} gapLines What has been read of them.
  * @property {FullSource | null} fullSource
+ * @property {(() => HTMLElement) | null} patchNotice The mounted comparison's recovery action.
  * @property {{rows: DiffLine[] | null, message: string, stop: (() => void) | null}} full
  */
 
@@ -396,7 +397,11 @@ function fullSourceOf(view, gaps, change) {
 }
 
 function fullSourceAsk() {
-  return /** @type {const} */ ({ start: 1, count: GAP_LINES, whole: true });
+  return /** @type {const} */ ({
+    start: 1,
+    count: Number(SETTINGS.DIFF_FULL_SOURCE_MAX_LINES ?? GAP_LINES),
+    whole: true,
+  });
 }
 
 // Copy for states that are facts about the change, not steps the
@@ -404,7 +409,7 @@ function fullSourceAsk() {
 // and progress is a spinner, never prose.
 const AVAILABILITY_COPY = /** @type {Record<string, string>} */ ({
   binary: "Binary file; no textual diff.",
-  too_large: "This change is too large to show inline.",
+  too_large: "This file’s patch exceeds the inline limit. Its changes are omitted.",
   timed_out: "Producing this diff timed out.",
   failed: "Could not produce this diff.",
   stale: "The comparison changed underneath this file. Reload the page to see it as it is now.",
@@ -632,6 +637,78 @@ function noticeEl(severity, className, text) {
   const node = el("div", `notice diff-notice diff-availability ${className}`.trim(), text);
   node.setAttribute("data-severity", severity);
   return node;
+}
+
+/**
+ * Recover the patch from the resolved endpoints in a checkout containing both commits.
+ * If a Git path has no Unicode representation, copy the whole comparison instead of
+ * issuing a command whose decoded path could select a different file.
+ *
+ * @param {Record<string, unknown>} resolved
+ * @param {Record<string, unknown>} [change]
+ */
+export function gitPatchCommand(resolved, change) {
+  const comparison = /** @type {{
+    source?: {name?: string},
+    left?: {kind?: string, id?: string | null},
+    right?: {kind?: string, id?: string | null},
+    options?: {context?: number, rename_detection?: boolean, rename_similarity?: number},
+  }} */ (resolved);
+  const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+  const { source, left, right, options } = comparison;
+  if (source?.name !== "git" || right?.kind !== "commit" || !right.id || !oid.test(right.id)) {
+    return null;
+  }
+  const root = left?.kind === "empty";
+  if (!root && (left?.kind !== "commit" || !left.id || !oid.test(left.id))) {
+    return null;
+  }
+  const sides = /** @type {({path?: string, path_b64?: string | null} | null | undefined)[]} */ ([
+    change?.old,
+    change?.new,
+  ]);
+  const paths = sides.some((side) => side?.path_b64)
+    ? []
+    : [...new Set(sides.flatMap((side) => (side?.path ? [side.path] : [])))];
+  const args = ["git", "--literal-pathspecs"];
+  args.push(...(root ? ["show", "--root", "--format="] : ["diff"]));
+  args.push("--no-ext-diff", "--no-textconv", "--no-color");
+  if (Number.isSafeInteger(options?.context) && Number(options?.context) >= 0) {
+    args.push(`--unified=${options?.context}`);
+  }
+  if (options?.rename_detection === true && Number.isSafeInteger(options.rename_similarity)) {
+    args.push(`-M${options.rename_similarity}%`, "-C");
+  } else if (options?.rename_detection === false) {
+    args.push("--no-renames");
+  }
+  if (!root && left?.id) {
+    args.push(left.id);
+  }
+  args.push(right.id, "--", ...paths.map((path) => `'${path.replaceAll("'", "'\\''")}'`));
+  return args.join(" ");
+}
+
+/**
+ * @param {MountedDiffState} view
+ * @param {string} className
+ * @param {string} copy
+ * @param {Record<string, unknown>} [change]
+ */
+function patchLimitNotice(view, className, copy, change) {
+  const note = noticeEl("warning", className, copy);
+  note.setAttribute("role", "status");
+  const command = gitPatchCommand(view.resolved, change);
+  if (command && view.api?.ownDelegate) {
+    const label = "Copy Git command";
+    const button = view.api.ownDelegate(el("button", "diff-file-view", label));
+    button.setAttribute("type", "button");
+    button.setAttribute("data-mb-copy", "text");
+    button.setAttribute("data-mb-copy-text", command);
+    button.setAttribute("data-mb-copy-label", label);
+    button.setAttribute("data-tip-text", "Run in a checkout containing these commits");
+    note.append(button);
+  }
+  return note;
 }
 
 /**
@@ -1199,15 +1276,16 @@ function queueFullSource(state) {
       if (answer.lines.length === answer.line_count) {
         state.full.rows = fullSourceRows(state, answer);
       } else {
-        state.full.message = "This file is too large to show in full here. Showing an excerpt.";
+        const lines = (state.api.formatInteger ?? String)(answer.line_count);
+        state.full.message = `This file has ${lines} lines. Full is showing an excerpt around the changes.`;
       }
     } catch (error) {
       if (!stopped) {
         const payload = /** @type {{payload?: {code?: string}}} */ (error)?.payload;
         state.full.message =
           payload?.code === "blob_too_large"
-            ? "This file is too large to show in full here. Showing an excerpt."
-            : "The full source is unavailable here. Showing an excerpt.";
+            ? "This file exceeds the inline source size limit. Full is showing an excerpt around the changes."
+            : "Could not load the full source. Showing an excerpt around the changes.";
       }
     } finally {
       if (!stopped) {
@@ -1263,6 +1341,7 @@ export function createFileState(change, patch, api, body, unfold = false, gaps =
     },
     gaps,
     fullSource: null,
+    patchNotice: null,
     full: { rows: null, message: "", stop: null },
     unfold,
     foldsOpened: new Set(),
@@ -1307,14 +1386,28 @@ export function renderFileBody(state, layout) {
         // went (docs/design-system-messages.md, "Degrade Gracefully").
         state.body.append(noticeEl("warning", "diff-gap-refused", GAP_REFUSED_COPY));
       }
-      if (state.renderModel.hunks.length === 0 && !full) {
+      if (state.patch.truncated) {
+        state.body.append(
+          state.patchNotice?.() ??
+            noticeEl(
+              "warning",
+              "diff-patch-truncated",
+              "Some changed lines are omitted from this patch.",
+            ),
+        );
+      }
+      if (state.renderModel.hunks.length === 0 && !full && !state.patch.truncated) {
         state.body.append(el("div", "diff-availability", "No content changes."));
         return;
       }
       if (layout === "current") {
         if (!full || !renderFullSource(state)) {
           if (full && state.full.message !== "") {
-            const notice = noticeEl("warning", "diff-full-source-refused", state.full.message);
+            const copy = state.patch.truncated
+              ? state.full.message
+              : `${state.full.message} The Diff view has the complete patch.`;
+            const notice = noticeEl("warning", "diff-full-source-refused", copy);
+            notice.setAttribute("role", "status");
             state.fullSource?.open?.(notice);
             state.body.append(notice);
           }
@@ -1331,11 +1424,6 @@ export function renderFileBody(state, layout) {
               : renderUnifiedHunk(hunk, state, hunkIndex),
           );
         }
-      }
-      if (state.patch.truncated) {
-        state.body.append(
-          noticeEl("warning", "diff-patch-truncated", "This patch is too long to show in full."),
-        );
       }
     },
     {
@@ -1873,7 +1961,7 @@ function holdsGapLines(lines, from, to, needsEnd) {
  * for one opened upward, so an answer its byte bound cuts short holds the lines nearest the
  * hunk. Where it stops short of the range, before the side's end, the open's reach records
  * where, and the open draws what came with its nested bar for the rest (`renderGapFold`):
- * one press is one ask, of at most `MAX_LINES_ANSWER_BYTES` of text (diff/side_lines.py).
+ * one press is one ask, of at most `DIFF_LINE_ANSWER_MAX_BYTES` of text (settings.py).
  * One ask a range, however many folds wait for it. The lines are highlighted after they are
  * drawn.
  *
@@ -2359,6 +2447,13 @@ function renderViewFileControl(action, view, notice) {
  */
 function appendFullFileAction(view, change, notice) {
   const action = view.viewFile?.fullFileAction?.(change, view.resolved);
+  if (!action && view.show !== "diff") {
+    const button = el("button", "diff-file-view", "Show diff");
+    button.setAttribute("type", "button");
+    button.addEventListener("click", () => setShow(view, "diff", false));
+    notice.append(button);
+    return;
+  }
   if (!action) {
     return;
   }
@@ -2366,6 +2461,32 @@ function appendFullFileAction(view, change, notice) {
   reply.setAttribute("role", "status");
   reply.hidden = true;
   notice.append(renderViewFileControl(action, view, { element: reply, timer: 0 }), reply);
+}
+
+/** @param {MountedDiffState} view @param {FileViewState} state */
+function attachFileRecovery(view, state) {
+  state.fullSource = fullSourceOf(view, state.gaps, state.change);
+  if (state.patch.truncated) {
+    state.patchNotice = () =>
+      patchLimitNotice(
+        view,
+        "diff-patch-truncated",
+        "Some changed lines are omitted from this patch.",
+        state.change,
+      );
+  }
+}
+
+/**
+ * @param {MountedDiffState} view
+ * @param {Record<string, unknown>} change
+ * @param {string} availability
+ * @param {string} reason
+ */
+function fileAvailability(view, change, availability, reason) {
+  return availability === "too_large"
+    ? patchLimitNotice(view, "diff-patch-refused", reason, change)
+    : el("div", "diff-availability", reason);
 }
 
 /**
@@ -4281,7 +4402,7 @@ function spliceDeferred(file, loaded, view) {
     availability === "deferred" ? DEFERRED_AGAIN_COPY : AVAILABILITY_COPY[availability];
   if (only && patch === undefined && reason) {
     // The server looked and has a reason: a file past the bound of one patch.
-    file.body.append(el("div", "diff-availability", reason));
+    file.body.append(fileAvailability(view, only, availability, reason));
     if (availability === "binary") {
       appendPdfCard(view, only, file.body);
     }
@@ -4290,7 +4411,11 @@ function spliceDeferred(file, loaded, view) {
   if (!only || patch === undefined) {
     return failDeferred(file, new Error("the comparison returned no hunks for this file"), view);
   }
-  if (/** @type {unknown[]} */ (patch.hunks).length === 0 && !view.canShowFull) {
+  if (
+    /** @type {unknown[]} */ (patch.hunks).length === 0 &&
+    !view.canShowFull &&
+    !patch.truncated
+  ) {
     file.body.append(el("div", "diff-availability", "No content changes."));
     return "none";
   }
@@ -4302,7 +4427,7 @@ function spliceDeferred(file, loaded, view) {
     view.unfold,
     gapSourceOf(view, file.revision),
   );
-  state.fullSource = fullSourceOf(view, state.gaps, only);
+  attachFileRecovery(view, state);
   if (!view.awaitingWidth) {
     renderFileBody(state, projectionOf(view));
   }
@@ -5275,14 +5400,14 @@ function renderFileSection(change, patch, context, view, draw) {
   }
   if (availability !== "ready" || patch === undefined) {
     const copy = AVAILABILITY_COPY[availability] || UNAVAILABLE_COPY;
-    body.append(el("div", "diff-availability", copy));
+    body.append(fileAvailability(view, change, availability, copy));
     if (availability === "binary") {
       appendPdfCard(view, change, body);
     }
     return section;
   }
   const hunks = /** @type {Record<string, unknown>[]} */ (patch.hunks);
-  if (hunks.length === 0 && !view.canShowFull) {
+  if (hunks.length === 0 && !view.canShowFull && !patch.truncated) {
     // A hydrated patch with no hunks is a metadata-only change (a chmod,
     // a pure rename): the bar already says everything it changes.
     body.append(el("div", "diff-availability", "No content changes."));
@@ -5302,7 +5427,7 @@ function renderFileSection(change, patch, context, view, draw) {
     view.unfold,
     gapSourceOf(view, context.revision),
   );
-  state.fullSource = fullSourceOf(view, state.gaps, change);
+  attachFileRecovery(view, state);
   view.files.push(state);
   if (!view.awaitingWidth) {
     renderFileBody(state, projectionOf(view));
@@ -5723,6 +5848,15 @@ export function mountDiffView(container, document_, api, options = {}) {
     api,
     "diffMount:projection",
     () => {
+      if (manifest.truncated) {
+        root.append(
+          patchLimitNotice(
+            view,
+            "diff-list-truncated",
+            "Some changed files are omitted from this list.",
+          ),
+        );
+      }
       for (const change of manifest.files) {
         const patch = patches[String(change.id)];
         const draw = estimatedTop < budget;
@@ -5731,9 +5865,6 @@ export function mountDiffView(container, document_, api, options = {}) {
           estimatedTop +=
             screen.barPx + bodyRows(change, patch, context, projectionOf(view)) * screen.rowPx;
         }
-      }
-      if (manifest.truncated) {
-        root.append(noticeEl("warning", "", "The change list is too long to show in full."));
       }
       view.spacer = el("div", "diff-end-spacer");
       root.append(view.spacer);
