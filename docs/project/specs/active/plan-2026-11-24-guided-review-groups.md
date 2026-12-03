@@ -175,8 +175,9 @@ A decision with an obvious reason needs no rationale line.
 
 **Addendum, 2026-11-25.** [Whole-Stack Review](plan-2026-11-24-stack-review.md)’s phase
 0 refines this recommendation: a guide has one step for each area of change and one for
-each concern with something to say, a concern of two steps or more is a group, and a
-concern of one step stays a step of its own, so no group holds a single step.
+each concern with something to say.
+Use standalone steps throughout a short guide.
+When using groups, put every step in a group.
 
 ## Phase 2: Rendered Documents in Steps (`mb-qgz1`)
 

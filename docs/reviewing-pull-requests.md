@@ -281,7 +281,8 @@ Keep a guide short: one step for each area of the change and one for each concer
 has something to say, such as the key decisions, open questions, and testing, each note
 one to three sentences and citing what a reviewer must read rather than every changed
 file, which Changes already lists.
-A group gathers two steps or more; a concern of one step stays a step of its own.
+Use standalone steps throughout a short guide.
+When using groups, put every step in a group.
 The [agent skill](../skills/metabrowser/SKILL.md) has the full recipe.
 
 The description is the guide’s overview.

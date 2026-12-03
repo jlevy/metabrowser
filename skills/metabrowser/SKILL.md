@@ -708,8 +708,9 @@ collection:
 ```
 ````
 
-A longer guide gathers each concern of two steps or more in a group, shown here with two
-steps in each; a concern of one step stays a step of its own between the groups:
+A longer guide can group its steps by concern.
+When using groups, put every step in a group.
+This example has two steps per group:
 
 ````markdown
 ```guided-review
@@ -750,7 +751,6 @@ collection:
 
 - A group is a `title`, an optional `note`, and its own `items`, which are steps only:
   groups do not nest, and an empty group is refused.
-  Steps outside a group may sit between groups.
   The page numbers the steps 1 to n through the groups, as `step` counts them.
 - Pin `merge_base` and `head` to the pull request’s comparison, which the route checks
   them against. When you open the pull request, Git gives the base its record will hold,
@@ -929,8 +929,8 @@ first step. Give it these groups and steps, in this order:
 | Testing and merging | One or two | Automated, agent-checked, and needs a person; the merge order, while a layer is open; deferred work with its tracker IDs | Tests, the plan |
 
 - Write ten to thirteen steps, as the table adds up to, and more only when the Documents
-  step splits. A group of one step stays a step of its own, whose title names its group,
-  as in a pull request’s guide.
+  step splits. Put every step in a group when using the groups in the table.
+  A short stack guide can use standalone steps throughout.
 - Keep each note to five lines, in the present tense, about the end state.
 - Cite at most three references a step, except in the layers step, which cites every
   layer; split the Documents step when its documents would pass three.
@@ -976,10 +976,12 @@ collection:
             - {pull: 811}
             - {pull: 812}
             - {pull: 813}
-    - title: "Testing and merging: what is covered, and the order"
-      note: The cache tests pin the snapshot, and the route's golden its answer. Merge #811, then #812, then #813.
-      references:
-        - {path: tests/test_cache.py}
+    - title: Testing and merging
+      items:
+        - title: Coverage and merge order
+          note: The cache tests pin the snapshot and the route's golden pins the response. Merge #811, then #812, then #813.
+          references:
+            - {path: tests/test_cache.py}
 ```
 ````
 

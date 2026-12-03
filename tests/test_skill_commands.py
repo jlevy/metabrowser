@@ -1090,6 +1090,10 @@ def skeleton_findings(text: str) -> list[str]:
             found.append(f"no note of the {name} skeleton keeps a list's lines")
         if (steps != guide.items) != grouped:
             found.append(f"the {name} skeleton {'has no' if grouped else 'has a'} group")
+        elif grouped and not all(
+            isinstance(item, guided_review.CollectionGroup) for item in guide.items
+        ):
+            found.append(f"the {name} skeleton mixes grouped and standalone steps")
     return found
 
 
@@ -1128,6 +1132,8 @@ def stack_skeleton_findings(text: str) -> list[str]:
         found.append("no note of the stack skeleton keeps a list's lines")
     if steps == guide.items:
         found.append("the stack skeleton has no group")
+    elif not all(isinstance(item, guided_review.CollectionGroup) for item in guide.items):
+        found.append("the stack skeleton mixes grouped and standalone steps")
     if not any(
         len(step.references) > 1 and all(reference.kind == "pull" for reference in step.references)
         for step in steps
@@ -1674,6 +1680,12 @@ def test_a_skeleton_the_page_refuses_fails(skill: str) -> None:
     # The grouped skeleton in the flat one's place shows no flat guide.
     flat, grouped = _SKELETON.findall(_section(skill, SKELETON_SECTION))
     assert skeleton_findings(_mutated(skill, flat, grouped)) == ["the flat skeleton has a group"]
+    # Keep the first group and promote the final group's children to standalone steps.
+    first, last = grouped.split(SKELETON_TESTING_GROUP)
+    mixed = first + "\n".join(line.removeprefix("    ") for line in last.split("\n"))
+    assert skeleton_findings(_mutated(skill, grouped, mixed)) == [
+        "the grouped skeleton mixes grouped and standalone steps"
+    ]
 
 
 # The stack skeleton's fence, and its layers step's last reference.
