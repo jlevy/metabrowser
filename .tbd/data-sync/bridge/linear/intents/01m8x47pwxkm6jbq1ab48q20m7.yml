@@ -1,0 +1,17 @@
+created_at: 2026-12-03T04:57:35.390Z
+ops:
+  - bead_id: is-01m8wygjyy5cnervnmx0vsah38
+    block: |-
+      ⟦tbd⟧
+      `mb-l3js` · epic · in_progress · P2
+      Spec: [plan-2026-12-02-documentation-refactor.md](https://github.com/jlevy/metabrowser/blob/codex/metabrowser-docs-refactor/docs/project/specs/active/plan-2026-12-02-documentation-refactor.md)
+      Children: 3 (0 ready)
+      Bead: `tbd show mb-l3js`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 2b7d50e9-ecd4-4afc-a1bc-0f4d72b95737
+    kind: splice_description
+provider: linear
+run_id: 01m8x47pwxkm6jbq1ab48q20m7
+type: in
