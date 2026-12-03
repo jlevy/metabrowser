@@ -5,6 +5,7 @@
 //
 //   node explorations/gui-demo/demo.mjs --check
 //   node explorations/gui-demo/demo.mjs NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]
+//   node explorations/gui-demo/demo.mjs --check-ui NAME [--setup] [--github live|cache]
 //   node explorations/gui-demo/demo.mjs --prepare NAME [-- PREPARE_ARGS...]
 //
 // `--check` dry-runs every named demo through vidtk, offline: each scenario, its target
@@ -32,7 +33,7 @@ import { keepRevealFiles, warmPullViews } from "./warm-pulls.mjs";
 
 /**
  * vidtk's command line: VIDTK_CLI, or the build of the submodule that `make vidtk` leaves.
- * Once vidtk is on npm it is a dev dependency, and this is its installed entry point.
+ * The submodule lets the demo adapter run the exact vidtk commit under development.
  */
 function vidtkEntry() {
   if (process.env.VIDTK_CLI) {
@@ -104,6 +105,9 @@ export const DEMOS = {
     about: "the longer walk through, in headless Chrome",
   },
 };
+
+/** @param {Demo} demo */
+const usesPulls = (demo) => demo.scenario === "quick.md" || demo.scenario === "walkthrough.md";
 
 /** The demo the README embeds: its scenario's `publish` settings name its set. */
 const README_DEMO = "quick-macos-frame";
@@ -276,11 +280,10 @@ async function unfilmed(demo, base, out, settings = []) {
 }
 
 /**
- * Fill the demo cache: run the demo's scenario once, unfilmed, from an empty cache with
- * the developer's signed-in `gh`, then keep the cache every take starts from.
+ * Run a Pulls scenario without filming, then keep the cache it populated from GitHub.
  * @param {string} name @param {Demo} demo
  */
-async function setup(name, demo) {
+async function setupPullCache(name, demo) {
   clearCache();
   const server = await startServer({ github: "live" });
   try {
@@ -298,10 +301,39 @@ async function setup(name, demo) {
 }
 
 /**
- * Make one demo: setup if needed, then `vidtk make` against a server on the kept cache.
- * @param {string} name @param {string[]} argv
+ * Capture the reference and the demo with the same scenario and settings. Leave the
+ * reference, take and audit together so the audit's timings can be checked in replay.
+ * @param {string} scenario @param {string[]} settings @param {string} out
+ * @param {NodeJS.ProcessEnv} env
  */
-async function make(name, argv) {
+async function checkUi(scenario, settings, out, env) {
+  const controls = path.join(out, "controls");
+  const take = path.join(out, "app.take");
+  const reference = await vidtk(["calibrate", scenario, ...settings, "--out", controls], { env });
+  if (reference.status !== 0) {
+    return reference.status;
+  }
+  const filmed = await vidtk(["take", scenario, ...settings, "--output", take], { env });
+  if (filmed.status !== 0 && !fs.existsSync(path.join(take, "track.jsonl"))) {
+    return filmed.status;
+  }
+  const audit = await vidtk(
+    ["audit", take, "--calibration", path.join(controls, "calibration.json"), "--json"],
+    { env, collect: true },
+  );
+  if (audit.stdout) {
+    const report = path.join(out, "audit.json");
+    fs.writeFileSync(report, audit.stdout);
+    console.log(`UI audit: ${report}`);
+  }
+  return filmed.status || audit.status;
+}
+
+/**
+ * Set up the app and run a demo or a UI check against the same warmed server.
+ * @param {string} name @param {string[]} argv @param {boolean} [inspectUi]
+ */
+async function make(name, argv, inspectUi = false) {
   const demo = DEMOS[name];
   if (demo === undefined) {
     throw new Error(`no demo "${name}"; the demos are ${Object.keys(DEMOS).join(", ")}`);
@@ -309,8 +341,12 @@ async function make(name, argv) {
   const dash = argv.indexOf("--");
   const ours = dash < 0 ? argv : argv.slice(0, dash);
   const passed = dash < 0 ? [] : argv.slice(dash + 1);
+  if (inspectUi && passed.length > 0) {
+    throw new Error("--check-ui uses the named demo's capture settings");
+  }
+  const pulls = usesPulls(demo);
   const githubAt = ours.indexOf("--github");
-  const github = githubAt < 0 ? "live" : ours[githubAt + 1];
+  const github = githubAt < 0 ? (pulls ? "live" : "cache") : ours[githubAt + 1];
   if (github !== "live" && github !== "cache") {
     throw new Error(`--github is live or cache, not "${github}"`);
   }
@@ -325,13 +361,22 @@ async function make(name, argv) {
   console.log(`corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`);
   const setupTrack = path.join(OUT, name, "setup", "track.jsonl");
   const preparePulls = demo.scenario === "quick.md";
-  if (ours.includes("--setup") || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache()) {
-    await setup(name, demo);
+  const setupRequested = ours.includes("--setup");
+  if (
+    pulls &&
+    (setupRequested || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache())
+  ) {
+    await setupPullCache(name, demo);
     restoreCache();
   }
   const server = await startServer({ github });
-  const out = path.join(OUT, name);
   try {
+    const demoOut = (inspectUi && process.env.METABROWSER_UI_CHECK_OUT) || path.join(OUT, name);
+    fs.mkdirSync(demoOut, { recursive: true });
+    const out = inspectUi ? fs.mkdtempSync(path.join(demoOut, "ui-check-")) : demoOut;
+    if (!pulls && setupRequested) {
+      await unfilmed(demo, server.base, path.join(out, "setup"));
+    }
     if (preparePulls) {
       // P opens the first real row after the UI groups stack members. That row can
       // differ from both setup's landing and the first record of the GitHub catalog.
@@ -339,7 +384,6 @@ async function make(name, argv) {
       await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
       await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
     }
-    fs.mkdirSync(out, { recursive: true });
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
     const served = {
       kind: "metabrowser.demo.server",
@@ -350,17 +394,17 @@ async function make(name, argv) {
     };
     fs.writeFileSync(path.join(out, "server.json"), `${JSON.stringify(served, null, 2)}\n`);
     console.log(`${name}: ${demo.about}; ${server.version} served at ${server.base}`);
+    const scenario = path.join(SCENARIOS, demo.scenario);
+    const settings = setFlags(demo.set);
+    const env = { ...process.env, METABROWSER_DEMO_URL: server.base };
+    if (inspectUi) {
+      console.log(`UI check: ${out}`);
+      process.exitCode = await checkUi(scenario, settings, out, env);
+      return;
+    }
     const { status } = await vidtk(
-      [
-        "make",
-        path.join(SCENARIOS, demo.scenario),
-        ...setFlags(demo.set),
-        ...demo.deliver,
-        "--out",
-        out,
-        ...passed,
-      ],
-      { env: { ...process.env, METABROWSER_DEMO_URL: server.base } },
+      ["make", scenario, ...settings, ...demo.deliver, "--out", out, ...passed],
+      { env },
     );
     process.exitCode = status;
   } finally {
@@ -642,6 +686,8 @@ try {
     process.exitCode = (await vidtk(argv.slice(1))).status;
   } else if (argv[0] === "--check") {
     await checkAll();
+  } else if (argv[0] === "--check-ui" && argv[1] !== undefined && !argv[1].startsWith("-")) {
+    await make(argv[1], argv.slice(2), true);
   } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
     const rest = argv.slice(2);
     await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
@@ -658,7 +704,8 @@ try {
         `       --release | --check-release | --prune [--confirm] |
 ` +
         `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
-        `demos: ${Object.keys(DEMOS).join(", ")}`,
+        `demos: ${Object.keys(DEMOS).join(", ")}\n` +
+        `UI check: demo.mjs --check-ui NAME [--setup] [--github live|cache]`,
     );
   } else {
     await make(argv[0], argv.slice(1));

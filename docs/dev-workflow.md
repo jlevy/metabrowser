@@ -270,9 +270,10 @@ The scenarios, the target map, the corpus and demo home a take serves, and the l
 demos are Metabrowser’s own, in
 [explorations/gui-demo](../explorations/gui-demo/README.md).
 
-Until vidtk is released on npm it is a Git submodule at `vendor/vidtk`, so a demo here
-is made with the newest vidtk code, fixes not yet merged included.
-`git submodule status vendor/vidtk` names the pinned commit.
+The `vendor/vidtk` submodule pins the version used by the demo targets.
+You can also check out a vidtk change there and test it with Metabrowser before either
+repository merges its changes.
+`git submodule status vendor/vidtk` shows the checked-out revision.
 
 ```shell
 # Check every demo's scenario, and the README's demo block against its declaration,
@@ -295,6 +296,34 @@ Clone with `--recurse-submodules`, or let the first demo target check it out.
 It never moves a checkout that is there, so a fix made inside the submodule is built as
 it stands. vidtk’s own commands run as `node explorations/gui-demo/demo.mjs --vidtk`,
 such as `doctor`, `schema`, and `settings`.
+
+### Checking UI Smoothness
+
+```shell
+make demo-check-ui DEMO=transitions-chrome
+make demo-check-ui DEMO=transitions-macos
+```
+
+The transition scenario opens and closes the command palette and shows and hides the
+navigation pane. The UI check runs the regular demo setup, records vidtk’s motion and
+blank controls, then captures the scenario with the same settings.
+It prints the directory under `attic/gui-demo/DEMO/` containing
+`controls/calibration.json`, `app.take/`, and `audit.json`. Set
+`METABROWSER_UI_CHECK_OUT` to put these runs on another volume.
+Native captures write frames as they arrive and can stop if the output volume falls
+behind.
+
+Check `calibration.matched` before interpreting `metrics.steps`. When it is false, read
+the reasons and use the raw observations to guide replay.
+Review first change, settle time, frame gaps, blanks, and flashes alongside the frames
+and the final UI:
+
+```shell
+node explorations/gui-demo/demo.mjs --vidtk serve path/to/app.take
+```
+
+See [vidtk’s GUI guide](https://github.com/jlevy/vidtk/blob/main/docs/guide/gui.md) for
+how to interpret the frame observations.
 
 ### Fixing vidtk Through the Submodule
 
@@ -323,8 +352,7 @@ it can change, not by the dry run alone:
 2. `make demo-check` rebuilds vidtk and dry-runs every demo.
 3. Make the demos the move can change, at least `make demo DEMO=quick-macos-frame` and
    `make demo DEMO=transitions-chrome`, and read each one’s checks.
-   The first take after a cache is cleared runs the setup first, against GitHub, so it
-   takes minutes longer.
+   A Pulls demo fills an empty cache using live GitHub.
 4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
    each take passed.
 
