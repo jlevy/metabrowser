@@ -74,6 +74,9 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+- [Setup, Doctor, and agent troubleshooting](specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md):
+  native Setup, capabilities and remedies in Doctor, an agent handoff, and in-app
+  browsing of logs and built-in plugins
 - [Repository cache cleanup](specs/active/plan-2026-12-01-cache-cleanup-cli.md): report
   cache size and recorded age, preview selected removals, and clean an idle cache from
   the CLI.

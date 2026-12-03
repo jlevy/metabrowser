@@ -2,6 +2,19 @@ import AppKit
 import ShellCore
 import SwiftUI
 
+/// An explicit recovery action bound to the original diagnostic location.
+struct DiagnosticRecovery {
+    let location: URL
+    private let revealInFinder: (URL) -> Void
+
+    init(location: URL, revealInFinder: @escaping (URL) -> Void) {
+        self.location = location
+        self.revealInFinder = revealInFinder
+    }
+
+    func reveal() { revealInFinder(location) }
+}
+
 /// What a folder window shows in place of the page (`WindowPhase`).
 @Observable final class WindowStatus {
     var phase: WindowPhase = .starting
@@ -10,6 +23,13 @@ import SwiftUI
     /// While a repository starts: what its server says it is doing, such as how far its
     /// clone has got (`ServerSupervisor.startProgress`).
     var progress: StartProgress?
+    /// Only an app-owned diagnostic browse carries its original location for recovery.
+    var diagnosticRecovery: DiagnosticRecovery?
+
+    var finderRecovery: DiagnosticRecovery? {
+        guard case .failed = phase else { return nil }
+        return diagnosticRecovery
+    }
 }
 
 struct StatusView: View {
@@ -17,7 +37,7 @@ struct StatusView: View {
     let folderPath: String
     let status: WindowStatus
     let retry: () -> Void
-    let revealServerLog: () -> Void
+    let openServerLog: () -> Void
     let showSettings: () -> Void
 
     var body: some View {
@@ -31,7 +51,8 @@ struct StatusView: View {
             case .failed(let failure):
                 FailureView(
                     folderName: folderName, folderPath: folderPath, failure: failure, retry: retry,
-                    revealServerLog: revealServerLog, showSettings: showSettings)
+                    openServerLog: openServerLog, showSettings: showSettings,
+                    finderRecovery: status.finderRecovery)
             case .waitingForSelection:
                 VStack(spacing: 12) {
                     Text("Metabrowser opens \(folderName) when you bring it forward.").font(.headline)
@@ -99,8 +120,9 @@ private struct FailureView: View {
     let folderPath: String
     let failure: ServerFailure
     let retry: () -> Void
-    let revealServerLog: () -> Void
+    let openServerLog: () -> Void
     let showSettings: () -> Void
+    let finderRecovery: DiagnosticRecovery?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -129,9 +151,20 @@ private struct FailureView: View {
                         NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
                     }
                 }
-                Button("Reveal Server Log", action: revealServerLog)
+                Button("Open Server Log", action: openServerLog)
                 Spacer()
-                Button("Runtime Settings…", action: showSettings)
+                Button("Setup…", action: showSettings)
+            }
+            if let finderRecovery {
+                Text("You can reveal this diagnostic in Finder while repairing metab.")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Text(finderRecovery.location.path(percentEncoded: false))
+                        .font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Reveal in Finder", action: finderRecovery.reveal)
+                }
             }
         }
         .padding(28)
@@ -165,7 +198,7 @@ private struct GitHubFailureDetails: View {
     }
 }
 
-/// The server's newest lines, scrolled to the end; Reveal Server Log shows the rest.
+/// The server's newest lines, scrolled to the end; Open Server Log shows the rest.
 private struct RecentOutput: View {
     let lines: [String]
 

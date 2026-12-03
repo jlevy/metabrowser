@@ -4,10 +4,8 @@ import SwiftUI
 
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
 enum SettingsTab: Int, CaseIterable {
-    /// Last-session restoration and external link previews.
-    case general
-    /// The `metab` in use, how it was found, and the search for another.
-    case runtime
+    /// Runtime selection, discovery, logs, and window preferences.
+    case setup
     /// The plugins a new server discovers with that `metab`.
     case plugins
     /// The report of `metab --doctor --json`, which Help > Check Setup… also shows.
@@ -15,8 +13,7 @@ enum SettingsTab: Int, CaseIterable {
 
     var label: String {
         switch self {
-        case .general: "General"
-        case .runtime: "Runtime"
+        case .setup: "Setup"
         case .plugins: "Plugins"
         case .checkSetup: "Check Setup"
         }
@@ -26,23 +23,23 @@ enum SettingsTab: Int, CaseIterable {
     /// decorative and says nothing to assistive apps.
     var image: NSImage? {
         switch self {
-        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        case .runtime: NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        case .setup: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         case .plugins: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
         case .checkSetup: NSImage(systemSymbolName: "stethoscope", accessibilityDescription: nil)
         }
     }
-
-    /// Every pane's width, so the window keeps its width from tab to tab, as the system's
-    /// own settings windows do, and only its height follows the pane.
-    static let width: CGFloat = 660
 }
 
 /// The Settings window: a toolbar of tabs, one per `SettingsTab`, as macOS's own settings
-/// windows have. `NSTabViewController` sizes the window to each pane's ideal size when
-/// its tab is chosen, keeping the top edge, and again when the pane shown grows or shrinks
-/// (`NSHostingController.sizingOptions`).
+/// windows have. AppKit owns the viewport; changing a pane or its contents keeps the
+/// size the reader chose, and each pane owns its scrolling.
 final class SettingsWindowController: NSWindowController {
+    /// A little more room for paths than the original preference window. The minimum
+    /// fits the native toolbar and the run/copy/report/help actions without crowding;
+    /// the body scrolls at that height (`SettingsWindowTests`).
+    static let initialContentSize = NSSize(width: 760, height: 600)
+    static let minimumContentSize = NSSize(width: 600, height: 380)
+
     private let tabs = SettingsTabsController()
 
     /// A pane came on screen: its tab was chosen. `show(_:)` calls it too, for the pane it
@@ -51,16 +48,20 @@ final class SettingsWindowController: NSWindowController {
 
     init(
         runtime: RuntimeModel, runtimeActions: RuntimeActions, plugins: PluginListModel,
-        checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions
+        checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions,
+        openBuiltinPlugins: @escaping (URL) -> Void
     ) {
         tabs.tabStyle = .toolbar
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
-                case .general: Self.pane(GeneralSettingsView())
-                case .runtime: Self.pane(RuntimeView(model: runtime, actions: runtimeActions))
-                case .plugins: Self.pane(PluginsView(runtime: runtime, model: plugins))
-                case .checkSetup: Self.pane(CheckSetupView(model: checkSetup, actions: checkSetupActions))
+                case .setup: Self.pane(RuntimeView(model: runtime, actions: runtimeActions))
+                case .plugins:
+                    Self.pane(PluginsView(runtime: runtime, model: plugins, openBuiltinPlugins: openBuiltinPlugins))
+                case .checkSetup:
+                    Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
+                        tabs?.selectedTabViewItemIndex = SettingsTab.setup.rawValue
+                    }))
                 }
             // The window's title names the pane shown, as in the system's settings windows.
             pane.title = tab.label
@@ -70,8 +71,10 @@ final class SettingsWindowController: NSWindowController {
             tabs.addTabViewItem(item)
         }
         let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.toolbarStyle = .preference
+        window.contentMinSize = Self.minimumContentSize
+        window.setContentSize(Self.initialContentSize)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         tabs.didSelect = { [weak self] index in
@@ -84,7 +87,7 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError("unused") }
 
     /// The pane on screen, or the one the window shows when it next opens.
-    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .general }
+    var selected: SettingsTab { SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .setup }
 
     private var placed = false
 
@@ -105,23 +108,31 @@ final class SettingsWindowController: NSWindowController {
 
     private static func pane(_ view: some View) -> NSViewController {
         let hosting = NSHostingController(rootView: view)
-        hosting.sizingOptions = .preferredContentSize
+        // A report or a newly chosen tab changes its contents, never the window size.
+        hosting.sizingOptions = []
         return hosting
     }
 
-    /// Centers the window, the first time it shows, as if it showed its tallest pane, Check
-    /// Setup, whose height is fixed: the window grows and shrinks from its top edge, so
-    /// every pane then fits on the screen it opened on. It runs once the window is on screen
-    /// and before it draws, when its title bar and toolbar have their heights.
-    private static func place(_ window: NSWindow) {
-        guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else {
+    /// Sizes and centers the first presentation after AppKit has installed the toolbar.
+    /// A small display takes precedence over the usual minimum; later shows keep the
+    /// reader's frame, without adding a persisted preference.
+    static func place(_ window: NSWindow, within visible: NSRect? = nil) {
+        guard let visible = visible ?? (window.screen ?? NSScreen.main)?.visibleFrame else {
             window.center()
             return
         }
-        let chrome = window.frame.height - window.contentLayoutRect.height
-        let tallest = chrome + CheckSetupView.height
-        let top = min(visible.maxY, visible.midY + tallest / 2)
-        window.setFrameTopLeftPoint(NSPoint(x: visible.midX - window.frame.width / 2, y: top))
+        let chrome = NSSize(
+            width: window.frame.width - window.contentLayoutRect.width,
+            height: window.frame.height - window.contentLayoutRect.height)
+        window.contentMinSize = NSSize(
+            width: min(minimumContentSize.width, max(0, visible.width - chrome.width)),
+            height: min(minimumContentSize.height, max(0, visible.height - chrome.height)))
+        let size = NSSize(
+            width: min(initialContentSize.width + chrome.width, visible.width),
+            height: min(initialContentSize.height + chrome.height, visible.height))
+        window.setFrame(NSRect(
+            x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
+            width: size.width, height: size.height), display: false)
     }
 }
 
@@ -133,14 +144,5 @@ private final class SettingsTabsController: NSTabViewController {
         super.tabView(tabView, didSelect: tabViewItem)
         guard let tabViewItem else { return }
         didSelect(tabView.indexOfTabViewItem(tabViewItem))
-    }
-}
-
-/// Settings > General.
-struct GeneralSettingsView: View {
-    var body: some View {
-        WindowPreferencesView()
-            .padding(20)
-            .frame(width: SettingsTab.width, alignment: .leading)
     }
 }

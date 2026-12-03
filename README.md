@@ -82,7 +82,7 @@ Check [release status](docs/installation.md#release-status) for availability.
 Follow the [preview build and first launch](docs/installation.md#the-macos-app) to build
 the app from source.
 The app can use the published CLI installed under [Installation](#installation).
-To use the checkout’s `.venv/bin/metab`, select it in **Settings > Runtime > Choose
+To use the checkout’s `.venv/bin/metab`, select it in **Settings > Setup > Choose
 metab…**. After a CLI upgrade, choose **Refresh** and restart any servers the app offers
 to restart. **Help > Check Setup…** checks the runtime and tools the app actually uses.
 See [Choosing a metab](docs/macos-app.md#choosing-a-metab) if the app rejects an

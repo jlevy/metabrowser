@@ -14,6 +14,8 @@ public nonisolated enum ProjectLinks {
 
     public static var readme: URL { readmeSection("readme") }
     public static var installationGuide: URL { readmeSection("installation") }
+    public static let setupHelp = URL(
+        string: "https://github.com/jlevy/metabrowser/blob/main/docs/installation.md#diagnose-your-setup")!
 
     private static func readmeSection(_ fragment: String) -> URL {
         var components = URLComponents(url: repository, resolvingAgainstBaseURL: false)
