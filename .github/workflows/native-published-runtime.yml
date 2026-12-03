@@ -1,0 +1,181 @@
+name: Native published-runtime qualification
+
+# Diagnostic branch only. Change QUALIFICATION to RUN only when dispatch is approved;
+# this workflow neither changes that checkout nor publishes or signs an app.
+on:
+  push:
+    branches: [codex/native-published-runtime-qualification]
+    paths:
+      - .github/workflows/native-published-runtime.yml
+      - .github/native-published-runtime.py
+      - .github/native-published-runtime.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-published-runtime-qualification
+  cancel-in-progress: false
+
+env:
+  NATIVE_SOURCE: 3eedb367ecd65fbc627ea12c8cc20c9fa8e69093
+  QUALIFICATION: HOLD
+  UV_EXCLUDE_NEWER: "14 days"
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/codex/native-published-runtime-qualification'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Require an approved exact source
+        run: '[[ "$NATIVE_SOURCE" =~ ^[0-9a-f]{40}$ && "$QUALIFICATION" == RUN ]]'
+
+      - name: Checkout diagnostic inputs
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          path: orchestration
+          sparse-checkout: .github
+
+      - name: Checkout exact native candidate
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ env.NATIVE_SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+
+      - name: Create private runtime and evidence directories
+        run: |
+          umask 077
+          qualification="$HOME/native-runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$qualification"
+          mkdir "$qualification/tmp" "$qualification/evidence"
+          {
+            echo "QUALIFICATION_ROOT=$qualification"
+            echo "EVIDENCE_DIR=$qualification/evidence"
+            echo "SOURCE_ROOT=$GITHUB_WORKSPACE/source"
+            echo "TMPDIR=$qualification/tmp"
+            echo "CARGO_TARGET_DIR=$qualification/cargo"
+            echo "UV_CACHE_DIR=$qualification/uv-cache"
+            echo "UV_PYTHON_INSTALL_DIR=$qualification/python"
+            echo "UV_TOOL_DIR=$qualification/tools"
+            echo "UV_TOOL_BIN_DIR=$qualification/bin"
+            echo "METABROWSER_SHELL_TEST_METAB=$qualification/tools/metabrowser/bin/metab"
+            echo "METABROWSER_CONFIG_DIR=$qualification/config"
+            echo "METABROWSER_CACHE_DIR=$qualification/cache"
+            echo "METABROWSER_STATE_DIR=$qualification/state"
+            echo "METABROWSER_RECORD_RECENT=0"
+            echo "METABROWSER_DOCTOR_APP=$qualification/Metabrowser.app"
+            echo "PYTEST_ADDOPTS=-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+          } >> "$GITHUB_ENV"
+
+      - name: Select stock native Xcode
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          sw_vers
+          xcodebuild -version
+          swift --version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
+
+      - name: Install pinned uv
+        working-directory: source
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: "0.11.26"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install pinned Node
+        working-directory: source
+        run: bash devtools/install_node.sh 24.18.0
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+
+      - name: Attest source and download the approved PyPI wheel
+        run: |
+          uv --no-config python install 3.13
+          uv --no-config run --no-project --python 3.13 python \
+            orchestration/.github/native-published-runtime.py download
+
+      - name: Install published CLI with its YAML accelerator
+        run: |
+          uv --config-file "$QUALIFICATION_ROOT/release-uv.toml" tool install --python 3.13 \
+            "metabrowser[yaml-accelerator] @ file://$EVIDENCE_DIR/metabrowser-0.16.0-py3-none-any.whl" \
+            2>&1 | tee "$EVIDENCE_DIR/runtime-install.log"
+          uv --no-config run --no-project --no-sync \
+            --python "$QUALIFICATION_ROOT/tools/metabrowser/bin/python" python \
+            orchestration/.github/native-published-runtime.py inspect
+
+      - name: Install candidate test dependencies from its locks
+        working-directory: source
+        run: make install
+
+      - name: Probe every command consumed by the candidate app
+        working-directory: source
+        run: |
+          uv --config-file uv.toml run --frozen python -m devtools.check_app_contract \
+            accepts "$METABROWSER_SHELL_TEST_METAB" 2>&1 | tee "$EVIDENCE_DIR/accepted-app-contract.log"
+
+      - name: Run native unit, shell, live, and script tests against published CLI
+        working-directory: source
+        run: |
+          "$METABROWSER_SHELL_TEST_METAB" --version
+          make macos-test 2>&1 | tee "$EVIDENCE_DIR/macos-test.log"
+          for suite in LiveMetabTests AppContractTests ExecutableTrustTests; do
+            grep -qF "Suite $suite passed" "$EVIDENCE_DIR/macos-test.log"
+          done
+          if grep -E 'Suite .* skipped|Test .* skipped' "$EVIDENCE_DIR/macos-test.log"; then
+            echo "::error::Native qualification unexpectedly skipped tests"
+            exit 1
+          fi
+
+      - name: Exercise native readers with actual published Doctor and plugin answers
+        working-directory: source/apps/macos
+        run: |
+          bin="$(swift build --show-bin-path)"
+          objects=()
+          while IFS= read -r object; do objects+=("$object"); done < <(find "$bin/ShellCore.build" -name '*.o' -type f | sort)
+          test "${#objects[@]}" -gt 0
+          swiftc -parse-as-library -I "$bin/Modules" "${objects[@]}" \
+            "$GITHUB_WORKSPACE/orchestration/.github/native-published-runtime.swift" \
+            -o "$QUALIFICATION_ROOT/native-contract-probe"
+          "$QUALIFICATION_ROOT/native-contract-probe" | tee "$EVIDENCE_DIR/native-contract-probe.json"
+
+      - name: Confirm the native source stayed unchanged
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$NATIVE_SOURCE"
+          git diff --exit-code
+          git diff --cached --exit-code
+          printf '%s\n' "$NATIVE_SOURCE" > "$EVIDENCE_DIR/qualified-native-source.txt"
+
+      - name: Digest evidence
+        if: always() && env.EVIDENCE_DIR != ''
+        run: |
+          cd "$EVIDENCE_DIR"
+          find . -type f ! -name SHA256SUMS -print | sort | while IFS= read -r file; do
+            shasum -a 256 "$file"
+          done > SHA256SUMS
+
+      - name: Retain qualification evidence
+        if: always() && env.EVIDENCE_DIR != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-published-0160-${{ env.NATIVE_SOURCE }}
+          path: ${{ env.EVIDENCE_DIR }}
+          if-no-files-found: error
+          retention-days: 30
