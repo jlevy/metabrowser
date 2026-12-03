@@ -20,13 +20,27 @@ folder, which opens in your web browser:
 uvx metabrowser@latest .
 ```
 
-[Install `metab`](docs/guide-installation.md#install-metab) to open a file, folder, or
-GitHub pull request directly.
+[Install `metab`](docs/guide-installation.md#install-metab) for everyday use:
 
 ```shell
 metab ~/notes/todo.md
+metab --doctor
+```
+
+Local files need no GitHub account.
+For Git history and public repository URLs, install Git.
+For private GitHub URLs or fresh pull-request data, also install
+[GitHub CLI and sign in](docs/guide-installation.md#git-and-github-setup), then open the
+pull request:
+
+```shell
 metab https://github.com/owner/repo/pull/123
 ```
+
+Run `metab --help` for commands and `metab --help-topic installation` for setup help
+bundled with your build.
+The Mac app and agent skill are optional ways to use the same CLI; start with the
+browser before setting them up.
 
 ![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
 

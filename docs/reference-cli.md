@@ -15,6 +15,13 @@ the browser would show.
 `metab --help` lists every option of the build you have, with its defaults.
 This guide says what each mode and option is for.
 
+For a first run, follow [Installation](guide-installation.md), also available as
+`metab --help-topic installation`. Local files need no Git or GitHub account; Git
+history and public repository clones need Git.
+Private GitHub URLs and fresh pull-request data also need GitHub CLI (`gh`) signed in
+with access to the repository.
+Use `metab --doctor` to check the installation and the tools it finds.
+
 ## The Shape of a Command
 
 ```shell
@@ -280,6 +287,9 @@ fetch brings it.
 
 Public repositories are cloned anonymously, and a private one opens once `gh` is signed
 in to an account that can read it.
+Use [Git and GitHub Setup](guide-installation.md#git-and-github-setup) for installation
+and sign-in. Metabrowser’s GitHub cache transport uses HTTPS and `gh` credentials,
+independently of SSH keys or your ordinary Git credential helpers.
 GitHub-specific failures, private repositories, and large repositories are in
 [reviewing pull requests](reference-plugin-github.md#offline-and-cached-reading).
 
