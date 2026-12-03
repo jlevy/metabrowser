@@ -3,9 +3,9 @@ type: is
 id: is-01m8whethyp5hg8whghmq0ry0v
 title: Bound pull record transport and reconcile unread refresh acknowledgements
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-02-operational-logging-and-status.md
 delegate: codex@spud10
 labels: []
@@ -13,11 +13,15 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
-review: pending
-review_changed_at: 2026-12-02T23:48:59.954Z
+review: null
+review_changed_at: 2026-12-03T01:11:30.365Z
 created_at: 2026-12-02T23:29:25.545Z
-updated_at: 2026-12-02T23:48:59.954Z
+updated_at: 2026-12-03T01:11:30.365Z
 started_at: 2026-12-02T23:29:27.146Z
+closed_at: 2026-12-03T01:11:30.365Z
+close_reason: null
+resolution: null
+duplicate_of: null
 ---
 The pull detail controller retains a poll and suppresses new reads while a refresh acknowledgement is outstanding. Give the owned page record a transport deadline sized for its intentional full/core waits and bounded record body. When a refresh acknowledgement is lost, release the active state and reconcile the authoritative pull record before another attempt. Preserve the operation origin, current content, and separately owned comparison work.
 
