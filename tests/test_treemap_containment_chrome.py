@@ -109,6 +109,11 @@ def _contained(reading: dict[str, Any], label: str, *, small: bool) -> None:
     # sample. Wide maps expose full strokes from multiple families in both themes.
     if not small:
         assert reading["iconColorsSampled"] > 0 and reading["iconTones"] >= 2, (label, reading)
+        for swatch in reading["iconSwatches"]:
+            assert swatch["svgPixel"] == swatch["bitmapPixel"] == [*swatch["direct"], 255], (
+                label,
+                swatch,
+            )
     assert reading["wrongIconColors"] == [], (label, reading)
     assert reading["sampled"] >= 20, (label, reading)
     assert reading["wrongFill"] == 0, (label, reading)
