@@ -19,7 +19,7 @@ concurrency:
 
 env:
   NATIVE_SOURCE: 3eedb367ecd65fbc627ea12c8cc20c9fa8e69093
-  QUALIFICATION: HOLD
+  QUALIFICATION: RUN
   UV_EXCLUDE_NEWER: "14 days"
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
 
@@ -56,12 +56,15 @@ jobs:
           umask 077
           qualification="$HOME/native-runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir "$qualification"
-          mkdir "$qualification/tmp" "$qualification/evidence"
+          mkdir "$qualification/evidence"
+          # Runtime discovery rejects world-writable ancestors, while test fixtures
+          # beneath HOME gain display-path abbreviations. Keep these roots separate.
+          test_temporary="$(mktemp -d /private/tmp/mb-native-qualification.XXXXXXXX)"
           {
             echo "QUALIFICATION_ROOT=$qualification"
             echo "EVIDENCE_DIR=$qualification/evidence"
             echo "SOURCE_ROOT=$GITHUB_WORKSPACE/source"
-            echo "TMPDIR=$qualification/tmp"
+            echo "TMPDIR=$test_temporary"
             echo "CARGO_TARGET_DIR=$qualification/cargo"
             echo "UV_CACHE_DIR=$qualification/uv-cache"
             echo "UV_PYTHON_INSTALL_DIR=$qualification/python"
