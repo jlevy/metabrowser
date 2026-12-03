@@ -5,7 +5,7 @@ title: Share transient change highlighting across Files and Pulls
 kind: feature
 status: in_progress
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -14,8 +14,10 @@ dependencies:
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: pending
+review_changed_at: 2026-12-03T08:09:35.405Z
 created_at: 2026-12-03T07:37:21.871Z
-updated_at: 2026-12-03T07:56:26.940Z
+updated_at: 2026-12-03T08:09:35.405Z
 started_at: 2026-12-03T07:39:10.663Z
 ---
 Use one reusable live-change affordance for Files and Pulls. Briefly highlight visible pull request data changes from live or manual refresh, including updates to existing items. Preserve reading position. Cover additions, removals and meaningful updates, repeated identical data, initial load and reduced motion.
