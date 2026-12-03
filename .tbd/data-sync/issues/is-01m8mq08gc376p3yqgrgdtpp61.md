@@ -5,12 +5,30 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 12
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/990
     at: 2026-11-30T21:12:45.734Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1000
+    at: 2026-12-03T02:09:08.643Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1029
+    at: 2026-12-03T02:09:08.644Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46999845181
+    at: 2026-12-03T02:09:09.338Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/46999845225
+    at: 2026-12-03T02:09:09.339Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47008925217
+    at: 2026-12-03T02:09:09.339Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47008925055
+    at: 2026-12-03T02:09:09.339Z
 delegate: codex@spud10
 labels:
   - release
@@ -24,7 +42,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T01:08:06.093Z
+updated_at: 2026-12-03T02:09:09.339Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -40,3 +58,50 @@ PR #990 subsequently merged the CLI 0.15.0 floor and distinct native release not
 2026-12-01 readiness audit. Main records released CLI 0.15.0 after PR #990. Prepare the signed app on the next published CLI from mb-a32r. Setup #1000 and its resizable Settings follow-up are in the stabilization queue. The first release uses local signing and notarization. Finish the signing prerequisites, repository release controls, exact source approval, and the signed draft download and launch checks. CI signing and the Homebrew cask follow the first release.
 
 Native readiness refreshed on December 2: see mb-1d8p for the canonical offline signing report, exact CI development artifact digest/source and reproducible post-publication CLI 0.16.0 qualification plan. Actual owner prerequisites remain O1–O3/O5 (mb-21t6), suitable host conditions/WebKit (mb-0msg/mb-76nv), and clean-account draft download checks (mb-5fp7). Doctor #1000 is exact green; resize/path child #1029 is formally stacked in #1030 and awaiting its new exact checks. No floor, tag, credential, live app or global CLI changes.
+
+### Native readiness update, December 3, 2026 UTC
+
+This dated update supersedes earlier statements that #1000 has unresolved conflicts or
+that #1029 awaits hosted verification; earlier evidence remains historical.
+
+- Setup and Doctor PR #1000 is independently reviewed at exact head
+  b254b186fbefe50199b834ea6caeca0c4ae6f271. Primary CI succeeded:
+  https://github.com/jlevy/metabrowser/actions/runs/46999845181 . Native CI succeeded:
+  https://github.com/jlevy/metabrowser/actions/runs/46999845225 .
+- Focused Settings resize/path PR #1029 is independently reviewed at exact head
+  64ce97941e7b44c0e43825db6b160d136ac45c7e, above the unchanged #1000 parent in formal
+  stack #1030. Exact primary and combined-stack CI succeeded:
+  https://github.com/jlevy/metabrowser/actions/runs/47008925217 . Native CI succeeded:
+  https://github.com/jlevy/metabrowser/actions/runs/47008925055 . The native run passed
+  881 Swift tests, app and DMG builds, an ad hoc release rehearsal, and both downloader
+  image checks. A single targeted retry of the documented mb-y7lw tooltip-row flake
+  passed without source or assertion changes.
+
+The provisional public notes are
+`.bench/cli-0160-release/native-first-release-notes-preview.md`, an ignored preparation
+file, not committed release notes.
+They describe the app version 0.1.0 separately from the CLI history and make CLI 0.16.0
+contingent on publication and qualification.
+The current CLI candidate source is 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7. At this
+update v0.16.0 is not published, and the committed native minimum remains 0.15.0. These
+green native workflows use the checkout runtime; they do not qualify an eventual
+published 0.16.0 installation.
+After publication, record the wheel/runtime identity and qualify the exact approved
+native source against that installed CLI before changing the native minimum and final
+notes together.
+
+Remaining release gates stay separate from this green source scope: owner O1–O3/O5 in
+`apps/macos/README.md` (dedicated release keychain and valid nonexportable Developer ID
+identity, reviewed G2 intermediate, notary profile, immutable releases and tag
+protection; mb-21t6), suitable host conditions and the WebKit gate (mb-0msg/mb-76nv),
+and the signed draft/clean-account download matrix (mb-5fp7). The owner approves the
+exact release source and notes, unlocks the release keychain for the authorized signing
+session, and validates the signed/notarized/stapled app and image.
+Preserve the approved signed bytes and digest; run the draft download checks with the
+expected Team ID, owner LAUNCH=1, and a browser download plus offline first launch on a
+clean account or VM. Record the final checksum/notes approval before publication.
+CI signing and the cask remain later work.
+
+This reconciliation updates bead notes and refs only.
+Public source, the user app, PRs, signing credentials, and release state are unchanged
+by this work.
