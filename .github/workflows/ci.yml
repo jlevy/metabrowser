@@ -411,10 +411,9 @@ jobs:
     # skip into a failure and fails when a different Git answers, so the job cannot
     # pass by testing nothing. Pins and review: SUPPLY-CHAIN-SECURITY.md.
     #
-    # A push to main, and a pull request while main is red, build all three (the plan
-    # job's ADMITTED_GITS). A pull request while main is green builds the lowest alone,
-    # which is the floor, and runs its tests in two parts of whole files (admitted-gits
-    # and admitted-git-shards).
+    # A push to main and a pull request while main is red cover all admitted releases.
+    # A pull request while main is green covers the lowest alone. Both paths use
+    # the same whole-file partition for each release.
     needs: plan
     name: admitted-git (${{ matrix.git }}, ${{ matrix.shard }})
     strategy:
