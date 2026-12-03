@@ -17,7 +17,7 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
     adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo"
     copied = tmp_path / "explorations" / "gui-demo"
     copied.mkdir(parents=True)
-    for name in ("demo.mjs", "corpus.mjs"):
+    for name in ("demo.mjs", "corpus.mjs", "warm-pulls.mjs"):
         shutil.copyfile(adapter / name, copied / name)
     env = os.environ.copy()
     env.pop("VIDTK_CLI", None)
@@ -98,3 +98,43 @@ def test_demo_corpus_recovers_unborn_checkout_and_dates_files(tmp_path: Path) ->
     assert second == {**first, "created": False}
     assert run_git(corpus, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
     assert int((corpus / "explorations" / "gui-demo" / "corpus.mjs").stat().st_mtime) == stamp
+
+
+def test_quick_demo_rehearses_opened_pull_windows_and_local_renders(tmp_path: Path) -> None:
+    require_node()
+    module = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "warm-pulls.mjs"
+    prefix = "/api/plugin/github/"
+    reads = [
+        "pull-files-summary?numbers=974,977,978",
+        "pull-files-summary?numbers=51,52",
+        "pull?number=51&warm=1",
+        "pull?number=974",
+        "guided-review?number=974&step=1",
+        "guided-review?number=974&step=1",
+        "pull-markdown?number=974&part=body",
+    ]
+    events = [{"kind": "request", "method": "GET", "status": 200, "url": prefix + r} for r in reads]
+    events.append({**events[-1], "url": "https://elsewhere.invalid" + events[-1]["url"]})
+    events.append({**events[-1], "url": prefix + "pull?number=12", "status": 404})
+    track = tmp_path / "track.jsonl"
+    track.write_text("\n".join(json.dumps(e) for e in events))
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "const {pullFixtures}=await import(process.argv[1]); "
+            "console.log(JSON.stringify(Object.fromEntries(Object.entries(pullFixtures(process.argv[2]))"
+            ".map(([key,values])=>[key,[...values]]))));",
+            module.as_uri(),
+            str(track),
+        ],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    assert json.loads(result.stdout) == {
+        "opened": [974],
+        "reveals": [prefix + reads[0]],
+        "renders": [prefix + reads[4], prefix + reads[6]],
+    }

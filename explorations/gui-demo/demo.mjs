@@ -28,6 +28,7 @@ import {
   restoreCache,
   startServer,
 } from "./corpus.mjs";
+import { keepRevealFiles, warmPullViews } from "./warm-pulls.mjs";
 
 /**
  * vidtk's command line: VIDTK_CLI, or the build of the submodule that `make vidtk` leaves.
@@ -255,6 +256,9 @@ async function setup(name, demo) {
       throw new Error(`the setup run failed (vidtk exited ${status}), so no cache was kept`);
     }
     await laneIdle(server.base);
+    if (demo.scenario === "quick.md") {
+      await keepRevealFiles(server.base, path.join(OUT, name, "setup", "track.jsonl"));
+    }
   } finally {
     await server.stop();
   }
@@ -288,13 +292,18 @@ async function make(name, argv) {
   }
   const corpus = buildCorpus();
   console.log(`corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`);
-  if (ours.includes("--setup") || !restoreCache()) {
+  const setupTrack = path.join(OUT, name, "setup", "track.jsonl");
+  const preparePulls = demo.scenario === "quick.md";
+  if (ours.includes("--setup") || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache()) {
     await setup(name, demo);
     restoreCache();
   }
   const server = await startServer({ github });
   const out = path.join(OUT, name);
   try {
+    if (preparePulls) {
+      await warmPullViews(server.base, setupTrack, github);
+    }
     fs.mkdirSync(out, { recursive: true });
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
     const served = {
