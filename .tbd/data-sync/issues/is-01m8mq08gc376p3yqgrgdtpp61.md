@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 20
+version: 22
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -38,6 +38,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1036
     at: 2026-12-03T05:41:53.009Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47042643306
+    at: 2026-12-03T05:44:04.636Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47043315514
+    at: 2026-12-03T05:44:04.637Z
 delegate: codex@spud10
 labels:
   - release
@@ -53,7 +59,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T05:41:53.009Z
+updated_at: 2026-12-03T05:44:04.637Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -118,3 +124,9 @@ Public source, the user app, PRs, signing credentials, and release state are unc
 by this work.
 
 CLI 0.16.0 is published and its independent package/Skill gate passed. Verified published --doctor --json and --plugins --json against the active native contract, including all 18 built-in roots. Reinstalled global accelerated runtime and checksum-verified hosted native development archive from run 47008925055 (app artifact 15672939972, source d41ef657a6863b2ef79d812733c4301e0dab1e3a; native tree equals #1029 64ce9794). Replaced the preview with rollback preserved, gracefully stopped old servers, reopened Trading through metab, verified fresh app 54544 / child 54626 and the loopback Git identity. Native release floor is still to be raised above the refreshed Setup and Settings stack, then exact published-runtime hosted qualification. Signing doctor still reports missing release keychain, G2 intermediate installation, and notary profile. GitHub immutable releases is false. No signed build or release tag created.
+
+### CLI 0.16.0 native preview and qualification
+
+The global CLI is now metab 0.16.0. The installed local developer build is 0.1.0, build 6906, source 5ea6d29c6290a0562d4e094de58fdbaa7b3903fa from hosted native run 47042643306. It requires CLI 0.16.0. Its archive digest and native bundle signature passed. The prior preview bundle was retained for rollback. The app and its owned servers restarted, Trading opened through metab, and its fresh server completed indexing.
+
+The published PyPI runtime run 47043315514 passed all 881 Swift tests, 40 Node tests, and the release script checks. It loaded the accelerated YAML parser and decoded Doctor and all 18 built-in plugin records in the production native readers. The native and runtime source trees are identical after the installation-only correction at 43bb3817. This qualifies the developer candidate. Signed publication still needs the separate owner controls, signing credentials, and clean-account download and launch checks.
