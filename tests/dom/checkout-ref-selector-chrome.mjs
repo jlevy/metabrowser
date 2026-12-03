@@ -427,6 +427,7 @@ const PANEL = `(() => {
     .map((commit) => Math.round(commit.getBoundingClientRect().left * 2) / 2);
   return {
     open: !panel.hidden,
+    summary: root.querySelector(".source-ref-selector-current").textContent.trim(),
     focused: document.activeElement === root.querySelector(".source-ref-selector-filter"),
     // The working tree's tab shows its one entry, and no filter or list; every other tab
     // the filter and the list, and no entry.
@@ -581,14 +582,14 @@ async function sampledLayout() {
   return chrome.evaluate(LAYOUT);
 }
 
-async function clickRefChip(selector) {
+async function clickControl(selector) {
   const point = await chrome.evaluate(`(() => {
     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x: box.left + box.width / 2, y: box.top + box.height / 2};
   })()`);
   await chrome.send("Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
   const sourceHit = await chrome.evaluate(
-    `document.elementFromPoint(${point.x}, ${point.y})?.closest("[data-ref-menu]") ===
+    `document.elementFromPoint(${point.x}, ${point.y})?.closest(${JSON.stringify(selector)}) ===
      document.querySelector(${JSON.stringify(selector)})`,
   );
   for (const type of ["mousePressed", "mouseReleased"]) {
@@ -602,8 +603,79 @@ async function clickRefChip(selector) {
   return sourceHit;
 }
 
-const TAG_CHIP = ".source-ref-selector-label button[data-ref-menu]";
+const TAG_CHIP = ".source-ref-selector-current button[data-ref-menu]";
 const REF_MENU = "[data-ref-action-menu]";
+
+async function pressKey(key, code, virtualKey) {
+  const text = key === "Enter" ? "\r" : key === " " ? " " : undefined;
+  for (const type of ["keyDown", "keyUp"]) {
+    await chrome.send("Input.dispatchKeyEvent", {
+      type: type === "keyDown" && text === undefined ? "rawKeyDown" : type,
+      key,
+      code,
+      windowsVirtualKeyCode: virtualKey,
+      ...(type === "keyDown" && text !== undefined ? { text, unmodifiedText: text } : {}),
+    });
+  }
+}
+
+async function combinedInteractions() {
+  const presses = [];
+  for (const part of [
+    ".source-ref-selector-view",
+    ".source-ref-selector-label .git-ref",
+    ".source-ref-selector-caret",
+  ]) {
+    const hit = await clickControl(part);
+    const opened = await chrome.evaluate(`${SELECTOR}.getAttribute("aria-expanded") === "true"`);
+    const summary = await chrome.evaluate(
+      'document.querySelector(".source-ref-selector-current").textContent.trim()',
+    );
+    await clickControl(part);
+    const closed = await chrome.evaluate(`${SELECTOR}.getAttribute("aria-expanded") === "false"`);
+    presses.push({ hit, opened, closed, summary });
+  }
+  const keys = [];
+  await pressKey("Tab", "Tab", 9);
+  for (const [key, code, virtualKey] of [
+    ["Enter", "Enter", 13],
+    [" ", "Space", 32],
+  ]) {
+    await chrome.evaluate(`${SELECTOR}.focus()`);
+    const focused = await chrome.evaluate(`${SELECTOR}.matches(":focus-visible")`);
+    await pressKey(key, code, virtualKey);
+    const opened = await chrome.evaluate(`${SELECTOR}.getAttribute("aria-expanded") === "true"`);
+    await pressKey("Escape", "Escape", 27);
+    const returned = await chrome.evaluate(
+      `document.activeElement === ${SELECTOR} && ${SELECTOR}.getAttribute("aria-expanded") === "false"`,
+    );
+    keys.push({ focused, opened, returned });
+  }
+  const narrow = await chrome.evaluate(`(() => {
+    const pane = document.querySelector(".tree-pane");
+    const before = pane.style.cssText;
+    const name = document.querySelector(".source-ref-selector-label .git-ref-label");
+    const text = name.textContent;
+    pane.style.width = pane.style.maxWidth = "260px";
+    name.textContent = "feature/".repeat(40);
+    const button = ${SELECTOR};
+    const box = button.getBoundingClientRect();
+    const bounds = pane.getBoundingClientRect();
+    const caret = button.querySelector(".source-ref-selector-caret").getBoundingClientRect();
+    const refresh = document.getElementById("nav-refresh");
+    const refreshBox = refresh.getBoundingClientRect();
+    const answer = {
+      truncated: name.scrollWidth > name.clientWidth,
+      contained: box.right <= bounds.right && box.left >= bounds.left,
+      caretHit: document.elementFromPoint(caret.x + caret.width / 2, caret.y + caret.height / 2)?.closest("button") === button,
+      refreshHit: document.elementFromPoint(refreshBox.x + refreshBox.width / 2, refreshBox.y + refreshBox.height / 2)?.closest("button") === refresh,
+    };
+    name.textContent = text;
+    pane.style.cssText = before;
+    return answer;
+  })()`);
+  return { presses, keys, narrow };
+}
 const result = {};
 try {
   await chrome.send("Page.enable");
@@ -617,6 +689,16 @@ try {
   takeDataRequests();
   result.workingTree = await chrome.evaluate(PAGE);
   result.workingTreeLayout = await sampledLayout();
+  await capture("working-tree-rest");
+  result.combinedTrigger = await chrome.evaluate(`(() => {
+    const button = ${SELECTOR};
+    return {
+      oneButton: button.tagName === "BUTTON" && !button.querySelector("button, a, input"),
+      labelInside: button.contains(document.querySelector(".source-ref-selector-label")),
+      caretInside: button.contains(document.querySelector(".source-ref-selector-caret")),
+    };
+  })()`);
+  result.combinedTrigger.interactions = await combinedInteractions();
   // What the selector's bundle cost this page: the guard and the selector, on demand.
   result.bundle = await chrome.evaluate(`performance.getEntriesByType("resource")
     .filter((entry) => /source-(pin-guard|ref-selector)\\.js/.test(entry.name))
@@ -721,9 +803,12 @@ try {
   await openPanel("Tags");
   result.toTag = await switchBy(rowNamed("v1"));
   result.tag = await chrome.evaluate(PAGE);
+  await openPanel();
   result.tagMenu = await chrome.evaluate(`(async () => {
-    const chip = document.querySelector(".source-ref-selector-label [data-ref-menu]");
-    const before = chip.getBoundingClientRect().width;
+    const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+    const toggle = ${SELECTOR};
+    const before = toggle.getBoundingClientRect().width;
+    const summary = chip.parentElement.textContent.trim();
     chip.closest("button").focus();
     const modifiedArrow = new KeyboardEvent("keydown", {
       key: "ArrowDown", bubbles: true, cancelable: true, metaKey: true,
@@ -741,11 +826,11 @@ try {
     await Promise.resolve();
     delete navigator.clipboard;
     const answer = {
+      summary,
       context: menu.getAttribute("aria-label"),
       items: [...menu.querySelectorAll(".menu-item")].map(item => item.textContent),
       copied,
-      widthChanged: chip.getBoundingClientRect().width !== before,
-      caret: getComputedStyle(chip.querySelector(".git-ref-menu-caret")).display,
+      widthChanged: toggle.getBoundingClientRect().width !== before,
       chooserClosed: document.querySelector(".source-ref-selector-panel").hidden,
     };
     const modifiedEscape = new KeyboardEvent("keydown", {
@@ -754,6 +839,7 @@ try {
     answer.chordsLeftAlone = arrowLeftAlone && copy.dispatchEvent(modifiedEscape) && menu.isConnected;
     copy.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     answer.dismissed = document.querySelector("[data-ref-action-menu]") === null;
+    answer.focusReturned = document.activeElement === toggle;
 
     const fork = window.metabrowser.refChip("topic/nested", {
       label: "forker:topic/nested", kind: "remote", repository: "forker/demo",
@@ -763,7 +849,7 @@ try {
     document.querySelector(".header-path").after(fork);
     return answer;
   })()`);
-  await clickRefChip("#test-inline-ref");
+  await clickControl("#test-inline-ref");
   result.tagMenu.fork = await chrome.evaluate(`(() => {
     const menu = document.querySelector(${JSON.stringify(REF_MENU)});
     return {
@@ -773,19 +859,28 @@ try {
       focused: menu.contains(document.activeElement),
     };
   })()`);
-  await clickRefChip("#test-inline-ref");
+  await clickControl("#test-inline-ref");
   result.tagMenu.fork.repeatClosed = await chrome.evaluate(`
     !document.querySelector(${JSON.stringify(REF_MENU)}) &&
     document.activeElement.id === "test-inline-ref"`);
   await chrome.evaluate('document.getElementById("test-inline-ref").remove()');
 
-  const direct = await clickRefChip(TAG_CHIP);
+  await openPanel();
+  const direct = await clickControl(TAG_CHIP);
   const opened = await chrome.evaluate(`
     document.querySelector(${JSON.stringify(REF_MENU)})?.contains(document.activeElement) === true`);
-  await clickRefChip(TAG_CHIP);
+  await pressKey("Escape", "Escape", 27);
+  result.tagMenu.keyboardReturn = await chrome.evaluate(
+    `document.activeElement === ${SELECTOR} && !document.querySelector(${JSON.stringify(REF_MENU)})`,
+  );
+  await chrome.evaluate(`${SELECTOR}.click()`);
+  const chooserOpened = await chrome.evaluate(
+    `!document.querySelector(".source-ref-selector-panel").hidden`,
+  );
+  await chrome.evaluate(`${SELECTOR}.click()`);
   const closed = await chrome.evaluate(`!document.querySelector(${JSON.stringify(REF_MENU)}) &&
-    document.activeElement.matches(${JSON.stringify(TAG_CHIP)})`);
-  result.tagMenu.repeatClick = { direct, opened, closed };
+    document.querySelector(".source-ref-selector-panel").hidden`);
+  result.tagMenu.repeatClick = { direct, opened, chooserOpened, closed };
   // A press on the Working tree tab, from the tag's page, switches at once.
   await openPanel();
   result.toWorkingTree = await switchBy(

@@ -1989,11 +1989,13 @@ async def index(
         )
         source_ref_selector = (
             f'<div class="source-ref-selector" id="source-ref-selector"{view_attrs}>'
-            '<span class="source-ref-selector-button">'
-            f'<span class="source-ref-selector-label">{label}</span>'
-            '<button type="button" class="icon-btn source-ref-selector-toggle disclosure-toggle"'
+            '<button type="button" id="source-ref-selector-toggle"'
+            ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
             ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
-            ' data-tip-text="Switch branch or tag"></button></span></div>'
+            ' data-tip-text="Switch branch or tag">'
+            f'<span class="source-ref-selector-label">{label}</span>'
+            '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+            "</button></div>"
         )
     # The Pulls tab follows a hosted mirror or a GitHub checkout, including a
     # checkout's revisions and subdirectories. It costs a plain folder nothing,

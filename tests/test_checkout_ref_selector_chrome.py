@@ -136,10 +136,24 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # The pin guard came with the selector's bundle, so the page says what it shows.
     assert tree["guard"] is True
     assert tree["inFilesRow"] is True
+    assert result["combinedTrigger"] == {
+        "oneButton": True,
+        "labelInside": True,
+        "caretInside": True,
+        "interactions": {
+            "presses": [
+                {"hit": True, "opened": True, "closed": True, "summary": "Working tree · topic"}
+            ]
+            * 3,
+            "keys": [{"focused": True, "opened": True, "returned": True}] * 2,
+            "narrow": {"truncated": True, "contained": True, "caretHit": True, "refreshHit": True},
+        },
+    }
 
     # The list opens on the Working tree tab, which is the page's: its one entry, with
     # focus, and no filter or list.
     panel = result["workingTreePanel"]
+    assert panel["summary"] == "Working tree · topic"
     assert panel["open"] and not panel["focused"]
     assert (panel["filterShown"], panel["listShown"], panel["rows"]) == (False, False, [])
     # Keyboard focus on the current row draws the one ring, which its highlight would
@@ -233,7 +247,7 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # A ref is named alone, and the row is the shape the working tree's is: its label and
     # the chooser's button, one line of one height.
     assert branch["button"] == "feature"
-    assert branch["row"] == tree["row"] and tree["row"]["controls"] == ["span", "button"]
+    assert branch["row"] == tree["row"] and tree["row"]["controls"] == ["span", "span"]
     assert branch["heading"] == "checkout"
     assert branch["tree"] == ["FEATURE.md", "README.md"]
     assert branch["capabilities"] == UNTRUSTED
@@ -329,13 +343,15 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     )
     assert tag["row"] == tree["row"]
     assert result["tagMenu"] == {
+        "summary": "Pinned revision · v1",
         "context": "Tag v1",
         "items": ["Copy Tag Name"],
         "copied": "v1",
         "widthChanged": False,
-        "caret": "none",
         "chooserClosed": True,
         "dismissed": True,
+        "focusReturned": True,
+        "keyboardReturn": True,
         "chordsLeftAlone": True,
         "fork": {
             "context": "Remote branch forker:topic/nested",
@@ -344,7 +360,7 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
             "focused": True,
             "repeatClosed": True,
         },
-        "repeatClick": {"direct": True, "opened": True, "closed": True},
+        "repeatClick": {"direct": True, "opened": True, "chooserOpened": True, "closed": True},
     }
     from_menu = result["tagFromHistory"]
     assert (from_menu["kind"], from_menu["button"]) == ("git_revision", "v1")

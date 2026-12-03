@@ -2584,7 +2584,7 @@ so a definition cannot differ between two places.
 | A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | As its row | In the chip |
 | A commit’s tooltip | The same | As its row | As its row | As its row | None: a tooltip owns no action |
 | A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | Never | In the chip |
-| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | Click the chip in the revision row for ref actions. Click the adjacent chevron to choose a revision |
+| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The whole revision row button opens the chooser. Its current-source summary holds the ref’s action chip |
 
 The reasons:
 
@@ -2638,8 +2638,8 @@ Long names use the entire chip at rest.
 The chevron uses the same neutral ink as other menu triggers.
 In a clickable history row or ref chooser, the chip’s menu trigger is a separate control
 above its visible chip.
-In the [Files revision row](#the-ref-selector), the chip opens its own action menu.
-The row uses one chevron, the standalone button for the revision chooser.
+In the [Files revision row](#the-ref-selector), the ref is part of the chooser’s one
+button. Its action chip lives in the open chooser’s current-source summary.
 
 The menu names the ref and its kind.
 **Copy Branch Name** and **Copy Tag Name** copy the underlying name.
@@ -7738,16 +7738,17 @@ A served mirror or a served checkout has a revision row directly below the tab b
 above the Files filters, including Group by, and above the Commits tally
 (`static/source-ref-selector.js`). The row names what the page shows in one form: a ref
 alone, and, for a checkout’s files on disk, **Working tree** and the branch they are on.
-The row has two targets, and the same two whatever the page shows:
+The source indicator, name, and down chevron form one button that opens the revision
+chooser. It stays visually quiet at rest, and hover and keyboard focus surface the whole
+target with the icon button’s shared tokens.
+Its tooltip and accessible name say “Switch branch or tag”; the `W` shortcut opens the
+same list. The list spans the pane to give ref names, commit IDs, and ages room.
 
-- **The branch or tag chip** names the ref the page shows, or, on a checkout’s working
-  tree, the branch its `HEAD` is on.
-  Click its name to open that ref’s [action menu](#action-menu).
-- **The standalone down chevron** opens the revision chooser.
-  Its tooltip and accessible name say “Switch branch or tag”.
-  The `W` shortcut opens the same list.
-  It remains visible beside the chip and keeps its open highlight while the chooser is
-  open. The list spans the pane to give ref names, commit IDs, and ages room.
+The chooser begins with a compact current-source summary: **Working tree** and its
+branch or detached commit, or **Pinned revision** and the ref or commit being served.
+A named branch or tag has its shared [action menu](#action-menu) in this summary, with
+copy and open actions.
+Closing that action menu with Escape returns focus to the outer chooser button.
 
 The chooser has a tab for each list, a filter box, and one row per ref.
 A mirror’s tabs are **Branches** and **Tags**, and a checkout’s are **Working tree**,

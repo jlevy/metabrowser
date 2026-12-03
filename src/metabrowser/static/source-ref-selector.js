@@ -1420,9 +1420,13 @@
       model.selectedRef,
     ]);
     if (parts.label.dataset.refKey !== refKey) {
-      window.MetabrowserTooltip?.hide(parts.label);
+      window.MetabrowserTooltip?.hide(parts.root);
       parts.label.dataset.refKey = refKey;
       parts.label.replaceChildren();
+      parts.currentSource.textContent = model.viewLabel ?? "Pinned revision";
+      if (model.refText !== "") {
+        parts.currentSource.append(" · ");
+      }
       // A checkout's row on its files on disk says so before the branch they are on:
       // "Working tree", a muted dot, then the branch or commit. Any other row is the ref.
       if (model.viewLabel !== null && model.refText === "") {
@@ -1440,24 +1444,37 @@
           window.metabrowser.refChip(model.selectedRef.name, {
             label: model.selectedRef.label,
             kind: model.selectedRef.kind,
-            ref: model.selectedRef.ref,
-            current: true,
+            menu: false,
           }),
         );
+        const actions = window.metabrowser.refChip(model.selectedRef.name, {
+          label: model.selectedRef.label,
+          kind: model.selectedRef.kind,
+          ref: model.selectedRef.ref,
+          current: true,
+        });
+        // Opening ref actions closes this chooser; Escape returns to its visible button.
+        actions.dataset.returnFocus = parts.toggle.id;
+        parts.currentSource.append(actions);
       } else if (model.pullNumber !== null) {
-        const number = document.createElement("span");
-        number.className = "source-ref-selector-pull-number";
-        number.textContent = model.pullNumber;
-        parts.label.append(model.refText.slice(0, -model.pullNumber.length), number);
+        for (const target of [parts.label, parts.currentSource]) {
+          const number = document.createElement("span");
+          number.className = "source-ref-selector-pull-number";
+          number.textContent = model.pullNumber;
+          target.append(model.refText.slice(0, -model.pullNumber.length), number);
+        }
       } else if (model.commitId !== null) {
         // A commit's ID is set in the commit-ID face wherever it appears
         // (docs/design-system.md, "Short Commit IDs").
-        const id = document.createElement("span");
-        id.className = "git-commit-sha";
-        id.textContent = model.commitId;
-        parts.label.append(model.refText.slice(0, -model.commitId.length), id);
+        for (const target of [parts.label, parts.currentSource]) {
+          const id = document.createElement("span");
+          id.className = "git-commit-sha";
+          id.textContent = model.commitId;
+          target.append(model.refText.slice(0, -model.commitId.length), id);
+        }
       } else if (model.viewLabel === null) {
         parts.label.textContent = model.button;
+        parts.currentSource.append(model.button);
       }
       if (parts.root.dataset.sourceMode) {
         // The rich source tip owns this label and the chip within it.
@@ -2101,15 +2118,21 @@
     );
     const toggle = drawn ?? document.createElement("button");
     toggle.type = "button";
-    toggle.className = "icon-btn source-ref-selector-toggle disclosure-toggle";
+    toggle.id = "source-ref-selector-toggle";
+    toggle.className =
+      "icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle";
+    const caret = document.createElement("span");
+    caret.className = "source-ref-selector-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.innerHTML = window.MetabrowserIcons?.toggle ?? "";
     toggle.setAttribute("aria-haspopup", "dialog");
     toggle.setAttribute("aria-label", "Switch branch or tag");
     toggle.dataset.tipText = "Switch branch or tag";
-    toggle.innerHTML = window.MetabrowserIcons?.toggle ?? "";
     const label =
       /** @type {HTMLElement | null} */ (element.querySelector(".source-ref-selector-label")) ??
       document.createElement("span");
     label.className = "source-ref-selector-label";
+    toggle.replaceChildren(label, caret);
     // What a checkout's page says when the server comes to show something else, as a
     // freshness row: at the foot of the navigation pane, where a mirror's makes the same
     // offer, so every tab shows it. Every tab's requests are refused then, the Pulls
@@ -2132,6 +2155,10 @@
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Switch branch or tag");
     panel.hidden = true;
+    const currentSource = document.createElement("div");
+    currentSource.id = "source-ref-selector-current";
+    currentSource.className = "source-ref-selector-current";
+    panel.setAttribute("aria-describedby", currentSource.id);
     // One list of several, so an exclusive chip group: docs/design-system.md, "Choosing
     // Among Values". It says nothing until the first paint, which marks the kind shown.
     const kinds = document.createElement("div");
@@ -2210,12 +2237,9 @@
         delete workingTree.dataset.tipText;
       }
     });
-    panel.append(kinds, workingTree, filter, list, note, origin, error);
+    panel.append(currentSource, kinds, workingTree, filter, list, note, origin, error);
     if (drawn === null) {
-      const buttonHost = document.createElement("span");
-      buttonHost.className = "source-ref-selector-button";
-      buttonHost.append(label, toggle);
-      element.replaceChildren(buttonHost);
+      element.replaceChildren(toggle);
     }
     const foot = document.getElementById("index-progress");
     if (foot) {
@@ -2228,6 +2252,7 @@
       root: element,
       toggle,
       label,
+      currentSource,
       stale,
       staleText,
       reload,
@@ -2450,7 +2475,7 @@
     };
     const closeActionMenu = () => {
       /** @type {HTMLButtonElement | null} */ (
-        parts.label.querySelector('button[aria-expanded="true"]')
+        parts.currentSource.querySelector('button[aria-expanded="true"]')
       )?.click();
     };
     // The list closes as every menu does (docs/design-system.md, "Every Menu Closes
@@ -2525,6 +2550,7 @@
         }
         /** @type {HTMLElement[]} */
         const stops = [
+          ...parts.currentSource.querySelectorAll("button"),
           // One stop: the group's arrow keys move within it.
           ...Object.values(parts.tabs).filter((tab) => tab.tabIndex === 0),
           // The working tree's tab has its one entry, and every other its filter and rows.
@@ -2610,7 +2636,7 @@
         back.focus({ preventScroll: true });
       },
       dispose() {
-        window.MetabrowserTooltip?.hide(parts.label);
+        window.MetabrowserTooltip?.hide(parts.root);
         closeActionMenu();
         parts.disposed = true;
         dismissal.dispose();

@@ -59,7 +59,13 @@ const context = {
   metabrowser: {
     formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
     mountRefMenus: () => () => {},
-    refChip: (name) => element(document, "span", { class: "ref-chip git-ref" }, name),
+    refChip: (name, options) =>
+      element(
+        document,
+        options.menu === false ? "span" : "button",
+        { class: "ref-chip git-ref" },
+        name,
+      ),
     escapeHtml: (text) =>
       String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
   },
@@ -106,6 +112,45 @@ async function settle() {
 const host = element(document, "div", { id: "source-ref-selector", class: "source-ref-selector" });
 const elsewhere = element(document, "button", { type: "button" }, "Elsewhere");
 document.body.append(host, elsewhere);
+
+async function combinedTrigger() {
+  const results = [];
+  for (const adopted of [false, true]) {
+    context.METABROWSER_SOURCE_CHECKOUT = { working_tree: adopted };
+    context.METABROWSER_SOURCE_PIN = adopted
+      ? null
+      : { pin: recorded.branches.body.pin, ref: recorded.branches.body.ref };
+    host.dataset.workingBranch = "topic";
+    host.dataset.workingCommit = recorded.branches.body.pin;
+    host.innerHTML = adopted
+      ? '<button class="source-ref-selector-toggle"><span class="source-ref-selector-label">topic</span></button>'
+      : "";
+    const drawn = host.querySelector("button");
+    const selector = context.MetabrowserSourceRefSelector.mount(host);
+    const label = host.querySelector(".source-ref-selector-label");
+    const panel = host.querySelector(".source-ref-selector-panel");
+    check(
+      "the entire label is within one button",
+      selector.button.contains(label) && selector.button.querySelector("button") === null,
+    );
+    check("mount adopts the first-paint button", !adopted || selector.button === drawn);
+    requests.length = 0;
+    label.click();
+    await settle();
+    const opened = !panel.hidden && selector.button.getAttribute("aria-expanded") === "true";
+    label.click();
+    const closed = panel.hidden && selector.button.getAttribute("aria-expanded") === "false";
+    check("the label opens and closes the chooser once", opened && closed && requests.length === 1);
+    results.push({
+      adopted,
+      opened,
+      closed,
+      summary: host.querySelector(".source-ref-selector-current").textContent,
+    });
+    selector.dispose();
+  }
+  return results;
+}
 
 /** What a stop in the list is, as the transcript names it. */
 function describe(node) {
@@ -255,8 +300,10 @@ async function checkSourceTips() {
     "the tip uses the latest successful sync when it is next hovered",
     tip?.html.includes("Last synced 3m ago."),
   );
+  const currentRef = host.querySelector(".source-ref-selector-current button");
+  context.MetabrowserTooltip.show("Current ref", currentRef);
   selector.dispose();
-  check("disposal hides only the source tooltip", tip === null && hidden.at(-1) === mirrorLabel);
+  check("disposal hides the current-source action tooltip", tip === null && hidden.at(-1) === host);
   freshness.remove();
 
   context.METABROWSER_SOURCE_PIN = null;
@@ -281,7 +328,7 @@ async function checkSourceTips() {
   host.dataset.sourcePath = "/absolute/path/to/<checkout>&";
   host.dataset.workingCommit = recorded.branches.body.pin;
   const working = context.MetabrowserSourceRefSelector.mount(host);
-  const workingLabel = hover();
+  hover();
   const detached = context.MetabrowserFormatters.shortCommit(recorded.branches.body.pin);
   check(
     "the working tree tip shows a styled escaped path and its detached HEAD before observation",
@@ -313,10 +360,7 @@ async function checkSourceTips() {
     host.querySelector(".source-ref-selector-label .git-ref")?.textContent === "feature" &&
       fileRereads === 2,
   );
-  check(
-    "changing the branch hides its old tooltip",
-    tip === null && hidden.at(-1) === workingLabel,
-  );
+  check("changing the branch hides its old tooltip", tip === null && hidden.at(-1) === host);
   now += 120_000;
   hover();
   check(
@@ -425,9 +469,10 @@ async function main() {
   selector.dispose();
   const workingTreeTab = await pressAndArrow();
   await checkSourceTips();
+  const trigger = await combinedTrigger();
 
   process.stdout.write(
-    `${JSON.stringify({ opened, chords: Object.keys(chords), chorded, plain, workingTreeTab }, null, 2)}\n`,
+    `${JSON.stringify({ opened, chords: Object.keys(chords), chorded, plain, workingTreeTab, trigger }, null, 2)}\n`,
   );
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);

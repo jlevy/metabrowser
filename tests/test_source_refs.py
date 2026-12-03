@@ -599,12 +599,14 @@ def test_a_mirror_pin_shell_has_the_selector_loaded_on_demand(served: TestClient
         '<div class="nav-source-ref" id="nav-source-ref">'
         '<div class="source-ref-selector" id="source-ref-selector"'
         f' data-source-mode="local-mirror" data-source-synced-at="{synced_at}">'
-        '<span class="source-ref-selector-button">'
+        '<button type="button" id="source-ref-selector-toggle"'
+        ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
+        ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
+        ' data-tip-text="Switch branch or tag">'
         '<span class="source-ref-selector-label"><span class="git-ref git-ref-remote">'
         '<span class="git-ref-label">topic</span></span></span>'
-        '<button type="button" class="icon-btn source-ref-selector-toggle disclosure-toggle"'
-        ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
-        ' data-tip-text="Switch branch or tag"></button></span></div></div>'
+        '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+        "</button></div></div>"
     ) in shell
     assert shell.index('class="tab-bar nav-tab-bar"') < shell.index('id="nav-source-ref"')
     assert shell.index('id="nav-source-ref"') < shell.index('id="nav-filter-bar"')

@@ -454,7 +454,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
 
     Both name the branch topic, so the working tree's row says "Working tree" first, and
     the revision's names the branch alone. The row is otherwise the same on both: its
-    label and the chooser's button, and nothing else, so it is one shape whatever the
+    button's label and decorative caret, and nothing else, so it is one shape whatever the
     page shows. ``tests/golden/cli-ui-source-ref-selector.tryscript.md`` pins what the
     mounted selector then paints from the same attributes.
     """
@@ -463,7 +463,10 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
         """The row's elements outside its label: what could move it."""
 
         outside = re.sub(
-            r'<span class="source-ref-selector-label">.*?</span>(?=<button)', "", row, flags=re.S
+            r'<span class="source-ref-selector-label">.*?</span>(?=<span class="source-ref-selector-caret")',
+            "",
+            row,
+            flags=re.S,
         )
         return re.findall(r"<(\w+)[^>]*? class=\"([^\"]+)\"", outside)
 
@@ -490,7 +493,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
         "</span>"
     ) in revision
     assert revision != tree and shape(revision) == shape(tree)
-    assert len(shape(tree)) == 3, "the row, its button's host, and the chooser's button"
+    assert len(shape(tree)) == 3, "the row, its one button, and the button's decorative caret"
     _pin(served, working_tree=True)
     assert _selector_row(served) == tree
     # A detached HEAD's working tree names its commit, in the commit-ID face.

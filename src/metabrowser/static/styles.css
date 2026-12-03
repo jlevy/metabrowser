@@ -3172,7 +3172,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 }
 
 /* The served revision sits above the Files filters and the Commits tally, the two tabs
-   that show it. The adjacent chooser opens a menu as wide as the row so branch names,
+   that show it. Its button opens a menu as wide as the row so branch names,
    commit IDs, and ages have room. */
 .nav-source-ref {
   position: relative;
@@ -3184,7 +3184,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-ref-selector[hidden] {
   display: none;
 }
-/* The row is one line whatever it names, its label and the chooser's button, so nothing
+/* The row is one line whatever it names, its button's label and caret, so nothing
    in it moves when the page shows something else or the chooser opens. A checkout's row
    on its files on disk says so before the branch (docs/design-system.md, "The Ref
    Selector"): "Working tree" in the row's ink, a muted dot, then the ref, which is cut
@@ -3208,8 +3208,22 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   gap: 4px;
   min-width: 0;
   max-width: 100%;
+  width: auto;
+  flex-shrink: 1;
+  padding-inline: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
 }
-.source-ref-selector-toggle > svg {
+.source-ref-selector-caret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-btn-size);
+  color: var(--muted);
+}
+.source-ref-selector-caret > svg {
   rotate: 90deg;
 }
 .source-ref-selector-label {
@@ -3222,8 +3236,15 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   flex-shrink: 1;
   min-width: 0;
 }
-.source-ref-selector-label .git-ref-menu-caret {
-  display: none;
+.source-ref-selector-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px var(--menu-row-inset);
+  white-space: nowrap;
+}
+.source-ref-selector-current > .git-ref {
+  min-width: 0;
 }
 .source-ref-selector-pull-number {
   font-weight: var(--pull-number-weight);
