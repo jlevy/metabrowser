@@ -10,16 +10,15 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Features
 
-- Use `metab --settings` to inspect global settings and set or reset the optional
-  `inventory_max_files` override.
-  The setting applies to folder inventories, walks, and Git revision indexes.
-  The default stays out of saved configuration.
+- Use `metab --settings` to inspect global settings and set or reset
+  `inventory_max_files`. The setting applies to new folder inventories, walks, and Git
+  revision sources. Restart running servers after changing it.
 - Read manuals for the installed build with `metab --help-topic index` and
   `metab --help-topic TOPIC`. Piped output is Markdown.
 - Doctor explains which capabilities a setup issue affects, how to restore them, and how
   to rerun the same check from the selected CLI.
-- **App contract:** The native plugin inventory uses installed paths from
-  `metab --plugins --json` to open the built-in plugin folder in Metabrowser.
+- **App contract:** The macOS app uses the existing installed-plugin paths in
+  `metab --plugins --json` for its built-in plugin folder action.
 - Pull request lists, headers, discussions, and checks briefly highlight changed content
   after a refresh, using the same treatment as live Files updates.
 
