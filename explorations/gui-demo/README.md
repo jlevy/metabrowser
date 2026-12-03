@@ -9,8 +9,9 @@ vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
 their names into selectors, the corpus and demo home a take serves, and the list of
 demos the repository makes.
-vidtk is a submodule at `vendor/vidtk` until it is released on npm; the
-[development guide](../../docs/development.md#demo-videos) says how to work with it.
+The demos use the vidtk submodule at `vendor/vidtk`. See the
+[development guide](../../docs/development.md#demo-videos) for setup and
+[UI smoothness checks](../../docs/development.md#checking-ui-smoothness).
 
 ## Run It
 

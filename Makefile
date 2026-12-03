@@ -488,13 +488,16 @@ VIDTK_DIR := vendor/vidtk
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: vidtk demo demo-check demo-audit demo-prepare
+.PHONY: vidtk demo demo-check demo-check-ui demo-audit demo-prepare
 vidtk:
 	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
 	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
 
 demo-check: vidtk
 	node explorations/gui-demo/demo.mjs --check
+
+demo-check-ui: vidtk
+	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
 
 demo-audit: vidtk
 	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash $(CURDIR)/devtools/npm_audit.sh
