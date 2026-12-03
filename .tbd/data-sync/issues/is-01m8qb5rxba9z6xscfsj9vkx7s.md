@@ -5,7 +5,7 @@ title: Make the macOS Settings window larger and resizable
 kind: bug
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: other
@@ -22,7 +22,7 @@ parent_id: is-01m8pycdsqg2smy0x5w4q870fs
 hold: null
 hold_until: null
 created_at: 2026-11-30T23:03:25.350Z
-updated_at: 2026-12-03T01:26:56.887Z
+updated_at: 2026-12-03T01:27:52.088Z
 started_at: 2026-11-30T23:03:38.515Z
 ---
 Open the native Settings window at a modestly larger size, allow dragging its edge, and keep the user’s chosen size while switching between Setup, Plugins, and Check Setup. Preserve usable minimums and fit on smaller displays.
@@ -45,9 +45,9 @@ AppKit owns the resizable viewport, switching panes/reopening/report changes pre
 its chosen frame, and each pane has one scrolling body.
 One shared Copy Command footer action makes duplicates impossible and retains the parent
 safe-copy guard. Independent Astra review cleared exact child source.
-Exact primary and combined-stack CI47008925217 attempt2 passed; native47008925055
-passed881Swift tests (796 unit/live,61WebKit,23Settings/Folder window,1exit stress),
-app/DMG builds, ad-hoc release rehearsal and both downloader checks.
+Exact primary and combined-stack CI 47008925217 attempt 2 passed; native 47008925055
+passed 881 Swift tests (796 unit/live,61 WebKit,23 Settings/Folder window,1 exit
+stress), app/DMG builds, ad-hoc release rehearsal and both downloader checks.
 The documented mb-y7lw tooltip-row flake passed one targeted retry without changes.
 Local lint/syntax/Markdown checks passed; no local full make verify or native execution
 was claimed for this child while disk constrained.
@@ -56,4 +56,4 @@ Native artifact source is Actions merge d41ef657a6863b2ef79d812733c4301e0dab1e3a
 the literal child head.
 Both layers remain draft/unmerged for coordinator review; human resize/VoiceOver checks
 and signed release qualification remain separate.
-Neither layer blocks CLI0.16.0; no CLI minimum/global tool/live app change.
+Neither layer blocks CLI 0.16.0; no CLI minimum/global tool/live app change.

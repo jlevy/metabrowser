@@ -5,7 +5,7 @@ title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
 status: in_progress
 priority: 2
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
@@ -31,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-03T01:26:58.313Z
+updated_at: 2026-12-03T01:27:52.875Z
 started_at: 2026-11-30T19:19:52.664Z
 ---
 Make Setup and Check Setup a usable entry point for developers and agents. The CLI reports effective configuration, checked capabilities, feature impact, and actionable remedies. The native app runs the same Doctor and opens logs and built-in plugins in Metabrowser. Ship one guided PR and verify the rebuilt development app.
@@ -56,10 +56,10 @@ after the stack runner publishes or exits.
 2026-12-03 native release-preparation stack: #1000 remains exact green draft
 b254b186fbefe50199b834ea6caeca0c4ae6f271, independently cleared.
 The reviewed focused Settings sizing/path adaptation is now formal child draft #1029
-at64ce97941e7b44c0e43825db6b160d136ac45c7e in remote stack#1030. Exact child
-primary+combined-stack CI47008925217 attempt2 and native47008925055 passed.
+at64ce97941e7b44c0e43825db6b160d136ac45c7e in remote stack #1030. Exact child
+primary+combined-stack CI 47008925217 attempt 2 and native 47008925055 passed.
 The single matching mb-y7lw Chrome flake retried green without changes.
 Layer and whole-stack guides pin the authoritative comparisons and resolve all
 references. Both remain unmerged for coordinator review and platform hand checks; native
 signing/notarization/published-CLI qualification are separate.
-This stack does not block CLI0.16.0.
+This stack does not block CLI 0.16.0.

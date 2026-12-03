@@ -5,7 +5,7 @@ title: A Pulls stack's file row is replaced while test_github_pulls_stacks_chrom
 kind: bug
 status: open
 priority: 2
-version: 10
+version: 11
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,7 +13,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-25T04:10:51.622Z
-updated_at: 2026-12-03T01:26:59.173Z
+updated_at: 2026-12-03T01:27:53.247Z
 started_at: 2026-12-02T22:08:48.970Z
 ---
 Seen once locally while building PR #821 (mb-vkhd/mb-85op/mb-lqkb), at load average about 360-475. tests/test_github_pulls_stacks_chrome.py failed the check 'a top-level changed file's row shows no tooltip while its name is whole': fileTips.whole.kept was false, so README.md's file row element under #106 was replaced during the tooltip wait. It passed one plain rerun, four reruns with a MutationObserver logging removals, three later runs, and CI, so the replacement was not caught in the act.
@@ -46,11 +46,11 @@ The single authorized targeted retry was started with gh run rerun 47008925217 -
 stays open; retry result will be recorded separately.
 Evidence: https://github.com/jlevy/metabrowser/actions/runs/47008925217/job/143921553292
 
-The authorized single targeted retry for #1029
-exact64ce97941e7b44c0e43825db6b160d136ac45c7e passed: attempt2 job143926032966
-ran26cases in341.62s with24Chrome starts and0start failures; the target test passed
-in17.36s. Aggregate CI47008925217 attempt2 and ci-ok143929061563 completed SUCCESS.
-Other successful jobs retained their original execution timestamps.
+The authorized single targeted retry for #1029 exact
+64ce97941e7b44c0e43825db6b160d136ac45c7e passed: attempt 2 job 143926032966 ran26cases
+in341.62s with24Chrome starts and0start failures; the target test passed in17.36s.
+Aggregate CI 47008925217 attempt 2 and ci-ok 143929061563 completed SUCCESS. Other
+successful jobs retained their original execution timestamps.
 No tooltip production code or assertion was changed, and the underlying row-replacement
 mechanism remains unproven; leave this existing flake bead open.
 Passing retry:
