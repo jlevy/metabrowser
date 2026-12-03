@@ -3,9 +3,9 @@ type: is
 id: is-01m6f39t9zax1nbajkkasya6st
 title: "Spec: GitHub Pulls tab for mirrors and local checkouts"
 kind: epic
-status: open
+status: closed
 priority: 2
-version: 29
+version: 30
 spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
@@ -27,8 +27,13 @@ child_order_hints:
   - is-01m6frzh3stte4sry5t7zqrvrr
   - is-01m6frzhg6207j9m3thprk45yn
   - is-01m6jbx6g0vbh9t7pc5m7p3fsr
+review: null
 created_at: 2026-11-02T21:40:30.142Z
-updated_at: 2026-11-25T02:36:07.157Z
+updated_at: 2026-12-03T08:02:24.864Z
+closed_at: 2026-12-03T08:02:24.863Z
+close_reason: The Pulls catalog, tab, numbered PR pages, and checkout comparisons shipped in v0.12.0, as recorded in the Done plan. The listed catalog and diff follow-ups remain open.
+resolution: null
+duplicate_of: null
 ---
 Every pull request of a GitHub repository in a Pulls tab beside Files and Git, newest first, with GitHub-style state icons. Each row expands in place to its changed files as a tree, like a folder. The pane shows this tab at a pull request's address. Works on a mirror and on an existing checkout, with nothing written to the user's repository. Delivered as a native stack above the v0.12 stack. See the plan's Delivery.
 

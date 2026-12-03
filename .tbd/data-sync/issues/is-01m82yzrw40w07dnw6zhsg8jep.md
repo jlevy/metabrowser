@@ -3,9 +3,9 @@ type: is
 id: is-01m82yzrw40w07dnw6zhsg8jep
 title: "Treemap: deeper nesting, containment fix, compact map on Overview"
 kind: epic
-status: open
+status: closed
 priority: 2
-version: 51
+version: 52
 spec_path: docs/project/specs/active/plan-2026-11-22-treemap-canvas-granularity.md
 refs:
   - kind: pr
@@ -82,11 +82,12 @@ child_order_hints:
   - is-01m85f5etwt3saw23vzckem891
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-23T01:05:37.128Z
-updated_at: 2026-11-25T03:56:09.215Z
+updated_at: 2026-12-03T08:02:22.818Z
 started_at: 2026-11-23T01:05:57.669Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-03T08:02:22.817Z
+close_reason: The Treemap redesign and canvas rollout shipped, including 5954a3f6f. The open layout, budget, and measurement children remain tracked as follow-ups.
 resolution: null
 duplicate_of: null
 extensions:

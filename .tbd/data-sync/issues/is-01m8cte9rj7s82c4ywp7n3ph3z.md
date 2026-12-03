@@ -3,9 +3,9 @@ type: is
 id: is-01m8cte9rj7s82c4ywp7n3ph3z
 title: "Link preview tooltips: a card for every in-app link, prefetch on rest, one rule for tooltips on links"
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md
 delegate: claude-code@vm
 labels: []
@@ -28,9 +28,14 @@ child_order_hints:
   - is-01m8f3kv69strkb83srwcth2x0
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-26T20:58:34.642Z
-updated_at: 2026-11-27T18:17:22.375Z
+updated_at: 2026-12-03T08:02:23.254Z
 started_at: 2026-11-26T20:58:38.036Z
+closed_at: 2026-12-03T08:02:23.253Z
+close_reason: "The link preview card and prefetch behavior shipped in #912. Escape and folder-link edge cases remain in mb-7oll and mb-apfx."
+resolution: null
+duplicate_of: null
 ---
 Owner request 2026-11-26, stacked on https://github.com/jlevy/metabrowser/pull/891.
 

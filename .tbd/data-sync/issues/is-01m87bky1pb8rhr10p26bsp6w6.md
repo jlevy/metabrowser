@@ -3,9 +3,9 @@ type: is
 id: is-01m87bky1pb8rhr10p26bsp6w6
 title: "A minimal built-in PDF plugin: native viewer, click-to-load in embedded contexts, Open in Preview from the macOS app"
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 28
+version: 29
 spec_path: docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
 refs:
   - kind: pr
@@ -53,9 +53,13 @@ child_order_hints:
   - is-01m87kkeg9f737fyxfh8bkme7e
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-24T18:03:18.453Z
-updated_at: 2026-11-25T03:56:50.852Z
+updated_at: 2026-12-03T08:02:24.046Z
 started_at: 2026-11-24T18:18:56.884Z
+closed_at: 2026-12-03T08:02:24.045Z
+close_reason: "The PDF plugin and native open action shipped in #799, #800, #804, and #808. Cross-browser and app verification remains open under mb-klkl."
+resolution: null
 duplicate_of: null
 extensions:
   linear:

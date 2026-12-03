@@ -5,7 +5,7 @@ title: "API envelope contract: a generated schema the CLI can show"
 kind: epic
 status: open
 priority: 2
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-08-30-api-schema-and-contract.md
 labels:
   - Improvement
@@ -19,8 +19,9 @@ child_order_hints:
   - is-01m1b5n1pcdr1bddysec15x2mr
   - is-01m1cda2sjv8sg4699t9g9yvs7
   - is-01m1cda35c0ppjyfe07hteh2pq
+hold: paused
 created_at: 2026-08-31T05:46:06.201Z
-updated_at: 2026-11-25T03:58:36.684Z
+updated_at: 2026-12-03T08:02:25.362Z
 duplicate_of: null
 extensions:
   linear:

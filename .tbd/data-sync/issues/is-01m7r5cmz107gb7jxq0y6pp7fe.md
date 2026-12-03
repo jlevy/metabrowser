@@ -3,9 +3,9 @@ type: is
 id: is-01m7r5cmz107gb7jxq0y6pp7fe
 title: "Spec: switch folders in a macOS app window"
 kind: epic
-status: open
+status: closed
 priority: 2
-version: 28
+version: 29
 spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
 refs:
   - kind: pr
@@ -47,9 +47,14 @@ child_order_hints:
   - is-01m7revap56remwa88vj1n6xj9
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-18T20:25:51.840Z
-updated_at: 2026-11-25T02:49:14.764Z
+updated_at: 2026-12-03T08:02:23.618Z
 started_at: 2026-11-18T20:58:34.140Z
+closed_at: 2026-12-03T08:02:23.618Z
+close_reason: "The core folder switcher shipped in #578. Relaunch, controller, test, and event-naming children remain tracked."
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: a5bc7383-f482-43be-b175-4c736bc3650d

@@ -5,7 +5,7 @@ title: Evaluate post-baseline Markdown navigation adapters and knowledge feature
 kind: epic
 status: open
 priority: 3
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-08-13-markdown-navigation-extensions.md
 labels: []
 dependencies: []
@@ -18,8 +18,9 @@ child_order_hints:
   - is-01kzz4ek6wxf50va32ymc7x80h
   - is-01kzz4ekfzfqz35v7rwrx3esfk
   - is-01kzz4eksmrezrggyrjefynntk
+hold: paused
 created_at: 2026-08-14T02:36:12.525Z
-updated_at: 2026-11-20T19:15:58.714Z
+updated_at: 2026-12-03T08:02:25.356Z
 extensions: {}
 ---
 After the required GitHub and Obsidian navigation baseline is complete and measured, evaluate separate opt-in extensions: static-site source-to-output adapters, same-repository GitHub URL localization with revision identity, source-line locations, backlinks and broken-link reports, graph views, full note or section transclusion with cycle and resource budgets, frontmatter alias lookup, and mounted multi-repository or cross-vault navigation. Preserve the canonical navigation target and typed resolver contracts; do not add these extensions to the baseline without dedicated specs and evidence.

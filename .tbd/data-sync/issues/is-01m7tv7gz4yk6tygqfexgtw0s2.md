@@ -3,9 +3,9 @@ type: is
 id: is-01m7tv7gz4yk6tygqfexgtw0s2
 title: Tabular data browsing and live SQLite
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 33
+version: 34
 spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
@@ -60,8 +60,13 @@ child_order_hints:
   - is-01m7xkmrfcwfdjb4g8zs93hxbt
   - is-01m880q926wkkczw9vdg7d3grv
   - is-01m888ydptdse0gf8rrcm6vy5t
+review: null
 created_at: 2026-11-19T21:26:01.444Z
-updated_at: 2026-11-25T02:35:50.872Z
+updated_at: 2026-12-03T08:02:24.447Z
+closed_at: 2026-12-03T08:02:24.445Z
+close_reason: "The common grid, tabular sources, and live SQLite work shipped, including #617, #649, #678, and #805. Provider, grid, and rendering follow-ups remain in their separate beads."
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: da4dab2f-0682-4c31-8c9a-29da1bda661e
