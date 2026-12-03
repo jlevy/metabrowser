@@ -2883,6 +2883,16 @@ optically centered. In a text heading, lay out adjacent icons on one flex center
 align their ink with the visual center of the text.
 Apply any optical adjustment to the SVG inside its slot so the click target stays
 centered in the row.
+Centered text-adjacent marks read `--text-icon-offset-y` in `static/styles.css`. Files
+navigation applies `--nav-icon-lift` to its fixed slots.
+Inline links use the surrounding font’s capital height to center their glyphs.
+A drawing taller than that band extends below the baseline.
+Icon-only controls retain their geometric center.
+`tests/test_text_icons_chrome.py` checks the production CSS and renderers with the
+shipped fonts, including ordinary navigation beside KPress prose, enlarged text, file
+and PR titles, and PR rows.
+The test checks inline position against the text baseline and the effect of moving
+centered glyphs without repositioning slots or labels.
 In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
 capital-height band.
 Info uses the source mark’s ink center as its reference.
@@ -2903,7 +2913,11 @@ Files and exact file extensions use the `.file-identity-icon` alignment-box prim
 Resolve its host-owned SVG and subtype class with `window.metabrowser.fileTypeIcon()`;
 do not copy the filename matcher, SVG, or `ft-*` mapping into a component.
 The navigation tree, plugin views, and aggregate rows therefore change together when a
-file type is added.
+file type is added. Ordinary inline file links draw at the same `--icon-glyph` height as
+navigation, with their SVG’s intrinsic aspect ratio and a thin space before the text.
+They reserve no fixed-width slot; navigation keeps its column.
+Display contexts such as a view header and measured treemap labels keep their explicit
+glyph sizing.
 
 There are two deliberate exceptions, each documented at its rule.
 `.menu-seg svg`, in the segmented theme and font choosers, is the segment’s label rather

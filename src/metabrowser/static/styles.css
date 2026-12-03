@@ -570,8 +570,15 @@
   --icon-glyph: 14px;
   --icon-box: 16px;
   --icon-btn-size: 24px;
+  /* Centered text-adjacent marks sit optically above their slots. Translate the
+     SVG so the label, slot and hit target keep their geometry. */
+  --text-icon-offset-y: -1px;
+  /* Files navigation centers a fixed slot before text. On the live README at
+     13px, Source Sans 3's name ink centered about 0.55px above the file glyph.
+     An additional half-pixel lift brings the two together (Chrome, 2026-12-03). */
+  --nav-icon-lift: -0.5px;
   /* Center heading glyphs on the capital band, above the full line-box center. */
-  --heading-icon-offset-y: -1px;
+  --heading-icon-offset-y: var(--text-icon-offset-y);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
@@ -3873,8 +3880,27 @@ html[data-prose-font="sans"] .kpress-prose h2,
   color: var(--muted);
 }
 .file-identity-icon svg {
-  width: var(--icon-glyph);
+  width: auto;
   height: var(--icon-glyph);
+}
+/* Place the drawing inside its slot. Links resolve the offset from their font's
+   baseline below, while centered controls and plugin marks inherit the shell lift. */
+:is(
+    .file-identity-icon,
+    .menu-item-icon,
+    .search-palette-icon,
+    .counterpart-mark,
+    .link-destination-icon
+  )
+  > svg,
+svg.category-icon {
+  translate: 0 var(--text-icon-offset-y);
+}
+.tree-item-icon > svg {
+  translate: 0 var(--nav-icon-lift);
+}
+.tree-item-icon.file-identity-icon > svg {
+  translate: 0 calc(var(--text-icon-offset-y) + var(--nav-icon-lift));
 }
 /* In a tree row the file's icon is in the row's one slot, as a chevron is
    (--tree-icon-slot). */
@@ -9276,12 +9302,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .link-destination-icon {
   --link-icon-size: var(--icon-glyph);
+  /* The inline-flex slot ends this far below the baseline. Center the drawing on
+     the font's capital band within that slot. On the live 15px PT Serif README,
+     the document glyph's bottom moved from −0.37px to +0.58px (Chrome, 2026-12-03). */
+  --link-icon-baseline-sink: 0.12em;
+  --text-icon-offset-y: calc((var(--link-icon-size) - 1cap) / 2 - var(--link-icon-baseline-sink));
   display: inline-flex;
   flex: none;
   width: auto;
   height: auto;
   line-height: 0;
-  vertical-align: -0.12em;
+  vertical-align: calc(-1 * var(--link-icon-baseline-sink));
 }
 /* The space stays inside the hidden icon and follows the label's typography. */
 .link-destination-icon:not(.link-icon-leading)::before,
@@ -9296,6 +9327,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   width: auto;
   height: var(--link-icon-size);
 }
-.kpress .link-destination-icon {
+.kpress .link-destination-icon:not(.file-identity-icon) {
   --link-icon-size: 0.85em;
 }
