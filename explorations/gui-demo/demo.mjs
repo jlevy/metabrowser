@@ -239,9 +239,10 @@ async function setup(name, demo) {
         "take",
         path.join(SCENARIOS, demo.scenario),
         ...setFlags(demo.set),
-        // No camera, and the waits a cold cache needs: the first read of a pull request
-        // from GitHub took up to 4.3 s in gui-demo (its README, "What Changes the Brief").
-        ...setFlags(["video.camera.name=none", "wait.timeout=60"]),
+        // No camera, so no window frame, which vidtk refuses without the window camera;
+        // and the waits a cold cache needs: the first read of a pull request from GitHub
+        // took up to 4.3 s in gui-demo (its README, "What Changes the Brief").
+        ...setFlags(["video.camera.name=none", "video.camera.frame=false", "wait.timeout=60"]),
         "--output",
         path.join(OUT, name, "setup"),
       ],
