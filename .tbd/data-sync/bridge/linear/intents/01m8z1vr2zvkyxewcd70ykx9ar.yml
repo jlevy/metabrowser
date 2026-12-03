@@ -1,0 +1,24 @@
+created_at: 2026-12-03T22:54:35.104Z
+ops:
+  - bead_id: is-01m8z035mt0h2c1tv5q9zaswgt
+    external_id: b6524a8d-5567-4ec2-a55a-4cbb6cd4fd16
+    kind: update_issue
+    patch:
+      hold: null
+      resolution: completed
+      slot: done
+      status: closed
+  - bead_id: is-01m8z035mt0h2c1tv5q9zaswgt
+    block: |-
+      ⟦tbd⟧
+      `mb-2erm` · epic · closed · P2
+      Children: 1 (0 ready)
+      Bead: `tbd show mb-2erm`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: b6524a8d-5567-4ec2-a55a-4cbb6cd4fd16
+    kind: splice_description
+provider: linear
+run_id: 01m8z1vr2zvkyxewcd70ykx9ar
+type: in
