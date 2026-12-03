@@ -413,7 +413,7 @@ async function make(name, argv, inspectUi = false) {
 }
 
 /**
- * @typedef {{set: string, name: string, manifest: string, declaration: string,
+ * @typedef {{set: string, name: string, dir: string, manifest: string, declaration: string,
  *   location: {baseUrl: string} | null, members: {name: string, size: number}[],
  *   fallback: {role: string, reason: string},
  *   next: {step: string, what: string, command: string | null}[]}} Prepared
@@ -533,8 +533,8 @@ async function releaseAssets() {
 }
 
 /**
- * Publish the README demo's prepared set: upload whichever of its files the release
- * lacks, never replacing one, then switch the README's embed and its declaration to the
+ * Verify the README recording before uploading its prepared set. Upload only the files
+ * the release lacks, then switch the README's embed and its declaration to the
  * set only once vidtk reads every file back over HTTP, by size and SHA-256. Rerunning it
  * after a failure finishes the same set.
  */
@@ -544,14 +544,16 @@ async function release() {
   if (set.location === null) {
     throw new Error("vidtk prepare named no base URL for the release");
   }
-  const prefix = `${set.name}-${set.set}.`;
-  const files = fs
-    .readdirSync(path.join(REPO, set.dir))
-    .filter((file) => file.startsWith(prefix))
-    .sort();
-  if (!files.includes(path.basename(set.manifest))) {
-    throw new Error(`${set.dir} lacks the set's manifest, ${path.basename(set.manifest)}`);
+  const recording = path.join(OUT, README_DEMO, path.parse(scenario).name);
+  const verified = await vidtk(
+    ["verify", `${recording}.take`, `${recording}.master.mp4`, "--still", `${recording}.png`],
+    { env },
+  );
+  if (verified.status !== 0) {
+    throw new Error("README demo verification failed before upload");
   }
+
+  const files = set.members.map((member) => member.name).sort();
   const assets = await releaseAssets();
   const upload = [];
   for (const file of files) {

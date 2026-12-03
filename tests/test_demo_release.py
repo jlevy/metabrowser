@@ -61,6 +61,8 @@ if (command === "prepare") {
     location: { baseUrl: base, release: tag, github: { repo, tag } },
     declaration: "docs/demos/metabrowser-demo.json", next: [], warnings: [],
   }));
+} else if (command === "verify") {
+  process.exit(Number(process.env.FAKE_VERIFY_STATUS ?? "0"));
 } else if (command === "check") {
   process.exit(Number(process.env.FAKE_CHECK_STATUS ?? "0"));
 } else if (command === "embed") {
@@ -205,10 +207,20 @@ def _verbs(calls: list[list[str]]) -> list[str]:
 
 def test_release_uploads_what_is_missing_and_embeds_only_after_the_check(demo) -> None:
     held = dict(list(FILES.items())[:2])
+    sets = demo.repo / "attic/gui-demo/quick-macos-frame/sets"
+    sets.mkdir(parents=True)
+    (sets / f"{NAME}-{SET}.local.txt").write_text("local notes")
     result, calls = demo("--release", release=_release(held))
 
     assert result.returncode == 0, result.stderr
-    assert _verbs(calls) == ["vidtk prepare", "gh view", "gh upload", "vidtk check", "vidtk embed"]
+    assert _verbs(calls) == [
+        "vidtk prepare",
+        "vidtk verify",
+        "gh view",
+        "gh upload",
+        "vidtk check",
+        "vidtk embed",
+    ]
     upload = next(c for c in calls if "upload" in c)
     sent = upload[upload.index("demos") + 1 : upload.index("--repo")]
     assert sorted(Path(a).name for a in sent) == sorted(set(FILES) - set(held))
@@ -216,6 +228,14 @@ def test_release_uploads_what_is_missing_and_embeds_only_after_the_check(demo) -
     state = json.loads(demo.state.read_text())
     assert {a["name"]: a["size"] for a in state["assets"]} == FILES
     assert "embedded" in (demo.repo / "README.md").read_text()
+
+
+def test_release_stops_before_contacting_github_when_the_recording_fails_verification(demo) -> None:
+    result, calls = demo("--release", release=_release(), env={"FAKE_VERIFY_STATUS": "1"})
+
+    assert result.returncode != 0
+    assert "README demo verification failed before upload" in result.stderr
+    assert _verbs(calls) == ["vidtk prepare", "vidtk verify"]
 
 
 def test_release_of_a_set_already_there_uploads_nothing(demo) -> None:

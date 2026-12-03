@@ -376,13 +376,11 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
    `attic/gui-demo/quick-macos-frame/sets/`, prints the proposed README embed, and
    checks the committed README against its declarations offline.
    The scenario supplies the asset name and the image’s alt text.
-3. Publish it: `make release-demo` prepares the set again (a no-op for files already
-   there), uploads whichever of its files the release lacks with `gh release upload`,
-   has vidtk read the whole set back over HTTP, and only then switches the README’s
-   embed and the committed declaration, vidtk’s default
-   `docs/demos/metabrowser-demo.json`, to it.
-   It never passes `--clobber`: new content has new names, so nothing on the release is
-   overwritten, and it refuses a file of the set’s name that holds other bytes.
+3. Run `make release-demo` to verify the recording again and upload the files missing
+   from the release. Once vidtk reads the complete set back over HTTP, the command
+   updates the README embed and `docs/demos/metabrowser-demo.json`. It never passes
+   `--clobber`: new content has new names, so nothing on the release is overwritten, and
+   it refuses a file of the set’s name that holds other bytes.
    Rerun it after a failed upload to finish the same set.
    Commit the README and the declaration together.
 4. Check it: `make demo-check-release` has vidtk check every declared file on the
