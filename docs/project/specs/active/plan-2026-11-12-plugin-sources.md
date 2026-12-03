@@ -1,103 +1,112 @@
 # Plan: Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments
 
-**Date:** 2026-11-12 (last updated 2026-11-26)
+**Date:** 2026-11-12 (last updated 2026-11-28)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, awaiting the owner’s answers to the eleven Key Decisions below.
-Epic `mb-xbw3` tracks every item as a bead.
-No product code is changed.
-The worker spike ran under kernel confinement on Linux and macOS. The Linux spike also
-ran the PDF render child behind the same prefix.
-The macOS spike loaded all three downstream plugins and exercised the workflow plugin’s
-process and log hooks.
-See the [spike results](../../../../explorations/plugin-worker-spike/README.md#results).
+**Status:** Approved for staged implementation.
+The first release gate is an explicitly selected, confined environment serving one
+read-only hook through an installed `metab`. Repository and browser activation have
+later gates. The defaults below reflect the owner’s November 28 decision to proceed with
+the staged rollout. Implementation and platform qualification are tracked in epic
+`mb-xbw3`.
+
+[Independent design review](../../reviews/review-2026-11-28-plugin-sources-isolation.md)
+· [Spike results](../../../../explorations/plugin-worker-spike/README.md#results)
 
 ## Overview
 
-A system-installed Metabrowser, meaning the `metab` uv tool and the macOS app that runs
-it, should use a new plugin without being reinstalled, and should pick up the plugins a
-repository checks in or locks through a library, with no Metabrowser-specific setup.
-Today every Python plugin must be installed into Metabrowser’s own environment, which
-rewrites that environment and, for the motivating domain plugin, cannot resolve at all.
+### The Problem
 
-In this design Metabrowser reads every plugin’s manifest and serves its assets itself,
-and runs plugin Python in a **worker**: a process started with the plugin environment’s
-own interpreter, running a **plugin runtime** the host ships.
-**Plugin sources** live in one registry, each with a scope: everywhere, a set of
-folders, or one clone of a repository.
-A repository’s plugins are found by reading its environment’s metadata and load after
-one consent per clone that names their providers.
+A Python plugin needs the dependencies of the project it serves.
+Today an installed plugin shares Metabrowser’s interpreter and dependency environment.
+Adding a plugin can force a reinstall or an incompatible dependency change.
+Its Python also runs with the host process’s access to files, credentials, and services.
 
-Every child process Metabrowser starts for content or for a plugin goes through one core
-**isolation** facility, extracted from the PDF preview’s sandbox and the SQLite readers’
-pool.
-It separates two things the earlier revision ran together: a process that is merely
-**separate** (its own dependencies, crashes, CPU, and environment variables, with the
-reader’s full authority) and one that is **confined** (the operating system refuses it
-files outside named folders, the network, and other processes).
-With it, trusting a clone can mean “run its plugins confined” and not “run its code as
-me”.
+The first goal is to let an installed `metab` use one explicitly selected project
+environment for one read-only hook.
+A **subject** is the folder or Git revision the server is browsing.
 
-The evidence, the reproductions, and the alternatives rejected are in
-[Loading Plugins from Any Source](../../research/research-2026-11-12-plugin-sources.md).
+### Who Holds Authority
 
-## What Changed on 2026-11-26
+The host admits plugins from metadata, resolves the active subject, validates every
+callback, and serves the HTTP response.
+A **worker** runs plugin Python with the environment’s interpreter and a **plugin
+runtime** shipped by Metabrowser.
+The interpreter can execute environment startup code before a provider is selected, so
+approval covers the whole environment for one server and subject.
 
-A review against `main`, two weeks after the first revision, found the plan stale in
-places and its trust model open in three.
-This revision:
+Containment limits what the worker can read, write, connect to, or execute.
+Supervision starts, monitors, cancels, and reaps it.
+The application page has its own authority because its scripts share the page’s origin
+and routes. An environment approval and a page-script approval are separate decisions.
 
-- **Adds the isolation layer** ([Isolation](#isolation)) and Key Decision 11, which
-  replaces the earlier non-goal “no sandboxing” with confinement by default for a
-  repository’s plugins.
-- **Fixes what a trust decision binds to.** A clone is identified by a random token
-  written under its Git directory, since a device and inode are reused on Linux
-  (reproduced); a folder counts as a clone’s worktree only when the clone says so (a
-  forged link is reproduced); and a decision binds the environment and each provider’s
-  install origin (Key Decisions 2 and 3).
-- **States the agent threat** the earlier revision missed: a sandboxed agent that edits
-  an approved plugin’s code in a trusted clone (Key Decisions 5 and 11).
-- **Drops the second executable.** `metab --present` already refuses every option
-  outside its own set, and the documented sandbox exemption is that prefix (Key Decision
-  5).
-- **Changes the runtime’s import name** to one of its own, shipped as a package
-  Metabrowser depends on (Key Decision 1).
-- **Makes deadlines fail a call, not a worker,** adds a build stamp between host and
-  worker, and corrects the lifeline ([Process Model](#process-model)).
-- **Re-baselines on `main`:** the state home, Settings > Plugins, the app’s contract
-  file, the SDK at 0.8, built-in adapters in the `agents` plugin, changelog fragments,
-  and three Python extension points the first revision never mentioned.
-- **Reorders the work** so the registry reaches the app before the adapter rework, and
-  moves managed packages out of this plan ([Implementation Plan](#implementation-plan)).
+### How the First Stack Fits
 
-A second review the same day, of the isolation layer, the threats, and the protocol, was
-folded in as well:
+Loading and serving a hook from another environment involves four boundaries.
+The first stack exercises each through an existing path.
 
-- **The Linux filter had a hole.** A filter on `socket` alone left `io_uring` open,
-  which reached a Unix socket outside every grant; the filter now refuses it, and the
-  matrix says what is and is not run
-  ([The Enforcement Matrix](#the-enforcement-matrix)).
-- **Needs are grants.** The network and further writes are granted under confinement,
-  one declared need at a time; `full` is for a plugin that cannot be confined; and where
-  the machine cannot confine, a repository’s plugin Python does not load (Key Decision
-  11).
-- **A watchdog leads each worker’s group,** since a lifeline inside a worker cannot
-  promise its end, and a worker is started with `subprocess` and told its pipes’ numbers
-  ([Process Model](#process-model)).
-- **No interpreter of an undecided source starts, in any mode,** because an
-  environment’s `.pth` files run as it starts; and plugin directories are found from
-  metadata, without importing ([The Registry](#the-registry)).
-- **The facility splits containment from supervision,** records what is enforced so
-  every surface prints the same thing, and never downgrades silently
-  ([The Facility](#the-facility)).
+| Boundary | Why it belongs there | Existing path exercised in this stack |
+| --- | --- | --- |
+| Manifest admission | The host must identify the SDK the plugin needs before it interprets fields from that SDK. | The manifest loader checks the declared minor and patch before schema validation. |
+| Child lifetime | The host must own cleanup and the selected policy before it can delegate execution. | PDF preview and sandbox probing share launch and reaping while PDF still selects its policy. |
+| Content access | The host knows which subject a request can read. The hook needs a content identity and a bounded window of bytes. | The Agents chart hook keeps its bounded reader for folders and Git revisions while the host resolves the subject. |
+| HTTP response | The host sends the response and applies browser-facing MIME policy there. | Mounted data hooks receive the host’s `nosniff` header and preserve their existing body, caching, compression, and CSP. |
+
+The next release gate connects these boundaries for one real hook in an installed CLI. A
+later private registry records plugin sources and their scopes.
+The signed app, repository discovery, and browser code each have separate acceptance
+criteria.
+
+[Loading Plugins from Any Source](../../research/research-2026-11-12-plugin-sources.md)
+records the experiments and alternatives.
+
+## Accepted Scope and Release Gates
+
+1. **Installed CLI.** Select one environment for one command and subject.
+   Serve one real, read-only workflow chart hook from that environment for a synthetic
+   log, including a bounded callback to the host.
+   Compare the response with the in-process control on supported, different host and
+   worker interpreters.
+   Listing, doctor and dry-run discovery of an undecided source read metadata only.
+   Name unavailable extension points and refuse a mismatched SDK or build before
+   dispatch.
+2. **Confined operation.** The whole environment receives one effective grant set.
+   Read only the active subject and required code roots, write only private
+   scratch/cache, and deny network and additional programs by default.
+   The real macOS hooks ran with a profile that admitted child programs.
+   Its stricter spike profile still names the bootstrap executable as an allowed exec
+   target. Before release, rerun the real hook under the production profile and verify
+   that the already-started worker can neither spawn a child nor replace itself with
+   that executable, while permitted threads and host callbacks work.
+   Keep the profile disabled if either process restriction fails.
+   Leave page scripts and active assets off.
+   Before enabling this on a platform, verify allowed and denied operations before
+   foreign startup, bounded call handling, cancellation, host responsiveness and
+   watchdog cleanup. Return `no_sandbox` if the required profile cannot be enforced.
+   Choose runtime limits from paired measurements.
+3. **An app registration.** After the CLI path works, add the private registry and
+   native settings. A distributed, signed app must demonstrate protected-file behavior
+   and descendant cleanup after normal close, restart and server loss.
+   Record the effective grants and any revoked authority consistently in the CLI, app
+   and doctor.
+4. **Repository and browser activation.** After the registry, exercise the three
+   downstream providers, adapters and offers.
+   Automatic activation needs clone/ownership checks, explicit environment consent and
+   revocation. Active browser code needs separate consent for page-wide authority or an
+   independently qualified isolated view.
+   Repository trust, Python confinement and unavailable backends never turn on that code
+   implicitly.
+
+[Owner decision order and test evidence](../../reviews/review-2026-11-28-plugin-sources-isolation.md#owner-decision-order-and-release-gates)
 
 ## Key Decisions
 
-Every decision below is awaiting the owner.
-The design in this plan follows each recommendation, so choosing another option changes
-the sections named in that decision; the options not chosen stay here with their pros
-and cons.
+The alternatives retain the reasoning behind the rollout.
+Decisions 1, 5, 6, 8, 9 and 11 establish the first slice.
+The later phases carry proposed persistence, discovery and adapter details to their own
+acceptance gates. Full-authority overrides, isolated browser UIs, Windows workers and
+measured numeric limits remain open.
 
 ### At a Glance
 
@@ -108,15 +117,17 @@ and cons.
 | 3 | Where plugin code comes from when the browsed folder is elsewhere | Worktrees the clone lists use its environment; sources can name further folders; checked-in plugins without an environment run on an isolated interpreter | Phase 4 | No |
 | 4 | Whether Metabrowser sets up a repository’s environment | Report only; a declared command later | Phase 4 | No |
 | 5 | Which commands an agent may run outside its sandbox | One executable; `--present` refuses every plugin option by construction; no `--yes` on trust writes | Phase 1 | Somewhat: flag names are read by scripts |
-| 6 | The order of the work | Unblock and extract isolation first, then one vertical slice, then the registry | now | No |
+| 6 | The order of the work | Extract the PDF policy seam and worker supervision, prove one installed CLI hook, then register a source in the app | now | No |
 | 7 | Where sources and trust decisions live | The state home, read fail-closed | Phase 2 | Yes: moving a released record needs a migration |
 | 8 | How many plugin API versions | One, under Cargo’s caret rule, plus a build stamp that is not a version | Phase 0 | Somewhat: splitting later adds a field to every manifest |
-| 9 | How widely a worker is shared | One per server, environment, and grant set, subject to provider isolation | Phase 1 | No: a shared worker can sit behind the same client |
+| 9 | How widely a worker is shared | One worker per server, active subject and approved environment. All providers share the effective environment grant. | Phase 1 | No |
 | 10 | How log adapters are detected | Declarative predicates in the manifest, proved on the built-in adapters first | Phase 3 | Somewhat: manifests carry the predicates |
-| 11 | What a trusted plugin’s Python may do | Confined, with declared needs as grants; where the machine cannot confine, it does not load | Phase 4 | No to tighten; a released grant of full access is hard to take back |
+| 11 | What a trusted plugin’s Python may do | Require confinement for all new sources. Page code needs separate consent. | Phase 1 | A released full-access grant is hard to take back |
 
-Decisions 6, 8, 1, 5, and 9 are needed before Phase 1’s code; the rest can wait for the
-phase named.
+Phase 2 introduces persistence.
+Phase 3 validates declarative adapter detection and remaining callbacks.
+Phase 4 introduces repository discovery.
+These later changes are outside the first CLI release gate.
 
 ### 1. Who Supplies the Plugin-Side Runtime
 
@@ -384,9 +395,12 @@ a registry exists.
     preview and SQLite readers prove it first.
   - Cons: one more phase boundary.
 
-**Recommendation: C.** Remove the in-process path for third-party plugins only after the
-three plugins have run in workers for a release, and not on Windows until a Windows
-worker exists.
+**Selected order.** Use C with a smaller initial extraction.
+The installed CLI slice needs the PDF policy seam and worker supervision.
+It can proceed before the SQLite, Markdown, Git and `gh` migrations, adapter rework,
+registry and dependency-range follow-up.
+Remove the installed in-process path only after a release with the three real providers
+running in workers. Windows has a separate transport and containment gate.
 
 **Affects:** Implementation Plan, Rollout Plan.
 
@@ -511,11 +525,16 @@ Plugins that share a worker share its event loop, its memory, and whatever ends 
   - Cons: providers in one environment share its grants.
     Separating them adds setup and maintenance.
 
-**Recommendation: A if Phase 1 demonstrates provider isolation.** Ordinary startup in a
-shared environment can execute its `.pth` files and load its packages under each
-worker’s grants. Until the acceptance test passes, per-provider grants are a proposal.
-If the boundary cannot be demonstrated, return to the owner with E. Keep the call
-deadlines in the Process Model and revisit B if open folders use too much memory.
+**Selected for the first slice.** Choose E with A’s per-server lifetime.
+Each worker serves one subject and one approved environment with a single grant set.
+Ordinary startup and imports can execute any code in that environment.
+Show the providers and the combined effective permissions, and suspend that
+environment’s Python when its approval no longer covers the proposal.
+Separate environments are required for distinct authorities.
+A future per-provider design would have to prove isolation through startup, sibling
+imports, native code and host callbacks.
+Revisit cross-server sharing only if measured multi-window memory justifies a new
+supervisor.
 
 **Affects:** Process Model, the app’s open folders.
 
@@ -590,27 +609,18 @@ can be granted one need at a time without giving up the rest.
   - Pros: nothing a plugin does today can break; no platform differences.
   - Cons: trusting a clone means “run its code as me”, and so does every later edit to
     that code and every dependency it locks; the consent cannot honestly say less.
-- **B. Confined, with declared needs as grants; where no backend works, the Python does
-  not load.** A repository’s worker requires confinement.
-  The default grant is to read the clone, its environment, and the served folders, and
-  to write a cache. A manifest’s `[plugin.needs]` asks for more (the network, a folder, a
-  program), and each need is granted under confinement when the user approves it.
-  Authority `full` is for a plugin that declares it cannot be confined, or for a user
-  who chooses it deliberately with `--authority full`; the bar never offers it.
-  Where the machine has no backend, a repository’s plugin Python is refused with
-  `no_sandbox`, its manifests, assets, and JavaScript still load, and `--doctor` names
-  the missing piece. Sources the user adds by hand prefer confinement and run without it
-  where there is none, as an installed plugin does today.
-  - Pros: the default consent is narrow enough to give without reading the code, and
-    narrower than a typical agent sandbox, so an edit an agent can make runs with less
-    authority than the agent has; a need that appears later is what asks again, which is
-    a prompt about what code may do and not about what it is; a machine without a
-    backend never teaches the reader to click through to full access; it is the rule PDF
-    previews already follow.
-  - Cons: the macOS results cover one downstream environment and the surveyed hooks.
-    Additional plugins may need further grants.
-    On a machine without a backend, repository hooks require a deliberate full-authority
-    command. The Linux backend needs kernel 5.13.
+- **B. Confined, with declared needs subject to approval.** A new source’s worker
+  requires an effective backend.
+  Its default privileges cover only the active subject, verified code, private cache and
+  scratch. Other grants require a new approval and a tested enforcement mechanism.
+  The host reports passive metadata when the required backend is unavailable.
+  Page-code authority is independent.
+  - Pros: the user can review a concrete privilege expansion, and the same confinement
+    requirement holds on every machine.
+  - Cons: some plugins need additional rights, and unsupported machines can supply
+    diagnostics only for their Python.
+    Current platform observations cover a limited set of kernels, OS versions and
+    downstream fixtures.
 - **C. As B, but offer `full` in the bar where no backend works.** The second revision’s
   choice.
   - Pros: a repository’s plugins work everywhere after one click.
@@ -625,11 +635,18 @@ can be granted one need at a time without giving up the rest.
   - Pros: nothing changed runs unseen.
   - Cons: prompts on nearly every pull, which nobody reads.
 
-**Recommendation: B.** The macOS spike loaded all three downstream plugins and ran the
-workflow hooks with the default grants.
-The consent can name the environment, repository and served files it can read, and the
-private scratch folder it can write.
-The macOS app’s privacy attribution and the full app stop path still need an app test.
+**Selected for the first slice.** Use B with required confinement for every new
+directory, environment, per-command or repository source.
+Existing installed entry points retain their migration path.
+Default Python reads are the current subject and verified code roots.
+Writes are private cache and scratch.
+Network and additional programs are denied.
+On an unsupported configuration, new source Python stays disabled.
+Page code is disabled by default independently of Python.
+A future full-authority mode requires a separate operator decision, a functioning worker
+transport and explicit confirmation.
+Its flag and persistence are open.
+A manifest request or repository trust bar cannot authorize it.
 
 **Affects:** Isolation, Trust and Consent, Repository Plugins (Decisions), Phase 0 and
 Phase 4.
@@ -637,12 +654,14 @@ Phase 4.
 ## Goals
 
 - Adding, removing, or updating a plugin never reinstalls Metabrowser.
-- A plugin’s Python dependencies never conflict with Metabrowser’s or another plugin’s.
-- A repository that checks in a plugin, or locks a library that ships one, works for a
-  teammate after one consent per clone, its worktrees included, with no
-  Metabrowser-specific configuration.
-- That consent can be given without reading the plugin’s code, because what the code may
-  do is bounded by the operating system and stated in the consent.
+- Each separately selected environment keeps its own dependency resolution.
+  Providers installed together share that environment’s dependency choices.
+- A repository can propose its checked-in plugins and providers from its locked
+  environment through bounded, import-free discovery, including for worktrees its
+  primary clone lists.
+- Environment approval explicitly states what all startup and imported code can access.
+  Running a provider’s active assets in the application page requires a separate
+  decision.
 - Every child process Metabrowser starts is started one way, and what it is isolated
   from is written down once.
 - The macOS app uses the sources that the `metab` it runs uses, and adds only native
@@ -657,9 +676,10 @@ Phase 4.
 
 ## Non-Goals
 
-- Confining plugin JavaScript.
-  It runs in the application page and can call every route that page can, whatever the
-  worker’s authority; [Threats](#threats) says what that leaves.
+- Running new-source JavaScript in the first CLI slice.
+  A future in-page extension can call the routes available to the application page and
+  must be approved for that authority.
+  An isolated view with a constrained message interface would be a separate design.
 - A sandbox that holds against a kernel or sandbox bug, or one for platforms with no
   backend. There, confinement is not offered rather than pretended.
 - Plugins for Git sources opened from a URL, pins, or `--untrusted` sessions beyond the
@@ -686,10 +706,11 @@ on 2026-11-12:
   Softschema, and subinterpreters refuse `pydantic_core`.
 
 The startup discovery and extension-point limits still motivate this plan.
-`main` now pins a Softschema version in the motivating plugin’s range, so the specific
-resolver conflict above is historical.
-Testing a compatible range and co-installing across that range stay in Phase 0
-(`mb-hi06`).
+The reviewed checkout at `5f0faf112` pinned Softschema 0.9.1. Upstream `1ae2a3f28` pins
+0.10.0. The original conflict is historical and the proposed `<0.10` range would now
+exclude the host’s own selection.
+Test actual consumer constraints against the locked host before proposing any range
+change (`mb-hi06`).
 
 The downstream application repository is the pattern repository plugins must serve: a uv
 workspace whose members include its own two plugin packages and the workflow library,
@@ -870,9 +891,10 @@ async def spawn(argv, *, enforcement, limits, environment, cwd, pass_fds, deadli
   backend and kernel at hand.
   `--doctor`, `GET /api/plugins`, and the consent print it, so the three cannot
   disagree, and a kernel that lacks one piece is named, not averaged away.
-- **The probe is real.** A backend counts only after a child started under it has run
-  and been refused a read and a socket, as the PDF probe starts the real render child
-  today.
+- **Probe the requested properties.** Test the actual launcher with positive controls
+  and denied reads, writes, network and additional programs.
+  A host may enable a profile only if the effective backend enforces every property it
+  promises. The PDF probe provides a real child-launch seam.
 - **The policy is data,** and each backend renders it.
   A caller never writes a profile or a filter.
 - **Supervision is one shape,** and [Process Model](#process-model) states it for a
@@ -880,9 +902,10 @@ async def spawn(argv, *, enforcement, limits, environment, cwd, pass_fds, deadli
   group led by a watchdog that holds a lifeline; a deadline with a grace; reaping by
   pid; output read under a cap; and one stop registry.
   Its constants stay with the callers that measured them.
-- **Nothing else starts a process.** A structural test, in the shape of
-  `test_only_the_named_modules_start_git`, fails when a module in `src/` outside the
-  facility does.
+- Migrate further launch sites after the CLI slice.
+  Preserve each caller’s measured deadlines, fallback behavior, environment and stop
+  contract during migration.
+  Apply a structural check to each migrated class of child.
 
 **What the extraction fixes on the way.** The existing children have defects that one
 launch removes:
@@ -908,13 +931,16 @@ launch removes:
 | SQLite readers | none at first, then preferred | The subject’s folder and the pool’s private folder | The private folder | none | none |
 | Markdown child | none at first, then preferred | Its code only | Nothing | none | none |
 | Git, `gh` | none |  |  |  |  |
-| Plugin worker, a repository’s | required | The environment and its base interpreter, the editable roots its `.pth` files name, the runtime, the clone, the served folder and scoped folders, and declared reads | The plugin cache, a private temporary folder, and its own bytecode cache | none unless declared and approved | confined |
-| Plugin worker, a source the user added | preferred | The same | The same | As declared | confined |
+| New plugin worker, any source | required | The active subject, runtime, interpreter and verified environment/code roots | Its private scratch and cache | none by default | none by default |
 
-The extraction changes no behavior for the PDF preview on macOS and gives it a backend
-on Linux, where an untrusted source’s card has no image today.
-Metabrowser’s own children can confine themselves as they start, with no extra process;
-a foreign interpreter needs the prefix.
+A registered scope selects eligible subjects.
+It confers no read access to other scoped folders.
+Writable directories must be disjoint from executable inputs and other, potentially more
+privileged workers’ caches.
+Later file, network or program grants require an explicit environment-wide approval and
+a backend that can enforce them.
+Keep the existing trusted/untrusted PDF behavior while extracting the policy seam.
+A Linux PDF backend qualifies separately.
 
 #### The Enforcement Matrix
 
@@ -945,9 +971,11 @@ With `io_uring_setup` left open, a confined child connected to a Unix socket out
 every grant, the kind an SSH agent or a session bus listens on; with it refused, it
 could not (`confine_probe.py`, the column “io_uring left open”). This plan’s second
 revision had that hole, and the second review found it.
-The filter is a list of refusals, so the next such door is a risk this design carries:
-`mb-v2m7` decides between this list and a filter that allows only what a Python worker
-calls.
+The spike used a list of refusals.
+For production, prefer a reviewed architecture-aware allowlist.
+`mb-v2m7` must qualify the required profile against supported architectures, kernel
+features, interpreters and native imports before enabling it.
+The spike does not establish a release floor.
 
 What it does not hold:
 
@@ -986,22 +1014,30 @@ environment = ["WORKFLOW_HOME"] # variables passed to the worker
 unconfined = false              # true: it cannot run confined, and says so alone
 ```
 
-- **Every need is a grant under `confined`,** the network and further writes included: a
-  worker ran with the internet families allowed and everything else still refused
-  (`confine_probe.py`). Per-host rules are not offered, since neither platform enforces
-  them.
-- **The grant is the intersection of what is declared and what was approved.** A need
-  that appears in a later version is refused until approved, with a line in the bar
-  (“workflow now asks to use the network”); nothing asks on a version bump that declares
-  nothing new. So what asks again is a change in what the code may do, not a change in
-  the code.
-- **`unconfined = true`** is for a plugin that cannot run confined at all.
-  It is shown alone, is never granted by the bar’s Trust button, and loads only under
-  authority `full` (Key Decision 11).
+- A later phase can admit declared needs individually under confinement.
+  The backend must qualify the requested operation.
+  An arbitrary IP grant can reach local servers and LAN services.
+  Any narrower destination guarantee requires a verified mechanism.
+
+- **Approve the environment’s effective privileges.** Providers declare needs separately
+  so the user can see what each requests.
+  An approved environment’s startup code, imports and providers share one grant set
+  bounded by the aggregate declaration and the operator’s approval.
+  A new provider, changed origin or code root, or an increase in requested privileges
+  suspends that environment’s Python pending review.
+  Ordinary version changes within the accepted inputs keep their grant.
+  Use distinct environments when providers need distinct privileges.
+
+- An `unconfined = true` declaration can explain an incompatibility.
+  Its presence never confers full authority.
+  The first slice reports it as unsupported.
+  A future full-authority mode needs separately confirmed operator consent.
+
 - **A denial reads as one.** The runtime catches a refused access at the hook’s boundary
   and says that the worker is confined and which need to declare.
   In author mode an audit hook logs each file, connection, and program a hook asked for,
   which is the list to declare.
+
 - The table is read by the host from the manifest, never from the worker, and the
   manifest is found without importing anything ([The Registry](#the-registry)).
 
@@ -1020,10 +1056,14 @@ SQLite opened read-write in the served folder, Git writing its index, and
   The watchdog must hold the server lifeline in a separate process, so a worker blocked
   in native code cannot hold it.
   The macOS watchdog probe confirmed the test group exited after its server was killed.
-  A live app test still needs to stop a folder and check that no worker remains.
-- **Privacy grants.** A worker with authority `full` is a descendant of the app.
-  Which app identity macOS uses to decide privacy access for the worker remains to be
-  measured. Test with the distribution-signed app and a synthetic protected file.
+  The distribution-signed app must stop the folder, restart it and survive server loss
+  with a worker blocked in native code.
+  Wait for positive readiness, verify that every owned descendant exits and that a
+  sibling folder remains responsive.
+  Additional-program grants require cleanup even across process-group changes.
+- **Privacy grants.** A worker launched through a folder server is a descendant of the
+  app. Which app identity macOS uses to decide privacy access for the worker remains to
+  be measured. Test with the distribution-signed app and a synthetic protected file.
   First demonstrate that an app-approved read reaches the intended child.
   Keep the system setting fixed, run the confined worker with and without a grant for
   that file, and record the read result and any prompt.
@@ -1050,11 +1090,16 @@ The scope says which servers use it.
 | --- | --- | --- | --- | --- |
 | Built-ins | the release | everywhere | yes | in the server |
 | Entry points in Metabrowser’s environment | whoever installs into it | everywhere | yes | in the server until Phase 5, then a worker on Metabrowser’s interpreter |
-| A directory | `metab --plugins-add DIR` | everywhere, or named folders | yes | in a worker on an isolated interpreter |
-| An environment: a venv, a uv project’s, or a uv tool’s | `metab --plugins-add PATH` | everywhere, or named folders | yes | in a worker on that environment |
-| A repository clone | proposed by discovery, decided by the user | that clone, the worktrees it lists, and named folders | yes | in a worker on the clone’s primary environment, confined unless the user chose `full` |
-| `--plugins-dir DIR` | the operator, for one command | that process | yes | none |
-| `--plugin-env PATH`, `--plugin-repo` | the operator, for one command | that process | yes | in a worker |
+| A directory | `metab --plugins-add DIR` | everywhere, or named folders | off by default | confined worker on a verified isolated interpreter |
+| An environment | `metab --plugins-add PATH` | everywhere, or named folders | off by default | confined worker on that environment |
+| A repository clone | metadata discovery proposes it | that clone, listed worktrees, and named folders | off by default | confined worker on the approved primary environment |
+| `--plugins-dir DIR` | existing operator flag for one command | that process | yes | none |
+| `--plugin-env PATH`, later `--plugin-repo` | explicit one-command selection | the current subject | off by default | confined worker |
+
+New sources use the same default on every platform.
+With no suitable backend their metadata is available and their Python remains disabled.
+Receiving a worker response or trusting an environment never authorizes plugin scripts,
+styles or active assets in the application page.
 
 - **Precedence.** Later rows win a plugin-name collision, and `--doctor` reports every
   collision. A repository source may not take a built-in plugin’s name; the other sources
@@ -1092,7 +1137,9 @@ plugins:
     - id: workflow
       kind: environment
       environment: ~/src/workflow/.venv
-      authority: full
+      authority: confined
+      granted: {}
+      page_code: disabled
       scope: everywhere
       added_at: 2026-11-12T10:00:00Z
       added_by: 0.14.0
@@ -1100,6 +1147,8 @@ plugins:
       kind: repository
       decision: trusted
       authority: confined
+      granted: {}
+      page_code: disabled
       clone: ~/src/app
       clone_token: 5f0c1e7a9b2d4c6e8a1b3d5f7092a4c6
       environment: ~/src/app/.venv
@@ -1108,11 +1157,9 @@ plugins:
         - name: app-viewer
           from: editable:app-viewer
           directory: app-viewer/src/app_viewer/plugin
-          granted: {}
         - name: workflow-lib
           from: editable:vendor/workflow-lib
           directory: vendor/workflow-lib/src/workflow/plugin
-          granted: {network: internet}
       folders: [~/data/app-runs]
       decided_at: 2026-11-12T10:05:00Z
     - id: stranger
@@ -1134,11 +1181,17 @@ plugins:
 - **`providers[].directory`** is the plugin directory the decision approved, and a
   directory the repository’s `dirs` setting adds is a provider like any other: a
   directory that changes or appears asks.
-- **`providers[].granted`** is what was approved of that provider’s declared needs.
-  A worker gets what is both declared now and granted here.
-- **`providers[].from`** is where the distribution was installed from, as its
-  `direct_url.json` or its index records it, relative to the clone where it is inside
-  it. A provider whose `from` changes is treated as new.
+- **`granted`** belongs to the environment.
+  The current subject and verified code roots are its default reads.
+  Any approved extras apply to all code that environment executes.
+  **`page_code`** records the separate active-browser decision, disabled by default.
+  Exact registry spellings will be fixed with the Phase 2 schema.
+- **`providers[].from`** records the verifiable install origin, relative to the clone
+  for a local editable.
+  A named index install generally has no `direct_url.json`. Use verifiable lock
+  information where available and report unknown provenance otherwise.
+  Redact credentials from display.
+  A changed origin suspends the environment for review.
 - **`origin`** is shown, normalized, for the user to read, and binds nothing.
 - A denied clone records only its path, so a reclone at a denied path stays quiet;
   denial grants nothing, so its identity needs no strength.
@@ -1161,7 +1214,12 @@ What is cached, in the cache home and keyed by the environment’s fingerprint (
 ### The Plugin Runtime
 
 The runtime is `metabrowser_sdk`: a standard-library-only package, published as its own
-distribution, that Metabrowser depends on at one exact version (Key Decision 1).
+distribution, that Metabrowser depends on at one exact version (Key Decision 1). Version
+the SDK wheel independently and record the public API level it implements.
+Verify ownership of the distribution name, build and test both wheels, publish and
+verify the SDK first, then lock the host to that reviewed release and smoke-test the
+installed host. Follow the
+[first-party supply-chain policy](../../../../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions).
 
 - **One copy, four uses.** The server and built-in plugins import it;
   `metabrowser.plugin_api` re-exports it, so `main`’s documented imports keep working in
@@ -1205,7 +1263,7 @@ transition.
 | `[plugin] register` | 1 | Imported as the worker starts, on the host’s `register` |
 | Log adapter parsers | 3 | Batched parse calls, one parser per stream |
 | `[[view]] offer` | 3 | Designed in Phase 3 from a measurement: it runs for every folder page and text file today, which a worker started on demand cannot answer without a wait |
-| `[[table_source]]` | 3 | The five source methods as calls, and `read_window` as a host call |
+| `[[table_source]]` | 3 | Table-source methods and the `offer` callable for `kind="folder"`, with `read_window` as a checked host call |
 
 Until an extension point’s phase, `--doctor` refuses a worker plugin that declares it,
 by name, and the plugin’s other parts load.
@@ -1214,25 +1272,21 @@ by name, and the plugin’s other parts load.
 
 A worker is a child of the isolation facility, with a protocol on top.
 
-- **Proposed worker grouping** (Key Decision 9). One worker serves one server and one
-  root. Providers in the same environment with the same grants can share a worker.
-  Provider-specific grants require the startup and import controls in the Phase 1
-  acceptance test.
-- **Started on evidence.** A worker starts at the first hook call or parse for one of
-  its plugins, or when the server first classifies a file into a kind one of them owns.
-  It exits after an idle period that Phase 1 sets from measurements.
-  An open live stream does not hold it: a live stream is at most 2 MiB, so re-priming a
-  parser in the next worker is cheap.
-- **How it is started.** With `subprocess`, as every other child is: `close_fds`,
-  `pass_fds` for its pipes, `process_group=0`, and `cwd="/"`. The proposed launch begins
-  with
-  `[confinement prefix] <watchdog> <interpreter> -I -X pycache_prefix=<its cache> <runtime>/worker.py <request fd> <reply fd>`.
-  The `-I` flag still permits startup code installed in the environment.
-  This command needs additional startup and import controls before it can support
-  provider-specific grants.
-  The pipes’ numbers are arguments, not fixed descriptors: raw `posix_spawn` closes
-  nothing it was not told to, cannot set a working directory, and a fixed number
-  collides with whatever the host already has there.
+- **Worker grouping.** One worker serves one server, active subject and approved
+  environment. All providers share its effective environment grant.
+  Subject changes and revocation stop the old worker and invalidate its host handles.
+- **Starting on demand.** A read-only hook starts the worker in Phase 1. Static metadata
+  discovery and declarative classification stay in the host.
+  Later parser and offer calls may start an authorized worker when required.
+  Choose idle-exit and parser-replay limits from measured costs.
+- **Launch.** A trusted watchdog owns the worker it spawns and can end it independently
+  of plugin code. The backend enforces the requested policy before the foreign
+  interpreter or any environment startup code runs.
+  `-I` still permits executable `.pth` lines.
+  Give the worker a neutral working directory and only its intended protocol and
+  diagnostic pipes. Pass the actual descriptor numbers explicitly and close other
+  inherited descriptors.
+  Never launch an undecided environment, even for a version probe or dry run.
 - **The bytecode cache** goes under Metabrowser’s cache home, so nothing is written into
   the plugin environment and a foreign interpreter compiles the runtime once.
   Each worker’s cache is its own write grant and no other worker’s: bytecode one worker
@@ -1247,17 +1301,23 @@ A worker is a child of the isolation facility, with a protocol on top.
   The watchdog ended a target that ignores signals, and that target’s child, within half
   a second of the server’s kill (`probes.py lifecycle` and `watchdog`). The worker’s
   reader also exits at end of file; that is the fast path, not the guarantee.
-- **The server learns a worker is gone by waiting on its pid,** never from end of file
-  on the reply pipe, which a forked child can hold open.
+- **Process ownership.** The server waits on its watchdog.
+  The watchdog observes and reaps the worker it spawned.
+  Protocol replies and pipe EOF cannot establish process identity or prove every
+  descendant has exited.
+  Support additional programs only after an installed test proves cleanup even if a
+  descendant can change its process group.
 - **Signals.** SIGINT is not ignored.
   A worker outside the server’s group never receives Ctrl-C, and an ignored signal is
   inherited by every program a plugin starts.
 - **Standard streams.** Descriptor 0 is `/dev/null`, descriptor 1 is moved to 2, and 2
   is a pipe the host drains under a cap into the server’s log, under the source id.
-- **An allowlisted environment.** A worker gets `HOME`, `USER`, `LOGNAME`, `TZ`, the
-  locale and proxy names, the server’s `PATH`, `PYTHONNOUSERSITE=1`, a private `TMPDIR`
-  and `XDG_CACHE_HOME`, and the names its plugins declare.
-  This is hygiene: only confinement keeps a plugin from the file a key came from.
+- **An allowlisted environment.** Provide only the identity/locale values the accepted
+  fixture requires, a neutral working directory and private temporary/cache paths.
+  Keep proxy credentials, agent sockets, loader settings and inherited search paths out
+  of the default worker.
+  An approved extra variable grants its value to the whole environment.
+  Diagnostic output names the variable and withholds its value.
 - **An import guard.** The worker installs a finder that fails `import metabrowser` with
   a sentence naming `metabrowser_sdk`. Without it a plugin that has not moved would bind
   silently to whatever Metabrowser its environment holds, with no root, which is what
@@ -1290,7 +1350,10 @@ operations grows as phases add them.
    id.
 3. **Handshake.** The host sends `hello {build, root, subject, cache_dir, scratch}`. The
    worker answers `ready {build, python, pid}`, or `wrong_build` and exits (Key Decision
-   8). The start has a deadline.
+   8). Compare the running host’s stamp with an independently derived identity of the
+   installed runtime. Validate the packaged runtime in the trusted launcher before
+   environment startup if a mixed build must be refused at that boundary.
+   The start has a deadline.
    The host does not trust a worker’s own word that it is confined: the prefix fails
    closed before `exec`, and a test reads `NoNewPrivs` and `Seccomp` from `/proc`.
 4. **Calls.** `call {id, plugin, hook, method, query, headers, deadline_ms}` and a body.
@@ -1305,9 +1368,10 @@ operations grows as phases add them.
 6. **Deadlines, two levels,** as the SQLite readers have.
    At the deadline the call is cancelled and answered with the degraded `plugin_error`
    envelope. At the deadline plus a grace, with the handler still running, the group is
-   killed, calls past their own deadlines fail, a `GET` in flight that is not past its
-   own is sent once more to the replacement, and the refusal is kept for that plugin,
-   hook, and query for a time, so a reloading page cannot loop kills.
+   killed, calls past their own deadlines fail, an in-flight operation explicitly known
+   to be safe to replay may be sent once to the replacement while it remains within its
+   deadline, and the refusal is kept for that plugin, hook, and query for a time, so a
+   reloading page cannot loop kills.
    Today’s in-process hooks have no deadline, and the motivating hook took 1.8–2.6 s
    under load, so the default must clear what real hooks take.
 7. **Backpressure.** Calls in flight per worker are capped, with a short queue, then
@@ -1321,9 +1385,11 @@ operations grows as phases add them.
 9. **Memory.** The host reads a worker’s resident size on an interval.
    Past a soft bound it recycles the worker when idle; past a hard bound it kills the
    group. `RLIMIT_AS` is a backstop on Linux only, since address space is not memory.
-10. **Host calls are checked** against the calling worker’s root, subject, and grants on
-    the host, whatever the worker’s runtime already checked: under confinement the pipes
-    are the worker’s only way out.
+10. **Host calls are checked** in the host against the issuing worker generation, active
+    call, subject, content handle, permitted operation and remaining budget.
+    Scope a callback to its owning call and expire it on completion or cancellation.
+    Ignore a legitimate late cancelled reply without accepting an unsolicited frame.
+    Protocol faults must resolve every pending call and leave the server responsive.
 
 | Direction | Operation | Phase | Purpose |
 | --- | --- | --- | --- |
@@ -1351,14 +1417,13 @@ in the same pull request, so each row lands there with the code that answers it.
 | Actor | What it can do | The answer | What remains |
 | --- | --- | --- | --- |
 | A repository the reader browses | Write every byte of the tree: `.git`, `pyproject.toml`, a tracked `.venv`, `.metabrowser/` | Nothing from an undecided clone runs, in any mode: no interpreter of its environment starts. Discovery reads data only, each file and the walk bounded. A clone is known by its token, and membership is read from the clone’s side | The bar is a prompt, and prompts get clicked; what it grants by default is confined |
-| A dependency the clone locks | Run code as the environment’s interpreter starts (`.pth`) and at import, without being a plugin provider | Confinement is in place before the interpreter starts; the consent says that everything in the environment runs, not only the listed providers | Under `full`, it runs as the reader |
-| A plugin’s author, later | Ship a new version of an approved provider: Python and JavaScript | The grant is what was approved, so a version that needs more asks; the lock pins the version | JavaScript reads the served folder and can send it anywhere the page can |
-| A sandboxed agent in the clone | Edit approved code, the clone’s settings, perhaps `.venv`; run `metab --present` outside its sandbox | The default grant is narrower than an agent’s sandbox: read the clone, write a cache, no network. The decision binds the environment and each plugin directory. `--present` takes no plugin option | Under `full`, an edit runs as the reader; a terminal can answer a prompt |
-| Another local account | Write group- or world-writable paths; call the loopback server | The ownership rule, on the paths code is loaded from; the state home is owner-only | Hooks answer any local caller, as the server has no authentication |
-| Plugin JavaScript | Call any route of the page’s origin, other plugins’ hooks included | No route writes a source or a decision, and none writes under an environment, a plugin directory, `.metabrowser/`, or `pyproject.toml`; the chart memo is per worker | Another plugin’s hooks, the `gh`-backed ones among them: accepted, and stated in the consent |
-| A worker, against the server | As the same account: loopback HTTP, `/proc`, ptrace, signals | Confined: sockets refused, signals and ptrace scoped, `/proc` ungranted. Every host call is checked and every frame bounded | Unconfined, there is no boundary; memory up to the bounds |
+| A dependency the clone locks | Run code at interpreter startup and import, including code from non-provider packages | Require confinement before foreign startup and approve the environment as a whole. Suspend an environment whose approval inputs have changed. | Mutable code can act within the approved environment’s grants |
+| A plugin’s author or a sandboxed agent | Edit approved Python, page assets or repository settings | Bind trust to the environment and verified code roots. A changed proposal requires review. `--present` accepts no source or trust option. Browser code requires separate approval. | Updated code within its approved authority can run. In-page code can use the application’s routes. |
+| Another local account | Change shared paths or call the loopback server | Verify the code path’s ownership. Store decisions in private state and authorize each host callback. | Reachable local clients can request exposed hooks under the server’s existing local-client model. |
+| Plugin JavaScript | Call application APIs and other providers’ hooks when loaded into the page | Disable active assets by default. Keep writes to authority records and executable source roots out of web and page-to-native interfaces. | An explicitly approved in-page plugin receives page-wide authority. Route-specific authority requires a separate origin/frame and host-authorized message interface. |
+| A worker, against the server | Use ambient resources or misstate a callback’s identity | Verify allowed OS operations and check callback identity, root and bounds in the host. A network grant for arbitrary IP may also reach loopback or LAN services. | Effective permissions and resource limits apply to the whole approved environment. |
 | A request | Carry a path that leaves the root | The runtime’s identity codec, and the host’s check of every host call | None known |
-| A hook’s response | Serve HTML that runs on the application origin | Hook response headers | A hook that sets its own permissive policy |
+| A hook’s response | Return an active document from a data endpoint | The HTTP host adds a separate enforcing scriptless, opaque-origin policy and `nosniff`, and limits executable subresource use. | Direct, embedded and subresource browser behavior requires end-to-end qualification. |
 | An upgrade under a running server | Pair an old host with new runtime files | The build stamp | None known |
 | A copied or older registry | Carry a grant to another machine, or lose a narrowing field | The state home; entries read fail-closed | A state home copied by hand |
 
@@ -1375,8 +1440,8 @@ runs scripts on the application origin.
   list refused.
 - **Passed through:** `content-type`, `content-encoding`, `content-disposition`,
   `content-language`, `content-range`, `accept-ranges`, `cache-control`, `etag`,
-  `last-modified`, `vary`, `server-timing`, the `x-metabrowser-*` names, and every
-  header that restricts: `content-security-policy`, `x-content-type-options`,
+  `last-modified`, `vary`, `server-timing`, explicitly reviewed route-specific headers,
+  and every header that restricts: `content-security-policy`, `x-content-type-options`,
   `referrer-policy`, `x-frame-options`, `permissions-policy`, and the
   `cross-origin-*-policy` family.
 - **Refused:** headers that widen access or move the client (`set-cookie`,
@@ -1394,6 +1459,14 @@ runs scripts on the application origin.
 - **Request headers passed to a worker:** `accept`, `accept-encoding`, `content-type`,
   `content-length`, `range`, `if-none-match`, `if-modified-since`, and
   `x-metabrowser-pin`.
+- Reserve application-owned verification/status headers.
+  Refuse unknown active MIME types or offer an inert download.
+  Check actual direct, embedded and executable subresource use in Chrome and app WebKit,
+  with a missing or permissive plugin CSP. Page extensions require separate consent even
+  if their Python hook returns an inert preview.
+  `connect-src 'self'` limits script connections, while images, forms, navigation and
+  same-origin operations have their own policies.
+  It cannot establish a per-plugin route boundary.
 - **Two steps.** Worker hooks get the policy with the worker, in Phase 1. Applying the
   refusals and the default policy to in-process hooks, built-ins included, is its own
   change with its own changelog fragment, because it can change what an existing
@@ -1544,7 +1617,7 @@ For a decided clone its result rides on the listing cache.
 | Decision | What is recorded | What happens automatically |
 | --- | --- | --- |
 | Undecided, the default | nothing | The page shows a bar naming the providers found, and `--plugins` and `--doctor` list them as undecided. No interpreter of the clone’s environment starts, in any mode, `--doctor` and `--plugins` included, since starting one runs its `.pth` files; and no plugin JavaScript, style, asset, kind, or view is served. |
-| Trusted | the clone’s path and token, its environment, its normalized origin for display, each approved provider with its origin, the authority, and any further folders | Every server for a folder in the clone, a worktree it lists, or a further folder loads the approved providers’ plugins: manifests, assets, JavaScript, and a worker on the clone’s primary environment, confined unless the authority is `full`. Version bumps and pulls take effect at the next worker start without asking. A new provider, a changed origin, or a moved environment is reported in the bar and loads only once approved. |
+| Trusted | Clone path and token, environment, verified code roots, provider set and origins, effective grants, selected scopes and separate page authority | One active subject can start a confined worker. Ordinary updates within the approved inputs take effect at the next start. A new provider, changed origin, moved code root or environment, or expanded grant suspends that environment’s Python pending review. The UI loads active page assets only after separate approval. |
 | Denied | the clone’s path | Nothing loads, and nothing is reported beyond `--plugins --json`. |
 
 - **One decision per clone.** The worktrees it lists share it, and a reclone at the same
@@ -1559,11 +1632,13 @@ For a decided clone its result rides on the listing cache.
 - **What was shown is what is approved.** A trust write takes a terminal answer, or the
   app’s confirmation, which runs `metab ROOT --plugins-trust --expect SHA256` with the
   hash it displayed; the mode refuses when the set no longer matches.
-  The hash covers the clone’s path, the environment’s prefix, the authority, and each
-  provider’s name, version, origin, plugin directory, and declared needs, and no file
-  contents. There is no `--yes`.
-- **Commands:** `metab ROOT --plugins-trust [--authority confined|full]`,
-  `--plugins-deny`, `--plugins-untrust`, and `--plugins-scope-add ID FOLDER`.
+  Recompute the digest under the write lock.
+  Bind it to the clone identity, active subject and scopes, environment prefix, verified
+  code roots, providers, origins, declared needs, effective grants and page authority
+  presented. It does not identify a human or cover mutable file contents.
+  There is no `--yes`.
+- **Proposed commands:** `metab ROOT --plugins-trust`, `--plugins-deny`,
+  `--plugins-untrust`, and `--plugins-scope-add ID FOLDER`.
 - **Never trusted:** a Git source opened from a URL, a pin, a mirror, an `--untrusted`
   session, and a clone inside Metabrowser’s cache home.
   Repository plugins come only from a working tree and its environment, never from a
@@ -1582,7 +1657,8 @@ For a decided clone its result rides on the listing cache.
 - **Outside the clone:** a `.venv` whose prefix resolves outside the clone, an editable
   install whose source is outside it, or a `.venv` tracked by Git is named in the
   consent. Under `confined` an import from outside the grants fails, and the provider is
-  listed as needing a declared `read` or full access.
+  listed with the additional root it needs.
+  A full-access override is outside the accepted first slice.
 
 #### Checked-In Plugin Directories
 
@@ -1631,22 +1707,19 @@ This plan changes only Metabrowser.
 
 | Source | Who adds it | How it is approved | Authority |
 | --- | --- | --- | --- |
-| A directory or environment | the account owner, with `metab --plugins-add` | it shows what the metadata declares, starts no interpreter first, and asks on a terminal | confined where the machine can, and said plainly where it cannot |
-| A repository clone | discovery proposes; the account owner decides | the bar or `metab ROOT --plugins-trust`, as above | `confined`, required; `full` only by declaration or by `--authority full` |
-| Per-command flags | whoever runs the command | the command line; nothing is recorded | as a source the user added; `--plugin-confined` requires it |
+| A directory or environment | The account owner with `metab --plugins-add` | Review of static metadata and effective authority on a terminal or in the native app | Required confinement for Python. Active page code disabled by default. |
+| A repository clone | Discovery proposes a source | Explicit clone and whole-environment approval | Required confinement. Active page code disabled by default. |
+| Per-command source | The operator selects it for one invocation and subject | No persistent record | Required confinement. No first-slice page code. |
 
-- **What each consent says.** `confined`: “These plugins, and everything in this clone’s
-  environment that starts with them, may read this clone, its environment, and the
-  folders you browse with them, and write only their own cache.
-  They cannot use the network or start other programs.”
-  Then each provider’s declared needs in plain words, such as “workflow asks to use the
-  network”, and: “Their JavaScript runs in Metabrowser’s page.”
-  `full`: “These plugins, and everything in this clone’s environment, run as you: they
-  can read and change anything your account can, and so can anyone who can edit their
-  code, an agent working in this clone included.”
-  The environment is named because starting its interpreter runs its `.pth` files,
-  whichever distribution they belong to, so the listed providers are not the boundary of
-  what runs.
+- **What a consent shows.** Name the environment, verified code roots, active subject,
+  private write roots, all providers and the effective grant set.
+  Explain that all code in that environment, including interpreter startup and
+  cross-provider imports, shares the grant.
+  List network and additional programs as denied by default.
+  An extra proposed permission names every provider that would share it.
+  Show page authority separately.
+  An in-page grant would allow access to the application’s routes, including other
+  plugins’ hooks. A manifest’s needs cannot authorize its own code or alter the registry.
 - **Only the owner records anything.** The state home is owner-only, with the
   configuration home’s checks on every directory above it.
 - **The ownership rule.** Before a source is recorded or decided, and again before each
@@ -1670,10 +1743,12 @@ This plan changes only Metabrowser.
 - **Served content cannot opt itself in.** A `.env` file cannot name a source or record
   a decision, the repository’s own settings can only propose, an undecided clone is only
   reported, and `metab --present TARGET` changes nothing.
-- **Agents.** `--present` accepts no plugin option (Key Decision 5), and a test holds
-  that. [Working with Agents](../../../working-with-agents.md) gains the sentence the
-  `full` consent carries, and recommends that an agent work in a linked worktree, whose
-  code a trusted clone does not run.
+- **Agents.** A parser invariant and a CLI golden keep source, trust and developer flags
+  outside `--present` (Key Decision 5).
+  [Working with Agents](../../../working-with-agents.md) documents that an already
+  approved editable provider can change in its primary checkout.
+  Linked worktrees use the primary environment unless selected explicitly for one
+  command.
 - `SECURITY.md`, the threat model, and the trust section of `docs/plugins.md` describe
   the served root as never a plugin source; all three change in the pull request that
   lands repository plugins.
@@ -1681,15 +1756,18 @@ This plan changes only Metabrowser.
 ### Lifecycle
 
 - **Add, remove, and decide** are `metab` modes.
-  Until reload lands, a change to sources or manifests takes effect at the next server
-  start; a Python-only change takes effect at the next worker start (Process Model), and
-  `--doctor` and `GET /api/plugins` show when each worker started.
+  New or expanded authority can wait for a server restart.
+  Removal, denial, or a narrowed grant must stop affected workers, invalidate their
+  handles and ensure existing windows drop any revoked page authority.
+  Before live reload exists, restart the affected server and page or disable the source
+  until restart completes.
+  `--doctor` and `GET /api/plugins` show which generation is active.
 - **Update** is whatever updates the environment: `uv sync` or the repository’s own
   setup in a clone, or `uv tool upgrade`.
 - **The author’s loop.** `metab ROOT --plugin-repo --plugin-dev` watches the plugin’s
-  source tree and restarts its worker on a Python change; JavaScript and styles are
-  served from disk, so a page reload shows them; a manifest change needs a server
-  restart until reload lands.
+  source tree and restarts its worker on a Python change.
+  Where an author has separately enabled page code, a page reload picks up its assets.
+  Until reload lands, restart the server for manifest changes.
 - **A subject that changes.** A server whose root moves to a folder in another clone, or
   to a Git source, restarts, until reload exists to swap repository-scoped sources in
   place.
@@ -1718,13 +1796,12 @@ The app keeps its rule: `metab` owns the data, the app owns platform behavior.
   actions are native because they are writes no page may reach.
 - **The repository bar** appears when a folder’s server reports an undecided clone or a
   new provider: “This clone provides 3 plugins: …”, with Trust, Review, and Not Now.
-  Trust grants `confined` with the defaults; Review shows the consent and each
-  provider’s declared needs to approve.
-  The bar never offers `full`. Where the machine cannot confine, it says that these
-  plugins’ Python will not run here and names the command that grants full access.
-  Not Now lasts for the window and is not recorded.
-  When the environment is missing it says so and what the repository documents; it runs
-  no setup.
+  Show the environment’s full effective grant and any additional needs before it can be
+  approved. The bar offers the confined Python decision only.
+  Browser authority is a separate choice.
+  An unsupported backend produces a diagnostic and a working built-in browser.
+  Not Now is scoped to the window.
+  If setup is missing, show the documented setup as information.
 - **One set of homes.** The app passes the state home’s variables as it was launched
   with them, as `main` chose for the configuration home.
   A user who exports `XDG_STATE_HOME` only in a shell profile gets one registry in
@@ -1732,8 +1809,9 @@ The app keeps its rule: `metab` owns the data, the app owns platform behavior.
   cache and configuration homes today (`STORAGE_OVERRIDES` in `cli/doctor.py`). The
   first revision’s plan to read these from the login shell is withdrawn, since `main`
   decided against it and pins the decision in `tests/test_macos_app_pins.py`.
-- **Applying a change.** Until reload lands, after a change the app offers to restart
-  the servers it affects, through the path it uses after an upgrade.
+- **Applying a change.** Until live reload, use the app’s existing restart path.
+  A revocation requires termination of the affected worker and removal of any in-page
+  grant before the old page may continue.
 - **Supervision, privacy grants, and signing** are under
   [How It Fits the macOS App](#how-it-fits-the-macos-app).
   The open-folder memory counts a server’s workers, and their idle exit returns that
@@ -1778,9 +1856,9 @@ added (Key Decision 5).
 | `metab --plugins [--json]`, `--plugin NAME`, `--doctor [ROOT]` | read-only modes | sources, decisions, authorities, and problems on a fixture registry |
 | `GET /api/plugins` | route | the fixture registry, with no absolute path |
 | `metab --plugin-env PATH` | per-command source | a fixture environment’s hook through `--api`, an adapter kind through `--show` |
-| `metab ROOT --plugin-repo [--plugin-dev] [--plugin-confined]` | per-command decision | a fixture clone’s hook through `--api`, confined and not |
+| `metab ROOT --plugin-repo [--plugin-dev]` | later per-command selection | a fixture clone’s hook under effective confinement, and refusal on an unsupported backend |
 | `metab --plugins-add PATH [--dry-run] [--expect SHA256]`, `--plugins-remove ID`, `--plugins-scope-add ID FOLDER` | writes `plugins.yml` | add, dry run, a set changed after the dry run, remove, refusal of a shared registry and of an environment another account can write |
-| `metab ROOT --plugins-trust [--authority A] [--expect SHA256]`, `--plugins-deny`, `--plugins-untrust` | writes a decision | each decision on a fixture clone, a new provider, a changed origin, a moved environment, a reclone at the same path, a listed worktree, a forged worktree, refusal on a Git source |
+| `metab ROOT --plugins-trust [--expect SHA256]`, `--plugins-deny`, `--plugins-untrust` | writes a decision | each decision on a fixture clone, a new provider, a changed origin, a moved environment, a reclone at the same path, a listed worktree, a forged worktree, refusal on a Git source |
 | `metab --present` with any of the above | refusal | each option refused by name |
 | `metab --plugins-reload` (Phase 5) | control socket | a reload after a registry change |
 
@@ -1805,8 +1883,9 @@ Lifecycle.
 **A teammate clones the repository and opens it**, in the app or with `metab <repo>`.
 Discovery finds the providers and the bar lists them.
 If the environment is missing, the bar says so and names the setup the repository
-documents. After Trust, the plugins load, confined, at the next start of the folder’s
-server. Later opens, and every worktree the clone lists, ask nothing.
+documents. After environment approval, eligible hooks run confined for the current
+subject. Worktrees the clone lists can reuse the approval while its inputs hold.
+Page assets remain disabled until separately authorized.
 A run folder outside the clone gets the same plugins once the teammate adds it to the
 clone’s scope.
 
@@ -1820,10 +1899,10 @@ the clone’s authority; a provider the branch adds asks first.
 **An agent works in a trusted clone.** In a linked worktree, nothing it edits runs.
 In the primary checkout, an approved plugin it edits runs at the next worker start with
 the clone’s authority.
-With the default `confined` grants, its Python can read the clone, its environment, and
-the served folders. Network access requires an additional grant.
-Its JavaScript runs in the page.
-Under `full`, its Python runs as the user, which is why `full` is never the default.
+With default confinement, it can read the current subject and approved code roots and
+write private scratch/cache.
+It has no network or additional program grant.
+Its JavaScript runs only if the owner separately authorized page code.
 
 **A library releases a new plugin version.** Nothing changes for a consumer until its
 lock moves: a pull request upgrades the library or advances the submodule, CI validates
@@ -1832,19 +1911,22 @@ An approved provider’s new version from its approved origin does not ask.
 A version that needs a newer plugin API is refused with the Metabrowser version it
 needs, and the other plugins still load.
 
-**CI validates the plugin.** After the repository’s own setup:
+**CI validates the plugin.** For Phase 4, pin `METABROWSER_TEST_VERSION` in consumer CI
+to an exact release that implements `--plugin-repo`. Set `METABROWSER_TEST_ROUTE` to the
+hook’s API URL path, including its fixture query, and `METABROWSER_TEST_FIXTURE` to the
+fixture path. Run these after the repository’s own setup.
 
 ```shell
-uvx --from metabrowser==0.14.0 metab . --plugin-repo --doctor --json
-uvx --from metabrowser==0.14.0 metab . --plugin-repo --api '/api/plugin/<name>/<route>?path=<fixture>'
-uvx --from metabrowser==0.14.0 metab . --plugin-repo --show <fixture>
+uvx --from "metabrowser==$METABROWSER_TEST_VERSION" metab . --plugin-repo --doctor --json
+uvx --from "metabrowser==$METABROWSER_TEST_VERSION" metab . --plugin-repo --api "$METABROWSER_TEST_ROUTE"
+uvx --from "metabrowser==$METABROWSER_TEST_VERSION" metab . --plugin-repo --show "$METABROWSER_TEST_FIXTURE"
 ```
 
 `--doctor` fails on a refused manifest, an unimportable hook, or a missing parser; the
 other two are golden transcripts of the plugin’s routes and kinds.
-Adding `--plugin-confined` runs the same checks confined, on a runner whose kernel has a
-backend, which tells an author before a user finds out that a hook reaches outside its
-grants.
+Run these checks on a runner with a qualified backend.
+The default worker must refuse access outside its grant.
+A runner without that backend must exercise the explicit unsupported result.
 A library that publishes wheels also builds its wheel, installs it into a scratch
 environment, and runs `metab --plugin-env <that environment> --doctor`.
 
@@ -1854,30 +1936,28 @@ Each phase is one stack of pull requests to `main`.
 
 ### Phase 0: Unblock and Extract
 
-Independent pull requests, each useful on its own:
+The first CLI slice needs the policy seam, worker supervision and a qualified backend.
+The following work can land in independent pull requests:
 
-- [ ] Declare a compatible range for Softschema (`softschema>=0.8.1,<0.10`), keep the
-  exact version in `uv.lock`, record the newer end as an audited first-party selection,
-  and add a CI job that installs beside a package needing it.
-  KPress stays exact, as [Development](../../../development.md#dependencies) says it
-  must (`mb-hi06`). The workflow library carries a Softschema override until a release
-  does this.
-- [ ] The isolation facility: move the launch, the limits, the backend probe, and the
-  rule out of `builtin_plugins/pdf/preview_isolation.py` into `metabrowser.isolation`,
-  with containment and supervision apart, and start the PDF render child, the SQLite
-  readers, the Markdown child, Git, and `gh` through it.
-  It fixes the defects listed under The Facility: the readers’ inherited environment,
-  the limits that do not do what their comments say, and four stop paths.
-  No behavior changes for the PDF preview on macOS (`mb-e7t8`).
-- [ ] The Linux backend: the Landlock and seccomp launcher behind the same probe, with a
-  test that shows each refusal as `tests/test_pdf_preview_sandbox.py` does on macOS, and
-  previews of untrusted PDFs on Linux as its first user (`mb-v2m7`).
+- [ ] Re-evaluate Softschema co-installation against the host’s current lock and actual
+  consumer requirements with a resolver and smoke test.
+  The historical `<0.10` proposal excludes today’s locked `0.10.0`. Keep private
+  environment resolution independent of this follow-up (`mb-hi06`).
+- [ ] Extract the PDF backend selection/policy seam and worker supervision primitives
+  into `metabrowser.isolation`, retaining the existing PDF trust behavior.
+  Migrate SQLite, Markdown, Git and `gh` in later bounded changes that preserve the
+  callers’ contracts (`mb-e7t8`).
+- [ ] Qualify a Linux backend independently on the proposed kernel/ABI, architectures
+  and ordinary user. Prefer a reviewed allowlist.
+  The validated property matrix determines which profiles may ship.
+  A qualifying PDF render provides the first Linux product control (`mb-v2m7`).
 - [x] Run the macOS worker spike against the three downstream plugins and record the
   default grants, process and network behavior, and prefix cost (`mb-gmut`).
-- [ ] Confirm privacy attribution and restricted reads through the installed macOS app.
-  After the worker and its fixture child report ready, stop the folder and verify they
-  both exit. Repeat with a killed server and a worker blocked in native code so the
-  watchdog has to act (`mb-gmut`).
+- [ ] Qualify the distribution-signed app’s privacy attribution and cleanup before Phase
+  2 app activation. Use a synthetic protected file with the OS grant held fixed, a
+  positive control, and paired confined outcomes with/without the file grant.
+  After readiness, verify close, restart, server loss and a worker blocked in native
+  code (`mb-gmut`).
 - [ ] The plugin API gate: one version, Cargo’s caret rule, read from the raw TOML,
   `sdk-changes.toml`, and refusals that name the changes (`mb-jn5e`).
 - [ ] Hook response headers for in-process hooks, from an inventory test of the built-in
@@ -1887,28 +1967,32 @@ Independent pull requests, each useful on its own:
 
 ### Phase 1: A Real Plugin’s Hooks from Its Own Environment
 
-- [ ] The runtime package, `metabrowser_sdk`: the identity codec, `ArtifactPath`, the
-  content errors, the table-source protocol, and the host-service seams moved into it,
-  `metabrowser.plugin_api` re-exporting it, its own distribution, and an import boundary
-  test (`mb-3q4e`).
-- [ ] The worker client on the isolation facility: the protocol and its bounds, the
-  build stamp, deadlines that fail a call, the hard limit and heartbeat, the lifeline,
-  backpressure, restarts, idle exit, logs, and the fault tests (`mb-nes2`).
-- [ ] Per-command environment sources: `--plugin-env PATH`, the listing cache, manifests
-  and assets served by the host, proxied hooks, the content reader’s host calls,
-  `--doctor`’s checks, and the test that `--present` refuses each (`mb-8pg5`).
-  Acceptance: the motivating plugin’s hooks, at the current SDK version, served from its
-  own environment under a uv tool install, with no change to its Python beyond the
-  runtime’s import name.
-- [ ] One fixture plugin run in process and in a worker with matching transcripts, and a
-  CI job where the worker’s interpreter is not the host’s (`mb-sbjf`).
-- [ ] Before offering provider-specific grants, verify controlled interpreter startup
-  and provider loading with two fixture providers in one environment that have different
-  grants. Include an environment startup hook and an import across providers.
-  Verify that a provider’s code cannot run under the other provider’s exclusive grants,
-  including during startup.
-  If this boundary cannot be demonstrated, bring the environment-wide option in Key
-  Decision 9 back to the owner (`mb-p62c`).
+- [ ] Extract the hook’s required public SDK surface and trusted runtime binding,
+  preserving the in-process API during migration.
+  Publish and verify the SDK artifact before an installed host depends on it
+  (`mb-3q4e`).
+- [ ] Implement bounded request/response frames, independent build identity,
+  host-validated callbacks and a watchdog.
+  Check deadline, cancellation, saturated queue, hostile or incomplete replies, process
+  cleanup and recovery with another call in flight.
+  Measure startup, first useful response and process-tree memory before setting numeric
+  budgets (`mb-nes2`).
+- [ ] Select one explicitly named environment using `--plugin-env` for the current
+  command and subject.
+  Show source metadata and unsupported surfaces, and test that `--present` refuses
+  source and trust options.
+  Serve a real workflow chart hook with a checked host callback through an installed
+  `metab`. The first CLI slice activates no foreign JavaScript or active assets
+  (`mb-8pg5`).
+- [ ] Compare status, pertinent headers and body against the in-process control.
+  Exercise a supported worker interpreter different from the host, an incompatible SDK,
+  a mixed build and an unavailable backend (`mb-sbjf`).
+- [ ] Demonstrate the default OS restrictions before the environment’s Python starts,
+  and test that undecided or dry-run sources never start it.
+  Verify the shared effective permission for two providers and startup code.
+  Distinct privileges require distinct environments.
+  A future proposal for provider-level isolation needs independent startup,
+  sibling-import, native-code and host-call evidence (`mb-p62c`).
 
 ### Phase 2: The Registry Reaches the App
 
@@ -1917,16 +2001,21 @@ Independent pull requests, each useful on its own:
 - [ ] The app’s Settings > Plugins shows sources and gains Add and Remove, with the
   contract declaration, its golden, and the raised version floor (`mb-mtpe`).
 
-After this phase an app user registers a plugin environment once and its hooks work in
-every folder, which is the requirement’s first half.
+The app gate requires parity with the installed CLI, effective environment grants and
+compatible state-home behavior, immediate revocation, and qualified distribution-signed
+privacy and lifecycle results.
+Registration selects only its authorized subjects.
+Browser assets remain separately gated.
 
 ### Phase 3: Adapters, the Remaining Extension Points, and the Three Plugins
 
 - [ ] `[[log_adapter]]` with declarative detection, the built-in adapters ported to it,
   the reordered JSONL paths, parsing in the owning worker for file views and live
   streams, stream re-priming, and the wire shape from a paired measurement (`mb-b11t`).
-- [ ] View offers and table sources in a worker, designed from a measurement of what an
-  offer costs per folder page (`mb-i6i6`).
+- [ ] Measure view and folder-table offers per folder page.
+  Migrate view predicates, table methods and the `offer` callable required by
+  `[[table_source]] kind="folder"`. Preserve the existing classification and offer
+  behavior in matched transcripts (`mb-i6i6`).
 - [ ] The three downstream plugins declare their adapters, import `metabrowser_sdk`,
   drop their exact Metabrowser pins, and are verified from their own environments
   (`mb-uas1`).
@@ -1942,12 +2031,10 @@ every folder, which is the requirement’s first half.
   and providers with their origins, worktrees by the clone’s back-pointer, further
   folders, missing-provider reports, the bar’s model, and the `SECURITY.md`, threat
   model, agents guide, and `docs/plugins.md` changes (`mb-nkc3`).
-- [ ] Authority: the manifest’s `[plugin.needs]`, the grant as what is both declared and
-  approved, the consent’s wording, a worker confined to its grants, `full` only by
-  declaration or by command, and `no_sandbox` where no backend exists.
-  Bind grants to providers only after the Phase 1 isolation check passes.
-  The alternative is environment-wide grants, subject to the owner’s decision
-  (`mb-p62c`).
+- [ ] Collect provider-declared needs into one environment-wide request.
+  Show and persist the effective grant, disable the entire environment pending approval
+  on a changed provider set, origin, code root or wider grant, and exercise
+  `no_sandbox`. Keep browser authority separately recorded, off by default (`mb-p62c`).
 - [ ] Checked-in `.metabrowser/plugins/` directories, with their Python in the clone’s
   worker or on an isolated interpreter (`mb-wpq3`).
 - [ ] The app’s repository bar, with its contract entries (`mb-qoh1`).
@@ -2016,9 +2103,13 @@ installer inside Metabrowser.
   requests no plugin asset; and `GET /api/plugins` naming no absolute path.
 - **Compatibility.** The caret rule’s table; the gate refusing a newer manifest by
   version, not by schema; `sdk-changes.toml` covering every version.
-- **Performance.** Phase 1 records worker start, listing, memory, hook overhead by
-  response size, and the cost of the confinement prefix, with the spikes’ probes; Phase
-  3 records end-to-end log parsing against today’s in-process pipeline, paired.
+- **Performance.** Alternate bare and confined runs of the same fixture and interpreter.
+  Record OS and load, startup to first useful response, concurrent small/large calls,
+  queue delay, cancellation/replacement and peak/steady process-tree memory across
+  windows. Choose idle exit, heartbeat, deadlines, grace, concurrency, response/chunk and
+  memory bounds from those distributions.
+  Phase 3 compares end-to-end log parsing against the in-process pipeline on paired
+  runs.
 - **The app.** `ShellCore` tests for settings and launch commands, the contract golden,
   and the signed-app privacy and shutdown tests in
   [How It Fits the macOS App](#how-it-fits-the-macos-app).
@@ -2030,41 +2121,48 @@ installer inside Metabrowser.
 
 ## Rollout Plan
 
-- Phase 0’s extraction changes no behavior on macOS; the Linux backend gives untrusted
-  PDFs a preview there, and the header change for in-process hooks carries its own
-  changelog fragment.
-- Phase 1 and Phase 2 change no existing plugin’s behavior: entry points keep loading in
-  process, and the new sources are additive.
-  A changelog fragment records the gate’s rule.
-- Phase 3 carries the SDK break that retires code detectors, with the built-in manifests
-  in the same commit.
-- Phase 4 changes nothing for a clone until the user decides; the first open shows the
-  bar.
-- Phase 5 removes the in-process path for third-party plugins only after a release with
-  all three running in workers.
-- Each change to what the app reads of `metab` is a minor release and raises the app’s
-  version floor.
+- Phase 0 extracts the PDF policy seam and the worker’s required supervision.
+  Other children and OS profiles migrate on their own evidence.
+  A change to existing in-process hook headers has its own inventory and release note.
+- Phase 1 enables an explicitly selected environment for one read-only CLI hook on a
+  qualified backend. It keeps page code off and exercises whole-environment authority,
+  required confinement and the installed-wheel gate.
+- Phase 2 adds registered sources and native settings after the signed app’s privacy and
+  cleanup gates pass. Changes to the app contract ship in a minor or major `metab`
+  release and raise the app’s version floor.
+- Phase 3 migrates the three consumers and remaining extension points with paired
+  fixtures and measurements.
+  Phase 4 adds repository discovery, environment consent and separately qualified
+  browser activation.
+- Phase 5 can remove installed third-party in-process loading on a supported platform
+  after at least one release of real consumer parity.
+  Windows keeps its existing path until a suitable transport, process supervisor and
+  containment backend complete equivalent acceptance.
 
 ## Open Questions
 
-- The eleven Key Decisions above, each awaiting the owner.
-- Whether the installed app attributes privacy access to its descendants and ends the
-  entire worker group when it stops a folder (`mb-gmut`).
-- Whether the Linux filter stays a list of refusals or becomes a list of what a Python
-  worker may call; the first is what the spike ran and what `io_uring` got past.
-- Whether a page that loads a non-built-in plugin’s JavaScript should carry
-  `connect-src 'self'`, which would keep that JavaScript from sending the served folder
-  elsewhere.
-- The names `metabrowser_sdk` and `metabrowser-sdk`, `metabrowser.isolation`,
-  `.metabrowser/`, `[tool.metabrowser.plugins]`, and every flag.
-  Publishing a second distribution brings release mechanics: versioning, publish order,
-  and its first-party entry.
-- The idle-exit period, the default deadline, the hard limit, the heartbeat, the cap on
-  calls in flight, and the response bound, each from a measurement.
-- Whether plugin JavaScript should ever be limited to its own plugin’s routes, which
-  would need a boundary the page does not have.
-- A Windows worker.
-- Whether the workflow library adopts the same repository convention.
+- Which OS releases, architectures, interpreter builds and native modules pass each
+  backend profile? Qualify the Linux ABI floor and final allowlist policy and measure the
+  production launch on ordinary user accounts.
+  Verify the distribution-signed macOS app’s privacy attribution and cleanup (`mb-v2m7`,
+  `mb-gmut`).
+- What measured defaults meet the real hook’s latency and resource needs, including idle
+  exit, heartbeat, deadlines, grace, frame/chunk size, concurrency and process-tree
+  memory?
+- Can future repository UIs work under separate in-page consent, or do they require an
+  isolated origin or opaque frame with a host-authorized API? Qualify browser requests,
+  CSP and active-response delivery independently of worker confinement.
+  A page’s `connect-src` policy alone cannot give its scripts per-provider authority.
+- Which optional file, network, program and variable grants can each backend enforce,
+  including cleanup of additional programs?
+  A future full-authority escape hatch needs its own decision and user interaction.
+- Which ownership checks fit real editable, group-managed and Homebrew layouts while
+  excluding foreign-writable code (`mb-5qw0`)? Confirm registry spellings, UX for
+  interrupted environment approvals and the final CLI/app contract in their phases.
+- Verify SDK package ownership and release mechanics.
+  Evaluate Windows support and downstream adoption of the repository convention
+  independently. A future provider-specific isolation proposal requires controlled
+  startup and import evidence and falls outside the environment-wide first release.
 
 ## References
 
