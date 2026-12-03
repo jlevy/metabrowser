@@ -153,6 +153,18 @@ const root = path.resolve(__dirname, "../..");
     }
   }
   const item = new Item();
+  const hidden = new Item();
+  hidden.getAnimations = () => [];
+  highlightChange(hidden);
+  assert.equal(
+    hidden.classes.size,
+    0,
+    "a hidden item consumes its change without retaining a flash mark",
+  );
+  const otherAnimation = new Item();
+  otherAnimation.animation.animationName = "another-animation";
+  highlightChange(otherAnimation);
+  assert.equal(otherAnimation.classes.size, 0, "unrelated motion cannot own the flash mark");
   const owner = new AbortController();
   highlightChange(item, { signal: owner.signal });
   assert(item.classes.has("tree-item-flash-in"));
@@ -188,7 +200,10 @@ const root = path.resolve(__dirname, "../..");
   assert.equal(item.classes.size, 0);
   console.log(
     JSON.stringify(
-      { steps, lifecycle: "restart, own animation end, clear and disposal passed" },
+      {
+        steps,
+        lifecycle: "restart, own animation end, hidden consumption, clear and disposal passed",
+      },
       null,
       2,
     ),

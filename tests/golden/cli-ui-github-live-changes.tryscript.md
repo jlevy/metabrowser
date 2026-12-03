@@ -130,7 +130,7 @@ $ node tests/dom/github-live-changes-session.js
       "checks": []
     }
   ],
-  "lifecycle": "restart, own animation end, clear and disposal passed"
+  "lifecycle": "restart, own animation end, hidden consumption, clear and disposal passed"
 }
 ? 0
 ```

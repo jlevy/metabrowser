@@ -2046,8 +2046,28 @@ const LIVE_CHANGES = `async () => {
   await frames();
   const fileMotion = getComputedStyle(file).animationName;
   mb.clearChangeHighlight(file);
+  const hiddenParent = document.createElement("div");
+  hiddenParent.style.display = "none";
+  const hiddenFile = document.createElement("div");
+  hiddenFile.className = "tree-item";
+  hiddenParent.append(hiddenFile);
+  container.append(hiddenParent);
+  mb.highlightChange(hiddenFile);
+  const hiddenConsumed = !hiddenFile.classList.contains("tree-item-flash-in");
+  hiddenParent.style.display = "";
+  await frames();
+  const revealedQuiet = !hiddenFile.classList.contains("tree-item-flash-in") && hiddenFile.getAnimations().length === 0;
+  hiddenParent.style.display = "none";
+  await frames();
+  hiddenParent.style.display = "";
+  await frames();
+  const rerevealedQuiet = !hiddenFile.classList.contains("tree-item-flash-in") && hiddenFile.getAnimations().length === 0;
+  mb.highlightChange(hiddenFile);
+  const revealedNewChange = hiddenFile.getAnimations().some((item) => item.animationName === "tree-row-flash-in");
+  mb.clearChangeHighlight(hiddenFile);
+  hiddenParent.remove();
   window.fetch = realFetch;
-  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion };
+  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion, hiddenConsumed, revealedQuiet, rerevealedQuiet, revealedNewChange };
 }`;
 
 const PARTS = [
