@@ -5,12 +5,15 @@ title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
 status: in_progress
 priority: 2
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1000
     at: 2026-12-01T11:09:02.557Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1029
+    at: 2026-12-03T01:14:27.083Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -28,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-02T00:50:50.266Z
+updated_at: 2026-12-03T01:14:27.084Z
 started_at: 2026-11-30T19:19:52.664Z
 ---
 Make Setup and Check Setup a usable entry point for developers and agents. The CLI reports effective configuration, checked capabilities, feature impact, and actionable remedies. The native app runs the same Doctor and opens logs and built-in plugins in Metabrowser. Ship one guided PR and verify the rebuilt development app.
