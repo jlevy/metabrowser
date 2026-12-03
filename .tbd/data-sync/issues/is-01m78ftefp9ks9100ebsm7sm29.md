@@ -5,7 +5,7 @@ title: Plugin sources, process isolation, and out-of-process plugin environments
 kind: epic
 status: in_progress
 priority: 1
-version: 42
+version: 43
 spec_path: docs/project/specs/active/plan-2026-11-12-plugin-sources.md
 refs:
   - kind: pr
@@ -17,6 +17,7 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/944
     at: 2026-11-28T22:44:35.747Z
+delegate: codex@spud10
 labels:
   - linear
   - Feature
@@ -52,8 +53,11 @@ child_order_hints:
   - is-01m8cmrjkpg8xfe3vebx815dnj
   - is-01m8j50ed08390hhrzagr165ya
   - is-01m8j5x3es6vv0rc476xwc52nj
+hold: null
+hold_until: null
 created_at: 2026-11-12T18:20:18.805Z
-updated_at: 2026-11-29T05:25:47.235Z
+updated_at: 2026-12-03T05:41:47.150Z
+started_at: 2026-12-03T05:41:47.149Z
 extensions:
   linear:
     id: 2c899caa-16c3-454c-acd8-d66b8a42baf7
