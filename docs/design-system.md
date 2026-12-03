@@ -6351,9 +6351,9 @@ files no family claims, each its own segment in its own place, so there is no on
 to point at. The bars draw again whenever the folder’s sums arrive, which a changed file
 sends. A segment under the pointer is replaced, and the browser enters its replacement;
 an entry outlives the draw and hears nothing, so the bars draw its hover again
-themselves. A legend rebuilt or emptied under the pointer lets go of the hover its entry
-held, because a removed element never hears the pointer leave, and the browser enters
-the rebuilt entry under the pointer.
+themselves. When the index refreshes with the same visible legend and population, the
+entry remains under the pointer and keeps its tooltip.
+A change to the legend entries or population releases the hover before replacing them.
 In a window too short for the tooltip under the legend, the shell flips it above the
 entry, onto the bars, where it can cover part of the segments it lifts; File Overview is
 the first panel, so that takes a window about 330 px tall or less.

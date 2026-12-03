@@ -1111,11 +1111,24 @@ const rollupError = (status) =>
     view.answers.next = MANY_TYPES_ROLLUP;
     await view.inventoryChanged();
     const repainted = view.hover();
-    assert(same(repainted, nothing), `a repaint kept the hover: ${JSON.stringify(repainted)}`);
-    // The browser enters the rebuilt entry under a pointer that has not moved.
-    markdown().listeners.mouseenter();
-    const reentered = view.hover();
-    assert(same(reentered, filesOnly), "entering the rebuilt entry drew nothing");
+    assert(
+      markdown() === entryBeforeScan && same(repainted, filesOnly),
+      `a completed refresh displaced the stationary legend hover: ${JSON.stringify(repainted)}`,
+    );
+
+    // Double every count and size without changing a family's share. The legend stays
+    // put while the bars replace their model and refresh the tooltip from its new values.
+    const amounts = new Set(["files", "bytes", "indexed_files", "total", "value", "other"]);
+    view.answers.next = JSON.parse(JSON.stringify(MANY_TYPES_ROLLUP), (key, value) =>
+      amounts.has(key) && typeof value === "number" ? 2 * value : value,
+    );
+    await view.inventoryChanged();
+    const recounted = view.hover();
+    assert(
+      markdown() === entryBeforeScan &&
+        same(recounted, { ...filesOnly, tooltip: "300 files · 600 B" }),
+      `new family counts failed to reach the stationary tooltip: ${JSON.stringify(recounted)}`,
+    );
 
     view.panel.dispose();
     const disposed = view.hover();
@@ -1134,7 +1147,6 @@ const rollupError = (status) =>
       "the folder's sums redrew the bars under the pointer": redrawn,
       "a rescan kept the legend under the pointer": rescanning,
       "the rollup refreshed under the pointer": repainted,
-      "the browser entered the rebuilt entry": reentered,
       "the section disposed under the pointer": disposed,
     };
   }
