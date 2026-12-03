@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 26
+version: 27
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -61,7 +61,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T03:53:37.516Z
+updated_at: 2026-12-03T04:05:45.673Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -87,3 +87,5 @@ All selected runtime changes are merged. System font #1019 landed at fd1beafda59
 Draft release-preparation PR #1033 at 266b9e886e192da62cdec623487cd53b20e13445 passed hosted CI 47021595083 and independent docs-only review. Local lint and 416 focused checks passed. The guide resolved all three flat steps and six references. It assembles 35 already-landed fragments and records exp-143 as unresolved. Exp-144 traced diagnosis is locally committed at 32df49da8bfa51fdb10e3a21a2195004fc0ed77d on the same preparation branch and will be pushed together with the independent exp-145 record to avoid another separate draft CI cycle. Exp-145 run 47023777184 from isolated driver 6a6a866c5844155cf84f40a9e8c3a88ee57387a3 keeps the original control/candidate bytes and decision rules. No tag, release, or product source change.
 
 Release-preparation PR #1033 merged at 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6 after exact 87fbd613 CI 47027481896 and prior main CI 47016665059 passed. The merged diff only assembles 35 fragments and records the three performance experiments. The fragment queue contains only README.md and the CLI runtime, app, locks, and workflows are unchanged from the fully verified 541f4ddb. The release commit CI is 47030282828. Complete proposed notes are in #1033, byte-verified at SHA-256 6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed. Tag v0.16.0 is unused. Ask for exact SHA and notes approval plus acceptance of remaining exp-143 uncertainty after merged CI passes. Do not publish before approval.
+
+RELEASE_COMMIT=86902f246ac4d6b2ca93155d17d38fd1f3d42bb6. Main CI 47030282828 attempt 2 completed green after retrying only the tracked seven-minute Python 3.12 unit shard cancellation (attempt 1 job 143993281859 reached 99%; retry 143998618142 passed). Only changelog.d/README.md remains in the CLI fragment queue. v0.16.0 tag is absent. Complete GitHub notes from #1033 match .bench/cli-0160-release/release-notes-0.16.0.md at SHA-256 6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed. Waiting for maintainer approval of exact commit and notes, including explicit disposition of exp-143; exp-144 diagnosis and passing exp-145 retained. Once approved publish from exact SHA, watch PyPI, run isolated released CLI and public Skill probes, and update the global CLI before qualifying the native floor.
