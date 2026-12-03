@@ -1,0 +1,141 @@
+// Production CSS and renderers, in Chrome: ordinary navigation and prose together,
+// enlarged labels, PR titles/rows, and an icon-only control. The fixture owns no icon
+// geometry; its styles only put the samples in a readable column.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchChrome } from "./chrome-session.mjs";
+
+const repo = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const kpress = process.argv[2];
+assert(
+  kpress && fs.existsSync(path.join(kpress, "css/document.css")),
+  "KPress production assets supplied",
+);
+const app = fs.readFileSync(path.join(repo, "src/metabrowser/static/app.js"), "utf8");
+const start = app.indexOf(
+  "// The file tree's icon and colour, resolved through the rollup registry.",
+);
+const end = app.indexOf("// The application shell owns the catalog and search composition.");
+assert(start >= 0 && end > start, "the production file identity block exists");
+const registry = JSON.parse(
+  fs.readFileSync(
+    path.join(repo, "src/metabrowser/data/file-rollup-format/recommended-file-types.json"),
+    "utf8",
+  ),
+);
+const html = `<!doctype html><html data-theme="light"><head>
+<link rel="stylesheet" href="/kpress/css/style-tokens.css">
+<link rel="stylesheet" href="/kpress/css/document.css">
+<link rel="stylesheet" href="/kpress/css/components.css">
+<link rel="stylesheet" href="/src/metabrowser/static/styles.css">
+<link rel="stylesheet" href="/src/metabrowser/builtin_plugins/github/styles.css">
+<style>body { display:block; overflow:auto; padding:24px; } main { max-width:760px; } section { margin-block:12px; } .samples { display:grid; grid-template-columns:240px 1fr; gap:16px; } .fixture-title { margin-block:20px; } </style>
+</head><body><main><h2>File identities and text</h2><div id="samples"></div><div id="pulls"></div></main>
+<script src="/src/metabrowser/static/icons.js"></script>
+<script>window.METABROWSER_SETTINGS={FILE_TYPE_REGISTRY:${JSON.stringify(registry)}, DISTRIBUTION_COLORS:${JSON.stringify(registry.families.map((f) => ({ key: `family:${f.id}`, light: `oklch(59% 0.15 ${f.hue})`, dark: `oklch(72% 0.13 ${f.hue})` })))} };</script>
+<script src="/src/metabrowser/static/file-type-taxonomy.js"></script>
+<script>var ICON_SVG=window.MetabrowserIcons; ${app.slice(start, end)}
+window.metabrowser={registerView(){}, escapeHtml:s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'), fileTypeIcon(name){const i=window.MetabrowserFileTypes.iconFor(name);return {svg:i.svg,className:i.cls,style:i.style};}};
+</script>
+<script src="/src/metabrowser/static/plugin-sdk-views.js"></script>
+<script src="/src/metabrowser/static/view-header.js"></script>
+<script type="module" src="/tests/dom/text-icons-page.js"></script></body></html>`;
+const server = http.createServer((req, res) => {
+  if (req.url === "/") {
+    res.setHeader("Content-Type", "text/html");
+    res.end(html);
+    return;
+  }
+  const base = req.url.startsWith("/kpress/") ? kpress : repo;
+  const file = path.join(
+    base,
+    decodeURIComponent(req.url.split("?")[0].replace(/^\/kpress\//, "")),
+  );
+  if (!file.startsWith(`${base}${path.sep}`)) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    res.setHeader("Content-Type", file.endsWith(".css") ? "text/css" : "text/javascript");
+    res.end(fs.readFileSync(file));
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+let chrome;
+try {
+  chrome = await launchChrome(process.env.CHROME_BIN, {
+    profiles: process.env.CHROME_PROFILES,
+    width: 1100,
+    height: 1100,
+  });
+  chrome.on("Runtime.exceptionThrown", (event) => console.error(JSON.stringify(event)));
+  await chrome.send("Runtime.enable");
+  await chrome.send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` });
+  const deadline = Date.now() + 10000;
+  while (!(await chrome.evaluate("window.__textIconsReady===true"))) {
+    assert(Date.now() < deadline, "fixture renderers loaded");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const read = "window.__textIconProbe()";
+  await chrome.evaluate("document.fonts.ready.then(()=>true)");
+  const measured = await chrome.evaluate(read);
+  if (process.env.TEXT_ICON_EVIDENCE) {
+    fs.mkdirSync(process.env.TEXT_ICON_EVIDENCE, { recursive: true });
+    const shot = await chrome.send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(
+      path.join(process.env.TEXT_ICON_EVIDENCE, `${process.env.TEXT_ICON_STAGE ?? "after"}.png`),
+      Buffer.from(shot.data, "base64"),
+    );
+    fs.writeFileSync(
+      path.join(process.env.TEXT_ICON_EVIDENCE, `${process.env.TEXT_ICON_STAGE ?? "after"}.json`),
+      JSON.stringify(measured, null, 2),
+    );
+  }
+  console.log(JSON.stringify(measured));
+  if (process.argv.includes("--measure")) {
+    process.exitCode = 0;
+  } else {
+    const close = (a, b) => assert(Math.abs(a - b) < 0.1, `${a} differs from ${b}`);
+    for (const pair of measured.pairs) {
+      close(pair.nav.height, pair.inline.height);
+      close(pair.slot.width, measured.pairs[0].slot.width);
+      assert.equal(pair.navInk, pair.inlineInk);
+      assert(
+        Math.abs(pair.inlineSlot.width - pair.inline.width - pair.thinSpace) < 0.1,
+        "inline has only its natural glyph and thin space",
+      );
+    }
+    close(measured.wide.width, 2 * measured.wide.height);
+    assert(
+      measured.wideSlot.width > measured.wide.width,
+      "the inline gap follows the intrinsic width",
+    );
+    assert(Number.parseFloat(measured.offset) < 0, "text-adjacent icons have an optical lift");
+    await chrome.evaluate(
+      `document.documentElement.style.setProperty('--text-icon-offset-y','0px')`,
+    );
+    const neutral = await chrome.evaluate(read);
+    measured.marks.forEach((mark, i) => {
+      const without = neutral.marks[i];
+      assert.deepEqual(
+        mark.slot,
+        without.slot,
+        "optical adjustment keeps slots and hit targets fixed",
+      );
+      assert.equal(mark.ink, without.ink);
+      close(mark.box.y - without.box.y, mark.standalone ? 0 : Number.parseFloat(measured.offset));
+    });
+    assert.deepEqual(measured.text, neutral.text, "the optical adjustment does not reflow text");
+    console.log(
+      `text icons in Chrome: ${measured.pairs.length} file pairs and ${measured.marks.length} glyphs checked`,
+    );
+  }
+} finally {
+  await chrome?.close();
+  await new Promise((resolve) => server.close(resolve));
+}

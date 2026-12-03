@@ -570,8 +570,14 @@
   --icon-glyph: 14px;
   --icon-box: 16px;
   --icon-btn-size: 24px;
+  /* Text-adjacent marks sit optically above their slot's center. Chrome, with the
+     shipped Source Sans and serif prose at 13, 15, 16 and 20px, showed the navigation
+     and PR glyphs low beside the capitals; lifting ink 1px aligns them without moving
+     text, slots or hit targets (tests/test_text_icons_chrome.py, 2026-12-03).
+     Icon-only controls keep their geometric center. */
+  --text-icon-offset-y: -1px;
   /* Center heading glyphs on the capital band, above the full line-box center. */
-  --heading-icon-offset-y: -1px;
+  --heading-icon-offset-y: var(--text-icon-offset-y);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
@@ -3873,8 +3879,22 @@ html[data-prose-font="sans"] .kpress-prose h2,
   color: var(--muted);
 }
 .file-identity-icon svg {
-  width: var(--icon-glyph);
+  width: auto;
   height: var(--icon-glyph);
+}
+/* One optical adjustment for marks beside words. Move only the drawing, including
+   an inline link's, so its natural width, thin space and baseline stay in text flow.
+   Plugins use this same token for their own text-adjacent marks. */
+:is(
+    .file-identity-icon,
+    .menu-item-icon,
+    .search-palette-icon,
+    .counterpart-mark,
+    .link-destination-icon
+  )
+  > svg,
+svg.category-icon {
+  translate: 0 var(--text-icon-offset-y);
 }
 /* In a tree row the file's icon is in the row's one slot, as a chevron is
    (--tree-icon-slot). */
@@ -9296,6 +9316,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   width: auto;
   height: var(--link-icon-size);
 }
-.kpress .link-destination-icon {
+.kpress .link-destination-icon:not(.file-identity-icon) {
   --link-icon-size: 0.85em;
 }
