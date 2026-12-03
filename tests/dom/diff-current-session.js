@@ -1480,6 +1480,25 @@ async function main() {
   });
   cut.handle.dispose();
 
+  const imported = structuredClone(comparison);
+  imported.resolved.source = { name: "patch" };
+  imported.manifest.truncated = true;
+  imported.manifest.cursor = "parser-bounds";
+  const rawPatchHref = "/raw?path=example.patch";
+  const importedDiff = mount({}, { rawPatchHref }, imported);
+  const importNotice = importedDiff.root.find("diff-list-truncated")[0];
+  const download = importNotice.find("diff-file-view")[0];
+  assert(
+    download?.getAttribute("href") === rawPatchHref && download.getAttribute("download") === "",
+    "An imported patch offers the original file instead of a Git command",
+  );
+  steps.push({
+    step: "an imported patch cut at its end does not claim files are missing",
+    notice: importNotice.textContent.slice(0, -download.textContent.length),
+    action: download.textContent,
+  });
+  importedDiff.handle.dispose();
+
   console.log(JSON.stringify({ steps }, null, 2));
   finished = true;
 }

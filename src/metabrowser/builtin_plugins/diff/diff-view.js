@@ -119,7 +119,8 @@ function repositoryLinksSdk(api) {
  * @typedef {{
  *   wanted: () => boolean, load: () => Promise<unknown>,
  *   keep: (state: FileViewState, change: () => void) => void, signal: AbortSignal,
- *   comparisonId?: string, path: string, open?: (label: HTMLElement) => void
+ *   comparisonId?: string, path: string, fullPatchInDiff?: boolean,
+ *   open?: (label: HTMLElement) => void
  * }} FullSource
  */
 
@@ -392,6 +393,7 @@ function fullSourceOf(view, gaps, change) {
     keep: gaps.keep,
     signal: gaps.signal,
     comparisonId: gaps.comparisonId,
+    fullPatchInDiff: true,
     open: (label) => appendFullFileAction(view, change, label),
   };
 }
@@ -1403,9 +1405,10 @@ export function renderFileBody(state, layout) {
       if (layout === "current") {
         if (!full || !renderFullSource(state)) {
           if (full && state.full.message !== "") {
-            const copy = state.patch.truncated
-              ? state.full.message
-              : `${state.full.message} The Diff view has the complete patch.`;
+            const copy =
+              state.fullSource?.fullPatchInDiff && !state.patch.truncated
+                ? `${state.full.message} The Diff view has the complete patch.`
+                : state.full.message;
             const notice = noticeEl("warning", "diff-full-source-refused", copy);
             notice.setAttribute("role", "status");
             state.fullSource?.open?.(notice);
@@ -5587,6 +5590,7 @@ export function mountDiffSummary(slot, document_, api, options) {
  *   summaryManifest?: Record<string, unknown> | null,
  *   toolbarControl?: HTMLElement | null,
  *   emptyText?: string,
+ *   rawPatchHref?: string,
  *   unfold?: boolean,
  *   layout?: "unified",
  *   show?: Shown,
@@ -5849,13 +5853,21 @@ export function mountDiffView(container, document_, api, options = {}) {
     "diffMount:projection",
     () => {
       if (manifest.truncated) {
-        root.append(
-          patchLimitNotice(
-            view,
-            "diff-list-truncated",
-            "Some changed files are omitted from this list.",
-          ),
+        const imported = manifest.cursor === "parser-bounds";
+        const note = patchLimitNotice(
+          view,
+          "diff-list-truncated",
+          imported
+            ? "The end of this imported patch is omitted."
+            : "Some changed files are omitted from this list.",
         );
+        if (imported && options.rawPatchHref) {
+          const download = el("a", "diff-file-view", "Download patch");
+          download.setAttribute("href", options.rawPatchHref);
+          download.setAttribute("download", "");
+          note.append(download);
+        }
+        root.append(note);
       }
       for (const change of manifest.files) {
         const patch = patches[String(change.id)];

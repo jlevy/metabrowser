@@ -1128,6 +1128,11 @@ $ node tests/dom/diff-current-session.js
       "step": "a cut patch says it omits changed lines and offers recovery",
       "notice": "Some changed lines are omitted from this patch.",
       "action": "Copy Git command"
+    },
+    {
+      "step": "an imported patch cut at its end does not claim files are missing",
+      "notice": "The end of this imported patch is omitted.",
+      "action": "Download patch"
     }
   ]
 }

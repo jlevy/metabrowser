@@ -323,6 +323,7 @@ Its context folds can reveal unchanged lines in batches.
 If a patch or a comparison’s file list hits its own limit, its notice names what was
 left out. For comparisons between pinned Git commits, **Copy Git command** provides the
 comparison in a checkout containing those commits.
+An imported patch from the local filesystem offers the original file as a download.
 
 The inventory coverage budget trades memory and scan time for how much of a repository
 is indexed. Diff line, byte, and file limits bound a single read, parse, or render.
