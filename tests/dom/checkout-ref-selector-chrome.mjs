@@ -647,8 +647,6 @@ async function hoverChooser(shotName) {
 }
 
 async function observedHeadNames() {
-  // Finish the initial HEAD read before replaying recorded external checkout changes.
-  await chrome.evaluate("window.MetabrowserSourceRefSelector.mounted().headChanged()");
   const recording = JSON.parse(
     fs.readFileSync(
       new URL("../fixtures/source-ref-selector-checkout-responses.json", import.meta.url),
@@ -656,21 +654,40 @@ async function observedHeadNames() {
     ),
   );
   const names = [];
-  for (const response of [recording.working_tree_moved, recording.working_tree_detached]) {
-    await chrome.evaluate(`(async () => {
-      const original = window.fetch;
-      window.fetch = (route, options) => route === "/api/source/refs?kind=working_tree"
-        ? Promise.resolve({ status: 200, json: async () => (${JSON.stringify(response.body)}) })
-        : original(route, options);
-      try {
-        await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
-      } finally {
-        window.fetch = original;
+  // The initial HEAD watch can be in flight and headChanged(true) deliberately lets
+  // it finish. Keep replay active until the label actually reflects each response.
+  await chrome.evaluate(`(() => {
+    const fixture = { original: window.fetch, listing: null };
+    window.__checkoutHeadFixture = fixture;
+    window.fetch = (route, options) => {
+      if (route === "/api/source/refs?kind=working_tree" && fixture.listing) {
+        const listing = fixture.listing;
+        return Promise.resolve({ status: 200, json: async () => listing });
       }
+      return fixture.original(route, options);
+    };
+  })()`);
+  try {
+    for (const response of [recording.working_tree_moved, recording.working_tree_detached]) {
+      const { head_name: branch, head_commit: commit } = response.body.working_tree;
+      const ref = branch ?? commit.slice(0, 7);
+      await chrome.evaluate(
+        `window.__checkoutHeadFixture.listing = ${JSON.stringify(response.body)}`,
+      );
+      await chrome.waitFor(`(async () => {
+        await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
+        return ${SELECTOR}.querySelector(".source-ref-selector-label")
+          ?.textContent.trim().endsWith(${JSON.stringify(ref)});
+      })()`);
+      names.push(await chooserName());
+    }
+  } finally {
+    await chrome.evaluate(`(async () => {
+      window.fetch = window.__checkoutHeadFixture.original;
+      delete window.__checkoutHeadFixture;
+      await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
     })()`);
-    names.push(await chooserName());
   }
-  await chrome.evaluate("window.MetabrowserSourceRefSelector.mounted().headChanged(true)");
   return names;
 }
 
