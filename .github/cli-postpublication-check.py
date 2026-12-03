@@ -179,12 +179,13 @@ def main() -> None:
         version = run(
             "version", [*cli, "--from", f"metabrowser=={RELEASE}", "metab", "--version"], runtime
         )
-        require(RELEASE in version, "Installed CLI version mismatch")
-        run(
+        require(version.strip() == f"metab {RELEASE}", "Installed CLI version mismatch")
+        doctor = run(
             "doctor",
             [*cli, "--from", f"metabrowser=={RELEASE}", "metab", "--doctor", "--json"],
             runtime,
         )
+        save("doctor.json", json.loads(doctor))
 
         registry = remote_json("skills-registry.json", "https://registry.npmjs.org/skills")
         package = registry["versions"][INSTALLER]
