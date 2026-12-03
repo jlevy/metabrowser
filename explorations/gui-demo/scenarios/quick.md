@@ -133,7 +133,8 @@ enough to read.
 - **Quick Search.** `T` and a few letters find a file anywhere.
   The zoom is on the search while it is typed and eases out on `Enter`, so the file that
   matched is seen whole as it opens.
-- **Pull requests.** `#` and the number open PR #974 directly.
+- **Pull requests.** `#` and the number open the
+  [featured pull request](https://github.com/jlevy/metabrowser/pull/974) directly.
   The merged pull request gives every take the same page.
   `G` shows its changes.
 

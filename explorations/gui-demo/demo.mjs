@@ -488,7 +488,10 @@ async function prepare(name, args) {
     `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, vidtkEntry())}\`` +
       " (vidtk runs none of them):",
   );
-  set.next.forEach((step, index) => {
+  const publishSteps = set.next.filter(
+    ({ step }) => step !== "list-unreferenced" && step !== "prune",
+  );
+  publishSteps.forEach((step, index) => {
     console.log(`${index + 1}. ${step.step}: ${step.what}`);
     if (step.command !== null) {
       console.log(`   ${step.command}`);
