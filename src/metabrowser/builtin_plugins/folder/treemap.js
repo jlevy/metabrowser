@@ -73,7 +73,7 @@ export function registerTreemap(mb, palette, rollupControls) {
       return "Could not scan this folder; the treemap is unavailable.";
     }
     if (envelope.truncated) {
-      return `Only the first ${mb.formatFileCount(envelope.max_files)} were scanned; the treemap covers those files.`;
+      return `Index coverage is incomplete (configured file limit: ${mb.formatFileCount(envelope.max_files)}); the treemap covers indexed files.`;
     }
     return "";
   }

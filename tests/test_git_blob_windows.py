@@ -445,7 +445,7 @@ def test_complete_blob_reads_reject_forged_bytes(
             if read == "whole":
                 await read_store_blob(target, oid)
             else:
-                source = GitTreeSource(target=target, root_tree_oid="0" * len(oid))
+                source = GitTreeSource(target=target, root_tree_oid="0" * len(oid), max_files=1)
                 try:
                     await source.read_blob_window(oid, offset=5, max_bytes=3)
                 finally:

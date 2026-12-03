@@ -141,8 +141,12 @@ See [the Mac app guide](docs/macos-app.md) for using it and
 Metabrowser indexes a tree in the background, so the first view does not wait for a full
 crawl. [The scale benchmark](docs/scale-benchmark.md) measures how soon a large tree
 shows counts, how long its scan takes, and the server’s memory, on a corpus anyone can
-regenerate. Indexing stops at 500,000 files; browsing larger trees is planned (see
-Direction).
+regenerate. Indexing stops at 500,000 files by default.
+You can deliberately raise the
+[global inventory limit](docs/command-line.md#global-settings) for larger trees; higher
+limits use more memory and discovery time.
+Improving large-tree performance remains part of the
+[load-time plan](docs/project/specs/active/plan-2026-08-21-load-time-performance.md).
 
 ## Extend It
 
@@ -172,7 +176,7 @@ Planned work, each linked to its plan:
 - **Larger trees:** a faster native inventory engine behind the existing provider
   contract
   ([inventory provider plan](docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)),
-  and million-file trees browsed, not cut off
+  and responsive browsing of million-file trees
   ([load-time plan](docs/project/specs/active/plan-2026-08-21-load-time-performance.md))
 - **Working-tree status and diffs**
   ([Git status plan](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md))

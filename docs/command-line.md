@@ -83,6 +83,7 @@ Once a server has written a log, `metab --event-log --walk` lists its segments.
 | `--remote HOST` | Serve a directory on another machine through an SSH tunnel |
 | `--plugins`, `--plugin NAME`, `--doctor` | Inspect plugins or diagnose the installation |
 | `--present` | Open a folder, a file, or a GitHub URL in the [macOS app](macos-app.md) or a browser |
+| `--settings` | List or deliberately change [global settings](#global-settings) |
 | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | List or change the [recent targets](#recent-targets) |
 | `--cache-list`, `--cache-clean` | Inspect, preview, or apply [repository cache cleanup](#repository-cache-cleanup) |
 
@@ -483,7 +484,8 @@ metab ./notes --walk --type .md --age 7d      # the navigation pane's filters
 - **`--stream`:** one walker record per line, as the live feed sends them; the default,
   `--all-at-once`, prints the whole `/api/tree` answer.
   `--path` narrows that answer to a subtree.
-- **Bounds:** `--max-depth` and `--max-files`.
+- **Bounds:** `--max-depth` and `--max-files`. An omitted `--max-files` uses the
+  [global inventory setting](#global-settings); passing it changes only that walk.
 - **Filters:** `--type` (an extension such as `.md`, or a whole name such as `README`,
   repeatable or comma-separated), `--age` (a window such as `7d`; `metab --help` lists
   them), `--min-size` (bytes, or a `k`, `m`, or `g` suffix), and `--no-ignored` to leave
@@ -978,6 +980,63 @@ defaults and environment.
 
 ## Configuration and Environment Variables
 
+### Global Settings
+
+```shell
+metab --settings                                   # effective values, source, and config path
+metab --settings --json                            # machine-readable definitions and values
+metab --settings --set inventory_max_files 750000   # save an explicit override
+metab --settings --reset inventory_max_files        # follow the built-in default again
+```
+
+`inventory_max_files` limits discovery coverage per root: the files retained in a folder
+inventory and the recursive blob index for a Git revision.
+The `INVENTORY_LIMIT` declaration in `user_settings.py` owns its default, accepted
+integer domain, help, and application scope.
+`--settings --json` reports that definition beside the effective value and whether it
+comes from `default` or `config`. The default comes from `INVENTORY_MAX_FILES` in
+`settings.py`.
+
+Defaults remain in code.
+Listing settings, browsing, and reading configuration never save them.
+Only an intentional `--set` saves an override in `config.yml`’s `config` mapping.
+Saving the built-in default or using `--reset` removes that key; if no configuration
+exists, neither operation creates it.
+A hand-edited null means unset, and reading it leaves the file alone.
+Writes take the configuration directory’s lock, read the latest record, validate it, and
+atomically publish it, preserving unrelated settings, unknown keys, and comments.
+Existing `open_in` and `present_browser` preferences retain their own behavior.
+
+Inventory consumers read only private operator configuration, never a repository’s
+configuration. If operator storage is absent, unsafe, or unavailable, they use the
+built-in default without creating or repairing files.
+`metab --settings` reports unsafe or unavailable storage with repair guidance.
+Malformed YAML and invalid present overrides still raise errors.
+
+Changes apply to new inventories, Git revision sources, and walks.
+Restart running servers to use a changed value; in the macOS app, use **File → Restart
+Server** with the selected `metab`. The setting is global to that CLI’s configuration
+directory, including servers the app starts.
+A repository, request, or automatic machine check cannot raise it.
+Remote servers use the remote host’s configuration.
+
+Choose a positive integer.
+The upper accepted value is JavaScript’s largest exactly representable integer because
+browser envelopes report the limit as a JSON number; it is not a measured or supported
+indexing capacity. Higher limits consume more memory and discovery time, and the
+[scale benchmark](scale-benchmark.md) records measured costs.
+[Large-tree performance](project/specs/active/plan-2026-08-21-load-time-performance.md)
+remains active work.
+Discovery coverage is independent of per-request page/work budgets, Git output byte
+bounds, and browser view limits; changing it leaves those controls in force.
+See [Current Limits](large-content-rendering.md#current-limits).
+
+A malformed `inventory_max_files` override makes its consumers fail with a setting
+error. `metab --settings --reset inventory_max_files` removes that override while
+validating all remaining configuration.
+A malformed YAML document, future config format, or invalid unrelated preference must be
+repaired separately; the command leaves that record intact.
+
 ### Storage Locations
 
 | What | Default on macOS and Linux | Flag | Variable |
@@ -992,10 +1051,13 @@ appended. A variable must be a nonempty absolute path with no `..`; a flag may b
 relative to the current directory.
 The two directories may not overlap.
 
-Serving a folder creates no cache and no `config.yml`; it creates the configuration
-directory, owner-only, for the one file it writes there, the recent targets.
-The first repository cloned creates the cache, owner-only, and writes `config.yml` if it
-is missing. `config.yml` records the cache format it was written for.
+Serving a folder reads its inventory setting without creating a cache or `config.yml`;
+it creates the configuration directory, owner-only, for the one file it writes there,
+the recent targets.
+The first repository cloned creates the cache, owner-only, and writes
+`config.yml` if it is missing.
+`config.yml` records the cache format it was written for.
+Settings commands also create `config.yml` when saving an override.
 Metabrowser keeps the keys and comments you add, and refuses keys that look like
 credentials. If the file cannot be parsed, Metabrowser names it and exits without
 replacing it: move it aside and start again.

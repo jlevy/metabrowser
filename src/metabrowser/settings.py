@@ -119,7 +119,8 @@ SYNTAX_HIGHLIGHT_MAX_BYTES = 512 * 1024
 # library when no depth is given. The opened provider itself discovers without a
 # depth limit.
 INVENTORY_MAX_DEPTH = 20
-# The discovery budget: the most regular files the inventory discovers for one served
+# The built-in default discovery budget, overridden only by the operator setting
+# ``inventory_max_files`` (``user_settings.py``): the most regular files discovered per served
 # root (``DiscoveryBudget.max_files``). It bounds the memory the retained index holds
 # and the time a first walk takes. Discovery streams entries as it finds them, so
 # routes answer from a partial index at once; this is where it stops. At the cap the

@@ -260,7 +260,7 @@ export function updateDistributionView(handle, model) {
   handle.status.classList?.remove("index-progress");
   if (model.state === "truncated") {
     setStatusNotice(handle.status, "warning");
-    handle.status.textContent = `Only the first ${model.maxFilesText ?? "0 files"} were scanned; percentages cover those files.`;
+    handle.status.textContent = `Index coverage is incomplete${model.maxFilesText ? ` (configured file limit: ${model.maxFilesText})` : ""}; percentages cover indexed files.`;
   } else if (model.indexFailed) {
     setStatusNotice(handle.status, "warning");
     handle.status.textContent =

@@ -51,8 +51,12 @@ The link is set when the page loads, so after switching branches, reload the pag
 
 Large trees are indexed in the background: the first view does not wait for the whole
 walk, and counts fill in as it goes.
-The index stops at 500,000 files; past it, the tree and Quick Search say that the index
-is incomplete. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key.
+The index stops at 500,000 files by default; past the effective limit, the tree and
+Quick Search say that the index is incomplete.
+Change the [global inventory limit](command-line.md#global-settings) deliberately for
+larger trees, allowing for more memory and discovery time, then restart existing
+servers. The macOS app uses the setting of its selected `metab` and needs no separate
+preference. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key.
 
 ### Folders: Overview and Treemap
 

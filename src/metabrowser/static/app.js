@@ -2162,14 +2162,12 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 }
 
 function treeTruncationNoteHtml(maxFiles) {
-  var reason = maxFiles
-    ? `Metabrowser stopped after ${formatCount(maxFiles)}`
-    : "Metabrowser reached its file limit";
+  var limit = maxFiles ? ` The configured file limit is ${formatCount(maxFiles)}.` : "";
   return (
     '<div class="notice tree-truncation-note" data-severity="warning" role="status">' +
     "<strong>File list incomplete.</strong> " +
-    reason +
-    ", so some files and folders are not shown." +
+    "Indexing reached a resource limit, so some files and folders are not shown." +
+    limit +
     "</div>"
   );
 }
