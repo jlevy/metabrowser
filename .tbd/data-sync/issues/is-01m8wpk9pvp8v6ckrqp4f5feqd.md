@@ -5,12 +5,15 @@ title: Prepare source-pinned hosted CLI make verify without local disk growth
 kind: task
 status: in_progress
 priority: 1
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47010232916
     at: 2026-12-03T01:19:02.920Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47016841980
+    at: 2026-12-03T02:06:35.227Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -18,7 +21,7 @@ parent_id: is-01m8s3chqd6ywj42jg434p2gnj
 hold: null
 hold_until: null
 created_at: 2026-12-03T00:59:15.034Z
-updated_at: 2026-12-03T01:19:02.920Z
+updated_at: 2026-12-03T02:06:35.229Z
 started_at: 2026-12-03T00:59:33.197Z
 ---
 Prepare an isolated branch-only GitHub Actions verifier for a settled full CLI source SHA. Reuse current CI action, uv, Node, and official Ubuntu/Chrome bootstrap; keep the token read-only, the performance campaign on a separate runner, and product workflows untouched. The initial publication must remain inert until the release owner supplies the settled source pin. Preserve source/workflow/run identity, full make verify output, result, and artifact digests. No tag, release, or production restart.
