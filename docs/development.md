@@ -357,10 +357,11 @@ prints.
 
 Once vidtk is released on npm with what the demos use:
 
-1. Add `vidtk` at that exact version as a dev dependency, reviewed under
+1. Add `vidtk-cli` at that exact version as a dev dependency, reviewed under
    [Audited First-Party Exceptions](../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions),
    so `make audit` covers it with the rest of the lock.
-2. Point `demo.mjs` at the installed package instead of `vendor/vidtk` (`VIDTK` there).
+2. Point `demo.mjs` at the installed `vidtk-cli` package (`VIDTK` there). The executable
+   that package provides is `vidtk`.
 3. Remove the submodule with `git rm vendor/vidtk`, and the `vidtk` and `demo-audit`
    targets, `install`’s line that builds vidtk, the demo job’s submodule checkout,
    `NPM_AUDIT_SCOPE`, the exclusions of `vendor/` that `public_hygiene.py`,
