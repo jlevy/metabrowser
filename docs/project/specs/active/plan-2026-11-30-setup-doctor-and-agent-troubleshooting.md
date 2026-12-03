@@ -91,6 +91,15 @@ Use existing native patterns for buttons, feedback, and spacing.
 The JSON report is structured input for the rows, so rendering it requires no separate
 syntax renderer.
 
+The native Settings window is resizable in both dimensions and keeps its chosen frame
+when tabs change or a report loads.
+Its first presentation fits the usable display; `SettingsWindowController` owns the
+initial size and minimum.
+Each pane has one body scroller.
+Path values in Setup and Check Setup keep one line with middle truncation, full native
+selection and copying, and the full displayed accessible value.
+Explanations and raw command or report text wrap normally.
+
 **Copy Report** provides the app and CLI versions, selected executable, invocation,
 results, and remedies together.
 Tell the user that they can give the report and the failing operation to an agent.
@@ -127,6 +136,10 @@ and verification.
 - [ ] `mb-eq0l` Open logs and the built-in plugin directory in Metabrowser.
 - [ ] `mb-v3ll` Update the setup documentation and CLI and skill discovery paths.
   Exercise the full troubleshooting workflow using the rebuilt development app.
+- [ ] `mb-bb0d` Make native Settings resizable while keeping its frame through pane and
+  report changes; exercise real AppKit window sizing and scrolling.
+- [ ] `mb-9rcy` Keep path values readable on one line with full selection, copying, and
+  accessibility; exercise long paths at small and large window sizes.
 
 ## Verification and Rollout
 

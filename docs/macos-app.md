@@ -396,7 +396,12 @@ windows, or each window’s Back and Forward history.
 ## Settings
 
 **Metabrowser → Settings…** opens at the last selected tab, or **Setup** on first
-launch. Each tab sizes the window to fit, keeping its top edge in place.
+launch. Resize the window in either direction; changing tabs or loading a report keeps
+the size you chose. Each pane scrolls when its contents need more room.
+Path values stay on one line, with the middle shortened when necessary to retain the
+filename. Select a path and use **Edit → Copy** to copy it without truncation, or hover
+to read the full path.
+Invisible characters are shown safely.
 
 - **Setup:** the selected `metab`, its path and discovery results, the `git` and `gh` it
   hands each server, and whether the [last session](#the-last-session) reopens.

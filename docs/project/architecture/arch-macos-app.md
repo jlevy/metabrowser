@@ -553,14 +553,23 @@ Applications.
 - **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
   shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
   pane in its own hosting controller.
-  A pane’s size sets the window’s, which AppKit changes from a fixed top edge; the
-  window is first placed for the tallest pane, Check Setup.
+  AppKit owns the resizable viewport; the hosting controllers do not propagate their
+  preferred content sizes.
+  `SettingsWindowController.initialContentSize` and `minimumContentSize` define the
+  first presentation and normal lower bounds, capped to the usable display.
+  Changing tabs, loading content, and reopening the window keep the chosen frame.
+  Each pane has one body scroller; Check Setup uses its structured body or its
+  selectable raw report, with actions below.
+  `PathText` keeps path values on one line with middle truncation while retaining the
+  full displayed value for native selection, copying, help tags, and accessibility.
+  It uses `DoctorRun.display` for invisible characters.
   Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
   open their corresponding tabs.
   The Plugins pane runs `metab --plugins --json` (`PluginInventory`) when it first shows
   a runtime and on Refresh, and keeps the answer while other tabs show
   (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through
-  accessibility, and copies part of the setup report.
+  accessibility, checks actual frame and scroll behavior, and copies full paths and part
+  of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are

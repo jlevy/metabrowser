@@ -14,8 +14,8 @@ struct SetupGuideView: View {
             ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
                 Text(notice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Watching for metab in \(FolderIdentity.abbreviatingHome(guide.binDirectory, home: guide.home)).")
-                .foregroundStyle(.secondary)
+            Text("Watching for metab in:").foregroundStyle(.secondary)
+            PathText(path: guide.binDirectory)
         }
     }
 }

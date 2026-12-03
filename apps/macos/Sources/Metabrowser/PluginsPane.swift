@@ -64,16 +64,13 @@ struct PluginsView: View {
     let model: PluginListModel
     let openBuiltinPlugins: (URL) -> Void
 
-    /// The list's height: about ten plugins, and the rest scroll.
-    static let listHeight: CGFloat = 340
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let setup = runtime.setup {
                 Text("The plugins a new server discovers with metab \(setup.runtime.version).")
-                    .foregroundStyle(.secondary)
-                list
-                    .frame(maxWidth: .infinity, minHeight: Self.listHeight, maxHeight: Self.listHeight, alignment: .topLeading)
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ScrollView(.vertical) { list }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(Color(nsColor: .textBackgroundColor))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
@@ -94,7 +91,7 @@ struct PluginsView: View {
             }
         }
         .padding(20)
-        .frame(width: SettingsTab.width, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { model.show(runtime.setup) }
         .onChange(of: runtime.setup) { _, setup in model.show(setup) }
     }
@@ -118,27 +115,25 @@ struct PluginsView: View {
             if inventory.plugins.isEmpty && inventory.errors.isEmpty {
                 Text("No plugins were discovered.").foregroundStyle(.secondary).padding(12)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(inventory.plugins) { plugin in
-                            PluginRow(plugin: plugin)
-                            Divider()
-                        }
-                        if !inventory.errors.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Discovery problems").bold()
-                                ForEach(Array(inventory.errors.enumerated()), id: \.offset) { _, error in
-                                    Text(error).foregroundStyle(.orange)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(inventory.plugins) { plugin in
+                        PluginRow(plugin: plugin)
+                        Divider()
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !inventory.errors.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Discovery problems").bold()
+                            ForEach(Array(inventory.errors.enumerated()), id: \.offset) { _, error in
+                                Text(error).foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

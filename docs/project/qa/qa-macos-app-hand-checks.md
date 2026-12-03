@@ -809,10 +809,19 @@ mkdir -p "$stand_in"
 1. **The tabs.** Metabrowser > Settings… opens at Setup, with Setup, Plugins, and Check
    Setup along the toolbar.
    Setup includes runtime discovery and the session restore preference.
-   Click each: the window takes the tab’s size with its top edge still, and nothing in a
-   tab overlaps. With Full Keyboard Access on, Tab reaches the tabs and the controls in
-   order and Space presses them.
-   Close the window and choose Settings… again: it opens at the tab it showed last.
+   Resize both dimensions, then click each: the chosen frame stays still, and each pane
+   scrolls when necessary.
+   Check the smallest permitted size and a larger window: explanations wrap, path values
+   keep one line and gain visible space as the window widens, and the run, copy, and
+   help actions remain usable.
+   A path shortened in the middle retains its filename; selecting it and using Edit >
+   Copy copies the full path, which its help tag and VoiceOver also expose.
+   With Full Keyboard Access on, Tab reaches the tabs and controls in order and Space
+   presses them. Close the window and choose Settings… again: it keeps its size and last
+   tab. Run Doctor and toggle Raw Report: the frame stays still, there is one body
+   scroller, and Copy Command remains available for visible executable paths.
+   A path with an invisible character shows safely and offers no Copy Command in either
+   report mode. Without a runtime, Open Setup remains available.
 
 2. **The plugins.** Click Plugins: within seconds it lists each plugin of
    `.venv/bin/metab --plugins` with its name, ID, version, source, and what it requires,

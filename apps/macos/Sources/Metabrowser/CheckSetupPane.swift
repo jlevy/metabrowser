@@ -95,34 +95,32 @@ struct CheckSetupView: View {
     let actions: CheckSetupActions
     let openSetup: () -> Void
 
-    /// Results scroll within the pane; the window is placed for this tallest pane.
-    static let height: CGFloat = 600
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
-                .fixedSize(horizontal: false, vertical: true)
-            invocation
-            verdict
-            if let text = reportText {
-                if model.hasRuntime, case .report(let report) = model.answer, !model.showsRawReport {
-                    ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 12) {
+            let textReport = usesTextReport ? reportText : nil
+            if let text = textReport {
+                // The report already includes the selected runtime and invocation. One
+                // scroller gives its text the whole body, even in a short window.
+                ReportTextView(text: text).reportBorder()
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        invocation
+                        verdict
+                        if case .report(let report) = model.answer {
                             ForEach(Array(report.rows.enumerated()), id: \.offset) { index, row in
                                 if index > 0 { Divider() }
                                 DoctorCheckRow(row: row)
                             }
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .accessibilityLabel("Setup checks")
-                    .reportBorder()
-                } else {
-                    ReportTextView(text: text).reportBorder()
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            } else {
-                Spacer(minLength: 0)
+                .accessibilityLabel("Setup checks")
+                .reportBorder()
             }
             HStack {
                 // It rereads Setup too, so a runtime chosen since the last run is checked.
@@ -140,6 +138,12 @@ struct CheckSetupView: View {
                 Spacer()
                 Link("Setup Help", destination: ProjectLinks.setupHelp)
             }
+            if !model.hasRuntime {
+                Button("Open Setup", action: openSetup)
+            } else if textReport != nil, let spec = model.launchSpec,
+                      let command = DoctorRun.copyableCommand(spec: spec) {
+                Button("Copy Command") { Self.copy(command) }
+            }
             Text(
                 "Give the report and the failing operation to an agent. Review it before sharing: "
                     + "it may contain local paths, account names, or private diagnostic output."
@@ -148,7 +152,13 @@ struct CheckSetupView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
-        .frame(width: SettingsTab.width, height: Self.height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var usesTextReport: Bool {
+        if !model.hasRuntime || model.showsRawReport { return true }
+        if case .unreadable = model.answer { return true }
+        return false
     }
 
     /// A recovery report uses discovery already in memory. It never invents a selected
@@ -173,9 +183,7 @@ struct CheckSetupView: View {
         if let setup = model.setup {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Selected CLI: metab \(setup.runtime.version)").bold()
-                Text(DoctorRun.display(setup.runtime.executable))
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                PathText(path: setup.runtime.executable, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
             }
         }
         if let spec = model.launchSpec {
@@ -244,8 +252,8 @@ struct CheckSetupView: View {
     }
 }
 
-/// Details occupy their own vertical space, including wrapped values: no grid row can
-/// overlap the next check. Status always has a word as well as its native semantic color.
+/// Explanations wrap in their own vertical space; path values keep one selectable line.
+/// Status always has a word as well as its native semantic color.
 struct DoctorCheckRow: View {
     let row: DoctorReport.Row
 
@@ -264,9 +272,16 @@ struct DoctorCheckRow: View {
             Text(row.summary).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
-                Text("\(detail.name): \(detail.value)")
-                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if Self.isPath(detail) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(detail.name):").font(.callout).foregroundStyle(.secondary)
+                        PathText(path: detail.value, font: .systemFont(ofSize: NSFont.smallSystemFontSize))
+                    }
+                } else {
+                    Text("\(detail.name): \(detail.value)")
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let remedy = row.remedy {
                 Text(remedy.text).textSelection(.enabled)
@@ -284,6 +299,12 @@ struct DoctorCheckRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The doctor's named path fields, excluding its unavailable-value explanations.
+    static func isPath(_ detail: DoctorReport.Detail) -> Bool {
+        ["executable", "directory"].contains(detail.name)
+            && (detail.value.hasPrefix("/") || detail.value.hasPrefix("~/"))
     }
 }
 

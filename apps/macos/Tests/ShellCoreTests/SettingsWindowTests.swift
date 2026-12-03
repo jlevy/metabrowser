@@ -9,7 +9,7 @@ import Testing
 /// window, with its toolbar clicked as a person clicks it.
 ///
 /// The setup report keeps its selectable raw presentation alongside structured checks;
-/// long details must wrap and scroll within the pane.
+/// explanations wrap, paths keep one line, and content scrolls in the chosen viewport.
 @Suite(.serialized) struct SettingsWindowTests {
     /// What `metab --plugins --json` prints, cut to three plugins and the keys the app reads:
     /// an object whose braces stand on lines of their own (`JSONAnswer`), as
@@ -94,7 +94,7 @@ import Testing
 
     private func views<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
         guard let view else { return [] }
-        return (view as? T).map { [$0] } ?? [] + view.subviews.flatMap { views(type, in: $0) }
+        return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
 
     @Test func aClickOnThePluginsTabListsThePlugins() async throws {
@@ -117,10 +117,7 @@ import Testing
         #expect(listed.plugins.map(\.name) == ["agents", "binary", "sqlite"])
         #expect(fixture.runs.all.map(\.arguments) == [PluginInventory.arguments])
         #expect(fixture.runs.all.first?.executable == Self.setup.runtime.executable)
-        // The window resized to the list from its top edge and kept its width.
-        #expect(await eventually(within: .seconds(10)) { window.frame.height != general.height })
-        #expect(window.frame.maxY == general.maxY)
-        #expect(window.frame.width == general.width)
+        #expect(window.frame == general, "discovering a list keeps the chosen viewport")
         #expect(window.title == "Plugins")
 
         // Another pane and back: the list is kept, not discovered again; Refresh does.
@@ -133,24 +130,173 @@ import Testing
         #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
     }
 
-    @Test func everyTabIsTitledInTheToolbarAndKeepsTheWindowsWidthAndTop() async throws {
+    @Test func everyTabKeepsTheUserSizedWindowAndItsNativeToolbar() async throws {
         let fixture = await fixture()
         let window = fixture.window
         fixture.controller.show(.setup)
         defer { window.orderOut(nil) }
         #expect(await eventually(within: .seconds(10)) { tab("Setup", in: window) != nil })
+        #expect(window.styleMask.contains(.resizable))
+        #expect(window.contentMinSize == SettingsWindowController.minimumContentSize)
+        var resized = window.frame
+        resized.size.width += 120
+        resized.size.height -= 100
+        window.setFrame(resized, display: true)
         let first = window.frame
         for pane in SettingsTab.allCases {
             let button = tab(pane.label, in: window)
             try click(button)
             #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == pane })
             #expect(window.title == pane.label)
-            #expect(window.frame.width == first.width)
-            #expect(window.frame.maxY == first.maxY)
+            try? await Task.sleep(for: .milliseconds(200))
+            #expect(window.frame == first)
         }
         // Setup came on screen with the window; each other pane once, as it was pressed.
         #expect(fixture.shown.first == .setup)
         #expect(Array(fixture.shown.drop(while: { $0 == .setup })) == [.plugins, .checkSetup])
+        window.close()
+        fixture.controller.show(nil)
+        #expect(window.frame == first, "reopening preserves the chosen size too")
+    }
+
+    @Test func firstPresentationFitsTheUsableDisplayEvenBelowTheUsualMinimum() async {
+        let fixture = await fixture()
+        fixture.controller.show(.setup)
+        defer { fixture.window.orderOut(nil) }
+        let visible = NSRect(x: 120, y: 160, width: 500, height: 340)
+        SettingsWindowController.place(fixture.window, within: visible)
+        #expect(visible.contains(fixture.window.frame))
+        #expect(fixture.window.contentMinSize.width < SettingsWindowController.minimumContentSize.width)
+        #expect(fixture.window.contentMinSize.height < SettingsWindowController.minimumContentSize.height)
+    }
+
+    /// Long path values stay in the viewport without wrapping or changing the window.
+    /// Their native selection copies the complete string, including its hidden middle.
+    @Test func pathsStayOnOneLineAndCopyInFullAtTheMinimumSize() async throws {
+        let path = "/opt/" + String(repeating: "a long runtime directory/", count: 12) + "bin/metab"
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths(git: path + "-git", gh: path + "-gh"))
+        let fixture = await fixture(setup: setup)
+        let window = fixture.window
+        fixture.controller.show(.setup)
+        defer { window.orderOut(nil) }
+        window.setContentSize(SettingsWindowController.minimumContentSize)
+        let frame = window.frame
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-path-tests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        for pane in [SettingsTab.setup, .checkSetup] {
+            fixture.controller.show(pane)
+            if pane == .checkSetup {
+                fixture.checkSetup.answer = .report(DoctorReport(ok: true, rows: [
+                    .init(id: "config", title: "Configuration", state: .ok, summary: "The directory is usable.",
+                        details: [.init(name: "directory", value: path + "/config")])
+                ], hasChecks: true))
+            }
+            #expect(await eventually(within: .seconds(10)) {
+                let fields = views(NSTextField.self, in: window.contentView).filter { $0.stringValue.hasPrefix(path) }
+                return fields.count == (pane == .setup ? 3 : 2) && fields.allSatisfy { $0.frame.width > 0 }
+            })
+            let fields = views(NSTextField.self, in: window.contentView).filter { $0.stringValue.hasPrefix(path) }
+            #expect(fields.count == (pane == .setup ? 3 : 2))
+            let narrowWidth = try #require(fields.first).frame.width
+            window.setContentSize(NSSize(width: SettingsWindowController.initialContentSize.width + 150, height: 500))
+            #expect(await eventually(within: .seconds(10)) { fields.first!.frame.width > narrowWidth + 200 })
+            window.setFrame(frame, display: true)
+            for field in fields {
+                #expect(field.maximumNumberOfLines == 1)
+                #expect(field.lineBreakMode == .byTruncatingMiddle)
+                #expect(field.isSelectable && !field.isEditable)
+                #expect(field.accessibilityValue() == field.stringValue)
+                #expect(field.toolTip == field.stringValue)
+                #expect(field.frame.width < field.intrinsicContentSize.width, "the long path actually truncates")
+                let bounds = field.convert(field.bounds, to: window.contentView)
+                #expect(bounds.minX >= 0 && bounds.maxX <= window.contentView!.bounds.width)
+                field.selectText(nil)
+                let editor = try #require(field.currentEditor() as? NSTextView)
+                #expect(editor.string == field.stringValue)
+                editor.selectAll(nil)
+                #expect(editor.selectedRange() == NSRange(location: 0, length: (field.stringValue as NSString).length))
+                pasteboard.clearContents()
+                #expect(editor.writeSelection(to: pasteboard, types: editor.writablePasteboardTypes))
+                #expect(pasteboard.string(forType: .string) == field.stringValue)
+                window.makeFirstResponder(nil)
+            }
+            #expect(window.frame == frame, "a path's intrinsic width never grows the window")
+            #expect(views(NSScrollView.self, in: window.contentView).count == 1)
+        }
+    }
+
+    /// The new native path field and the raw-report toolbar keep Doctor's copy
+    /// protection. A positive case also proves that the button lookup sees the control.
+    @Test(arguments: [
+        ("/opt/Café ❤️/metab", "/opt/Café ❤️/metab", true),
+        ("/opt/\u{001B}metab", "/opt/\u{FFFD}metab", false),
+    ])
+    func pathLayoutPreservesSafeCommandsInBothReportModes(_ path: String, _ shown: String, _ copyable: Bool) async throws {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen), tools: ToolPaths())
+        let fixture = await fixture(setup: setup)
+        let window = fixture.window
+        defer { window.orderOut(nil) }
+        fixture.checkSetup.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
+        for pane in [SettingsTab.setup, .checkSetup] {
+            fixture.controller.show(pane)
+            try #require(await eventually(within: .seconds(10)) {
+                views(NSTextField.self, in: window.contentView).contains { $0.stringValue == shown }
+            })
+            let field = try #require(views(NSTextField.self, in: window.contentView).first { $0.stringValue == shown })
+            #expect(field.toolTip == shown)
+            #expect(field.accessibilityValue() == shown)
+        }
+        for raw in [false, true] {
+            fixture.checkSetup.showsRawReport = raw
+            if raw {
+                try #require(await eventually(within: .seconds(10)) {
+                    views(NSTextView.self, in: window.contentView).contains { $0.string.contains("command:") }
+                })
+                let report = try #require(views(NSTextView.self, in: window.contentView).first)
+                #expect(report.string.contains("command: unavailable") == !copyable)
+            }
+            #expect(await eventually(within: .seconds(10)) {
+                views(NSButton.self, in: window.contentView).contains { $0.title == "Copy Command" } == copyable
+            })
+        }
+    }
+
+    @Test func rawModeKeepsOneCommandControlWhileANewRuntimeWaitsForItsReport() async throws {
+        let fixture = await fixture()
+        let model = fixture.checkSetup
+        let window = fixture.window
+        defer { window.orderOut(nil) }
+        model.showsRawReport = true
+        model.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
+        fixture.controller.show(.checkSetup)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextView.self, in: window.contentView).contains { $0.string.contains("command:") }
+        })
+
+        var replacement = Self.setup
+        replacement.runtime.executable = "/opt/replacement/metab"
+        model.withholdUnless(replacement, app: AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"]))
+        model.launchSpec = DoctorRun.spec(setup: replacement, inherited: [:], appBundle: "/Applications/Metabrowser.app")
+        model.isRunning = true
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == replacement.runtime.executable }
+        })
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).filter { $0.title == "Copy Command" }.count == 1
+        })
+
+        model.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
+        model.isRunning = false
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextView.self, in: window.contentView).contains { $0.string.contains(replacement.runtime.executable) }
+        })
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).filter { $0.title == "Copy Command" }.count == 1
+        })
     }
 
     /// Help > Check Setup… and a click on its tab each bring the pane on screen, which runs
@@ -184,6 +330,7 @@ import Testing
         fixture.checkSetup.answer = DoctorRun.answer(CommandResult(status: 0, output: try doctorTranscript()))
         fixture.controller.show(.checkSetup)
         defer { window.orderOut(nil) }
+        let frame = window.frame
         #expect(views(NSTextView.self, in: window.contentView).isEmpty, "structured checks are the default")
         #expect(await eventually(within: .seconds(10)) {
             views(NSScrollView.self, in: window.contentView).first.map {
@@ -231,7 +378,7 @@ import Testing
         // The report scrolls within the pane rather than growing the window past its height.
         let scroll = try #require(report.enclosingScrollView)
         #expect(report.frame.height > scroll.contentView.bounds.height)
-        #expect(window.contentLayoutRect.height == CheckSetupView.height)
+        #expect(window.frame == frame)
         fixture.checkSetup.showsRawReport = false
         #expect(await eventually(within: .seconds(10)) { views(NSTextView.self, in: window.contentView).isEmpty })
         let checks = try #require(views(NSScrollView.self, in: window.contentView).first)
@@ -324,14 +471,12 @@ import Testing
         #expect(ReportTextView.moved(NSRange(location: 0, length: 0), from: old, to: new) == nil)
     }
 
-    /// Places looked lists every directory of a long `PATH` when no `metab` is found, under
-    /// the setup guide's notices. It scrolls in place, so the pane fits the height the
-    /// window is placed for, and everything under it, Open Logs Folder included, stays in
-    /// the window. A short list takes only its own height.
+    /// One pane scroller reaches the discovery results and every action on a small
+    /// viewport. A shorter discovery result changes the body, never the window.
     ///
     /// SwiftUI builds a pane's accessibility elements only for an assistive app, so this
     /// measures its views.
-    @Test func aLongPlacesLookedScrollsWithinThePane() async throws {
+    @Test func aLongPlacesLookedUsesThePanesOnlyScroller() async throws {
         let fixture = await fixture(setup: nil)
         let window = fixture.window
         let home = "/Volumes/Home"
@@ -349,24 +494,22 @@ import Testing
         try #require(fixture.runtime.guide?.notices.count == 3)
         fixture.controller.show(.setup)
         defer { window.orderOut(nil) }
+        window.setContentSize(SettingsWindowController.minimumContentSize)
+        let frame = window.frame
 
         let list = { views(NSScrollView.self, in: window.contentView).first }
         #expect(await eventually(within: .seconds(10)) { list()?.documentView.map { $0.frame.height > 0 } == true })
-        let pane = try #require(views(NSHostingView<RuntimeView>.self, in: window.contentView).first)
+        #expect(views(NSScrollView.self, in: window.contentView).count == 1)
         let scroll = try #require(list())
-        #expect(await eventually(within: .seconds(10)) { window.contentLayoutRect.height >= pane.fittingSize.height })
-        let content = window.contentLayoutRect.height
-        #expect(content <= CheckSetupView.height, "\(content)")
-        #expect(pane.fittingSize.height <= content, "\(pane.fittingSize.height) > \(content)")
-        #expect(abs(scroll.frame.height - RuntimeView.placesLookedHeight) <= 1, "\(scroll.frame.height)")
         let listed = try #require(scroll.documentView).frame.height
         #expect(listed > 3 * scroll.contentView.bounds.height, "the list scrolls: \(listed)")
+        #expect(views(NSTextField.self, in: scroll.documentView).filter { tried.map(\.path).contains($0.stringValue) }.count == tried.count)
 
         fixture.runtime.tried = Array(tried.suffix(2))
         #expect(await eventually(within: .seconds(10)) {
-            (list()?.frame.height ?? .infinity) < RuntimeView.placesLookedHeight / 2
+            (list()?.documentView?.frame.height ?? .infinity) < listed / 2
         })
-        #expect(await eventually(within: .seconds(10)) { window.contentLayoutRect.height < content })
+        #expect(window.frame == frame)
     }
 
     @Test func withoutARuntimeThePanesSaySoAndRunNothing() async throws {
@@ -423,7 +566,7 @@ import Testing
         await runAppKitEventLoop()
         let short = DoctorReport.Row(id: "config", title: "Configuration", state: .warning, summary: "Check this directory.")
         var long = short
-        long.details = [.init(name: "directory", value: String(repeating: "/long directory", count: 80))]
+        long.details = [.init(name: "diagnosis", value: String(repeating: "A long explanation. ", count: 80))]
         let shortView = NSHostingView(rootView: DoctorCheckRow(row: short).frame(width: 600))
         let longView = NSHostingView(rootView: DoctorCheckRow(row: long).frame(width: 600))
         #expect(longView.fittingSize.height > 2 * shortView.fittingSize.height)
