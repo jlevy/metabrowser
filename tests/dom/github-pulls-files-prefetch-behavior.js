@@ -448,6 +448,20 @@ const stories = {
     controller.pick(far);
     await seen.advance(0);
     assert.equal(seen.revealAsks.length, 1, "the same pick reads nothing more");
+    controller.setCurrent(far);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers.map((row) => row.number),
+      read.numbers,
+      "opening the pick keeps its predicted rows while the old viewport is still measured",
+    );
+    controller.prepareVisible([numbers[39], far, numbers[41]]);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers,
+      [],
+      "the new measured viewport takes over the picked row's neighbors",
+    );
     controller.pick(999999);
     await seen.advance(0);
     facts.revealUnknown = seen.revealAsks.at(-1).numbers;

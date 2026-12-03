@@ -355,6 +355,9 @@ const GUIDED_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*guided-review[ \t]*$/m;
 // reads (`stack_guided_review` in guided_review.py) and Conversation names in its place.
 const STACK_GUIDE_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*stack-review[ \t]*$/m;
 
+/** Description renders in flight for the Pulls tab's predicted pages. @type {Set<string>} */
+const warmingDescriptions = new Set();
+
 /**
  * Read the guide's first step of the pull request *envelope* holds the record of, when its
  * description carries a guide: the front page such a pull request opens on (`shownTabFor`),
@@ -375,6 +378,30 @@ export function warmGuide(envelope) {
     revision,
     envelope.head_moved === true,
   );
+  // The overview waits for both the guide module and the rendered description. Start
+  // both beside its first step, while the landing or Quick Search pick is still hidden.
+  void import("./guided-review.js").catch(() => {});
+  const { source, number } = envelope;
+  const key = JSON.stringify([source, number, revision]);
+  if (
+    source === null ||
+    renderedText(source, number, "body", description) ||
+    warmingDescriptions.has(key)
+  ) {
+    return;
+  }
+  warmingDescriptions.add(key);
+  void fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`)
+    .then(async (response) => {
+      if (response.ok) {
+        const body = await response.json();
+        if (body.record_revision === revision) {
+          rememberRendered(source, number, "body", description, body);
+        }
+      }
+    })
+    .catch(() => {})
+    .finally(() => warmingDescriptions.delete(key));
 }
 
 /**

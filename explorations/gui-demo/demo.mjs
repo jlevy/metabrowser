@@ -33,8 +33,14 @@ import {
  * vidtk's command line: VIDTK_CLI, or the build of the submodule that `make vidtk` leaves.
  * Once vidtk is on npm it is a dev dependency, and this is its installed entry point.
  */
-const VIDTK =
-  process.env.VIDTK_CLI ?? path.join(REPO, "vendor", "vidtk", "dist", "src", "cli", "main.js");
+function vidtkEntry() {
+  if (process.env.VIDTK_CLI) {
+    return process.env.VIDTK_CLI;
+  }
+  const directory = path.join(REPO, "vendor", "vidtk");
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+  return path.resolve(directory, manifest.bin.vidtk);
+}
 const SCENARIOS = path.join(HERE, "scenarios");
 /**
  * The address a dry run gives a scenario's `url`. A dry run opens nothing, but vidtk
@@ -112,7 +118,7 @@ const setFlags = (set) => set.flatMap((value) => ["--set", value]);
  */
 function vidtk(args, { env = process.env, collect = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [VIDTK, ...args], {
+    const child = spawn(process.execPath, [vidtkEntry(), ...args], {
       cwd: REPO,
       env,
       stdio: ["ignore", collect ? "pipe" : "inherit", "inherit"],
@@ -213,15 +219,12 @@ async function laneIdle(base) {
         .then((response) => (response.ok ? response.json() : null))
         .catch(() => null)
     );
-    if (
-      report === null ||
-      ((report.running ?? null) === null && (report.queued ?? []).length === 0)
-    ) {
+    if (report?.running === null && Array.isArray(report.queued) && report.queued.length === 0) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, LANE_POLL_MS));
   }
-  throw new Error(`the Pulls prefetch lane was still busy after ${LANE_IDLE_MS / 1000} s`);
+  throw new Error(`the Pulls prefetch lane did not report idle within ${LANE_IDLE_MS / 1000} s`);
 }
 
 /**
@@ -382,7 +385,7 @@ async function prepare(name, args) {
   console.log("\nThe committed README against its declared demo sets, offline:");
   const checked = await checkReadme();
   console.log(
-    `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, VIDTK)}\`` +
+    `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, vidtkEntry())}\`` +
       " (vidtk runs none of them):",
   );
   set.next.forEach((step, index) => {
@@ -396,14 +399,16 @@ async function prepare(name, args) {
 
 const argv = process.argv.slice(2);
 try {
-  if (argv[0] === "--check") {
+  if (argv[0] === "--vidtk") {
+    process.exitCode = (await vidtk(argv.slice(1))).status;
+  } else if (argv[0] === "--check") {
     await checkAll();
   } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
     const rest = argv.slice(2);
     await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
-      `usage: demo.mjs --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
+      `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
         `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}`,
     );

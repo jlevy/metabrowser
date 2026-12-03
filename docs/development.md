@@ -284,8 +284,8 @@ The demo targets run it first.
 CI job that never makes a demo fetches nothing.
 Clone with `--recurse-submodules`, or let the first demo target check it out.
 It never moves a checkout that is there, so a fix made inside the submodule is built as
-it stands. vidtk’s own commands run as `node vendor/vidtk/dist/src/cli/main.js`, such as
-`doctor`, `schema`, and `settings`.
+it stands. vidtk’s own commands run as `node explorations/gui-demo/demo.mjs --vidtk`,
+such as `doctor`, `schema`, and `settings`.
 
 ### Fixing vidtk Through the Submodule
 

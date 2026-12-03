@@ -1678,6 +1678,14 @@ export function createPullsController(deps, options = {}) {
       // is not scrolling past, and for rows scrolled to once they stay put.
       const atOnce = landed || viewRows.length === 0;
       viewRows = numbers.slice();
+      if (
+        picked !== null &&
+        current === picked &&
+        revealRows[0] === picked &&
+        numbers.includes(picked)
+      ) {
+        readRevealAhead();
+      }
       if (numbers.length > 0) {
         landed = false;
         askFiles(atOnce ? 0 : FILES_DWELL_MS);
@@ -2956,6 +2964,18 @@ export function createPullsController(deps, options = {}) {
    * whose rows these are.
    */
   function readRevealAhead() {
+    // Opening a Quick Search result can change the list's filter and scroll position.
+    // Keep its neighbors in the prefetch queue until the measured viewport replaces them.
+    // Each files ask replaces the server's queue, even while the list is moving.
+    if (
+      picked !== null &&
+      current === picked &&
+      revealRows[0] === picked &&
+      coreLive() &&
+      !viewRows.includes(picked)
+    ) {
+      return;
+    }
     const order = grouping();
     const at = picked === null ? undefined : order.at.get(picked);
     /** @type {{number: number, head: string | null}[]} */

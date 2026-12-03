@@ -1132,4 +1132,7 @@ def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
     for the document, and only for a record whose description carries a guide."""
 
     facts = run_session("github-warm-guide-behavior.js")
-    assert facts["asked"] == ["/api/plugin/github/guided-review?number=7&step=1"]
+    assert facts["asked"] == [
+        "/api/plugin/github/guided-review?number=7&step=1",
+        "/api/plugin/github/pull-markdown?number=7&part=body",
+    ]

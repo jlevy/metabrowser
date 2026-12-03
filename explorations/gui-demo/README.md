@@ -14,7 +14,7 @@ vidtk is a submodule at `vendor/vidtk` until it is released on npm; the
 
 ## Run It
 
-You need what `node vendor/vidtk/dist/src/cli/main.js doctor` names (Node, Google
+You need what `node explorations/gui-demo/demo.mjs --vidtk doctor` names (Node, Google
 Chrome, and ffmpeg; for the macOS backend, macOS 14.4 or later and Xcode’s Swift
 toolchain), a signed-in `gh`, and this checkout’s `.venv/bin/metab` from `make install`.
 
@@ -82,8 +82,9 @@ A video is done only when vidtk’s `verify` passes every check and the frames l
 Read `loading` first: every busy state the film shows is a defect in the app, not in the
 film, so fix it in the app rather than hiding it with a longer hold.
 Trace each to a read the page made late (the client) or a read that was slow to answer
-(the server). `node vendor/vidtk/dist/src/cli/main.js audit attic/gui-demo/NAME/*.take`
-lists, step by step, the busy states the page showed and the reads it made again.
+(the server).
+`node explorations/gui-demo/demo.mjs --vidtk audit attic/gui-demo/NAME/*.take` lists,
+step by step, the busy states the page showed and the reads it made again.
 For the server, `profile_metab.py` runs `metab` under cProfile:
 
 ```shell
