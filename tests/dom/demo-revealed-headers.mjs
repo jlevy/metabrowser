@@ -29,8 +29,9 @@ let generation = 0;
 const refreshed = [];
 globalThis.fetch = async (url, options) => {
   const route = url.split("/").at(-1);
-  if (route === "pulls?state=all&limit=1")
+  if (route === "pulls?state=all&limit=1") {
     return Response.json({ generation: String(++generation) });
+  }
   const body = options.body && JSON.parse(options.body);
   if (route === "pull-cores-prepare") {
     assert.equal(body.window.generation, String(generation));
