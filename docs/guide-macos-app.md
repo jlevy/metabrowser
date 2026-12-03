@@ -23,6 +23,14 @@ Once the app is open:
   request timings and errors.
   See [Browsing the Log](dev-realtime-debugging.md#browsing-the-log).
 
+The CLI is the app’s runtime: install and verify it first with `metab --doctor`. Git and
+GitHub CLI are separate tools, not bundled with the app.
+Local files need no GitHub account; Git history and public clones need Git, while
+private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
+[Git and GitHub Setup](guide-installation.md#git-and-github-setup), then use **Settings
+\> Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
+**Help > Metabrowser Documentation** opens the project’s starting guide.
+
 ## Opening Folders and Files
 
 - **File > Open Folder…** (Command-O) chooses one or more folders or files.

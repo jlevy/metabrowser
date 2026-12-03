@@ -101,7 +101,7 @@ struct RuntimeView: View {
                 Text("gh").foregroundStyle(.secondary)
                 if let path = setup.tools.gh { PathText(path: path) }
                 else {
-                    Text("not found (GitHub pull request views need it)")
+                    Text("not found (private GitHub URLs and fresh pull request data need it)")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
