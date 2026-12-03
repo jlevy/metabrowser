@@ -9,13 +9,16 @@ earlier comparisons a stack keeps admitted after it moves, and what a member's m
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import pytest
+from starlette.requests import Request
 
 from metabrowser.builtin_plugins.github import pull_stack, pull_stack_retained
 from metabrowser.builtin_plugins.github.pull_stack import StackPair, stack_digest, stack_scope
@@ -79,7 +82,7 @@ def test_the_key_moves_with_any_member_and_with_the_list() -> None:
     assert stack_digest(((1, A, B), (2, B, C))) == digest
     pair = StackPair(7, A, C, digest, members, (True, True))
     # The restricted listing names itself apart from the two commits' own comparison.
-    assert stack_scope(pair) == (f"stack-files-v1:{digest}",)
+    assert stack_scope(pair) == (f"stack-files-v2:{digest}",)
 
 
 def test_only_the_layers_files_are_kept_and_each_names_its_layers() -> None:
@@ -383,6 +386,23 @@ def test_an_unreadable_file_answers_unknown_and_a_malformed_one_nothing(
     assert retained_stack_pair(published, 7, None, A, C, None) is None
 
 
+def test_retained_exclusions_require_a_verified_history(tmp_path: Path) -> None:
+    published = _published(tmp_path)
+    pair = _pair(C)
+    pull_stack_retained.retain_stack_pair(published, pair, "gh:alice")
+    assert retained_stack_pair(published, 7, "gh:alice", A, C, pair.digest) == pair
+
+    path = tmp_path / source_stack_snapshots(_SLUG, 7)
+    history = json.loads(path.read_text())
+    history[0].pop("version")
+    history[0]["in_top"][0] = False
+    path.write_text(json.dumps(history))
+    assert retained_stack_pair(published, 7, "gh:alice", A, C, pair.digest) is None
+
+    pull_stack_retained.retain_stack_pair(published, pair, "gh:alice")
+    assert retained_stack_pair(published, 7, "gh:alice", A, C, pair.digest) == pair
+
+
 def test_a_pair_is_written_again_after_its_file_is_removed(tmp_path: Path) -> None:
     # A cache clear empties the pulls directory while a page stays open on its comparison.
     published = _published(tmp_path)
@@ -463,6 +483,84 @@ def test_a_fetch_that_ends_while_the_records_are_read_is_answered_as_fetching(
         (1, True),
         (2, False),
     ]
+
+
+@pytest.mark.parametrize(
+    ("member_ancestry", "merge_ancestry", "included"),
+    [
+        (False, False, False),
+        (None, False, None),
+        (False, None, None),
+        (None, True, True),
+    ],
+)
+def test_a_missing_ancestry_answer_does_not_exclude_a_layer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    member_ancestry: bool | None,
+    merge_ancestry: bool | None,
+    included: bool | None,
+) -> None:
+    stack = NativeStack(number=7, base_ref="main", open=True, pulls=(1, 2))
+    bottom = SimpleNamespace(
+        number=1,
+        record=SimpleNamespace(
+            comparison=SimpleNamespace(base=A, head=B),
+            pull=SimpleNamespace(merged=True, merge_commit_sha=C),
+        ),
+    )
+    top = SimpleNamespace(
+        number=2,
+        record=SimpleNamespace(
+            comparison=SimpleNamespace(base=B, head=D),
+            pull=SimpleNamespace(merged=False),
+        ),
+    )
+
+    async def contains(_target: RepositoryStoreTarget, ancestor: str, head: str) -> bool | None:
+        assert head == D
+        return {A: True, B: member_ancestry, C: merge_ancestry, D: True}[ancestor]
+
+    monkeypatch.setattr(pull_stack, "_snapshot_stack", lambda _repository, _number: stack)
+    monkeypatch.setattr(pull_stack, "_read_members", lambda *_args: (bottom, top))
+    monkeypatch.setattr(pull_stack, "_contains", contains)
+    published = cast(Any, SimpleNamespace(git_dir=tmp_path, object_format="sha1"))
+    observed = asyncio.run(pull_stack.read_stack(cast(Any, object()), published, 7, None))
+
+    if included is None:
+        assert observed.reason == "commits_unavailable"
+        assert observed.pair is None
+    else:
+        assert observed.reason is None
+        assert observed.pair is not None
+        assert observed.pair.in_top == (included, True)
+
+
+def test_the_comparison_route_reports_unavailable_ancestry_as_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser.builtin_plugins.github import sidekick
+
+    async def stack_sources(_request: Request) -> tuple[object, object, str]:
+        return object(), object(), "gh:alice"
+
+    async def read_stack(*_args: object) -> pull_stack.StackRead:
+        return pull_stack.StackRead(None, (), None, "commits_unavailable")
+
+    def retained_pair(*_args: object) -> None:
+        pytest.fail("an unavailable current check must not admit a retained comparison")
+
+    monkeypatch.setattr(sidekick, "_stack_sources", stack_sources)
+    monkeypatch.setattr(pull_stack, "read_stack", read_stack)
+    monkeypatch.setattr(pull_stack_retained, "retained_stack_pair", retained_pair)
+    query = urlencode(
+        {"number": 7, "base_policy": "direct", "left": A, "right": C, "key": "d" * 32}
+    )
+    request = Request({"type": "http", "query_string": query.encode()})
+    response = asyncio.run(sidekick.stack_comparison_handler(request))
+    assert response.status_code == 409
+    assert response.headers["cache-control"] == "no-store"
+    assert json.loads(response.body) == {"code": "snapshot_unavailable"}
 
 
 def test_a_member_with_no_record_takes_its_author_from_the_cached_list(

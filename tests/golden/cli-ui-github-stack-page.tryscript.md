@@ -331,7 +331,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "70",
       "notices": [
-        "This comparison omits changes from #7."
+        "This comparison omits changes from #7 because the top branch does not contain their commits."
       ],
       "since": "70"
     },
@@ -354,7 +354,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "70",
       "notices": [
-        "This comparison omits changes from #7."
+        "This comparison omits changes from #7 because the top branch does not contain their commits."
       ],
       "since": "70"
     },
@@ -402,7 +402,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "mount changes",
       "drawn": "71",
       "notices": [
-        "This comparison omits changes from #7."
+        "This comparison omits changes from #7 because the top branch does not contain their commits."
       ],
       "since": "71"
     },
@@ -516,7 +516,7 @@ $ node tests/dom/github-stack-page-session.js
     "six_omissions": [
       {
         "kind": "lacking",
-        "text": "This comparison omits changes from #218, #222, #224, #225, #226, and #227.",
+        "text": "This comparison omits changes from #218, #222, #224, #225, #226, and #227 because the top branch does not contain their commits.",
         "severity": "warning",
         "action": null,
         "pulls": [
@@ -535,7 +535,7 @@ $ node tests/dom/github-stack-page-session.js
         "notices": [
           {
             "kind": "lacking",
-            "text": "This comparison omits changes from #7.",
+            "text": "This comparison omits changes from #7 because the top branch does not contain their commits.",
             "severity": "warning",
             "action": null,
             "pulls": [
@@ -556,7 +556,7 @@ $ node tests/dom/github-stack-page-session.js
         "notices": [
           {
             "kind": "lacking",
-            "text": "This comparison omits changes from #7.",
+            "text": "This comparison omits changes from #7 because the top branch does not contain their commits.",
             "severity": "warning",
             "action": null,
             "pulls": [
@@ -583,7 +583,7 @@ $ node tests/dom/github-stack-page-session.js
           },
           {
             "kind": "lacking",
-            "text": "This comparison omits changes from #7.",
+            "text": "This comparison omits changes from #7 because the top branch does not contain their commits.",
             "severity": "warning",
             "action": null,
             "pulls": [
@@ -597,7 +597,7 @@ $ node tests/dom/github-stack-page-session.js
         "notices": [
           {
             "kind": "lacking",
-            "text": "This comparison omits changes from #7.",
+            "text": "This comparison omits changes from #7 because the top branch does not contain their commits.",
             "severity": "warning",
             "action": null,
             "pulls": [
@@ -616,7 +616,7 @@ $ node tests/dom/github-stack-page-session.js
     "accepted_omissions": [
       {
         "kind": "lacking",
-        "text": "This comparison omits changes from #8.",
+        "text": "This comparison omits changes from #8 because the top branch does not contain their commits.",
         "severity": "warning",
         "action": null,
         "pulls": [
@@ -633,7 +633,7 @@ $ node tests/dom/github-stack-page-session.js
       },
       {
         "kind": "lacking",
-        "text": "This comparison omits changes from #7.",
+        "text": "This comparison omits changes from #7 because the top branch does not contain their commits.",
         "severity": "warning",
         "action": null,
         "pulls": [
@@ -797,7 +797,7 @@ $ node tests/dom/github-stack-page-session.js
       ],
       "merge": "wip → topic",
       "status": [
-        "This comparison omits changes from #7."
+        "This comparison omits changes from #7 because the top branch does not contain their commits."
       ],
       "comparison": "drawn"
     },
@@ -1055,9 +1055,9 @@ $ node tests/dom/github-stack-page-session.js
     "docs_empty": "No documents changed in this stack."
   },
   "said": {
-    "lacking": "This comparison omits changes from #7.",
+    "lacking": "This comparison omits changes from #7 because the top branch does not contain their commits.",
     "lacking_none": null,
-    "two_lacking": "This comparison omits changes from #7 and #9.",
+    "two_lacking": "This comparison omits changes from #7 and #9 because the top branch does not contain their commits.",
     "not_linear": "This stack’s changes cannot be shown together. Open each pull request for its changes.",
     "unknown": "This stack cannot be shown."
   },

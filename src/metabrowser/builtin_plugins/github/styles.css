@@ -1907,8 +1907,8 @@
    part, the label or "Stack Overview", is never cut for the second or covered by it. Where the
    second has no room it goes whole, never cut short with an ellipsis. That is the wrap
    below: the second part's own floor, its smallest width (the count whole; for the toggle
-   `min-width: min-content`, the dot, the totals, and the chevron, to which the note adds
-   nothing), is all it asks of the first line, and a part that cannot have it wraps to a
+   the dot, the totals, and the chevron) is all it asks of the first line, and a part that
+   cannot have it wraps to a
    second line, which the box's height leaves out of view.
    Every item is a box of the one line height, so the first line is exactly that tall and
    nothing of the second shows. Measured in headless Chrome 152 in both themes by
@@ -1975,7 +1975,7 @@
    pointer, chevron gap, and hover plate it has). It is as wide as what it holds and no
    wider, so the chevron is right after the lines, and the rest of the row's line stays the
    link's. Where the row has no room for all of it, the change line's box gives way to an
-   ellipsis, its note first and then its lines whole, and the chevron stays, as a pull
+   ellipsis in place of the totals, and the chevron stays, as a pull
    request's lines do (`.github-pulls-change-line`). */
 .github-pulls-whole-line > .github-pulls-whole-change {
   flex: 0 1 auto;
@@ -1984,13 +1984,10 @@
 .github-pulls-whole-change > .github-pulls-toggle {
   flex: none;
 }
-/* The muted dot, then the line, then "(estimated)" when its totals are not exact. The line
-   and the note are one line of a box that wraps: the note, the later item, wraps whole onto
-   a second line, which the box's height leaves out of view, before the line gives anything
-   up, and the line, never wider than the box, never wraps. The dot stands outside that flow
-   at the start of the box. The inline spacer after it keeps the totals in place and clips
-   with the text when the box gives way to keep the chevron visible. The dot is the box's
-   first child, which the SDK draws hidden from assistive technology.
+/* The muted dot stands outside the totals' flow at the start of the box. The inline
+   spacer after it keeps the totals in place and clips with the text when the box gives
+   way to keep the chevron visible. The dot is the box's first child, which the SDK draws
+   hidden from assistive technology.
    `--github-pulls-stack-dot` is the dot's width: measured in Chrome 152 in the nav's type,
    "·" is 3.24 px of its 13 px, 0.25 em. */
 .github-pulls-stack-change {
@@ -2022,12 +2019,6 @@
   flex-wrap: nowrap;
   vertical-align: top;
   height: var(--github-pulls-stack-line);
-}
-/* "(estimated)" after totals that are not exact, muted as the Diff summary's is, a qualifier
-   of the totals. It is the line's last part, so it is the first the box's ellipsis takes. */
-.github-pulls-stack-change-note {
-  margin-inline-start: 6px;
-  color: var(--muted);
 }
 /* While the line is read, the Stack Overview row holds the shell's pending placeholder where it will
    be: the navigation tally's gray block and slow pulse (`.tally-pending`), shown after the

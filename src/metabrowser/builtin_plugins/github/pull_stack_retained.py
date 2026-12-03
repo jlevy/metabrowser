@@ -73,6 +73,8 @@ type _Identity = tuple[int, int, int, int]
 
 
 class RetainedStackPair(_Model):
+    # The earlier format could save an unreadable ancestry check as false.
+    version: Literal[2]
     store: str
     reader: Reader
     base: Sha
@@ -139,6 +141,7 @@ def retain_stack_pair(
         return
     try:
         entry = RetainedStackPair(
+            version=2,
             store=published.store_id,
             reader=reader,
             base=pair.base,

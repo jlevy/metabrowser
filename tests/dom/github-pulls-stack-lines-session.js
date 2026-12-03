@@ -720,8 +720,8 @@ async function headingStory(timeoutCase = false) {
     assert.deepEqual(arrived["Stack #286"].change, expected, "the row draws the component");
     assert.equal(arrived["Stack #286"].name, `Stack Overview, Stack #286: ${said.label}`);
     handle.dispose();
-    // Totals a member's list could not count, a binary file, are followed by the muted
-    // "(estimated)", which the name says too (B4 of review B on #484): a fresh document.
+    // The same compact line draws estimated totals. Its accessible name identifies
+    // the estimate.
     const lines = await import(pathToFileURL(path.join(GITHUB, "stack-lines.js")).href);
     const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
     lines.documentStackLines.clear();
@@ -736,12 +736,11 @@ async function headingStory(timeoutCase = false) {
     }
     const estimated = headings()["Stack #286"];
     steps.push({
-      step: "a member's list could not count a binary file: “(estimated)” follows the totals",
+      step: "the sidebar keeps estimated totals compact and its accessible name qualifies them",
       headings: { "Stack #286": estimated },
       requests: requests.splice(0),
     });
-    assert.equal(estimated.change.at(-1).class, "github-pulls-stack-change-note");
-    assert.equal(estimated.text.endsWith("(estimated)"), true);
+    assert.deepEqual(estimated.change, expected);
     assert.match(estimated.name, /^Stack Overview, Stack #286: .+, estimated$/);
     handle.dispose();
     // A total of zero is left out, and a change of no lines is "0 lines", said "no lines

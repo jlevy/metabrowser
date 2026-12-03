@@ -559,7 +559,7 @@ function lackingParts(numbers) {
     }
     result.push(number);
   });
-  result.push(".");
+  result.push(" because the top branch does not contain their commits.");
   return result;
 }
 
@@ -571,8 +571,7 @@ const ABSENT = Object.freeze({
   no_store: "This repository’s commits are not fetched yet. Open one of its pull requests first.",
   not_linear:
     "This stack’s changes cannot be shown together. Open each pull request for its changes.",
-  commits_unavailable:
-    "Some of this stack’s commits are not fetched yet. Open its pull requests to fetch them.",
+  commits_unavailable: "Could not read the Git commits needed for this comparison.",
 });
 
 /**

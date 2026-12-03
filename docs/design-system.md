@@ -4964,13 +4964,13 @@ when Refresh stood in that toolbar.
   if the last one removed it, else added if the first one added it, else renamed or
   modified), and every member’s lines summed (`pull_change_sums.py`). The server
   accumulates them from the cache (`GET stack-change`); it never asks GitHub, fetches,
-  or runs Git. Totals a member’s list could not count, a binary file it listed, are
-  followed by the Diff summary’s muted “(estimated)”, and the accessible name says
-  “estimated” after the line’s words.
+  or runs Git. Some totals are estimates because a member’s list could not count lines
+  for a file. The tooltip gives the estimated totals and the accessible name says
+  “estimated”. The compact line gives its space to the counts.
   The line and its chevron are one unit that never wraps, laid out as a pull request’s
-  row’s lines and chevron are (`.github-pulls-change`): the chevron right after the
-  line, and where the row has no room the line gives way to an ellipsis, “(estimated)”
-  first, while “Stack Overview” and the chevron stay (the owner’s word of 2026-11-26).
+  row’s lines and chevron are (`.github-pulls-change`). The chevron follows the line.
+  Where the row has no room for the counts, an ellipsis stands in for them while “Stack
+  Overview” and the chevron stay.
   It is read for the stacks the list draws, one at a time when the browser is idle,
   within the lines’ own hourly cap, apart from the comparison warms’, and read again
   never on a timer but when what it is made of may have changed: when a member moves or
@@ -5018,7 +5018,8 @@ the page’s Diff summary lists, the same rows in the same order.
 `tests/dom/github-pulls-stack-lines-session.js` runs what each stack shows of its change
 line, and when it is read, against the production code on the route’s recorded answers,
 and mounts the panel to print a Stack Overview row waiting, with its line, with none,
-and with “(estimated)”, and each stack’s heading the same through every step.
+and with estimated totals.
+Each stack’s heading stays the same through every step.
 `tests/test_github_pulls_stack_lines_chrome.py` measures in headless Chrome, at every
 width down to the pane’s minimum in both themes, that nothing in a Stack Overview row
 but its chevron, which follows the line, or in its stack’s row moves when the line
