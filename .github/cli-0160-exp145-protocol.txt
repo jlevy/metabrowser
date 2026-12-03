@@ -1,0 +1,99 @@
+Experiment exp-145: one independent ordinary CLI 0.16.0 release comparison
+
+Purpose and limits
+
+This is one preregistered independent validation prompted by exp-144's two A/B
+p95 ties and its reproduction of the p95 variation between identical wheels.
+Exp-144 is diagnostic. Its tracing and small A/B sample do not replace the
+ordinary release gate. Exp-143 remains unresolved and exp-144 remains diagnostic
+regardless of exp-145's outcome. Do not pool these experiments, discard their
+misses, or repeat independent campaigns until one passes. Any release disposition
+must account explicitly for all three records under the existing publishing rules.
+
+Frozen products and machinery
+
+Control: published metabrowser 0.15.0, source
+32575b57390ddebaa082075b5107aa966fba7f55, wheel metabrowser-0.15.0-py3-none-any.whl,
+SHA-256 917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2.
+
+Candidate: runtime 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7, wheel
+metabrowser-0.16.0.dev161+541f4dd-py3-none-any.whl,
+SHA-256 8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575.
+The workflow refuses a different candidate build before installation or capture.
+The native app, its runtime minimum, and release-preparation source are unchanged.
+
+Use the exact ordinary driver from
+5cba6fb0bb2e6643c0f50eb7d1edca12393b1558. The campaign marker, backend helper and
+pair analyzer are byte-for-byte copies. The workflow differs only in its branch,
+experiment/label/artifact names, isolated runner scratch, retention of this
+protocol, and the additional fixed candidate-wheel identity check. Do not change
+capture-browser.js, probe.js, the profiler, timing boundaries, thresholds, corpus
+shape, statistical logic or retry rules. No tracing or diagnostic sidecar is added.
+Commit this protocol and these helpers before the first timed run. The checked-in
+marker is release mode and names the candidate above; no smoke result qualifies.
+
+Method and registered decisions
+
+Retain exp-143's complete A/B browser and backend methods. Build the stock public
+project-10 corpus (shape 2) once from the locked candidate checkout, then retain its
+marker and fingerprint. Use one runner, installed console scripts, compiled
+bytecode, each product's own checked dependency environment, a warm-up traversal,
+and fresh server/port/browser profiles for browser arms. Use the existing headed
+Xvfb Chrome startup probe at 1600x1040, with the unchanged trusted sentinel pulse.
+
+The control and candidate dependency sets intentionally differ. Keep the ordinary
+comparator's external-runtime refusal intact and archive it. The frozen pair
+analyzer compares complete installations; it does not isolate product code from
+KPress or SoftSchema. Do not change environment identity fields to make the
+ordinary comparator accept incompatible environments.
+
+Keep five complete original browser pairs with the driver's alternating order.
+Allow at most three refused-pair replacements. Keep every attempt and unmatched
+admitted arm. For an isolated original paired crossing, retry that original pair
+once in the same order, with at most two refused-pair replacements. Keep original
+and retry mappings. A repeated original crossing goes to investigation rather
+than further timing retries. The analyzer and marker, not prose copied elsewhere,
+are authoritative for the exact implementation.
+
+Retain the 1.3x paired tolerance and all original deciding metrics: browser first
+byte, FCP, first row, interaction p95 and inventory duration; backend spawn to
+serving, first row, inventory completion and tally-under-concurrent-reads time.
+Retain the five backend pairs, alternating executable order, exact ordered-row
+and tally equivalence, validation fields, corpus checks, and the existing isolated
+backend retry rules. Preserve all standard validity and candidate hard budgets.
+A repeated relative miss, including the prescribed same-order retry, remains a
+hold even if absolute budgets pass. Successful exp-145 samples do not erase the
+exp-143 hold or establish its cause. The coordinator owns the final disposition.
+
+Provenance and retained evidence
+
+Use experiment exp-145 and labels exp-145-cli-0160-541f4ddb73fc-v0150 and
+exp-145-cli-0160-541f4ddb73fc-candidate. The upload name is
+cli-0160-exp-145-541f4ddb73fc014fc868f09ecffc21ec10d5b3e7. Use a new runner scratch
+root mb-release-comparison-exp145 and retain raw attempts, normalized ledger,
+stock verdict, paired summary, admission/retry manifests, load readings, corpus
+marker/fingerprint, dependency and Python manifests, actual browser/host versions,
+and exact wheel hashes. Retain this protocol and its hash in that artifact too.
+The workflow records its exact diagnostic commit in host.txt.
+
+Retain the original ubuntu-24.04 runner, pinned action/uv/Node versions, CPython
+3.13 selection, Python-version comparison, and browser/host recording. Exp-143 used
+Chrome 158.0.8127.36, Node 24.18.0, uv 0.11.26 and runner image 20261122.23.1.
+Report any observed environment difference; do not silently replace it or infer
+that identical source implies identical runtime conditions.
+
+Authority and preparation checks
+
+Runtime GitHub permissions are contents: read. Checkout does not persist
+credentials; no secrets, publication environment, OIDC, release write, deployment
+or tag action is authorized. Preparing this branch does not authorize pushing or
+running it. The coordinator decides dispatch after the exp-144 phase review. The inherited
+push trigger starts this workflow when that branch is first pushed; it is not a
+manual-dispatch workflow.
+
+Before handoff, statically parse the YAML, every Bash step and embedded Python,
+compile both helpers for Python 3.13, verify action pins and effective permissions,
+compare the retained helpers and workflow rules with the frozen driver, and check
+the diff contains only this diagnostic workflow, marker, helpers and protocol.
+No local product benchmark, corpus build, package install or dispatch is part of
+this preparation.
