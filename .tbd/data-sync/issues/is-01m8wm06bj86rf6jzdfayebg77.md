@@ -3,9 +3,9 @@ type: is
 id: is-01m8wm06bj86rf6jzdfayebg77
 title: Main CI unit shard exceeds its seven-minute job deadline
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 10
+version: 11
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1031
@@ -18,9 +18,14 @@ labels: []
 dependencies: []
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T00:13:51.858Z
-updated_at: 2026-12-03T01:52:48.960Z
+updated_at: 2026-12-03T05:14:12.654Z
 started_at: 2026-12-03T01:22:41.076Z
+closed_at: 2026-12-03T05:14:12.653Z
+close_reason: "Reviewed exact timeout-only #1031 qualified at 71ef4f603 with CI 47011350909 attempt 2 and landed at ad378b05b2186b7449e99bb79e05de29208fed1e after current main CI was green. Unit jobs retain full coverage, with a ten-minute measured budget."
+resolution: null
+duplicate_of: null
 ---
 Main run 46997830716 at ff8e2b24 had all other jobs pass and the Python 3.12 unit shard 2/2 cancelled past 99% without a failing test at its seven-minute deadline. Retry the shard once to distinguish a transient runner slowdown from insufficient headroom. If it recurs use test timings to balance the shard or fix the slow case.
 
