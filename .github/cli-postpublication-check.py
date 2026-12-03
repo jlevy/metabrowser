@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 RELEASE = "0.16.0"
 SOURCE = "86902f246ac4d6b2ca93155d17d38fd1f3d42bb6"
+NOTES_SHA256 = "6cb4f589ed2d0ae113d308b9e4531a394a8032ce6b4a608e53b1478dfe7c02ed"
 INSTALLER = "1.9.0"
 INSTALLER_SRI = (
     "sha512-8p27fa6SnpDLrGIpqbhNIHg8+uukR2lg/0qDoKPk85pU3/zyXiU67tEjvXHLrzyb"
@@ -97,6 +98,9 @@ def main() -> None:
         require(not release["draft"] and not release["prerelease"], "Release is not final/public")
         require(release["tag_name"] == f"v{RELEASE}", "Release tag mismatch")
         require(release["target_commitish"] == SOURCE, "Release target differs from approval")
+        notes_digest = hashlib.sha256(release["body"].encode()).hexdigest()
+        require(notes_digest == NOTES_SHA256, "Published release notes differ from approval")
+        manifest["release_notes_sha256"] = notes_digest
         require(
             "## CLI and core" in release["body"]
             and "## Plugin framework and built-in plugins" in release["body"],
