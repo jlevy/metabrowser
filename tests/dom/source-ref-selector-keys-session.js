@@ -38,6 +38,7 @@ const timeOrigin = Date.parse("2026-11-26T12:00:00Z");
 let now = timeOrigin;
 const context = {
   AbortController,
+  AbortSignal,
   performance: { now: () => now - timeOrigin },
   Date: class extends Date {
     static now() {
@@ -57,6 +58,8 @@ const context = {
   document,
   location: { pathname: "/view/", assign() {} },
   metabrowser: {
+    mountOperationalStatus:
+      require("./sdk-ref-fixture.js").refHelpers(document).mountOperationalStatus,
     formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
     mountRefMenus: () => () => {},
     refChip: (name, options) =>
@@ -70,13 +73,15 @@ const context = {
       String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
   },
   METABROWSER_SOURCE_PIN: { ref: recorded.branches.body.ref, ref_name: "topic" },
+  METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 1000 },
   async fetch(route, init) {
     requests.push(init?.method === "POST" ? `POST ${route} ${init.body}` : route);
     if (rejectNextHead && route === "/api/source/refs?kind=working_tree") {
       rejectNextHead = false;
       throw new Error("Network unavailable");
     }
-    return { status: answer.status, json: async () => answer.body };
+    const response = route === "/api/source/refresh" ? recorded.refresh_started : answer;
+    return { status: response.status, json: async () => response.body };
   },
   setTimeout: () => 0,
   clearTimeout() {},
@@ -92,6 +97,7 @@ vm.createContext(context);
 // scripts do, and menus.js closes the list as every menu closes.
 for (const name of [
   "formatters.js",
+  "request-error.js",
   "filter-controls.js",
   "menus.js",
   "source-ref-selector.js",

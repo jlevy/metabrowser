@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ from tests.golden_harness import (
     stand_in_sandbox,
 )
 from tests.required_tools import needs_git
+from tests.loop_gate import held_until
 from tests.source_checkout_fixture import admit_installed_git, build_checkout, git
 from tests.source_checkout_fixture import view as revision_view
 from tests.source_mirror_fixture import FETCHED_AT, build_origin
@@ -165,6 +167,30 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             recorded["switch_same"] = switch({"ref": TOPIC, "view": _view("README.md")})
             recorded["switch_no_view"] = switch({"ref": FEATURE})
             recorded["switch_missing"] = switch({"ref": "refs/remotes/origin/gone"})
+            # Retain a real forced-refresh acknowledgment for controller sessions. Its
+            # network work is held so the refs route must expose the running state even
+            # when no ref has moved and the listing would otherwise hit its memo.
+            from metabrowser.cache import served_mirror
+
+            update = served_mirror.update_store
+            gate = threading.Event()
+
+            async def held_fetch(*args: Any, **kwargs: Any) -> Any:
+                await held_until(gate, 30)
+                return await update(*args, **kwargs)
+
+            monkeypatch.setattr(served_mirror, "update_store", held_fetch)
+            try:
+                recorded["refresh_started"] = answer(
+                    client.post("/api/source/refresh", json={}, headers=JSON_BODY)
+                )
+                recorded["branches_refreshing"] = listing(kind="branch")
+                recorded["tags_refreshing"] = listing(kind="tag")
+                recorded["refresh_joined"] = answer(
+                    client.post("/api/source/refresh", json={}, headers=JSON_BODY)
+                )
+            finally:
+                gate.set()
     finally:
         serve_mirror(None)
     return stand_in_sandbox(recorded, tmp_path, published.store_key, home=published.home)
@@ -177,6 +203,14 @@ def test_recording_is_what_a_served_mirror_answers(
     branches = recorded["branches"]["body"]
     assert [row["name"] for row in branches["refs"]] == ["topic", "feature"]
     assert branches["refs"][0]["default"] and branches["refs"][0]["current"]
+    assert all(row["ref"].startswith("refs/remotes/origin/") for row in branches["refs"])
+    assert branches["origin"]["state"] == "ready"
+    assert branches["origin"]["last_fetch_at"] == FETCHED_AT
+    assert recorded["tags"]["body"]["origin"] == branches["origin"]
+    assert recorded["branches_refreshing"]["body"]["origin"]["refreshing"] is True
+    assert recorded["tags_refreshing"]["body"]["origin"]["refreshing"] is True
+    assert recorded["refresh_started"]["body"]["refresh"] == "started"
+    assert recorded["refresh_joined"]["body"]["refresh"] == "joined"
     assert recorded["refused"]["status"] == 400
     assert recorded["switch_away"]["body"]["view_href"] == "/view/"
     keep = recorded["switch_keep"]["body"]

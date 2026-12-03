@@ -435,8 +435,9 @@ class SourceRefs(TypedDict):
     checkout's list of remote-tracking branches has the origin's branches from that
     store, as last fetched, in place of the checkout's own ``origin/*``, and its list of
     tags has the origin's tags from it with the tags only the checkout has. ``None`` for
-    a mirror, whose status says the same of its store, and for a checkout that keeps no
-    store: one with no ``origin``, or whose origin is on this machine.
+    a checkout that keeps no store: one with no ``origin``, or whose origin is on this
+    machine. A mirror lists its origin's refs in both lists and carries the same store
+    envelope, so opening either can follow a refresh through this route alone.
     """
 
     kind: ListKind
@@ -632,6 +633,21 @@ def _encoded_refs(
     return bytes(JSONResponse(dict(page)).body)
 
 
+def _mirror_origin_state(source: MirrorSession) -> OriginStore:
+    """The mirror's fetch state, in the same envelope as a checkout's origin store."""
+
+    fields = source.store_fields()
+    return OriginStore(
+        state="ready",
+        reason=None,
+        detail=None,
+        address=source.mirror.display.origin,
+        last_fetch_at=fields["last_fetch_at"],
+        last_outcome=fields["last_outcome"],
+        refreshing=fields["refreshing"],
+    )
+
+
 def _moved(tip: CheckedOutHead, head: GitHead) -> bool:
     """Whether ``HEAD`` as the checkout's files spell it now is not where *head* has it."""
 
@@ -801,10 +817,16 @@ async def api_source_refs(request: Request) -> Response:
                 marked_ref=default_ref,
                 pulls=pulls,
             )
+            origin = _mirror_origin_state(source)
+            if key is not None:
+                key = (*key, json.dumps(origin, sort_keys=True, separators=(",", ":")))
             kept = kept_answer(request, key)
             if kept is not None:
                 return kept
             listed = await source.mirror.list_refs(kind, default_ref=default_ref)
+            if (latest_origin := _mirror_origin_state(source)) != origin:
+                origin = latest_origin
+                key = None
     except UnsupportedSourceCapabilityError as exc:
         # Git does not take the served root for a repository's root.
         return JSONResponse(unsupported_source_payload(exc), status_code=409)

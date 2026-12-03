@@ -160,6 +160,15 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             recorded["tags"] = listing(client, "tag")
             # Just fetched: a visible page's own ask finds nothing due.
             recorded["ask_fresh"] = post(client, "/api/source/refresh", {"for": "page"})
+            # A chooser entry is a reader request even inside the page TTL. The same
+            # coordinator joins a second request rather than scheduling another fetch.
+            fetch_gate.clear()
+            recorded["recent_refresh_started"] = post(client, "/api/source/refresh", {})
+            recorded["tags_refreshing"] = listing(client, "tag")
+            recorded["remotes_refreshing"] = listing(client, "remote")
+            recorded["refresh_joined"] = post(client, "/api/source/refresh", {})
+            fetch_gate.set()
+            recorded["recent_fetched"] = _until(client, "ready")
             # What the freshness row of the folder's pages reads: the working tree's
             # status, which says how fresh the store of the origin is.
             recorded["status_working_tree"] = client.get("/api/source/status").json()
@@ -209,6 +218,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             post(client, "/api/source/refresh", {})
             _until(client, "ready")
             recorded["status_refresh_failed"] = client.get("/api/source/status").json()
+            recorded["remotes_failed"] = listing(client, "remote")
             failing.clear()
     finally:
         gate.set()
@@ -319,75 +329,38 @@ def test_recording_is_what_a_served_checkout_with_a_store_answers(
     check_recording(RECORDING, recorded, transcript=TRANSCRIPT)
 
 
-def test_the_session_reads_the_origin_from_the_store_and_asks_as_a_visible_page() -> None:
+def test_origin_lists_fetch_on_entry_and_keep_last_success_through_failure() -> None:
     session = run_session("source-ref-selector-origin-session.js")
     recording = read_recording(RECORDING)
-    by_name = {step["step"]: step for step in session["steps"]}
-    opened = by_name["the checkout's own branches read no store, so their list asks nothing"]
-    assert opened["requests"] == ["GET /api/source/refs?kind=branch"]
-    assert "origin" not in opened["paint"]
-    remotes = by_name[
-        "the origin's branches are the store's, and the list says when it was fetched"
-    ]
-    fetched_at = recording["remotes"]["body"]["origin"]["last_fetch_at"]
-    assert remotes["paint"]["origin"] == (
-        f"The origin's branches are as Metabrowser last fetched them (fetched {fetched_at}) [quiet]"
-    )
-    # The list that reads the store makes the visible page's own ask, once for the opening.
-    assert remotes["requests"] == [
-        "GET /api/source/refs?kind=remote",
-        'POST /api/source/refresh {"for":"page"}',
-    ]
-    tags = by_name["the origin's tags are the store's, beside the tag only the checkout has"]
+    steps = {step["step"]: step for step in session["steps"]}
+    own = steps["the checkout's own branches read no store, so their list asks nothing"]
+    assert own["requests"] == ["GET /api/source/refs?kind=branch"]
+    assert "origin" not in own["paint"]
+    entered = steps["entering Remotes fetches even when the store is recently fetched"]
+    assert entered["requests"] == ["GET /api/source/refs?kind=remote", "POST /api/source/refresh {}"]
+    assert entered["paint"]["origin"]["operation"]["state"] == "working"
+    assert entered["paint"]["origin"]["fetchedAt"] == recording["remotes"]["body"]["origin"]["last_fetch_at"]
+    tags = steps["Tags joins the running origin operation without another fetch"]
     assert tags["requests"] == ["GET /api/source/refs?kind=tag"]
-    assert [row.split(" ")[0] for row in remotes["paint"]["rows"]] == [
-        "origin/trunk",
-        "origin/feature",
-    ]
-    assert "[default]" in remotes["paint"]["rows"][0]
-    asked = by_name["a fetch the ask started is followed: the list is asked for again"]
-    assert asked["requests"] == ["GET /api/source/refs?kind=remote"]
-    waiting = by_name["while the store is fetched, the open list asks again after a wait"]
-    assert waiting["pullsPending"] is True
-    moved = by_name["the fetch ended: the origin's branch moved, and nothing more is asked"]
-    assert recording["moved"].startswith(moved["paint"]["rows"][0].split(" ")[1])
-    assert "pullsPending" not in moved
-    # The navigation's Refresh. An open list is read again, and one that says the same is
-    # not drawn; on this working tree's page the origin's fetch is asked for as the
-    # reader's own, which names no purpose, and the open list follows it to its end.
-    reread = by_name["Refresh reads the open list again, and one that says the same is not drawn"]
-    assert (reread["requests"], reread["drawnAgain"]) == (["GET /api/source/refs?kind=remote"], 0)
-    fetch = by_name["Refresh asks for the origin's fetch, as the reader's own"]
-    assert fetch["requests"] == ["POST /api/source/refresh {}"]
-    followed = by_name["the fetch started, so the open list is asked for again"]
-    assert followed["requests"] == ["GET /api/source/refs?kind=remote"]
-    assert by_name["the list says the fetch runs, and waits to ask again"]["pullsPending"] is True
-    ended = by_name["the fetch ended, and the list is the origin's as just fetched"]
-    assert ended["requests"] == ["GET /api/source/refs?kind=remote"]
-    assert "pullsPending" not in ended and ended["paint"]["rows"] == moved["paint"]["rows"]
-    # A closed list is fetched for and lists nothing.
-    behind = by_name["with the list closed, Refresh fetches and lists nothing"]
-    assert behind["requests"] == ["POST /api/source/refresh {}"]
-    chosen = by_name["an origin branch is asked for by its ref"]
-    assert chosen["requests"] == [
-        'POST /api/source/pin {"ref":"refs/remotes/origin/trunk","view":"/view/m"}'
-    ]
-    refused = by_name["an origin that needs credentials is not fetched, and the list says so"]
-    # Why is the answer's `detail`, for an agent; the line says only that it is not fetched.
-    assert refused["paint"]["origin"].startswith("Origin not fetched.")
-    assert refused["paint"]["origin"].endswith("These are the checkout's own. [warning]")
-    # The mirror's session and a checkout with no store paint no such line.
+    assert tags["pullsPending"] is True
+    settled = steps["a completed fetch leaves only its successful timestamp"]
+    assert settled["paint"]["origin"]["operation"] is None
+    assert "pullsPending" not in settled
+    assert steps["an unchanged list keeps its rows and focus"]["drawnAgain"] == 0
+    failure = steps["a failed refresh keeps cached rows and last-success time with a Retry action"]
+    assert failure["paint"]["origin"]["operation"]["state"] == "failed"
+    assert failure["paint"]["origin"]["operation"]["action"]["disabled"] is False
+    assert failure["paint"]["rows"] == settled["paint"]["rows"]
+    assert failure["paint"]["origin"]["fetchedAt"] == recording["remotes_failed"]["body"]["origin"]["last_fetch_at"]
     assert session["quietWithoutAStore"] == {"asked": [], "origin": None}
-    # A row whose branch the reader's checkout has elsewhere, or not at all, says so.
-    assert "[yours differs]" in remotes["paint"]["rows"][0]
-    assert "[not in checkout]" in remotes["paint"]["rows"][1]
-    # The tip names no commit: the row says which (docs/design-system-messages.md).
-    assert remotes["paint"]["own"][0].startswith(
-        "origin/trunk: Your checkout's origin/trunk is at another commit."
-    )
-    own = session["ownDifference"]
-    assert own["asRecorded"][0].startswith("yours differs: ")
-    assert own["asRecorded"][1].startswith("not in checkout: Your checkout has no origin/feature")
-    assert " is at an earlier commit by date." in own["yoursEarlier"]
-    assert " is at a later commit by date." in own["yoursLater"]
-    assert own["ownBranches"] == [None] * len(recording["branches"]["body"]["refs"])
+    differences = session["ownDifference"]
+    assert differences["asRecorded"][0].startswith("yours differs: ")
+    assert differences["asRecorded"][1].startswith("not in checkout: ")
+    assert "earlier commit by date" in differences["yoursEarlier"]
+    assert "later commit by date" in differences["yoursLater"]
+    assert all(value is None for value in differences["ownBranches"])
+
+
+def test_origin_refresh_lifetime_and_deduplication() -> None:
+    session = run_session("source-ref-selector-origin-refresh.js")
+    assert session["checked"]

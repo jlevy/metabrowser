@@ -156,9 +156,10 @@ ABSENCE_DETAIL: Final[dict[OriginAbsence, str]] = {
 
 
 class OriginStore(TypedDict):
-    """What ``GET /api/source/refs`` says of the store a checkout's origin is listed from.
+    """What ``GET /api/source/refs`` says of the origin store its lists read.
 
-    ``state`` is ``ready`` once the store exists, and the list of remote-tracking
+    A served mirror is always ``ready``. For a checkout, ``state`` is ``ready`` once
+    the store exists, and the list of remote-tracking
     branches and of tags then has the origin's from it; ``acquiring`` while its first
     fetch runs; ``absent`` otherwise, with ``reason`` (:data:`OriginAbsence`) and
     ``detail``, a sentence for the page. ``address`` is the origin as a page shows it,

@@ -179,9 +179,12 @@ The list has four tabs, and opens on the one that holds what the page shows.
   **Refresh** there reads your files and history again first, and then fetches the
   origin in the background, so Remotes and Tags are current the next time you look; an
   open list updates in place.
-  A line under the list says when it was fetched, or why it was not: an origin that
-  needs a password Metabrowser does not have is listed from your checkout instead, and
-  nothing asks for one.
+  Opening Remotes or Tags fetches the origin in the background, even if it was fetched
+  recently. The cached list remains usable while it runs, and changing between these
+  lists shares a running fetch. The list shows progress or a failure with Retry; its
+  compact fetched age and tooltip always name the last successful fetch. An origin
+  that needs credentials Metabrowser lacks is listed from your checkout instead, and
+  nothing asks for a password. A mirror's Branches and Tags use the same behavior.
   Another remote’s branches, and a tag only your checkout has, are read from the
   checkout.
 - Choosing a branch or tag shows its last commit, read from the repository’s Git
