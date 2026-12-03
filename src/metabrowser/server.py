@@ -1991,9 +1991,11 @@ async def index(
             f'<div class="source-ref-selector" id="source-ref-selector"{view_attrs}>'
             '<button type="button" id="source-ref-selector-toggle"'
             ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
-            ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
+            ' aria-label="Switch branch or tag"'
+            ' aria-labelledby="source-ref-selector-toggle source-ref-selector-label"'
+            ' aria-haspopup="dialog" aria-expanded="false"'
             ' data-tip-text="Switch branch or tag">'
-            f'<span class="source-ref-selector-label">{label}</span>'
+            f'<span class="source-ref-selector-label" id="source-ref-selector-label">{label}</span>'
             '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
             "</button></div>"
         )

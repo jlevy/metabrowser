@@ -606,6 +606,74 @@ async function clickControl(selector) {
 const TAG_CHIP = ".source-ref-selector-current button[data-ref-menu]";
 const REF_MENU = "[data-ref-action-menu]";
 
+async function chooserName() {
+  await chrome.evaluate("new Promise((resolve) => requestAnimationFrame(() => resolve(true)))");
+  const { result: handle } = await chrome.send("Runtime.evaluate", { expression: SELECTOR });
+  const { nodes } = await chrome.send("Accessibility.getPartialAXTree", {
+    objectId: handle.objectId,
+    fetchRelatives: false,
+  });
+  const button = nodes.find((node) => !node.ignored);
+  return { role: button?.role?.value, name: button?.name?.value };
+}
+
+async function hoverChooser(shotName) {
+  const point = await chrome.evaluate(`(() => {
+    document.activeElement?.blur();
+    const box = ${SELECTOR}.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`);
+  await chrome.send("Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
+  await chrome.evaluate(
+    `Promise.all(${SELECTOR}.getAnimations().map((animation) => animation.finished))`,
+  );
+  const spacing = await chrome.evaluate(`(() => {
+    const button = ${SELECTOR};
+    const box = button.getBoundingClientRect();
+    const label = button.querySelector(".source-ref-selector-label").getBoundingClientRect();
+    const caret = button.querySelector(".source-ref-selector-caret > svg").getBoundingClientRect();
+    const start = label.left - box.left;
+    const end = box.right - caret.right;
+    const info = getComputedStyle(document.querySelector(".root-details-trigger"));
+    return {
+      hovered: button.matches(":hover"),
+      meaningfulInset: start >= parseFloat(info.paddingInlineStart),
+      balanced: Math.abs(start - end) <= 1,
+      start, end,
+    };
+  })()`);
+  await capture(shotName);
+  return spacing;
+}
+
+async function observedHeadNames() {
+  // Finish the initial HEAD read before replaying recorded external checkout changes.
+  await chrome.evaluate("window.MetabrowserSourceRefSelector.mounted().headChanged()");
+  const recording = JSON.parse(
+    fs.readFileSync(
+      new URL("../fixtures/source-ref-selector-checkout-responses.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const names = [];
+  for (const response of [recording.working_tree_moved, recording.working_tree_detached]) {
+    await chrome.evaluate(`(async () => {
+      const original = window.fetch;
+      window.fetch = (route, options) => route === "/api/source/refs?kind=working_tree"
+        ? Promise.resolve({ status: 200, json: async () => (${JSON.stringify(response.body)}) })
+        : original(route, options);
+      try {
+        await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
+      } finally {
+        window.fetch = original;
+      }
+    })()`);
+    names.push(await chooserName());
+  }
+  await chrome.evaluate("window.MetabrowserSourceRefSelector.mounted().headChanged(true)");
+  return names;
+}
+
 async function pressKey(key, code, virtualKey) {
   const text = key === "Enter" ? "\r" : key === " " ? " " : undefined;
   for (const type of ["keyDown", "keyUp"]) {
@@ -684,12 +752,23 @@ try {
   await chrome.send("Runtime.enable");
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: LAYOUT_PROBE });
 
+  // Keep the server's button unhydrated for its accessibility-tree read.
+  await chrome.send("Network.setBlockedURLs", { urls: ["*source-ref-selector.js*"] });
+  await chrome.send("Page.navigate", { url: `${server.base}/view/README.md` });
+  await chrome.waitFor(`${SELECTOR} !== null && ${ROWS}.length > 0`);
+  result.names = { firstPaint: await chooserName() };
+  result.names.unhydrated = await chrome.evaluate(`!${MOUNTED}`);
+  await chrome.send("Network.setBlockedURLs", { urls: [] });
+
   // 1. The working tree's page.
   result.workingTreeLoadMs = await load("/view/README.md");
+  result.names.workingTree = await chooserName();
+  result.names.observedHeads = await observedHeadNames();
   takeDataRequests();
   result.workingTree = await chrome.evaluate(PAGE);
   result.workingTreeLayout = await sampledLayout();
   await capture("working-tree-rest");
+  result.worktreeHover = await hoverChooser("working-tree-hover");
   result.combinedTrigger = await chrome.evaluate(`(() => {
     const button = ${SELECTOR};
     return {
@@ -757,6 +836,8 @@ try {
   result.toBranch = await switchBy(rowNamed("feature"), true);
   const switched = switchAsked;
   result.branch = await chrome.evaluate(PAGE);
+  result.names.branch = await chooserName();
+  result.branchHover = await hoverChooser("branch-hover");
   result.branchLayout = await sampledLayout();
   await capture("revision");
 
@@ -803,6 +884,7 @@ try {
   await openPanel("Tags");
   result.toTag = await switchBy(rowNamed("v1"));
   result.tag = await chrome.evaluate(PAGE);
+  result.names.tag = await chooserName();
   await openPanel();
   result.tagMenu = await chrome.evaluate(`(async () => {
     const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});

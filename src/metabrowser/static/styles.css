@@ -3210,7 +3210,8 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   max-width: 100%;
   width: auto;
   flex-shrink: 1;
-  padding-inline: 0;
+  /* The caret's centered box already supplies the trailing inset. */
+  padding-inline: var(--compact-chip-padding-inline) 0;
   color: var(--text);
   font: inherit;
   text-align: start;

@@ -463,7 +463,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
         """The row's elements outside its label: what could move it."""
 
         outside = re.sub(
-            r'<span class="source-ref-selector-label">.*?</span>(?=<span class="source-ref-selector-caret")',
+            r'<span class="source-ref-selector-label"[^>]*>.*?</span>(?=<span class="source-ref-selector-caret")',
             "",
             row,
             flags=re.S,
@@ -476,7 +476,8 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
     assert 'data-source-mode="working-tree"' in tree
     assert f'data-source-path="{escape(str(checkout.resolve()))}"' in tree
     assert (
-        '<span class="source-ref-selector-label"><span class="source-ref-selector-view">'
+        '<span class="source-ref-selector-label" id="source-ref-selector-label">'
+        '<span class="source-ref-selector-view">'
         'Working tree</span><span class="source-ref-selector-sep" aria-hidden="true"> · </span>'
         '<span class="git-ref git-ref-local"><span class="git-ref-label">topic</span></span>'
         "</span>"
@@ -488,7 +489,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
     assert f'data-source-path="{escape(str(checkout.resolve()))}"' in revision
     assert "data-source-synced-at" not in revision
     assert (
-        '<span class="source-ref-selector-label">'
+        '<span class="source-ref-selector-label" id="source-ref-selector-label">'
         '<span class="git-ref git-ref-local"><span class="git-ref-label">topic</span></span>'
         "</span>"
     ) in revision

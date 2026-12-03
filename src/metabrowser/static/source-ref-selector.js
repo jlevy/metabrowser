@@ -2132,6 +2132,9 @@
       /** @type {HTMLElement | null} */ (element.querySelector(".source-ref-selector-label")) ??
       document.createElement("span");
     label.className = "source-ref-selector-label";
+    label.id = "source-ref-selector-label";
+    // The self-reference keeps the switch action; the live label adds the current source.
+    toggle.setAttribute("aria-labelledby", `${toggle.id} ${label.id}`);
     toggle.replaceChildren(label, caret);
     // What a checkout's page says when the server comes to show something else, as a
     // freshness row: at the foot of the navigation pane, where a mirror's makes the same

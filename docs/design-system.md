@@ -7741,8 +7741,10 @@ alone, and, for a checkout’s files on disk, **Working tree** and the branch th
 The source indicator, name, and down chevron form one button that opens the revision
 chooser. It stays visually quiet at rest, and hover and keyboard focus surface the whole
 target with the icon button’s shared tokens.
-Its tooltip and accessible name say “Switch branch or tag”; the `W` shortcut opens the
-same list. The list spans the pane to give ref names, commit IDs, and ages room.
+Its tooltip says “Switch branch or tag”; its accessible name adds the visible current
+source to that action.
+The `W` shortcut opens the same list.
+The list spans the pane to give ref names, commit IDs, and ages room.
 
 The chooser begins with a compact current-source summary: **Working tree** and its
 branch or detached commit, or **Pinned revision** and the ref or commit being served.

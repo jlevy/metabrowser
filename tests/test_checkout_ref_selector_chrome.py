@@ -121,6 +121,21 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # Shown with a failure: what each page was, and how long each switch took.
     print(run.stdout, run.stderr)
     result: dict[str, Any] = json.loads(run.stdout.strip().splitlines()[-1])
+    assert result["names"] == {
+        "unhydrated": True,
+        "firstPaint": {"role": "button", "name": "Switch branch or tag Working tree topic"},
+        "workingTree": {"role": "button", "name": "Switch branch or tag Working tree topic"},
+        "observedHeads": [
+            {"role": "button", "name": "Switch branch or tag Working tree feature"},
+            {"role": "button", "name": f"Switch branch or tag Working tree {TOPIC}"},
+        ],
+        "branch": {"role": "button", "name": "Switch branch or tag feature"},
+        "tag": {"role": "button", "name": "Switch branch or tag v1"},
+    }
+    for context in ("worktreeHover", "branchHover"):
+        assert result[context]["hovered"]
+        assert result[context]["meaningfulInset"], result[context]
+        assert result[context]["balanced"], result[context]
 
     # The working tree's page: the folder's own profile, the live files, and the selector.
     tree = result["workingTree"]
