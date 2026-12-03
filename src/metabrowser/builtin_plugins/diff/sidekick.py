@@ -69,7 +69,7 @@ from metabrowser.diff.format import (
     Totals,
     dump_document,
 )
-from metabrowser.diff.side_lines import MAX_LINES_ANSWER_BYTES, side_lines, side_lines_before
+from metabrowser.diff.side_lines import side_lines, side_lines_before
 from metabrowser.file_type_match import (
     change_in_type_group,
     change_matches_types,
@@ -101,7 +101,12 @@ from metabrowser.plugin_api import (
     resolve_content,
     resolve_content_container,
 )
-from metabrowser.settings import DIFF_GAP_LINES, TEXT_PREVIEW_REQUEST_MAX_BYTES
+from metabrowser.settings import (
+    DIFF_FULL_SOURCE_MAX_LINES,
+    DIFF_GAP_LINES,
+    DIFF_LINE_ANSWER_MAX_BYTES,
+    TEXT_PREVIEW_REQUEST_MAX_BYTES,
+)
 from metabrowser.tree_filter import parse_types
 from metabrowser.tree_groups import parse_group
 
@@ -691,7 +696,7 @@ def _lines_ask(request: Request) -> tuple[str, str, str] | str:
             request.query_params.get(key, "") for key in ("start", "end", "count")
         ):
             return "whole=1 asks for the complete new side without line parameters."
-        return "whole", "1", str(DIFF_GAP_LINES)
+        return "whole", "1", str(DIFF_FULL_SOURCE_MAX_LINES)
     named = [key for key in ("start", "end") if request.query_params.get(key, "")]
     if len(named) != 1:
         return "view=lines names a start or an end, not both."
@@ -743,7 +748,7 @@ async def _lines_answer(
         refused = ("textconv", "this file is diffed through a textconv driver")
     if refused is None and entry is not None:
         try:
-            limit = MAX_LINES_ANSWER_BYTES if ask[0] == "whole" else MAX_LINES_SIDE_BYTES
+            limit = DIFF_LINE_ANSWER_MAX_BYTES if ask[0] == "whole" else MAX_LINES_SIDE_BYTES
             content = await source.side_bytes(entry, max_bytes=limit)
         except DiffSourceError as exc:
             refused = (exc.code or "no_content", str(exc))
@@ -759,7 +764,7 @@ async def _lines_answer(
 def _lines_body(head: dict[str, str], content: bytes, ask: tuple[str, str, str]) -> bytes:
     """The run *ask* names of a side's *content*, as a ``view=lines`` answer's JSON.
 
-    A run is at most ``MAX_LINES_ANSWER_BYTES`` of text but keeps one longer line whole,
+    A run is at most ``DIFF_LINE_ANSWER_MAX_BYTES`` of text but keeps one longer line whole,
     up to the side's own bound, so this and its cutting run off the event loop.
     """
 

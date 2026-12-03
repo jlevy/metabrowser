@@ -98,6 +98,22 @@ DIFF_FOLD_VISIBLE = 20
 # interaction may take, and 4,000 570-618 ms, with a 46-68 ms lexer call and a 71 ms task.
 DIFF_GAP_LINES = 1000
 
+# Full view adds unchanged lines to the patch's excerpt. The same measured text
+# budgets as a gap read apply to that initial inline view. The two line limits
+# serve different interactions, so a smaller Full limit need not shrink gaps.
+DIFF_FULL_SOURCE_MAX_LINES = 1000
+# Measured in Chrome on 2026-11-25: drawing this much plain source took 42–74 ms
+# with no 50 ms task. Twice as much caused an 82–84 ms task. A gap still returns
+# at least one line, even if that line alone exceeds the budget.
+DIFF_LINE_ANSWER_MAX_BYTES = 512 * 1024
+# One patch file, one Git file's patch, or one Git hydration batch. At this
+# size, parsing a 442,000-line patch took 3.4 s and its result occupied 13.5 MB
+# of JSON (2026-11-02). A file that only exceeds the batch loads separately.
+DIFF_PATCH_MAX_BYTES = 8 * 1024 * 1024
+# One comparison's file manifest or one parsed patch's file sections. Both
+# report when entries were omitted.
+DIFF_CHANGE_LIST_MAX_FILES = 2000
+
 TEXT_PREVIEW_CHUNK_BYTES = 2 * 1024 * 1024
 # Each Load more asks for twice the last chunk, capped here, so reaching a
 # large file takes a handful of clicks while no single click stalls.
@@ -683,6 +699,7 @@ def client_settings_dict(
         "DIFF_FOLD_THRESHOLD": DIFF_FOLD_THRESHOLD,
         "DIFF_FOLD_VISIBLE": DIFF_FOLD_VISIBLE,
         "DIFF_GAP_LINES": DIFF_GAP_LINES,
+        "DIFF_FULL_SOURCE_MAX_LINES": DIFF_FULL_SOURCE_MAX_LINES,
         "SYNTAX_HIGHLIGHT_MAX_BYTES": syntax_highlight_max_bytes,
         "SYNTAX_LANGUAGE_BY_BASENAME": dict(SYNTAX_LANGUAGE_BY_BASENAME),
         "SYNTAX_LANGUAGE_BY_EXTENSION": dict(SYNTAX_LANGUAGE_BY_EXTENSION),

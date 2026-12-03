@@ -42,18 +42,11 @@ from metabrowser.diff.format import (
     SourceInfo,
     Totals,
 )
+from metabrowser.settings import DIFF_CHANGE_LIST_MAX_FILES, DIFF_PATCH_MAX_BYTES
 
 log = logging.getLogger(__name__)
 
-MAX_PATCH_BYTES = 8 * 1024 * 1024
-"""Refusal cap for one pasted-in patch document. A bound on parse cost:
-8 MiB of unified diff is ~100k lines, which parses in well under a second
-and renders through the manifest-first path; anything larger is almost
-certainly generated output that belongs in git, and the CLI/route report
-it as `truncated` rather than stalling."""
-
-MAX_FILE_SECTIONS = 2000
-"""Manifest cap mirroring the route-level manifest bound."""
+MAX_PATCH_BYTES = DIFF_PATCH_MAX_BYTES
 
 MAX_NAMED_SECTIONS = 5
 """How many left-out sections a warning names. It reads as one line, and every section
@@ -605,8 +598,8 @@ def parse_unified_patch(data: bytes) -> ChangeSetDocument:
     # +/-/space prefix. Refuse the whole input as a value, not a crash.
     context_format = b"\n***************" in b"\n" + data
     sections = [] if context_format else _split_sections(data)
-    section_truncated = len(sections) > MAX_FILE_SECTIONS
-    sections = sections[:MAX_FILE_SECTIONS]
+    section_truncated = len(sections) > DIFF_CHANGE_LIST_MAX_FILES
+    sections = sections[:DIFF_CHANGE_LIST_MAX_FILES]
 
     files: list[FileChange] = []
     patches: dict[str, FilePatch] = {}
