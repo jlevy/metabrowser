@@ -17,7 +17,7 @@ macOS. Every other operation is a mode flag on the same command:
     metab ./notes --present            # open a folder, file, or GitHub URL in the app or a browser
     metab --plugins                    # what's discovered?
     metab --plugin example             # one plugin's manifest
-    metab --doctor                     # validate all plugins
+    metab --doctor                     # diagnose this installation
 
 Exactly one mode applies per invocation. Options that do not apply to
 the selected mode are rejected with a usage error, using Click's
@@ -729,8 +729,8 @@ def _metab(
     doctor: bool = typer.Option(
         False,
         "--doctor",
-        help="Validate every discovered plugin, exiting non-zero on any problem, and report "
-        "GitHub CLI's path, version, account, and scopes.",
+        help="Diagnose the runtime, Git, GitHub CLI, paths, and plugins. Show remedies for setup "
+        "issues. Use --json for automation; blocking problems exit nonzero.",
         rich_help_panel=_PANEL_MODES,
     ),
     present: bool = typer.Option(

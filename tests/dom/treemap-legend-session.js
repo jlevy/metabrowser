@@ -1040,19 +1040,13 @@ function ownPointOf(cells, index) {
     `the Python entry without ignored files: ${JSON.stringify(filesOnly)}`,
   );
 
-  // The tree without ignored nodes, or a refresh of it, rebuilds the legend under the
-  // pointer and puts the hover away, and the browser enters the rebuilt entry.
+  // A refreshed rollup with the same legend keeps the entry under a stationary pointer.
+  const stationaryEntry = entry("Python");
   rollupAnswer(ROLLUP);
   const refreshed = read();
   assert(
-    nothing(refreshed),
-    `a refresh under the entry kept its hover: ${JSON.stringify(refreshed)}`,
-  );
-  entry("Python").emit("mouseenter");
-  const reentered = read();
-  assert(
-    same(reentered.marked, filesOnly.marked),
-    `entering the rebuilt entry: ${JSON.stringify(reentered)}`,
+    entry("Python") === stationaryEntry && same(refreshed, filesOnly),
+    `a refresh displaced the stationary legend hover: ${JSON.stringify(refreshed)}`,
   );
 
   // Disposed with the pointer on a cell: the view lets go of the cell's hover and puts
@@ -1096,7 +1090,6 @@ function ownPointOf(cells, index) {
     "Show ignored turned off under the Python entry": toggled,
     "pointer on the Python entry, Show ignored off": filesOnly,
     "the rollup refreshed under the pointer": refreshed,
-    "the browser entered the rebuilt entry": reentered,
     "the view disposed with the pointer on the e.json cell": disposed,
   });
   console.warn = originalWarn;

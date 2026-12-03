@@ -4,8 +4,8 @@ name: CI
 # runs where it does, is docs/project/specs/active/plan-2026-11-16-fast-ci.md, and the
 # testing guide (docs/e2e-testing.md, "CI Jobs") says how to add a shard. A job's
 # timeout-minutes is about 1.5 times its measured 90th percentile, with the measurement
-# beside it: one that trips means a tier grew by half, and the remedy is another shard or
-# a cheaper slow test. `make ci-report` takes the times again. devtools/check_ci.py, in
+# beside it. The testing guide covers time limits and shard balance. `make ci-report`
+# takes the times again. devtools/check_ci.py, in
 # `make lint-check`, holds this file to the jobs, targets, interpreters, shards,
 # triggers, and permissions its docstring lists, and tests/test_check_ci.py breaks each.
 
@@ -220,14 +220,11 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.unit-shards) }}
     runs-on: ubuntu-latest
-    # 3.2 to 5.0 minutes over the eight jobs of run 45066732637 (193 to 299 seconds, the
-    # longest on 3.14t), with the parts dealt by the measured time of 55 of the 465
-    # files; dealt by all of them the two parts hold the same seconds of tests
-    # (devtools/shard_weights.json). Before the parts were dealt by time the second set
-    # it: 90th percentile 4.2 minutes over 23 jobs in runs 44037230262 to 44046843606.
-    # The main path sets the limit: a pull request's parts took 2.5 to 3.2 minutes in
-    # three (run 45069289704).
-    timeout-minutes: 7
+    # The main matrix sets this limit. Eleven recent successful 3.14t second shards had
+    # a 403-second p90. Run 47009263980's second shard passed its tests in 383 seconds
+    # and then reached the former seven-minute job limit. Ten minutes restores roughly
+    # 1.5 times the measured p90, including setup and cleanup.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -518,6 +515,39 @@ jobs:
           METABROWSER_REQUIRE_ADMITTED_GIT: ${{ matrix.git }}
         run: make test-admitted-git SHARD=${{ matrix.shard }}
 
+  demo:
+    # The demo scenarios checked offline through vidtk, and the packages vidtk runs
+    # audited (docs/development.md, "Demo Videos"). The one job that checks out the vidtk
+    # submodule: no other job runs vidtk. It needs Node and no Python.
+    runs-on: ubuntu-latest
+    # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took
+    # 37 s of it, and the build, six dry runs, and audit 4 s. Take it again once warm runs
+    # give a 90th percentile.
+    timeout-minutes: 2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: true
+          persist-credentials: false
+
+      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
+      # file by file, and each has stalled for over a minute; it does neither when the
+      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
+      # download fetched with retries (devtools/install_node.sh).
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+          cache: "npm"
+          cache-dependency-path: vendor/vidtk/package-lock.json
+
+      - name: Check the demo scenarios and audit vidtk
+        run: make demo-check demo-audit
+
   stack-integration:
     # A pull request in an informal chain, its base another branch and no GitHub stack,
     # is tested against the branch below it, never against main. That is the wrong
@@ -619,7 +649,7 @@ jobs:
     # (devtools/ci_verdict.sh). always() runs it when a job it needs failed or was
     # skipped, so that a missing job reads as a failure, not as a skipped check.
     if: always()
-    needs: [plan, lint, distribution, unit, goldens, chrome, admitted-git, stack-integration]
+    needs: [plan, lint, distribution, demo, unit, goldens, chrome, admitted-git, stack-integration]
     runs-on: ubuntu-latest
     # 0.1 minutes on runs 44037230262 and 44038762653.
     timeout-minutes: 2

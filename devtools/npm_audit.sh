@@ -17,13 +17,16 @@
 # unreachable the audit is reported as NOT PERFORMED, loudly, and does not fail the
 # build.
 #
-# Every npm package here is a dev dependency, so `--include=dev`: an ambient
-# NODE_ENV=production or NPM_CONFIG_OMIT=dev would otherwise make npm audit nothing
-# and report it clean.
+# Every npm package of this repository's own lock is a dev dependency, so `--include=dev`:
+# an ambient NODE_ENV=production or NPM_CONFIG_OMIT=dev would otherwise make npm audit
+# nothing and report it clean. NPM_AUDIT_SCOPE=runtime audits a lock's runtime
+# dependencies alone (`--omit=dev`), for vendor/vidtk's lock, whose development tools
+# Metabrowser never runs (`make demo-audit`; SUPPLY-CHAIN-SECURITY.md, "vidtk Submodule").
 set -uo pipefail
 
 LEVEL="${NPM_AUDIT_LEVEL:-moderate}"
 ATTEMPTS="${NPM_AUDIT_ATTEMPTS:-3}"
+SCOPE="${NPM_AUDIT_SCOPE:-all}"
 REPORT_HEADER="# npm audit report"
 OUTAGE="audit endpoint returned an error|network timeout|ENOTFOUND|ECONNRESET|EAI_AGAIN|503 Service Unavailable"
 
@@ -33,12 +36,21 @@ if ! [[ "$ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
+case "$SCOPE" in
+  all) INCLUDE="--include=dev" ;;
+  runtime) INCLUDE="--omit=dev" ;;
+  *)
+    echo "npm audit: NPM_AUDIT_SCOPE must be all or runtime, not '${SCOPE}'; failing." >&2
+    exit 2
+    ;;
+esac
+
 errors="$(mktemp "${TMPDIR:-/tmp}/npm-audit-stderr.XXXXXX")" || exit 2
 trap 'rm -f "$errors"' EXIT
 output=""
 
 for attempt in $(seq 1 "$ATTEMPTS"); do
-  output="$(npm audit --include=dev --audit-level="$LEVEL" 2>"$errors")"
+  output="$(npm audit "$INCLUDE" --audit-level="$LEVEL" 2>"$errors")"
   status=$?
 
   if [ $status -eq 0 ]; then

@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: the Pulls tab grouped by stack, through the production code.
 //
 // builtin_plugins/github/pulls-panel.js's controller decides the rows the list draws and the
@@ -54,7 +55,9 @@ async function settle() {
  * member's muted line as drawn: its place in its stacks, its number, and its author.
  */
 async function mountStory() {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const { FakeNode } = require("./pulls-test-dom.js");
   /** The toolbar's markup: the filter chips it was drawn from. */
   let filterOptions = [];
@@ -527,9 +530,15 @@ async function mountStory() {
 }
 
 (async () => {
-  const stackModule = await import(pathToFileURL(path.join(GITHUB, "pull-stacks.js")).href);
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
-  const page = await import(pathToFileURL(path.join(GITHUB, "pull-page.js")).href);
+  const stackModule = await import(pathToFileURL(path.join(GITHUB, "pull-stacks.js")).href).then(
+    withOperationalRequests,
+  );
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
+  const page = await import(pathToFileURL(path.join(GITHUB, "pull-page.js")).href).then(
+    withOperationalRequests,
+  );
   const { createStackIndex, stackCaption, stackMenuOrder, wholeStackOfKey, wholeStackRowKey } =
     stackModule;
   /** A row key as a reader names the row: a pull request, a stack, or a stack's Stack Overview. */
@@ -1262,7 +1271,9 @@ async function mountStory() {
   const stack = shared.byPull.get(9)[0];
   // Each member's state as its page draws it (`stackMemberState`): the page's own, #9's, as
   // the list said it, and the others' as the list said them, the list the panel above read.
-  const { listedState } = await import(pathToFileURL(path.join(GITHUB, "pull-state.js")).href);
+  const { listedState } = await import(pathToFileURL(path.join(GITHUB, "pull-state.js")).href).then(
+    withOperationalRequests,
+  );
   const source = story.identity.source;
   const menuDeps = {
     state: (target) =>

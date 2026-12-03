@@ -73,6 +73,7 @@ function refHelpers(document) {
   const tree = changedFilesTree();
   return {
     decorateExternalLink: sandbox.metabrowser.decorateExternalLink,
+    mountOperationalStatus: sandbox.metabrowser.mountOperationalStatus,
     refChip: sandbox.metabrowser.refChip,
     refChipHtml: sandbox.metabrowser.refChipHtml,
     mergeRefs: sandbox.metabrowser.mergeRefs,

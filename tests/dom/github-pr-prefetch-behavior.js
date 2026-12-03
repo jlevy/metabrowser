@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Exact production controller, recorded catalog rows, virtual time, and held batch receipts.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -14,7 +15,7 @@ async function run() {
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pulls-panel.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   function rig({
     shown = false,
     busyUntil = 0,

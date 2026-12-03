@@ -39,6 +39,7 @@ const REFRESH_FAILURES = Object.freeze({
   not_logged_in: "Run gh auth login --hostname github.com to sign in to GitHub.",
   network_error: "Could not reach GitHub.",
   github_unavailable: "GitHub is temporarily unavailable.",
+  cache_unwritable: "Could not save the GitHub update.",
 });
 
 /**

@@ -41,7 +41,7 @@ enum MainMenu {
             .separator(),
             item("Restart Server", #selector(FolderPage.restartServer(_:)), "r", [.command, .option]),
             item("Open in Default Browser", #selector(FolderPage.openInDefaultBrowser(_:))),
-            item("Reveal Server Log", #selector(FolderPage.revealServerLog(_:))),
+            item("Open Server Log", #selector(FolderPage.openServerLog(_:))),
             .separator(),
             item("Print…", #selector(FolderPage.printPage(_:)), "p"),
         ])
@@ -95,7 +95,7 @@ enum MainMenu {
             item("Metabrowser Documentation", #selector(AppDelegate.openDocumentation(_:))),
             .separator(),
             item("Check Setup…", #selector(AppDelegate.showCheckSetup(_:))),
-            item("Reveal Logs Folder", #selector(AppDelegate.revealLogsFolder(_:))),
+            item("Open Logs Folder", #selector(AppDelegate.openLogsFolder(_:))),
             item("Open Event Log", #selector(AppDelegate.openEventLog(_:))),
         ])
         return main

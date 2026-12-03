@@ -144,7 +144,7 @@
   /**
    * The in-app target of *url*, a replacement for it, or null to leave it as written.
    *
-   * @param {string} url An absolute URL, as the page has it.
+   * @param {string} url A web URL, optionally without its scheme.
    * @param {MetabrowserPublicRepositoryContext | null | undefined} context
    * @param {LocalizeOptions} [options]
    * @returns {RepositoryLinkTarget | null}
@@ -185,7 +185,7 @@
     }
     let parsed;
     try {
-      parsed = new URL(url);
+      parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
     } catch (_error) {
       return null;
     }

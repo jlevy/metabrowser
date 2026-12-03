@@ -635,6 +635,25 @@ def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
     assert paint["the list's part while the list loads"] == "asks nothing"
 
 
+def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
+    story = run_session("github-pulls-panel-session.js", "--part", "all")
+    assert all(story["operationalStatus"].values())
+    visibility = story["operationalVisibility"]
+    assert visibility["hiddenWhileAway"] and visibility["disposed"]
+    assert visibility["unchangedRead"] == 304
+    assert "Could not reach GitHub." in visibility["returned"]
+    recovery = story["paint"]["operational recovery"]
+    assert recovery["heldRows"] > 0
+    assert recovery["browserFailure"] == {
+        "action": "refresh",
+        "scope": "github.pulls",
+        "code": "invalid_response",
+    }
+    assert recovery["retryKeptFocus"] and recovery["retryWasInert"]
+    assert recovery["focusReturnedToList"] and recovery["statusCleared"]
+    assert recovery["contentAdvisorySeparate"]
+
+
 def test_catalog_windows_and_late_request_ownership() -> None:
     assert run_session("github-pulls-catalog-behavior.js") == {
         "defaultFilter": "open",
@@ -1132,4 +1151,7 @@ def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
     for the document, and only for a record whose description carries a guide."""
 
     facts = run_session("github-warm-guide-behavior.js")
-    assert facts["asked"] == ["/api/plugin/github/guided-review?number=7&step=1"]
+    assert facts["asked"] == [
+        "/api/plugin/github/guided-review?number=7&step=1",
+        "/api/plugin/github/pull-markdown?number=7&part=body",
+    ]

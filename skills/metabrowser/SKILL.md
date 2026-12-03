@@ -77,6 +77,7 @@ front end over the same server, and this skill hands it pages with `--present`. 
 
 - Show the user a folder, file, commit, diff, or pull request in the Metabrowser app or
   a browser: see [Hand the User a Page](#hand-the-user-a-page)
+
 - Read the data behind any view without a browser:
   `<invocation> <root> --api <route> --format json` issues one API route and prints its
   answer as one JSON document, and `<invocation> <root> --show <path>` reports the
@@ -84,24 +85,52 @@ front end over the same server, and this skill hands it pages with `--present`. 
   `<invocation> <root> --api /api/routes --format json` lists the routes this build
   serves. Each of these runs a server of its own inside the command, so a POST through
   `--api` changes nothing on a server that is already running
+
 - Produce a text, JSON, YAML, or streaming inventory: use `<path> --walk` with
   `--format` and `--stream` as needed
+
 - Read a log, including one still being written: see [Read Logs](#read-logs)
+
 - Read commits and diffs: see [Read Commits and Diffs](#read-commits-and-diffs)
+
 - Read or review a GitHub pull request: see [Read a Pull Request](#read-a-pull-request)
+
 - Open or update a pull request: write or refresh its guided review, as
   [Write a Guided Review](#write-a-guided-review) says
+
 - Write or refresh the guided review of a whole stack: see
   [Write a Stack Guide](#write-a-stack-guide)
+
 - Benchmark Metabrowser from a development checkout: see
   [Measure Performance](#measure-performance)
+
 - Browse a remote directory through SSH: see
   [Browse a Remote Directory](#browse-a-remote-directory)
+
 - Inspect or validate plugins: use `--plugins --json` for structured discovery,
   `--plugin <name> --json` for one resolved plugin, and `--doctor --json` for
   machine-readable validation
+
+- Diagnose a failing Metabrowser setup: see [Diagnose the Setup](#diagnose-the-setup)
+
 - Investigate low disk space or clean the repository cache: see
   [Inspect and Clean the Cache](#inspect-and-clean-the-cache)
+
+## Diagnose the Setup
+
+Use the same `metab` installation that failed.
+For the desktop app, start with the selected executable, version, and output from
+Settings → Check Setup.
+A fallback `uvx` run diagnoses its own environment.
+Run `metab --doctor` for the human report or `metab --doctor --json` to read `checks`
+and the separate `github` status.
+A zero exit can include warnings.
+Find the affected capability, follow the relevant remedy for that installation, rerun
+Doctor in the same environment, then retry the failed action.
+Review local paths and account names before sharing a report.
+
+If the CLI cannot start or the next step is unclear, see
+[Diagnose Your Setup](https://github.com/jlevy/metabrowser/blob/main/docs/installation.md#diagnose-your-setup).
 
 ## Inspect and Clean the Cache
 
@@ -215,8 +244,9 @@ revision. A commit URL keeps that exact revision selected.
   requires interacting with the rendered page.
 
 - A folder target opens its default view.
-  For a specific view already served by a running local Metabrowser instance, use the
-  exact view URL. `--path` takes a relative path within the root.
+  Share the exact URL of a specific view on an already running Metabrowser server.
+  Pass a local path or a GitHub target to `--present`. `--path` takes a relative path
+  within the root.
 
 - Browser delivery starts the installed interpreter in isolated mode.
   For a preview build, install its required dependencies in that interpreter’s
@@ -333,7 +363,7 @@ its code included, such as one `uv tool install` made, which keeps the command i
 `metab` in a folder you can write: a source checkout’s `.venv/bin/metab` runs the
 checkout’s own code, so in a checkout you work in, a rule naming it runs code you can
 change, unsandboxed.
-For a source build, the rule, and the app’s Settings > Runtime > Choose metab…, name a
+For a source build, the rule, and the app’s Settings > Setup > Choose metab…, name a
 separate checkout you never work in.
 Otherwise, rerun with `--open-in app` and the user’s approval each time, or serve the
 page. The
@@ -598,12 +628,10 @@ Keep it short:
 
 Give each of these concerns a step, or a run of steps, of its own, in this order, and
 title each step so the list reads as the agenda.
-In a guide of more than about six steps, a concern with two steps or more is a group
-named as below, so the page’s step list shows the agenda as headings, and a concern with
-one step stays a step of its own, outside any group, whose title names the concern, such
-as “Testing: …”: a group of one step only repeats its title.
-A guide of about six steps or fewer stays flat, even when it covers several concerns,
-since its step titles name them:
+Use a single outline style throughout each pull request or stack guide.
+A short guide uses standalone steps whose titles name their concerns.
+When groups help organize a longer guide, put every step in a group.
+Name the groups for the concerns they cover and combine related concerns when useful.
 
 1. **Decisions.** Two kinds of step, in this order:
    - **Key decisions.** The few choices everything else follows from: a data shape, a
@@ -710,8 +738,9 @@ collection:
 ```
 ````
 
-A longer guide gathers each concern of two steps or more in a group, shown here with two
-steps in each; a concern of one step stays a step of its own between the groups:
+A longer guide can group its steps by concern.
+When using groups, put every step in a group.
+This example has two steps per group:
 
 ````markdown
 ```guided-review
@@ -752,7 +781,6 @@ collection:
 
 - A group is a `title`, an optional `note`, and its own `items`, which are steps only:
   groups do not nest, and an empty group is refused.
-  Steps outside a group may sit between groups.
   The page numbers the steps 1 to n through the groups, as `step` counts them.
 - Pin `merge_base` and `head` to the pull request’s comparison, which the route checks
   them against. When you open the pull request, Git gives the base its record will hold,
@@ -852,8 +880,11 @@ steps:
 
 ```shell
 <invocation> <url> --api '/api/plugin/github/guided-review?number=<n>' --format json > <tmp>/guide.json &&
-  jq -r '.state, (.message // empty), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
+  jq -r '.state, (.message // empty), (.authoring_warnings[]?.message), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
 ```
+
+When the route reports a mixed outline, use one style throughout before presenting the
+guide for review. Published mixed guides remain readable.
 
 Then read each step, with `<k>` from 1 to `.step_count`, and check its title, its note,
 and each reference’s state, with its range:
@@ -928,8 +959,8 @@ first step. Give it these groups and steps, in this order:
 | Testing and merging | One or two | Automated, agent-checked, and needs a person; the merge order, while a layer is open; deferred work with its tracker IDs | Tests, the plan |
 
 - Write ten to thirteen steps, as the table adds up to, and more only when the Documents
-  step splits. A group of one step stays a step of its own, whose title names its group,
-  as in a pull request’s guide.
+  step splits. Put every step in a group when using the groups in the table.
+  A short stack guide can use standalone steps throughout.
 - Keep each note to five lines, in the present tense, about the end state.
 - Cite at most three references a step, except in the layers step, which cites every
   layer; split the Documents step when its documents would pass three.
@@ -975,10 +1006,12 @@ collection:
             - {pull: 811}
             - {pull: 812}
             - {pull: 813}
-    - title: "Testing and merging: what is covered, and the order"
-      note: The cache tests pin the snapshot, and the route's golden its answer. Merge #811, then #812, then #813.
-      references:
-        - {path: tests/test_cache.py}
+    - title: Testing and merging
+      items:
+        - title: Coverage and merge order
+          note: The cache tests pin the snapshot and the route's golden pins the response. Merge #811, then #812, then #813.
+          references:
+            - {path: tests/test_cache.py}
 ```
 ````
 

@@ -183,6 +183,7 @@ const MEASURE = `async (arrangement, width, theme) => {
     container,
     { number: 7, tab: "", reader: { initial: { etag: null, body: envelope }, fetchAfterMs: 0 } },
     {
+      errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
       loadKpressAssets: async () => {},

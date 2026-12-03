@@ -88,7 +88,8 @@ collection:
   jsonschema places a `oneOf`’s refusal at the entry alone, so a range starting at 0
   would have been refused at `items.0` rather than at `items.0.references.0.start_line`;
   the `if` keeps every refusal’s place as precise as before groups.
-- Groups and ungrouped steps may mix at the top level, in any order.
+- Published guides can mix groups and standalone steps at the top level.
+  The guide response advises authors to use one style throughout.
 - An empty group is refused, as an empty `items` is today.
 - `MAX_ITEMS` bounds every entry, steps and groups together, since its measured cost is
   the parse per entry, so a group holds at most `MAX_ITEMS - 1` steps.
@@ -174,8 +175,9 @@ A decision with an obvious reason needs no rationale line.
 
 **Addendum, 2026-11-25.** [Whole-Stack Review](plan-2026-11-24-stack-review.md)’s phase
 0 refines this recommendation: a guide has one step for each area of change and one for
-each concern with something to say, a concern of two steps or more is a group, and a
-concern of one step stays a step of its own, so no group holds a single step.
+each concern with something to say.
+Use standalone steps throughout a short guide.
+When using groups, put every step in a group.
 
 ## Phase 2: Rendered Documents in Steps (`mb-qgz1`)
 

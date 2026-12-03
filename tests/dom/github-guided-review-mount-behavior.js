@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Guided Review on the production pull page: its guide is imported and mounted only when its tab
 // first paints, a tab left while the import is on its way mounts nothing, a new record revision
 // asks again for the step on screen and drops the read still on its way, leaving the tab or
@@ -478,13 +479,13 @@ function plainly(notice) {
 const asked = (reads) => reads.map((read) => `step ${read.step}`).join(", ") || "nothing";
 
 async function run() {
-  const page = await import(pathToFileURL(pagePath).href);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   ({ guideReads } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guide-reads.js")).href
-  ));
+  ).then(withOperationalRequests));
   ({ fileDisclosure } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/diff-view.js")).href
-  ));
+  ).then(withOperationalRequests));
   const steps = [];
   /** The card of the shown step's file with a diff, or, without *excerpt*, of its file with
    * a sentence in a diff's place, as a reader finds it: its bar, the
@@ -774,7 +775,7 @@ async function run() {
     // may differ, starts with none, and so does another guide.
     const { foldKey } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guided-review.js")).href
-    );
+    ).then(withOperationalRequests);
     const appKey = foldKey(1, 0, { pull: null, path: "src/app.txt" });
     // A fold is one card's: the same path at the same place in another pull request, as a
     // guide rewritten at the same head can cite, or at another place or step, is another's.
@@ -1063,7 +1064,7 @@ async function run() {
     host();
     const { staleNotice } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guided-review.js")).href
-    );
+    ).then(withOperationalRequests);
     const notice = staleNotice({
       guide: { merge_base: "a".repeat(40), head: "b".repeat(40) },
       current: { merge_base: "d".repeat(40), head: "c".repeat(40) },
@@ -1104,7 +1105,7 @@ async function run() {
     view.handle.dispose();
     const { staleNotice } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guided-review.js")).href
-    );
+    ).then(withOperationalRequests);
     const quiet = staleNotice({ ...stale, changed_paths: [], changed_steps: [] });
     plainly(quiet);
     steps.push(`and when none of its files changed: ${said(quiet)}`);
@@ -1558,7 +1559,7 @@ async function run() {
     };
     const { mountGuidedReview } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guided-review.js")).href
-    );
+    ).then(withOperationalRequests);
     const container = new Element("section");
     const view = mountGuidedReview(
       container,

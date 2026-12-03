@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A replacement list reaches the production controller and paint. Removing a focused
 // element makes BODY active, as in a browser, so focus recovery has to happen after paint.
 const assert = require("node:assert/strict");
@@ -111,7 +112,7 @@ async function run() {
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pull-files-view.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   const results = [];
   for (const scenario of [
     "survivor",

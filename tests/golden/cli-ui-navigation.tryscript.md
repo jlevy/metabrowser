@@ -520,6 +520,8 @@ $ node tests/dom/catalog-feed-behavior.js
     "index completion marks the catalog": {"fetches":0,"delivered":[{"kind":"markComplete"}]},
     "disposed feed applies nothing": {"fetches":1,"delivered":[]},
     "progress poll function is extractable": {"refreshIndexProgress":"string"},
+    "a stalled headers read releases the next index poll": {"requests":3,"rendered":["scanning","hidden","done"],"announcements":1,"completed":[false]},
+    "a stalled body read releases the next index poll": {"requests":3,"rendered":["scanning","hidden","done"],"announcements":1,"completed":[false]},
     "failed progress does not complete the catalog": {"onIndexComplete":[]},
     "capped progress repairs without claiming complete coverage": {"onIndexComplete":[true]},
     "truncated bulk applies its files": {"fetches":1,"delivered":[{"kind":"bulk","files":[{"p":"capped.txt","e":".txt"}],"coverage":"truncated","authoritative":true,"buffered":[]}]},

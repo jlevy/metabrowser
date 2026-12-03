@@ -7192,6 +7192,7 @@ def test_a_catalog_scan_does_not_send_a_polled_record_again(
             if polled.status_code == 200:
                 etag = polled.headers["etag"]
             assert polled.headers["x-metabrowser-verified"] == f"catalog {scanned.strftime(stamp)}"
+            assert polled.headers["x-content-type-options"] == "nosniff"
     print(f"record {record_bytes} bytes; {(sent - record_bytes) / 3:.0f} bytes a minute polled")
     assert sent == record_bytes, "a scan sent the record again"
 

@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A selected Conversation paints before its optional GitHub projection, which then goes
 // after everything painted; a first paint with the projection already held places it.
 const assert = require("node:assert/strict");
@@ -189,14 +190,17 @@ function mount(mountPullPage, envelope, how = {}) {
       return [...timers.values()].some((timer) => timer.delay === delay);
     },
     timer(delay) {
-      const found = [...timers].findLast(([, timer]) => timer.delay === delay);
+      const found = [...timers].filter(([, timer]) => timer.delay === delay);
       assert.ok(
-        found,
+        found.length > 0,
         `no ${delay}ms timer among ${[...timers.values()].map((timer) => timer.delay)}`,
       );
-      const [id, task] = found;
-      timers.delete(id);
-      task.callback();
+      // Advance every owner due at this time. The shared stacks reader and the page
+      // can settle in either order; neither owns the other's polling timer.
+      for (const [id, task] of found) {
+        timers.delete(id);
+        task.callback();
+      }
     },
     replace(envelope) {
       current = envelope;
@@ -223,7 +227,7 @@ function order(body) {
 async function run() {
   const { mountPullPage, FAST_POLL_MS, SLOW_POLL_MS, TIMELINE_RETRY_MS } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   // The session's timers fire only when it says, so its clock moves only when it says too.
   // A held timeline read sets its wait's end by the clock and then arms what is left of it,
   // so on the wall clock a millisecond that turned between those two reads armed 59,999 ms

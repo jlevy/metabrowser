@@ -687,7 +687,7 @@ $ node tests/dom/github-pulls-stack-lines-session.js
         "requests": []
       },
       {
-        "step": "a member's list could not count a binary file: “(estimated)” follows the totals",
+        "step": "the sidebar keeps estimated totals compact and its accessible name qualifies them",
         "headings": {
           "Stack #286": {
             "heading": {
@@ -695,7 +695,7 @@ $ node tests/dom/github-pulls-stack-lines-session.js
               "age": "1m",
               "name": "Stack #286, 3 pull requests, 1 under Stack #290 · 1m"
             },
-            "text": "·+5(estimated)",
+            "text": "·+5",
             "change": [
               {
                 "class": "summary-punctuation",
@@ -718,12 +718,6 @@ $ node tests/dom/github-pulls-stack-lines-session.js
                       }
                     ]
                   }
-                ]
-              },
-              {
-                "class": "github-pulls-stack-change-note",
-                "children": [
-                  "(estimated)"
                 ]
               }
             ],
@@ -811,6 +805,13 @@ $ node tests/dom/github-pulls-stack-lines-session.js
         "name": "Stack Overview, Stack #286: line counts unknown"
       }
     ]
+  },
+  "timeouts": {
+    "deadlineMs": 10000,
+    "timedOutPlaceholderCleared": true,
+    "nextStackShown": "·+5",
+    "retryWaits": true,
+    "localCancellationPreserved": true
   },
   "retryMinutes": [
     0,

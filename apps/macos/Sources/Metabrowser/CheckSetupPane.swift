@@ -2,102 +2,235 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// What Settings > Check Setup shows, which Help > Check Setup… opens: the report of the
-/// last `metab --doctor --json` run (`DoctorRun`), or why there is none.
+/// The last `metab --doctor --json` run and the selection captured for it. Changing
+/// Setup during a run never relabels an older result with another executable.
 @Observable final class CheckSetupModel {
-    /// Which app and which `metab`, the first lines of the report's text.
     var header: [String] = []
+    var setup: RuntimeSetup?
+    var launchSpec: LaunchSpec?
     var isRunning = false
     var answer: DoctorAnswer?
-    /// No `metab` is selected, so nothing ran.
-    var hasRuntime = true
-    /// The report as the pane shows it and Copy Report copies it.
+    var hasRuntime: Bool { setup != nil }
+    var showsRawReport = false
+    private var run: Task<Void, Never>?
+    private var generation = 0
+
+    /// Runtime withholding invalidates the result synchronously, including while a
+    /// choice is already validating and therefore owns the next runtime decision.
+    func withholdUnless(_ eligible: RuntimeSetup?, app: AppIdentity) {
+        guard setup != eligible else { return }
+        invalidate(app: app, setup: eligible)
+    }
+
+    private func invalidate(app: AppIdentity, setup: RuntimeSetup? = nil) {
+        generation += 1
+        run?.cancel()
+        run = nil
+        isRunning = false
+        answer = nil
+        self.setup = setup
+        launchSpec = nil
+        header = DoctorRun.header(app: app, setup: setup)
+    }
+
+    /// Eligibility is checked both before spawning and after the await. A cancelled
+    /// command's late answer cannot replace a newer run, even for the same runtime.
+    func refresh(
+        app: AppIdentity, inherited: [String: String], appBundle: String,
+        eligible: @escaping () -> RuntimeSetup?,
+        execute: @escaping (LaunchSpec, Duration) async -> CommandResult = CommandRunner.live
+    ) {
+        let setup = eligible()
+        let command = setup.map { DoctorRun.spec(setup: $0, inherited: inherited, appBundle: appBundle) }
+        if self.setup != setup || launchSpec != command { invalidate(app: app) }
+        header = DoctorRun.header(app: app, setup: setup)
+        self.setup = setup
+        launchSpec = command
+        guard run == nil, let command else { return }
+        isRunning = true
+        generation += 1
+        let current = generation
+        run = Task { [weak self] in
+            guard let self, !Task.isCancelled, generation == current else { return }
+            let before = eligible()
+            guard before == setup else {
+                invalidate(app: app, setup: before)
+                return
+            }
+            guard !Task.isCancelled, generation == current else { return }
+            let result = await execute(command, DoctorRun.timeout)
+            guard !Task.isCancelled, generation == current else { return }
+            let after = eligible()
+            guard after == setup else {
+                invalidate(app: app, setup: after)
+                return
+            }
+            // The eligibility check can itself withhold the runtime and cancel us.
+            guard !Task.isCancelled, generation == current else { return }
+            answer = DoctorRun.answer(result)
+            if case .unreadable(let reason, _) = answer {
+                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
+            }
+            isRunning = false
+            run = nil
+        }
+    }
+
+    /// The complete selectable report, including the invocation and safe launch context.
     var text: String? {
-        answer.map { DoctorRun.text(header: header, answer: $0) }
+        let context = launchSpec.map { DoctorRun.context(spec: $0) } ?? []
+        return answer.map { DoctorRun.text(header: header + context, answer: $0) }
     }
 }
 
 struct CheckSetupActions {
-    /// Refresh: runs the check again.
     var refresh: () -> Void
 }
 
-/// Settings > Check Setup: a sentence that says whether `metab` can serve a folder, then
-/// the whole report as plain text (`DoctorReport.text(after:)`), each check as
-/// `metab --doctor` prints one: `id: state: summary`, then its details, indented. One
-/// read-only text view holds it, so it wraps and scrolls as text does, and any part of it
-/// can be selected and copied; Copy Report copies all of it.
+/// Structured doctor checks, with a selectable raw report for copying or inspecting a
+/// failed command's output. Both presentations use the same `DoctorAnswer`.
 struct CheckSetupView: View {
     let model: CheckSetupModel
+    let runtime: RuntimeModel
     let actions: CheckSetupActions
-
-    /// The pane's height, fixed: the report scrolls within it. The tallest pane, which
-    /// the window is placed for (`SettingsWindowController`).
-    static let height: CGFloat = 520
+    let openSetup: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            verdict
-            if let text = model.text, model.hasRuntime {
-                ReportTextView(text: text)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            let textReport = usesTextReport ? reportText : nil
+            let command = commandToCopy
+            if let text = textReport {
+                // The report already includes the selected runtime and invocation. One
+                // scroller gives its text the whole body, even in a short window.
+                ReportTextView(text: text).reportBorder()
             } else {
-                Spacer(minLength: 0)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        invocation(command: command)
+                        verdict
+                        if case .report(let report) = model.answer {
+                            ForEach(Array(report.rows.enumerated()), id: \.offset) { index, row in
+                                if index > 0 { Divider() }
+                                DoctorCheckRow(row: row)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityLabel("Setup checks")
+                .reportBorder()
             }
             HStack {
-                // Enabled with no `metab` selected too: it rereads the selection, so one
-                // chosen in Settings > Runtime meanwhile is checked. Disabled while a run is
-                // under way, which a press would only wait for.
-                Button("Refresh", action: actions.refresh).disabled(model.isRunning)
+                // It rereads Setup too, so a runtime chosen since the last run is checked.
+                Button("Run Doctor Again", action: actions.refresh).disabled(model.isRunning)
                 Button("Copy Report") {
-                    guard let text = model.text else { return }
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    if let text = reportText { Self.copy(text) }
                 }
-                .disabled(model.text == nil || model.isRunning)
-                if model.isRunning {
-                    ProgressView().controlSize(.small)
-                    Text("Running metab --doctor…").foregroundStyle(.secondary)
+                .disabled(reportText == nil || model.isRunning)
+                if case .report = model.answer {
+                    Button(model.showsRawReport ? "Show Checks" : "Raw Report") {
+                        model.showsRawReport.toggle()
+                    }
                 }
+                if model.isRunning { ProgressView().controlSize(.small) }
                 Spacer()
-                Link("Setup Help", destination: ProjectLinks.installationGuide)
+                Link("Setup Help", destination: ProjectLinks.setupHelp)
             }
+            if !model.hasRuntime {
+                Button("Open Setup", action: openSetup)
+            } else if let command {
+                Button("Copy Command") { Self.copy(command) }
+            }
+            Text(
+                "Give the report and the failing operation to an agent. Review it before sharing: "
+                    + "it may contain local paths, account names, or private diagnostic output."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
-        .frame(width: SettingsTab.width, height: Self.height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// One sentence for the whole report, and the checks that need a look.
+    private var usesTextReport: Bool {
+        if !model.hasRuntime || model.showsRawReport { return true }
+        if case .unreadable = model.answer { return true }
+        return false
+    }
+
+    /// A recovery report uses discovery already in memory. It never invents a selected
+    /// executable or runs an old candidate merely to produce something to copy.
+    var reportText: String? {
+        if model.hasRuntime { return model.text }
+        var lines = model.header + [
+            "Selected metab: none; no executable path or version is selected.",
+            "Doctor: not run (no usable metab is selected).",
+        ]
+        if runtime.tried.isEmpty {
+            lines.append("No runtime discovery outcomes are available yet.")
+        } else {
+            lines += ["Places looked:", RuntimeView.placesLooked(runtime.tried)]
+        }
+        if let notice = runtime.notice { lines.append("Runtime notice: \(DoctorRun.display(notice))") }
+        lines += ["Open Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Both report modes use the same footer action and exact safe payload. Keeping
+    /// one Copy Command declaration makes duplicate controls impossible during a run.
+    var commandToCopy: String? {
+        guard model.hasRuntime, let spec = model.launchSpec else { return nil }
+        return DoctorRun.copyableCommand(spec: spec)
+    }
+
+    @ViewBuilder private func invocation(command: String?) -> some View {
+        if let setup = model.setup {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Selected CLI: metab \(setup.runtime.version)").bold()
+                PathText(path: setup.runtime.executable, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
+            }
+        }
+        if model.launchSpec != nil {
+            if let command {
+                Text(command)
+                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("This path contains invisible characters; rerun from the original launch environment.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Uses the app's tool paths and environment; a terminal rerun may use different settings.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     @ViewBuilder private var verdict: some View {
         if !model.hasRuntime {
-            Text(
-                "No metab is selected, so there is nothing to check. Settings > Runtime finds or chooses one; "
-                    + "then Refresh."
-            )
-            .fixedSize(horizontal: false, vertical: true)
+            Label("No usable metab is selected; Doctor has not run.", systemImage: "info.circle")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open Setup", action: openSetup)
+        } else if model.isRunning {
+            Text("Running metab --doctor…").foregroundStyle(.secondary)
         } else {
             switch model.answer {
             case .none:
-                EmptyView()
+                Text("Run Doctor to check the selected CLI.").foregroundStyle(.secondary)
             case .unreadable(let reason, _):
-                Text("No report: metab --doctor --json \(reason).")
-                    .font(.headline)
+                Label("Doctor could not produce a readable report: \(reason).", systemImage: "xmark.octagon.fill")
+                    .foregroundStyle(.red).font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
             case .report(let report):
+                let state: DoctorReport.State = report.ok ? .ok : .problem
                 VStack(alignment: .leading, spacing: 4) {
                     Label {
-                        Text(
-                            report.ok
-                                ? "No problems: metab can serve a folder with this setup."
-                                : "metab found problems that can stop it from serving a folder."
-                        )
+                        Text(report.ok ? "Doctor found no blocking setup problems." : "Doctor found setup problems.")
                     } icon: {
-                        if report.ok {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        } else {
-                            Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-                        }
+                        state.image.foregroundStyle(state.color)
                     }
                     .font(.headline)
                     if let attention = Self.attention(report) {
@@ -111,12 +244,98 @@ struct CheckSetupView: View {
         }
     }
 
-    /// The checks whose state is not ok, by title and state, so a warning in a long report
-    /// is not missed: "Needs a look: GitHub CLI (warning)."
     static func attention(_ report: DoctorReport) -> String? {
         let rows = report.rows.filter { $0.state != .ok }
         guard !rows.isEmpty else { return nil }
         return "Needs a look: " + rows.map { "\($0.title) (\($0.state.label))" }.joined(separator: ", ") + "."
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// Explanations wrap in their own vertical space; path values keep one selectable line.
+/// Status always has a word as well as its native semantic color.
+struct DoctorCheckRow: View {
+    let row: DoctorReport.Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.title).bold()
+                Spacer()
+                Label {
+                    Text(row.state.label)
+                } icon: {
+                    row.state.image
+                }
+                .foregroundStyle(row.state.color)
+            }
+            Text(row.summary).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
+                if Self.isPath(detail) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(detail.name):").font(.callout).foregroundStyle(.secondary)
+                        PathText(path: detail.value, font: .systemFont(ofSize: NSFont.smallSystemFontSize))
+                    }
+                } else {
+                    Text("\(detail.name): \(detail.value)")
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let remedy = row.remedy {
+                Text(remedy.text).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let command = remedy.command {
+                    HStack(alignment: .top) {
+                        Text(command).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Copy Fix") { CheckSetupView.copy(command) }
+                    }
+                }
+                if let url = remedy.url { Link("Open Help", destination: url) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The doctor's named path fields, excluding its unavailable-value explanations.
+    static func isPath(_ detail: DoctorReport.Detail) -> Bool {
+        ["executable", "directory"].contains(detail.name)
+            && (detail.value.hasPrefix("/") || detail.value.hasPrefix("~/"))
+    }
+}
+
+private extension DoctorReport.State {
+    var color: Color {
+        switch self {
+        case .ok: .green
+        case .warning: .orange
+        case .problem: .red
+        case .other: .secondary
+        }
+    }
+
+    var image: Image {
+        switch self {
+        case .ok: Image(systemName: "checkmark.circle.fill")
+        case .warning: Image(systemName: "exclamationmark.triangle.fill")
+        case .problem: Image(systemName: "xmark.octagon.fill")
+        case .other: Image(systemName: "questionmark.circle")
+        }
+    }
+}
+
+extension View {
+    fileprivate func reportBorder() -> some View {
+        clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
     }
 }
 

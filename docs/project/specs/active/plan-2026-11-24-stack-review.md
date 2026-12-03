@@ -152,8 +152,8 @@ Review** of `skills/metabrowser/SKILL.md`:
   A guide cites what a reviewer must read.
 - One step for each area of the change, never one for each file or commit, and a step
   for each concern that has something to say; a concern with nothing to say is left out,
-  except testing. In a grouped guide a concern of two steps or more is a group, and a
-  concern of one step stays a step of its own, so no group holds a single step.
+  except testing. When using groups, put every step in a group.
+  Short guides can use standalone steps throughout.
 - A note is one to three sentences: what is true now, and what to check.
 - A stacked layer states its place in one line and points at its neighbors or the stack
   guide, without explaining the stack again.

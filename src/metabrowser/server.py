@@ -133,7 +133,11 @@ from metabrowser.file_kinds import (
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
-from metabrowser.frontmatter_yaml import frontmatter_error_fields, shown_frontmatter_error
+from metabrowser.frontmatter_yaml import (
+    frontmatter_error_fields,
+    frontmatter_title,
+    shown_frontmatter_error,
+)
 from metabrowser.fs_paths import is_visible_segment
 from metabrowser.git.history import lifespan_history_sessions
 from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
@@ -2046,8 +2050,8 @@ async def index(
     ) + (
         '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
         f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters, which the list's count and connection lines
-        # fill (builtin_plugins/github/pulls-panel.js), as the Files totals fill theirs.
+        # The band under the Pulls filters holds its count, as the Files totals fill theirs
+        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
         '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
         if pulls_tab
         else ""
@@ -2643,7 +2647,14 @@ async def index(
     )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
     sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
-    kpress_font_head = f"""<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">
+    # System mode never consumes this face, but a preload fetches it regardless of the
+    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    sans_preload = (
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
+        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        else ""
+    )
+    kpress_font_head = f"""{sans_preload}
   <link rel="stylesheet" href="{tokens_url}">
   <script>
     if (typeof FontFace === "function" && document.fonts) {{
@@ -2799,6 +2810,7 @@ async def index(
             class="sr-only">Loading files…</span></div>
         </div>{git_container}{pulls_container}
       </div>{source_freshness_row}
+      <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
            generic element, so a bare div would drop the label and announce
            the hints and their controls with no grouping context. Not a live
@@ -4125,9 +4137,33 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
     )
 
 
+def _file_link_metadata(target: Path) -> dict[str, int | float | str] | None:
+    """Read filesystem facts and any bounded Markdown front matter for a link card."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    if not S_ISREG(stat.st_mode):
+        return None
+    metadata: dict[str, int | float | str] = {"size": stat.st_size, "mtime": stat.st_mtime}
+    ext = ArtifactPath(target).logical_ext
+    if classify_by_ext(ext) == "markdown" and (
+        title := frontmatter_title(FileContext(target, ".md").frontmatter)
+    ):
+        metadata["title"] = title
+    return metadata
+
+
 async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
+    if request.query_params.get("metadata") == "1":
+        metadata = (
+            await asyncio.to_thread(_file_link_metadata, target) if target is not None else None
+        )
+        if metadata is not None:
+            return JSONResponse(metadata)
+        return JSONResponse({"error": "Not found"}, status_code=404)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
         # Before declaring the path unavailable: a missing path whose
         # nearest file ancestor is a container kind is that container's

@@ -36,6 +36,9 @@ content-trust model that enforces this.
 
 Plugins run JavaScript in the application page, and installed entry-point plugins may
 run data hooks on the server, so install plugins only from sources you trust.
+The host adds `X-Content-Type-Options: nosniff` to data-hook responses.
+A plugin that serves an HTML document supplies its
+[content security policy](docs/plugins.md#http-headers).
 The served root is never an automatic plugin source; [the plugin guide](docs/plugins.md)
 lists where plugins are found.
 

@@ -25,13 +25,13 @@ import Testing
     }
 
     @Test func theMinimumIsTheSelectedAlphaRuntime() throws {
-        #expect(MetabRequirement.minimum == "0.15.0")
-        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.14.0"))))
-        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.14.1"))))
+        #expect(MetabRequirement.minimum == "0.16.0")
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.0"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.1"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post3"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.9.9"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.15.0"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.15.1"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.16.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.16.1"))))
         #expect(MetabRequirement.accepts(try #require(MetabVersion("1"))))
     }
 
@@ -45,7 +45,7 @@ import Testing
     /// before that release; it still runs, or no development build would.
     @Test func aDevelopmentBuildOfTheMinimumCountsAsIt() throws {
         #expect(MetabRequirement.accepts(try #require(MetabVersion("\(MetabRequirement.minimum).dev1"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.15.0rc1"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("\(MetabRequirement.minimum)rc1"))))
         // A checkout built before the minor bump reported the next patch, which is too old.
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.1.dev1833+69420ed8a"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post1.dev2"))))
@@ -77,7 +77,8 @@ import Testing
         #expect(await validate("metab 0.12.1") == .tooOld(version: "0.12.1"))
         #expect(await validate("metab 0.13.0") == .tooOld(version: "0.13.0"))
         #expect(await validate("metab 0.14.0") == .tooOld(version: "0.14.0"))
-        #expect(await validate("metab 0.15.0") == .valid(version: "0.15.0"))
+        #expect(await validate("metab 0.15.0") == .tooOld(version: "0.15.0"))
+        #expect(await validate("metab 0.16.0") == .valid(version: "0.16.0"))
         #expect(await validate("metab soon") == .rejected("--version printed a version this app cannot read: soon"))
     }
 

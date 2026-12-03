@@ -508,9 +508,8 @@
      words start where it is placed and its hover ground reaches a little past them
      (`.summary-toggle`). */
   --summary-toggle-pull: 4px;
-  /* A tree row's gap from its icon slot to its name (.tree-item), which the paging row's
-     inset and a category heading's icon (--category-icon-gap) also take, so a heading's
-     name and its rows' names stay on one column. */
+  /* A navigation row's gap from its icon slot to its name. Link cards, category
+     headings, and paging rows use it to align their text. */
   --tree-icon-gap: 6px;
   --tree-inline-age-gap: 6px;
   /* The disclosure chevron's glyph (.toggle-chevron), 2px under --icon-glyph. A tree's
@@ -3438,6 +3437,36 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-freshness[hidden] {
   display: none;
 }
+
+/* Operational state belongs to fixed navigation chrome, not a content advisory box. */
+.nav-operational-status {
+  flex: 0 0 auto;
+  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  border-top: var(--nav-metadata-rule-width) solid var(--border);
+  background: var(--sidebar-bg);
+  font-size: var(--nav-font-size);
+}
+.nav-operational-status[hidden],
+.operational-status[hidden] {
+  display: none;
+}
+.operational-status [hidden] {
+  display: none;
+}
+.operational-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nav-metadata-gap);
+}
+.operational-status-message {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nav-metadata-gap);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;
@@ -4684,8 +4713,8 @@ a.tab-btn {
 
 /* ── Navigation metadata line ─────────────────────────────────
    The tallies and freshness under each main tab's toolbar: the Files totals and
-   the filter's remarks under them, the Commits tally, and the Pulls count and
-   connection lines (docs/design-system.md, "Navigation Metadata Line"). Each stands
+   the filter's remarks under them, the Commits tally, and the Pulls count
+   (docs/design-system.md, "Navigation Metadata Line"). Each stands
    in the fixed chrome above its panel, never in the panel's scroller (the band,
    below). They were
    three recipes: 13px text 6px under the Files filters, 13px text centred in the
@@ -6608,10 +6637,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
 /* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
-   In the native PR Docs probe, equal x-height made two inline samples 5–7% wider
-   than the same text in prose. The scale stays relative to each code span's parent. */
+   WebKit and Chrome on macOS (2026-12-01) measured six representative inline
+   samples across the standard font sets. The reader chose this scale after
+   comparing the rendered heading, prose, and table samples. */
 :root {
-  --inline-code-scale: 0.95;
+  --inline-code-scale: 0.92;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
 }
 
@@ -6630,10 +6660,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 /* Documents, messages, rendered diffs, and fallback Markdown share the
    inline role. Code under pre uses the code block's typography. */
-.kpress-prose code:not(pre *),
-.md-body:not(.metabrowser-kpress-host) code:not(pre *) {
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
   font-size: var(--inline-code-font-size, inherit);
   font-size-adjust: var(--inline-code-x-height-ratio, none);
+  /* Keep the typographic baseline and center the background on the capital
+     letters. WebKit and Chrome showed the symmetric box about 1px low. */
+  padding-block: 0.15em 0.05em;
 }
 
 /* A KPress document carries md-body as well as the host class. Scope the
@@ -7354,7 +7386,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: var(--icon-box);
+  width: var(--tree-icon-slot);
   height: 1lh;
   color: var(--viz-text-muted);
 }
@@ -9237,25 +9269,33 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: var(--chip-hover-overlay);
 }
 
-/* Destination marks never make a long link an unbreakable inline-flex box. */
-.external-link-icon {
+/* The icon and the adjacent grapheme share one unbreakable inline span. The rest
+   of the label stays in the surrounding inline flow. */
+.link-icon-and-label {
+  white-space: nowrap;
+}
+.link-destination-icon {
+  --link-icon-size: var(--icon-glyph);
   display: inline-flex;
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-  margin-inline-start: 0.25em;
+  flex: none;
+  width: auto;
+  height: auto;
+  line-height: 0;
   vertical-align: -0.12em;
 }
-.external-link-icon-leading {
-  margin-inline-start: 0;
-  margin-inline-end: 0.25em;
+/* The space stays inside the hidden icon and follows the label's typography. */
+.link-destination-icon:not(.link-icon-leading)::before,
+.link-icon-leading::after {
+  content: "\2009";
 }
-.external-link-icon > svg,
-.external-link-icon > .github-pull-state-icon,
-.external-link-icon > .github-pull-state-icon > svg {
-  width: 100%;
-  height: 100%;
+.link-destination-icon > .github-pull-state-icon {
+  width: auto;
 }
-.kpress .external-link-icon {
-  width: 0.85em;
-  height: 0.85em;
+.link-destination-icon > svg,
+.link-destination-icon > .github-pull-state-icon > svg {
+  width: auto;
+  height: var(--link-icon-size);
+}
+.kpress .link-destination-icon {
+  --link-icon-size: 0.85em;
 }

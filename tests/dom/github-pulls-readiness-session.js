@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: each open pull request's readiness where a row names it (mb-3n21), the
 // verdict's glyph in the Pulls tab's readiness column and on a stack's member rows, through the
 // production code.
@@ -111,7 +112,9 @@ function nameOf(node) {
  */
 async function laneStory(readiness) {
   const { createRowReadiness, createReadinessIndex, ROW_READINESS_RETRY_MS } = readiness;
-  const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
+  const prefetch = await import(
+    pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+  ).then(withOperationalRequests);
   const keep = prefetch.createComparisonKeep({ later: (callback) => callback() });
   const index = createReadinessIndex();
   let now = 1_000_000;
@@ -413,7 +416,9 @@ async function laneStory(readiness) {
  * list's refresh with the recorded answer of the phase.
  */
 async function panelStory() {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   let filterOptions = [];
   class PanelElement extends FakeElement {
     set innerHTML(markup) {
@@ -803,7 +808,9 @@ async function panelStory() {
  * the server's verdict on it, and the others' are read as the menu opens.
  */
 async function menuStory(readiness) {
-  const page = await import(pathToFileURL(path.join(GITHUB, "pull-page.js")).href);
+  const page = await import(pathToFileURL(path.join(GITHUB, "pull-page.js")).href).then(
+    withOperationalRequests,
+  );
   const listeners = new Map();
   const saved = {
     HTMLElement: Object.getOwnPropertyDescriptor(globalThis, "HTMLElement"),
@@ -1149,7 +1156,9 @@ async function readsStory(readiness) {
 }
 
 (async () => {
-  const readiness = await import(pathToFileURL(path.join(GITHUB, "row-readiness.js")).href);
+  const readiness = await import(pathToFileURL(path.join(GITHUB, "row-readiness.js")).href).then(
+    withOperationalRequests,
+  );
   const lane = await laneStory(readiness);
   const { steps: panel, invariants } = await panelStory();
   const menu = await menuStory(readiness);

@@ -1,1 +1,0 @@
-- The macOS alpha requires `metab` 0.15.0 or later.

@@ -58,6 +58,7 @@ nonisolated enum ContractGolden {
         let text = try String(contentsOf: url, encoding: .utf8)
             .replacingOccurrences(of: "<SERVED>", with: served)
             .replacingOccurrences(of: "<ROOT>", with: sandbox)
+            .replacingOccurrences(of: "<BUILTIN>", with: "/selected/metabrowser/builtin_plugins")
             .replacingOccurrences(of: "<opaque>", with: opaque)
             .replacingOccurrences(of: "<VERSION>", with: MetabRequirement.minimum)
         var blocks: [String: ContractBlock] = [:]
@@ -223,9 +224,11 @@ nonisolated enum ContractGolden {
         #expect(listed.plugins.first { $0.name == "sqlite" }?.requires == ["table"])
         #expect(listed.plugins.first { $0.name == "fsqlite" }?.requires == ["sqlite", "table"])
         #expect(listed.errors.isEmpty)
+        #expect(listed.builtinPluginsDirectory == URL(
+            filePath: "/selected/metabrowser/builtin_plugins", directoryHint: .isDirectory))
 
         let partial = CommandResult(status: 1 << 8, output: [
-            #"{"plugins":[{"name":"agents","display_name":"Agents","version":"0.0.1","source":"builtin"}],"errors":["A plugin was rejected"]}"#
+            #"{"plugins":[{"name":"agents","display_name":"Agents","version":"0.0.1","source":"builtin","static_root":"/selected/metabrowser/builtin_plugins/agents"}],"errors":["A plugin was rejected"]}"#
         ])
         guard case .inventory(let available) = PluginInventory.answer(partial) else {
             Issue.record("A discovery error hid the plugins that loaded")

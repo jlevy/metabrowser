@@ -45,6 +45,7 @@
 
 import { createBoundedIndex } from "./change-lines.js";
 import { documentComparisons } from "./comparison-prefetch.js";
+import { browserRequests } from "./operational-requests.js";
 import { readinessForState, TONES, VERDICT_GLYPHS } from "./pull-readiness.js";
 
 export const PULL_STATUSES_ROUTE = "/api/plugin/github/pull-statuses";
@@ -356,7 +357,8 @@ export const documentReadiness = createReadinessIndex();
  * A lane for one surface's rows' readiness.
  *
  * @param {{
- *   keep?: {quiet(): Promise<void>},
+ *   requests?: import("./operational-requests.js").OperationalRequests,
+ *   keep?: {quiet(signal?: AbortSignal): Promise<void>},
  *   index?: ReturnType<typeof createReadinessIndex>,
  *   read(numbers: number[], signal: AbortSignal): Promise<{status: number, body: unknown}>,
  *   schedule(callback: () => void): unknown,
@@ -369,6 +371,7 @@ export const documentReadiness = createReadinessIndex();
  *   rows drawn up to date, asking `want` again if they changed, before a read names them.
  */
 export function createRowReadiness(deps) {
+  const requests = deps.requests ?? browserRequests;
   const keep = deps.keep ?? documentComparisons;
   const index = deps.index ?? documentReadiness;
   /** The repository of the rows last asked for. @type {string | null} */
@@ -527,29 +530,41 @@ export function createRowReadiness(deps) {
     if (disposed || !deps.isVisible() || rows.length === 0) {
       return;
     }
-    const from = source;
-    const claimed = new Set(
-      index.claim(
-        from,
-        rows.map((row) => row.number),
-      ),
-    );
-    const reads = rows.filter((row) => claimed.has(row.number));
-    const numbers = reads.map((row) => row.number);
-    if (numbers.length === 0) {
-      // Another lane is reading every one; its answer is drawn here as it lands (`listen`).
-      return;
-    }
+    let from = source;
+    /** @type {ReadinessRow[]} */
+    let reads = [];
+    /** @type {number[]} */
+    let numbers = [];
     const controller = new AbortController();
     running = { numbers, controller };
     let landed = false;
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
+      // Observe the reader's comparison without owning it. Claim rows only after this
+      // wait, so a disposed lane cannot pin the document's readiness index behind it.
+      await keep.quiet(controller.signal);
+      controller.signal.throwIfAborted();
+      if (!deps.isVisible()) {
         return;
       }
-      const answer = await deps.read(numbers, controller.signal);
+      deps.settle?.();
+      from = source;
+      const current = wanted();
+      const claimed = new Set(
+        index.claim(
+          from,
+          current.map((row) => row.number),
+        ),
+      );
+      reads = current.filter((row) => claimed.has(row.number));
+      numbers = reads.map((row) => row.number);
+      if (numbers.length === 0) {
+        return;
+      }
+      running = { numbers, controller };
+      const answer = await requests.readMetadata(
+        (signal) => deps.read(numbers, signal),
+        controller.signal,
+      );
       if (controller.signal.aborted || from !== source) {
         return;
       }

@@ -373,6 +373,7 @@ says why each check runs where it does.
 | `goldens and serial` | `make test-goldens`, then `make test-serial`, each in parts by `SHARD` | the same |
 | `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
+| `demo` | `make demo-check` and `make demo-audit`: every demo scenario checked offline through the vidtk submodule, and the packages vidtk runs audited ([Demo Videos](development.md#demo-videos)); the one job that checks out the submodule | every run |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
 | `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
 
@@ -413,12 +414,14 @@ failed, and the legs that passed stay as evidence.
 
 **Time limits and shards.** Each job’s `timeout-minutes` is about 1.5 times its measured
 90th percentile, with the measurement in a comment beside it.
-A limit that trips means a tier grew by half: split its job further, or make its slowest
-tests cheaper. The limit covers the job’s setup too, so each setup download that has
-stalled is bounded: `devtools/install_uv.sh` and `devtools/install_node.sh` fetch the
-pinned uv and Node with retries that end a stalled transfer, and put them where their
-setup actions look first, and `SEGMENT_DOWNLOAD_TIMEOUT_MINS` in a workflow’s `env`
-gives a cache restore a deadline, after which the job goes on as on a miss.
+When a job repeatedly reaches its limit, measure setup, test execution, and cleanup
+separately. Split a growing tier or make its slowest tests cheaper.
+Use recent job timings to set the limit with room for setup and cleanup.
+Each setup download that has stalled is bounded: `devtools/install_uv.sh` and
+`devtools/install_node.sh` fetch the pinned uv and Node with retries that end a stalled
+transfer, and put them where their setup actions look first, and
+`SEGMENT_DOWNLOAD_TIMEOUT_MINS` in a workflow’s `env` gives a cache restore a deadline,
+after which the job goes on as on a miss.
 A job that nears its limit while its sibling parts do not is uneven, not grown: the
 parts are dealt by the measured seconds in `devtools/shard_weights.json`, and
 `make shard-weights` rewrites that file from the newest green run of `main` as `gh`

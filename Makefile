@@ -42,6 +42,8 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
+	# vidtk, when its submodule is checked out (the `vidtk` target below).
+	$(if $(wildcard $(VIDTK_DIR)/package.json),$(MAKE) vidtk)
 
 hooks-install: install
 	npx --no-install lefthook install
@@ -467,6 +469,41 @@ build:
 	$(UV_RUN) python -m devtools.check_distribution
 
 verify: install lint-check test audit build
+
+# Demo videos, made by vidtk from explorations/gui-demo's scenarios. vidtk is a submodule
+# at vendor/vidtk until it is on npm (docs/development.md, "Demo Videos"). `vidtk` checks
+# it out if it is not, and builds it from its own committed lock with install scripts
+# off; it never moves a checkout that is there, so a fix made inside the submodule is
+# built as it stands. `install` runs it only when the submodule is checked out, so a CI
+# job or a worktree that never makes a demo fetches nothing. `demo-audit` audits the
+# packages vidtk runs, not its development tools (SUPPLY-CHAIN-SECURITY.md, "vidtk
+# Submodule").
+#   make demo-check
+#   make demo DEMO=quick-macos-frame
+#   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
+# `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
+# the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
+#   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
+VIDTK_DIR := vendor/vidtk
+DEMO ?=
+DEMO_FLAGS ?=
+DEMO_ARGS ?=
+.PHONY: vidtk demo demo-check demo-audit demo-prepare
+vidtk:
+	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
+	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
+
+demo-check: vidtk
+	node explorations/gui-demo/demo.mjs --check
+
+demo-audit: vidtk
+	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash $(CURDIR)/devtools/npm_audit.sh
+
+demo: vidtk
+	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-prepare: vidtk
+	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.

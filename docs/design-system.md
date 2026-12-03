@@ -236,6 +236,14 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
+The shell’s font preload follows the saved interface font set.
+Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+A preload fetches a face even when the selected CSS stack never uses it, so the shell
+reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
+The optional sidebar faces stay registered for a later in-page change to Clean.
+`test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
+head for default, Clean, System, and unrecognized preferences.
+
 ### Serif Is for Documents
 
 Rendered text is one of two things, and the dividing line is again what the text is:
@@ -1495,24 +1503,37 @@ the labels this replaced.
 It reads what a reader could see through the reader-message check’s extractor, so a
 console line or an error’s own text is not held to it.
 
-### External GitHub Links
+### Link Destination Icons
 
 An icon that identifies a link’s destination goes before its label in reading order.
-Keep the icon inline so the link’s text can wrap with the surrounding prose.
+The icon stays on the same line as the adjacent label text.
+The rest of the link wraps with the surrounding prose.
+Inline icons use their glyph’s natural width and a thin space beside the label.
+Link cards use the navigation row’s icon gap.
+A resolved file link, its tooltip, and the file’s navigation row use the same file-type
+glyph and theme-aware color.
+The icon is hidden from assistive technology, and the link keeps its authored label and
+navigation.
+
+The shared link decorator owns both kinds of inline icons.
+It groups the icon with the adjacent character and leaves the remaining label in the
+normal inline flow. The Chrome link-card test narrows a paragraph until the icon and
+first word move together and later words wrap.
+
+#### External GitHub Links
+
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
 The explicit **View on GitHub** action uses the GitHub brand mark even when its
 destination is a PR. Other PR references use their entity or state icon.
-The icon is hidden from assistive technology.
-The link keeps its label, focus behavior, and safe external navigation attributes.
+The link keeps its focus behavior and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
-sanitization.
-A link localized to a served file stays internal: it takes no mark, and its
-tooltip is the link card ([Tooltips on Links](#tooltips-on-links)). The decorator adds
-no metadata request, remote image or SVG fetch, observer, or document-wide scan.
+sanitization. The link card uses the same destination icon
+([Tooltips on Links](#tooltips-on-links)). The decorator adds no metadata request,
+remote image or SVG fetch, observer, or document-wide scan.
 It uses the existing on-demand SDK view bundle and app-owned icon markup; document
 sanitization keeps its allowlist.
 Rendered Markdown retains its existing enhancement budget; links beyond the admitted
@@ -2218,6 +2239,20 @@ What a notice, an empty state, or an error may say, and where the detail it leav
 goes, is the subject of [Reader Messages](design-system-messages.md): one statement in
 the reader’s terms and at most one remedy, never a commit list, an internal path, or an
 exception’s text.
+
+### Operational Status
+
+Navigation operations report their state in the shared status area below the scrollable
+list.
+The area uses the navigation’s text size and spacing and keeps pull request counts,
+freshness, and the rows in place.
+It appears while an operation needs attention and clears when that operation recovers or
+the reader changes scope.
+
+Use the shared delayed progress indicator when work takes time.
+Pair a failure with one available action in the same status area.
+The renderer owns the live announcement and keeps focus reachable when the action goes
+away. Content advisories keep the bordered notice beside the affected text or object.
 
 ### Continuing Partial Content
 
@@ -4937,13 +4972,13 @@ when Refresh stood in that toolbar.
   if the last one removed it, else added if the first one added it, else renamed or
   modified), and every member’s lines summed (`pull_change_sums.py`). The server
   accumulates them from the cache (`GET stack-change`); it never asks GitHub, fetches,
-  or runs Git. Totals a member’s list could not count, a binary file it listed, are
-  followed by the Diff summary’s muted “(estimated)”, and the accessible name says
-  “estimated” after the line’s words.
+  or runs Git. Some totals are estimates because a member’s list could not count lines
+  for a file. The tooltip gives the estimated totals and the accessible name says
+  “estimated”. The compact line gives its space to the counts.
   The line and its chevron are one unit that never wraps, laid out as a pull request’s
-  row’s lines and chevron are (`.github-pulls-change`): the chevron right after the
-  line, and where the row has no room the line gives way to an ellipsis, “(estimated)”
-  first, while “Stack Overview” and the chevron stay (the owner’s word of 2026-11-26).
+  row’s lines and chevron are (`.github-pulls-change`). The chevron follows the line.
+  Where the row has no room for the counts, an ellipsis stands in for them while “Stack
+  Overview” and the chevron stay.
   It is read for the stacks the list draws, one at a time when the browser is idle,
   within the lines’ own hourly cap, apart from the comparison warms’, and read again
   never on a timer but when what it is made of may have changed: when a member moves or
@@ -4991,7 +5026,8 @@ the page’s Diff summary lists, the same rows in the same order.
 `tests/dom/github-pulls-stack-lines-session.js` runs what each stack shows of its change
 line, and when it is read, against the production code on the route’s recorded answers,
 and mounts the panel to print a Stack Overview row waiting, with its line, with none,
-and with “(estimated)”, and each stack’s heading the same through every step.
+and with estimated totals.
+Each stack’s heading stays the same through every step.
 `tests/test_github_pulls_stack_lines_chrome.py` measures in headless Chrome, at every
 width down to the pane’s minimum in both themes, that nothing in a Stack Overview row
 but its chevron, which follows the line, or in its stack’s row moves when the line
@@ -6338,9 +6374,9 @@ files no family claims, each its own segment in its own place, so there is no on
 to point at. The bars draw again whenever the folder’s sums arrive, which a changed file
 sends. A segment under the pointer is replaced, and the browser enters its replacement;
 an entry outlives the draw and hears nothing, so the bars draw its hover again
-themselves. A legend rebuilt or emptied under the pointer lets go of the hover its entry
-held, because a removed element never hears the pointer leave, and the browser enters
-the rebuilt entry under the pointer.
+themselves. When the index refreshes with the same visible legend and population, the
+entry remains under the pointer and keeps its tooltip.
+A change to the legend entries or population releases the hover before replacing them.
 In a window too short for the tooltip under the legend, the shell flips it above the
 entry, onto the bars, where it can cover part of the segments it lifts; File Overview is
 the first panel, so that takes a window about 330 px tall or less.
@@ -6994,8 +7030,9 @@ without a browser.
 Under each main tab’s toolbar, a line or two says what the list below holds and how
 current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
 GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 pull requests · 12 open”, with a connection line for
-first load, incomplete results, and failures.
+ago”; and the Pulls count, “381 pull requests · 12 open”.
+Pulls operations use the separate [status area](#operational-status); incomplete results
+carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
 recipes, and the reader saw it: 13px text 6px under the Files filters, 13px text centred
 in the Commits slot, and 12px muted text with no space above it under the Pulls filters.
@@ -7004,8 +7041,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   ([Type Scale](#type-scale)), in regular weight and `--text` ink, line height
   `--nav-metadata-line-height`, and tabular numerals, so a count that grows while it is
   counted does not jitter.
-  A remark on the line above it, such as a filter’s count or a connection’s state or
-  remedy, adds `.nav-metadata-note`, which mutes it and changes nothing else.
+  A remark on the line above it, such as a filter’s count, adds `.nav-metadata-note`,
+  which mutes it and changes nothing else.
   Inside a line, spans carry only what they mean: the gitignored half is muted, an age
   is the [age primitive](#age), a repository name is `.repository-name`, and a count’s
   number is bold, `.summary-number`
@@ -7445,16 +7482,15 @@ makes such a link open here.
 
 | Link | Tooltip |
 | --- | --- |
-| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card**: what it opens, its title where known, and that it opens here |
-| Leaves for another site, in the same texts | The link card’s one line saying where it goes, “Opens example.com in a new tab”, with “in a new tab” only where the link opens one |
+| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card** shows the destination and its title or other metadata where available |
+| Leaves for another site, in the same texts | A readable destination URL such as `example.com/guide#installation` |
 | The app’s own chrome, whose text names what it opens (a Pulls row’s title, a crumb, a Files row) | None, as [Tooltips Add Information](#tooltips-add-information) says |
 
 An outside link has a card because its words do not say where it goes, and nothing else
 there does: the macOS app’s web view has no status bar to show its address, and the
 [External GitHub Links](#external-github-links) mark is only a GitHub address’s. The
-card names the host the address goes to, as the browser follows it from the page, so a
-link whose words or user name name another site still says which one it opens, and an
-in-app card’s “Opens here in Metabrowser” reads against it.
+card shows the actual host, port when present, and a readable path, query, and fragment.
+A long URL keeps its host and both ends of the rest of the address.
 An address the browser reads as one of the page’s own, such as `http:example.com` on an
 `http` page, leaves for no other site and has no such card.
 
@@ -7480,16 +7516,16 @@ tooltip does:
    A link to a tab or a changed file names it after the identity: “Pull request #12 ·
    Changes · docs/guide.md”.
 2. **Its title**, when the app knows it: a pull request’s title, a commit’s subject, a
-   stack’s top member’s title, drawn as every title is ([Titles](#titles)).
+   stack’s top member’s title, or a document’s nonblank `title` in front matter, drawn
+   as every title is ([Titles](#titles)).
 3. **The author’s title**, when the author gave the link one, in quotation marks, as the
    author’s words and never the app’s.
-4. **A detail**, in `.tip-detail`, when its data has one, and for each image inside the
-   link that the page did not load, “Image from” the address it would have loaded.
-5. **Where it opens**, in `.tip-detail`, always: “Opens here in Metabrowser”, or, for a
-   link to a branch, which opens whatever the page serves rather than what it named,
-   what that is: “Opens in the served working tree” on a folder’s page and “Opens at the
-   served revision” on a pin’s or a mirror’s; or, for a commit the Commits panel found
-   the repository lacks, “Not in this repository”.
+4. **A detail**, in `.tip-detail`, when its data has one.
+   A file link reports the same size and age as the file header, when available.
+   An image that did not load adds the address it would have loaded.
+5. **A revision or availability detail**, when relevant.
+   A branch link can open the served working tree or revision.
+   A missing commit can show “Not in this repository”.
    The words are `OPENS` in `static/link-previews.js`. Only a commit is ever called
    missing. A file’s or folder’s card says where it opens whether or not the page lists
    it, since nothing the page holds is every path a link can open: a served folder’s
@@ -7497,16 +7533,17 @@ tooltip does:
    still opens, and a pin’s lists no folder, though a link with no closing slash can
    name one (`knownPath` in `static/link-preview-providers.js`).
 
-A line that is the link’s own text, in any case and spacing, or a line above it, is left
-out: a card never says its link’s words again, as a Files row’s tooltip leaves out the
-row’s name. The first line the card keeps leads with the object’s mark, so a card whose
-identity is its link’s text still shows its state.
+File cards always show the full path relative to the served root, followed by the
+front-matter title when one is available.
+Other cards leave out a line that repeats the link’s own text, in any case and spacing,
+or a line above it. The first line the card keeps leads with the object’s mark.
 A card that quotes its author keeps its identity first even then, so the author’s words
 never stand where the app says what the link opens.
 
-**An outside link’s card** is one line in the tooltip’s own ink, where it goes, then its
-author’s title, quoted, and no mark: its object is another site’s, of which the app
-knows nothing more.
+**An outside link’s card** shows the destination with its host in bold.
+It uses the same destination mark that accompanies the link in the text, or the
+external-link arrow.
+The author’s title follows when supplied.
 
 **The mark** is the [icon catalog](design-system-icons.md#git-and-github-objects)’s for
 the object: a pull request’s state glyph only where its data gives the state, and the
@@ -7519,14 +7556,14 @@ ends in `/` and a commit is its ID, as the catalog draws neither.
 `title`, an in-app link’s or an outside link’s, and so can an image inside it, as
 `[![d](d.png "Its title")](x.md)` writes one.
 The surface that registers the link takes every title off the link and what it holds,
-and hands the link’s own, or else the image’s, to the card, which quotes it on its own
-line after the identity and the object’s title, and never twice.
-A title is also what assistive technology reads of a link, its name where nothing else
-names it and otherwise its description, so the titles leave through the SDK alone
-(`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the card’s for it: as
-the link’s `aria-label` where it has no words, `aria-label`, or image `alt` of its own,
-and otherwise as its `aria-description`, unless that says its name again, never in place
-of one the link already has.
+and hands the link’s own, or else the image’s, to the card.
+For destinations other than files, the card can quote this hint after the identity and
+the object’s title. A title is also what assistive technology reads of a link, its name
+where nothing else names it and otherwise its description, so the titles leave through
+the SDK alone (`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the
+card’s for it: as the link’s `aria-label` where it has no words, `aria-label`, or image
+`alt` of its own, and otherwise as its `aria-description`, unless that says its name
+again, never in place of one the link already has.
 When an image’s title supplies its accessible name, that name stays on the image as
 `aria-label`. Wherever the link’s card ends, when it is forgotten, its text disposed, a
 later registration gives it none, or the card’s code does not load, the SDK gives back
@@ -7543,10 +7580,12 @@ changes nothing.
 tooltip’s own appear delay, `TOOLTIP_APPEAR_DELAY` in `static/app.js`. Once the pointer
 has rested for the tree’s own hover delay (`INTENT_MS` in `static/link-previews.js`,
 equal to app.js’s `FILE_PREFETCH_HOVER_DELAY_MS`), the card’s data is read and what the
-link opens is prefetched, from reads the app already makes for that object, all from its
-caches.
-A title that arrives while the tooltip still waits is shown with it, on the delay
-the rest began; one that arrives after the card is up is its provider’s to keep
+link opens is prefetched.
+Providers use local metadata and repository caches for these reads.
+File cards start the tooltip’s appear delay at intent so that file metadata can arrive
+during the delay. The card still shows the destination if the metadata takes longer.
+A title that arrives while the tooltip still waits is shown with it, on the delay the
+rest began; one that arrives after the card is up is its provider’s to keep
 ([A Tooltip Holds Still](#a-tooltip-holds-still)). The card’s registry keeps no answer:
 each provider keeps what it reads for as long as that stays true, reads again what
 failed or was not yet known, and says what it keeps as the pointer arrives, so a card
@@ -8510,18 +8549,21 @@ The new catalog row still appears with its regular controls and selection behavi
 ### Regions Keep Their Boxes
 
 Every region’s box is decided by the first paint and does not depend on data that
-arrives later, except a navigation toolbar in a pane too narrow for it (below), because
-chrome that comes and goes moves the content beside or below it
+arrives later, except a navigation toolbar in a pane too narrow for it (below) and the
+scoped [operational footer](#operational-status), because chrome that comes and goes
+moves the content beside or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
+The operational footer appears only while an action needs attention and resizes the list
+viewport; its header and count metadata stay fixed.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
 own toolbar at one height while each is one line (the Files filters, the Commits tally,
 the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
 gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s status and connection lines and its age
-column, the Files totals’ ignored line, which a folder with nothing ignored does not
-have ([Navigation Metadata Line](#navigation-metadata-line)), and the pull request
-header’s rows, but for a labels row a pull request with no labels does not have
+every file, a run badge’s width, the Pulls tab’s count line and its age column, the
+Files totals’ ignored line, which a folder with nothing ignored does not have
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
+rows, but for a labels row a pull request with no labels does not have
 ([Layout](#layout)). In a pane too narrow for a toolbar’s controls the toolbar wraps
 instead of cutting them ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the
 slot is as tall as the lines of the toolbar in front.
@@ -8693,8 +8735,8 @@ their breathing is paint alone and nothing marks them busy.
   and lifts toward full ink instead.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
-  tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows in view whose own data GitHub is being read for.
+  tree’s folder and file names, the Pulls operational status, and the titles of the rows
+  in view whose own data GitHub is being read for.
   A record the background prefetch reads ahead of the reader is a refresh the clock asks
   for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a

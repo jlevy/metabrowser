@@ -25,9 +25,9 @@ class _FakeQuery:
         return self._params.get(key, default)
 
 
-def _api_file(path: str) -> dict[str, Any]:
+def _api_file(path: str, **params: str) -> dict[str, Any]:
     request = Mock(spec=["query_params", "headers"])
-    request.query_params = _FakeQuery({"path": path})
+    request.query_params = _FakeQuery({"path": path, **params})
     request.headers = {}
     response = asyncio.run(server.api_file(request))
     payload = bytes(response.body)
@@ -76,3 +76,31 @@ def test_api_file_omits_frontmatter_for_non_md(tmp_path: Path) -> None:
     txt.write_text("plain text\n")
     result = _api_file("notes.txt")
     assert "frontmatter" not in result
+
+
+@pytest.mark.parametrize(
+    ("body", "title"),
+    [
+        (
+            '---\ntitle: "  A document title  "\nprivate_field: value\n---\n# Heading\n',
+            "A document title",
+        ),
+        ("# Heading without front matter\n", None),
+        ("---\nauthor: Someone\n---\n# Heading\n", None),
+        ('---\ntitle: "  "\n---\n', None),
+        ("---\ntitle: [not, a, string]\n---\n", None),
+    ],
+)
+def test_file_link_metadata_uses_only_a_frontmatter_title(
+    tmp_path: Path, body: str, title: str | None
+) -> None:
+    server._set_root_dir(tmp_path)
+    path = tmp_path / "document.md"
+    path.write_text(body, encoding="utf-8")
+    expected: dict[str, int | float | str] = {
+        "size": path.stat().st_size,
+        "mtime": path.stat().st_mtime,
+    }
+    if title is not None:
+        expected["title"] = title
+    assert _api_file(path.name, metadata="1") == expected

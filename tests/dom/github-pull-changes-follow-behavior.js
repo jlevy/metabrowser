@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production page, mounted in a pane with a history entry: Changes follows a moved head,
 // and what joins that to the reader's place and to the entry's memory, and Docs, which
 // draws the same comparison, does the same.
@@ -116,7 +117,7 @@ async function run() {
   );
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const mounted = [];
   /** Each comparison a diff was drawn with, as the view was given it. */
   const drawn = [];

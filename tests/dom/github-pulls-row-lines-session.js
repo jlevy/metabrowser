@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: each Pulls row's run and last line (mb-d0a3, mb-lqkb, mb-pw8t,
 // mb-rb3n): the title, the place, the number, and the author, then the lines the pull request
 // changes, its brief change line of its line totals alone, with the chevron for its changed
@@ -347,8 +348,10 @@ const SHOWN = [106, 105, 104, 103];
  *
  * @param {{additions: number | null, deletions: number | null}[] | null} [totals]
  */
-async function rowStory(lines, totals = null) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+async function rowStory(lines, totals = null, timeoutCase = false) {
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const rowSummaries = recordedRows("summed");
   // A comparison already has its measured size when the navigation reads its totals.
   rowSummaries.set(106, {
@@ -404,8 +407,21 @@ async function rowStory(lines, totals = null) {
   // would. A tree of changed files polls its own list too, so a timer is told by the stack
   // that set it, the list's `scheduleNext` in pulls-panel.js.
   const timers = [];
+  const deadlines = [];
+  let stalled = null;
   const globals = {
     document,
+    ...(timeoutCase
+      ? {
+          AbortSignal: class extends AbortSignal {
+            static timeout(ms) {
+              const controller = new AbortController();
+              deadlines.push({ ms, controller });
+              return controller.signal;
+            }
+          },
+        }
+      : {}),
     window: {
       addEventListener() {},
       setTimeout: (callback) => {
@@ -433,9 +449,17 @@ async function rowStory(lines, totals = null) {
       observe() {}
       disconnect() {}
     },
-    fetch(route) {
+    fetch(route, options) {
       if (route.startsWith(`${ROUTE}?`)) {
         requests.push(route);
+        if (timeoutCase) {
+          stalled = { deadline: deadlines.at(-1), signal: options.signal };
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+              once: true,
+            });
+          });
+        }
         const numbers = new URL(route, "http://x").searchParams.get("numbers").split(",");
         const answer = answerFor(rowSummaries, numbers.map(Number));
         return respond(answer.body, answer.status);
@@ -682,6 +706,25 @@ async function rowStory(lines, totals = null) {
       "the placeholder is one node across paints, so its quiet period and pulse run once",
     );
     await runIdle();
+    if (timeoutCase) {
+      assert.ok(stalled?.deadline, "the row summary has a deadline");
+      assert.equal(lineOf(106).childNodes[0], pendingBefore, "active work keeps its placeholder");
+      stalled.deadline.controller.abort(new DOMException("summary deadline", "TimeoutError"));
+      await paint();
+      for (const number of SHOWN) {
+        assert.equal(lineOf(number).childNodes.length, 0, `#${number}'s failed read stops waiting`);
+      }
+      const asked = requests.length;
+      await runIdle();
+      assert.equal(requests.length, asked, "the existing failure backoff holds");
+      handle.dispose();
+      restore();
+      return {
+        deadlineMs: stalled.deadline.ms,
+        timedOutPlaceholdersCleared: SHOWN.length,
+        retryWaits: true,
+      };
+    }
     const arrived = rowsDrawn();
     if (totals !== null) {
       // Each row draws the component built with its zero totals left out, after the dot
@@ -1022,7 +1065,9 @@ const span = (numbers) =>
  * @param {"measured" | "unmeasured"} idleAfter
  */
 async function windowStory(idleAfter) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const PANE_PX = 600;
   // A closed row whose run is two lines, as most are at 380 px: the 2 px pad, two 19.5 px
   // lines, and 20 px of last line (`ROW_ESTIMATE_PX` in pulls-panel.js).
@@ -1275,8 +1320,12 @@ async function windowStory(idleAfter) {
 }
 
 (async () => {
-  const lines = await import(pathToFileURL(path.join(GITHUB, "row-lines.js")).href);
-  const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
+  const lines = await import(pathToFileURL(path.join(GITHUB, "row-lines.js")).href).then(
+    withOperationalRequests,
+  );
+  const prefetch = await import(
+    pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+  ).then(withOperationalRequests);
   const lane = await laneStory(lines, prefetch);
   // Every step: a row waits only while a read of it is coming, or its list is being listed.
   for (const step of lane) {
@@ -1294,6 +1343,9 @@ async function windowStory(idleAfter) {
     }
   }
   const row = await rowStory(lines);
+  lines.documentRowLines.clear();
+  prefetch.documentComparisons.clear();
+  const timeouts = await rowStory(lines, null, true);
   // Each story of the zero and unknown totals mounts the panel afresh: nothing it is shown
   // was read before in the document.
   const totals = [];
@@ -1421,6 +1473,10 @@ async function windowStory(idleAfter) {
     "the row's line steps come first",
   );
   const part = process.argv[2];
+  if (part === "timeouts") {
+    process.stdout.write(`${JSON.stringify({ timeouts, invariants: true }, null, 2)}\n`);
+    return;
+  }
   const printed =
     part === "lane"
       ? { lane }
