@@ -1,0 +1,16 @@
+base:
+  assignee: null
+  description_hash: sha256v7:3a8eec8b6b9584332e1ccd2cf1c8951ec6cd6fe177b75ca8b5ac3a030b8c967a
+  labels:
+    - linear
+  priority: 2
+  status: in_progress
+  title: CLI-first installation and GitHub onboarding
+bead_id: is-01m8z035mt0h2c1tv5q9zaswgt
+external_id: b6524a8d-5567-4ec2-a55a-4cbb6cd4fd16
+external_key: OS-641
+external_url: https://linear.app/finterm-ai/issue/OS-641/cli-first-installation-and-github-onboarding
+remote_updated_at: 2026-12-03T22:24:49.597Z
+state: linked
+synced_at: 2026-12-03T22:24:49.935Z
+type: lk

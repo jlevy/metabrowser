@@ -1,0 +1,21 @@
+base:
+  assignee: null
+  description_hash: sha256v7:ae6b3ce327cf2fae719b8260e47a919a655e7778660a97a666baf246375091c4
+  labels:
+    - release
+    - linear
+    - Improvement
+  priority: 1
+  slot: in_progress
+  status: in_progress
+  title: Release Metabrowser CLI 0.17.0
+bead_id: is-01m8yztqrq5p96cqbd8e4pjz1v
+external_id: d66f2a6c-c1af-469c-82b3-079fe1b0340d
+external_key: OS-640
+external_url: https://linear.app/finterm-ai/issue/OS-640/release-metabrowser-cli-0170
+refinement_slot: in_progress
+refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
+remote_updated_at: 2026-12-03T22:24:46.505Z
+state: linked
+synced_at: 2026-12-03T22:24:46.856Z
+type: lk
