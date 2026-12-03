@@ -28,6 +28,9 @@ SET = "0123456789ab"
 NAME = "metabrowser-demo"
 MEMBERS = {"webp": 5, "gif": 7, "png": 3, "mp4": 11, "json": 2}
 FILES = {f"{NAME}-{SET}.{ext}": size for ext, size in MEMBERS.items()}
+# One `demo.mjs` run against the stand-ins took at most 0.8 s locally (2026-12-03), and
+# the bound stays under tests/test_suite_gates.py's MAX_INNER_BOUND_S.
+RUN_TIMEOUT_S = 30
 
 # A stand-in vidtk: `prepare` writes the set and answers as vidtk does; `check` exits
 # with FAKE_CHECK_STATUS; `embed --write` marks the README; `referenced` answers with
@@ -161,7 +164,7 @@ def demo(tmp_path: Path) -> Callable[..., tuple[subprocess.CompletedProcess[str]
             cwd=repo,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=RUN_TIMEOUT_S,
             check=False,
             env={
                 **os.environ,
