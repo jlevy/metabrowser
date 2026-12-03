@@ -1,5 +1,5 @@
 // Mermaid diagrams drawn in headless Chrome against a live `metab` (the Mermaid plan,
-// docs/project/specs/active/plan-2026-08-21-mermaid-diagram-rendering.md).
+// docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md).
 //
 // Usage: node markdown-diagrams-chrome.mjs METAB ROOT PORT STATE_DIR, with CHROME_BIN set,
 // and CHROME_PROFILES naming where Chrome's profile goes (tests/dom/chrome-session.mjs).

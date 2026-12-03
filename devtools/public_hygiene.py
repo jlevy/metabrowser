@@ -18,7 +18,7 @@ SKIP_ROOTS = (
     ROOT / ".tbd" / "docs",
     # Machine-generated issue exports used by tbd sync-failure recovery.
     ROOT / ".tbd" / "workspaces",
-    # The vidtk submodule (docs/development.md, "Demo Videos"): another repository, with
+    # The vidtk submodule (docs/dev-workflow.md, "Demo Videos"): another repository, with
     # its own checks, that neither distribution includes. Git also refuses `check-ignore`
     # on a path inside a submodule, which would end the scan's ignore filtering for every
     # path in the same batch.
@@ -112,6 +112,9 @@ STALE_IMPLEMENTATION_MARKER_PATTERN = re.compile(
 
 def _is_implementation_source(source: str) -> bool:
     normalized = source.replace("\\", "/").lstrip("./")
+    if normalized.startswith("metabrowser/docs/"):
+        # The wheel installs these manuals from the repository's docs directory.
+        return False
     if normalized.endswith("tests/test_public_hygiene.py"):
         # This test module contains the marker strings as deliberate fixtures.
         return False

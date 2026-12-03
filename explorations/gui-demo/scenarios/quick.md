@@ -4,7 +4,7 @@
 # The research brief's first scenario, with the holds a 20 to 40 s video needs and the
 # changes gui-demo's spike found necessary (../README.md, "Research Record").
 #
-# Every key is in docs/keyboard-shortcuts.md, and a letter means its key pressed alone.
+# Every key is in docs/reference-keyboard-shortcuts.md, and a letter means its key pressed alone.
 # Every target and wait is a name in targets.yaml. `hold` is the only timed pause.
 # The keys are vidtk's scenario envelope (`vidtk schema`): its settings at the top level,
 # and the page, target map, and steps beside them.
@@ -28,7 +28,7 @@ video:
   still: { at: 0 }
 # How `make demo-prepare` names the README demo's set: the release assets
 # `metabrowser-demo-<set id>.{webp,gif,png,mp4,json}`, and vidtk's default declaration for
-# that name, `docs/demos/metabrowser-demo.json` (docs/development.md, "Publishing a Demo
+# that name, `docs/demos/metabrowser-demo.json` (docs/dev-workflow.md, "Publishing a Demo
 # From a Release"). The image's alt text is the title.
 publish: { name: metabrowser-demo }
 window: { width: 1200, height: 820, theme: light }
@@ -84,10 +84,10 @@ steps:
     zoom: { to: palette.dialog, scale: 1.4 }
     hold: 0.3
   - type: browsing-hist
-    wait: palette.searched(browsing-history.md)
+    wait: palette.searched(reference-git-history.md)
     hold: 0.7
   - key: Enter
-    wait: preview.shows(docs/browsing-history.md)
+    wait: preview.shows(docs/reference-git-history.md)
     zoom: out
     hold: 1.2
   # P lands on the top pull request, so the pane shows a page, not a prompt to choose one.
@@ -152,8 +152,8 @@ Edit only the YAML between the `---` lines; vidtk never reads this text.
   Add or remove steps freely.
   `vidtk schema` prints every field, and [the adapter’s README](../README.md) says how
   this repository uses them.
-- Every key used is in `docs/keyboard-shortcuts.md`, and a letter means that key pressed
-  alone.
+- Every key used is in `docs/reference-keyboard-shortcuts.md`, and a letter means that
+  key pressed alone.
 - Every target and wait is a name in [targets.yaml](targets.yaml).
   If the interface changed and a selector broke, fix it there, not here.
 - `hold` is the only timed pause.

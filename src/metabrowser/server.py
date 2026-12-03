@@ -751,7 +751,7 @@ def _sniff_text_body(target: Path) -> tuple[bool, bytes | None]:
 
 # Defaults live in settings.py, which is also what the client reads, so the
 # chunk size cannot drift between the two planes. See
-# docs/large-content-rendering.md for the measurements behind them.
+# docs/arch-large-content-rendering.md for the measurements behind them.
 _TEXT_PREVIEW_CHUNK_BYTES = int(
     os.environ.get("METABROWSER_TEXT_PREVIEW_BYTES", str(TEXT_PREVIEW_CHUNK_BYTES))
 )
@@ -3522,7 +3522,7 @@ async def api_rollup(request: Request) -> Response:
     compact file's path as its folder's path, a `/`, and its name, which a Git
     pin's wire paths are not, so a pin always answers `json`. The shapes are
     `RollupDirNode` and `RollupCompactFile` in `wire_models.py`, and the folder
-    aggregate helpers in `docs/plugins.md` describe them. A Git pin answers from
+    aggregate helpers in `docs/plugin-sdk-reference.md` describe them. A Git pin answers from
     recursive blob names and sizes and omits mtime.
     """
 

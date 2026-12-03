@@ -8,7 +8,7 @@ addressed: kinds, views, data formats, the browser URL grammar, and an index of 
 Each route’s contract lives in the layer document the index names.
 The tables that bind every route and user-visible behavior to `metab` evidence are in
 the [Parity Registry](arch-parity-registry.md), and
-[Architecture](../../architecture.md) maps the layers behind them.
+[Architecture](../../metabrowser-architecture.md) maps the layers behind them.
 
 ## The Four Layers
 
@@ -63,13 +63,13 @@ route-backed selections of `cli/show_cli.py` register them.
 | `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records` |
 | `agent-thread` | A compressed Codex rollout, `sessions/**/rollout-*.jsonl.zst`, claimed by its path | Session `E`, Log `V` | `agents/session` and `agents/records`, by the file’s path; the thread’s history store stands in for the unreadable rollout |
 | `unknown-jsonl` | Other `.jsonl` | Log `V`, Raw JSON `S` | File envelope |
-| `event-log` | A `.jsonl` file named `events-*.jsonl`, in a served folder (`path_glob`; a Git blob of that name is generic JSONL) | Timeline `V`, Latency `L`, By kind `B`, Errors `E`, Raw JSON `S` | File envelope and the `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors` hooks over one segment of [the event log](../../realtime-debugging.md#event-log) |
+| `event-log` | A `.jsonl` file named `events-*.jsonl`, in a served folder (`path_glob`; a Git blob of that name is generic JSONL) | Timeline `V`, Latency `L`, By kind `B`, Errors `E`, Raw JSON `S` | File envelope and the `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors` hooks over one segment of [the event log](../../dev-realtime-debugging.md#event-log) |
 | `image` | Browser image extensions | Image | File envelope; raw asset |
-| `pdf` | A file that starts with `%PDF-` and would otherwise be binary (`magic`), whatever its name, and any `.pdf` | PDF | File envelope; the raw asset in the browser’s own viewer, with Open (in the macOS app), Download, and Open in new tab, and the first page behind it while it loads; a diff’s binary `.pdf` change, and a Markdown document’s embed of a `.pdf`, show the first-page card instead of a viewer, the document’s with a link to the PDF’s view. The first page is a PNG the server draws: `/api/plugin/pdf/preview` (by `path`, or a blob by `oid`) and `/api/plugin/pdf/preview-image` ([PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)) |
+| `pdf` | A file that starts with `%PDF-` and would otherwise be binary (`magic`), whatever its name, and any `.pdf` | PDF | File envelope; the raw asset in the browser’s own viewer, with Open (in the macOS app), Download, and Open in new tab, and the first page behind it while it loads; a diff’s binary `.pdf` change, and a Markdown document’s embed of a `.pdf`, show the first-page card instead of a viewer, the document’s with a link to the PDF’s view. The first page is a PNG the server draws: `/api/plugin/pdf/preview` (by `path`, or a blob by `oid`) and `/api/plugin/pdf/preview-image` ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)) |
 | `sqlite` | A file that would be `binary` and starts with `SQLite format 3\0` (a `magic` rule), whatever its name | Info | The `sqlite/info` hook: the database as a reader process read it ([Reading SQLite Databases](arch-plugin-system.md#reading-sqlite-databases)) |
 | `binary` | Non-text files | Bytes | The `binary/chunk` hook’s bounded byte windows |
 | `comparison` | No file; the Commits tab selects it for `/commit/<rev>[/<inner>]` | The `diff` kind’s views | `diff/comparison` document in File Diff Format |
-| `pull-request` | No file; the shell selects it for `/pull/<n>[/files[/<path>] or /checks]` | Pull request, which draws its own Conversation `C`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names; beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-github-pull-requests.md#operational-status)) |
+| `pull-request` | No file; the shell selects it for `/pull/<n>[/files[/<path>] or /checks]` | Pull request, which draws its own Conversation `C`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names; beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
 | `pull-stack` | No file; the shell selects it for `/stack/<n>[/guided, /docs, or /changes[/<path>]]` | Stack, which draws its own Diff summary in its header and its own Guided Review, Docs, and Changes tabs | `github/stack` envelope, the `github/stack-comparison` document it names, the `github/guided-review` answer by `stack`, and the `github/pull-statuses` answer for its open members, whose readiness ends their rows |
 | `pull-request-list` | No file; the Pulls tab mounts it, and the pane at `/pulls` | Pull requests | `github/pulls` envelope, and the `github/pull-statuses` answer for the open rows it draws, each row’s readiness; a stack menu’s members on a pull request’s page read it too |
 
@@ -162,11 +162,11 @@ the last column names.
 | `/view/<container>/<inner>` | One entry inside a container file | A container’s address, then a path within it | [Plugin System](arch-plugin-system.md) |
 | `/commit/<rev>` | A commit’s change set against its first parent | A full commit ID; the page refuses anything else as `revision_not_full` | [Git](arch-git.md) |
 | `/commit/<rev>/<inner>` | One file’s diff in that change set | A commit ID, then a path; the Commits tab restores the commit, not yet the file | [Git](arch-git.md) |
-| `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/docs`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | A pull request’s front page (Guided Review when its description carries a guide, Conversation otherwise), or its Conversation, Docs, Changes, Guided Review, or Checks tab | A pull-request number, then a tab | [GitHub Pull Requests](arch-github-pull-requests.md) |
-| `/pull/<n>/files/<path>` | Changes, at one changed file | A number, then a path in its comparison, never looked up on disk | [GitHub Pull Requests](arch-github-pull-requests.md) |
-| `/pulls` | A repository’s pull requests, with none selected | None; `?state=` names the filter | [GitHub Pull Requests](arch-github-pull-requests.md) |
-| `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes` | A native stack’s front page (Guided Review when a member’s description carries the stack’s guide, Changes otherwise), or its Guided Review, Docs, or Changes tab | GitHub’s stack number, then a tab | [GitHub Pull Requests](arch-github-pull-requests.md#the-stack-page) |
-| `/stack/<n>/changes/<path>` | Changes, at one file of the stack’s comparison | A number, then a path in that comparison, never looked up on disk | [GitHub Pull Requests](arch-github-pull-requests.md#the-stack-page) |
+| `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/docs`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | A pull request’s front page (Guided Review when its description carries a guide, Conversation otherwise), or its Conversation, Docs, Changes, Guided Review, or Checks tab | A pull-request number, then a tab | [GitHub Pull Requests](arch-plugin-github.md) |
+| `/pull/<n>/files/<path>` | Changes, at one changed file | A number, then a path in its comparison, never looked up on disk | [GitHub Pull Requests](arch-plugin-github.md) |
+| `/pulls` | A repository’s pull requests, with none selected | None; `?state=` names the filter | [GitHub Pull Requests](arch-plugin-github.md) |
+| `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes` | A native stack’s front page (Guided Review when a member’s description carries the stack’s guide, Changes otherwise), or its Guided Review, Docs, or Changes tab | GitHub’s stack number, then a tab | [GitHub Pull Requests](arch-plugin-github.md#the-stack-page) |
+| `/stack/<n>/changes/<path>` | Changes, at one file of the stack’s comparison | A number, then a path in that comparison, never looked up on disk | [GitHub Pull Requests](arch-plugin-github.md#the-stack-page) |
 | `/compare/<base>..<head>[/<inner>]` | An explicit comparison, `...` for the merge base | Two revisions, then a path | Planned, not built |
 
 A revision is not a path in the served tree, so it gets its own route rather than a
@@ -202,7 +202,7 @@ keeps one invariant: removing every `_mb_` key from a URL yields that content’
 canonical URL. Viewer-owned settings such as theme stay out of links; reserved keys are
 sorted and never dropped for matching a default; and an unrecognized `_mb_` key is a
 visible diagnostic. The first entries are mapped in the
-[Markdown navigation extensions plan](../specs/active/plan-2026-08-13-markdown-navigation-extensions.md).
+[Markdown navigation extensions plan](../specs/paused/plan-2026-08-13-markdown-navigation-extensions.md).
 
 ## Data Routes
 
@@ -225,9 +225,9 @@ counts is missing here; the asset routes are not counted.
 | `/api/events/watch` | A file watch registered on one `/api/events` connection, whose changes arrive there as `file.changed` | [Live Delivery](arch-live-delivery.md#file-watches) |
 | `/api/stream`, `/api/activity` | The live tail of a JSONL file, and the files being written now | [Live Delivery](arch-live-delivery.md) |
 | `/api/diagnostics/pending-tallies` | `POST`: a client’s pending-tally warning, matched with server state | [Live Delivery](arch-live-delivery.md) |
-| `/api/event-log` | Where the structured event log is, its segments, and its records filtered by kind, outcome, cause, span, client (a request’s, or a page’s and every request it sent), and duration, with the spans this process has open (`event_log_route.py`) | [Real-Time Debugging](../../realtime-debugging.md#event-log) |
-| `/api/event-log/failures` | The failures in the event log since a moment, an hour ago by default, grouped by cause, with the addresses that failed, the latest message, links to their records, and the latest failed connectivity probe; a page’s own reports of failure listed apart, under `page_reports` (`event_log_route.py`) | [Real-Time Debugging](../../realtime-debugging.md#github-failures) |
-| `/api/event-log/client` | `POST`: what a page saw, its slow and pending requests, frozen frames, and waits still running at the late threshold, checked, bounded, redacted, and written as `browser` records under the page’s client ID (`event_log_reports.py`, sent by `static/event-reports.js`) | [Real-Time Debugging](../../realtime-debugging.md#what-the-page-reports) |
+| `/api/event-log` | Where the structured event log is, its segments, and its records filtered by kind, outcome, cause, span, client (a request’s, or a page’s and every request it sent), and duration, with the spans this process has open (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#event-log) |
+| `/api/event-log/failures` | The failures in the event log since a moment, an hour ago by default, grouped by cause, with the addresses that failed, the latest message, links to their records, and the latest failed connectivity probe; a page’s own reports of failure listed apart, under `page_reports` (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#github-failures) |
+| `/api/event-log/client` | `POST`: what a page saw, its slow and pending requests, frozen frames, and waits still running at the late threshold, checked, bounded, redacted, and written as `browser` records under the page’s client ID (`event_log_reports.py`, sent by `static/event-reports.js`) | [Real-Time Debugging](../../dev-realtime-debugging.md#what-the-page-reports) |
 | `/api/git/repo`, `/api/git/refs`, `/api/git/summary`, `/api/git/log`, `/api/git/commit/<rev>`, `/api/git/commit-markdown/<rev>`, `/api/git/commit-size/<rev>` | Read-only history for the Commits tab, of the revision the Files tab shows: a folder’s working tree’s own, and a checkout revision’s or a mirror pin’s commit’s; a commit’s size as Git pushes it and as a patch (`git/change_size.py`) | [Git](arch-git.md), [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout) |
 | `/api/source/status`, `/api/source/refs`, `/api/source/pin` | What the server serves; the served root’s branches and tags, a mirror’s or a repository folder’s, with a checkout’s remote-tracking branches, each with its commit’s full ID and committer date, and a checkout’s working tree by its folder and where its `HEAD` is, which `kind=working_tree` answers alone with no Git process, and the pull requests each branch is the head of, as its provider has cached them, which the filter finds a branch by too; for a repository folder that keeps a store of its origin, that store’s state (`origin`) and the origin’s branches and tags from it; and switching its view: a mirror’s pin, or a checkout between a revision and its working tree. `metab PATH --ref NAME` starts a checkout on a revision, so every route that answers a pin answers a checkout’s revision from a terminal | [Source Sessions and Pins](arch-source-sessions-and-pins.md), [Open Modes](arch-open-modes.md) |
 | `/api/identity` | What the served subject is called, for a window’s title, which of three kinds of root it is (`folder`, `git`, or `mirror`) and the sentence for the mark that names it, and the GitHub repository it belongs to (`root_identity.py`) | [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
@@ -242,17 +242,17 @@ Plugin hooks currently registered: `diff/document`, `diff/children`, and
 `fsqlite/schema`, and `fsqlite/children` (an fsqlite store, above); `binary/chunk`,
 `structured/parsed`, and `agents/charts` ([Plugin System](arch-plugin-system.md));
 `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
-([Real-Time Debugging](../../realtime-debugging.md#browsing-the-log)); `agents/catalog`,
-`agents/sessions`, `agents/session`, `agents/records`, and `agents/live`, the catalog of
-Claude Code and Codex sessions under a served folder ([Agent Catalog](#agent-catalog));
-`table/tables`, `table/schema`, `table/rows`, `table/record`, and `table/card`
-([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection`, which
-reports a served folder’s index state and contract tables; `sqlite/info`,
-`sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and Schema views and
-its tables as container children
+([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
+`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
+`agents/live`, the catalog of Claude Code and Codex sessions under a served folder
+([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`, `table/rows`,
+`table/record`, and `table/card` ([Table Sources](arch-plugin-system.md#table-sources));
+`softschema/collection`, which reports a served folder’s index state and contract
+tables; `sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info
+and Schema views and its tables as container children
 ([Navigation Containers](arch-plugin-system.md#navigation-containers)); `pdf/preview`
 and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
-([PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
+([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
 `github/pull`, `github/pull-refresh`, `github/pull-cores-prepare`,
 `github/pull-comparison`, `github/pull-image`, `github/pull-rendered-diff` (a changed
 file’s rendered projection; for Markdown, in Full, in Concise, or a range of its blocks,
@@ -263,7 +263,7 @@ by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
 `github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
 `github/cache-clear`, `github/status`, and `github/gh-requests`, what the event log says
-the servers asked of GitHub ([GitHub Pull Requests](arch-github-pull-requests.md)).
+the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 
 ## Agent Catalog
 
@@ -323,7 +323,9 @@ a stub for each and imports the module the first time its view is shown, because
 plugin’s own assets load for every folder page.
 What the browser owns is in `session-list-state.js` (filters, sort, and paging),
 `poller.js` (when a page asks again), and `home-model.js` (what the home derives), each
-pinned browserlessly by `tests/dom/agents-views-session.js`.
+pinned browserlessly by `tests/dom/agents-views-session.js`. The
+[Agent Session Interface](arch-plugin-agents.md) covers how the overview, session list,
+and session views present the catalog data.
 
 ## Adding Something
 

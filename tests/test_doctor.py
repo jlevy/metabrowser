@@ -642,7 +642,7 @@ def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_director
     assert "same launch environment" in details["scope"]
     assert "warning" in details["exit status"] and "problem" in details["exit status"]
     assert "paths" in details["agent handoff"] and "token values" in details["agent handoff"]
-    assert details["documentation"].endswith("docs/installation.md#diagnose-your-setup")
+    assert details["documentation"].endswith("docs/guide-installation.md#diagnose-your-setup")
 
 
 @pytest.mark.parametrize("module", ["metabrowser.server", "metabrowser.cli.main"])

@@ -1,5 +1,5 @@
 // Hiding the navigation pane: the chevron on the shortcut strip's row at the main page's
-// foot, and `\` (docs/keyboard-shortcuts.md), close the pane and open it again. app.js
+// foot, and `\` (docs/reference-keyboard-shortcuts.md), close the pane and open it again. app.js
 // (`alignNavCollapseButton`) and the stylesheet (`.nav-collapse-toggle`) place the
 // chevron, so nothing here measures it.
 //

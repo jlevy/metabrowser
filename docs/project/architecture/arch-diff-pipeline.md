@@ -13,7 +13,8 @@ and anchoring a patch file to a repository, in the
 [File Diff Format v1](file-diff-format/file-diff-format.md) defines what a comparison
 document is. This document covers where documents come from, how much of one is sent and
 drawn at a time, what is kept, and the rendered view of a Markdown, YAML, or JSON
-change.
+change. The [Diff Interface](arch-plugin-diff-interface.md) covers the change summaries,
+file bars, and comparison controls that use the format.
 
 ## Three Stages
 
@@ -278,7 +279,7 @@ memory, can be computed again:
   request’s page reads for the document rather than for one page, keyed by the
   comparison’s route and bounded by `KEPT_COMPARISON_CHARS`, so a revisit draws its Diff
   summary and mounts Changes with no request; see
-  [The Comparison Keep](arch-github-pull-requests.md#the-comparison-keep).
+  [The Comparison Keep](arch-plugin-github.md#the-comparison-keep).
 
 A refusal is never kept, since a fetch can answer it.
 
@@ -445,7 +446,7 @@ either, saying which in the answer’s `view`.
   A link to a heading draws every chunk through the one that holds it before it scrolls,
   so the rows above the target stand at their own heights; `beforeprint` draws the rest.
   Find in page and Select All reach only the chunks drawn, as the
-  [large-content rules](../../large-content-rendering.md) record.
+  [large-content rules](../../arch-large-content-rendering.md) record.
 - **The reader’s place:** a Markdown file’s rows, to the diff’s place-keeping
   (`drawnRows` in `diff-view.js`), are its blocks in the page’s order, those inside an
   open fold among them, so the block at the pane’s top is the place wherever it is.
@@ -506,7 +507,7 @@ can map changes to what it draws.
 - [General diff rendering plan](../specs/active/plan-2026-08-17-general-diff-rendering.md),
   the design history of this pipeline
 - [File patch formats](../research/archive/research-2026-08-19-file-patch-formats.md)
-- [Rendering large content](../../large-content-rendering.md)
+- [Rendering large content](../../arch-large-content-rendering.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

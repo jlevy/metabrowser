@@ -1,4 +1,4 @@
-"""The platform requirements `docs/installation.md` states, held to the files that set them.
+"""The platform requirements `docs/guide-installation.md` states, held to the files that set them.
 
 The values live in code: `requires-python` in `pyproject.toml`, `LSMinimumSystemVersion`
 in the app's `Info.plist` with the `platforms` floor in `Package.swift`, the default
@@ -20,7 +20,7 @@ from typing import NamedTuple
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-GUIDE = REPO_ROOT / "docs/installation.md"
+GUIDE = REPO_ROOT / "docs/guide-installation.md"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 INFO_PLIST = REPO_ROOT / "apps/macos/Resources/Info.plist"
 PACKAGE_SWIFT = REPO_ROOT / "apps/macos/Package.swift"
@@ -114,7 +114,7 @@ def findings(guide: str, sources: Sources) -> list[str]:
 
 def test_installation_guide_states_the_requirements_the_code_sets() -> None:
     problems = findings(GUIDE.read_text(encoding="utf-8"), read_sources())
-    assert not problems, "docs/installation.md " + "; ".join(problems)
+    assert not problems, "docs/guide-installation.md " + "; ".join(problems)
 
 
 def test_the_requirements_check_sees_what_it_must() -> None:

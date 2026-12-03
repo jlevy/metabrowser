@@ -144,8 +144,8 @@ styles in parallel, then extra scripts in manifest order, then `index.js`.
 `metabrowser.plugins.load(name)` shares that load and resolves to the plugin’s
 `index.js` exports, which is how a plugin reaches a provider it declares in `requires`,
 and how a plugin with no kind of its own is reached at all.
-[Plugin Authoring](../../plugins.md#plugin-asset-lifecycle) states the guarantees a
-plugin relies on.
+[Plugin Authoring](../../plugin-sdk-reference.md#plugin-asset-lifecycle) states the
+guarantees a plugin relies on.
 
 ## The SDK Boundary
 
@@ -154,7 +154,7 @@ plugin relies on.
 `filter-controls.js` with `filterControls`, and by the built-in folder plugin with
 `folderOverview`. A plugin’s helpers for other plugins are its module’s exports, which
 `plugins.load` answers, never a property of this object.
-[Plugin Authoring](../../plugins.md#browser-sdk) documents it.
+[Plugin Authoring](../../plugin-sdk-reference.md#browser-sdk) documents it.
 
 Its `navigation` is `navigation.js`’s facade.
 `open` applies a `/view/` target through the shell’s navigation controller, and
@@ -170,9 +170,9 @@ itself, so no surface’s link to such a page loads the page again.
 It is also the one console entry point, so diagnostics extend it instead of adding
 globals:
 
-- `metabrowser.perf` is the [performance recorder](../../web-performance-framework.md),
-  with `report()`, `responsiveness()`, `copy()`, `download()`, and `reset()`; plugins
-  may add stable labels through `perf.measure` and `perf.measureAsync`.
+- `metabrowser.perf` is the [performance recorder](../../arch-web-performance.md), with
+  `report()`, `responsiveness()`, `copy()`, `download()`, and `reset()`; plugins may add
+  stable labels through `perf.measure` and `perf.measureAsync`.
 - `metabrowser.debug`, from `app.js`, holds `clearFileCache(path?)`, `selectFile(path)`,
   and `pullPage()`, and `metabrowser.bench` exists only once the serving benchmark’s
   probe, `devtools/bench-browser-probe.js`, is evaluated.
@@ -319,8 +319,8 @@ Their files are startup scripts, so this section holds what their comments would
 ### Justifying a Tier
 
 State the measurement, taken in a real browser against a real corpus, as
-[rendering large content](../../large-content-rendering.md) requires for size limits,
-and record it beside the constant that makes the decision.
+[rendering large content](../../arch-large-content-rendering.md) requires for size
+limits, and record it beside the constant that makes the decision.
 `startup_script_requests` and `startup_script_transfer_kb` in
 [`performance-budgets.toml`](../../../explorations/performance-loop/performance-budgets.toml)
 bound the eager tier, and `devtools/check_startup_scripts.py` applies both on every

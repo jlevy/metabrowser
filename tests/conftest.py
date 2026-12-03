@@ -195,7 +195,7 @@ def fresh_markdown_child() -> Generator[None]:
 
 
 # ── Tests that must not be silently absent ─────────────────────────────────────
-# docs/e2e-testing.md ("Test Tiers") says which tier runs where.
+# docs/dev-e2e-testing.md ("Test Tiers") says which tier runs where.
 
 
 @pytest.fixture(scope="session")

@@ -2394,7 +2394,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if shutil.which("uv") is None:
-        raise SystemExit("uv is required; see docs/development.md")
+        raise SystemExit("uv is required; see docs/dev-workflow.md")
     result: int = args.func(args)
     return result
 

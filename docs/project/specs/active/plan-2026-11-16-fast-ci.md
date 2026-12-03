@@ -4,12 +4,13 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved for Phases 1 and 2. The owner answered Q1, Q2, Q3, and Q5 on
-2026-11-16, and answers relayed on 2026-11-17 decide Q6
-([Decisions and Open Questions](#decisions-and-open-questions)). On 2026-11-17 the owner
-also decided Q4, on review A8 of #504, and extended Q6 to stacked pull requests, on
-review A3; Q7, Q8, and Q9 are open.
-Bead `mb-h8zb` tracks this plan, and each implementation step below is a bead under it.
+**Status:** Phases 1 and 2 shipped in #499 and #504. Later work delivered measured
+sharding and path checks in #554, #698, #700, and #955, and #1039 restored Chrome job
+headroom. Remaining optimization and branch-protection work stays under `mb-3mqe`.
+[Decisions and Open Questions](#decisions-and-open-questions) records the decisions on
+Q1 through Q6 and the open Q7 through Q9.
+
+Bead `mb-h8zb` tracked the original implementation.
 Phase 1 is implemented by jlevy/metabrowser#499: the tier targets, the golden runner,
 the reports, and pytest-xdist.
 Phase 2 is implemented by jlevy/metabrowser#504: the split workflow with `ci-ok`, the
@@ -66,8 +67,8 @@ uses 84 today.
   The dominant flake of the sample was a product defect (`mb-alff`).
 - A merge queue, larger runners, or reverting `main` automatically.
 - The outer test tiers that no CI job runs today
-  ([Test Tiers](../../../e2e-testing.md#test-tiers)), and `macos-app.yml`, whose median
-  is 5.0 minutes.
+  ([Test Tiers](../../../dev-e2e-testing.md#test-tiers)), and `macos-app.yml`, whose
+  median is 5.0 minutes.
 - The start time of `metab` itself, which sets the goldens’ cost per command.
 
 ## Background
@@ -405,7 +406,7 @@ once.
 
 Each job gets a `timeout-minutes` set at about 1.5 times its measured 90th percentile,
 with the measurement in a comment beside it, as
-[Values live in code](../../../development.md#documentation) asks of every limit.
+[Values live in code](../../../dev-workflow.md#documentation) asks of every limit.
 That is also the “measure before bounding” rule of
 [Agent Instructions](../../../../AGENTS.md#browser-and-plugin-boundary).
 Run-to-run variation for one commit was about 20 percent in the sample, so the limit
@@ -702,8 +703,9 @@ workflow of Phase 2 uses the same pinned actions.
   lines no longer follow modules
 - `.github/workflows/ci.yml` and a new scheduled workflow
 - `AGENTS.md`: the merge procedure of [A Red `main`](#a-red-main) in its Git section
-- [End-to-End Testing](../../../e2e-testing.md) and
-  [development](../../../development.md): the tiers, the targets, and how to add a shard
+- [End-to-End Testing](../../../dev-e2e-testing.md) and
+  [development](../../../dev-workflow.md): the tiers, the targets, and how to add a
+  shard
 
 ### API Changes
 
@@ -1150,14 +1152,14 @@ Open, with the plan’s recommendation standing as a proposal:
 
 - [Why CI Takes Twenty Minutes](../../research/research-2026-11-16-ci-speed.md): the
   measurements, the options, and what was not measured
-- [End-to-End Testing](../../../e2e-testing.md): the tiers, skips, timeouts, and
+- [End-to-End Testing](../../../dev-e2e-testing.md): the tiers, skips, timeouts, and
   `make test-report`
 - [Supply-Chain Security](../../../../SUPPLY-CHAIN-SECURITY.md): the rules for a
   dependency or an action; Phase 2 adds the record of the `plan` job’s permission
 - [Agent Instructions](../../../../AGENTS.md): bounds are set from measurements, and a
   check is preferred to a sentence; Phase 2 adds the merge procedure to its Git section
-- [Development](../../../development.md#documentation): a limit is documented beside its
-  constant, with the measurement that set it
+- [Development](../../../dev-workflow.md#documentation): a limit is documented beside
+  its constant, with the measurement that set it
 - Beads `mb-h8zb`, and `mb-alff`, `mb-nvo0`, `mb-551m`, and `mb-zv5s` for the flakes
   already traced
 

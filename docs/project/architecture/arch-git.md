@@ -14,6 +14,8 @@ answers stay bounded.
 [Source Sessions and Pins](arch-source-sessions-and-pins.md) covers what a session
 serves and how a pinned revision projects its tree, and the
 [Diff Pipeline](arch-diff-pipeline.md) covers comparisons.
+The [Git History Interface](arch-interface-git-history.md) covers the graph, commit
+rows, ref chips, and merge notation.
 
 ## Modules
 
@@ -176,8 +178,8 @@ Object IDs are full: SHA-1 or SHA-256 hexadecimal, checked by `is_full_revision`
 `git/wire.py`. Every address and copy carries the full ID. Git’s own abbreviation comes
 as `short_id`, which respects `core.abbrev` and grows with the repository, for a caller
 that hands it back to Git; the page shows a commit by a fixed length cut from `id`, as
-GitHub does ([Short Commit IDs](../../design-system.md#short-commit-ids)), since a shown
-ID is read, not resolved.
+GitHub does ([Short Commit IDs](arch-interface-git-history.md#short-commit-ids)), since
+a shown ID is read, not resolved.
 
 ## Discovery and the Exact-Root Gate
 
@@ -443,7 +445,8 @@ for the command.
   `file_ages_availability` is the one place the question is answered.
 - **Never waited for.** `file_ages_service.FileAgesService` keeps one answer per commit
   ID, in memory, bounded by `GIT_AGES_CACHE_REVISIONS`, and reads a missing one as a
-  background job named `file_ages.read` in the [event log](../../realtime-debugging.md).
+  background job named `file_ages.read` in the
+  [event log](../../dev-realtime-debugging.md).
   A route asks `request`, which returns the answer, or `dating`, or why there is none,
   at once. `/api/tree` carries `mtime` on the nodes it can date and an `ages` state;
   `/api/index/progress` carries the same state, which a page polls and a command that
@@ -573,7 +576,7 @@ past the request deadline, which is kept for the process so it is paid once.
 `/api/git/commit-size/{revision}` is a route of its own, apart from the commit route the
 hover card asks for on every row, because a first measurement takes a pack’s time.
 The pull request’s size is `GET github/pull-size`
-([GitHub Pull Requests](arch-github-pull-requests.md)).
+([GitHub Pull Requests](arch-plugin-github.md)).
 
 ## Wire Models
 
@@ -598,7 +601,7 @@ checks, and threads, and refers to Git content by object ID. It composes no Git 
 of its own: repository selection and pull-request acquisition may ask for explicit refs,
 but core resolves them to object IDs, and content, history, and diffs stay Git’s. Git
 code does not import provider code.
-[GitHub pull requests](arch-github-pull-requests.md) describes the provider.
+[GitHub pull requests](arch-plugin-github.md) describes the provider.
 
 ## References
 

@@ -434,7 +434,7 @@ class _Limits:
     thread, on the server's interpreter. A projection that can be stopped, the Markdown
     child's, has none of them, since its deadline bounds it whatever it holds
     (``_PROJECTION_TIMEOUT_S`` in ``markdown_projection_worker.py``; "Stop what no
-    estimate bounds" in docs/large-content-rendering.md). The nesting limit holds for
+    estimate bounds" in docs/arch-large-content-rendering.md). The nesting limit holds for
     both: past it MarkdownIt drops the rest of a block, and no deadline restores it.
 
     *raw_html* says a side may hold raw HTML that renders, which only the child's may: no
