@@ -228,17 +228,18 @@ import Testing
         }
     }
 
-    /// The new native path field and the raw-report toolbar keep Doctor's copy
-    /// protection. A positive case also proves that the button lookup sees the control.
+    /// The new native path field and shared command payload keep Doctor's copy
+    /// protection in both report modes, including visible Unicode executable names.
     @Test(arguments: [
-        ("/opt/Café ❤️/metab", "/opt/Café ❤️/metab", true),
-        ("/opt/\u{001B}metab", "/opt/\u{FFFD}metab", false),
+        ("/opt/Café ❤️/metab", "/opt/Café ❤️/metab", "'/opt/Café ❤️/metab' --doctor --json"),
+        ("/opt/\u{001B}metab", "/opt/\u{FFFD}metab", nil),
     ])
-    func pathLayoutPreservesSafeCommandsInBothReportModes(_ path: String, _ shown: String, _ copyable: Bool) async throws {
+    func pathLayoutPreservesSafeCommandsInBothReportModes(_ path: String, _ shown: String, _ command: String?) async throws {
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen), tools: ToolPaths())
         let fixture = await fixture(setup: setup)
         let window = fixture.window
+        let view = CheckSetupView(model: fixture.checkSetup, runtime: fixture.runtime, actions: .init(refresh: {}), openSetup: {})
         defer { window.orderOut(nil) }
         fixture.checkSetup.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
         for pane in [SettingsTab.setup, .checkSetup] {
@@ -257,18 +258,17 @@ import Testing
                     views(NSTextView.self, in: window.contentView).contains { $0.string.contains("command:") }
                 })
                 let report = try #require(views(NSTextView.self, in: window.contentView).first)
-                #expect(report.string.contains("command: unavailable") == !copyable)
+                #expect(report.string.contains("command: unavailable") == (command == nil))
             }
-            #expect(await eventually(within: .seconds(10)) {
-                views(NSButton.self, in: window.contentView).contains { $0.title == "Copy Command" } == copyable
-            })
+            #expect(view.commandToCopy == command)
         }
     }
 
-    @Test func rawModeKeepsOneCommandControlWhileANewRuntimeWaitsForItsReport() async throws {
+    @Test func rawModeKeepsTheCurrentCommandWhileANewRuntimeWaitsForItsReport() async throws {
         let fixture = await fixture()
         let model = fixture.checkSetup
         let window = fixture.window
+        let view = CheckSetupView(model: model, runtime: fixture.runtime, actions: .init(refresh: {}), openSetup: {})
         defer { window.orderOut(nil) }
         model.showsRawReport = true
         model.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
@@ -276,27 +276,27 @@ import Testing
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextView.self, in: window.contentView).contains { $0.string.contains("command:") }
         })
+        #expect(view.commandToCopy == "/opt/metab/bin/metab --doctor --json")
 
         var replacement = Self.setup
         replacement.runtime.executable = "/opt/replacement/metab"
+        model.withholdUnless(nil, app: AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"]))
+        #expect(view.commandToCopy == nil)
         model.withholdUnless(replacement, app: AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"]))
+        #expect(view.commandToCopy == nil, "the replacement has not run Doctor yet")
         model.launchSpec = DoctorRun.spec(setup: replacement, inherited: [:], appBundle: "/Applications/Metabrowser.app")
         model.isRunning = true
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains { $0.stringValue == replacement.runtime.executable }
         })
-        #expect(await eventually(within: .seconds(10)) {
-            views(NSButton.self, in: window.contentView).filter { $0.title == "Copy Command" }.count == 1
-        })
+        #expect(view.commandToCopy == "/opt/replacement/metab --doctor --json")
 
         model.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
         model.isRunning = false
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextView.self, in: window.contentView).contains { $0.string.contains(replacement.runtime.executable) }
         })
-        #expect(await eventually(within: .seconds(10)) {
-            views(NSButton.self, in: window.contentView).filter { $0.title == "Copy Command" }.count == 1
-        })
+        #expect(view.commandToCopy == "/opt/replacement/metab --doctor --json")
     }
 
     /// Help > Check Setup… and a click on its tab each bring the pane on screen, which runs

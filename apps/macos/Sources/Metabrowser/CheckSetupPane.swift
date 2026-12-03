@@ -98,6 +98,7 @@ struct CheckSetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             let textReport = usesTextReport ? reportText : nil
+            let command = commandToCopy
             if let text = textReport {
                 // The report already includes the selected runtime and invocation. One
                 // scroller gives its text the whole body, even in a short window.
@@ -107,7 +108,7 @@ struct CheckSetupView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
                             .fixedSize(horizontal: false, vertical: true)
-                        invocation
+                        invocation(command: command)
                         verdict
                         if case .report(let report) = model.answer {
                             ForEach(Array(report.rows.enumerated()), id: \.offset) { index, row in
@@ -140,8 +141,7 @@ struct CheckSetupView: View {
             }
             if !model.hasRuntime {
                 Button("Open Setup", action: openSetup)
-            } else if textReport != nil, let spec = model.launchSpec,
-                      let command = DoctorRun.copyableCommand(spec: spec) {
+            } else if let command {
                 Button("Copy Command") { Self.copy(command) }
             }
             Text(
@@ -179,22 +179,26 @@ struct CheckSetupView: View {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    @ViewBuilder private var invocation: some View {
+    /// Both report modes use the same footer action and exact safe payload. Keeping
+    /// one Copy Command declaration makes duplicate controls impossible during a run.
+    var commandToCopy: String? {
+        guard model.hasRuntime, let spec = model.launchSpec else { return nil }
+        return DoctorRun.copyableCommand(spec: spec)
+    }
+
+    @ViewBuilder private func invocation(command: String?) -> some View {
         if let setup = model.setup {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Selected CLI: metab \(setup.runtime.version)").bold()
                 PathText(path: setup.runtime.executable, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
             }
         }
-        if let spec = model.launchSpec {
-            if let command = DoctorRun.copyableCommand(spec: spec) {
-                HStack(alignment: .top, spacing: 10) {
-                    Text(command)
-                        .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Copy Command") { Self.copy(command) }
-                }
+        if model.launchSpec != nil {
+            if let command {
+                Text(command)
+                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text("This path contains invisible characters; rerun from the original launch environment.")
                     .font(.caption).foregroundStyle(.secondary)
