@@ -16,12 +16,11 @@ replays the answers a real checkout gave, recorded in
 `tests/test_source_ref_selector_origin_session.py`. The checkout’s own `origin/trunk` is
 where its last fetch left it, and the origin has moved on.
 
-- An open list makes a visible page’s own ask once, `{"for": "page"}`. The server
-  fetches the store when it is older than its freshness window, and the list is asked
-  for again while that fetch runs.
-- The list of remote-tracking branches, and the list of tags, say the origin’s are as
-  Metabrowser last fetched them, and when.
-  The checkout’s own branches read no store.
+- Entering Remotes or Tags requests a real background fetch even inside the page's
+  freshness window. Both lists share a request or fetch already running; filters and
+  polls only read the list. The checkout's own branches read no store.
+- Cached rows remain usable while the shared operation shows progress or failure.
+  Ordinary success leaves only the last successful fetch timestamp.
 - The navigation’s Refresh reads an open list again in place (`reread`), and one that
   says the same is not drawn again (`drawnAgain`). On the working tree’s page it also
   asks for the origin’s fetch as the reader’s own (`fetchOrigin`), whatever the store’s
@@ -37,7 +36,7 @@ where its last fetch left it, and the origin has moved on.
   not.
 - With no store, while it is first fetched, or when the origin needs credentials
   Metabrowser lacks, the list is the checkout’s own and says why.
-- A mirror’s list, and a checkout that keeps no store, ask nothing and say nothing.
+- A checkout that keeps no origin store asks for no fetch and shows no origin state.
 
 ```console
 $ node tests/dom/source-ref-selector-origin-session.js
@@ -660,6 +659,15 @@ $ node tests/dom/source-ref-selector-origin-session.js
     ]
   }
 }
+? 0
+```
+
+The focused controller invariants also exercise mirror Tags, cancellation, late replies,
+and the boundary between an origin request and a local tab:
+
+```console
+$ node tests/dom/source-ref-selector-origin-refresh.js
+{}
 ? 0
 ```
 

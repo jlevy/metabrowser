@@ -2077,7 +2077,7 @@ class MirrorSession(StoreSession):
         The data served beside the mirror is refreshed as its own job when it is stale,
         and in a server, when only it is stale, only it is refreshed, which a full queue
         can refuse (``"too_many"``). *for_selection* is the fetch a pin the mirror lacks
-        waits for: the mirror's alone.
+        waits for, also used by an explicit refs-list request: the mirror's alone.
         """
 
         now = _now_utc()

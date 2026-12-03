@@ -3421,11 +3421,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-ref-selector-error {
   color: var(--status-error-text);
 }
-/* What a checkout's list says of the store its origin's refs are read from: a note, and
-   a warning's colour when the origin could not be fetched. */
-.source-ref-selector-origin[data-tone="warning"] {
-  color: var(--status-warning-text);
-}
 /* A checkout's working tree, the one entry of its tab: a row like a ref's, with the
    branch its files are on where a ref's row has its name. The folder's path stands where
    a ref's commit does, muted, with its last part, the folder's own name, in the row's

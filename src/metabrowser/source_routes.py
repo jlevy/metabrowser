@@ -435,8 +435,9 @@ class SourceRefs(TypedDict):
     checkout's list of remote-tracking branches has the origin's branches from that
     store, as last fetched, in place of the checkout's own ``origin/*``, and its list of
     tags has the origin's tags from it with the tags only the checkout has. ``None`` for
-    a mirror, whose status says the same of its store, and for a checkout that keeps no
-    store: one with no ``origin``, or whose origin is on this machine.
+    a checkout that keeps no store: one with no ``origin``, or whose origin is on this
+    machine. A mirror lists its origin's refs in both lists and carries the same store
+    envelope, so opening either can follow a refresh through this route alone.
     """
 
     kind: ListKind
@@ -632,6 +633,21 @@ def _encoded_refs(
     return bytes(JSONResponse(dict(page)).body)
 
 
+def _mirror_origin_state(source: MirrorSession) -> OriginStore:
+    """The mirror's fetch state, in the same envelope as a checkout's origin store."""
+
+    fields = source.store_fields()
+    return OriginStore(
+        state="ready",
+        reason=None,
+        detail=None,
+        address=source.mirror.display.origin,
+        last_fetch_at=fields["last_fetch_at"],
+        last_outcome=fields["last_outcome"],
+        refreshing=fields["refreshing"],
+    )
+
+
 def _moved(tip: CheckedOutHead, head: GitHead) -> bool:
     """Whether ``HEAD`` as the checkout's files spell it now is not where *head* has it."""
 
@@ -801,10 +817,16 @@ async def api_source_refs(request: Request) -> Response:
                 marked_ref=default_ref,
                 pulls=pulls,
             )
+            origin = _mirror_origin_state(source)
+            if key is not None:
+                key = (*key, json.dumps(origin, sort_keys=True, separators=(",", ":")))
             kept = kept_answer(request, key)
             if kept is not None:
                 return kept
             listed = await source.mirror.list_refs(kind, default_ref=default_ref)
+            if (latest_origin := _mirror_origin_state(source)) != origin:
+                origin = latest_origin
+                key = None
     except UnsupportedSourceCapabilityError as exc:
         # Git does not take the served root for a repository's root.
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
@@ -885,16 +907,16 @@ def _error(message: str, code: str, status_code: int) -> JSONResponse:
     return JSONResponse({"error": message, "code": code}, status_code=status_code)
 
 
-def _refresh_request(body: dict[str, Any]) -> tuple[Literal["commit", "page"] | None, bool]:
-    """What a refresh request is for, a missing commit or a visible page, and whether it is a retry."""
+def _refresh_request(body: dict[str, Any]) -> tuple[Literal["commit", "page", "refs"] | None, bool]:
+    """The refresh intent, and whether a missing-commit request is an explicit retry."""
 
     unknown = sorted(set(body) - {"for", "retry"})
     if unknown:
         raise _BadRequestError('a refresh request names only "for" and "retry"')
     purpose = body.get("for")
     retry = body.get("retry", False)
-    if purpose is not None and purpose not in ("commit", "page"):
-        raise _BadRequestError('"for" may only be "commit" or "page"')
+    if purpose is not None and purpose not in ("commit", "page", "refs"):
+        raise _BadRequestError('"for" may only be "commit", "page", or "refs"')
     if not isinstance(retry, bool) or (retry and purpose != "commit"):
         raise _BadRequestError('"retry" is true or false, and goes with "for": "commit"')
     return purpose, retry
@@ -926,6 +948,11 @@ async def api_source_refresh(request: Request) -> JSONResponse:
     refresh was answered (``started``, ``joined``, or ``too_many`` when the queue had no
     room for it), or null when none was asked for, so a page can tell a fetch that ran
     from one a full queue refused.
+
+    ``{"for": "refs"}`` is a chooser entry or its Retry: always start or join a fetch
+    of the origin's branches and tags alone, even when the mirror is fresh and only
+    its attended companion is stale. It does not refresh that companion. The default
+    navigation Refresh retains its existing choice of work.
 
     ``{"for": "page"}`` is the ask a visible page makes by itself
     (:meth:`~metabrowser.mirror_refresh.MirrorSession.page_ask`). It fetches a mirror
@@ -1004,6 +1031,8 @@ async def api_source_refresh(request: Request) -> JSONResponse:
         pulled["pull_refresh"] = fetch.pull_refresh
     elif purpose == "page":
         started = await mirror.page_ask()
+    elif purpose == "refs":
+        started = mirror.request_refresh(for_selection=True)
     else:
         started = mirror.request_refresh()
     status = source_status(mirror)

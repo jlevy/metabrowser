@@ -156,9 +156,10 @@ ABSENCE_DETAIL: Final[dict[OriginAbsence, str]] = {
 
 
 class OriginStore(TypedDict):
-    """What ``GET /api/source/refs`` says of the store a checkout's origin is listed from.
+    """What ``GET /api/source/refs`` says of the origin store its lists read.
 
-    ``state`` is ``ready`` once the store exists, and the list of remote-tracking
+    A served mirror is always ``ready``. For a checkout, ``state`` is ``ready`` once
+    the store exists, and the list of remote-tracking
     branches and of tags then has the origin's from it; ``acquiring`` while its first
     fetch runs; ``absent`` otherwise, with ``reason`` (:data:`OriginAbsence`) and
     ``detail``, a sentence for the page. ``address`` is the origin as a page shows it,
@@ -680,7 +681,7 @@ class CheckoutStore:
     # ── Refresh ─────────────────────────────────────────────────
 
     async def refresh(
-        self, purpose: Literal["commit", "page"] | None, *, retry: bool = False
+        self, purpose: Literal["commit", "page", "refs"] | None, *, retry: bool = False
     ) -> tuple[str, PullJobStart | None]:
         """Answer ``POST /api/source/refresh`` for a folder: fetch the store, or make it.
 
@@ -698,6 +699,8 @@ class CheckoutStore:
                 return fetch.refresh, fetch.pull_refresh
             if purpose == "page":
                 return await session.page_ask(), None
+            if purpose == "refs":
+                return session.request_refresh(for_selection=True), None
             return session.request_refresh(), None
         if self._coordinator.running(self._key):
             return "joined", None

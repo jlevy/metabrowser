@@ -500,6 +500,12 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   ([Origin Branches in a Repository Folder](arch-open-modes.md#origin-branches-in-a-repository-folder)).
   `CheckoutRevisions.serves` answers for a revision of either, so the page of one is
   still the folder’s.
+  The refs envelope's `origin` also describes a mirror's store. Its refresh state is
+  part of the refs memo key, so a chooser observes a fetch starting and finishing even
+  when no ref moves. Entering either origin-backed list requests a background fetch
+  with `POST /api/source/refresh` and `{"for": "refs"}`;
+  the controller deduplicates the request and its later polls read only. Local checkout
+  lists do not fetch. See [The Ref Selector](../../design-system.md#the-ref-selector).
 - **Revision reads.** The checkout serves a pinned commit of its own directly from its
   own Git objects.
 - **Following a branch.** A revision served under one of the checkout’s own branches,

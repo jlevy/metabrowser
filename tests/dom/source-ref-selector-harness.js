@@ -53,7 +53,7 @@ async function settle() {
 /**
  * Injected browser facilities for one page: requests wait for the step to answer them.
  *
- * @param {{view: string | null, tab?: string}} page The page's pathname, and the main tab
+ * @param {{view: string | null, tab?: string, manualOrigin?: boolean}} page The page's pathname, and the main tab
  *   in front, Files unless it says otherwise.
  */
 function createPage(page) {
@@ -64,12 +64,25 @@ function createPage(page) {
   const navigated = [];
   let model = null;
   let renders = 0;
+  const listings = new Map();
+  let originRead = false;
 
   const deps = {
     request(method, route, body, signal) {
       const line =
         body === undefined ? `${method} ${route}` : `${method} ${route} ${JSON.stringify(body)}`;
       log.push(line);
+      // Sessions about navigation use a fetch that finishes before its next refs read.
+      // The origin lifecycle session drives both requests itself instead. Both answers
+      // are recorded from the real routes, and no response shape is invented here.
+      if (!page.manualOrigin && method === "POST" && route === "/api/source/refresh") {
+        originRead = true;
+        return Promise.resolve(recorded.refresh_started);
+      }
+      if (originRead && method === "GET" && listings.has(route)) {
+        originRead = false;
+        return Promise.resolve(listings.get(route));
+      }
       return new Promise((resolve, reject) => {
         const request = { route, resolve, reject };
         waiting.push(request);
@@ -111,7 +124,11 @@ function createPage(page) {
     async answer(recording, index = 0) {
       assert(waiting.length > index, "no request is waiting for an answer");
       const [request] = waiting.splice(index, 1);
-      request.resolve({ status: recording.status, etag: null, body: recording.body });
+      const response = { status: recording.status, etag: null, body: recording.body };
+      if (recording.status === 200 && recording.body?.refs) {
+        listings.set(request.route, response);
+      }
+      request.resolve(response);
       await settle();
     },
     /**
@@ -215,7 +232,7 @@ function paintOf(model) {
     ...(model.origin === null || model.origin === undefined
       ? {}
       : {
-          origin: `${model.origin.text}${model.origin.fetchedAt === null ? "" : ` (fetched ${model.origin.fetchedAt})`} [${model.origin.tone}]`,
+          origin: model.origin,
         }),
     error: model.error,
     ...stale,

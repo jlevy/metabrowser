@@ -27,6 +27,9 @@ class FakeEventTarget {
   }
 
   addEventListener(type, listener, options) {
+    if (options?.signal?.aborted) {
+      return;
+    }
     const capture = options === true || Boolean(options?.capture);
     if (
       !this.listeners.some(
@@ -34,6 +37,11 @@ class FakeEventTarget {
       )
     ) {
       this.listeners.push({ type, listener, capture });
+      options?.signal?.addEventListener(
+        "abort",
+        () => this.removeEventListener(type, listener, options),
+        { once: true },
+      );
     }
   }
 
