@@ -116,7 +116,8 @@ MAX_INVENTORY_ISSUES = MAX_CHANGE_PATHS
 # Bound provider-supplied diagnostic text before it crosses an FFI boundary.
 MAX_ISSUE_DETAIL_BYTES = 4_096
 # The contract's default discovery budget, for a config built without one. The
-# application always passes ``settings.INVENTORY_MAX_FILES`` (``runtime.py``).
+# application passes its effective operator setting (``runtime.py``); this standalone
+# provider contract default is independent of operator configuration.
 DEFAULT_DISCOVERY_MAX_FILES = 500_000
 # Default work bound for a broad query that does not name its own.
 DEFAULT_QUERY_MAX_WORK = 1_000_000

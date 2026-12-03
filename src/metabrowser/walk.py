@@ -36,7 +36,6 @@ from metabrowser.fs_record import FsEntry
 from metabrowser.inventory_engine.contract import (
     DiagnosticsQuery,
     DirectoryQuery,
-    DiscoveryBudget,
     EntryProjection,
     EntryQuery,
     FilteredTreeProjection,
@@ -404,8 +403,7 @@ async def build_tree_envelope(
     """
 
     config = replace(
-        default_inventory_config(),
-        budget=DiscoveryBudget(max_files=max_files),
+        default_inventory_config(max_files=max_files),
         watch_mode="off",
     )
     runtime = InventoryRuntime(provider=inventory_provider_from_environment(), config=config)
