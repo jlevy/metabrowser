@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -166,7 +167,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pulls-panel.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   assert.deepEqual(panel.LISTS, ["open", "closed", "all"]);
   const page = rig(panel);
   await page.controller.start({ shown: true });

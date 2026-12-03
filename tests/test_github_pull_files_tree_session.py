@@ -239,6 +239,11 @@ def _rows_as_lines(recorded: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def test_operational_waits_release_their_owners() -> None:
+    """Production controllers assert timeout, cancellation, retained rows, and Retry invariants."""
+    run_session("github-operational-requests-session.js")
+
+
 def test_the_tree_holds_its_invariants() -> None:
     """What the golden shows, held as relations a reviewer can break the model against.
 

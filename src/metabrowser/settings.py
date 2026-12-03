@@ -260,6 +260,9 @@ RECENT_RECLUSTER_DEBOUNCE_MS = 100
 # while the eager inventory walk is active. Keep the cadence human-
 # visible but quiet; the server ETag buckets responses by the same
 # file-count stride so unchanged buckets return 304.
+# Four local reads of each status route took under 4 ms (163-byte index progress,
+# 497-byte source status). Allow a busy host and the 3 s server-held page probe.
+STATUS_REQUEST_TIMEOUT_MS = 10_000
 INDEX_PROGRESS_POLL_MS = 1_000
 INDEX_PROGRESS_UPDATE_FILES = 1_024
 
@@ -653,6 +656,7 @@ def client_settings_dict(
         "RECENT_WINDOW_SECONDS": RECENT_WINDOW_SECONDS,
         "RECENT_CLUSTER_PCT": RECENT_CLUSTER_PCT,
         "RECENT_RECLUSTER_DEBOUNCE_MS": RECENT_RECLUSTER_DEBOUNCE_MS,
+        "STATUS_REQUEST_TIMEOUT_MS": STATUS_REQUEST_TIMEOUT_MS,
         "INDEX_PROGRESS_POLL_MS": INDEX_PROGRESS_POLL_MS,
         "INDEX_PROGRESS_UPDATE_FILES": INDEX_PROGRESS_UPDATE_FILES,
         "PENDING_TALLY_DIAGNOSTIC_DELAY_MS": PENDING_TALLY_DIAGNOSTIC_DELAY_MS,
@@ -733,6 +737,7 @@ __all__ = [
     "GIT_SUBPROCESS_MAX_BYTES",
     "GIT_SUBPROCESS_TIMEOUT_S",
     "INDEX_PROGRESS_POLL_MS",
+    "STATUS_REQUEST_TIMEOUT_MS",
     "INDEX_PROGRESS_UPDATE_FILES",
     "INVENTORY_MAX_DEPTH",
     "INVENTORY_MAX_FILES",

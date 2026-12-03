@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Mount the production pull page with failed assets and renderers. Layout is irrelevant:
 // this exercises the asynchronous mount, its recovery control, and replacement ownership.
 const assert = require("node:assert/strict");
@@ -336,8 +337,8 @@ function withLinkCards(sdk) {
  * @returns {Promise<Record<string, any>>}
  */
 async function importPage(url) {
-  const page = await import(url);
-  const { documentComparisons } = await import(comparisonPrefetchUrl);
+  const page = await import(url).then(withOperationalRequests);
+  const { documentComparisons } = await import(comparisonPrefetchUrl).then(withOperationalRequests);
   return {
     ...page,
     mountPullPage(container, options, sdk, ...rest) {
@@ -1279,7 +1280,9 @@ async function textDiagrams() {
   const page = await importPage(`${pullPage}?text-diagrams`);
   // Loaded once up front, as the browser keeps a module: place-rendered.js imports it on the
   // first diagram, and an import from the module cache settles within the session's turns.
-  await import(pathToFileURL(path.join(markdownPlugin, "diagrams.js")).href);
+  await import(pathToFileURL(path.join(markdownPlugin, "diagrams.js")).href).then(
+    withOperationalRequests,
+  );
   const timers = new Map();
   globalThis.document = {
     visibilityState: "visible",
@@ -1427,7 +1430,9 @@ async function textDiagrams() {
         // its exports are the module's.
         const load = arrives.then(() => {
           window.metabrowser = sdk;
-          return import(`${pathToFileURL(path.join(markdownPlugin, "index.js")).href}?pull-text`);
+          return import(
+            `${pathToFileURL(path.join(markdownPlugin, "index.js")).href}?pull-text`
+          ).then(withOperationalRequests);
         });
         loads.push(load);
         return load;
@@ -1615,7 +1620,7 @@ async function mountOn(page, body, tab, ageLabel, more = {}) {
 async function guideIntroduction(page, bounded = false) {
   const { GUIDE_INTRODUCTION_HOLD_MS } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guide-reads.js")).href
-  );
+  ).then(withOperationalRequests);
   /** The page's timers that run out at the introduction's bound. */
   const bounds = [];
   const body = structuredClone(recorded.current.body);
@@ -1931,7 +1936,7 @@ async function tabKeys(page) {
   // switch (diff-view-file.js), posting as builtin_plugins/diff/index.js posts.
   const { createPinSwitch } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/diff-view-file.js")).href
-  );
+  ).then(withOperationalRequests);
   const pinSwitch = createPinSwitch({
     async post(selection) {
       const response = await fetch("/api/source/pin", {
@@ -2551,7 +2556,7 @@ async function mergeStatusSection(page) {
 async function pageReadReachesRows(page) {
   const rows = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/row-readiness.js")).href
-  );
+  ).then(withOperationalRequests);
   const body = structuredClone(recorded.current.body);
   const older = new Date(Date.parse(body.status.observed_at) - 60_000)
     .toISOString()
@@ -2661,7 +2666,7 @@ async function checkLinkByPlace(page) {
 async function listedStateReadiness(page) {
   const states = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
-  );
+  ).then(withOperationalRequests);
   const later = new Date(Date.parse(recorded.current.body.record.pull.updated_at) + 1000)
     .toISOString()
     .replace(".000Z", "Z");
@@ -4027,7 +4032,7 @@ async function headerSummary(page) {
 async function summaryBrief(page) {
   const rowLines = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/row-lines.js")).href
-  );
+  ).then(withOperationalRequests);
   const full = recorded.current.body;
   const head = full.record.comparison.head;
   const base = full.record.comparison.base;
@@ -4241,7 +4246,7 @@ async function coldHold(page) {
   // cold header. The rows are older than any record, so no later step's state is the list's.
   const states = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
-  );
+  ).then(withOperationalRequests);
   const titled = (step, container) => {
     const title = container.querySelector(".github-pull-title");
     const shape = title.classes.has("github-pull-title-with-state")
@@ -4648,8 +4653,12 @@ async function run() {
     let reply;
     const requests = [];
     const mounted = [];
+    let recordReads = 0;
     let disposed = 0;
     globalThis.fetch = async (_route, options = {}) => {
+      if (_route.startsWith("/api/plugin/github/pull?")) {
+        recordReads += 1;
+      }
       if (options.method === "POST") {
         requests.push(JSON.parse(options.body));
         return new Promise((resolve) => {
@@ -4712,10 +4721,15 @@ async function run() {
       current = structuredClone(current);
       current.record.comparison.head = "e".repeat(40);
       current.record.pull.head.sha = "e".repeat(40);
-      // Timers fire in the order they were set: the stacks reader's, then the poll.
+      // The independent stacks reader and record poll may settle in either order.
+      // Only an observed record read can move the comparison.
+      const before = recordReads;
       await tick();
-      assert.equal(mounted.length, 1, "nothing but a read of the record moves Changes");
-      await tick();
+      if (recordReads === before) {
+        assert.equal(mounted.length, 1, "nothing but a read of the record moves Changes");
+        await tick();
+      }
+      assert.ok(recordReads > before);
       await handle.whenFilesReady();
       assert.equal(mounted.length, 2, "Changes follows a head that advanced");
       assert.equal(mounted[1].right, "e".repeat(40));
@@ -4924,7 +4938,9 @@ async function run() {
   const logError = console.error;
   console.error = (...args) => errors.push(args);
   try {
-    await import(pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/index.js")));
+    await import(
+      pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/index.js"))
+    ).then(withOperationalRequests);
     for (failureStatus of [404, 409]) {
       const readyBefore = perfEntries.filter((label) => label === "githubPull:filesReady").length;
       const container = new Element("main");

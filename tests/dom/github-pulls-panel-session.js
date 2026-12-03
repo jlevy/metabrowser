@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: the Pulls tab's list, driven through the production browser code.
 //
 // The panel talks to the server through two GitHub plugin routes, and reads a row's record
@@ -306,7 +307,7 @@ function createPage() {
 }
 
 async function run() {
-  const panel = await import(pathToFileURL(panelPath).href);
+  const panel = await import(pathToFileURL(panelPath).href).then(withOperationalRequests);
   if (process.argv.includes("selection")) {
     return { selection: await paintStory(panel, true) };
   }
@@ -708,7 +709,7 @@ async function probeStory(panel) {
  * and what the page says when it reaches the job limit.
  */
 async function readerStory() {
-  const page = await import(pathToFileURL(pagePath).href);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const story = [];
   /** One page, with the answers it gets by the order it asks. */
   async function opened(name, reader, answers, letGo = null) {
@@ -957,7 +958,9 @@ function operationalStory() {
 }
 
 async function paintStory(panel, selection = false, visibility = false) {
-  const { SLOW_POLL_MS, FAST_POLL_MS } = await import(pathToFileURL(pagePath).href);
+  const { SLOW_POLL_MS, FAST_POLL_MS } = await import(pathToFileURL(pagePath).href).then(
+    withOperationalRequests,
+  );
   const answers = [];
   const browserFailures = [];
   let lastResponse = null;
