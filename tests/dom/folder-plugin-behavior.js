@@ -1541,7 +1541,9 @@ sandbox.MetabrowserNavigationRoute.attachController({
       await new Promise((resolve) => setImmediate(resolve));
       check(
         `treemap: ${name} on a capped index carries the notice`,
-        pane.status.textContent.startsWith("Only the first 500,000 files were scanned"),
+        pane.status.textContent.startsWith(
+          "Index coverage is incomplete (configured file limit: 500,000 files)",
+        ),
         pane.status.textContent,
       );
       check(

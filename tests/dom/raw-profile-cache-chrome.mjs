@@ -23,7 +23,6 @@ import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
 const [metab, root, port, state] = process.argv.slice(2);
-const base = `http://127.0.0.1:${port}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // A 1x1 PNG.
 const PNG = Buffer.from(
@@ -48,15 +47,15 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(root, "pic.png"), PNG);
 fs.writeFileSync(path.join(root, "doc.md"), "# Doc\n\n![svg](pic.svg) ![png](pic.png)\n");
 
-/** Start a server on the port, with *flags*, and resolve once it says where it serves. */
-async function serve(flags) {
+/** Start with *requestedPort* and return the origin the CLI actually bound. */
+async function serve(flags, requestedPort) {
   const server = spawn(
     metab,
     [
       root,
       "--no-open",
       "--port",
-      port,
+      requestedPort,
       "--cache-dir",
       path.join(state, "cache"),
       "--config-dir",
@@ -70,13 +69,14 @@ async function serve(flags) {
   );
   const exited = new Promise((resolve) => server.once("exit", resolve));
   let output = "";
-  await new Promise((resolve, reject) => {
+  const base = await new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error(`no server: ${output}`)), 30000);
     const read = (chunk) => {
       output += chunk;
-      if (output.includes(`Serving `) && output.includes(base)) {
+      const announced = output.match(/^Serving .+ at (http:\/\/127\.0\.0\.1:\d+)\/view\//m);
+      if (announced) {
         clearTimeout(bound);
-        resolve();
+        resolve(announced[1]);
       }
     };
     server.stdout.on("data", read);
@@ -84,6 +84,7 @@ async function serve(flags) {
     server.once("exit", () => reject(new Error(`server exited: ${output}`)));
   });
   return {
+    base,
     async stop() {
       server.kill("SIGTERM");
       await Promise.race([exited, sleep(20000)]);
@@ -109,7 +110,8 @@ let server = null;
 try {
   await chrome.send("Network.enable");
   await chrome.send("Page.enable");
-  server = await serve([]);
+  server = await serve([], port);
+  const base = server.base;
   await chrome.send("Page.navigate", { url: `${base}/view/doc.md` });
   const ACTIVE = '#preview-pane [data-tab-content][data-active-view="true"]';
   await chrome.waitFor(
@@ -151,7 +153,11 @@ try {
     path.join(root, "links.md"),
     `# Links\n\n[the svg](${svgUrl}) and [the png](${pngUrl})\n`,
   );
-  server = await serve(["--untrusted"]);
+  server = await serve(["--untrusted"], new URL(base).port);
+  // Another origin would not exercise replay from the trusted server's HTTP cache.
+  if (server.base !== base) {
+    throw new Error(`cache test origin moved from ${base} to ${server.base}`);
+  }
   await chrome.send("Page.navigate", { url: `${base}/view/links.md` });
   await chrome.waitFor(`document.querySelectorAll('${ACTIVE} a[href*="/raw?path="]').length === 2`);
   const links = await chrome.evaluate(
@@ -159,7 +165,12 @@ try {
   );
   const untrusted = { svg: await open(links[0]), png: await open(links[1]) };
   console.log(
-    JSON.stringify({ linksKept: links[0] === svgUrl && links[1] === pngUrl, trusted, untrusted }),
+    JSON.stringify({
+      origin: base,
+      linksKept: links[0] === svgUrl && links[1] === pngUrl,
+      trusted,
+      untrusted,
+    }),
   );
 } finally {
   await server?.stop();

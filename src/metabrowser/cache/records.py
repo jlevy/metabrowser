@@ -38,9 +38,10 @@ from metabrowser.cache.identity import (
     slug_matches_identity,
     source_identity,
 )
+from metabrowser.config_file import CONFIG_CONTRACT_ID
 from metabrowser.open_in import OpenInChoice
+from metabrowser.user_settings import INVENTORY_LIMIT
 
-CONFIG_CONTRACT_ID: Final = "metabrowser.config:ApplicationConfig/v1"
 CACHE_LAYOUT_CONTRACT_ID: Final = "metabrowser.cache:CacheLayout/v1"
 # `v1` is what `f01` and `f02` wrote: a slug of words joined by `--` and hexadecimal digits.
 # `f03` spells it with single dashes and a base-36 suffix, which a `v1` reader would
@@ -197,12 +198,19 @@ class ApplicationConfig(_UserRecord):
     (:func:`metabrowser.open_in.browser_delivery_allowed`), a setting only the user
     writes and no flag overrides; absent, which allows it."""
 
+    inventory_max_files: (
+        Annotated[int, Field(ge=INVENTORY_LIMIT.minimum, le=INVENTORY_LIMIT.maximum)] | None
+    ) = None
+    """Optional global discovery coverage override; absent uses INVENTORY_LIMIT.default."""
+
     @model_serializer(mode="wrap")
     def _unset_settings_have_no_key(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         dumped = cast(dict[str, Any], handler(self))
         for setting in ("open_in", "present_browser"):
             if dumped.get(setting) is None:
                 dumped.pop(setting, None)
+        if dumped.get(INVENTORY_LIMIT.name) in (None, INVENTORY_LIMIT.default):
+            dumped.pop(INVENTORY_LIMIT.name, None)
         return dumped
 
     @model_validator(mode="before")

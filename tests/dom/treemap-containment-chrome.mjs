@@ -140,6 +140,73 @@ const read = (selector) => `(async () => {
     scratchCtx.fillRect(0, 0, 1, 1);
     return [...scratchCtx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
   };
+  // SVG, ImageBitmap, and canvas round premultiplied channels. Measured in Chrome
+  // on macOS, 2026-12-03: a 6px Markdown sprite at alpha 178 differed by 5 RGB
+  // units, or 3.50 premultiplied units; full strokes matched exactly. Compare tiny
+  // strokes with bounded slack and independently check opaque SVG/bitmap swatches.
+  const ICON_INK_SLACK = 4;
+  const MIN_ICON_SAMPLE_ALPHA = 128;
+  const iconTones = new Map();
+  const iconSwatches = [];
+  const wrongIcons = [];
+  let iconColorsSampled = 0;
+  let maxIconError = 0;
+  for (const rect of map.iconRects) {
+    let strongest = -1;
+    for (let y = rect.y; y < rect.y + rect.h; y += 1) {
+      for (let x = rect.x; x < rect.x + rect.w; x += 1) {
+        const offset = (y * iconCanvas.width + x) * 4;
+        if (strongest < 0 || iconPixels[offset + 3] > iconPixels[strongest + 3]) strongest = offset;
+      }
+    }
+    if (strongest < 0 || iconPixels[strongest + 3] < MIN_ICON_SAMPLE_ALPHA) continue;
+    const cell = map.cells[rect.cell];
+    const icon = window.metabrowser.fileTypeIcon(cell.name);
+    const key = icon.className + icon.style;
+    if (!iconTones.has(key)) {
+      const probe = document.createElement("span");
+      probe.className = "file-identity-icon " + icon.className;
+      probe.setAttribute("style", icon.style);
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      iconTones.set(key, rgb(color));
+      const holder = document.createElement("div");
+      holder.innerHTML = icon.svg;
+      const glyph = holder.firstElementChild;
+      glyph.setAttribute("width", "64");
+      glyph.setAttribute("height", "64");
+      glyph.setAttribute("style", "color:" + color);
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(glyph));
+      await image.decode();
+      const raster = document.createElement("canvas");
+      raster.width = raster.height = 64;
+      const context = raster.getContext("2d", { willReadFrequently: true });
+      const strongest = (data) => {
+        let offset = 0;
+        for (let i = 4; i < data.length; i += 4) if (data[i + 3] > data[offset + 3]) offset = i;
+        return [...data.slice(offset, offset + 4)];
+      };
+      context.drawImage(image, 0, 0);
+      const svgPixel = strongest(context.getImageData(0, 0, 64, 64).data);
+      context.clearRect(0, 0, 64, 64);
+      const bitmap = await createImageBitmap(image);
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const bitmapPixel = strongest(context.getImageData(0, 0, 64, 64).data);
+      iconSwatches.push({ path: cell.path, color, direct: rgb(color), svgPixel, bitmapPixel });
+      probe.remove();
+    }
+    const want = iconTones.get(key);
+    const got = [...iconPixels.slice(strongest, strongest + 3)];
+    const alpha = iconPixels[strongest + 3];
+    const error = Math.max(...got.map((value, channel) => Math.abs(value - want[channel]) * alpha / 255));
+    maxIconError = Math.max(maxIconError, error);
+    iconColorsSampled += 1;
+    if (error > ICON_INK_SLACK) {
+      wrongIcons.push({ path: cell.path, got, want, alpha, width: rect.w, height: rect.h });
+    }
+  }
   const canvas = viewport.querySelector("canvas.tm-paint");
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -189,6 +256,11 @@ const read = (selector) => `(async () => {
     icons: map.icons.length,
     iconsDrawn,
     iconEscapes,
+    iconColorsSampled,
+    iconSwatches,
+    maxIconError,
+    iconTones: iconTones.size,
+    wrongIconColors: wrongIcons.slice(0, 4),
     iconElements: viewport.querySelectorAll(".tm-labels > :not(.tm-label-cell)").length,
     escapes: escapes.length,
     sample: escapes.slice(0, 8),

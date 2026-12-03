@@ -27,11 +27,20 @@ VENDOR_DIR = REPO / "src" / "metabrowser" / "static" / "vendor"
 MANIFEST_PATH = VENDOR_DIR / "manifest.json"
 NODE_MODULES = REPO / "node_modules"
 
+# A new whole-graph namespace keeps every relative import off previously immutable
+# Mermaid URLs after replacing its embedded sanitizer. Keep the standalone module
+# beside the chunks so their existing immutable-prefix policy covers it too.
+MERMAID_DIR = "mermaid-12.3.0-dompurify-3.4.18"
+MERMAID_SANITIZER_CHUNK = "chunks/mermaid.esm.min/chunk-VLFMOWSA.mjs"
+MERMAID_SANITIZER_INPUT_SHA256 = "5c6a2e5a90b03d333426f42c383842c17d75d845dd2a97731dc83fe130d150fd"
+MERMAID_SANITIZER_OUTPUT_SHA256 = "e8a50d551512fc60eb570f5ccb7c698cf5662692ebe3d41b9b65ae2c4e9ab7fe"
+DOMPURIFY_MODULE = "purify-3.4.18.es.mjs"
+
 # The largest vendored file is Mermaid 12.3.0's ELK layout chunk, 1,620,399 bytes.
 PER_FILE_CAP_BYTES = 1_700_000
-# Measured 2026-11-18: the flat entries total 432,092 bytes and Mermaid 12.3.0's ESM
-# tree 5,435,568 (a 30,936-byte entry and 105 chunks), 5,867,660 in all. Only the
-# Mermaid entry's imports of the chunks a document's diagram types need are ever
+# Measured 2026-12-03 after externalizing DOMPurify: the flat entries total 513,666
+# bytes and Mermaid's tree 5,404,769 (a 30,936-byte entry and 105 chunks), 5,918,435
+# in all. Only the entry's imports of the chunks a document's diagram types need are
 # fetched, and only for a document that has a diagram; the cap bounds the wheel.
 TOTAL_CAP_BYTES = 6_000_000
 
@@ -66,6 +75,12 @@ ENTRIES: tuple[VendorEntry, ...] = (
         "chartjs-adapter-date-fns.bundle.min.js",
         "LICENSE.md",
     ),
+    VendorEntry(
+        "dompurify",
+        "dist/purify.es.mjs",
+        f"{MERMAID_DIR}/chunks/mermaid.esm.min/{DOMPURIFY_MODULE}",
+        "LICENSE",
+    ),
 )
 
 
@@ -98,11 +113,36 @@ TREES: tuple[VendorTree, ...] = (
     VendorTree(
         "mermaid",
         "dist",
-        "mermaid",
+        MERMAID_DIR,
         "LICENSE",
         ("mermaid.esm.min.mjs", "chunks/mermaid.esm.min/*.mjs"),
     ),
 )
+
+
+def _externalize_mermaid_sanitizer(source: bytes) -> bytes:
+    """Replace only the reviewed sanitizer closure in the exact upstream chunk.
+
+    Its top-level bindings are private to the removed closure except ``$t``, which
+    Mermaid also exports as ``z``. Retain that binding with the official module's
+    default export. The original hash attests the boundaries and outside consumers;
+    a new upstream build requires another review rather than a best-effort rewrite.
+    """
+    if hashlib.sha256(source).hexdigest() != MERMAID_SANITIZER_INPUT_SHA256:
+        raise SystemExit("Mermaid sanitizer input changed: review the vendor transform")
+    start = source.index(b"var Te=Object.entries,he=Object.setPrototypeOf,")  # codespell:ignore te
+    end_marker = b"var $t=Ee();"
+    end = source.index(end_marker, start) + len(end_marker)
+    patched = source[:start] + f'import $t from "./{DOMPURIFY_MODULE}";'.encode() + source[end:]
+    # The replaced DOMPurify notice no longer describes shipped code. The following
+    # regenerator-runtime notice still describes retained helpers and must remain.
+    notice = next(
+        line for line in patched.splitlines(keepends=True) if b"@license DOMPurify" in line
+    )
+    patched = patched.replace(notice, b"", 1)
+    if hashlib.sha256(patched).hexdigest() != MERMAID_SANITIZER_OUTPUT_SHA256:
+        raise SystemExit("Mermaid sanitizer output changed: review the vendor transform")
+    return patched
 
 
 def _tree_files(tree: VendorTree) -> list[Path]:
@@ -193,9 +233,55 @@ def write() -> int:
     licenses_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict[str, str | int]] = {}
     total = 0
+    for tree in TREES:
+        version = _installed_version(tree.package)
+        if pins.get(tree.package) != version:
+            print(f"{tree.package}: installed {version} != pinned {pins.get(tree.package)}")
+            return 1
+        root = NODE_MODULES / tree.package / tree.source
+        dest_root = VENDOR_DIR / tree.dest
+        if dest_root.exists():
+            shutil.rmtree(dest_root)
+        for src in _tree_files(tree):
+            relative = src.relative_to(root).as_posix()
+            dest = dest_root / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            payload = src.read_bytes()
+            patched_sanitizer = tree.package == "mermaid" and relative == MERMAID_SANITIZER_CHUNK
+            if patched_sanitizer:
+                payload = _externalize_mermaid_sanitizer(payload)
+            dest.write_bytes(payload)
+            size = dest.stat().st_size
+            total += size
+            if size > PER_FILE_CAP_BYTES:
+                print(f"vendored file over per-file cap: {tree.dest}/{relative} ({size} bytes)")
+                return 1
+            manifest[f"{tree.dest}/{relative}"] = {
+                "package": tree.package,
+                "version": version,
+                "source": f"{tree.source}/{relative}",
+                "sha256": _sha256(dest),
+                "bytes": size,
+                "tree": tree.dest,
+            }
+            if patched_sanitizer:
+                manifest[f"{tree.dest}/{relative}"].update(
+                    upstream_sha256=MERMAID_SANITIZER_INPUT_SHA256,
+                    transform="externalize-dompurify",
+                )
+        license_dest = licenses_dir / f"{tree.package.replace('/', '__')}.txt"
+        shutil.copyfile(NODE_MODULES / tree.package / tree.license_source, license_dest)
+        bundled = licenses_dir / f"{tree.package.replace('/', '__')}.bundled.txt"
+        bundled.write_text(
+            f"Licenses of the production dependencies of {tree.package} {version}, whose vendored"
+            " graph embeds or imports their code; type-only packages among them ship no code."
+            + _bundled_licenses(tree.package),
+            encoding="utf-8",
+        )
     for entry in ENTRIES:
         src = NODE_MODULES / entry.package / entry.source
         dest = VENDOR_DIR / entry.dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
         size = dest.stat().st_size
         total += size
@@ -215,42 +301,6 @@ def write() -> int:
             "sha256": _sha256(dest),
             "bytes": size,
         }
-    for tree in TREES:
-        version = _installed_version(tree.package)
-        if pins.get(tree.package) != version:
-            print(f"{tree.package}: installed {version} != pinned {pins.get(tree.package)}")
-            return 1
-        root = NODE_MODULES / tree.package / tree.source
-        dest_root = VENDOR_DIR / tree.dest
-        if dest_root.exists():
-            shutil.rmtree(dest_root)
-        for src in _tree_files(tree):
-            relative = src.relative_to(root).as_posix()
-            dest = dest_root / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dest)
-            size = dest.stat().st_size
-            total += size
-            if size > PER_FILE_CAP_BYTES:
-                print(f"vendored file over per-file cap: {tree.dest}/{relative} ({size} bytes)")
-                return 1
-            manifest[f"{tree.dest}/{relative}"] = {
-                "package": tree.package,
-                "version": version,
-                "source": f"{tree.source}/{relative}",
-                "sha256": _sha256(dest),
-                "bytes": size,
-                "tree": tree.dest,
-            }
-        license_dest = licenses_dir / f"{tree.package.replace('/', '__')}.txt"
-        shutil.copyfile(NODE_MODULES / tree.package / tree.license_source, license_dest)
-        bundled = licenses_dir / f"{tree.package.replace('/', '__')}.bundled.txt"
-        bundled.write_text(
-            f"Licenses of the production dependencies of {tree.package} {version}, whose build"
-            " bundles their code; type-only packages among them ship no code."
-            + _bundled_licenses(tree.package),
-            encoding="utf-8",
-        )
     if total > TOTAL_CAP_BYTES:
         print(f"vendored total over cap: {total} bytes")
         return 1
@@ -283,12 +333,19 @@ def check() -> list[str]:
             for path in tree_root.rglob("*")
             if path.is_file()
         }
-        for extra in sorted(on_disk - listed):
+        for extra in sorted(on_disk - manifest.keys()):
             problems.append(f"vendored file not in manifest: {extra}")
     for dest, record in manifest.items():
         tree = record.get("tree")
         if tree is not None and tree not in tree_dests:
             problems.append(f"{dest}: unknown vendored tree {tree}")
+    sanitizer = manifest.get(f"{MERMAID_DIR}/{MERMAID_SANITIZER_CHUNK}", {})
+    if (
+        sanitizer.get("upstream_sha256") != MERMAID_SANITIZER_INPUT_SHA256
+        or sanitizer.get("sha256") != MERMAID_SANITIZER_OUTPUT_SHA256
+        or sanitizer.get("transform") != "externalize-dompurify"
+    ):
+        problems.append("Mermaid sanitizer transform attestation changed")
     total = 0
     for dest, record in manifest.items():
         path = VENDOR_DIR / dest

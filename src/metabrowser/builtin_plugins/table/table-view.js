@@ -2622,6 +2622,7 @@ export function mountTable(container, ctx, host = {}) {
       const icon = sdk.fileTypeIcon(record.source_path);
       const mark = el("span", {
         class: `file-identity-icon ${icon.className}`,
+        style: icon.style,
         "aria-hidden": "true",
       });
       mark.innerHTML = icon.svg;

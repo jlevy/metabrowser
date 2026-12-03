@@ -353,6 +353,7 @@ async function main() {
       fileTypeIcon: (name) => ({
         svg: `<svg class="${name.split(".").pop()}"></svg>`,
         className: "",
+        style: "",
       }),
       // As the taxonomy (file-type-taxonomy.js): no extension is the remaining types'
       // key, "", and an extension of no family is its own key.

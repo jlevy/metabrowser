@@ -539,7 +539,7 @@ function ownPointOf(cells, index) {
     },
     escapeHtml: (value) =>
       String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;"),
-    fileTypeIcon: () => ({ className: "", svg: "" }),
+    fileTypeIcon: () => ({ className: "", svg: "", style: "" }),
     fileTypes: FILE_TYPES,
     formatFileCount: (value) =>
       `${value.toLocaleString("en-US")} ${value === 1 ? "file" : "files"}`,

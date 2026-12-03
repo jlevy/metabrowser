@@ -303,7 +303,7 @@ so a definition cannot differ between two places.
 | A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | As its row | In the chip |
 | A commit’s tooltip | The same | As its row | As its row | As its row | None: a tooltip owns no action |
 | A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | Never | In the chip |
-| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | Click the chip in the revision row for ref actions. Click the adjacent chevron to choose a revision |
+| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The revision button opens the chooser. Its current-source summary holds the ref’s action chip |
 
 The reasons:
 
@@ -357,16 +357,16 @@ Long names use the entire chip at rest.
 The chevron uses the same neutral ink as other menu triggers.
 In a clickable history row or ref chooser, the chip’s menu trigger is a separate control
 above its visible chip.
-In the [Files revision row](../../design-system.md#the-ref-selector), the chip opens its
-own action menu. The row uses one chevron, the standalone button for the revision
-chooser.
+In the [Files revision row](../../design-system.md#the-ref-selector), the ref is part of
+the chooser’s one button.
+Its action chip lives in the open chooser’s current-source summary.
 
 The menu names the ref and its kind.
 **Copy Branch Name** and **Copy Tag Name** copy the underlying name.
 **View This Branch** or **View This Tag** uses the in-app right arrow and selects the
 full ref, including its Git namespace, through the same source-switch route as the
-chooser. The current Files chip offers copying and an applicable GitHub destination.
-Choose the checked-out branch from the adjacent chooser to open its committed snapshot
+chooser. The current-source summary chip offers copying and an applicable GitHub
+destination. Choose the checked-out branch in the chooser to open its committed snapshot
 from a live working tree.
 **View PR Head in Metabrowser** uses the same arrow and opens the PR snapshot when it is
 available in the mirror.

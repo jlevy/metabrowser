@@ -23,6 +23,9 @@ import re
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
+from devtools.vendor_assets import _externalize_mermaid_sanitizer
 from devtools.vendor_assets import check as vendor_check
 from metabrowser import server
 
@@ -85,6 +88,11 @@ def test_vendored_assets_match_manifest() -> None:
     """Committed vendor files, manifest hashes, and npm pins agree."""
     problems = vendor_check()
     assert problems == [], "\n".join(problems)
+
+
+def test_mermaid_sanitizer_transform_refuses_an_unreviewed_input() -> None:
+    with pytest.raises(SystemExit, match="Mermaid sanitizer input changed"):
+        _externalize_mermaid_sanitizer(b"an upstream build that has not been reviewed")
 
 
 def test_optional_libraries_are_served_from_local_vendor() -> None:
@@ -237,10 +245,10 @@ def test_performance_recorder_uses_the_sdk_namespace_before_application_work() -
     assert sdk_position < perf_position < app_position
 
 
-def test_duplicate_markdown_assets_are_absent() -> None:
+def test_duplicate_markdown_libraries_are_not_eager_scripts() -> None:
     html = _index_html()
-    assert "dompurify" not in html.lower()
-    assert "marked.min.js" not in html
+    sources = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html, re.IGNORECASE)
+    assert not any("purify" in source.lower() or "marked.min.js" in source for source in sources)
 
 
 def test_index_starts_at_root_overview_even_when_readme_exists(tmp_path: Path) -> None:
