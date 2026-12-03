@@ -1,0 +1,198 @@
+name: Diagnostic CLI make verify
+
+# Diagnostic branch only. A held source validates preparation without running the suite.
+on:
+  push:
+    branches: [codex/hosted-cli-release-verify]
+    paths:
+      - .github/workflows/cli-release-verify.yml
+      - .github/cli-release-verify-source
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnostic-cli-release-verify
+  cancel-in-progress: false
+
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+
+jobs:
+  select-source:
+    if: github.repository == 'jlevy/metabrowser' && github.ref == 'refs/heads/codex/hosted-cli-release-verify'
+    runs-on: ubuntu-latest
+    outputs:
+      source: ${{ steps.select.outputs.source }}
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - name: Read diagnostic configuration
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Check the hosted image and available storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat /etc/os-release
+          printf 'ImageOS=%s\nImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          google-chrome --version
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+      - name: Validate the immutable source parameter
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(wc -l < .github/cli-release-verify-source)" -eq 1
+          IFS= read -r source < .github/cli-release-verify-source
+          if [[ "$source" == hold ]]; then
+            printf 'run=false\n' >> "$GITHUB_OUTPUT"
+            printf 'Preparation validated. No source selected; make verify was not run.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$source" =~ ^[a-f0-9]{40}$ ]]
+          printf 'source=%s\nrun=true\n' "$source" >> "$GITHUB_OUTPUT"
+          printf 'Selected immutable source: `%s`.\n' "$source" >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    needs: select-source
+    if: needs.select-source.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: source
+    env:
+      SOURCE_SHA: ${{ needs.select-source.outputs.source }}
+      PYTEST_ADDOPTS: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+    steps:
+      - name: Checkout the exact release source
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.select-source.outputs.source }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare isolated runner storage and attest the checkout
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          support="$RUNNER_TEMP/cli-release-verify"
+          mkdir -p "$support"/{tmp,uv,cargo,uv-tools,uv-bin,evidence}
+          {
+            printf 'TMPDIR=%s/tmp\n' "$support"
+            printf 'UV_CACHE_DIR=%s/uv\n' "$support"
+            printf 'CARGO_TARGET_DIR=%s/cargo\n' "$support"
+            printf 'UV_TOOL_DIR=%s/uv-tools\n' "$support"
+            printf 'UV_TOOL_BIN_DIR=%s/uv-bin\n' "$support"
+            printf 'EVIDENCE_DIR=%s/evidence\n' "$support"
+          } >> "$GITHUB_ENV"
+          df -h . "$RUNNER_TEMP" > "$support/evidence/disk-before.txt"
+
+      # Match ci.yml's reviewed bootstrap, with caches local to this fresh runner.
+      - name: Install uv
+        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13"
+          enable-cache: false
+          working-directory: source
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+      - name: Set up Python and record the runner tools
+        run: |
+          set -euo pipefail
+          uv python install
+          chrome="$(command -v google-chrome)"
+          printf 'CHROME_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
+          {
+            uname -srmo
+            printf 'ImageOS=%s\nImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uv --version
+            uv --config-file uv.toml run --frozen --no-sync python --version
+            node --version
+            npm --version
+            git --version
+            "$chrome" --version
+          } > "$EVIDENCE_DIR/tools.txt"
+
+      - name: Run the complete repository handoff gate
+        id: verify
+        run: |
+          set -euo pipefail
+          date -u +%FT%TZ > "$EVIDENCE_DIR/started.txt"
+          set +e
+          make verify 2>&1 | tee "$EVIDENCE_DIR/verify.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          date -u +%FT%TZ > "$EVIDENCE_DIR/finished.txt"
+          printf '{"make_verify":%s,"log_capture":%s}\n' "${statuses[0]}" "${statuses[1]}" > "$EVIDENCE_DIR/exit-status.json"
+          if (( statuses[0] != 0 )); then
+            exit "${statuses[0]}"
+          fi
+          exit "${statuses[1]}"
+
+      - name: Record source, run, and result evidence
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        env:
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/cli-release-verify/evidence"
+          mkdir -p "$evidence"
+          actual="$(git rev-parse HEAD)"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          git status --porcelain=v1 --untracked-files=all > "$evidence/source-status.txt"
+          df -h . "$RUNNER_TEMP" > "$evidence/disk-after.txt"
+          jq -n \
+            --arg requested "$SOURCE_SHA" --arg actual "$actual" --arg tree "$tree" \
+            --arg workflow "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg outcome "$VERIFY_OUTCOME" \
+            --arg image_os "${ImageOS:-unknown}" --arg image_version "${ImageVersion:-unknown}" \
+            --argjson clean "$(test ! -s "$evidence/source-status.txt" && printf true || printf false)" \
+            '{requested_source:$requested,actual_source:$actual,source_tree:$tree,
+              diagnostic_workflow_commit:$workflow,repository:$repository,run_id:$run,
+              run_attempt:$attempt,command:"make verify",verify_outcome:$outcome,
+              source_clean_after:$clean,image_os:$image_os,image_version:$image_version}' \
+            > "$evidence/manifest.json"
+          (
+            cd "$evidence"
+            for file in *.json *.txt *.log; do
+              if [[ -f "$file" ]]; then sha256sum -- "$file"; fi
+            done > SHA256SUMS
+          )
+          cat "$evidence/manifest.json"
+          test "$actual" = "$SOURCE_SHA"
+          test ! -s "$evidence/source-status.txt"
+
+      - name: Upload the source-bound verification evidence
+        id: evidence
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-verify-${{ needs.select-source.outputs.source }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cli-release-verify/evidence/
+          if-no-files-found: error
+
+      - name: Record the evidence archive digest
+        if: ${{ always() && steps.evidence.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+          ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          printf 'Source: `%s`\n\nEvidence: %s\n\nArchive SHA-256: `%s`\n' \
+            "$SOURCE_SHA" "$ARTIFACT_URL" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
