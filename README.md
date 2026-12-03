@@ -11,6 +11,15 @@ up space. From a folder or stack overview, open the diff, report, log, or datase
 a result. Agents can inspect the same work from the CLI and open a page for you in your
 browser or the [Mac app](docs/guide-macos-app.md).
 
+<!-- vidtk:metabrowser-demo -->
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png" alt="Metabrowser in 30 seconds"></picture>
+
+[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.mp4)
+
+<!-- /vidtk:metabrowser-demo -->
+
+Recorded with [vidtk](https://github.com/jlevy/vidtk).
+
 ## Quick Start
 
 With [uv](https://docs.astral.sh/uv/) installed, run the latest release on the current

@@ -18,11 +18,6 @@ SKIP_ROOTS = (
     ROOT / ".tbd" / "docs",
     # Machine-generated issue exports used by tbd sync-failure recovery.
     ROOT / ".tbd" / "workspaces",
-    # The vidtk submodule (docs/dev-workflow.md, "Demo Videos"): another repository, with
-    # its own checks, that neither distribution includes. Git also refuses `check-ignore`
-    # on a path inside a submodule, which would end the scan's ignore filtering for every
-    # path in the same batch.
-    ROOT / "vendor" / "vidtk",
 )
 COMMON_DOC_FOOTER = "This document follows common-doc-guidelines.md."
 COMMON_DOC_EXEMPT_ROOTS = (

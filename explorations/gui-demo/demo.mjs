@@ -1,7 +1,6 @@
-// Metabrowser's demo videos, made by vidtk from the scenarios beside this file. vidtk (a
-// submodule at vendor/vidtk while it stabilizes; docs/dev-workflow.md, "Demo Videos") films,
-// renders, and verifies; this adapter names each demo, prepares the corpus and the demo
-// home (corpus.mjs), serves them with this checkout's `metab`, and hands vidtk the address.
+// The locked vidtk-cli package films, renders, and verifies the scenarios beside this
+// file. This adapter names each demo, prepares the corpus and demo home (corpus.mjs),
+// serves them with this checkout's `metab`, and hands vidtk the address.
 //
 //   node explorations/gui-demo/demo.mjs --check
 //   node explorations/gui-demo/demo.mjs NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]
@@ -31,15 +30,12 @@ import {
 } from "./corpus.mjs";
 import { keepRevealFiles, warmPullViews } from "./warm-pulls.mjs";
 
-/**
- * vidtk's command line: VIDTK_CLI, or the build of the submodule that `make vidtk` leaves.
- * The submodule lets the demo adapter run the exact vidtk commit under development.
- */
+/** Resolve the executable declared by the locked npm package, or an explicit local build. */
 function vidtkEntry() {
   if (process.env.VIDTK_CLI) {
     return process.env.VIDTK_CLI;
   }
-  const directory = path.join(REPO, "vendor", "vidtk");
+  const directory = path.join(REPO, "node_modules", "vidtk-cli");
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
   return path.resolve(directory, manifest.bin.vidtk);
 }

@@ -45,9 +45,9 @@ or what bounds its blast radius.
 
 Where an exemption upgrades an existing exact release, it is reviewed against its
 predecessor, and each review confirms the lock delta, runtime-dependency delta, and the
-published artifact’s SHA-256 against `uv.lock`. The review for a new first-party package
-records the same evidence for the package and every transitive lock change it
-introduces.
+published artifact’s digest against `uv.lock` or `package-lock.json`. The review for a
+new first-party package records the same evidence for the package and every transitive
+lock change it introduces.
 
 | Package | Reviewed against | Notes |
 | --- | --- | --- |
@@ -64,7 +64,17 @@ introduces.
 | `tryscript==0.3.0` | `0.1.7` | Removes the vulnerable fast-glob/micromatch/braces chain; adds tinyglobby discovery and the tsx loader |
 | `tryscript==0.3.1` | `0.3.0` | Security patch only; upgrades zod from 3.25.76 to 4.6.6 for GHSA-mrhx-c7xc-m3w5 |
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
+| `vidtk-cli@0.2.0` | Previous vidtk submodule at `979fc76` | The project owner’s MIT demo toolkit, distributed through npm with its built `vidtk` executable. Only `vidtk-cli` is exempt from the release-age check; its transitive dependencies remain subject to the 14-day delay and the root lockfile audit. |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
+
+The `vidtk-cli@0.2.0` tarball adds the toolkit, `@xterm/xterm@6.0.0`, and a nested
+`commander@15.0.0` to the lock.
+Its other three runtime dependencies already match `picocolors@1.1.1`, `yaml@2.9.0`, and
+`zod@4.6.6` in the lock.
+No existing package version changed.
+All five dependencies cleared the 14-day delay.
+The 272,746-byte npm tarball’s SHA-512 matches the lock:
+`bfF+vzrAkYNf2/w5VNpHJUogS0y9jCBGMPjeVInxd49vti6HQxUIuFy96MebNY+RdKML1OHUKvS05Xz9gPAbNg==`.
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the
@@ -253,38 +263,6 @@ Stock installs use the pure reader as well.
 The `yaml-accelerator` extra opts in on CPython.
 Free-threaded CPython 3.14 and Windows ARM64 have no wheel for this pin.
 These three packages are the entire lockfile package delta.
-
-## vidtk Submodule
-
-[vidtk](https://github.com/jlevy/vidtk), the demo video toolkit, is first-party: the
-project owner’s MIT repository, built from this repository’s gui-demo spike and fdu’s
-cli-animate. Until it is released on npm it is a Git submodule at `vendor/vidtk`, pinned
-to one commit by the gitlink (`git submodule status vendor/vidtk`), for the reasons
-[Demo Videos](docs/dev-workflow.md#demo-videos) gives.
-It is not a package of this repository’s lock, so the first-party table above has no row
-for it; the review below takes that row’s place, and the row replaces it when the
-submodule goes.
-
-- **Source.** `https://github.com/jlevy/vidtk`, over HTTPS with no credentials.
-  The pull request that moves the pointer names the vidtk commit and pull request it
-  moves to, and the change is reviewed as a source change.
-- **Install.** `make vidtk` runs `npm ci --ignore-scripts` in the submodule, so vidtk’s
-  own committed `package-lock.json` is installed exactly and no install script runs.
-  vidtk’s own `.npmrc` keeps npm’s 14-day release age, and its CI holds every
-  third-party release in that lock past the cool-off (`npm run check:package-age`).
-- **What runs.** vidtk’s runtime dependencies, its own compiled code, and the TypeScript
-  compiler, which builds it.
-  The lock also installs vidtk’s other development tools (its linters, formatter, and
-  test runner), which no target here runs.
-- **Audit.** `make demo-audit` audits the runtime dependencies alone
-  (`NPM_AUDIT_SCOPE=runtime`, `npm audit --omit=dev`), which is the gate vidtk’s own CI
-  and release apply, and CI’s `demo` job fails on an advisory there.
-  The development tools are audited by vidtk’s CI, which reports their advisories
-  without failing.
-- **Reach.** Only `make vidtk`, `make demo`, `make demo-check`, and `make demo-audit`
-  use the submodule, and only CI’s `demo` job checks it out.
-  The wheel and source distribution exclude `vendor/` (`pyproject.toml`), and nothing in
-  the published package, the other CI jobs, or the publish workflow runs vidtk.
 
 ## Admitted Git in CI
 

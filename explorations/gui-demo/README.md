@@ -9,8 +9,8 @@ vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
 their names into selectors, the corpus and demo home a take serves, and the list of
 demos the repository makes.
-The demos use the vidtk submodule at `vendor/vidtk`. See the
-[development guide](../../docs/dev-workflow.md#demo-videos) for setup and
+The demos use the `vidtk-cli` version pinned in the npm lockfile.
+See the [development guide](../../docs/dev-workflow.md#demo-videos) for setup and
 [UI smoothness checks](../../docs/dev-workflow.md#checking-ui-smoothness).
 
 ## Run It

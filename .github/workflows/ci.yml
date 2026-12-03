@@ -512,19 +512,13 @@ jobs:
         run: make test-admitted-git SHARD=${{ matrix.shard }}
 
   demo:
-    # The demo scenarios checked offline through vidtk, and the packages vidtk runs
-    # audited (docs/dev-workflow.md, "Demo Videos"). The one job that checks out the vidtk
-    # submodule: no other job runs vidtk. It needs Node and no Python.
+    # The locked npm CLI checks the demo scenarios and README declaration offline.
     runs-on: ubuntu-latest
-    # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took
-    # 37 s of it, and the build, six dry runs, and audit 4 s. Take it again once warm runs
-    # give a 90th percentile.
     timeout-minutes: 2
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          submodules: true
           persist-credentials: false
 
       # setup-node downloads a Node the runner image lacks and copies it into the tool cache
@@ -539,10 +533,9 @@ jobs:
         with:
           node-version: "24.18.0"
           cache: "npm"
-          cache-dependency-path: vendor/vidtk/package-lock.json
 
-      - name: Check the demo scenarios and audit vidtk
-        run: make demo-check demo-audit
+      - name: Check the demo scenarios
+        run: make demo-check
 
   stack-integration:
     # A pull request in an informal chain, its base another branch and no GitHub stack,

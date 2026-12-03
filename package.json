@@ -2,7 +2,7 @@
   "name": "metabrowser-devtools",
   "version": "0.0.0",
   "private": true,
-  "description": "Pinned JavaScript toolchain for Metabrowser browser linting, type checking, and git hooks.",
+  "description": "Pinned JavaScript toolchain for Metabrowser browser linting, type checking, Git hooks, and demo recording.",
   "engines": {
     "node": ">=24.18.0 <25",
     "npm": ">=11.10.0 <12"
@@ -19,6 +19,7 @@
     "mermaid": "12.3.0",
     "mustache": "4.2.0",
     "tryscript": "0.4.0",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vidtk-cli": "0.2.0"
   }
 }

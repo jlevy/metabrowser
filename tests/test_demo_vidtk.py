@@ -11,7 +11,7 @@ import pytest
 from tests.required_tools import require_git, require_node
 
 
-@pytest.mark.parametrize("override", [False, True], ids=["submodule", "override"])
+@pytest.mark.parametrize("override", [False, True], ids=["npm-package", "override"])
 def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, override: bool) -> None:
     require_node()
     adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo"
@@ -25,7 +25,7 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
         entry = tmp_path / "override.cjs"
         env["VIDTK_CLI"] = str(entry)
     else:
-        package = tmp_path / "vendor" / "vidtk"
+        package = tmp_path / "node_modules" / "vidtk-cli"
         package.mkdir(parents=True)
         entry = package / "entry.cjs"
         (package / "package.json").write_text(json.dumps({"bin": {"vidtk": entry.name}}))

@@ -21,16 +21,17 @@ video:
   overlays: false
   scale: 2
   # The README's encodes, the owner's choice of 2026-12-02 over vidtk's defaults: the
-  # animated WebP at the capture's 60 fps, quality 90, 1200 px wide; the GIF fallback at
+  # animated WebP at the capture's 60 fps, quality 90, 1200 px wide; the optional GIF at
   # 50 fps; and the reduced-motion still from the first frame.
   webp: { fps: 60, quality: 90, width: 1200 }
   gif: { fps: 50 }
   still: { at: 0 }
 # How `make demo-prepare` names the README demo's set: the release assets
-# `metabrowser-demo-<set id>.{webp,gif,png,mp4,json}`, and vidtk's default declaration for
+# `metabrowser-demo-<set id>.{webp,png,mp4,json}`, and vidtk's default declaration for
 # that name, `docs/demos/metabrowser-demo.json` (docs/dev-workflow.md, "Publishing a Demo
 # From a Release"). The image's alt text is the title.
-publish: { name: metabrowser-demo, fallback: gif }
+# The verified GIF is 15.6 MB, above the 5.2 MB budget. Use the PNG as the fallback.
+publish: { name: metabrowser-demo, fallback: still }
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 7 }
@@ -166,7 +167,7 @@ make demo DEMO=quick-chrome
 ```
 
 The first checks every scenario offline; the others set up the demo home, serve it, and
-make, render, and verify the video through `vendor/vidtk`, into
+use the locked `vidtk-cli` package to make, render, and verify the video in
 `attic/gui-demo/quick-macos-frame/` and `attic/gui-demo/quick-chrome/`.
 
 <!-- This document follows common-doc-guidelines.md.
