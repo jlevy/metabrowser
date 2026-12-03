@@ -5,7 +5,7 @@ title: Prototype live Codex token meter and session views
 kind: task
 status: open
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 labels:
   - streaming
@@ -25,7 +25,8 @@ child_order_hints:
   - is-01m8ys9sg6c90r3n61ny494tax
   - is-01m8ysdv2s3nmycm22eqh1e4bq
   - is-01m8yvm641qrxz3mj4ck7t94ye
+  - is-01m8yw285we54h3ggpp4w8w8qb
 created_at: 2026-12-03T19:41:41.395Z
-updated_at: 2026-12-03T21:05:35.872Z
+updated_at: 2026-12-03T21:13:16.731Z
 ---
 Build and run a Codex-first local spike with aggregate usage, raw record streaming and rendered session views. Identify the public Metabrowser plugin seams and keep the provider replaceable for Claude.
