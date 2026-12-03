@@ -17,8 +17,8 @@ The macOS app is a developer preview built from source on your Mac.
 A public disk image and Homebrew cask are pending.
 Published downloads appear on
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-For this preview, the app needs `metab` 0.16.0 or later, available from PyPI. See the
-[app release notes](../apps/macos/README.md#release-notes) for the changes and
+The first public version of the app requires `metab` 0.17.0 or later.
+See the [app release notes](../apps/macos/README.md#release-notes) for the changes and
 [The macOS App](#the-macos-app) for how to select a runtime.
 
 ## Requirements
