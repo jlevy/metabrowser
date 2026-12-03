@@ -106,6 +106,9 @@ export const DEMOS = {
   },
 };
 
+/** @param {Demo} demo */
+const usesPulls = (demo) => demo.scenario === "quick.md" || demo.scenario === "walkthrough.md";
+
 /** The demo the README embeds: its scenario's `publish` settings name its set. */
 const README_DEMO = "quick-macos-frame";
 
@@ -257,11 +260,10 @@ async function unfilmed(demo, base, out, settings = []) {
 }
 
 /**
- * Fill the demo cache: run the demo's scenario once, unfilmed, from an empty cache with
- * the developer's signed-in `gh`, then keep the cache every take starts from.
+ * Run a Pulls scenario without filming, then keep the cache it populated from GitHub.
  * @param {string} name @param {Demo} demo
  */
-async function setup(name, demo) {
+async function setupPullCache(name, demo) {
   clearCache();
   const server = await startServer({ github: "live" });
   try {
@@ -322,8 +324,9 @@ async function make(name, argv, inspectUi = false) {
   if (inspectUi && passed.length > 0) {
     throw new Error("--check-ui uses the named demo's capture settings");
   }
+  const pulls = usesPulls(demo);
   const githubAt = ours.indexOf("--github");
-  const github = githubAt < 0 ? "live" : ours[githubAt + 1];
+  const github = githubAt < 0 ? (pulls ? "live" : "cache") : ours[githubAt + 1];
   if (github !== "live" && github !== "cache") {
     throw new Error(`--github is live or cache, not "${github}"`);
   }
@@ -338,8 +341,12 @@ async function make(name, argv, inspectUi = false) {
   console.log(`corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`);
   const setupTrack = path.join(OUT, name, "setup", "track.jsonl");
   const preparePulls = demo.scenario === "quick.md";
-  if (ours.includes("--setup") || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache()) {
-    await setup(name, demo);
+  const setupRequested = ours.includes("--setup");
+  if (
+    pulls &&
+    (setupRequested || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache())
+  ) {
+    await setupPullCache(name, demo);
     restoreCache();
   }
   const server = await startServer({ github });
@@ -347,6 +354,9 @@ async function make(name, argv, inspectUi = false) {
     const demoOut = (inspectUi && process.env.METABROWSER_UI_CHECK_OUT) || path.join(OUT, name);
     fs.mkdirSync(demoOut, { recursive: true });
     const out = inspectUi ? fs.mkdtempSync(path.join(demoOut, "ui-check-")) : demoOut;
+    if (!pulls && setupRequested) {
+      await unfilmed(demo, server.base, path.join(out, "setup"));
+    }
     if (preparePulls) {
       // P opens the first real row after the UI groups stack members. That row can
       // differ from both setup's landing and the first record of the GitHub catalog.

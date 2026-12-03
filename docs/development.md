@@ -304,9 +304,10 @@ It prints the directory under `attic/gui-demo/DEMO/` containing
 Native captures write frames as they arrive and can stop if the output volume falls
 behind.
 
-Check `calibration.matched` before interpreting `metrics.steps`. Review first change,
-settle time, frame gaps, blanks and flashes, then replay the take to inspect the
-affected steps and the final UI:
+Check `calibration.matched` before interpreting `metrics.steps`. When it is false, read
+the reasons and use the raw observations to guide replay.
+Review first change, settle time, frame gaps, blanks, and flashes alongside the frames
+and the final UI:
 
 ```shell
 node explorations/gui-demo/demo.mjs --vidtk serve path/to/app.take
@@ -342,8 +343,8 @@ it can change, not by the dry run alone:
 2. `make demo-check` rebuilds vidtk and dry-runs every demo.
 3. Make the demos the move can change, at least `make demo DEMO=quick-macos-frame` and
    `make demo DEMO=transitions-chrome`, and read each one’s checks.
-   The first take after a cache is cleared runs the setup first, against GitHub, so it
-   takes minutes longer.
+   The first take after a cache is cleared runs setup first.
+   Demos that open Pulls use live GitHub during setup.
 4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
    each take passed.
 

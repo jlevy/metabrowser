@@ -55,11 +55,13 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, stage: str) 
         export const HERE = process.cwd(), REPO = HERE, OUT = HERE + "/output";
         export const METAB = HERE + "/demo.mjs";
         export const buildCorpus = () => ({ commit: "fixture" });
-        export const restoreCache = () => true;
-        export const clearCache = () => {}, keepCache = () => {};
-        export const startServer = async () => ({
-          base: "http://127.0.0.1:12345/", version: "fixture", stop: async () => {}
-        });
+        const forbidPullCache = () => { throw new Error("Local check used the Pulls cache"); };
+        export const restoreCache = forbidPullCache;
+        export const clearCache = forbidPullCache, keepCache = forbidPullCache;
+        export const startServer = async ({github}) => {
+          if (github !== "cache") throw new Error("Local check tried live GitHub");
+          return {base: "http://127.0.0.1:12345/", version: "fixture", stop: async () => {}};
+        };
         """
     )
     entry = tmp_path / "vidtk.cjs"
@@ -97,7 +99,7 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, stage: str) 
         output = tmp_path / "scratch"
         env["METABROWSER_UI_CHECK_OUT"] = str(output)
     result = subprocess.run(
-        ["node", "demo.mjs", "--check-ui", "transitions-macos", "--github", "cache"],
+        ["node", "demo.mjs", "--check-ui", "transitions-macos"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
