@@ -3,9 +3,9 @@ type: is
 id: is-01m8yjn6np3m7snzzzv2eek0v7
 title: Use the same file-type colors in Files Overview and file icons
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 6
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1053
@@ -16,9 +16,14 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T18:28:52.020Z
-updated_at: 2026-12-03T19:32:33.891Z
+updated_at: 2026-12-03T20:45:01.181Z
 started_at: 2026-12-03T18:29:51.414Z
+closed_at: 2026-12-03T20:45:01.181Z
+close_reason: "Merged through #1056 into main at 7d342d7. Each original reviewed PR is marked merged by GitHub. Exact standard CI passed and native development build 6942 was restarted with the merged managed CLI. Post-merge and full source-attested runs are tracked on #1056."
+resolution: null
+duplicate_of: null
 ---
 Verify Markdown and other concrete file types use the same palette hue in file icons and Files Overview. Keep category-heading icons like Documentation neutral and color family and extension icons by construction. Evaluate a tunable, shared pair of tones for compact icon ink and larger Treemap fills, using theme-appropriate contrast and avoiding per-family or per-surface color overrides. Verify both themes visually.
 

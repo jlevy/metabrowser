@@ -3,9 +3,9 @@ type: is
 id: is-01m8q07z8rm3md5t8avwznqgjr
 title: Make the inventory file budget an explicit CLI setting
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-30-global-cli-settings.md
 refs:
   - kind: pr
@@ -25,9 +25,14 @@ dependencies:
 parent_id: is-01m0k5wh7jgr0dgs5y78kwwke1
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T19:52:23.062Z
-updated_at: 2026-12-03T20:33:39.178Z
+updated_at: 2026-12-03T20:45:01.136Z
 started_at: 2026-11-30T19:53:01.106Z
+closed_at: 2026-12-03T20:45:01.134Z
+close_reason: "Merged through #1056 into main at 7d342d7. Each original reviewed PR is marked merged by GitHub. Exact standard CI passed and native development build 6942 was restarted with the merged managed CLI. Post-merge and full source-attested runs are tracked on #1056."
+resolution: null
+duplicate_of: null
 ---
 Implement one declarative metab --settings mode and the first operator setting inventory_max_files. List effective value/source without writes. Store only explicit non-default overrides in private operator config, preserve other preferences, and reset exactly one key. Apply the effective capacity to inventory consumers and explain the default, coverage, and memory/time tradeoff in the README.
 

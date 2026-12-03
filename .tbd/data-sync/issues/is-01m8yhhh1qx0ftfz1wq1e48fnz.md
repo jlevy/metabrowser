@@ -3,9 +3,9 @@ type: is
 id: is-01m8yhhh1qx0ftfz1wq1e48fnz
 title: Align text-adjacent icons through one optical baseline
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 8
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1050
@@ -19,9 +19,14 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T18:09:22.998Z
-updated_at: 2026-12-03T19:59:41.556Z
+updated_at: 2026-12-03T20:45:01.145Z
 started_at: 2026-12-03T18:10:22.816Z
+closed_at: 2026-12-03T20:45:01.145Z
+close_reason: "Merged through #1056 into main at 7d342d7. Each original reviewed PR is marked merged by GitHub. Exact standard CI passed and native development build 6942 was restarted with the merged managed CLI. Post-merge and full source-attested runs are tracked on #1056."
+resolution: null
+duplicate_of: null
 ---
 Check icons beside text visually, including file navigation and inline filename links, PR row labels, PR titles and PR views. Use one adjustable shared design token for the slight upward offset and apply it by construction. Use the same file icon height beside equal-sized text while the navigation retains a fixed column and inline uses natural icon widths. Preserve standalone icon centering, typography, color and hit targets.
 
