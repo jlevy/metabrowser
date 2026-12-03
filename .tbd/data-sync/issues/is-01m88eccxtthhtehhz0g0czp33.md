@@ -3,9 +3,9 @@ type: is
 id: is-01m88eccxtthhtehhz0g0czp33
 title: A Pulls stack's file row is replaced while test_github_pulls_stacks_chrome waits for its tooltip
 kind: bug
-status: in_progress
+status: open
 priority: 2
-version: 13
+version: 14
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47110135239/job/144266395864
@@ -17,7 +17,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-25T04:10:51.622Z
-updated_at: 2026-12-03T21:31:14.237Z
+updated_at: 2026-12-03T21:57:26.171Z
 started_at: 2026-12-02T22:08:48.970Z
 ---
 Seen once locally while building PR #821 (mb-vkhd/mb-85op/mb-lqkb), at load average about 360-475. tests/test_github_pulls_stacks_chrome.py failed the check 'a top-level changed file's row shows no tooltip while its name is whole': fileTips.whole.kept was false, so README.md's file row element under #106 was replaced during the tooltip wait. It passed one plain rerun, four reruns with a MutationObserver logging removals, three later runs, and CI, so the replacement was not caught in the act.
