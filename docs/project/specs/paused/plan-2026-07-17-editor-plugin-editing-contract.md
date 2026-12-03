@@ -5,7 +5,7 @@
 **Author:** Metabrowser maintainers
 
 **Status:** The editor lifecycle and write contract remain unimplemented.
-The paused design stays with `mb-i80r`.
+The paused design stays with `mb-i80r`. The
 [trusted-local editing plan](plan-2026-07-16-trusted-local-file-editing.md) owns the
 mutation workflow this contract builds on.
 

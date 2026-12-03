@@ -5,13 +5,13 @@
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** The current-file controls shipped in `6e0618a12` and `ea47ce06a`. The later
-Diff Presentation plan owns the unified controls and supersedes the earlier chooser
-details. `mb-wd9o`, `mb-256j`, `mb-ubs0`, `mb-yt73` and `mb-o8gd` under the feature
-`mb-iw3x`. Revised the same day after the owner tried it (`mb-s5ui`): the chooser moved
-from the file bars to the diff’s toolbar, and each surface got its own default and
-preference. This plan is `mb-93t2`. The
-[diff presentation plan](plan-2026-11-25-diff-presentation.md) supersedes its controls,
-labels, and defaults.
+[Diff Presentation plan](plan-2026-11-25-diff-presentation.md) supersedes the earlier
+controls, labels, and defaults.
+
+Plan `mb-93t2` was implemented as one stack on #759 under feature `mb-iw3x`, with beads
+`mb-wexb`, `mb-wd9o`, `mb-256j`, `mb-ubs0`, `mb-yt73`, and `mb-o8gd`. After the owner
+tried it (`mb-s5ui`), the chooser moved from the file bars to the diff’s toolbar, and
+each surface got its own default and preference.
 
 ## Overview
 

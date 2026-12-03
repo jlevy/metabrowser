@@ -6,9 +6,8 @@
 
 **Status:** The structured event log, request reporting, and timeline foundations landed
 in #618, #629, #633, and #634. Event-loop telemetry, remaining UI behavior, and
-measurements remain active under `mb-i2i1`. first pull request (the log, its server-side
-records, and `/api/event-log`) is written; the rest of Phase 1 and Phase 2 are planned
-here.
+measurements remain active under `mb-i2i1`. Bead `mb-wr5e` tracked the original log,
+server-side records, and `/api/event-log`.
 
 ## Overview
 

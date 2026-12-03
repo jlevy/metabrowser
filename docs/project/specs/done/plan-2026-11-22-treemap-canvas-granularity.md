@@ -8,12 +8,12 @@
 Commit `5954a3f6f` implements the canvas.
 The open Treemap beads track double layout, the startup script budget, layout under
 hover, and paint measurement.
-Bead `mb-iirq` tracks it, under the treemap epic `mb-bjsy`. It is the fourth and fifth
-layers of the treemap stack, on top of
-[#722](https://github.com/jlevy/metabrowser/pull/722) (heaviest-first rollup),
-[#723](https://github.com/jlevy/metabrowser/pull/723) (deep nesting, containment), and
-[#724](https://github.com/jlevy/metabrowser/pull/724) (compact map on the Overview), so
-those can land first on their own.
+
+Bead `mb-iirq` tracked the fourth and fifth layers of the treemap stack under epic
+`mb-bjsy`. Those layers built on [#722](https://github.com/jlevy/metabrowser/pull/722)
+(heaviest-first rollup), [#723](https://github.com/jlevy/metabrowser/pull/723) (deep
+nesting, containment), and [#724](https://github.com/jlevy/metabrowser/pull/724)
+(compact map on the Overview).
 [Design Review](#design-review) records what an independent review changed.
 
 ## Overview

@@ -6,7 +6,7 @@
 
 **Status:** The link preview card and its prefetch behavior shipped in #912. Escape
 handling and links to folders without a trailing slash remain tracked in `mb-7oll` and
-`mb-apfx`. request stacked on #891.
+`mb-apfx`.
 
 ## Overview
 

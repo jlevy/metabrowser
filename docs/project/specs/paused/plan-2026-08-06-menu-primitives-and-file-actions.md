@@ -5,8 +5,7 @@
 **Author:** Metabrowser maintainers
 
 **Status:** Shared overlay primitives and the startup edit gate are implemented.
-Gated file actions and their menus remain paused under `mb-ojvf` and `mb-0d6a`. and file
-mutations remain planned.
+Gated file actions and their menus remain paused under `mb-ojvf` and `mb-0d6a`.
 
 `overlay-layer.js` owns modal focus, inert background, and disposal for Quick File and
 keyboard help (#35). `--allow-edits` and `METAB_ALLOW_EDITS` publish the mutations

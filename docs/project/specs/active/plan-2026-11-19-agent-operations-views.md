@@ -6,12 +6,14 @@
 
 **Status:** The agent homes, catalog, session, log, and chart views landed in Phases 1
 and 2 (#636, #639, #640, #648, #654, and #655). The later phases remain tracked under
-`mb-elct`. jlevy/metabrowser#623. It builds on the
+`mb-elct`.
+
+The design was reviewed in #623 and builds on the
 [agent home visibility research brief](../../research/research-2026-11-19-agent-home-visibility.md),
 which surveys every file format under `~/.claude` and `~/.codex` and recommends an
 `agents` plugin built only on the public plugin contract.
-Bead `mb-d7q6` tracks the research; this plan’s beads are created when the owner accepts
-it. [Open Questions](#open-questions) lists what the owner decides.
+Bead `mb-d7q6` tracks the research.
+[Open Questions](#open-questions) lists the design questions and decisions.
 
 ## The Owner’s Words
 

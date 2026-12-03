@@ -4,10 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Design and first implementation slices are in review.
-`mb-aumr` tracks the revision against main and the open stack.
-The proposed unified model remains in review.
-[Key Decisions](#key-decisions) is open, and nothing here is built.
+**Status:** The proposed unified model and its first implementation slices are in review
+under `mb-aumr`. The [key decisions](#key-decisions) remain open.
 
 ## Overview
 

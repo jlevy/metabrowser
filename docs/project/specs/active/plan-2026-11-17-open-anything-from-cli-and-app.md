@@ -7,10 +7,10 @@
 **Status:** `metab --present` and desktop handoff are implemented.
 Native application discovery checks the resolved app’s location and capability marker.
 The remaining root registry, reuse, and command-catalog work stays active under
-`mb-jl8o`. landed where.
-Epic `mb-jl8o` tracks every item below as a bead.
-It assesses what exists and sets the path for one invocation that opens any folder,
-file, or GitHub URL in the native app or a browser, whichever applies.
+`mb-jl8o`. See [Progress](#progress) for what landed.
+
+The plan sets the path for one invocation that opens any folder, file, or GitHub URL in
+the native app or a browser, whichever applies.
 It takes a first-release slice out of Phase 3 of the
 [native macOS app plan](plan-2026-11-10-native-macos-app.md) and leaves the rest of that
 phase where it is. [Open Questions](#open-questions) lists the owner’s decisions.

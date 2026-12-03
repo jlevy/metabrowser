@@ -7,11 +7,10 @@
 **Status:** Phases 1 and 2 shipped in #499 and #504. Later work delivered measured
 sharding and path checks in #554, #698, #700, and #955, and #1039 restored Chrome job
 headroom. Remaining optimization and branch-protection work stays under `mb-3mqe`.
-2026-11-16, and answers relayed on 2026-11-17 decide Q6
-([Decisions and Open Questions](#decisions-and-open-questions)). On 2026-11-17 the owner
-also decided Q4, on review A8 of #504, and extended Q6 to stacked pull requests, on
-review A3; Q7, Q8, and Q9 are open.
-Bead `mb-h8zb` tracks this plan, and each implementation step below is a bead under it.
+[Decisions and Open Questions](#decisions-and-open-questions) records the decisions on
+Q1 through Q6 and the open Q7 through Q9.
+
+Bead `mb-h8zb` tracked the original implementation.
 Phase 1 is implemented by jlevy/metabrowser#499: the tier targets, the golden runner,
 the reports, and pytest-xdist.
 Phase 2 is implemented by jlevy/metabrowser#504: the split workflow with `ci-ok`, the

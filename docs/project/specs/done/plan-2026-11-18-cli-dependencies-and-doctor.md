@@ -6,9 +6,9 @@
 
 **Status:** The versioning, dependency checks, and Doctor phases shipped in #590 and
 #596. Later work on the native Setup and Check Setup surfaces has its own plan.
-and 3 are in the pull request that checks them off below, on top of the GitHub status
-check (`mb-si2g`, jlevy/metabrowser#581). The checks Phase 2 did not build, and why, are
-under [What Phase 2 Built](#what-phase-2-built).
+
+Phases 2 and 3 build on the GitHub status check (`mb-si2g`, #581). The checks Phase 2
+did not build, and why, are under [What Phase 2 Built](#what-phase-2-built).
 Bead `mb-bxli` tracks the work.
 [Owner Decisions](#owner-decisions) lists what the owner decides.
 

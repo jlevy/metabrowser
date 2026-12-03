@@ -6,8 +6,8 @@
 
 **Status:** The documentation reorganization and discipline checks shipped in #452.
 `mb-knrt` is closed.
-Code defects found during the review remain tracked under `mb-tlt1`. Implemented in one
-pull request, including the baseline benchmark results (recorded 2026-11-15).
+The same pull request records the baseline benchmark results from 2026-11-15. Code
+defects found during the review remain tracked under `mb-tlt1`.
 
 ## Overview
 

@@ -7,7 +7,7 @@
 **Status:** The update cadence, budgeted refresh lanes, and store refresh are
 implemented, including #761. The real-browsing hour measurement (`mb-mg37`) and probe
 fairness under flood (`mb-yirk`) remain open.
-Bead `mb-sjgl`.
+Bead `mb-sjgl` tracked the implementation.
 
 ## Overview
 

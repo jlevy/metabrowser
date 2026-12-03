@@ -255,7 +255,7 @@ comparison git:45fa118cac607080 (first_parent)
 left  f11ba44cc886f0446daf7757727515e276d7a96c
 right 60429cd1ba18245a840d3e7460a0f4777ce58544
 files 1  +8 -7  (exact)
-M    docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md  [+8 -7]
+M    docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md  [+8 -7]
 ```
 
 - **`--format json`** prints the whole change set as a

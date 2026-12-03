@@ -20,8 +20,9 @@ It is kept, unmaintained, on the `reference/v012-hosted-review` branch, tagged
 **Status:** Superseded by the Thin Mirror plan.
 The historical hosted-review implementation below was removed from the release stack.
 Follow-up work remains tracked in beads.
-and the [Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md), both shipped in
-0.12.0. None of this plan’s hosted-review design is in the tree.
+
+The [Thin Mirror plan](../done/plan-2026-09-23-v012-thin-mirror.md) and the
+[Pulls tab plan](../done/plan-2026-10-01-github-pulls-tab.md) both shipped in 0.12.0.
 The Phase 0 through 0D foundation was built on stack
 [#218](https://github.com/jlevy/metabrowser/stack/218) and then removed, as the addendum
 above records. Phases 2 through 4A are superseded: the thin-mirror plan’s

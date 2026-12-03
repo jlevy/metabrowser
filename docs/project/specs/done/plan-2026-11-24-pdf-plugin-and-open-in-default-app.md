@@ -6,11 +6,11 @@
 
 **Status:** The PDF plugin, the native open action, and the link policy landed in #799,
 #800, #804, and #808. The cross-browser and app verification (`mb-klkl`) remains open.
-The wider default-link effort stays tracked separately (`mb-8nnc`). `mb-hwyo` for the
-app’s bridge, and `mb-klkl` for verification).
-Phase 2 planned: the owner’s decisions of 2026-11-24 are in
-[Decisions for Phase 2](#decisions-for-phase-2), and its two policy changes wait for the
-threat model (`mb-31vb`).
+The wider default-link effort stays tracked separately (`mb-8nnc`).
+
+Beads `mb-ns7s` and `mb-hwyo` tracked the plugin SDK and the app’s bridge.
+[Decisions for Phase 2](#decisions-for-phase-2) records the owner’s decisions of
+2026-11-24.
 
 ## Overview
 

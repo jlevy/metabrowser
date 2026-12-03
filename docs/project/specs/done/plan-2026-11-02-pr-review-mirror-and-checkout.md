@@ -3,7 +3,9 @@
 **Status:** Overlay acquisition, checkout-backed pull-request comparisons, and bounded
 recovery are on main.
 Store conversions (`mb-fu5b`) and large-repository deepening (`mb-dqvj`) remain
-follow-ups. comparisons are implemented in
+follow-ups.
+
+Overlay acquisition and checkout-backed comparisons landed in
 [#283](https://github.com/jlevy/metabrowser/pull/283) and
 [#288](https://github.com/jlevy/metabrowser/pull/288) and shipped in 0.12.0, published
 on 2026-11-09. The [shared loading contract](#shared-loading-contract-for-pr-review)
@@ -11,7 +13,6 @@ landed after that release, in #346 to #349 on 2026-11-11. [Delivery](#delivery) 
 implemented scope; the
 [release-preparation record](../../qa/qa-2026-11-07-v012-release-preparation.md) records
 how the 0.12.0 candidate was qualified.
-Conversions and broader deepening remain future work.
 [Open Modes](#open-modes), added on 2026-11-18, records the owner’s decision on how a
 root is open, which [the open-modes design](../../architecture/arch-open-modes.md) now
 holds, and plans the indicator (`mb-wup3`).

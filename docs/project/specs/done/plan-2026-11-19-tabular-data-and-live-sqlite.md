@@ -12,8 +12,7 @@ file-size and reload cases.
 On 2026-11-20 the owner directed implementation, adopting each Key Decision’s
 recommendation as written;
 [Decision 12](#decision-12-where-a-record-list-gets-its-table) may be revisited before
-Phase 7. Implementation proceeds as a stack of one pull request per phase under epic
-`mb-lra6`.
+Phase 7. Epic `mb-lra6` tracked the implementation.
 
 ## Overview
 

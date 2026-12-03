@@ -7,11 +7,11 @@
 **Status:** The publication and readback workflow shipped in #785, #841, and #848.
 `mb-uqwl` remains active for checking a draft guide before publication and for the
 remaining handoff documentation.
-section shipped in #785, with the block skeleton and the recipes to publish, confirm,
-and refresh a guide; the check route and its recipes, the handoff line, and the
-person-facing guide remain.
-[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md) plans the section’s later
-changes: shorter guides, Markdown notes, more reference kinds, and a stack’s guide
+The [Guided Pull Requests specification](../../../spec-guided-pull-requests.md) is
+available to guide authors.
+
+[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md) delivered shorter guides,
+Markdown notes, more reference kinds, and a stack’s guide
 ([What Other Plans Change](#what-other-plans-change)).
 
 ## Overview

@@ -4,11 +4,11 @@
 
 **Author:** Metabrowser maintainers with OpenAI Codex planning assistance
 
-**Status:** Superseded by the December 1 Swappable Inventory Backend plan.
+**Status:** Superseded by
+[Rebuild the Swappable Inventory Backend on fdu](../active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md).
 The shipped provider contract remains in use.
 Open implementation and review beads remain visible.
-[Rebuild the Swappable Inventory Backend on fdu](../active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
-for everything not yet built, Phase 2 included; the text below is the plan as it was.
+
 Phase 1, the Python reference provider, shipped in v0.10.0 through #74, #99, and #101.
 Phase 2, the fdu provider (`mb-hej8`), was not built as planned here; the adoption gates
 it named, `mb-6o0l`, `mb-iyu7`, and `mb-l2eh`, are still open beads, and the rebuild

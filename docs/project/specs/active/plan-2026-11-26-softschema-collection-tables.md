@@ -6,9 +6,10 @@
 
 **Status:** Filesystem and pinned-revision collection tables shipped in #915 and #937.
 Schema-first discovery, disk-backed paging, operations, and large-data work remain
-active under `mb-zuiq`. `mb-ibo7` plugin).
-The plugin depends on a released upstream collection API. Research:
-[Tables Over Folders of SoftSchema Records](../../research/research-2026-11-26-softschema-collection-tables.md).
+active under `mb-zuiq`.
+
+The plugin (`mb-ibo7`) uses a released upstream collection API. See the
+[collection table research](../../research/research-2026-11-26-softschema-collection-tables.md).
 
 ## Overview
 

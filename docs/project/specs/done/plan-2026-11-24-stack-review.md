@@ -9,7 +9,6 @@ including #838 and #848. Stack Overview links to the native GitHub stack.
 #1032 documents what happens when a lower layer advances.
 The remaining cold-open and Docs measurements are tracked in beads.
 
-3 (`mb-ri96`) are built.
 Phase 2 addresses a `{pull, path}` this copy cannot read at the file in that pull
 request’s Changes, which loads it, rather than at the pull request alone.
 Phase 3’s `stack` answer names the guide’s member and its record revision only while the

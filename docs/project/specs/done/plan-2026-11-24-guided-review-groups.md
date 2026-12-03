@@ -5,10 +5,8 @@
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Guide groups and rendered document steps shipped in #806 and #807. The
-Whole-Stack Review plan took over the proposed stack rollup.
-2026-11-25). Phase 3, the stack rollup, is superseded by
-[Whole-Stack Review](plan-2026-11-24-stack-review.md); its design is kept below as this
-plan first recorded it.
+[Whole-Stack Review plan](plan-2026-11-24-stack-review.md) took over the proposed stack
+rollup. The original Phase 3 design is kept below.
 
 ## Overview
 

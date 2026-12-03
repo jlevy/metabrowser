@@ -7,7 +7,6 @@
 **Status:** Directory content for working trees and Git revisions shipped in #937. The
 SoftSchema folder table uses the shared content API, with cross-source selection and
 containment covered by the merged tests.
-Implementation is in progress.
 
 ## Outcome
 

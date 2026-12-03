@@ -7,7 +7,7 @@
 **Status:** The cache inventory, cleanup plan, and explicit apply landed in #1018 and
 shipped in CLI 0.16.0. The merged PR includes CLI goldens and cache lease, recovery, and
 deletion invariants.
-Implementation is in progress under `mb-6kg8`.
+Bead `mb-6kg8` tracked the implementation.
 
 ## Overview
 
