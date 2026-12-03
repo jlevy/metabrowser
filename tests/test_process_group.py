@@ -159,6 +159,7 @@ CHROME_TESTS = (
     "tests.test_structured_excerpt_tree_layout_chrome",
     "tests.test_structured_key_paint_chrome",
     "tests.test_structured_values_motion_chrome",
+    "tests.test_text_icons_chrome",
     "tests.test_title_prefix_chrome",
     "tests.test_transitions_instrument",
     "tests.test_treemap_containment_chrome",

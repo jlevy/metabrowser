@@ -27,6 +27,7 @@ import { applyMarkOps, iconList, markOps, paintCells, paintList } from "./treema
 /** @typedef {{metric: "size" | "files", includeIgnored: boolean}} TreemapState */
 /** @typedef {import("./distribution-hover.js").DistributionHover} DistributionHover */
 /** @typedef {import("./distribution-hover.js").DistributionHoverTarget} DistributionHoverTarget */
+/** @typedef {ReturnType<Window["metabrowser"]["fileTypeIcon"]>} FileTypeIcon */
 
 /**
  * Size presets. `layout` overrides LAYOUT_DEFAULTS (treemap-layout.js); the
@@ -349,7 +350,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
   let iconRects = [];
   /**
    * Each icon rect's icon, looked up once a layout rather than on every paint.
-   * @type {Array<{svg: string, className: string}>}
+   * @type {Array<FileTypeIcon>}
    */
   let iconOfRect = [];
   /**
@@ -365,7 +366,7 @@ export function createTreemapMap(mb, palette, viewport, options) {
    * @type {Map<string, {image: HTMLImageElement, bitmap: CanvasImageSource | null}>}
    */
   const iconSprites = new Map();
-  /** @type {Map<string, string>} each icon class's color, read from a probe */
+  /** @type {Map<string, string>} each complete icon identity's color, read from a probe */
   const iconColors = new Map();
   let iconFrame = 0;
   /** The marks canvas shown (layers.marks), and the cells it marks. */
@@ -567,6 +568,13 @@ export function createTreemapMap(mb, palette, viewport, options) {
     return { probe, edge };
   }
 
+  /** The shared class alone does not identify a family's resolved tone.
+   * @param {FileTypeIcon} icon
+   */
+  function iconColorKey(icon) {
+    return `${icon.className}\u0000${icon.style}`;
+  }
+
   // On project-10 the compact map's first rollup callback forced 17–21 ms of style
   // and layout in Chrome. Insert every new color probe before reading any of them.
   function readPaintColors() {
@@ -582,12 +590,14 @@ export function createTreemapMap(mb, palette, viewport, options) {
     }
     /** @type {Map<string, HTMLSpanElement>} */
     const icons = new Map();
-    for (const { svg, className } of iconOfRect) {
-      if (svg && !iconColors.has(className) && !icons.has(className)) {
+    for (const icon of iconOfRect) {
+      const key = iconColorKey(icon);
+      if (icon.svg && !iconColors.has(key) && !icons.has(key)) {
         const probe = doc.createElement("span");
-        probe.className = ["file-identity-icon", className].filter(Boolean).join(" ");
+        probe.className = ["file-identity-icon", icon.className].filter(Boolean).join(" ");
+        probe.setAttribute("style", icon.style);
         host.appendChild(probe);
-        icons.set(className, probe);
+        icons.set(key, probe);
       }
     }
     for (const [key, { probe, edge }] of styles) {
@@ -730,8 +740,9 @@ export function createTreemapMap(mb, palette, viewport, options) {
       return "";
     }
     const cls = ["file-identity-icon", extraClass || "", icon.className].filter(Boolean).join(" ");
-    const size = glyphPx ? ` style="--icon-glyph:${glyphPx}px;--icon-box:${glyphPx}px"` : "";
-    return `<span class="${mb.escapeHtml(cls)}"${size} aria-hidden="true">${icon.svg}</span>`;
+    const size = glyphPx ? `--icon-glyph:${glyphPx}px;--icon-box:${glyphPx}px` : "";
+    const style = [icon.style, size].filter(Boolean).join(";");
+    return `<span class="${mb.escapeHtml(cls)}" style="${mb.escapeHtml(style)}" aria-hidden="true">${icon.svg}</span>`;
   }
 
   /**
@@ -944,23 +955,25 @@ export function createTreemapMap(mb, palette, viewport, options) {
   /**
    * A cell's icon: a file's is its type's, and a folder or remainder has none.
    * @param {Record<string, any>} cell
-   * @returns {{svg: string, className: string}}
+   * @returns {FileTypeIcon}
    */
   function cellIcon(cell) {
-    return cell.kind === "file" ? mb.fileTypeIcon(cell.name) : { svg: "", className: "" };
+    return cell.kind === "file"
+      ? mb.fileTypeIcon(cell.name)
+      : { svg: "", className: "", style: "" };
   }
 
   /**
    * The image of an icon at `size` device pixels, made on first use; null where there
    * are no images (the vm harness) or there is no icon.
-   * @param {{svg: string, className: string}} icon
+   * @param {FileTypeIcon} icon
    * @param {number} size
    */
   function iconSprite(icon, size) {
     if (!icon.svg || typeof win?.Image !== "function") {
       return null;
     }
-    const color = iconColors.get(icon.className);
+    const color = iconColors.get(iconColorKey(icon));
     const key = `${size}\u0000${color}\u0000${icon.svg}`;
     let sprite = iconSprites.get(key);
     if (!sprite) {

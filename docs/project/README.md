@@ -168,6 +168,8 @@ Implementation, review, and measurement work currently tracked.
   remains
 - [Git status and working-tree diffs](specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md):
   a draft for read-only status groups and working-tree comparisons
+- [Global CLI settings and inventory capacity](specs/active/plan-2026-11-30-global-cli-settings.md):
+  sparse operator settings, an adjustable file discovery budget, and how to verify it
 - [End-to-end load time, from the CLI to first paint](specs/active/plan-2026-08-21-load-time-performance.md):
   on-demand assets and progressive inventory are shipped; broader load-time goals remain
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the

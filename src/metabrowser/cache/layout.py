@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from frontmatter_format import new_yaml
+from ruamel.yaml.error import YAMLError
 from softschema.validate import parse_yaml_text
 
 import metabrowser
@@ -54,7 +55,6 @@ from metabrowser.cache.probe import ProbeReport, probe_application_cache
 from metabrowser.cache.reclaim import SweepReport, sweep_staging
 from metabrowser.cache.records import (
     CACHE_LAYOUT_CONTRACT_ID,
-    CONFIG_CONTRACT_ID,
     LAYOUT_FORMAT_PATTERN,
     ApplicationConfig,
     CacheLayout,
@@ -64,6 +64,7 @@ from metabrowser.cache.store_rename import (
     OlderReleaseBusyError,
     rename_legacy_names,
 )
+from metabrowser.config_file import CONFIG_FORMAT, CONFIG_METADATA, configuration_values
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
@@ -82,7 +83,6 @@ from metabrowser.home import (
 from metabrowser.storage_lease import retain_cache_use
 
 LAYOUT_FORMAT: Final = "f04"
-CONFIG_FORMAT: Final = "f01"
 CONFIG_FORMAT_HISTORY: Final[tuple[str, ...]] = (CONFIG_FORMAT,)
 # Every format a released Metabrowser has written, oldest first, ending with the current
 # one. Adding a format appends it here and adds the migration from its predecessor.
@@ -110,12 +110,6 @@ MIGRATIONS: Final[Mapping[str, Migration]] = {
     "f01": rename_legacy_names,
     "f02": rename_legacy_names,
     "f03": _lease_aware_layout,
-}
-
-_CONFIG_METADATA: Final = {
-    "contract": CONFIG_CONTRACT_ID,
-    "envelope": "config",
-    "status": "permissive",
 }
 
 
@@ -269,7 +263,28 @@ def read_config(
     history: Sequence[str] = CONFIG_FORMAT_HISTORY,
     shared: SharedEntryPolicy = "repair",
 ) -> ApplicationConfig | None:
-    """Read ``config.yml``; ``None`` when there is none.
+    """Read and validate the complete user-owned config, without writing defaults."""
+    values = read_config_values(home, history=history, shared=shared)
+    if values is None:
+        return None
+    path = home / CONFIG_RECORD
+    try:
+        return parse_application_config(values)
+    except ValueError as error:
+        raise ConfigurationError(str(error), path) from error
+
+
+def read_config_values(
+    home: Path,
+    *,
+    history: Sequence[str] = CONFIG_FORMAT_HISTORY,
+    shared: SharedEntryPolicy = "repair",
+    repair_setting: str | None = None,
+) -> dict[str, Any] | None:
+    """Read a bounded config envelope and refuse future formats; None when absent.
+
+    A setting writer may repair its own value before parsing the complete record.
+    Every caller must validate values with ``parse_application_config`` before use.
 
     Keep validation and I/O failures distinct so a CLI can suggest a reset only for
     malformed data. A future format keeps its upgrade guidance. *shared* follows
@@ -285,6 +300,22 @@ def read_config(
         raise ConfigurationError(str(error), path) from error
     except OSError as error:
         raise ConfigurationIOError(error, path, operation="read") from error
+    if repair_setting is not None:
+        # A targeted repair may remove a value outside portable YAML's integer domain.
+        # Parse with duplicate-key and alias rejection, remove only that leaf, then hold
+        # the entire remaining document to the same portable envelope contract below.
+        try:
+            writer = new_yaml(typ="rt", allow_aliases=False, suppress_vals=None)
+            repairing = writer.load(payload.decode("utf-8").removeprefix("\ufeff"))
+            if isinstance(repairing, dict) and isinstance(repairing.get("config"), dict):
+                repairing["config"].pop(repair_setting, None)
+            stream = StringIO()
+            writer.dump(repairing, stream)
+            payload = stream.getvalue().encode("utf-8")
+        except (YAMLError, ValueError, RecursionError) as error:
+            raise ConfigurationError(
+                "config.yml cannot be parsed for a setting repair", path
+            ) from error
     try:
         document = _parse_yaml(payload, path, "config.yml")
     except LayoutError as error:
@@ -294,29 +325,18 @@ def read_config(
         _refuse_future(
             cast(dict[str, object], values).get("format"), history, storage="configuration"
         )
-    if set(document) != {"softschema", "config"}:
-        raise ConfigurationError(
-            "config.yml must contain only its softschema header and a config mapping",
-            path,
-        )
-    if document["softschema"] != _CONFIG_METADATA:
-        raise ConfigurationError(
-            f"config.yml must declare contract {CONFIG_CONTRACT_ID}, envelope config, and "
-            "status permissive, and must not name a schema",
-            path,
-        )
-    if not isinstance(values, dict):
-        raise ConfigurationError("config.yml config must be a mapping", path)
     try:
-        return parse_application_config(values)
+        return configuration_values(document)
     except ValueError as error:
-        raise ConfigurationError(str(error), path) from error
+        raise ConfigurationError(
+            "config.yml has an invalid softschema header or config mapping", path
+        ) from error
 
 
 def serialize_config(config: ApplicationConfig) -> bytes:
     """Serialize config with its header and every setting it carries."""
 
-    document = {"softschema": dict(_CONFIG_METADATA), "config": config.model_dump(mode="json")}
+    document = {"softschema": dict(CONFIG_METADATA), "config": config.model_dump(mode="json")}
     parse_application_config(document["config"])
     stream = StringIO()
     writer = new_yaml(typ="safe", allow_aliases=False, suppress_vals=None)
@@ -327,6 +347,35 @@ def serialize_config(config: ApplicationConfig) -> bytes:
     if parse_yaml_text(text) != document:
         raise ValueError("config.yml holds values that do not survive portable YAML")
     return text.encode()
+
+
+def serialize_config_setting(
+    home: Path, config: ApplicationConfig, name: str, value: int | None
+) -> bytes:
+    """Serialize one intentional setting edit, retaining the user's other YAML and comments.
+
+    The caller holds the configuration directory's lock and validates the full record
+    first. Only this setting changes; a missing file gets the standard envelope.
+    """
+    try:
+        previous = read_bytes_bounded(home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES)
+    except FileNotFoundError:
+        return serialize_config(config)
+    writer = new_yaml(typ="rt", allow_aliases=False, suppress_vals=None)
+    document = writer.load(previous.decode("utf-8").removeprefix("\ufeff"))
+    values = document["config"]
+    if value is None:
+        values.pop(name, None)
+    else:
+        values[name] = value
+    stream = StringIO()
+    writer.dump(document, stream)
+    payload = stream.getvalue().encode("utf-8")
+    parsed = _parse_yaml(payload, home / CONFIG_RECORD, "config.yml")
+    parse_application_config(parsed["config"])
+    if len(payload) > CONFIG_MAX_BYTES:
+        raise ConfigurationError("updated config.yml exceeds its size bound", home / CONFIG_RECORD)
+    return payload
 
 
 def ensure_configuration(*, version: str) -> ApplicationConfig:

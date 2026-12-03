@@ -1107,8 +1107,8 @@ def test_each_context_assigns_its_chip_kind() -> None:
     # says "default", and "checked out" for a checkout's HEAD, in words.
     selector = (STATIC / "source-ref-selector.js").read_text(encoding="utf-8")
     chips = re.findall(r"metabrowser\.refChip\((.*?)\}\)", selector, re.S)
-    assert len(chips) == 3, (
-        "the selector draws a chip for the source, for the working tree's branch,"
+    assert len(chips) == 4, (
+        "the selector draws chips for the source button and its menu summary, for the working tree's branch,"
         " and for each list row"
     )
     for chip in chips:
@@ -2143,7 +2143,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
     "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
-    "source-ref-selector.js": ('"icon-btn source-ref-selector-toggle disclosure-toggle"',),
+    "source-ref-selector.js": (
+        '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
+    ),
     # The View on GitHub button's chevron, which opens its menu.
     "plugin-sdk-views.js": (
         '"git-ref-action", "disclosure-toggle"',
@@ -2218,7 +2220,7 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "source-ref-selector.js": (
         (
             "MetabrowserIcons?.toggle ??",
-            '"icon-btn source-ref-selector-toggle disclosure-toggle"',
+            '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
         ),
     ),
     "plugin-sdk-views.js": (

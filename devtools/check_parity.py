@@ -63,6 +63,8 @@ _INDIRECT_MODES: dict[str, tuple[str, ...]] = {
 _MODEL_MODES: dict[str, str] = {
     "--present": "cli/present.py",
     "--doctor": "cli/doctor.py",
+    # Operator configuration exists before any server; a request must not raise its budget.
+    "--settings": "cli/settings_cli.py",
 }
 
 

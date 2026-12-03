@@ -1910,7 +1910,7 @@ type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
   /** The shared file family's light and dark color properties. */
-  style?: string;
+  style: string;
 }>;
 
 type MetabrowserTreemapCell = {
@@ -4710,6 +4710,7 @@ declare global {
     root: HTMLElement;
     toggle: HTMLButtonElement;
     label: HTMLElement;
+    currentSource: HTMLElement;
     stale: HTMLElement;
     staleText: HTMLElement;
     reload: HTMLButtonElement;
