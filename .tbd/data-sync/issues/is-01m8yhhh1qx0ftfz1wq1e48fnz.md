@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m8yhhh1qx0ftfz1wq1e48fnz
-title: Align file-type icons across navigation rows and inline text
+title: Align text-adjacent icons through one optical baseline
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,7 +13,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-03T18:09:22.998Z
-updated_at: 2026-12-03T18:10:22.816Z
+updated_at: 2026-12-03T18:11:32.287Z
 started_at: 2026-12-03T18:10:22.816Z
 ---
-Use the shared visual icon size and baseline for the file-type motif in navigation and inline text. Preserve the Markdown hue, layout and hit targets. Verify representative file icons beside the actual text at normal and enlarged sizes, including dense rows.
+Check icons beside text visually, including file navigation and inline filename links, PR row labels, PR titles and PR views. Use one adjustable shared design token for the slight upward offset and apply it by construction. Use the same file icon height beside equal-sized text while the navigation retains a fixed column and inline uses natural icon widths. Preserve standalone icon centering, typography, color and hit targets.
