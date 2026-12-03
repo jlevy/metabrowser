@@ -292,7 +292,7 @@ async function checkUi(scenario, settings, out, env) {
     return reference.status;
   }
   const filmed = await vidtk(["take", scenario, ...settings, "--output", take], { env });
-  if (filmed.status !== 0) {
+  if (filmed.status !== 0 && !fs.existsSync(path.join(take, "track.jsonl"))) {
     return filmed.status;
   }
   const audit = await vidtk(
@@ -304,7 +304,7 @@ async function checkUi(scenario, settings, out, env) {
     fs.writeFileSync(report, audit.stdout);
     console.log(`UI audit: ${report}`);
   }
-  return audit.status;
+  return filmed.status || audit.status;
 }
 
 /**
@@ -344,7 +344,7 @@ async function make(name, argv, inspectUi = false) {
   }
   const server = await startServer({ github });
   try {
-    const demoOut = path.join(OUT, name);
+    const demoOut = (inspectUi && process.env.METABROWSER_UI_CHECK_OUT) || path.join(OUT, name);
     fs.mkdirSync(demoOut, { recursive: true });
     const out = inspectUi ? fs.mkdtempSync(path.join(demoOut, "ui-check-")) : demoOut;
     if (preparePulls) {
@@ -469,8 +469,8 @@ try {
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
       `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
-        `       --check-ui NAME [--setup] [--github live|cache] |\n` +
-        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
+        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...] |\n` +
+        `       --check-ui NAME [--setup] [--github live|cache]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}`,
     );
   } else {

@@ -299,7 +299,10 @@ The transition scenario opens and closes the command palette and shows and hides
 navigation pane. The UI check runs the regular demo setup, records vidtk’s motion and
 blank controls, then captures the scenario with the same settings.
 It prints the directory under `attic/gui-demo/DEMO/` containing
-`controls/calibration.json`, `app.take/`, and `audit.json`.
+`controls/calibration.json`, `app.take/`, and `audit.json`. Set
+`METABROWSER_UI_CHECK_OUT` to put these runs on another volume.
+Native captures write frames as they arrive and can stop if the output volume falls
+behind.
 
 Check `calibration.matched` before interpreting `metrics.steps`. Review first change,
 settle time, frame gaps, blanks and flashes, then replay the take to inspect the

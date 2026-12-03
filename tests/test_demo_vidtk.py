@@ -42,8 +42,8 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
     assert json.loads(result.stdout) == ["guide", "two words"]
 
 
-@pytest.mark.parametrize("ready", [True, False], ids=["matched", "failed-reference"])
-def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, ready: bool) -> None:
+@pytest.mark.parametrize("stage", ["matched", "failed-reference", "failed-take"])
+def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, stage: str) -> None:
     require_node()
     adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "demo.mjs"
     shutil.copyfile(adapter, tmp_path / "demo.mjs")
@@ -71,8 +71,18 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, ready: bool)
           console.log(JSON.stringify({ problems: [] }));
         } else {
           fs.appendFileSync("calls.jsonl", JSON.stringify([command, ...args]) + String.fromCharCode(10));
-          if (command === "calibrate" && process.env.REFERENCE_READY === "0") process.exit(1);
-          if (command === "audit") console.log(JSON.stringify({ calibration: { matched: true } }));
+          if (command === "calibrate" && process.env.TEST_STAGE === "failed-reference") process.exit(1);
+          if (command === "take" && process.env.TEST_STAGE === "failed-take") {
+            const take = args.at(-1);
+            fs.mkdirSync(take);
+            fs.writeFileSync(take + "/track.jsonl", "");
+            process.exit(1);
+          }
+          if (command === "audit") {
+            console.log(JSON.stringify({
+              calibration: { matched: process.env.TEST_STAGE === "matched" }
+            }));
+          }
         }
         """
     )
@@ -80,7 +90,12 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, ready: bool)
     demo.mkdir(parents=True)
     sentinel = demo / "transitions.mp4"
     sentinel.write_bytes(b"existing demo")
-    env = {**os.environ, "VIDTK_CLI": str(entry), "REFERENCE_READY": str(int(ready))}
+    env = {**os.environ, "VIDTK_CLI": str(entry), "TEST_STAGE": stage}
+    env.pop("METABROWSER_UI_CHECK_OUT", None)
+    output = demo
+    if stage == "failed-take":
+        output = tmp_path / "scratch"
+        env["METABROWSER_UI_CHECK_OUT"] = str(output)
     result = subprocess.run(
         ["node", "demo.mjs", "--check-ui", "transitions-macos", "--github", "cache"],
         cwd=tmp_path,
@@ -90,14 +105,14 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, ready: bool)
         check=False,
         timeout=30,
     )
-    assert result.returncode == (0 if ready else 1), result.stderr
+    assert result.returncode == (0 if stage == "matched" else 1), result.stderr
     assert sentinel.read_bytes() == b"existing demo"
-    (run_dir,) = demo.glob("ui-check-*")
+    (run_dir,) = output.glob("ui-check-*")
     calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
     (calibrate, *remaining) = calls
     assert calibrate[0] == "calibrate"
     assert calibrate[-2:] == ["--out", str(run_dir / "controls")]
-    if not ready:
+    if stage == "failed-reference":
         assert not remaining
         return
     take, audit = remaining
@@ -109,7 +124,8 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, ready: bool)
         "--calibration",
         str(run_dir / "controls" / "calibration.json"),
     ]
-    assert json.loads((run_dir / "audit.json").read_text())["calibration"]["matched"]
+    report = json.loads((run_dir / "audit.json").read_text())
+    assert report["calibration"]["matched"] is (stage == "matched")
 
 
 def test_demo_corpus_recovers_unborn_checkout_and_dates_files(tmp_path: Path) -> None:
