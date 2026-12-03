@@ -5,7 +5,7 @@ title: Prototype live Codex token meter and session views
 kind: task
 status: open
 priority: 2
-version: 24
+version: 29
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 labels:
   - streaming
@@ -35,7 +35,15 @@ child_order_hints:
   - is-01m8yy9ptfz5ty6py0z7kyrbec
   - is-01m8yy9qs1nj65fy2y4vwd9xtj
   - is-01m8yy9r8eb6r55k5x18b1mz7b
+  - is-01m8yyr5gppfk5255mpk7kpa67
+  - is-01m8yyr60nff8ad49z4s35d37x
+  - is-01m8yysaepqc6z0hzd3g0t2145
+  - is-01m8yz1cvdpns4ch2s8jre48sk
 created_at: 2026-12-03T19:41:41.395Z
-updated_at: 2026-12-03T21:52:19.725Z
+updated_at: 2026-12-03T22:05:14.476Z
 ---
 Build and run a Codex-first local spike with aggregate usage, raw record streaming and rendered session views. Identify the public Metabrowser plugin seams and keep the provider replaceable for Claude.
+
+## Notes
+
+Request index for this spike: work/metabrowser-live-tail/request-tracker.md in the local spike worktree. It includes verified work and open follow-up. Latest changes: native Markdown mb-d1qx, inline JSON action mb-mdux, visible 30/90-day ranges mb-yzp1, heading cleanup mb-aagy, clean audit mb-utkd, index mb-ibj6. Open follow-up includes archive and usage ledger mb-46et, Claude mb-ff79, provider and account groups mb-fubh, plugin and primitives mb-tmfs/mb-3vlx, complete transcript and child agents mb-txl1/mb-r41a, generic CLI file/folder follow mb-cso0, and performance benchmarks mb-2r23.

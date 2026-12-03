@@ -3,14 +3,18 @@ type: is
 id: is-01m8w45venvbmrr8pd19nbnbw2
 title: Remove the vidtk submodule once vidtk is on npm
 kind: task
-status: open
+status: in_progress
 priority: 3
-version: 4
+version: 5
+delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
+hold: null
+hold_until: null
 created_at: 2026-12-02T19:37:20.082Z
-updated_at: 2026-12-03T00:24:07.820Z
+updated_at: 2026-12-03T22:05:39.022Z
+started_at: 2026-12-03T22:05:39.021Z
 ---
 Remove the transition-time vidtk submodule at vendor/vidtk once vidtk is released on npm with what Metabrowser's demos use (the GUI backends, prepare, check).
 
