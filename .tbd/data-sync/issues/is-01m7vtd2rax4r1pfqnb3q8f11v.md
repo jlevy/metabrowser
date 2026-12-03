@@ -5,8 +5,8 @@ title: "Phase 5: SQLite tables"
 kind: feature
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/676
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-20T06:30:49.354Z
-updated_at: 2026-11-21T10:04:02.757Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-21T08:35:05.089Z
 closed_at: 2026-11-21T10:04:02.757Z
 close_reason: "Merged the seven ordinary tabular layers through #676 as 74cba363. Exact branch CI, isolated artifact checks, ordinary database browser acceptance, and post-merge main and macOS CI passed. The separate fsqlite validation remains tracked under #678."

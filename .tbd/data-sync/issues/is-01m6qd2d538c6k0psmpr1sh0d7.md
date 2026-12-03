@@ -5,8 +5,8 @@ title: Automatically fill the PR cache from a visible direct link
 kind: bug
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -16,7 +16,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-06T03:05:08.515Z
-updated_at: 2026-11-06T16:01:07.298Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-06T03:05:09.001Z
 closed_at: 2026-11-06T04:24:46.229Z
 close_reason: "Completed and verified in PR #307."

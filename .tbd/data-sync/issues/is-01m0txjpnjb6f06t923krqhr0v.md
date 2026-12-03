@@ -5,13 +5,13 @@ title: "PR #74 review MB74-C1: refresh stale FDU design references"
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0txhaybmj82ym2wcm85zz0b
 created_at: 2026-08-24T22:17:12.113Z
-updated_at: 2026-08-24T22:50:23.191Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T22:50:23.190Z
 close_reason: "Resolved: MetaBrowser plans and PR #74 now link the current FDU #47 contract and implementation maps and name fdu-u7vo as the live execution authority without copying counts or statuses."
 resolution: null

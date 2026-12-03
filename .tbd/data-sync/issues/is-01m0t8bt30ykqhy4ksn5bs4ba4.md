@@ -5,8 +5,8 @@ title: Audit performance evidence and harness invariants from PR 73
 kind: task
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - performance
   - validation
@@ -17,7 +17,7 @@ parent_id: is-01m0t88jfkvafypd9h2sgvfz6p
 child_order_hints:
   - is-01m0t9zsx9vhh3bzp96mqkaa4z
 created_at: 2026-08-24T16:06:26.143Z
-updated_at: 2026-08-24T16:50:43.957Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:43.956Z
 close_reason: The landed performance evidence framework remains intact and now observes provider navigation/catalog paths directly; paired 100,000-file evidence and the complete verification gate pass.
 resolution: null

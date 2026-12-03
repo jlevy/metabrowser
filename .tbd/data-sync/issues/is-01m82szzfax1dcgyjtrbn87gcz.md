@@ -5,13 +5,13 @@ title: Probe tasks join the coordinator's job bound and are cancelled at shutdow
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-22T23:38:21.012Z
-updated_at: 2026-11-23T02:58:12.703Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T02:58:12.702Z
 close_reason: "Built in #726"
 resolution: null

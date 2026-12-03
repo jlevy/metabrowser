@@ -5,8 +5,8 @@ title: "Hosted releases R0 implementation: models, codecs, profiles, and corpora
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - hosted-releases
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m2ktp3wnzbzmr1cvb51qtptf
 parent_id: is-01m2ktnpypp52bxemwarsz57j6
 created_at: 2026-09-16T00:43:13.481Z
-updated_at: 2026-11-14T18:42:40.570Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:42:40.568Z
 close_reason: "Obsolete as written: the R0 implementation targets provider_resources and hosted-review artifact codecs that #246 removed (kept only on draft #247); a thin-mirror re-plan under mb-7srn would file new beads."
 resolution: canceled

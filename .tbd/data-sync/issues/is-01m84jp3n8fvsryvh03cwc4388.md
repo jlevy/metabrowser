@@ -5,13 +5,13 @@ title: "PR #745 merge with #751: the File type filter's facade drops a diff's se
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-23T16:09:06.471Z
-updated_at: 2026-11-23T16:16:59.231Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T16:16:59.230Z
 close_reason: "Fixed in 9ab02260b; the comments in diff-type-filter.js and diff-type-filter-session.js cite this bead from 85001ce25 (#758), C3 of review C. Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7106888179"
 resolution: null

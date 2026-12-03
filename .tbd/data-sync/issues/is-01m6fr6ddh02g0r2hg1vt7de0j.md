@@ -5,13 +5,13 @@ title: "PR #285 A10: two copy points in the Pulls tab"
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fr5ndwyynz3p0n04v5nmkt
 created_at: 2026-11-03T03:45:38.737Z
-updated_at: 2026-11-03T04:45:08.127Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T04:45:08.125Z
 close_reason: "A10 fixed in 6998cc9b: the ellipsis, and /pulls with no rows says why. Reply: https://github.com/jlevy/metabrowser/pull/285#issuecomment-6595667497"
 resolution: null

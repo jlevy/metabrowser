@@ -5,8 +5,8 @@ title: "Hosted review Phase 0B.1: complete provider storage and repository recor
 kind: task
 status: closed
 priority: 1
-version: 16
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 17
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - stack:pr125
@@ -27,7 +27,7 @@ child_order_hints:
   - is-01m2kb5g8pf551djgfmf9kcm87
   - is-01m2kb6031dk9t2pzt5d35fvyd
 created_at: 2026-09-15T17:24:30.089Z
-updated_at: 2026-09-16T01:39:27.874Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T01:39:27.873Z
 close_reason: "Provider-neutral Phase 0B.1 contracts, corpora, architecture, and phased implementation map are complete and published in clean, green draft PR #132."
 resolution: null

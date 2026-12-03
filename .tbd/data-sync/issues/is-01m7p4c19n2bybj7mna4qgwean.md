@@ -5,8 +5,8 @@ title: "fdu-swap groundwork stack on the Python provider: updated to main 2026-1
 kind: epic
 status: closed
 priority: 1
-version: 33
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 34
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 refs:
   - kind: other
     url: https://api.github.com/repos/jlevy/metabrowser/stacks/682
@@ -61,7 +61,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-18T01:29:34.261Z
-updated_at: 2026-12-02T01:04:51.915Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-18T01:29:34.982Z
 closed_at: 2026-12-02T01:04:39.198Z
 close_reason: "Superseded: jlevy/metabrowser#498-#520 (stack #682) closed unmerged on 2026-12-02 by the maintainer in favor of the rebuild plan in jlevy/metabrowser#1003; review findings remain on the closed PRs and the branches are kept."

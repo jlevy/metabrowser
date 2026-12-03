@@ -5,13 +5,13 @@ title: "PR #285 A-S2: contain-intrinsic-block-size pixel literal"
 kind: task
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fr5ndwyynz3p0n04v5nmkt
 created_at: 2026-11-03T03:45:40.887Z
-updated_at: 2026-11-03T04:45:11.811Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T04:45:11.810Z
 close_reason: "S2 declined: no token names the muted line's box; auto replaces the estimate with the measured size. Reply: https://github.com/jlevy/metabrowser/pull/285#issuecomment-6595667497"
 resolution: canceled

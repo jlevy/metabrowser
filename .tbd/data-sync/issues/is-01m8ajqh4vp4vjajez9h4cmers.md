@@ -5,8 +5,8 @@ title: Port the official Lean 4 grammar (vscode-lean4 lean4.json) to a first-par
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ parent_id: is-01m8ahev7t0174z3a2vhhnpw81
 hold: null
 hold_until: null
 created_at: 2026-11-26T00:05:19.643Z
-updated_at: 2026-11-26T00:20:01.628Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T00:05:25.837Z
 closed_at: 2026-11-26T00:20:01.628Z
 close_reason: static/syntax/lean.js ports vscode-lean4 lean4.json rule for rule; verified in Chrome

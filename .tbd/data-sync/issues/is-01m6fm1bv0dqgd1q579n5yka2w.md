@@ -5,13 +5,13 @@ title: "PR #281 https://github.com/jlevy/metabrowser/pull/281#discussion_r445014
 kind: bug
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fgs20qmf639pkqec7tzk5q
 created_at: 2026-11-03T02:32:58.975Z
-updated_at: 2026-11-03T02:45:09.279Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T02:45:09.278Z
 close_reason: "fixed in 7bef1356: request_refresh returns too_many and /api/source/refresh answers 429; tested on fakes and through the route"
 resolution: null

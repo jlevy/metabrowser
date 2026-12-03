@@ -5,8 +5,8 @@ title: "PR #745 A3: a followed Changes diff writes the top of the page as the re
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T08:16:51.502Z
-updated_at: 2026-11-23T09:29:16.285Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T08:20:24.017Z
 closed_at: 2026-11-23T09:29:16.282Z
 close_reason: "Fixed in 59ca188c9: the place is held and written before mountDiff empties the body; github-pull-changes-follow-behavior.js fails without it. Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7096707973"

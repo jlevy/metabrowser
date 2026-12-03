@@ -5,8 +5,8 @@ title: Use shared progress indicators for PR page refreshes
 kind: bug
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex-pulls-ui
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-05T21:34:04.650Z
-updated_at: 2026-11-05T23:44:56.930Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-05T21:34:05.292Z
 closed_at: 2026-11-05T23:44:56.929Z
 close_reason: "Implemented and reviewed in PR #304 at 48c2c079. Full local verification, three live GitHub PR smokes, and all nine GitHub CI jobs passed."

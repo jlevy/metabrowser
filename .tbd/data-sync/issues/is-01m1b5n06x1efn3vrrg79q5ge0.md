@@ -5,15 +5,15 @@ title: Decide whether /api/* stays an internal contract
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-30-api-schema-and-contract.md
+version: 4
+spec_path: docs/project/specs/paused/plan-2026-08-30-api-schema-and-contract.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m1b5n0k5zcehw2t11sxrpayv
 parent_id: is-01m1b5mzft281epbec7m4mmca0
 created_at: 2026-08-31T05:46:06.939Z
-updated_at: 2026-08-31T06:32:50.619Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-31T06:32:50.616Z
 close_reason: "Closed 2026-08-30: /api/* stays an internal contract. The CLI and server ship and change together with no plan to maintain them separately, which is what pays for changing an envelope in the same commit as the shell that reads it. No OpenAPI, no versioned routes, no deprecation policy; the schema describes rather than specifies."
 resolution: null

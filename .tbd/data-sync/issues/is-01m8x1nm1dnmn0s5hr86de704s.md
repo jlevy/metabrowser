@@ -5,8 +5,8 @@ title: Verify published CLI 0.16.0 and fresh project-local skill installation
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/publishing.md
+version: 7
+spec_path: docs/dev-publishing.md
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47039008960
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-03T04:12:45.484Z
-updated_at: 2026-12-03T05:01:15.036Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-12-03T04:15:50.030Z
 closed_at: 2026-12-03T05:01:15.035Z
 close_reason: "Independent hosted docs/publishing steps 8–10 passed for approved CLI 0.16.0 source: public metadata and file hashes, three pinned invocations, doctor, exact reviewed Skill installer and copied project-local skill bytes/policy. All artifact hashes and source identities verified and archived durably."

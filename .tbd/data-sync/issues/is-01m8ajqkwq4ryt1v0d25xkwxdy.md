@@ -5,8 +5,8 @@ title: Revise docs touched by language and plugin work so they are current
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m8ahev7t0174z3a2vhhnpw81
 hold: null
 hold_until: null
 created_at: 2026-11-26T00:05:22.455Z
-updated_at: 2026-11-26T00:53:38.749Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T00:20:03.845Z
 closed_at: 2026-11-26T00:53:38.749Z
 close_reason: "Docs revised: adding-a-language, plan, browsing-files, plugins, arch-plugin-system, development, project README; audit findings fixed"

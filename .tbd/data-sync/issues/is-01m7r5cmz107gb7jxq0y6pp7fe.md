@@ -5,8 +5,8 @@ title: "Spec: switch folders in a macOS app window"
 kind: epic
 status: closed
 priority: 2
-version: 29
-spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
+version: 30
+spec_path: docs/project/specs/done/plan-2026-11-18-macos-folder-switching.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/565
@@ -49,7 +49,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-18T20:25:51.840Z
-updated_at: 2026-12-03T08:02:23.618Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-18T20:58:34.140Z
 closed_at: 2026-12-03T08:02:23.618Z
 close_reason: "The core folder switcher shipped in #578. Relaunch, controller, test, and event-naming children remain tracked."

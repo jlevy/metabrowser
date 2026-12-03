@@ -5,8 +5,8 @@ title: Plugins declare their Python packages; a check keeps the declarations tru
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m87bky1pb8rhr10p26bsp6w6
 hold: null
 hold_until: null
 created_at: 2026-11-24T20:22:24.616Z
-updated_at: 2026-11-24T21:09:19.956Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-24T20:50:16.594Z
 closed_at: 2026-11-24T21:09:19.946Z
 close_reason: "python_requires field, check_plugin_deps in lint-check, psutil to dev; PR #793"

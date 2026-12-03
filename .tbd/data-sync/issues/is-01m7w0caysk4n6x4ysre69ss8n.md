@@ -5,13 +5,13 @@ title: Delimited source and kind (.csv, .tsv) with its generation; Source as its
 kind: task
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 labels: []
 dependencies: []
 parent_id: is-01m7vtd09bppvgqam5h87zpnvh
 created_at: 2026-11-20T08:15:16.440Z
-updated_at: 2026-11-20T08:26:38.002Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-20T08:26:38.002Z
 close_reason: Done in layer 2 (branch claude/brave-rubin-ordjax-2-table-protocol)
 resolution: null

@@ -5,14 +5,14 @@ title: On a pinned revision, a branch link's tooltip says it opens the served wo
 kind: bug
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 labels: []
 dependencies: []
 parent_id: is-01m8bat4973h1bjzvpkwd8qjdy
 review: null
 created_at: 2026-11-26T19:43:59.303Z
-updated_at: 2026-12-03T08:02:20.255Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-12-03T08:02:20.253Z
 close_reason: The pinned-revision tooltip is implemented and pinned by test_link_previews_js.py and the cli-ui-link-previews golden.
 resolution: null

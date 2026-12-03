@@ -5,13 +5,13 @@ title: Verify PDF preview and Open/Download in Safari, Chrome, and the app; meas
 kind: task
 status: open
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
 labels: []
 dependencies: []
 parent_id: is-01m87bky1pb8rhr10p26bsp6w6
 created_at: 2026-11-24T18:18:58.429Z
-updated_at: 2026-11-24T19:32:20.418Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 
 ## Notes

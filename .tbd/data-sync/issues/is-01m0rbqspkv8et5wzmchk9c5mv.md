@@ -5,8 +5,8 @@ title: Add the provider performance axis and compare the Python refactor
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m0rbqt1448pdt09sadn5xdpa
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:26:55.826Z
-updated_at: 2026-08-24T02:01:09.550Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T02:01:09.549Z
 close_reason: "Added the selectable provider axis, provider/contract diagnostics, cumulative work and process counters, reliable settled-change sampling, and corrected resource sampling. A controlled 100000-file run found no unexplained Phase 1 regression: reader-attached discovery and scan/retained/concurrent serving improved, while the cold-only apparent regression was traced to benchmark ps polling and removed."
 resolution: null

@@ -5,8 +5,8 @@ title: "PR #285 C1: the Files handler's scope and the focus fallback have no tes
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6g1x4rv0qbdqdqdz64p3qn0
 hold: null
 hold_until: null
 created_at: 2026-11-03T06:35:35.356Z
-updated_at: 2026-11-03T07:05:02.732Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-03T07:04:22.084Z
 closed_at: 2026-11-03T07:05:02.731Z
 close_reason: "fixed in a78eb50c: the two trees story in tests/dom/pulls-nav-session.js runs app.js's initKeyboardInfrastructure and resolveApplicationFocusFallback verbatim; M3 and M4 now fail cli-ui-pulls-nav"

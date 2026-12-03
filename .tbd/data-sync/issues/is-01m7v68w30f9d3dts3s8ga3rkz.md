@@ -5,8 +5,8 @@ title: "Address PR #617 review A: tabular data and live SQLite plan"
 kind: task
 status: closed
 priority: 1
-version: 26
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 27
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -37,7 +37,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:38:59.936Z
-updated_at: 2026-11-20T01:19:49.884Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:15.290Z
 closed_at: 2026-11-20T01:19:49.883Z
 close_reason: All 23 review A findings (A1-A20, suggestions A21-A23) fixed in fda5f4c, d5ea44d, 8bd9dd3; CI green at 8bd9dd3 (run 44650503822 attempt 2); dispositions posted at https://github.com/jlevy/metabrowser/pull/617#issuecomment-7027362159

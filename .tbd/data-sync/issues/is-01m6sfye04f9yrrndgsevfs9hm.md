@@ -5,8 +5,8 @@ title: Load older Pulls rows as the reader scrolls
 kind: feature
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m6hkbt0t0qhvrhxhktgefe38
 hold: null
 hold_until: null
 created_at: 2026-11-06T22:33:52.899Z
-updated_at: 2026-11-07T02:19:05.344Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-06T22:34:37.794Z
 closed_at: 2026-11-07T02:19:05.342Z
 close_reason: "#311 d42f72ac is conflict-free with nine green CI jobs. Browser verified 500 to 650 rows and the final PR. Focused regression pins recovery after a transient error with the footer still near the viewport. The review thread is resolved."

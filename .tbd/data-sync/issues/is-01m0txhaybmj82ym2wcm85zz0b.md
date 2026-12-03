@@ -5,8 +5,8 @@ title: "Address review: PR #74 — FDU contract alignment"
 kind: task
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 9
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r8xt95921dabcddjjm7csf
@@ -18,7 +18,7 @@ child_order_hints:
   - is-01m0txjr0zkbn5d6j0smaj7p1n
   - is-01m0txjrbpvp29dgrtbv3wvpmy
 created_at: 2026-08-24T22:16:27.338Z
-updated_at: 2026-08-24T22:50:23.492Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T22:50:23.491Z
 close_reason: "All six PR #74 FDU-alignment review findings were fixed or confirmed in 68eeaac, validated by make verify, published in the PR body, and dispositioned in issuecomment-5402554680."
 resolution: null

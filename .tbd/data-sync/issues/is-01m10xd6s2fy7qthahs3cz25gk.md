@@ -5,13 +5,13 @@ title: "Hosted review Phase 6: stacked change requests and projections"
 kind: feature
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels: []
 dependencies: []
 parent_id: is-01kzs5m38dz1egphfwf30c8h7n
 created_at: 2026-08-27T06:09:38.593Z
-updated_at: 2026-11-14T18:44:54.534Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:44:54.533Z
 close_reason: "Superseded: native GitHub stack membership and navigation landed via mb-5m05 (#292, #325), and the owner's rule to read native membership and never infer stacks from base branches replaces this provider-store derivation design; file new beads for aggregate stack status or per-layer comparisons if wanted."
 resolution: canceled

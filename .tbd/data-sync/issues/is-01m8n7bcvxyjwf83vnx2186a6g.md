@@ -5,8 +5,8 @@ title: "Retryable inventory outcomes everywhere: consistency errors, the live re
 kind: bug
 status: in_progress
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/976
@@ -22,7 +22,7 @@ parent_id: is-01m7p4c19n2bybj7mna4qgwean
 hold: null
 hold_until: null
 created_at: 2026-11-30T03:18:06.461Z
-updated_at: 2026-11-30T07:55:24.006Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-30T04:44:30.863Z
 ---
 Fdu swap stack 4b. From the 2026-11-30 swap-safety review items 4,6 and section 1.7: an in-flight read past RECOVERY_DRAIN_TIMEOUT_S raises unhandled InventoryConsistencyError (500); VersionUnavailableError in the SSE relay's _project_change logs 'events bus relay crashed' and backs off up to 30 s; a root that stays failed must not advertise Retry-After: 1; InventoryPublicationError/InventoryClosedError map to typed answers; add a golden for inventory_provider_failed. Overlaps mb-fhw6 and mb-e19z.

@@ -5,8 +5,8 @@ title: README's centered icon block costs its own rendered diff
 kind: bug
 status: closed
 priority: 3
-version: 8
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/766
@@ -18,7 +18,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-16T15:14:02.679Z
-updated_at: 2026-11-23T22:10:10.758Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-16T17:32:19.355Z
 closed_at: 2026-11-23T22:10:10.239Z
 close_reason: "PR #766 (mb-4bsb) renders raw HTML through the Document view's sanitizer, so a README change no longer projects as unsupported: https://github.com/jlevy/metabrowser/pull/766"

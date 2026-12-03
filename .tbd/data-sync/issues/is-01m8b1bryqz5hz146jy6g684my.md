@@ -5,8 +5,8 @@ title: Unify diff presentation across Metabrowser reviews
 kind: epic
 status: closed
 priority: 2
-version: 9
-spec_path: docs/project/specs/active/plan-2026-11-25-diff-presentation.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-11-25-diff-presentation.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/871
@@ -23,7 +23,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T04:21:03.039Z
-updated_at: 2026-11-26T06:57:06.044Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T04:21:30.635Z
 closed_at: 2026-11-26T06:57:06.041Z
 close_reason: "Delivered as Metabrowser PR #871. Published Guided Review and all nine references were verified. GitHub CI passed."

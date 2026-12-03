@@ -5,8 +5,8 @@ title: "PR #617 A22: read columns with table_xinfo; mark STRICT; handle a column
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7v68w30f9d3dts3s8ga3rkz
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:39:10.028Z
-updated_at: 2026-11-20T00:58:51.351Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:22.836Z
 closed_at: 2026-11-20T00:58:51.351Z
 close_reason: "fixed in `d5ea44d` (suggestion; ID assigned in reading order): columns from `table_xinfo` with hidden and generated columns, `STRICT` tables marked, a table whose columns shadow `rowid` keyed by another alias or its primary key"

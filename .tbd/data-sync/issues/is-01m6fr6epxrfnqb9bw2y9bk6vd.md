@@ -5,13 +5,13 @@ title: "PR #285 A13: two new tests assert on source text"
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fr5ndwyynz3p0n04v5nmkt
 created_at: 2026-11-03T03:45:40.060Z
-updated_at: 2026-11-03T04:45:10.407Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T04:45:10.406Z
 close_reason: "A13 fixed in 6998cc9b: the scroll test is the session's; the text test is the paint section's, the scan kept as a second line. Reply: https://github.com/jlevy/metabrowser/pull/285#issuecomment-6595667497"
 resolution: null

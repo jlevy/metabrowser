@@ -5,13 +5,13 @@ title: The --walk mode calls the Python walker directly, bypassing the inventory
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 parent_id: is-01m7ey9fq9v53mp3c974mg2d89
 created_at: 2026-11-15T07:39:14.174Z
-updated_at: 2026-11-20T17:01:49.128Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-20T17:01:49.127Z
 close_reason: Same defect as mb-iyu7 (metab --walk bypasses the inventory provider); its detail is merged into mb-iyu7's notes
 resolution: duplicate

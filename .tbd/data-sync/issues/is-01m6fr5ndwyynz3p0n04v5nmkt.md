@@ -5,8 +5,8 @@ title: "Address PR #285 reviews A, B, and Qodo: the Pulls tab"
 kind: task
 status: closed
 priority: 1
-version: 26
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 27
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fk7mz18kwadmnr0w05da09
@@ -36,7 +36,7 @@ child_order_hints:
   - is-01m6fr6jg52mxd2v42pp6968t3
   - is-01m6fr6jvszfqdyka6zmhh9fjz
 created_at: 2026-11-03T03:45:14.170Z
-updated_at: 2026-11-03T04:45:24.364Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T04:45:24.363Z
 close_reason: "Reviews A, B, and Qodo's four inline comments on PR #285 dispositioned at d0e277e2 (CI run 41578849645, 9 of 9 green). Replies: https://github.com/jlevy/metabrowser/pull/285#issuecomment-6595667497 (A), #issuecomment-6595667740 (B), #issuecomment-6595668005 (Qodo). All 24 children closed; none deferred."
 resolution: null

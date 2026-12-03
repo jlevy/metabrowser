@@ -5,8 +5,8 @@ title: Move application lifecycle, watcher and SSE ownership to the coordinator
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -18,7 +18,7 @@ dependencies:
     target: is-01m0rbqrnt4bw8zs3d1acdwbbx
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:26:53.246Z
-updated_at: 2026-08-24T00:36:43.771Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T00:36:43.758Z
 close_reason: Application lifespan now owns one InventoryRuntime and EventBus; watcher, SSE replay/resync, catalog/meta diagnostics, cancellation, and root lifecycle use the coordinator, with focused lifecycle/event/watch suites passing.
 resolution: null

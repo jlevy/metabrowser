@@ -5,8 +5,8 @@ title: "Docs phase 1: the reader's path"
 kind: feature
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 13
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies:
   - type: blocks
@@ -22,7 +22,7 @@ child_order_hints:
   - is-01m7dqrb66rkmcc23eqhx4g8vj
   - is-01m7dqrbmjhhxay80wvy50th82
 created_at: 2026-11-14T19:13:01.563Z
-updated_at: 2026-11-15T12:49:56.728Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-15T12:49:56.727Z
 close_reason: All phase 1 work done, benchmark recorded
 resolution: null

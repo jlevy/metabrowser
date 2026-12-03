@@ -5,8 +5,8 @@ title: "Hosted review Phase 0B.2b: review and publish the record phase"
 kind: task
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 9
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0b2
@@ -17,7 +17,7 @@ dependencies:
     target: is-01m2k713pxra1ns2fk3pcwrpb6
 parent_id: is-01m2k1jkq9cvxx9db7a0z14b0z
 created_at: 2026-09-16T00:11:32.969Z
-updated_at: 2026-09-16T03:27:28.019Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T03:27:28.015Z
 close_reason: "Published Phase 0B.2 as formal draft PR #133 on the exact Phase 0B.1 base, recorded delegated review, passed make verify, completed clean address-pr-review sweeps, and reached seven green GitHub checks."
 resolution: null

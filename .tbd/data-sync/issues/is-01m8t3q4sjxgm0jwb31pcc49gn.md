@@ -5,8 +5,8 @@ title: Gate native Doctor on the runtime eligibility used for server launches
 kind: bug
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1000
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T00:50:49.259Z
-updated_at: 2026-12-03T00:18:54.713Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-12-02T00:53:08.701Z
 closed_at: 2026-12-03T00:18:54.712Z
 close_reason: null

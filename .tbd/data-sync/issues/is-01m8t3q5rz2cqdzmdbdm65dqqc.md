@@ -5,8 +5,8 @@ title: Make copied native Doctor rerun commands safe for unusual executable path
 kind: bug
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1000
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T00:50:50.266Z
-updated_at: 2026-12-03T00:18:54.723Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-12-02T00:53:09.162Z
 closed_at: 2026-12-03T00:18:54.723Z
 close_reason: null

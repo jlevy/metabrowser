@@ -5,8 +5,8 @@ title: Audit backend delivery and scheduling invariants from PR 73
 kind: task
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 11
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - performance
@@ -21,7 +21,7 @@ child_order_hints:
   - is-01m0t91hpmqkhcqgmfckmnp6fm
   - is-01m0t9dbjv2mvbv26cj8fy1p95
 created_at: 2026-08-24T16:06:25.368Z
-updated_at: 2026-08-24T16:50:42.970Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:42.970Z
 close_reason: All landed backend delivery and scheduling invariants have an explicit disposition, discovered regressions are fixed, focused compatibility coverage and make verify pass, and the 100,000-file comparison is semantically clean.
 resolution: null

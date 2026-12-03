@@ -5,8 +5,8 @@ title: Audit provider refactor against every landed performance change
 kind: task
 status: closed
 priority: 1
-version: 9
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 10
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - performance
@@ -19,7 +19,7 @@ child_order_hints:
   - is-01m0t8bt30ykqhy4ksn5bs4ba4
   - is-01m0t8c0dr9dc0xkz1kvw6dya1
 created_at: 2026-08-24T16:04:40.050Z
-updated_at: 2026-08-24T16:59:34.422Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:54.988Z
 close_reason: Every landed performance/stability change was audited against the final provider architecture, all incompatibilities were fixed and measured, and focused plus full verification pass on the current upstream tip.
 resolution: null

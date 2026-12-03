@@ -5,8 +5,8 @@ title: One SDK helper that ensures and applies the repository links, so no surfa
 kind: task
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-26T08:03:16.846Z
-updated_at: 2026-11-26T19:09:26.813Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T19:07:57.294Z
 closed_at: 2026-11-26T19:09:26.812Z
 close_reason: "Done by https://github.com/jlevy/metabrowser/pull/874: metabrowser.loadRepositoryLinks() (static/plugin-sdk-views.js) is the one way a surface gets the resolver; it starts the 'repository-links' load, answers within REPOSITORY_LINKS_WAIT_MS, and keeps loading for later callers. On main no surface calls ensureAsset('repository-links') itself; the diff's late read of the installed runtime (diff-view.js loadedLinks) only reuses that load. An 'ensure and apply' helper would not fit, since surfaces also need localize, viewFileUrl, and commitUrl from the runtime."

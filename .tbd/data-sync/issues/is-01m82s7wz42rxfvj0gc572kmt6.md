@@ -5,13 +5,13 @@ title: "PR #709 A5: record with no ETag makes the first probe answer changed and
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82s73za15hfvfw96fdn9e19
 created_at: 2026-11-22T23:25:12.006Z
-updated_at: 2026-11-22T23:45:14.810Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-22T23:45:14.787Z
 close_reason: "fixed in aebc9cbb9: a path with no ETag is probed unconditionally and compared, and its ETag kept; test fails on 53ded9dbc"
 resolution: null

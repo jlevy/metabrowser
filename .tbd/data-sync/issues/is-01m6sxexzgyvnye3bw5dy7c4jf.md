@@ -5,15 +5,15 @@ title: Keep PR rows collapsed during Up and Down navigation
 kind: bug
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m6sxeyax9gqajg1b3csc9gmq
 parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 created_at: 2026-11-07T02:30:05.039Z
-updated_at: 2026-11-07T04:55:40.179Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-07T04:55:40.178Z
 close_reason: "PR #319 at f61dad59 is mergeable with green CI and all review threads resolved. Keyboard selection, explicit disclosure, same-PR file identity and history/focus regression sessions passed, with checkout and managed browser verification."
 resolution: null

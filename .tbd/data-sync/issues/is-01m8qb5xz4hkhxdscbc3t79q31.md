@@ -5,8 +5,8 @@ title: Keep long runtime paths readable in native Settings
 kind: bug
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1029
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-30T23:03:30.505Z
-updated_at: 2026-12-03T06:13:24.512Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-30T23:03:41.936Z
 closed_at: 2026-12-03T06:13:24.511Z
 close_reason: "Readable selectable runtime paths shipped in #1029, atomic merge d0e2e37. Exact real-window regressions passed."

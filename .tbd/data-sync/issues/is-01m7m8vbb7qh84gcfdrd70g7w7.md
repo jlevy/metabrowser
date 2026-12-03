@@ -5,13 +5,13 @@ title: A live change leaves a directory's mtime_ns at its discovered value
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r8xt95921dabcddjjm7csf
 created_at: 2026-11-17T08:09:21.511Z
-updated_at: 2026-11-30T04:44:29.336Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-30T04:44:29.336Z
 close_reason: "Fixed on main by #686 (mb-6fme); the strict xfail became an ordinary test in layer 2b (#508) during the 2026-11-30 merge-up."
 resolution: null

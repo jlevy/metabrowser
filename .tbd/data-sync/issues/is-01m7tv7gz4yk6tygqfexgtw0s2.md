@@ -5,8 +5,8 @@ title: Tabular data browsing and live SQLite
 kind: epic
 status: closed
 priority: 2
-version: 34
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 35
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/617
@@ -62,7 +62,7 @@ child_order_hints:
   - is-01m888ydptdse0gf8rrcm6vy5t
 review: null
 created_at: 2026-11-19T21:26:01.444Z
-updated_at: 2026-12-03T08:02:24.447Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-12-03T08:02:24.445Z
 close_reason: "The common grid, tabular sources, and live SQLite work shipped, including #617, #649, #678, and #805. Provider, grid, and rendering follow-ups remain in their separate beads."
 resolution: null

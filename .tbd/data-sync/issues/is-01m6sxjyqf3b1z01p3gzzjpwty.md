@@ -5,8 +5,8 @@ title: Align the PR header state icon with the title
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-07T02:32:16.878Z
-updated_at: 2026-11-07T05:03:37.935Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-07T02:33:20.380Z
 closed_at: 2026-11-07T05:03:37.934Z
 close_reason: "PR #317 at 85cfd6bc is clean and green in CI with zero unresolved threads. Shared state icon, title alignment and text-only badge were verified on real Open and Merged PRs."

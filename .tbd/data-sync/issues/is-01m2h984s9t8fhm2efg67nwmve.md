@@ -5,8 +5,8 @@ title: "Address review: PR #125 — v0.11 hosted-review design"
 kind: task
 status: closed
 priority: 1
-version: 28
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 29
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels: []
 dependencies: []
 parent_id: is-01m2h3qzqep911zn6jwx7dmb9t
@@ -36,7 +36,7 @@ child_order_hints:
   - is-01m2has35syva59k9g364zn2nt
   - is-01m2hb905jcn1x9yn6162c940f
 created_at: 2026-09-15T01:00:08.358Z
-updated_at: 2026-09-15T01:56:34.486Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-15T01:56:34.485Z
 close_reason: Fixed and independently re-reviewed every original and closure-pass finding, closed all 24 deduplicated child beads, and published the complete fixed disposition map at https://github.com/jlevy/metabrowser/pull/125#issuecomment-5673495341 for commit d760c5ba on merged head dc232a39.
 resolution: null

@@ -5,8 +5,8 @@ title: "PR #745 A2: a commit pinned by its ID that is a pull request head's tip 
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T08:16:50.091Z
-updated_at: 2026-11-23T09:29:15.327Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T08:20:23.541Z
 closed_at: 2026-11-23T09:29:15.325Z
 close_reason: "Fixed in 86f822174 and 6eeb121d7: a pin asked for by ID alone never follows its ref and attends no pull request (MirrorSession._by_id); the row offers the ref's new tip. Tests fail at 7b3d89d. Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7096707973"

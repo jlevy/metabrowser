@@ -5,13 +5,13 @@ title: Provider contract returns browser wire models for rollup and navigation
 kind: task
 status: open
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-08-23-pluggable-inventory-engine.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-08-23-pluggable-inventory-engine.md
 labels: []
 dependencies: []
 parent_id: is-01m0r7eg6f4a4xee33ryv8sjfs
 created_at: 2026-08-31T23:50:56.989Z
-updated_at: 2026-11-14T18:45:00.243Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 The inventory provider contract imports two browser wire TypedDicts (src/metabrowser/inventory_engine/contract.py:95), against the pluggable-engine plan's rule that the contract does not expose HTTP models:
 

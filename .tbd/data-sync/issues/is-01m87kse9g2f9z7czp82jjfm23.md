@@ -5,8 +5,8 @@ title: Links and embeds to a PDF open its Metabrowser view
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m87bky1pb8rhr10p26bsp6w6
 hold: null
 hold_until: null
 created_at: 2026-11-24T20:26:07.436Z
-updated_at: 2026-11-25T00:59:49.025Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-24T23:51:12.250Z
 closed_at: 2026-11-25T00:59:49.022Z
 close_reason: null

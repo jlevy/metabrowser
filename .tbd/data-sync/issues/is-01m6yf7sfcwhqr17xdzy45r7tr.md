@@ -5,8 +5,8 @@ title: Ensure SDK template renderers work on direct plugin-page loads
 kind: bug
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex/prefetch_ownership_review
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-08T20:57:43.147Z
-updated_at: 2026-11-08T23:44:47.346Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-08T21:02:13.494Z
 closed_at: 2026-11-08T23:44:47.345Z
 close_reason: "SDK cold direct-entry fix delivered in PR #340 with authored installed replay and merged-main CI."

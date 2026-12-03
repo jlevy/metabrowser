@@ -5,8 +5,8 @@ title: "PR #617 A10: a directory cannot be a plugin kind; folder_marker does not
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7v68w30f9d3dts3s8ga3rkz
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:39:04.597Z
-updated_at: 2026-11-20T00:58:47.357Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:18.698Z
 closed_at: 2026-11-20T00:58:47.357Z
 close_reason: 'fixed in `d5ea44d`, picking option 1: `fsqlite.json` is the `sqlite-store` kind (`folder_marker` plus `json_has_key = "format"` / `json_value_prefix = "fsqlite"`), so the folder is badged and the marker opens the store with no core change; why: it needs no fourth framework change; fsqlite transients never take the lock-taking fallback'

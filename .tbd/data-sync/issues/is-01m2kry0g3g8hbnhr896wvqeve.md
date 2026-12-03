@@ -5,8 +5,8 @@ title: "Hosted review Phase 0C.2b: review and publish the format-boundary phase"
 kind: task
 status: closed
 priority: 1
-version: 25
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 26
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0c2
@@ -38,7 +38,7 @@ child_order_hints:
   - is-01m2mmgq4qcwk5xb6pxsmea8g0
   - is-01m2mmgqnq6m6jmta0ekt0rxk7
 created_at: 2026-09-16T00:12:42.370Z
-updated_at: 2026-09-16T21:41:05.227Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T08:43:21.476Z
 close_reason: "Review and publication are complete for PR #136. All 14 findings were fixed and disposed, all review beads are closed, every GitHub check is green, and the PR is registered with mb-n2ro."
 resolution: null

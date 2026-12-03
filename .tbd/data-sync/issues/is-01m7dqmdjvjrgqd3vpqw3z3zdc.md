@@ -5,8 +5,8 @@ title: "Docs phase 2: the builder's path"
 kind: feature
 status: closed
 priority: 2
-version: 11
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 12
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 parent_id: is-01m7dqm6j75a103hpze839wg7j
@@ -20,7 +20,7 @@ child_order_hints:
   - is-01m7dqret6mea79taytx6m775k
   - is-01m7dqrf8f7b7qmw4f5ks1002v
 created_at: 2026-11-14T19:13:02.042Z
-updated_at: 2026-11-15T08:17:10.055Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-15T08:17:10.054Z
 close_reason: All phase-2 beads implemented
 resolution: null

@@ -5,13 +5,13 @@ title: Below BACKGROUND_FLOOR, a change a probe finds on the visible page still 
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-22T23:38:27.974Z
-updated_at: 2026-11-23T02:58:11.217Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T02:58:11.215Z
 close_reason: "Built in #726"
 resolution: null

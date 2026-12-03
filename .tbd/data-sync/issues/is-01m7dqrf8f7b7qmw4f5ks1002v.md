@@ -5,13 +5,13 @@ title: "Docs records: retire, move, index, and check 4"
 kind: task
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 parent_id: is-01m7dqmdjvjrgqd3vpqw3z3zdc
 created_at: 2026-11-14T19:15:14.830Z
-updated_at: 2026-11-15T08:17:04.933Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-15T08:17:04.931Z
 close_reason: Implemented on claude/docs-first-principles (one standalone PR)
 resolution: null

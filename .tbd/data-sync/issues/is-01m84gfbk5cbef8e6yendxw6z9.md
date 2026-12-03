@@ -5,8 +5,8 @@ title: "Folder origin store: the retry timer starts a second acquisition right a
 kind: bug
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels:
   - ci
@@ -15,7 +15,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T15:30:28.067Z
-updated_at: 2026-11-23T15:56:50.827Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T15:30:47.465Z
 closed_at: 2026-11-23T15:56:50.824Z
 close_reason: "Duplicate of mb-0tw5: #755 fixed the retry timer race on main first."

@@ -5,8 +5,8 @@ title: Coalesce identical GitHub CLI reads without blocking distinct requests
 kind: feature
 status: closed
 priority: 2
-version: 8
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7327d4wd92r1n5bnmr1b0zb
 hold: null
 hold_until: null
 created_at: 2026-11-09T22:12:48.953Z
-updated_at: 2026-11-11T16:41:46.043Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-10T15:46:31.773Z
 closed_at: 2026-11-11T16:41:46.042Z
 close_reason: "Landed on main in ab346bf8 via native stack #350 merge (2026-11-11): PR #348 measured overlapping gh reads (3 of 1,523 launches in server-flow tests) and removed the in-flight wrapper per review A5; each read runs on its own with a structural read-only GraphQL guard."

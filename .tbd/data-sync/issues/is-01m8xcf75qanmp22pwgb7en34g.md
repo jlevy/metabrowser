@@ -5,13 +5,13 @@ title: Open the standalone file at the reviewed revision from any diff
 kind: feature
 status: open
 priority: 2
-version: 1
-spec_path: docs/project/specs/active/plan-2026-11-17-view-on-branch.md
+version: 2
+spec_path: docs/project/specs/done/plan-2026-11-17-view-on-branch.md
 labels: []
 dependencies: []
 parent_id: is-01m7wys8y3epj61gncgjakhsd0
 created_at: 2026-12-03T07:21:30.038Z
-updated_at: 2026-12-03T07:21:30.038Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 Provide an easy-to-find file action from every diff presentation, including rendered Markdown, Docs, Changes, Guided Review, stack comparisons, and commit diffs. Open the complete file in Metabrowser's normal file view with its surrounding navigation. Reuse the existing View on branch action and canonical file routing where they fit.
 

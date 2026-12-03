@@ -5,8 +5,8 @@ title: "Monitor PR #74 and FDU #44/#47 alignment through adoption readiness"
 kind: task
 status: closed
 priority: 1
-version: 42
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 43
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/74#issuecomment-5408540376
@@ -63,7 +63,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-08-24T22:38:51.537Z
-updated_at: 2026-11-01T16:22:28.519Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-01T16:22:28.518Z
 close_reason: "Nothing left to monitor: PR #74 merged and FDU #44 and #47 are closed (checked 2026-11-01). Its hold was cleared to close it."
 resolution: canceled

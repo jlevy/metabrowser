@@ -5,8 +5,8 @@ title: Lean language support and a repeatable language recipe
 kind: epic
 status: closed
 priority: 2
-version: 22
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 23
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/860
@@ -34,7 +34,7 @@ child_order_hints:
   - is-01m8akjdy146agcfsfcf73v201
   - is-01m8atbg2cb0ctsdd9fjmkf4qb
 created_at: 2026-11-25T23:43:06.490Z
-updated_at: 2026-11-26T05:11:53.628Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-26T05:11:53.621Z
 close_reason: "Merged in #860"
 resolution: null

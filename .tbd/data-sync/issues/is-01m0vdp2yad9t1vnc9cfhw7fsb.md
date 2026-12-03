@@ -5,13 +5,13 @@ title: "PR #74 review R1: implement semantic scope configuration"
 kind: bug
 status: closed
 priority: 0
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0vcsh5mt08cfhzztanzt880
 created_at: 2026-08-25T02:58:40.193Z
-updated_at: 2026-08-25T04:46:32.971Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T04:46:32.970Z
 close_reason: R1 resolved and verified by make verify.
 resolution: null

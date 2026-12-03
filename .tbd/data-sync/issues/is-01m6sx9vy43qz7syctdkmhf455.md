@@ -5,8 +5,8 @@ title: Verify the landed PR support stack and reconcile release documentation
 kind: task
 status: closed
 priority: 1
-version: 9
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-07T02:27:19.107Z
-updated_at: 2026-11-08T09:27:08.140Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-08T01:50:13.593Z
 closed_at: 2026-11-08T09:27:08.140Z
 close_reason: Reviewed fixes merged in PR333; exact-head full gate and all PR/main CI jobs passed. Gated build installed, both source modes and original Markdown preview verified; separate release/performance gates remain open.

@@ -5,8 +5,8 @@ title: Port cooperative walker scheduling into Python provider
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - performance
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m0t65vgar07vys3fqmqnd0t5
 parent_id: is-01m0t5yhbk3cds1j6x33pvaf26
 created_at: 2026-08-24T15:28:04.639Z
-updated_at: 2026-08-24T15:32:44.075Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T15:32:44.058Z
 close_reason: Ported the measured 64-entry cooperative yield into PythonInventoryHandle._run_walker and migrated the upstream interleaving test; focused startup tests pass.
 resolution: null

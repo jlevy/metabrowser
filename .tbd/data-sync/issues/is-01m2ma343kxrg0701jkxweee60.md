@@ -5,15 +5,15 @@ title: "Phase 0C.1 registry: backend-only installed contracts and profiles"
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - phase:hosted-review-0c1
   - registry
 dependencies: []
 parent_id: is-01m2krx2resarv4h36yyeje2gj
 created_at: 2026-09-16T05:12:35.696Z
-updated_at: 2026-09-16T07:13:41.499Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T07:13:41.499Z
 close_reason: "Implemented in 614fef15793ff7cffd0c4e85a577342472fd9686: first-party SoftSchema dependency selection, installed capability registries, 16 enforced contracts, two profiles, cross-runtime evidence, and isolated distribution validation; make verify and GitHub CI are green."
 resolution: null

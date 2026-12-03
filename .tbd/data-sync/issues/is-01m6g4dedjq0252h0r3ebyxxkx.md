@@ -5,8 +5,8 @@ title: "PR #285 Qodo r4451789336: a failed /pulls landing read settles on 'Selec
 kind: bug
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6g1x4rv0qbdqdqdz64p3qn0
 hold: null
 hold_until: null
 created_at: 2026-11-03T07:19:12.050Z
-updated_at: 2026-11-03T20:17:09.796Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-03T07:38:39.074Z
 closed_at: 2026-11-03T20:17:09.796Z
 close_reason: "Completed by forward commits in the PR-support stack; independent reviews, rechecks and dispositions are published on the owning PRs. Final integration ea771741211193a387c1771e04df29b5a9698100 passed make verify (4712 Python, 9 expected skips, 373 transcripts), 8 public live tests, installed-wheel Chrome (22 actions, 25 unchanged checkout/Git fingerprints), and all 171 CI jobs across 19 current-head runs on 14 PRs. Final clean review: https://github.com/jlevy/metabrowser/pull/288#pullrequestreview-5758664799 . No PR merged."

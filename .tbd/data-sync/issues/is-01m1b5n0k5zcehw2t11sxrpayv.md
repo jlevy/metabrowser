@@ -5,8 +5,8 @@ title: Generate JSON Schema for the Git envelopes, with a drift check
 kind: task
 status: open
 priority: 2
-version: 8
-spec_path: docs/project/specs/active/plan-2026-08-30-api-schema-and-contract.md
+version: 9
+spec_path: docs/project/specs/paused/plan-2026-08-30-api-schema-and-contract.md
 labels: []
 dependencies:
   - type: blocks
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m1b5n1awje3r2enbetszw8kx
 parent_id: is-01m1b5mzft281epbec7m4mmca0
 created_at: 2026-08-31T05:46:07.332Z
-updated_at: 2026-11-14T18:46:47.086Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 Phase 1 of the plan, scoped to /api/git/*. The TypedDicts in metabrowser.git.wire stay the declaration: no rewrite and no second declaration. pydantic.TypeAdapter(GitRepoInfo).json_schema() emits JSON Schema from them directly (rechecked 2026-11-14). devtools/build_api_schema.py imports the wire modules, walks their TypedDicts, and writes the output to src/metabrowser/data/api-envelopes/, committed; make lint regenerates and compares.
 

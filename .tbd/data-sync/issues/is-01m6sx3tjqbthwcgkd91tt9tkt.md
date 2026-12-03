@@ -5,8 +5,8 @@ title: Share watched-file arrival conventions with GitHub catalog updates
 kind: feature
 status: closed
 priority: 2
-version: 8
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-07T02:24:01.110Z
-updated_at: 2026-11-07T04:55:39.895Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-07T02:26:48.159Z
 closed_at: 2026-11-07T04:55:39.893Z
 close_reason: "PR #316 at 3505f4db is mergeable with green exact-head CI and all review threads resolved. Shared one-shot tint, hide cleanup and the design anchor are verified. Conservative clock-skew behavior is documented and tracked separately in mb-irrw."

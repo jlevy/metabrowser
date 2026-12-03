@@ -5,8 +5,8 @@ title: "Link preview tooltips: a card for every in-app link, prefetch on rest, o
 kind: epic
 status: closed
 priority: 2
-version: 18
-spec_path: docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md
+version: 19
+spec_path: docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -30,7 +30,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-26T20:58:34.642Z
-updated_at: 2026-12-03T08:02:23.254Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T20:58:38.036Z
 closed_at: 2026-12-03T08:02:23.253Z
 close_reason: "The link preview card and prefetch behavior shipped in #912. Escape and folder-link edge cases remain in mb-7oll and mb-apfx."

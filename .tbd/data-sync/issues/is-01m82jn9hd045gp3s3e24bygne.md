@@ -5,13 +5,13 @@ title: A served store with no visible page is fetched every few minutes, so a pa
 kind: feature
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-22T21:30:10.859Z
-updated_at: 2026-11-23T02:31:25.504Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T02:31:25.501Z
 close_reason: "Built in #721 (a3830cf2f)"
 resolution: null

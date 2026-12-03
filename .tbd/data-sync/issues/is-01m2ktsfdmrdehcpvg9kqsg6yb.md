@@ -5,8 +5,8 @@ title: "Hosted releases R3 implementation: route, views, Source, and assets"
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - hosted-releases
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m2ktsmf38rkaje935qzed4fp
 parent_id: is-01m2kts81pnq5hh0xsb9465d22
 created_at: 2026-09-16T00:45:10.963Z
-updated_at: 2026-11-14T18:46:17.411Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:46:17.410Z
 close_reason: "Obsolete as written: the R3 implementation composes views through ResourceKindSpec and AddressSpaceSpec, which do not exist on main; a thin-mirror re-plan under mb-7srn would file new beads."
 resolution: canceled

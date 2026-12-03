@@ -5,8 +5,8 @@ title: "Hosted releases R4 implementation: discovery cache and virtual collectio
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - hosted-releases
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m2kttm2pz1n1s6t0pmv6ps95
 parent_id: is-01m2ktt8fsnkz860ze0f0ps2gm
 created_at: 2026-09-16T00:45:43.546Z
-updated_at: 2026-11-14T18:42:02.738Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:42:02.736Z
 close_reason: "Obsolete as written: the R4 implementation publishes ReleaseIndex/v1 through hosted_releases and a generic virtual collection, none of which exist on main; a thin-mirror re-plan under mb-7srn would file new beads."
 resolution: canceled

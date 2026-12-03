@@ -5,13 +5,13 @@ title: A list's refresh waits behind queued pull-request jobs
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6f39wqb7nqd20w7z5vpw9vh
 created_at: 2026-11-02T23:27:27.965Z
-updated_at: 2026-11-03T02:16:41.906Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T02:16:41.905Z
 close_reason: "Resolved by PR 281's A1 fix (8f5957dd): a store job takes its slot only once its turn comes, so a list refresh no longer waits behind queued pull-request jobs; test_a_job_waiting_its_turn_holds_no_slot_so_a_list_refresh_starts_at_once. A list now waits only while both slots are in use."
 resolution: null

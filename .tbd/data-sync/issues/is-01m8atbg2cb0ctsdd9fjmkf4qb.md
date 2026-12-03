@@ -5,8 +5,8 @@ title: "Address PR #860 review A: Lean grammar port"
 kind: task
 status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 14
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -26,7 +26,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-26T02:18:33.931Z
-updated_at: 2026-12-03T08:02:18.678Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T02:18:44.505Z
 closed_at: 2026-12-03T08:02:18.678Z
 close_reason: "Lean #860 merged. Review findings A1–A9 were handled by 22ddbd4b1 and cba569fe0, and the delivery PR is merged. The upstream fence and deferred Docs proposal are separate."

@@ -5,8 +5,8 @@ title: "PR #279 A4: the moved paging loop changes the record path in one unreach
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6fa7swqbvb8yz7s1jdykmj8
 hold: null
 hold_until: null
 created_at: 2026-11-02T23:42:05.787Z
-updated_at: 2026-11-03T00:12:57.982Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-02T23:50:22.119Z
 closed_at: 2026-11-03T00:12:57.981Z
 close_reason: "fixed in 24f9b01d: docstring only, as the review asked. Disposition: https://github.com/jlevy/metabrowser/pull/279#issuecomment-6591830620"

@@ -5,8 +5,8 @@ title: "Hosted review Phase 0C.1a: implement enforced SoftSchema contracts"
 kind: task
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 11
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0c1
@@ -21,7 +21,7 @@ child_order_hints:
   - is-01m2ma3640mzk65nbbs1tdbhws
   - is-01m2ma39de2sndvdeaqde21p5p
 created_at: 2026-09-16T00:12:11.915Z
-updated_at: 2026-09-16T07:13:41.538Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T07:13:41.538Z
 close_reason: "Implemented in 614fef15793ff7cffd0c4e85a577342472fd9686: first-party SoftSchema dependency selection, installed capability registries, 16 enforced contracts, two profiles, cross-runtime evidence, and isolated distribution validation; make verify and GitHub CI are green."
 resolution: null

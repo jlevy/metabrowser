@@ -5,13 +5,13 @@ title: "PR #726 A1: mergeable unknown is vouched for and the issue probe never s
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m83859mjgnk7whvej489dvzc
 created_at: 2026-11-23T03:45:59.070Z
-updated_at: 2026-11-23T04:58:54.736Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T04:58:54.732Z
 close_reason: "Dispositioned on #726 (review A)"
 resolution: null

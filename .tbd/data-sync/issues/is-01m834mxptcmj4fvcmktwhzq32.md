@@ -5,8 +5,8 @@ title: "Address PR #721 review A: store freshness"
 kind: task
 status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 14
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-23T02:44:33.113Z
-updated_at: 2026-11-23T04:03:57.382Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T02:45:06.595Z
 closed_at: 2026-11-23T04:03:57.378Z
 close_reason: Fixed in 5a806af97 (#721 review A)

@@ -5,8 +5,8 @@ title: Replay provider refactor across upstream source changes
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -18,7 +18,7 @@ dependencies:
     target: is-01m0t65jjct33hrw3k3z2v74sf
 parent_id: is-01m0t5yhbk3cds1j6x33pvaf26
 created_at: 2026-08-24T15:27:55.186Z
-updated_at: 2026-08-24T15:32:09.627Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T15:32:09.626Z
 close_reason: All seven provider-refactor commits replayed onto PR 73; source conflicts resolved and the obsolete inventory.py bridge is deleted by the final migration commit.
 resolution: null

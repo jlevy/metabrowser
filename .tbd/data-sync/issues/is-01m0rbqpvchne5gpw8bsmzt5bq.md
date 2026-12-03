@@ -5,8 +5,8 @@ title: Add the composition root, coordinator and sparse overlay
 kind: task
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -20,7 +20,7 @@ dependencies:
     target: is-01m0qyzmmmym17nxw6m7964xcp
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:26:52.907Z
-updated_at: 2026-08-23T23:43:29.893Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-23T23:43:29.892Z
 close_reason: Implemented the sealed Python factory, application-owned runtime, concurrent coordinator lifecycle, sparse overlay, compound host versions, bounded change replay/coalescing/overflow/reset, cache invalidation listeners, and deterministic lifecycle tests; full test suite passes.
 resolution: null

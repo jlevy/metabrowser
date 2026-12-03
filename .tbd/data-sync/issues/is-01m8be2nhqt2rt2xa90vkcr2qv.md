@@ -5,8 +5,8 @@ title: "Pull request texts: react to metabrowser:pin-changed as rendered diffs d
 kind: task
 status: closed
 priority: 3
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-26T08:03:16.151Z
-updated_at: 2026-11-26T10:46:34.542Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T10:05:09.422Z
 closed_at: 2026-11-26T10:46:34.542Z
 close_reason: "Merged Metabrowser PR #874 at 24d368b05dd3be0024305f126f96a4a207f74436 after passing CI and independent follow-up reviews."

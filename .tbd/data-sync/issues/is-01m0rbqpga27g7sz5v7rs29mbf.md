@@ -5,8 +5,8 @@ title: Extract the Python reference provider
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m0rbqpvchne5gpw8bsmzt5bq
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:26:52.551Z
-updated_at: 2026-08-23T23:25:00.909Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-23T23:25:00.908Z
 close_reason: Extracted the retained Python engine into PythonInventoryHandle, implemented every provider query and command, bounded resumable changes, coherent state/version capture, semantic walker records, and provider contract tests; make verify passes.
 resolution: null

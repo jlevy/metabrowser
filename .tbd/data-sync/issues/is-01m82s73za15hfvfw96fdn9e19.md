@@ -5,8 +5,8 @@ title: "Address PR #709 reviews A and K: attended probes"
 kind: task
 status: closed
 priority: 1
-version: 21
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 22
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82dqbcj0728gy8tb9xqewe4
@@ -30,7 +30,7 @@ child_order_hints:
   - is-01m82s9844yp3wt73csd6cmva6
   - is-01m82s9dazkkwgfnqzq839p031
 created_at: 2026-11-22T23:24:46.440Z
-updated_at: 2026-11-23T01:19:32.686Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T01:19:32.675Z
 close_reason: "Reviews A and K on #709 dispositioned and addressed"
 resolution: null

@@ -5,8 +5,8 @@ title: "Full engineering review of PR #74 provider refactor"
 kind: task
 status: closed
 priority: 1
-version: 11
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 12
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
@@ -19,7 +19,7 @@ child_order_hints:
   - is-01m0vdp61tr97bb6pe6v2hfxhm
   - is-01m0vdp6nft0d8m9ayf6kq5swq
 created_at: 2026-08-25T02:43:04.499Z
-updated_at: 2026-08-25T04:46:36.982Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T04:46:36.981Z
 close_reason: Full review complete; all seven findings addressed and the repository handoff gate passes.
 resolution: null

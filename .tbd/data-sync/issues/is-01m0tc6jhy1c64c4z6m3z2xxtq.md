@@ -5,13 +5,13 @@ title: Review FDU PRs 44 and 47 against the finalized inventory provider contrac
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r8xt95921dabcddjjm7csf
 created_at: 2026-08-24T17:13:28.893Z
-updated_at: 2026-08-24T18:10:07.390Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T18:03:20.205Z
 close_reason: "Exact-head design and implementation reviews are published and cross-linked; all newly discovered adoption blockers are tracked in the FDU epic; MetaBrowser PR #74 is rebased and locally verified."
 resolution: null

@@ -5,8 +5,8 @@ title: A reader's request that joins a background pull-request job already told 
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T04:25:44.086Z
-updated_at: 2026-11-23T04:50:50.255Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T04:38:39.759Z
 closed_at: 2026-11-23T04:50:50.248Z
 close_reason: "Fixed in a91a1b8c9 on #721"

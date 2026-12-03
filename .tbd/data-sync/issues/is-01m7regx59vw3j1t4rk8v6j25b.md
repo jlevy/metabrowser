@@ -5,13 +5,13 @@ title: "macOS app: rename the folder session's window-named page events"
 kind: task
 status: open
 priority: 4
-version: 1
-spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
+version: 2
+spec_path: docs/project/specs/done/plan-2026-11-18-macos-folder-switching.md
 labels: []
 dependencies: []
 parent_id: is-01m7r5cmz107gb7jxq0y6pp7fe
 created_at: 2026-11-18T23:05:28.489Z
-updated_at: 2026-11-18T23:05:28.489Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 Deferred from Review A, suggestion A8, on jlevy/metabrowser#566. Since FolderPage split from BrowserWindowController, FolderSession counts pages, not windows, but several names still say "window":
 - FolderSession.onAllWindowsClosed fires when the last page closes (FolderSession.pageClosed). Suggested: onAllPagesClosed.

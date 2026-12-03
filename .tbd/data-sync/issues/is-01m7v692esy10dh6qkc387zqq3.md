@@ -5,8 +5,8 @@ title: "PR #617 A14: phases not acceptance-sized; Phase 1 depends on an unapprov
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7v68w30f9d3dts3s8ga3rkz
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:39:06.457Z
-updated_at: 2026-11-20T00:58:48.743Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:20.045Z
 closed_at: 2026-11-20T00:58:48.743Z
 close_reason: "fixed in `d5ea44d`: six independently accepted phases (dependencies; table plugin with delimited text; static SQLite; live tables; record lists; fsqlite); reload for other views moved out as a non-goal, tracked as mb-zwdj; windowing decided now (new Decision 11: the table owns a fixed-row-height grid window), convergence with the list host tracked as mb-mjkj"

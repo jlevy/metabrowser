@@ -5,13 +5,13 @@ title: "PR #709 B3: macOS app CI fails in LogLeaseTests at 035c7f79b"
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82xz0pt2h9wt2hs1vexy0be
 created_at: 2026-11-23T00:47:49.963Z
-updated_at: 2026-11-23T01:18:59.487Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T01:18:59.486Z
 close_reason: Deferred to mb-kaps (#709 review B3); the macOS run at the merge head is the gate
 resolution: null

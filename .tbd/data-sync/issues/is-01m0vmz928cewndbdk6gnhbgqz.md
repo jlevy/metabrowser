@@ -5,13 +5,13 @@ title: Preserve v0.7 tally responsiveness through provider extraction
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0tytbmjsb46bnmh5134r5tg
 created_at: 2026-08-25T05:06:01.415Z
-updated_at: 2026-08-25T05:18:23.998Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T05:18:23.997Z
 close_reason: CI rerun 32811814043 completed green on Python 3.12, 3.13, and 3.14, plus lint and distribution. The original 3.12-only 55ms event-loop sentinel miss did not reproduce; Python 3.13/3.14 had only been canceled by fail-fast. Ten consecutive local focused runs measured 4.9-7.6ms. Classified as shared-runner timing noise with exact evidence; no production or test threshold change was warranted.
 resolution: null

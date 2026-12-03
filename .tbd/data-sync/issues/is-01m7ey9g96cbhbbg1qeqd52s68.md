@@ -5,13 +5,13 @@ title: Watcher DefaultFilter hides changes under indexed node_modules and __pyca
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 parent_id: is-01m7ey9fq9v53mp3c974mg2d89
 created_at: 2026-11-15T06:28:38.821Z
-updated_at: 2026-11-20T17:01:50.831Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-20T17:01:50.830Z
 close_reason: Contained in mb-s0v3 (watcher DefaultFilter hides indexed paths); its detail is merged into mb-s0v3's notes
 resolution: duplicate

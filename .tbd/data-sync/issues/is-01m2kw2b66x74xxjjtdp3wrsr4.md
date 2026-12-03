@@ -5,8 +5,8 @@ title: "GitHub Phase 2A review: publish repository URL-open PR"
 kind: task
 status: closed
 priority: 1
-version: 18
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 19
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 delegate: null
 labels:
   - stack:publication
@@ -28,7 +28,7 @@ parent_id: is-01kzs5m38dz1egphfwf30c8h7n
 hold: null
 hold_until: null
 created_at: 2026-09-16T01:07:30.107Z
-updated_at: 2026-09-23T07:37:10.340Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-09-16T21:12:28.687Z
 closed_at: 2026-09-23T07:37:10.338Z
 close_reason: "Superseded 2026-09-23 by the thin-mirror plan (docs/project/specs/active/plan-2026-09-23-v012-thin-mirror.md, PR #227; epic mb-hall), per the user's decisions. Replacement: mb-bgs7 (URL open: HTTPS mirror, internal GitHub resolver, ref/path split, serving), with no public reducer SDK."

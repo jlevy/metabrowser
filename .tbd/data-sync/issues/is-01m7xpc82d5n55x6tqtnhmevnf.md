@@ -5,8 +5,8 @@ title: Validate fsqlite snapshot identity and retry the complete browse request
 kind: bug
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/678
@@ -18,7 +18,7 @@ parent_id: is-01m7vtd571483vj430fqd5tw4y
 hold: null
 hold_until: null
 created_at: 2026-11-20T23:58:56.588Z
-updated_at: 2026-11-21T11:26:00.582Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-21T08:32:45.188Z
 closed_at: 2026-11-21T11:26:00.582Z
 close_reason: "All eight tabular layers landed through #678. Optional fsqlite checks passed the exact local gate, independent hot-journal and installed-package probes, browser live publication, branch workflows, and final main CI and macOS app workflows at 98c2dffd."

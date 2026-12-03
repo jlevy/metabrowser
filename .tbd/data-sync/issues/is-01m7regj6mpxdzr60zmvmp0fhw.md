@@ -5,15 +5,15 @@ title: "macOS app test target: pin the window controller's lifetime and menu for
 kind: task
 status: open
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-18-macos-folder-switching.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m7ressh43myae3chm9e1hvf8
 parent_id: is-01m7r5cmz107gb7jxq0y6pp7fe
 created_at: 2026-11-18T23:05:17.253Z
-updated_at: 2026-11-18T23:10:19.683Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 Deferred from Review A, finding A1 (Medium), on jlevy/metabrowser#566 (FolderPage split from BrowserWindowController). The layer fixed A1 with hand checks (docs/project/qa/qa-macos-app-hand-checks.md, "Menu Actions and Closing a Window"); this bead is the automated half, the review's option (a).
 

@@ -5,8 +5,8 @@ title: "Treemap layer 5: denser rollup (nodes=, ignored=exclude, compact encodin
 kind: feature
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-22-treemap-canvas-granularity.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-22-treemap-canvas-granularity.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/754
@@ -18,7 +18,7 @@ parent_id: is-01m82yzrw40w07dnw6zhsg8jep
 hold: null
 hold_until: null
 created_at: 2026-11-23T11:57:29.110Z
-updated_at: 2026-11-25T02:15:34.589Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T11:57:35.644Z
 closed_at: 2026-11-25T02:15:34.582Z
 close_reason: "Landed in #754 (treemap stack layer 5), merged to main."

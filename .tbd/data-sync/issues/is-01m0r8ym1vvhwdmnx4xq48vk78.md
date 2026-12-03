@@ -5,13 +5,13 @@ title: Write the two-phase inventory provider implementation spec
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r7eg6f4a4xee33ryv8sjfs
 created_at: 2026-08-23T21:38:13.690Z
-updated_at: 2026-08-23T21:51:06.232Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-23T21:51:06.218Z
 close_reason: Created, reviewed, linked, and published the two-phase implementation spec; full verification and PR CI passed.
 ---

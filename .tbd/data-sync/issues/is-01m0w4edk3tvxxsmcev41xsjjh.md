@@ -5,14 +5,14 @@ title: S18 Include the data clock in filtered-page cache identity
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - pr74-review
 dependencies: []
 parent_id: is-01m0w0bedsm82j3dxvv3148s7c
 created_at: 2026-08-25T09:36:26.210Z
-updated_at: 2026-08-25T09:36:51.188Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T09:36:51.187Z
 close_reason: "Rebutted after contract inspection: FilteredTreeQuery.filter is an InventoryFilter value and its dataclass equality includes as_of_ns, so the memo already rejects a different data clock. Existing paged-time conformance coverage exercises the invariant; no code change is appropriate."
 resolution: null

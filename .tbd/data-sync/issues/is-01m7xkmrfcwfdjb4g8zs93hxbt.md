@@ -5,8 +5,8 @@ title: Resume the SQLite tables and fsqlite drafts
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/676
@@ -21,7 +21,7 @@ parent_id: is-01m7tv7gz4yk6tygqfexgtw0s2
 hold: null
 hold_until: null
 created_at: 2026-11-20T23:11:09.803Z
-updated_at: 2026-11-21T11:26:00.589Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-21T08:35:05.070Z
 closed_at: 2026-11-21T11:26:00.589Z
 close_reason: "All eight tabular layers landed through #678. Optional fsqlite checks passed the exact local gate, independent hot-journal and installed-package probes, browser live publication, branch workflows, and final main CI and macOS app workflows at 98c2dffd."

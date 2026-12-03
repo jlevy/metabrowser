@@ -5,8 +5,8 @@ title: "PR #285 (coordinator): after a bfcache restore the list poll shows HTTP 
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6g1x4rv0qbdqdqdz64p3qn0
 hold: null
 hold_until: null
 created_at: 2026-11-03T06:35:42.605Z
-updated_at: 2026-11-03T07:05:05.542Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-03T07:04:25.033Z
 closed_at: 2026-11-03T07:05:05.541Z
 close_reason: "fixed in 2cfed240: a pin_changed 409 is the guard's to answer; the list's poll, windows, and a reader's refresh say nothing; recorded refusal pinned by a panel step"

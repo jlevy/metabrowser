@@ -5,14 +5,14 @@ title: Reconcile documentation, finish the implementation PR and hand off
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies: []
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:26:56.505Z
-updated_at: 2026-08-24T03:12:25.185Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T03:12:25.184Z
 close_reason: "Phase 1 documentation and handoff are complete: architecture, research, focused spec, development guidance, debugging guidance, changelog, and performance framework are reconciled; b17fafb is pushed; PR 74 is ready and all CI jobs pass; final linked proposals are posted on MetaBrowser 74 and fdu 44."
 resolution: null

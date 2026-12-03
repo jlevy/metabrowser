@@ -5,13 +5,13 @@ title: "PR #125 review C-R1: add non-secret authorization context identity"
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels: []
 dependencies: []
 parent_id: is-01m2h984s9t8fhm2efg67nwmve
 created_at: 2026-09-15T01:01:05.081Z
-updated_at: 2026-09-15T01:38:07.191Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-15T01:38:07.190Z
 close_reason: "Fixed C-R1/A-R7: AuthorizationContextRef is stable namespace identity only; volatile login/scopes/time live in Retrieval/v1, only stable fields are hashed, and unresolved authenticated identity refuses publication. Added exact tests to mb-i3xc and bounded /user resolution to mb-p4sw."
 resolution: null

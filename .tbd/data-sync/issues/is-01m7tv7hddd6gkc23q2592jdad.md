@@ -5,15 +5,15 @@ title: Owner review of the tabular data and SQLite spec's key decisions
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m7tv7hwjzejd9eyeebhep0f8
 parent_id: is-01m7tv7gz4yk6tygqfexgtw0s2
 created_at: 2026-11-19T21:26:01.900Z
-updated_at: 2026-11-20T06:30:45.413Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-20T06:30:45.413Z
 close_reason: Owner directed implementation on 2026-11-20 ('stack PRs until this is implemented'), adopting each Key Decision's recommendation; Decision 12 can be revisited before Phase 7
 resolution: null

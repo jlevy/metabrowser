@@ -5,8 +5,8 @@ title: Record inventory backend decisions D1-D22 in the provider architecture
 kind: task
 status: open
 priority: 1
-version: 11
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 12
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -26,7 +26,7 @@ parent_id: is-01m0r8xt95921dabcddjjm7csf
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:44:00.251Z
-updated_at: 2026-11-30T04:44:27.168Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-17T07:16:25.842Z
 closed_at: null
 close_reason: null

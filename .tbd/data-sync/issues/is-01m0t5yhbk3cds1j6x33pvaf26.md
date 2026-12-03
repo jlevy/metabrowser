@@ -5,8 +5,8 @@ title: Rebase inventory provider refactor onto performance and stability main
 kind: task
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 13
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies: []
@@ -22,7 +22,7 @@ child_order_hints:
   - is-01m0t6s5k2my3fnaxnm31sfbm5
   - is-01m0t6yygjga3yzzgsbnkk064x
 created_at: 2026-08-24T15:24:14.066Z
-updated_at: 2026-08-24T16:02:50.783Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:02:50.782Z
 close_reason: PR 73 confirmed landed at bae51fd; inventory-provider refactor rebased onto origin/main with performance/stability behavior, catalog semantics, asset renames, and benchmark provenance preserved; local make verify, pre-push verify, and all PR 74 CI checks passed.
 resolution: null

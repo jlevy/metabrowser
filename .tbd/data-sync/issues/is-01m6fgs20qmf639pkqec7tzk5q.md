@@ -5,8 +5,8 @@ title: "Address PR #281 reviews A, B, C and Qodo: job scheduling, the attended m
 kind: task
 status: closed
 priority: 1
-version: 19
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 20
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fazyxdrqzk761v5sjyaefc
@@ -29,7 +29,7 @@ child_order_hints:
   - is-01m6fm1bf50zzw3cc6832myjny
   - is-01m6fm1bv0dqgd1q579n5yka2w
 created_at: 2026-11-03T01:36:01.046Z
-updated_at: 2026-11-03T02:45:09.592Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T02:45:09.591Z
 close_reason: All findings of reviews A, B, C and six Qodo comments dispositioned at 7bef1356, CI run 41566827501 green; replies posted on PR 281
 resolution: null

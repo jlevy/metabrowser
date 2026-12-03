@@ -5,8 +5,8 @@ title: A folder's failed first fetch is retried every idle interval with no back
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels:
   - review
@@ -15,7 +15,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T07:03:26.526Z
-updated_at: 2026-11-23T08:09:25.537Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T07:13:26.838Z
 closed_at: 2026-11-23T08:09:25.536Z
 close_reason: "Fixed in ed2b2ae03 on PR #740 (review A dispositions posted)"

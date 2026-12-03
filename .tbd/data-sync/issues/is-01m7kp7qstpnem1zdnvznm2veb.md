@@ -5,8 +5,8 @@ title: Provider-neutral discovery signal, semantic precheck, and engine harness 
 kind: task
 status: open
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m0r8xt95921dabcddjjm7csf
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:44:04.538Z
-updated_at: 2026-11-30T04:44:27.977Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-17T05:40:01.237Z
 closed_at: null
 close_reason: null

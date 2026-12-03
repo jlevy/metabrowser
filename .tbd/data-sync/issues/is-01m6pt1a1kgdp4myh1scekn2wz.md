@@ -5,8 +5,8 @@ title: Interleave commit summaries in PR Conversation
 kind: feature
 status: closed
 priority: 2
-version: 9
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-05T21:32:29.618Z
-updated_at: 2026-11-06T02:01:15.539Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-05T21:34:05.272Z
 closed_at: 2026-11-06T02:01:15.538Z
 close_reason: "Implemented in stacked PR #305 at e05d964c. Full local verification and all nine CI jobs passed, with all review threads resolved."

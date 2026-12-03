@@ -5,15 +5,15 @@ title: Give the synthetic serving corpus an independent Git boundary
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - performance
   - validation
 dependencies: []
 parent_id: is-01m0t9zsx9vhh3bzp96mqkaa4z
 created_at: 2026-08-24T16:40:05.402Z
-updated_at: 2026-08-24T16:50:29.877Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:29.876Z
 close_reason: Synthetic corpora now have a versioned independent Git boundary, old cached shapes rebuild, and benchmark correctness rejects falsely empty catalogs; tests and paired 100,000-file runs pass.
 resolution: null

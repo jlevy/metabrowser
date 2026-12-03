@@ -5,8 +5,8 @@ title: "Warm a dependent's declared providers in the browser (PR #649 A9)"
 kind: feature
 status: open
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7vtd09bppvgqam5h87zpnvh
 hold: null
 hold_until: null
 created_at: 2026-11-20T08:11:15.624Z
-updated_at: 2026-11-20T08:29:48.187Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T08:11:22.674Z
 ---
 From PR #649 review A, A9 (Low, suggestion for layer 2): https://github.com/jlevy/metabrowser/pull/649#pullrequestreview-5989412950

@@ -5,8 +5,8 @@ title: "A visible mirror page on a branch sees a push within seconds: probe the 
 kind: feature
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-22T21:16:59.182Z
-updated_at: 2026-11-23T02:31:24.286Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T01:44:00.666Z
 closed_at: 2026-11-23T02:31:24.284Z
 close_reason: "Built in #721 (aa2a820de)"

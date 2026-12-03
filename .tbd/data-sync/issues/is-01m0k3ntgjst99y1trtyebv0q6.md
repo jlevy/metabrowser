@@ -5,15 +5,15 @@ title: Diagram toolbar (copy, source toggle, expand) and zoom/pan dialog
 kind: task
 status: closed
 priority: 2
-version: 9
-spec_path: docs/project/specs/active/plan-2026-08-21-mermaid-diagram-rendering.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m0k3ntypp20smgz56xxw8ak5
 parent_id: is-01m0k3nbmdvy9x8g3r8t9ckzjt
 created_at: 2026-08-21T21:29:50.354Z
-updated_at: 2026-11-19T02:37:08.579Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-19T02:37:08.578Z
 close_reason: Done on branch claude/mermaid-diagram-rendering-441fe6 (commit 4e0bc6391)
 resolution: null

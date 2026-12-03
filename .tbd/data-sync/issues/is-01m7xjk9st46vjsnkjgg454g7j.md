@@ -5,8 +5,8 @@ title: SQLite reader workers fail to start watchdog threads on Linux CPython 3.1
 kind: bug
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/674
@@ -22,7 +22,7 @@ parent_id: is-01m7vtd1yhvcp2szqx4m266c1p
 hold: null
 hold_until: null
 created_at: 2026-11-20T22:52:53.433Z
-updated_at: 2026-11-20T23:14:04.365Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T23:13:59.842Z
 closed_at: 2026-11-20T23:14:04.364Z
 close_reason: "Fixed and verified on draft #674 at 8a859d511 and its live-tables merge in draft #675 at 32b45b0c3."

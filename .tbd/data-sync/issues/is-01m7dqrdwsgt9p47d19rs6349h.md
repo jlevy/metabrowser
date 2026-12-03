@@ -5,13 +5,13 @@ title: "Architecture: macOS app; cut the app README to build, test, release"
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 parent_id: is-01m7dqmdjvjrgqd3vpqw3z3zdc
 created_at: 2026-11-14T19:15:13.432Z
-updated_at: 2026-11-15T08:17:03.800Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-15T08:17:03.799Z
 close_reason: Implemented on claude/docs-first-principles (one standalone PR)
 resolution: null

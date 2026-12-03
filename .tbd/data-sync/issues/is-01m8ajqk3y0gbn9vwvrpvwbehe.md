@@ -5,15 +5,15 @@ title: Add an mb-add-plugin skill routing to plugin authoring and Adding a Langu
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8ajqkfwk9he88y8yzanre3v
 parent_id: is-01m8ahev7t0174z3a2vhhnpw81
 created_at: 2026-11-26T00:05:21.662Z
-updated_at: 2026-11-26T00:20:03.203Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-26T00:20:03.202Z
 close_reason: mb-add-plugin routes to plugins.md, Adding a File Type, and mb-add-language
 resolution: null

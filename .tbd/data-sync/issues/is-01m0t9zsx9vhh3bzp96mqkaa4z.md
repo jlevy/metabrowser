@@ -5,8 +5,8 @@ title: Measure navigation and catalog provider paths in serving benchmark
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - performance
   - inventory-provider
@@ -15,7 +15,7 @@ parent_id: is-01m0t8bt30ykqhy4ksn5bs4ba4
 child_order_hints:
   - is-01m0ta9e0vjj5c5bv4sagrdqks
 created_at: 2026-08-24T16:34:49.896Z
-updated_at: 2026-08-24T16:50:30.123Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:30.122Z
 close_reason: Serving benchmarks now measure and semantically validate navigation first/memo paths and catalog first/retained/304 paths for every provider; paired 100,000-file JSON evidence is clean and make verify passes.
 resolution: null

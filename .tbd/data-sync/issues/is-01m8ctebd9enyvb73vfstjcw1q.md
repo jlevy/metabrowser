@@ -5,8 +5,8 @@ title: "Link previews: every surface registers its in-app links; authored titles
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m8cte9rj7s82c4ywp7n3ph3z
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:58:36.329Z
-updated_at: 2026-11-26T22:35:20.683Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T21:17:46.092Z
 closed_at: 2026-11-26T22:35:20.682Z
 close_reason: "On claude/loving-mayer-tkz593-link-previews (ee9a3e61): every surface registers its in-app links; combined with the core and providers; lint-check and the related tests and goldens pass."

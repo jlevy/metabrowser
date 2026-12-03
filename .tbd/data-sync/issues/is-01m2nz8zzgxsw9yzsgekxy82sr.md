@@ -5,8 +5,8 @@ title: "Hosted review Phase 0D: source bindings and Git object availability"
 kind: feature
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 delegate: claude-code@spud10.local
 labels:
   - release:v0.11.0
@@ -19,7 +19,7 @@ parent_id: is-01m10vgw6vhq82cd495kvhh9gf
 hold: null
 hold_until: null
 created_at: 2026-09-16T20:42:02.606Z
-updated_at: 2026-09-17T04:06:27.017Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-09-16T21:24:51.780Z
 closed_at: 2026-09-17T04:06:27.016Z
 close_reason: "Implemented on claude/v011-hosted-review-phase0d at 01584dba (5ab4a930 plus review fixes): source_id bindings with one binding per source and rebind conflicts, RevisionObservation rename, non-persisted LocalObjectAvailability with guarded helpers for revisions and merge commits, corpora, browser parser, schemas, oracle, docs. make verify: 2373 passed, 1 skipped, 124 goldens. Independent review: six findings, all fixed, mutation-verified."

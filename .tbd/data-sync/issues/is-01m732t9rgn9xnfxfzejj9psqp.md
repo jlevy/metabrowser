@@ -5,8 +5,8 @@ title: Coalesce repository acquisition and exact PR ref fetches across processes
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7327d4wd92r1n5bnmr1b0zb
 hold: null
 hold_until: null
 created_at: 2026-11-10T15:56:50.319Z
-updated_at: 2026-11-11T16:41:45.670Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-10T15:56:50.858Z
 closed_at: 2026-11-11T16:41:45.669Z
 close_reason: "Landed on main in ab346bf8 via native stack #350 merge (2026-11-11): PR #348 (cross-process cold-acquisition reservation, exact-object recheck)."

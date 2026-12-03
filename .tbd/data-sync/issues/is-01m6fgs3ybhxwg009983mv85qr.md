@@ -5,13 +5,13 @@ title: "PR #281 A5: any commit pinned by ID at a fetched head's tip becomes the 
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fgs20qmf639pkqec7tzk5q
 created_at: 2026-11-03T01:36:03.018Z
-updated_at: 2026-11-03T02:16:38.201Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T02:16:38.200Z
 close_reason: "fixed in 8f5957dd by the suggestion's second option: the architecture doc states the broader rule"
 resolution: null

@@ -5,8 +5,8 @@ title: "Address PR #726 review A: Phase 1b"
 kind: task
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 13
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -24,7 +24,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-23T03:45:55.341Z
-updated_at: 2026-11-23T04:59:27.283Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T03:46:31.153Z
 closed_at: 2026-11-23T04:59:27.253Z
 close_reason: "Dispositioned on #726 (review A)"

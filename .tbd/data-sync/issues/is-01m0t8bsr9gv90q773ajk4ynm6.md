@@ -5,8 +5,8 @@ title: Audit browser startup and asset-loading invariants from PR 73
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - browser
   - performance
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m0t8c0dr9dc0xkz1kvw6dya1
 parent_id: is-01m0t88jfkvafypd9h2sgvfz6p
 created_at: 2026-08-24T16:06:25.800Z
-updated_at: 2026-08-24T16:50:43.467Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:43.466Z
 close_reason: All landed browser startup and asset-loading invariants survive the provider refactor and pass focused plus full verification.
 resolution: null

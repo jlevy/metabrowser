@@ -5,8 +5,8 @@ title: "GitHub Phase 3: gh adapter, binding, and provider snapshots"
 kind: feature
 status: closed
 priority: 1
-version: 23
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 24
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 delegate: null
 labels:
   - release:v0.12.0
@@ -31,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-08-27T06:09:37.988Z
-updated_at: 2026-10-01T00:13:20.724Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-09-23T00:40:30.862Z
 closed_at: 2026-10-01T00:13:20.723Z
 close_reason: "Superseded 2026-09-23 by the thin-mirror plan (docs/project/specs/active/plan-2026-09-23-v012-thin-mirror.md, PR #227; epic mb-hall), per the user's decisions. Replacements: mb-nkmq (PR #232, gh runner and PR records) and mb-vrl7 (PR #233, PR page). Binding, auth-scoped snapshots, leases and provider SDKs are retired. Deferred children mb-lnkl, mb-iw1v and mb-rldc moved to mb-k7zy."

@@ -5,8 +5,8 @@ title: Design layered Git stores for cache-first PR review
 kind: feature
 status: closed
 priority: 2
-version: 12
-spec_path: docs/project/specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md
+version: 13
+spec_path: docs/project/specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-09T22:10:19.755Z
-updated_at: 2026-11-11T16:41:44.901Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-09T22:11:54.567Z
 closed_at: 2026-11-11T16:41:44.900Z
 close_reason: "Landed on main in ab346bf8 via native stack #350 merge (2026-11-11): designed in PR #346, implemented in PR #348 (shared loading contract, guarded publication)."

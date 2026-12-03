@@ -5,8 +5,8 @@ title: Parity row, browserless session golden, user guides, architecture docs, a
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m8bat4973h1bjzvpkwd8qjdy
 hold: null
 hold_until: null
 created_at: 2026-11-26T07:06:24.304Z
-updated_at: 2026-11-26T08:56:54.764Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T07:25:32.167Z
 closed_at: 2026-11-26T08:56:54.764Z
 close_reason: Implemented in https://github.com/jlevy/metabrowser/pull/874 (head 2bf458b8, CI green); merges with the epic mb-xdjt.

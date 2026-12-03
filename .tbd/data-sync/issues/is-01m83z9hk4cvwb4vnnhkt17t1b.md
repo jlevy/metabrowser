@@ -5,8 +5,8 @@ title: "PR #745 B1: a second follow while the followed diff loads writes the top
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T10:30:11.811Z
-updated_at: 2026-11-23T10:52:13.699Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T10:34:31.895Z
 closed_at: 2026-11-23T10:52:13.698Z
 close_reason: "Fixed in 389508dff on #745: the keeper's holdThrough keeps the held place, else the entry's, while no diff is mounted; three behaviour-test steps fail before and pass after. Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7098626515"

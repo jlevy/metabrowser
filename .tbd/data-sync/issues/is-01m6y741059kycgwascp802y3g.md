@@ -5,8 +5,8 @@ title: Generate valid cache validators for Unicode paths
 kind: bug
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex/browser_gate_prepare
 labels: []
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m5wdbsy6z6d95sgg03kwmm76
 parent_id: is-01m6wdjwawp9g1bvnefz2hxze3
 created_at: 2026-11-08T18:35:51.162Z
-updated_at: 2026-11-08T23:44:46.778Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-08T23:44:46.777Z
 close_reason: "Delivered in PR #337 with scoped installed validation, merged-main CI and proof in the delivery notes."
 resolution: null

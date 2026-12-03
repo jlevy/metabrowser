@@ -5,13 +5,13 @@ title: "PR #281 https://github.com/jlevy/metabrowser/pull/281#discussion_r444922
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fgs20qmf639pkqec7tzk5q
 created_at: 2026-11-03T01:36:05.008Z
-updated_at: 2026-11-03T02:16:39.787Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T02:16:39.786Z
 close_reason: "fixed in 0ab3c630: the two assertions read payload()"
 resolution: null

@@ -5,8 +5,8 @@ title: "PR #758 A1: a Pulls-tab file walk replaces the Changes entry with no sta
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@macbookpro
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T17:09:38.339Z
-updated_at: 2026-11-23T17:28:34.309Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T17:20:56.594Z
 closed_at: 2026-11-23T17:28:34.307Z
 close_reason: "Fixed in 44fb44996 (#758): the page's handle writes its memory in setTab, land and showFile (not a walk's keys) while a diff is mounted, so the entry a walk replaces or a click pushes, each with no state, remembers the note and the reader's choice; github-pull-changes-follow-behavior.js drives the production page host through a walk and a click, and fails at 85001ce. Dispositions: https://github.com/jlevy/metabrowser/pull/758#issuecomment-7108711200"

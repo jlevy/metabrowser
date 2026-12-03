@@ -5,8 +5,8 @@ title: "Hosted review Phase 0C.2: close format inventory, distribution, and pari
 kind: task
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 11
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - stack:pr125
@@ -24,7 +24,7 @@ child_order_hints:
   - is-01m2krxqqcrn84sje77js6e1vx
   - is-01m2kry0g3g8hbnhr896wvqeve
 created_at: 2026-09-15T17:24:36.954Z
-updated_at: 2026-09-16T08:43:22.181Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T08:43:22.175Z
 close_reason: "Phase 0C.2 is complete as green formal stacked draft PR #136, exact base 614fef15793ff7cffd0c4e85a577342472fd9686 and head b907bb2734929cd0858207ba5d73639aee168636, registered with landing coordinator mb-n2ro. No merge was performed."
 resolution: null

@@ -5,8 +5,8 @@ title: Correct fresh-release verification commands and trust overview
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6wdjwawp9g1bvnefz2hxze3
 hold: null
 hold_until: null
 created_at: 2026-11-08T10:40:46.832Z
-updated_at: 2026-11-08T15:57:06.196Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-08T11:05:50.522Z
 closed_at: 2026-11-08T15:57:06.195Z
 close_reason: "PR #335 merged as e1cfca1a66277aa86887f031f9b28b250d4a4928, exact gated426 tree. Independent senior/security reviews have no findings, full make verify passed 4917 tests/9 expected skips and386 goldens plus audits/distribution/smoke, all9 PR CI checks and all9 merged-main CI checks (42496190135) passed. Public installer/fresh published-version probes remain post-approval release checks; no publication authorized."

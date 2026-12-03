@@ -5,13 +5,13 @@ title: "PR #125 review C-R5: harden gh API arguments and response envelopes"
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels: []
 dependencies: []
 parent_id: is-01m2h984s9t8fhm2efg67nwmve
 created_at: 2026-09-15T01:01:09.101Z
-updated_at: 2026-09-15T01:38:09.794Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-15T01:38:09.794Z
 close_reason: "Fixed C-R5: specified fixed templates/documents, JSON stdin, typed percent-encoded REST builders, bounded included-response parsing, allowlisted headers, GraphQL error/null handling, GHES version behavior, and prohibited unsafe gh modes."
 resolution: null

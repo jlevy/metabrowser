@@ -5,15 +5,15 @@ title: Overlay of the served checkout, acquired when Files changed opens
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m6f3adv181gkevbha1epsyj1
 parent_id: is-01m6f3a2f5v5bkym87p85a0wq2
 created_at: 2026-11-02T21:40:49.699Z
-updated_at: 2026-11-03T20:17:10.230Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T20:17:10.230Z
 close_reason: "Completed by forward commits in the PR-support stack; independent reviews, rechecks and dispositions are published on the owning PRs. Final integration ea771741211193a387c1771e04df29b5a9698100 passed make verify (4712 Python, 9 expected skips, 373 transcripts), 8 public live tests, installed-wheel Chrome (22 actions, 25 unchanged checkout/Git fingerprints), and all 171 CI jobs across 19 current-head runs on 14 PRs. Final clean review: https://github.com/jlevy/metabrowser/pull/288#pullrequestreview-5758664799 . No PR merged."
 resolution: null

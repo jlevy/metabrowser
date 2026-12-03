@@ -5,15 +5,15 @@ title: Unify the left-aligned commit and PR reading headers
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m6t02b08jdzpvf7sr2qyeb31
 parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 created_at: 2026-11-07T02:33:20.551Z
-updated_at: 2026-11-07T05:03:38.231Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-07T05:03:38.230Z
 close_reason: "PR #318 at f5e5dd65 is clean with green CI and all threads resolved. Commit and PR headers share the left edge and 24px scale; Markdown and PR prose share the configured measure. Parsed CSS assertions and manual wide/narrow checks pass."
 resolution: null

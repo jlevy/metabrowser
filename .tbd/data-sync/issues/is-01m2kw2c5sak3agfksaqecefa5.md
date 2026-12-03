@@ -5,8 +5,8 @@ title: "GitHub Phase 3B review: publish direct PR cache PR"
 kind: task
 status: closed
 priority: 1
-version: 18
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 19
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 delegate: null
 labels:
   - stack:publication
@@ -28,7 +28,7 @@ parent_id: is-01m10xd666fefs5z7ft5m58zj0
 hold: null
 hold_until: null
 created_at: 2026-09-16T01:07:31.128Z
-updated_at: 2026-09-23T07:37:16.846Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-09-16T21:10:44.943Z
 closed_at: 2026-09-23T07:37:16.845Z
 close_reason: "Superseded 2026-09-23 by the thin-mirror plan (docs/project/specs/active/plan-2026-09-23-v012-thin-mirror.md, PR #227; epic mb-hall), per the user's decisions. Replacement: mb-nkmq (PR data via gh runner and JSON records); the token broker, askpass bridge, provider snapshot store, adapter registry, binding and rebind are retired."

@@ -5,8 +5,8 @@ title: Make catalog predicate semantics runtime-independent and exact
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/fdu/pull/47
@@ -25,7 +25,7 @@ labels:
 dependencies: []
 parent_id: is-01m0tytbmjsb46bnmh5134r5tg
 created_at: 2026-08-26T00:14:01.987Z
-updated_at: 2026-08-26T00:33:50.299Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-26T00:33:50.298Z
 close_reason: MetaBrowser now defines catalog suffix semantics explicitly instead of inheriting Python-version-specific pathlib behavior, validates exact predicate shape, and proves provider behavior in the conformance suite. Commit 3183888 passed clean make format, make verify, protected pre-push verification, and exact-head CI on Python 3.12, 3.13, and 3.14.
 resolution: null

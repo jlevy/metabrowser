@@ -5,8 +5,8 @@ title: "PR #285 C5: the /pulls landing is right only after a reload"
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6g1x4rv0qbdqdqdz64p3qn0
 hold: null
 hold_until: null
 created_at: 2026-11-03T06:35:39.303Z
-updated_at: 2026-11-03T07:05:04.141Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-03T07:04:23.577Z
 closed_at: 2026-11-03T07:05:04.140Z
 close_reason: "fixed in 2cfed240: followLanding reads the list again until it has something to say; session story on three new recordings"

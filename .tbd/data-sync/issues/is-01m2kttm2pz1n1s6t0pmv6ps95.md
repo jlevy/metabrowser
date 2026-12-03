@@ -5,8 +5,8 @@ title: "Hosted releases R4 review: publish the discovery/nav PR"
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - hosted-releases
 dependencies:
@@ -16,7 +16,7 @@ dependencies:
     target: is-01m2ktvrasq8fxf38pn3yf1p8j
 parent_id: is-01m2ktt8fsnkz860ze0f0ps2gm
 created_at: 2026-09-16T00:45:48.500Z
-updated_at: 2026-11-14T18:44:55.244Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:44:55.243Z
 close_reason: "Obsolete: publication bead for the retired R4 discovery/nav PR; re-planned release work under mb-7srn would get its own review beads."
 resolution: canceled

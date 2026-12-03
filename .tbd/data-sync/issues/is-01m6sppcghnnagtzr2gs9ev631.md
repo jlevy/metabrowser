@@ -5,8 +5,8 @@ title: Clarify PR freshness and name GitHub CLI
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m6f3n89kn7ztmfhrzswxnsgz
 hold: null
 hold_until: null
 created_at: 2026-11-07T00:31:49.264Z
-updated_at: 2026-11-07T04:26:49.796Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-07T00:33:27.710Z
 closed_at: 2026-11-07T04:26:49.795Z
 close_reason: "PR #313 at f5a04df4 is mergeable with green CI and zero unresolved threads. Freshness identifies GitHub CLI and time, while reader identity remains internal to cache validation. Verified in the installed checkout and managed browser."

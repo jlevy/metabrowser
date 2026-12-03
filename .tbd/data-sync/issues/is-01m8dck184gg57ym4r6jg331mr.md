@@ -5,13 +5,13 @@ title: Stale changelog fragment and PR table after the shim hand-over (review I5
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md
 labels: []
 dependencies: []
 parent_id: is-01m8cte9rj7s82c4ywp7n3ph3z
 created_at: 2026-11-27T02:15:44.131Z
-updated_at: 2026-11-27T03:12:44.626Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-27T03:12:44.626Z
 close_reason: "Fixed in 63a24f82 (fragment) and the #912 description (commit prefetch row)."
 resolution: null

@@ -5,8 +5,8 @@ title: A store's small fetch touches the lending checkout's object files (utime)
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels:
   - review
@@ -15,7 +15,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T07:03:21.248Z
-updated_at: 2026-11-23T08:09:25.057Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T07:13:23.909Z
 closed_at: 2026-11-23T08:09:25.055Z
 close_reason: "Fixed in ed2b2ae03 on PR #740 (review A dispositions posted)"

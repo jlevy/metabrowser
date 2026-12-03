@@ -5,8 +5,8 @@ title: "Hosted review Phase 0B.2: complete review, signal, and activity records"
 kind: task
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 11
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - stack:pr125
@@ -22,7 +22,7 @@ child_order_hints:
   - is-01m2krvmvxvt6vhgq260mw7v8x
   - is-01m2krvwqaynstjykh0m9k90vr
 created_at: 2026-09-15T17:24:31.585Z
-updated_at: 2026-09-16T03:28:44.275Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T03:27:30.293Z
 close_reason: "Phase 0B.2 implementation and publication are complete on green formal draft PR #133; stack landing remains separately approval-gated."
 resolution: null

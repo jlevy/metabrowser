@@ -5,8 +5,8 @@ title: Install and smoke-test the verified Metabrowser stack build
 kind: task
 status: closed
 priority: 3
-version: 4
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6qd2d538c6k0psmpr1sh0d7
 hold: null
 hold_until: null
 created_at: 2026-11-06T16:01:07.298Z
-updated_at: 2026-11-06T16:03:18.186Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-06T16:01:40.625Z
 closed_at: 2026-11-06T16:03:18.185Z
 close_reason: Default installation and local preview verified.

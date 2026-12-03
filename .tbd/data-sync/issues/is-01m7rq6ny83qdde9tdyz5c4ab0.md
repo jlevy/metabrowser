@@ -5,8 +5,8 @@ title: Pass diagrams=mermaid to KPress once a release draws svg fences as code
 kind: task
 status: closed
 priority: 2
-version: 10
-spec_path: docs/project/specs/active/plan-2026-08-21-mermaid-diagram-rendering.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/597
@@ -18,7 +18,7 @@ parent_id: is-01m0k3nbmdvy9x8g3r8t9ckzjt
 hold: null
 hold_until: null
 created_at: 2026-11-19T01:37:10.598Z
-updated_at: 2026-11-20T19:16:00.977Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-19T07:21:13.402Z
 close_reason: 'Done in #597 with jlevy/kpress#80: KPressRenderRequest.diagrams exists on the KPress branch; kpress_adapter passes diagrams="mermaid"; cli-api-untrusted-markdown pins the svg fence as code, trusted and inert.'
 resolution: null

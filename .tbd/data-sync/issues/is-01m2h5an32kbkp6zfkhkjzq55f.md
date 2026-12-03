@@ -5,8 +5,8 @@ title: "GitHub Phase 3: bounded gh API transport and auth workflow"
 kind: task
 status: closed
 priority: 1
-version: 19
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 20
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 delegate: claude-code@spud10.local
 labels:
   - release:v0.12.0
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-09-14T23:51:36.278Z
-updated_at: 2026-09-23T07:37:12.608Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-09-16T22:03:44.738Z
 closed_at: 2026-09-23T07:37:12.606Z
 close_reason: "Superseded 2026-09-23 by the thin-mirror plan (docs/project/specs/active/plan-2026-09-23-v012-thin-mirror.md, PR #227; epic mb-hall), per the user's decisions. Replacement: mb-nkmq (PR data via gh runner and JSON records); the token broker, askpass bridge, provider snapshot store, adapter registry, binding and rebind are retired."

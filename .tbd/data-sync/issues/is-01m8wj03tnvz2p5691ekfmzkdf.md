@@ -5,8 +5,8 @@ title: Warn authors when a guided review mixes grouped and standalone steps
 kind: bug
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-24-guided-review-groups.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-24-guided-review-groups.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T23:38:52.116Z
-updated_at: 2026-12-02T23:51:21.021Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-12-02T23:38:53.062Z
 closed_at: 2026-12-02T23:51:21.019Z
 close_reason: null

@@ -5,8 +5,8 @@ title: "PR #745 C1: the Docs tab keeps no memory of Changes, so a reload drops i
 kind: bug
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T15:53:47.246Z
-updated_at: 2026-11-23T16:16:58.685Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T16:02:22.525Z
 closed_at: 2026-11-23T16:16:58.684Z
 close_reason: "Fixed in 85001ce25 (#758): rememberChanges writes pullChanges on Changes or Docs (onDiffRoute, shared with ownsChanges); github-pull-changes-follow-behavior.js's Docs pass fails without it (\"Docs's entry remembers what it shows\"). Docs: arch-github-pull-requests.md and reviewing-pull-requests.md, Staying Current (C4). Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7106888179"

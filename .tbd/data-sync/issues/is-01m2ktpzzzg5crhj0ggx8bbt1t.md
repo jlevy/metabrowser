@@ -5,8 +5,8 @@ title: "Hosted releases R1 implementation: oracle and GitHub normalization"
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - hosted-releases
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m2ktq5v8236zvaxeyk7gzzhk
 parent_id: is-01m2ktprcgghmr7z8mpshmymcd
 created_at: 2026-09-16T00:43:49.630Z
-updated_at: 2026-11-14T18:47:30.800Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-14T18:47:30.799Z
 close_reason: "Obsolete as written: the R1 implementation normalizes into hosted_releases contracts and a coverage oracle that do not exist on main (#246 removed the oracle; kept only on draft #247)."
 resolution: canceled

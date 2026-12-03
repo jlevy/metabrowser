@@ -5,13 +5,13 @@ title: "PR #125 review C-R12: remove review and check summaries from index rows"
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels: []
 dependencies: []
 parent_id: is-01m2h984s9t8fhm2efg67nwmve
 created_at: 2026-09-15T01:01:13.701Z
-updated_at: 2026-09-15T01:38:12.210Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-15T01:38:12.208Z
 close_reason: "Fixed C-R12: removed review/check summaries from discovery index rows; they load only in selected PR bundles."
 resolution: null

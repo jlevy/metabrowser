@@ -5,8 +5,8 @@ title: "PR #279 A1: a more that joins a running refresh is silently dropped (als
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6fa7swqbvb8yz7s1jdykmj8
 hold: null
 hold_until: null
 created_at: 2026-11-02T23:42:04.550Z
-updated_at: 2026-11-03T00:12:57.002Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-02T23:44:24.645Z
 closed_at: 2026-11-03T00:12:57.000Z
 close_reason: "fixed in 2e61ef2b: a more that joins a job is kept and read after its refresh, in the same job. Disposition: https://github.com/jlevy/metabrowser/pull/279#issuecomment-6591830620"

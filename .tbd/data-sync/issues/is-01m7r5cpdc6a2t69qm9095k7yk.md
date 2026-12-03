@@ -5,8 +5,8 @@ title: Shared root marks between the page and the app's menus
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-18-macos-folder-switching.md
 delegate: claude-code@spud10
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ parent_id: is-01m7r5cmz107gb7jxq0y6pp7fe
 hold: null
 hold_until: null
 created_at: 2026-11-18T20:25:53.323Z
-updated_at: 2026-11-19T01:31:42.942Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-18T21:23:10.332Z
 closed_at: 2026-11-19T01:31:42.941Z
 close_reason: Merged in stack 579 (jlevy/metabrowser#565-#578) as 74d8d61

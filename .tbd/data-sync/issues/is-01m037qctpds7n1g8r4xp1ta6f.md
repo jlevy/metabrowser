@@ -5,12 +5,12 @@ title: Self-embed rendered a full duplicate before the transclusion cycle guard 
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-08-13-markdown-navigation-extensions.md
+version: 3
+spec_path: docs/project/specs/paused/plan-2026-08-13-markdown-navigation-extensions.md
 labels: []
 dependencies: []
 created_at: 2026-08-15T17:32:45.270Z
-updated_at: 2026-08-15T17:32:52.166Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-15T17:32:52.166Z
 close_reason: Fixed and verified in a browser against a self-embedding vault; make verify green.
 ---

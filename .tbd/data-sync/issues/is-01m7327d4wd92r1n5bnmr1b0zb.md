@@ -5,8 +5,8 @@ title: Implement cache-first PR review and rendered Markdown
 kind: epic
 status: closed
 priority: 2
-version: 16
-spec_path: docs/project/specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md
+version: 17
+spec_path: docs/project/specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-10T15:46:31.195Z
-updated_at: 2026-11-14T18:43:51.843Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-10T16:27:59.682Z
 closed_at: 2026-11-14T18:43:51.842Z
 close_reason: "The cache-first PR review designs landed in stack #350 (#346 to #349, 2026-11-11); paired browser timing stays open as mb-5rth."

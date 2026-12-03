@@ -5,13 +5,13 @@ title: "PR #74 review R7: rename Python provider module clearly"
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0vcsh5mt08cfhzztanzt880
 created_at: 2026-08-25T02:58:44.013Z
-updated_at: 2026-08-25T04:46:36.440Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T04:46:36.438Z
 close_reason: R7 resolved and verified by make verify.
 resolution: null

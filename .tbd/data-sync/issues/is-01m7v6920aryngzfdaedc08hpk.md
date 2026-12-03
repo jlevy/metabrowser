@@ -5,8 +5,8 @@ title: "PR #617 A13: source protocol home, registration, and file handle unspeci
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7v68w30f9d3dts3s8ga3rkz
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:39:05.994Z
-updated_at: 2026-11-20T00:58:48.419Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:19.734Z
 closed_at: 2026-11-20T00:58:48.419Z
 close_reason: "fixed in `d5ea44d`: protocol types and wire contract in a core module re-exported from `plugin_api`, SDK surface under `PLUGIN_SDK_VERSION`; sources declared as `[[table_source]] kind/adapter`, imported lazily and visible to `--doctor` and the parity check; only built-in or installed distributions can add one; the handle is a `ContentRef` plus an optional resolved-path capability, with the Git pin case stated"

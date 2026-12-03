@@ -5,8 +5,8 @@ title: "Address review: PR #74 — scope and complexity audit"
 kind: task
 status: closed
 priority: 1
-version: 21
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 22
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - pr74-review
 dependencies: []
@@ -30,7 +30,7 @@ child_order_hints:
   - is-01m0w40rak3wfpqh9cywg1sxcm
   - is-01m0w4edk3tvxxsmcev41xsjjh
 created_at: 2026-08-25T08:24:54.456Z
-updated_at: 2026-08-25T09:57:01.306Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-25T09:57:01.306Z
 close_reason: "Full PR #74 scope, complexity, Python-guideline, and engineering review completed at 0577bb1. All 18 child findings are fixed or explicitly rebutted, exact-head verification and CI are green, no unrelated scope remains, and the published review is https://github.com/jlevy/metabrowser/pull/74#issuecomment-5408540376"
 resolution: null

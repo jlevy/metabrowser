@@ -5,8 +5,8 @@ title: "Hosted review Phase 0B.3b: review and publish the oracle phase"
 kind: task
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 9
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0b3
@@ -20,7 +20,7 @@ parent_id: is-01m2k1jnf5t6bgg340skd537hn
 child_order_hints:
   - is-01m2m9twtnpsc6m809wfefrpr9
 created_at: 2026-09-16T00:11:58.291Z
-updated_at: 2026-09-16T05:10:54.861Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T05:10:54.860Z
 close_reason: "Independent reviews, full verification, formal stacked PR #134, tbd address-pr-review dispositions, and final green CI are complete."
 resolution: null

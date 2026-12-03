@@ -5,8 +5,8 @@ title: "Hosted review Phase 0B.3a: implement the scrubbed GitHub coverage oracle
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0b3
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m2krwnemr6d0fht4kk7gsafx
 parent_id: is-01m2k1jnf5t6bgg340skd537hn
 created_at: 2026-09-16T00:11:49.398Z
-updated_at: 2026-09-16T05:00:00.226Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T05:00:00.225Z
 close_reason: Phase 0B.3 oracle implementation and evidence-driven model reconciliation are complete; all delegated findings are addressed and full make verify is green.
 resolution: null

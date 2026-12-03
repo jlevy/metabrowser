@@ -5,8 +5,8 @@ title: "PR #578 (merge): feat(macos): View > Switch Folder…, the parity row, a
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-18-macos-folder-switching.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-18-macos-folder-switching.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7r5cmz107gb7jxq0y6pp7fe
 hold: null
 hold_until: null
 created_at: 2026-11-18T22:03:44.537Z
-updated_at: 2026-11-19T01:31:47.660Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-18T22:03:45.386Z
 closed_at: 2026-11-19T01:31:47.658Z
 close_reason: Merged via gh stack merge 579 at 74d8d61; reviews A and B dispositioned

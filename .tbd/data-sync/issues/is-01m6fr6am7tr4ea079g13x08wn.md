@@ -5,13 +5,13 @@ title: "PR #285 A3: plan privacy section contradicts the refresh at a mirror ope
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 labels: []
 dependencies: []
 parent_id: is-01m6fr5ndwyynz3p0n04v5nmkt
 created_at: 2026-11-03T03:45:35.878Z
-updated_at: 2026-11-03T04:45:02.951Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-03T04:45:02.950Z
 close_reason: "A3 fixed in d9c00dc1: the plan's mirror bullet and the CHANGELOG say gh runs at a mirror's open. Reply: https://github.com/jlevy/metabrowser/pull/285#issuecomment-6595667497"
 resolution: null

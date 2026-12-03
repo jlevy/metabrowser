@@ -5,8 +5,8 @@ title: Release retained PR preparation owners after coverage-only receipts
 kind: bug
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6th4qn5b1s27zkw8rw3736h
 hold: null
 hold_until: null
 created_at: 2026-11-07T12:18:39.123Z
-updated_at: 2026-11-08T02:41:40.454Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-07T12:18:55.556Z
 closed_at: 2026-11-08T02:41:40.454Z
 close_reason: Owning PRs are actually merged in native stack302 at main68534af933f0fcb38a5d81d62691bb42732d58ab, whose complete tree equals reviewed6cf001cdf and retains it in history. All28publishedheads were green with zero unresolved threads. Full gated6cf verification passed4916tests/9expectedskips,385goldens,audits and distribution; exact wheel installed and previews verified. Post-landing main verification and release preparation remain separate in mb-5k2w/mb-4bd2; no release tag or publication.

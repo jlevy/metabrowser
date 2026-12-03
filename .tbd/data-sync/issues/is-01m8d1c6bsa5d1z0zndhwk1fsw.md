@@ -5,8 +5,8 @@ title: Address review H of the link preview tooltips phase
 kind: task
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -18,7 +18,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T22:59:45.657Z
-updated_at: 2026-11-27T02:15:38.471Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T22:59:48.223Z
 closed_at: 2026-11-27T02:15:38.471Z
 close_reason: All 14 review-H findings fixed; round 2 confirmed each (I review).

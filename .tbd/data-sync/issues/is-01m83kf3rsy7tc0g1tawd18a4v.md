@@ -5,8 +5,8 @@ title: A folder page's reveal of a stale origin store shows Refreshing; make tha
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels:
   - review
@@ -15,7 +15,7 @@ parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 hold: null
 hold_until: null
 created_at: 2026-11-23T07:03:31.340Z
-updated_at: 2026-11-23T08:09:26.065Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T07:13:29.647Z
 closed_at: 2026-11-23T08:09:26.064Z
 close_reason: "Fixed in ed2b2ae03 on PR #740 (review A dispositions posted)"

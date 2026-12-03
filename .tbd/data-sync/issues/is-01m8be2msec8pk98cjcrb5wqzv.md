@@ -5,8 +5,8 @@ title: "Rendered diffs: localize /view/ targets while the page shows the head, a
 kind: task
 status: closed
 priority: 3
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-26T08:03:15.374Z
-updated_at: 2026-11-26T21:33:21.461Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T19:07:56.480Z
 closed_at: 2026-11-26T21:33:21.461Z
 close_reason: Implemented in https://github.com/jlevy/metabrowser/pull/891 (CI green at d9463651; senior review G1-G4 fixed).

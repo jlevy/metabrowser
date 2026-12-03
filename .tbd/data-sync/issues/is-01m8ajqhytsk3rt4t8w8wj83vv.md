@@ -5,8 +5,8 @@ title: Replace the vendored highlightjs-lean with the port in the shell and test
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 labels: []
 dependencies:
   - type: blocks
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m8ajqkwq4ryt1v0d25xkwxdy
 parent_id: is-01m8ahev7t0174z3a2vhhnpw81
 created_at: 2026-11-26T00:05:20.474Z
-updated_at: 2026-11-26T00:20:02.224Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-26T00:20:02.224Z
 close_reason: highlightjs-lean removed (package files equal origin/main); port in prefetched tier, shim, NOTICE, tests
 resolution: null

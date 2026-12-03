@@ -5,8 +5,8 @@ title: "Hosted review Phase 0A.1: freeze the ChangeRequest kernel contract"
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - stack:pr125
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m2k1j89z4zp23fm2672tg92v
 parent_id: is-01m10vgw6vhq82cd495kvhh9gf
 created_at: 2026-09-15T17:24:18.952Z
-updated_at: 2026-09-15T17:38:44.814Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-15T17:38:44.813Z
 close_reason: The formal stack scope and provider-reference authority are documented; closed provider-neutral ChangeRequest models and a deterministic frontmatter codec are implemented with focused Python tests for identity, lifecycle, relationships, portable values, explicit nulls, opaque Markdown, and byte-sensitive snapshot identity.
 resolution: null

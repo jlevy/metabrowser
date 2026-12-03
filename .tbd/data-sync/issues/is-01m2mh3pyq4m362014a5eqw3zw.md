@@ -5,15 +5,15 @@ title: "Phase 0C.2 inventory: generic contract and profile completeness checker"
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - phase:hosted-review-0c2
   - inventory
 dependencies: []
 parent_id: is-01m2krxqqcrn84sje77js6e1vx
 created_at: 2026-09-16T07:15:15.030Z
-updated_at: 2026-09-16T08:43:20.244Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T08:43:20.234Z
 close_reason: "Implemented, verified, and published in green draft PR #136 at b907bb2734929cd0858207ba5d73639aee168636."
 resolution: null

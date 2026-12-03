@@ -5,8 +5,8 @@ title: Open pull request page shows GitHub changes within seconds, not up to 90 
 kind: feature
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/709
@@ -20,7 +20,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-22T20:03:55.409Z
-updated_at: 2026-11-23T13:47:00.455Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-22T20:04:03.347Z
 closed_at: 2026-11-23T13:47:00.454Z
 close_reason: "Merged to main in stack #710 (b68cc9571)"

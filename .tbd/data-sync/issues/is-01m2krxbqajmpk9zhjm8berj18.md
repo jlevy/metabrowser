@@ -5,8 +5,8 @@ title: "Hosted review Phase 0C.1b: review and publish the SoftSchema phase"
 kind: task
 status: closed
 priority: 1
-version: 30
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 31
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0c1
@@ -44,7 +44,7 @@ child_order_hints:
   - is-01m2mf2bbmrqrewkt8dc22794s
   - is-01m2mf2bw51pbb5m3qcmy2mmf5
 created_at: 2026-09-16T00:12:21.097Z
-updated_at: 2026-09-16T07:13:49.020Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T07:13:49.018Z
 close_reason: "Published formal draft PR #135 at https://github.com/jlevy/metabrowser/pull/135, stacked exactly on green PR #134 head 18ef513adc9782554d456b3ef0fbc7d02e0d975f. Head 614fef15793ff7cffd0c4e85a577342472fd9686 has all seven GitHub checks green; all 26 review findings have published fixed dispositions and no findings remain. Registered with landing coordinator mb-n2ro; no merge performed."
 resolution: null

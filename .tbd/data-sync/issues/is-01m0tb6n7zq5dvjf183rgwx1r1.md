@@ -5,15 +5,15 @@ title: Make zero-projection reads the provider checkpoint
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - performance
 dependencies: []
 parent_id: is-01m0r7eg6f4a4xee33ryv8sjfs
 created_at: 2026-08-24T16:56:03.070Z
-updated_at: 2026-08-24T16:59:33.840Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:59:33.839Z
 close_reason: The provider contract now exposes a clear constant-work checkpoint without adding a handle method or dummy projection; shared contract coverage and the full repository gate pass.
 resolution: null

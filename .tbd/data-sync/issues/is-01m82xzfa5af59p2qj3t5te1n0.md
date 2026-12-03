@@ -5,13 +5,13 @@ title: "PR #709 B7: CHECKS_PROBE_S slips with jitter and is forgotten after ever
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82xz0pt2h9wt2hs1vexy0be
 created_at: 2026-11-23T00:47:58.785Z
-updated_at: 2026-11-23T01:19:02.606Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T01:19:02.604Z
 close_reason: Fixed in 24e61b4e3 (#709 review B7)
 resolution: null

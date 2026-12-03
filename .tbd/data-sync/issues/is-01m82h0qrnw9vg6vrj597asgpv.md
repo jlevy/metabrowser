@@ -5,8 +5,8 @@ title: "Live GitHub updates: what is on screen updates within seconds, everythin
 kind: epic
 status: closed
 priority: 1
-version: 57
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 58
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/696
@@ -80,7 +80,7 @@ child_order_hints:
   - is-01m83x4y23jrcyyy2bn0ez7jm8
 review: null
 created_at: 2026-11-22T21:01:28.721Z
-updated_at: 2026-12-03T08:02:22.419Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-12-03T08:02:22.417Z
 close_reason: "The cadence, refresh lanes, and store refresh shipped, including #761. mb-mg37 and mb-yirk remain open as measurement and fairness follow-ups."
 resolution: null

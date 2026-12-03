@@ -5,15 +5,15 @@ title: Restore bounded-staleness navigation reads in Python provider
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - performance
 dependencies: []
 parent_id: is-01m0t8bsb54j16rhfdmwj5q0vh
 created_at: 2026-08-24T16:12:36.989Z
-updated_at: 2026-08-24T16:50:28.602Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:28.600Z
 close_reason: Implemented the coherent bounded-staleness root-navigation read memo with deterministic regression coverage; 100,000-file navigation memo p50 improved from 44.1 ms to 0.8 ms and make verify passes.
 resolution: null

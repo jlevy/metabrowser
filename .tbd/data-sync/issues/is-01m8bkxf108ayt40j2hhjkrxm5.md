@@ -5,8 +5,8 @@ title: "Address link destination regressions in Metabrowser PR #874"
 kind: bug
 status: closed
 priority: 2
-version: 10
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T09:45:17.066Z
-updated_at: 2026-11-26T10:46:34.612Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T09:58:28.795Z
 closed_at: 2026-11-26T10:46:34.612Z
 close_reason: "Merged Metabrowser PR #874 at 24d368b05dd3be0024305f126f96a4a207f74436 after passing CI and independent follow-up reviews."

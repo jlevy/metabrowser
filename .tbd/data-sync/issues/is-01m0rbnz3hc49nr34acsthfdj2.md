@@ -5,8 +5,8 @@ title: Freeze the inventory provider architecture and contract
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
 dependencies:
@@ -14,7 +14,7 @@ dependencies:
     target: is-01m0rbqpga27g7sz5v7rs29mbf
 parent_id: is-01m0r8xj4bv4bbrr65vw28d31j
 created_at: 2026-08-23T22:25:55.824Z
-updated_at: 2026-08-23T22:42:55.991Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-23T22:42:55.990Z
 close_reason: Implemented and verified the sealed provider contract, query registry, lifecycle and bounds, architecture registration, and contract tests.
 ---

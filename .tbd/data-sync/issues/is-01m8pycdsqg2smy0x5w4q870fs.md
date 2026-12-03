@@ -5,8 +5,8 @@ title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
 status: closed
 priority: 2
-version: 20
-spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
+version: 21
+spec_path: docs/project/specs/done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1000
@@ -32,7 +32,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-03T06:13:24.895Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-30T19:19:52.664Z
 closed_at: 2026-12-03T06:13:24.894Z
 close_reason: "Unified Setup and actionable native Doctor shipped in #1000, atomic merge d0e2e37, with reviewed lifecycle and safe command guards. Published runtime qualification passed."

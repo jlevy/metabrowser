@@ -5,13 +5,13 @@ title: "PR #709 B2: an app-authored pull's GraphQL author differs from REST, so 
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82xz0pt2h9wt2hs1vexy0be
 created_at: 2026-11-23T00:47:47.665Z
-updated_at: 2026-11-23T01:18:58.376Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T01:18:58.374Z
 close_reason: Fixed in 24e61b4e3 (#709 review B2)
 resolution: null

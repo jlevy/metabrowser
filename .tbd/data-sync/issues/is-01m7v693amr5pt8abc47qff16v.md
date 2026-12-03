@@ -5,8 +5,8 @@ title: "PR #617 A16: measurements not reproducible from the repository"
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7v68w30f9d3dts3s8ga3rkz
 hold: null
 hold_until: null
 created_at: 2026-11-20T00:39:07.348Z
-updated_at: 2026-11-20T00:58:49.375Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-20T00:39:20.743Z
 closed_at: 2026-11-20T00:58:49.375Z
 close_reason: "fixed in `fda5f4c`: `explorations/sqlite-guest-reads/` holds `measure.py` (ruff and strict basedpyright clean), `results/*.json` from a full run as an unprivileged user, and a README recording the environment, command, and results; the plan links it in place of the inline table (`d5ea44d`)"

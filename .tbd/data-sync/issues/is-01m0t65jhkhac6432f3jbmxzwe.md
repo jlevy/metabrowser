@@ -5,8 +5,8 @@ title: Preserve exact catalog removal semantics through provider events
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - events
@@ -15,7 +15,7 @@ dependencies:
     target: is-01m0t65vgar07vys3fqmqnd0t5
 parent_id: is-01m0t5yhbk3cds1j6x33pvaf26
 created_at: 2026-08-24T15:28:04.658Z
-updated_at: 2026-08-24T15:33:32.715Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T15:33:32.714Z
 close_reason: Updated provider-neutral event projection to construct CatalogChange.remove_files and retain distinct exact-file versus subtree removal semantics; 38 focused catalog/event/wire tests pass.
 resolution: null

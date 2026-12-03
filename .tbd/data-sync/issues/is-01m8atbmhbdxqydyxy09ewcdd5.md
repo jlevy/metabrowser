@@ -5,8 +5,8 @@ title: "PR #860 A10: split unrelated doc rewrites into another PR"
 kind: bug
 status: closed
 priority: 4
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-25-lean-language-support.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-11-25-lean-language-support.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-26T02:18:38.507Z
-updated_at: 2026-12-03T08:02:19.552Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T02:18:47.322Z
 closed_at: 2026-12-03T08:02:19.548Z
 close_reason: "The proposed pre-merge docs split was superseded when #860 merged as a single review unit."

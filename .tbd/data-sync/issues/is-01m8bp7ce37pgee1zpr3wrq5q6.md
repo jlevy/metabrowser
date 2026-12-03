@@ -5,8 +5,8 @@ title: "Address PR #874 reviews A and C: link resolution round 1"
 kind: task
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -22,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T10:25:39.263Z
-updated_at: 2026-11-26T10:28:58.607Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-26T10:25:46.829Z
 closed_at: 2026-11-26T10:28:58.607Z
 close_reason: Round 1 of https://github.com/jlevy/metabrowser/pull/874 is being addressed by the owner's mb-b6qw (4cea6585 and later on the branch); this parallel attempt was not pushed.

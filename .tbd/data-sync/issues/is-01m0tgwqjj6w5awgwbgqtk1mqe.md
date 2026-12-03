@@ -5,13 +5,13 @@ title: Publish consolidated FDU PR implementation handoffs
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
 parent_id: is-01m0r8xt95921dabcddjjm7csf
 created_at: 2026-08-24T18:35:29.230Z
-updated_at: 2026-08-24T18:38:50.125Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T18:38:50.125Z
 close_reason: Consolidated design and implementation handoffs are published and verified on both FDU PR discussions.
 resolution: null

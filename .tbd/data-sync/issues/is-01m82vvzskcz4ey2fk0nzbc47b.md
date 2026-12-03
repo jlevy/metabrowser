@@ -5,8 +5,8 @@ title: "PR #696 + #709 (merge): pull request update cadence plan and Phase 1a pr
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -17,7 +17,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-23T00:11:07.439Z
-updated_at: 2026-11-23T13:47:00.878Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T00:11:15.885Z
 closed_at: 2026-11-23T13:47:00.877Z
 close_reason: "Merged to main in stack #710 (b68cc9571)"

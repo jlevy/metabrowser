@@ -5,13 +5,13 @@ title: "PR #745 merge with #751: a move between Changes and Docs must draw an ea
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-23T16:09:14.790Z
-updated_at: 2026-11-23T16:16:59.737Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T16:16:59.734Z
 close_reason: "Fixed in the merge 6bd0e5031 and 2e85948ed; fbd4f03ed tests the offer branch, and 85001ce25 (#758) the keep branch (C2 of review C), which fails with mountDiff(diffFor, model.tab). pull-page.js cites this bead from 85001ce25 (C3). Dispositions: https://github.com/jlevy/metabrowser/pull/745#issuecomment-7106888179"
 resolution: null

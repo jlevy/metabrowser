@@ -5,8 +5,8 @@ title: Add directory content operations and source-aware plugin views
 kind: feature
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-30-directory-content-for-plugins.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-30-directory-content-for-plugins.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/937
@@ -20,7 +20,7 @@ parent_id: is-01m8amwhv15ckjw7prckfmmggr
 hold: null
 hold_until: null
 created_at: 2026-11-30T19:40:49.924Z
-updated_at: 2026-11-30T21:07:15.120Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-30T19:40:50.670Z
 closed_at: 2026-11-30T21:07:15.119Z
 close_reason: "Merged as Metabrowser #937 after exact-head hosted CI, local make verify, and working-tree and pinned-collection acceptance."

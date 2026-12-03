@@ -5,8 +5,8 @@ title: "PR #279 A3: more on a list that cannot grow rereads every held page outs
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6fa7swqbvb8yz7s1jdykmj8
 hold: null
 hold_until: null
 created_at: 2026-11-02T23:42:05.380Z
-updated_at: 2026-11-03T00:12:57.666Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-02T23:46:40.515Z
 closed_at: 2026-11-03T00:12:57.666Z
 close_reason: "fixed in 46416acf: a more with no page to read waits for refresh_is_due. Disposition: https://github.com/jlevy/metabrowser/pull/279#issuecomment-6591830620"

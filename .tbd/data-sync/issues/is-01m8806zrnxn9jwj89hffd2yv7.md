@@ -5,8 +5,8 @@ title: "Guided reviews: groups, decision rationale, rendered documents, stack ro
 kind: epic
 status: in_progress
 priority: 1
-version: 34
-spec_path: docs/project/research/research-2026-11-22-annotated-collections-and-guided-pr.md
+version: 35
+spec_path: docs/project/specs/done/plan-2026-11-24-stack-review.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/806
@@ -58,7 +58,7 @@ child_order_hints:
   - is-01m8m5rxd64657vk0cesy8j4wh
   - is-01m8wj03tnvz2p5691ekfmzkdf
 created_at: 2026-11-25T00:03:14.324Z
-updated_at: 2026-12-02T23:38:52.116Z
+updated_at: 2026-12-03T08:07:51.283Z
 ---
 User request 2026-11-24: (1) optional groups of steps, recommended by the skill; (2) a rationale step beside the key decisions; (3) documents in guided steps drawn rendered with the diff view chooser, reusing its components and coordinating with mb-qn7e (Full | Concise | Source); (4) a design for a stack-wide rollup of guided reviews, groundwork only. Plan: docs/project/specs/active/plan-2026-11-24-guided-review-groups.md.
 

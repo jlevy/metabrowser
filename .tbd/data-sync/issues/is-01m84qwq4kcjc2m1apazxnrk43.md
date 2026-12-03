@@ -5,13 +5,13 @@ title: "PR #758 B1: no test reaches the Back landing's memory write or the same-
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md
 labels: []
 dependencies: []
 parent_id: is-01m82h0qrnw9vg6vrj597asgpv
 created_at: 2026-11-23T17:40:05.906Z
-updated_at: 2026-11-23T17:50:19.901Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-23T17:50:19.900Z
 close_reason: "Fixed in 086588fbb (#758): github-pull-changes-follow-behavior.js adds a Back step on the production page host (entry A follows a push, a click pushes entry B where a second push is followed and the reader goes back to A's diff, Back restores A's state and calls onHistory, then a reload). Removing land's rememberLanded(), or a same-memory skip comparing only shown.right, fails \"the entry Back lands on remembers the reader's choice\"; with that assertion dropped, the reload draws 8888888."
 resolution: null

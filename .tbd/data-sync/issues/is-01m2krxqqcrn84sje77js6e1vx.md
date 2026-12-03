@@ -5,8 +5,8 @@ title: "Hosted review Phase 0C.2a: implement format inventory and parity gates"
 kind: task
 status: closed
 priority: 1
-version: 9
-spec_path: docs/project/specs/active/plan-2026-08-27-github-provider-and-pull-requests.md
+version: 10
+spec_path: docs/project/specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md
 labels:
   - release:v0.11.0
   - phase:hosted-review-0c2
@@ -19,7 +19,7 @@ child_order_hints:
   - is-01m2mh3xrq6b4wbfncqvns3774
   - is-01m2mh44m99cx48f9sgwxrjf6n
 created_at: 2026-09-16T00:12:33.385Z
-updated_at: 2026-09-16T08:43:20.836Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-09-16T08:43:20.834Z
 close_reason: "Phase 0C.2 implementation is complete in PR #136; local make verify and pre-push gates passed and GitHub CI is fully green."
 resolution: null

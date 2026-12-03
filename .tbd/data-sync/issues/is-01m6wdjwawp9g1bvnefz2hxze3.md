@@ -5,8 +5,8 @@ title: Prepare the next Metabrowser release candidate without publishing
 kind: task
 status: closed
 priority: 1
-version: 21
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 22
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -20,7 +20,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-08T01:50:20.508Z
-updated_at: 2026-11-09T16:23:51.028Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-08T01:55:06.900Z
 closed_at: 2026-11-09T16:23:51.028Z
 close_reason: null

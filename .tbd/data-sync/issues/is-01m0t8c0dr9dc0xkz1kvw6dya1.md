@@ -5,15 +5,15 @@ title: Run the upstream performance compatibility matrix
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - performance
   - validation
 dependencies: []
 parent_id: is-01m0t88jfkvafypd9h2sgvfz6p
 created_at: 2026-08-24T16:06:32.631Z
-updated_at: 2026-08-24T16:59:34.132Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:54.474Z
 close_reason: The full upstream compatibility matrix, semantic A/B benchmark, and mandatory repository verification gate all pass against the current origin/main tip.
 resolution: null

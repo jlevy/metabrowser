@@ -5,8 +5,8 @@ title: Validate uniform layouts in guided pull request and stack reviews
 kind: task
 status: closed
 priority: 2
-version: 9
-spec_path: docs/project/specs/active/plan-2026-11-24-guided-review-groups.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-11-24-guided-review-groups.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1027
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-29T17:31:17.794Z
-updated_at: 2026-12-03T02:05:28.618Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-29T17:31:19.094Z
 closed_at: 2026-12-03T02:05:28.618Z
 close_reason: "Reviewed exact #1027 head 952c59a6 passed hosted CI 47000757218. Linked authoring guidance and scan warnings remain advisory and older mixed guides remain readable. Merged at 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 after main run 47014204196 attempt 2 completed green."

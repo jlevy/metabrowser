@@ -5,8 +5,8 @@ title: "PR #281 D4: a wrapped path's trailing badge drops under the button form 
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-10-01-github-pulls-tab.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-10-01-github-pulls-tab.md
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m6fpn0yb9yn4kakx1qp787e4
 hold: null
 hold_until: null
 created_at: 2026-11-03T03:18:42.017Z
-updated_at: 2026-11-03T04:10:44.868Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-03T03:50:29.946Z
 closed_at: 2026-11-03T04:10:44.867Z
 close_reason: "Fixed in 314fcd64: .github-pull-file is inline-block in every form, so link and button lay out alike. Measured in headless Chrome over production CSS at 685 px: link head 45 px vs button 63 px before; both 63 px after; one-line head unchanged at 25.5 px. Pinned in test_design_vocabulary. CI green."

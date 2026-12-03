@@ -5,15 +5,15 @@ title: Restore catalog route regression coverage after provider migration
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels:
   - inventory-provider
   - testing
 dependencies: []
 parent_id: is-01m0t8bsb54j16rhfdmwj5q0vh
 created_at: 2026-08-24T16:12:37.303Z
-updated_at: 2026-08-24T16:50:28.872Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-08-24T16:50:28.872Z
 close_reason: Restored incomplete-discovery and off-loop catalog regression coverage through the provider/runtime harness; make verify passes.
 resolution: null

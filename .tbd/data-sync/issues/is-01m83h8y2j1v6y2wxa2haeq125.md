@@ -5,8 +5,8 @@ title: "Treemap granularity: draw the hundreds of children large folders hold"
 kind: feature
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-22-treemap-canvas-granularity.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-11-22-treemap-canvas-granularity.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/752
@@ -18,7 +18,7 @@ parent_id: is-01m82yzrw40w07dnw6zhsg8jep
 hold: null
 hold_until: null
 created_at: 2026-11-23T06:25:11.761Z
-updated_at: 2026-11-25T02:11:04.388Z
+updated_at: 2026-12-03T08:07:51.283Z
 started_at: 2026-11-23T06:30:58.691Z
 closed_at: 2026-11-25T02:11:04.254Z
 close_reason: "Landed in #752 (canvas cells) and #754 (dense rollup), merged to main."

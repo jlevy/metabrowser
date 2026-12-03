@@ -5,8 +5,8 @@ title: Documentation from first principles
 kind: epic
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-11-14-documentation-from-first-principles.md
 labels: []
 dependencies: []
 child_order_hints:
@@ -15,7 +15,7 @@ child_order_hints:
   - is-01m7dqrfppjawy0g7hhnenkebc
   - is-01m7ey9ywz96r1sytxtpsc8ymk
 created_at: 2026-11-14T19:12:54.840Z
-updated_at: 2026-11-15T12:49:57.096Z
+updated_at: 2026-12-03T08:07:51.283Z
 closed_at: 2026-11-15T12:49:57.095Z
 close_reason: "Implemented in PR #452"
 resolution: null
