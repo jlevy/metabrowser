@@ -216,7 +216,7 @@ comments, and `vidtk check` fails a README whose block strays from its declarati
 
 | Where | What |
 | --- | --- |
-| `images/metabrowser-demo.json` | The declaration vidtk writes: the set’s manifest (its id, and each file’s name, size, and SHA-256), its `base_url`, and the `release` label |
+| `docs/demos/metabrowser-demo.json` | The declaration vidtk writes, at its default path: the set’s manifest (its id, and each file’s name, size, and SHA-256), its `base_url`, and the `release` label |
 | The `demos` release | Each set’s `metabrowser-demo-<set>.webp`, `.gif`, `.png`, and `.mp4`, and its manifest, `.json`, where `<set>` is the first 12 hex digits of a SHA-256 over the files’ digests |
 | `attic/gui-demo/quick-macos-frame/` | The take, the master, the deliveries, and the prepared sets; git ignores it |
 
@@ -327,7 +327,7 @@ filming machine’s paths, user, and host.
 | `Makefile` | `release-demo`, `demo-check-release`, and `release-demo-prune` | Stacked pull request |
 | `tests/test_demo_release.py` | The GitHub steps against stand-ins for `gh` and vidtk | Stacked pull request |
 | [Development](../../../development.md) | The publishing loop’s steps and the release | Stacked pull request |
-| `README.md`, `images/` | The demo’s embed and declaration replace `screenshot-files.jpg` | Stacked pull request |
+| `README.md`, `docs/demos/`, `images/` | The demo’s embed and declaration replace `images/screenshot-files.jpg` | Stacked pull request |
 
 ### API Changes
 
