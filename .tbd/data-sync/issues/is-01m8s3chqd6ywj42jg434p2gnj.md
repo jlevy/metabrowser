@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -41,7 +41,7 @@ parent_id: is-01m8mq08gc376p3yqgrgdtpp61
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-02T22:37:30.580Z
+updated_at: 2026-12-03T00:28:05.273Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -59,3 +59,5 @@ CLI ownership resumed from the cloud. The cloud recovered the macOS shutdown pat
 PR #1010 merged at c4bf11cd5cd93290c16fa72ad94fd27da7dda526 after exact-head hosted CI and both reviews. Closed mb-dhfy. Main follow-up CI is 46802852465. The remaining focused code is stack f3960e732 and typography from #1008. Built the initial changelog preview from 22 fragments, 26 entries. PyPI trusted publishing workflow and the unused tag were checked. The exact candidate and full comparison are pending.
 
 Post-merge main CI 46802852465 completed green across 47 passing jobs at c4bf11cd5cd93290c16fa72ad94fd27da7dda526. Stack and typography are linked as remaining release prerequisites. The previous published control wheel was streamed from PyPI and its SHA-256 matched exactly. macOS still did not detect spud-ext2 at the end of this readiness pass.
+
+2026-12-02 release scope. User requested CLI 0.16.0 end to end as the basis for the first native release. Keep only focused, reviewed improvements. Monospace #1020 landed at 4ebd788a3. System preload #1019 has full exact-head CI green. Scope also includes the operational correctness stack #1024/#1025, advisory guide outline #1027, and verified stack tally and Git ancestry fix #1028. Native Doctor #1000 remains a separately qualified native candidate. Final main verification, fresh installed-wheel performance comparison and committed evidence, a guided release-prep PR, exact source/notes approval, and post-publication registry verification remain.
