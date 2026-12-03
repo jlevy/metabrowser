@@ -30,7 +30,7 @@ video:
 # `metabrowser-demo-<set id>.{webp,gif,png,mp4,json}`, and vidtk's default declaration for
 # that name, `docs/demos/metabrowser-demo.json` (docs/dev-workflow.md, "Publishing a Demo
 # From a Release"). The image's alt text is the title.
-publish: { name: metabrowser-demo }
+publish: { name: metabrowser-demo, fallback: gif }
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 7 }
