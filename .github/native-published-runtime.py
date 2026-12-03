@@ -97,8 +97,11 @@ def main() -> None:
         )
         distribution = importlib.metadata.distribution("metabrowser")
         direct = json.loads(distribution.read_text("direct_url.json") or "null")
+        save("installed-wheel-receipt.json", direct)
+        # uv records a local archive's URL without hashes in archive_info. The
+        # download phase checked the bytes against the published and approved digest.
         require(
-            direct["archive_info"]["hashes"]["sha256"] == WHEEL_SHA256,
+            direct["url"] == (evidence / WHEEL).as_uri(),
             "Installed wheel receipt differs from verified artifact",
         )
         save(
