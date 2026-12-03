@@ -42,6 +42,94 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
     assert json.loads(result.stdout) == ["guide", "two words"]
 
 
+@pytest.mark.parametrize("stage", ["matched", "failed-reference", "failed-take"])
+def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, stage: str) -> None:
+    require_node()
+    adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "demo.mjs"
+    shutil.copyfile(adapter, tmp_path / "demo.mjs")
+    (tmp_path / "warm-pulls.mjs").write_text(
+        "export const keepRevealFiles = () => {}, warmPullViews = () => {};"
+    )
+    (tmp_path / "corpus.mjs").write_text(
+        """
+        export const HERE = process.cwd(), REPO = HERE, OUT = HERE + "/output";
+        export const METAB = HERE + "/demo.mjs";
+        export const buildCorpus = () => ({ commit: "fixture" });
+        const forbidPullCache = () => { throw new Error("Local check used the Pulls cache"); };
+        export const restoreCache = forbidPullCache;
+        export const clearCache = forbidPullCache, keepCache = forbidPullCache;
+        export const startServer = async ({github}) => {
+          if (github !== "cache") throw new Error("Local check tried live GitHub");
+          return {base: "http://127.0.0.1:12345/", version: "fixture", stop: async () => {}};
+        };
+        """
+    )
+    entry = tmp_path / "vidtk.cjs"
+    entry.write_text(
+        """
+        const fs = require("node:fs");
+        const [command, ...args] = process.argv.slice(2);
+        if (command === "--json") {
+          console.log(JSON.stringify({ problems: [] }));
+        } else {
+          fs.appendFileSync("calls.jsonl", JSON.stringify([command, ...args]) + String.fromCharCode(10));
+          if (command === "calibrate" && process.env.TEST_STAGE === "failed-reference") process.exit(1);
+          if (command === "take" && process.env.TEST_STAGE === "failed-take") {
+            const take = args.at(-1);
+            fs.mkdirSync(take);
+            fs.writeFileSync(take + "/track.jsonl", "");
+            process.exit(1);
+          }
+          if (command === "audit") {
+            console.log(JSON.stringify({
+              calibration: { matched: process.env.TEST_STAGE === "matched" }
+            }));
+          }
+        }
+        """
+    )
+    demo = tmp_path / "output" / "transitions-macos"
+    demo.mkdir(parents=True)
+    sentinel = demo / "transitions.mp4"
+    sentinel.write_bytes(b"existing demo")
+    env = {**os.environ, "VIDTK_CLI": str(entry), "TEST_STAGE": stage}
+    env.pop("METABROWSER_UI_CHECK_OUT", None)
+    output = demo
+    if stage == "failed-take":
+        output = tmp_path / "scratch"
+        env["METABROWSER_UI_CHECK_OUT"] = str(output)
+    result = subprocess.run(
+        ["node", "demo.mjs", "--check-ui", "transitions-macos"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == (0 if stage == "matched" else 1), result.stderr
+    assert sentinel.read_bytes() == b"existing demo"
+    (run_dir,) = output.glob("ui-check-*")
+    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    (calibrate, *remaining) = calls
+    assert calibrate[0] == "calibrate"
+    assert calibrate[-2:] == ["--out", str(run_dir / "controls")]
+    if stage == "failed-reference":
+        assert not remaining
+        return
+    take, audit = remaining
+    assert take[0] == "take"
+    assert take[1:-2] == calibrate[1:-2]
+    assert take[-2:] == ["--output", str(run_dir / "app.take")]
+    assert audit[1:4] == [
+        str(run_dir / "app.take"),
+        "--calibration",
+        str(run_dir / "controls" / "calibration.json"),
+    ]
+    report = json.loads((run_dir / "audit.json").read_text())
+    assert report["calibration"]["matched"] is (stage == "matched")
+
+
 def test_demo_corpus_recovers_unborn_checkout_and_dates_files(tmp_path: Path) -> None:
     require_node()
     git = require_git()

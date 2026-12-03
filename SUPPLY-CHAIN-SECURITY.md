@@ -514,6 +514,16 @@ The vendored tree is only the ESM entry and its chunks; source maps are left out
 The browser imports the entry only for a document with a diagram, and Mermaid runs with
 `securityLevel: "strict"`, which sanitizes labels and disables `click` callbacks.
 
+### DOMPurify (December 3, 2026)
+
+The npm lock selects DOMPurify 3.4.18, the first release that addresses
+[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). It was
+published November 14 and clears the 14-day cool-off.
+
+Mermaid 12.3.0’s prebuilt browser bundle embeds DOMPurify 3.4.17. Metabrowser protects
+`dompurifyConfig` through KPress’s Mermaid host settings so diagram sources cannot set
+sanitizer options. `mb-krgo` tracks replacing the embedded copy.
+
 ### Node Type Declarations (November 11, 2026)
 
 `@types/node` 24.19.2 is a new development dependency.

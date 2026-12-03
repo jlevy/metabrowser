@@ -560,6 +560,11 @@ async function main() {
     );
     check("a trusted render is placed in the document", options.placement === "document");
     check(
+      "trusted diagrams cannot override host sanitizer settings",
+      options.config?.secure?.includes("dompurifyConfig") &&
+        options.config.secure.includes("securityLevel"),
+    );
+    check(
       "the theme follows data-theme",
       theme.dark === "dark" && theme.light === "light" && theme.sepia === "light",
       theme,
