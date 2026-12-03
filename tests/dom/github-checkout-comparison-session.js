@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // The production pull controller consumes replies recorded by the CLI checkout golden.
 // Conversation reads metadata; opening Changes attaches a comparison automatically, once,
 // and the page shows progress only while that attempt is on its way or will be sent.
@@ -130,7 +131,7 @@ async function settle() {
 async function run() {
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const story = [];
   function snapshot(run, step) {
     const model = run.model;
@@ -269,8 +270,7 @@ async function run() {
     run.controller.dispose();
   }
 
-  // A read that fails before any attempt: the attempt waits for the next good read, and
-  // until then Changes neither spins nor offers a retry.
+  // A failed record read can be retried. Changes waits for a good record before fetching.
   {
     const run = harness(page, {
       tab: "",
@@ -285,9 +285,9 @@ async function run() {
     assert.equal(run.posts().length, 0);
     assert.equal(run.model.changesPending, false);
     assert.equal(run.model.canRetryComparison, false);
-    snapshot(run, "a failed read before any attempt waits without a retry");
+    snapshot(run, "the failed record offers Retry while Changes waits");
     run.state.get = () => recorded.before;
-    await run.controller.poll();
+    await run.controller.requestRefresh();
     await settle();
     assert.equal(run.posts().length, 1);
     assert.equal(run.model.changesPending, true);

@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request's changed files as a tree, through the production code.
 //
 // Every answer here is one the route gave while a fake gh replayed full-size pages of changed
@@ -84,7 +85,7 @@ function show(rows) {
 }
 
 async function main() {
-  const tree = await import(pathToFileURL(treePath).href);
+  const tree = await import(pathToFileURL(treePath).href).then(withOperationalRequests);
   const formatTime = (iso) => iso;
   const describe = (envelope) => {
     const model = tree.describeFileList(envelope, (count) => count.toLocaleString("en-US"));

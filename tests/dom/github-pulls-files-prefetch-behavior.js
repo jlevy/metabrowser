@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Changed-files prefetch in the Pulls panel: the rows a reader is likely to expand, those in
 // view and the one the pointer or focus rests on, have their lists read behind the reader, so a
 // first expansion draws from the cache. The exact production panel and file-tree controllers
@@ -826,7 +827,7 @@ const stories = {
   async comparisons({ panel, inView }, facts) {
     const { createStackIndex } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
-    );
+    ).then(withOperationalRequests);
     const seen = rig();
     const controller = panel.createPullsController(seen.deps, { filter: "open" });
     await controller.start({ shown: true });
@@ -931,10 +932,10 @@ const stories = {
 (async () => {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const tree = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-files-tree.js")).href
-  );
+  ).then(withOperationalRequests);
   const numbers = rows.map((row) => row.number);
   // A list pane of twenty rows: the rows in view, top first.
   const context = { panel, tree, numbers, inView: numbers.slice(0, 20) };

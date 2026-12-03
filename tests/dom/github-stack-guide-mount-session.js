@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // The production stack page (`mountStackPage` in stack-page.js), mounted with a stub SDK on the
 // stack route's recorded answers (tests/fixtures/github-stack-responses.json). First its
 // header: the rows its first paint draws from the stack the Pulls tab knows, before the stack's
@@ -321,10 +322,10 @@ const pinsOf = (comparison) => ({ merge_base: comparison.left, head: comparison.
 async function run() {
   const { fileDisclosure } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/diff-view.js")).href
-  );
+  ).then(withOperationalRequests);
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/stack-page.js")).href
-  );
+  ).then(withOperationalRequests);
   /** The routes the page asked the shell to open. */
   const opened = [];
   /** Each document the diff plugin was asked to draw whole, by the comparison's head. */
@@ -472,7 +473,7 @@ async function run() {
   // page.
   const stacks = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
-  );
+  ).then(withOperationalRequests);
   const pullsTab = stacks.watchStacks(() => {});
   await settle();
 
@@ -986,7 +987,7 @@ async function run() {
   // again once, whichever of them reads it, and both draw what it says.
   const lanes = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/row-readiness.js")).href
-  );
+  ).then(withOperationalRequests);
   const tabLane = lanes.createRowReadiness({
     async read(numbers) {
       const answer = await globalThis.fetch(`${lanes.PULL_STATUSES_ROUTE}?numbers=${numbers}`);

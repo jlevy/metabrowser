@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request's page, driven through the production
 // browser code.
 //
@@ -1039,8 +1040,9 @@ async function main() {
     "src/metabrowser/builtin_plugins/diff/diff-view-file.js",
   );
   const runtime = {
-    ...(await import(pathToFileURL(pagePath).href)),
-    createPinSwitch: (await import(pathToFileURL(viewFilePath).href)).createPinSwitch,
+    ...(await import(pathToFileURL(pagePath).href).then(withOperationalRequests)),
+    createPinSwitch: (await import(pathToFileURL(viewFilePath).href).then(withOperationalRequests))
+      .createPinSwitch,
   };
   const record = recorded.current.body.record;
   const comment = record.issue_comments[0].id;

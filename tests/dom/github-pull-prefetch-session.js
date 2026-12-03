@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request's comparison read before Changes asks, through the
 // production module.
 //
@@ -35,7 +36,7 @@ async function main() {
     pathToFileURL(
       path.join(repoRoot, "src/metabrowser/builtin_plugins/github/comparison-prefetch.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   const { createComparisonKeep, createComparisonPrefetch, createComparisonWarmer } = prefetchModule;
 
   /** A keep whose answers are measured at once, so a step needs no task to pass. */

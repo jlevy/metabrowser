@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Each avatar's loading policy, by where the page places it (docs/design-system.md,
 // "A Repaint Keeps Its Images"), and which of the header's nodes each repaint keeps.
 //
@@ -175,7 +176,7 @@ async function run() {
   };
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   // authorLabel itself, which the Pulls list's rows share, is pinned in
   // github-pull-stack-mount-behavior.js; this is what the page's repaints create with it.
   const container = new Node("main");

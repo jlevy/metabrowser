@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Guided Review's documents on the production pull page, guide, and diff plugin: a file a
 // step names alone that the guided route answers `rendered` (a file the rendered route
 // renders, by its own rule) is the diff plugin's own view of it (`mountRenderedFile` in
@@ -178,7 +179,7 @@ async function harness() {
   // the query passes the stand-in for diff-view.js above.
   const { fileDisclosure } = await import(
     `${pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/diff/diff-view.js")).href}?own`
-  );
+  ).then(withOperationalRequests);
   /** What the diff view was asked to draw: each view and each patch, and whether disposed. */
   const views = [];
   const patches = [];
@@ -332,15 +333,15 @@ async function harness() {
     }
     return response({}, 404);
   };
-  const diff = await import(pathToFileURL(diffPath).href);
-  const page = await import(pathToFileURL(pagePath).href);
+  const diff = await import(pathToFileURL(diffPath).href).then(withOperationalRequests);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const { documentComparisons } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/comparison-prefetch.js"))
       .href
-  );
+  ).then(withOperationalRequests);
   const { guideReads } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/guide-reads.js")).href
-  );
+  ).then(withOperationalRequests);
   return {
     views,
     patches,

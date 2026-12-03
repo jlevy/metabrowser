@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: each Pulls row's run and last line (mb-d0a3, mb-lqkb, mb-pw8t,
 // mb-rb3n): the title, the place, the number, and the author, then the lines the pull request
 // changes, its brief change line of its line totals alone, with the chevron for its changed
@@ -348,7 +349,9 @@ const SHOWN = [106, 105, 104, 103];
  * @param {{additions: number | null, deletions: number | null}[] | null} [totals]
  */
 async function rowStory(lines, totals = null, timeoutCase = false) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const rowSummaries = recordedRows("summed");
   // A comparison already has its measured size when the navigation reads its totals.
   rowSummaries.set(106, {
@@ -1062,7 +1065,9 @@ const span = (numbers) =>
  * @param {"measured" | "unmeasured"} idleAfter
  */
 async function windowStory(idleAfter) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const PANE_PX = 600;
   // A closed row whose run is two lines, as most are at 380 px: the 2 px pad, two 19.5 px
   // lines, and 20 px of last line (`ROW_ESTIMATE_PX` in pulls-panel.js).
@@ -1315,8 +1320,12 @@ async function windowStory(idleAfter) {
 }
 
 (async () => {
-  const lines = await import(pathToFileURL(path.join(GITHUB, "row-lines.js")).href);
-  const prefetch = await import(pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href);
+  const lines = await import(pathToFileURL(path.join(GITHUB, "row-lines.js")).href).then(
+    withOperationalRequests,
+  );
+  const prefetch = await import(
+    pathToFileURL(path.join(GITHUB, "comparison-prefetch.js")).href
+  ).then(withOperationalRequests);
   const lane = await laneStory(lines, prefetch);
   // Every step: a row waits only while a read of it is coming, or its list is being listed.
   for (const step of lane) {

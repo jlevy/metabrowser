@@ -756,6 +756,11 @@ type DisposableHandle = {
 };
 
 type MetabrowserRequestErrorRuntime = Readonly<{
+  waitForSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>;
+  withRequestDeadline<T>(
+    start: (signal: AbortSignal) => Promise<T>,
+    options: { owner?: AbortSignal; timeoutMs: number },
+  ): Promise<T>;
   RequestError: new (
     message: string,
     options?: { cause?: unknown; operation?: string; status?: number },
@@ -4404,10 +4409,12 @@ declare global {
   type MetabrowserSourceResponse = { status: number; etag: string | null; body: unknown };
 
   type MetabrowserSourceFreshnessDependencies = {
+    operations: Pick<MetabrowserRequestErrorRuntime, "waitForSignal" | "withRequestDeadline">;
+    timeoutMs: number;
     request(
       method: "GET" | "POST",
       route: string,
-      options: { etag?: string | null; body?: unknown },
+      options: { etag?: string | null; body?: unknown; signal?: AbortSignal },
     ): Promise<MetabrowserSourceResponse>;
     schedule(callback: () => void, delayMs: number): unknown;
     cancel(handle: unknown): void;
@@ -5820,6 +5827,7 @@ declare global {
       /** How long a page keeps asking for a read before it gives up, in milliseconds. */
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
+      STATUS_REQUEST_TIMEOUT_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;

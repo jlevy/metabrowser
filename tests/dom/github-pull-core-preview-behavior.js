@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Exact production page/controller and route mount, with deferred provider/UI dependencies.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -477,7 +478,7 @@ async function run() {
   };
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const full = structuredClone(recorded.current.body);
   full.core_preview = null;
   full.pin = null;
