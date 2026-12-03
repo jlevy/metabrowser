@@ -85,17 +85,21 @@ export function livePullChanges(before, next) {
     !before.checks.listing &&
     next.checks !== null
   ) {
-    /** Different workflows can report the same check name. Keep each occurrence.
-     * @type {Map<string, import("./pull-page.js").CheckItem[]>} */
+    /** Match unchanged rendered checks before marking new ones: status sorting can
+     * move same-name siblings, and identical signatures still have distinct counts.
+     * @type {Map<string, number>} */
     const held = new Map();
     for (const item of before.checks.items) {
-      const sameName = held.get(item.name) ?? [];
-      sameName.push(item);
-      held.set(item.name, sameName);
+      const signature = JSON.stringify(item);
+      held.set(signature, (held.get(signature) ?? 0) + 1);
     }
     for (const [at, item] of next.checks.items.entries()) {
-      if (changed(held.get(item.name)?.shift(), item)) {
+      const signature = JSON.stringify(item);
+      const remaining = held.get(signature) ?? 0;
+      if (remaining === 0) {
         checks.add(at);
+      } else {
+        held.set(signature, remaining - 1);
       }
     }
   }

@@ -112,6 +112,16 @@ $ node tests/dom/github-live-changes-session.js
       ]
     },
     {
+      "name": "duplicate check moves from pending to passed",
+      "headers": [],
+      "description": false,
+      "events": [],
+      "threads": [],
+      "checks": [
+        1
+      ]
+    },
+    {
       "name": "first checks listing",
       "headers": [],
       "description": false,
