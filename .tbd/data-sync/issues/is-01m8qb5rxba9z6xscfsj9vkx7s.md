@@ -3,9 +3,9 @@ type: is
 id: is-01m8qb5rxba9z6xscfsj9vkx7s
 title: Make the macOS Settings window larger and resizable
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: other
@@ -21,9 +21,14 @@ dependencies: []
 parent_id: is-01m8pycdsqg2smy0x5w4q870fs
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T23:03:25.350Z
-updated_at: 2026-12-03T01:27:52.088Z
+updated_at: 2026-12-03T06:13:24.080Z
 started_at: 2026-11-30T23:03:38.515Z
+closed_at: 2026-12-03T06:13:24.079Z
+close_reason: "Resizable Settings shipped in #1029, atomic merge d0e2e37. Real-window geometry, frame preservation and exact hosted native checks passed."
+resolution: null
+duplicate_of: null
 ---
 Open the native Settings window at a modestly larger size, allow dragging its edge, and keep the user’s chosen size while switching between Setup, Plugins, and Check Setup. Preserve usable minimums and fit on smaller displays.
 

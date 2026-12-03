@@ -3,9 +3,9 @@ type: is
 id: is-01m8qb5xz4hkhxdscbc3t79q31
 title: Keep long runtime paths readable in native Settings
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
@@ -17,9 +17,14 @@ dependencies: []
 parent_id: is-01m8pycdsqg2smy0x5w4q870fs
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T23:03:30.505Z
-updated_at: 2026-12-03T01:27:52.494Z
+updated_at: 2026-12-03T06:13:24.512Z
 started_at: 2026-11-30T23:03:41.936Z
+closed_at: 2026-12-03T06:13:24.511Z
+close_reason: "Readable selectable runtime paths shipped in #1029, atomic merge d0e2e37. Exact real-window regressions passed."
+resolution: null
+duplicate_of: null
 ---
 Use a consistent single-line path treatment in Setup and Check Setup with middle truncation only when needed. Make the full path available for selection or copying, accessible, and readable as the window grows. Preserve wrapping for ordinary explanatory text.
 

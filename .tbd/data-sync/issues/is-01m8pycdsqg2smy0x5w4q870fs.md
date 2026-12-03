@@ -3,9 +3,9 @@ type: is
 id: is-01m8pycdsqg2smy0x5w4q870fs
 title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
@@ -30,9 +30,14 @@ child_order_hints:
   - is-01m8t3q5rz2cqdzmdbdm65dqqc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-03T05:34:39.115Z
+updated_at: 2026-12-03T06:13:24.895Z
 started_at: 2026-11-30T19:19:52.664Z
+closed_at: 2026-12-03T06:13:24.894Z
+close_reason: "Unified Setup and actionable native Doctor shipped in #1000, atomic merge d0e2e37, with reviewed lifecycle and safe command guards. Published runtime qualification passed."
+resolution: null
+duplicate_of: null
 ---
 Make Setup and Check Setup a usable entry point for developers and agents. The CLI reports effective configuration, checked capabilities, feature impact, and actionable remedies. The native app runs the same Doctor and opens logs and built-in plugins in Metabrowser. Ship one guided PR and verify the rebuilt development app.
 
