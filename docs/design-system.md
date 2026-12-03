@@ -236,6 +236,14 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
+The shell’s font preload follows the saved interface font set.
+Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+A preload fetches a face even when the selected CSS stack never uses it, so the shell
+reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
+The optional sidebar faces stay registered for a later in-page change to Clean.
+`test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
+head for default, Clean, System, and unrecognized preferences.
+
 ### Serif Is for Documents
 
 Rendered text is one of two things, and the dividing line is again what the text is:

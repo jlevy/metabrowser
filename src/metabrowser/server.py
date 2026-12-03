@@ -2647,7 +2647,14 @@ async def index(
     )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
     sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
-    kpress_font_head = f"""<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">
+    # System mode never consumes this face, but a preload fetches it regardless of the
+    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    sans_preload = (
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
+        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        else ""
+    )
+    kpress_font_head = f"""{sans_preload}
   <link rel="stylesheet" href="{tokens_url}">
   <script>
     if (typeof FontFace === "function" && document.fonts) {{
