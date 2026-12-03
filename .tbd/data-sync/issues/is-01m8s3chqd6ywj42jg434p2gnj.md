@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 22
+version: 24
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -44,6 +44,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1033
     at: 2026-12-03T02:41:35.920Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47021595083
+    at: 2026-12-03T02:58:06.718Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -55,7 +58,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T02:41:35.921Z
+updated_at: 2026-12-03T02:58:06.719Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -77,3 +80,5 @@ Post-merge main CI 46802852465 completed green across 47 passing jobs at c4bf11c
 2026-12-02 release scope. User requested CLI 0.16.0 end to end as the basis for the first native release. Keep only focused, reviewed improvements. Monospace #1020 landed at 4ebd788a3. System preload #1019 has full exact-head CI green. Scope also includes the operational correctness stack #1024/#1025, advisory guide outline #1027, and verified stack tally and Git ancestry fix #1028. Native Doctor #1000 remains a separately qualified native candidate. Final main verification, fresh installed-wheel performance comparison and committed evidence, a guided release-prep PR, exact source/notes approval, and post-publication registry verification remain.
 
 All selected runtime changes are merged. System font #1019 landed at fd1beafda5920f07019eb1f51512888a357b8e9d; advisory guide outlines #1027 landed at 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 after the exact latest main checks. Runtime source for the release gates is 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7. Stock hosted make verify and the five-pair installed-wheel project-10 comparison are being dispatched independently. The separate vidtk warning #1032, its historical path-attribution mb-27ol, CI deadline follow-ups, and native Settings remain outside the product cutoff. Do not publish until comparison, release prep PR and exact commit/notes approval.
+
+Draft release-preparation PR #1033 at 266b9e886e192da62cdec623487cd53b20e13445 passed hosted CI 47021595083 and independent docs-only review. Local lint and 416 focused checks passed. The guide resolved all three flat steps and six references. It assembles 35 already-landed fragments and records exp-143 as unresolved. Exp-144 traced diagnosis is locally committed at 32df49da8bfa51fdb10e3a21a2195004fc0ed77d on the same preparation branch and will be pushed together with the independent exp-145 record to avoid another separate draft CI cycle. Exp-145 run 47023777184 from isolated driver 6a6a866c5844155cf84f40a9e8c3a88ee57387a3 keeps the original control/candidate bytes and decision rules. No tag, release, or product source change.
