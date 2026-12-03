@@ -1,1 +1,0 @@
-- Skip the unused Source Sans font preload when the saved font set is System.
