@@ -260,7 +260,7 @@ These three packages are the entire lockfile package delta.
 project owner’s MIT repository, built from this repository’s gui-demo spike and fdu’s
 cli-animate. Until it is released on npm it is a Git submodule at `vendor/vidtk`, pinned
 to one commit by the gitlink (`git submodule status vendor/vidtk`), for the reasons
-[Demo Videos](docs/development.md#demo-videos) gives.
+[Demo Videos](docs/dev-workflow.md#demo-videos) gives.
 It is not a package of this repository’s lock, so the first-party table above has no row
 for it; the review below takes that row’s place, and the row replaces it when the
 submodule goes.

@@ -4,7 +4,7 @@
 the `f04` layout, migrations from earlier layouts, the runtime filesystem probe, and
 read-only `/api/cache/` routes.
 The cache has a use lease and
-[local inspection and cleanup commands](../../command-line.md#repository-cache-cleanup).
+[local inspection and cleanup commands](../../reference-cli.md#repository-cache-cleanup).
 
 The repository cache holds what Metabrowser keeps about a Git source it browses from a
 URL: a worktree-free Git store for each repository, the records that name it, and the
@@ -13,9 +13,8 @@ Everything in it can be rebuilt from its origin.
 Clearing it loses offline reading and fetched metadata, never configuration.
 How a store is filled and kept current is in
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the GitHub
-plugin’s records are in [GitHub Pull Requests](arch-github-pull-requests.md); what a
-pinned revision serves is in
-[Source Sessions and Pins](arch-source-sessions-and-pins.md).
+plugin’s records are in [GitHub Pull Requests](arch-plugin-github.md); what a pinned
+revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md).
 
 ## Cache and Configuration Directories
 
@@ -23,7 +22,7 @@ Cache and configuration have separate roots with separate lifecycles, following 
 [uv storage](https://docs.astral.sh/uv/reference/storage/) convention.
 `application_cache` and `configuration_directory` in `home.py` resolve them from a flag,
 then an environment variable, then the XDG base directory, then the default; the
-user-facing order is in [Storage locations](../../command-line.md#storage-locations).
+user-facing order is in [Storage locations](../../reference-cli.md#storage-locations).
 
 - **Exact or base:** an application override names the exact directory; an XDG variable
   names a base, to which `metabrowser` is appended.
@@ -46,7 +45,7 @@ user-facing order is in [Storage locations](../../command-line.md#storage-locati
   symlinked ancestors included, so deleting the cache cannot remove configuration.
 - **Configuration is the user’s:** `config.yml` is created once by atomic create-only
   publication and is never rewritten by cache creation or migration.
-  The [settings CLI](../../command-line.md#global-settings) deliberately updates one
+  The [settings CLI](../../reference-cli.md#global-settings) deliberately updates one
   override under a lock in the configuration directory, rereads the record while holding
   that lock, preserves unrelated keys and comments, and publishes atomically.
   Cache creation never rewrites configuration.
@@ -397,8 +396,8 @@ The files under `sources/<slug>/pulls/`, a store’s `github-pull-manifests/`, a
 SoftSchema contracts.
 Nothing in the cache enumerates them, so the layout, probe, sweep, and `/api/cache/`
 projections leave them alone.
-[GitHub Pull Requests](arch-github-pull-requests.md#files-beside-a-source) lists them
-and how each is written.
+[GitHub Pull Requests](arch-plugin-github.md#files-beside-a-source) lists them and how
+each is written.
 
 A store’s `change-sizes/` holds the sizes of changes measured in it, by the head
 commit’s first two hexadecimal digits, one file each
@@ -521,7 +520,7 @@ entries under the home lock, then deletes entries whose liveness lock is free af
 releasing the home lock.
 Liveness is the lock, never age, since no age tells a slow clone from a dead one.
 The GitHub plugin removes its own records on request
-([cache-clear](arch-github-pull-requests.md#clearing-the-cache)).
+([cache-clear](arch-plugin-github.md#clearing-the-cache)).
 
 An explicit cleanup verifies the requested payloads under the exclusive lease, moves
 them into a private area on the same volume, and removes the detached entries.
@@ -529,7 +528,7 @@ An interrupted run leaves the detached payloads available for the next cleanup t
 finish. The root and its stable lock files remain in place.
 Removing a store keeps any source aliases, which appear dangling until reacquisition.
 Configuration and Open Recent live outside the cache.
-See the [cleanup plan](../specs/active/plan-2026-12-01-cache-cleanup-cli.md).
+See the [cleanup plan](../specs/done/plan-2026-12-01-cache-cleanup-cli.md).
 
 ## Read-Only Cache Routes
 

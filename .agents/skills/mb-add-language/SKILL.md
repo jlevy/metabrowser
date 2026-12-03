@@ -8,8 +8,8 @@ description: >-
 ---
 # Add a Language to Metabrowser
 
-Follow [Adding a Language](../../../docs/adding-a-language.md) step by step: it names
-every file to change and every check to run.
+Follow [Adding a Language](../../../docs/plugin-adding-a-language.md) step by step: it
+names every file to change and every check to run.
 This skill adds only the rules for reading upstream.
 A file type that is not a programming language (a data format, a log, a binary) is
 [mb-add-plugin](../mb-add-plugin/SKILL.md)’s.
@@ -18,13 +18,15 @@ A file type that is not a programming language (a data format, a log, a binary) 
 
 - **Identity, extensions, color:** GitHub linguist’s
   [`languages.yml`](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml)
-  on `main`, never a mirror package. A `group:` entry takes its group’s color.
+  on `main`, never a mirror package.
+  A `group:` entry takes its group’s color.
 - **Highlighting:** in order of preference, a grammar in the vendored Highlight.js
   build; one Highlight.js’s
   [supported languages](https://github.com/highlightjs/highlight.js/blob/main/SUPPORTED_LANGUAGES.md)
   lists that is current for the language, vendored; or a port of the language project’s
   own grammar, pinned and tested as the Lean port is.
-  Review any package against [SUPPLY-CHAIN-SECURITY.md](../../../SUPPLY-CHAIN-SECURITY.md).
+  Review any package against
+  [SUPPLY-CHAIN-SECURITY.md](../../../SUPPLY-CHAIN-SECURITY.md).
 - **Markdown fences:** [Pygments lexers](https://pygments.org/docs/lexers/), which
   KPress uses.
 - **Related files:** classify one only where linguist does, and say in the pull request

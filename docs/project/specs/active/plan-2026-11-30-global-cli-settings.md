@@ -80,14 +80,14 @@ Land the registry, CLI, first setting, and documentation together.
   still takes precedence for that walk.
 - Update the README and CLI guide to explain how to raise the default, how the cap
   affects coverage, and how to measure time and memory.
-  Keep the [scale benchmark](../../../scale-benchmark.md) as the reference for measured
+  Keep the [scale benchmark](../../../benchmark-scale.md) as the reference for measured
   performance on large trees.
 - Pin the CLI behavior in a golden transcript and run the project’s handoff gate.
 
 ## References
 
-- [Command line](../../../command-line.md)
-- [Scale benchmark](../../../scale-benchmark.md)
+- [Command line](../../../reference-cli.md)
+- [Scale benchmark](../../../benchmark-scale.md)
 - [Inventory provider](../../architecture/arch-inventory-provider.md)
 
 <!-- This document follows common-doc-guidelines.md.

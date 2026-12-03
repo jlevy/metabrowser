@@ -152,8 +152,8 @@ built-in `INVENTORY_MAX_FILES` in `settings.py`, whose comment records its reaso
 The independent `DEFAULT_DISCOVERY_MAX_FILES` in the provider contract applies only to
 standalone provider configurations, which do not read operator configuration.
 
-The [settings CLI](../../command-line.md#global-settings) saves only explicit nondefault
-overrides in the existing operator config.
+The [settings CLI](../../reference-cli.md#global-settings) saves only explicit
+nondefault overrides in the existing operator config.
 Inventories snapshot the value when constructed; changing it requires a new inventory or
 server restart. Git revision sources snapshot the same setting for their blob index,
 cached projections, and coverage envelopes.
@@ -380,8 +380,8 @@ gap. A provider never drops one failed chunk and continues while claiming freshn
 
 This contract is crossed by queries, which are few, not by every discovered entry, so an
 engine follows the
-[per-entry rule](../../engine-performance-model.md#the-per-entry-rule): nothing goes on
-the per-entry path without a measured reason.
+[per-entry rule](../../arch-engine-performance-model.md#the-per-entry-rule): nothing
+goes on the per-entry path without a measured reason.
 That is why the contract’s entry type is not what a walker yields, and why a provider
 keys its store by the canonical identity rather than escaping on every row of every
 read. Each engine states its unit costs against the rule in its own document.
@@ -398,7 +398,7 @@ mapping, and `/_debug/inventory` reports it when `METABROWSER_DEBUG` is set.
 
 The serving benchmark records the same identities, so runs on two providers differ by a
 declared provider axis rather than by separate harnesses;
-[Scale Benchmark](../../scale-benchmark.md) says what it measures and how to run it.
+[Scale Benchmark](../../benchmark-scale.md) says what it measures and how to run it.
 The performance gate shared by every provider is in the
 [load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and in Phase
 3 of the
@@ -448,7 +448,7 @@ A new provider:
    [Python Inventory Engine](arch-inventory-engine-python.md) with its walker,
    concurrency, observer, retained state, and unit costs; and
 4. reruns the serving benchmark with `--provider` and records the result in
-   [Scale Benchmark](../../scale-benchmark.md).
+   [Scale Benchmark](../../benchmark-scale.md).
 
 Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`), in
 text with no filter and with `--stream`, calls the Python walker’s `walk_tree` directly,
@@ -493,8 +493,9 @@ verifies that every row resolves to a provider-parametrized test in
 
 - [Python Inventory Engine](arch-inventory-engine-python.md): the reference engine
 - [Live Delivery](arch-live-delivery.md): what the application does with `changes()`
-- [Engine Performance Model](../../engine-performance-model.md): measurement discipline
-- [Pluggable inventory engine](../specs/active/plan-2026-08-23-pluggable-inventory-engine.md)
+- [Engine Performance Model](../../arch-engine-performance-model.md): measurement
+  discipline
+- [Pluggable inventory engine](../specs/archive/plan-2026-08-23-pluggable-inventory-engine.md)
 - [fdu and Metabrowser inventory-engine alignment](../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 
 <!-- This document follows common-doc-guidelines.md.

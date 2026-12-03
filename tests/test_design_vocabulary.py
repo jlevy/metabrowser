@@ -1,6 +1,6 @@
 """Design-vocabulary agreements the stylesheet cannot state for itself.
 
-Each check pins one cross-file agreement from ``docs/design-system.md``:
+Each check pins an agreement from the design system or an interface reference:
 the disclosure chevron is one glyph everywhere it appears, row-like
 activation targets share one height token, and their hover is the one
 hover token. A failure here means a surface forked the vocabulary.
@@ -19,6 +19,9 @@ from metabrowser.builtin_plugins.github.pull_readiness import Tone
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC = REPO_ROOT / "src" / "metabrowser" / "static"
 BUILTIN_PLUGINS = "src/metabrowser/builtin_plugins"
+ARCHITECTURE = REPO_ROOT / "docs/project/architecture"
+GIT_HISTORY_INTERFACE = ARCHITECTURE / "arch-interface-git-history.md"
+PULL_REQUEST_INTERFACE = ARCHITECTURE / "arch-plugin-github-interface.md"
 
 CHEVRON_PATH = "m9 18 6-6-6-6"  # Lucide chevron-right
 
@@ -988,7 +991,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     where the name then sits in the box, is the tokens' to say: it is measured in a
     browser, not pinned here.
     """
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### One Size", 1)[1].split("\n#### ", 1)[0]
     assert "test_branch_chips_are_one_size_everywhere" in section
     # Only the core :root defines the tokens a chip's type and box are made of: a rule
@@ -1062,7 +1065,7 @@ def test_each_context_assigns_its_chip_kind() -> None:
     `tests/test_git_api.py` holds that the detail and the refs listing carry the
     refs and trunk the history row does.
     """
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### Which Kind Each Context Gets", 1)[1].split("\n#### ", 1)[0]
     assert "test_each_context_assigns_its_chip_kind" in section
     for context in (
@@ -1130,11 +1133,10 @@ def test_each_context_assigns_its_chip_kind() -> None:
 
 
 def test_git_history_vocabulary_is_documented() -> None:
-    """The git panel's own elements are design-system material, not
-    panel-local decisions."""
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    """The Git History Interface defines the history panel's visual vocabulary."""
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     for heading in ("## Git History", "### Lane Colors", "### Commit Nodes", "### History Rows"):
-        assert heading in doc, f"the design system lost {heading!r}"
+        assert heading in doc, f"the Git History Interface lost {heading!r}"
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     # The lane set is the documented exception to the hue rule: identical
     # in both themes, so it must be defined exactly once.
@@ -1146,7 +1148,7 @@ def test_git_history_vocabulary_is_documented() -> None:
 
 def test_git_commit_summary_is_one_component() -> None:
     """Commit identity and description have one maintained component boundary."""
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
 
@@ -2608,7 +2610,7 @@ def test_a_readinesss_color_is_its_tones_alone_and_reads_where_it_is_drawn() -> 
     and pull-readiness.js writes it on every mark, a verdict's glyph and chip, a requirement's
     chip, and a check's, with the class `github-pull-tone`; only the tone may color a mark, so
     one meaning cannot read in one color on one surface and another elsewhere
-    (docs/design-system.md, "Pull Request Status Vocabulary"). Each tone is its own ink, the
+    ("Pull Request Status Vocabulary" in the interface reference). Each tone is its own ink, the
     design system's table of each tone's ink is the stylesheet's, each reads at the 4.5:1 of
     text in both themes on the page, where the header and the Checks tab draw it, and on the
     panel, where a Pulls row does, and at a glyph's 3:1 on a row under the pointer and the open
@@ -2639,7 +2641,7 @@ def test_a_readinesss_color_is_its_tones_alone_and_reads_where_it_is_drawn() -> 
     assert set(by_tone) == expected, "one rule for each tone colors every status mark"
     inks = {tone: by_tone[f'.github-pull-tone[data-tone="{tone}"]']["color"] for tone in tones}
     assert len(set(inks.values())) == len(tones), "each tone is its own ink"
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     section = doc[doc.index("### Pull Request Status Vocabulary") :]
     section = section[: section.index("\n### ")]
     table = dict(re.findall(r"^\| `(\w+)` \| `(--[\w-]+)`", section, flags=re.MULTILINE))
@@ -2702,7 +2704,7 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     state = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-state.js").read_text(encoding="utf-8")
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pulls Tab" in doc
     assert "test_the_pulls_tab_carries_the_shells_primitives" in doc
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
@@ -3098,7 +3100,7 @@ def test_count_summaries_mute_their_punctuation_and_ink_their_status_counts() ->
 def test_merges_read_source_to_target_in_one_notation() -> None:
     """Every merge reads source → target, through `mergeRefs` ("Merge Direction")."""
 
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     assert "### Merge Direction" in doc
     assert "test_merges_read_source_to_target_in_one_notation" in doc
     # One writer: the arrow, its accessible name, and the left-to-right island are the SDK's.
@@ -3168,7 +3170,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     """What "The Pull Request Page" says it reuses is what its markup says."""
 
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pull Request Page" in doc
     assert "test_the_pull_request_page_carries_the_shells_primitives" in doc
     # Branch names and file paths are chrome: no `<code>` for either.
@@ -3860,7 +3862,9 @@ def test_serif_is_only_for_documents() -> None:
     for name in ("test_serif_is_only_for_documents", "test_prose_faces_chrome.py", "chrome-prose"):
         assert name in doc
     # The plugin-facing contract names the class too.
-    assert "`chrome-prose`" in (REPO_ROOT / "docs/plugins.md").read_text(encoding="utf-8")
+    assert "`chrome-prose`" in (REPO_ROOT / "docs/plugin-sdk-reference.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_file_status_ink_is_shared_and_legible() -> None:

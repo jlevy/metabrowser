@@ -2,7 +2,7 @@
 
 What one scripted session of browsing pull requests asks of GitHub, measured with the
 request report (`GET /api/plugin/github/gh-requests`,
-[The Request Report](../../../docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+[The Request Report](../../../docs/project/architecture/arch-plugin-github.md#the-request-report)).
 These are records: they keep the date, the build, and what was run, and are not
 rewritten when the code moves on.
 

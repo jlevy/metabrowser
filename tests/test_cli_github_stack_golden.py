@@ -40,7 +40,7 @@ recording (``mask_pushed_bytes``).
 
 A page that drew a comparison asks with ``since``, its key, and the stack route says how
 each member's head moved from it (``moved``), which the page's notice of a new comparison
-says (docs/reviewing-pull-requests.md, "A Stack's Guide"). The states transcript holds it
+says (docs/reference-plugin-github.md, "A Stack's Guide"). The states transcript holds it
 after 70 loses 8, and as 74's one member, 7, is rewritten to its earlier commit and then
 gains a commit again.
 """

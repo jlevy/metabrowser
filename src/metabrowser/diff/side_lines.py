@@ -22,18 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# The bytes of line text one answer carries at most, so one press of a gap's bar is one
-# ask and draws at most this much text. A run stops at the line that would pass it, and the
-# page leaves the rest behind the bar's nested step. Measured 2026-11-25 in headless Chrome
-# on a Mac at a load average near 230, opening a gap through the production view
-# (diff-view.js, `renderGapFold`) with an answer of lines 1 KiB, 16 KiB, and 64 KiB long,
-# past the syntax bound and so drawn plain: 512 KiB was drawn 42-74 ms after the click,
-# with no task of 50 ms; 1 MiB took 85-149 ms, with a task of 82-84 ms where one batch of
-# rows held it all; 2 MiB took 179-186 ms, with a task of 148-182 ms. A run keeps at least
-# one line, so a reader is never stuck, and one line past the bound is answered whole, up
-# to the side's own bound: a line of 1 MiB was drawn in 98-107 ms, and one of 4 MiB in
-# 424-487 ms, each in one task.
-MAX_LINES_ANSWER_BYTES = 512 * 1024
+from metabrowser.settings import DIFF_LINE_ANSWER_MAX_BYTES
 
 # Bytes counted for newlines at a time while finding where a run starts. `bytes.count`
 # runs over each chunk at C speed; only the chunk that holds the run's start is walked
@@ -62,7 +51,7 @@ class SideLines:
 
 def side_lines(content: bytes, start: int, count: int) -> SideLines:
     """Up to *count* lines of *content* from line *start* (1-based), within
-    :data:`MAX_LINES_ANSWER_BYTES` of text, cut short at the far end. A *start* past the
+    :data:`DIFF_LINE_ANSWER_MAX_BYTES` of text, cut short at the far end. A *start* past the
     last line answers none."""
 
     if start < 1 or count < 1:
@@ -72,7 +61,7 @@ def side_lines(content: bytes, start: int, count: int) -> SideLines:
     taken = 0
     kept = 0
     for begin, stop in spans:
-        if kept and taken + stop - begin > MAX_LINES_ANSWER_BYTES:
+        if kept and taken + stop - begin > DIFF_LINE_ANSWER_MAX_BYTES:
             break
         taken += stop - begin
         kept += 1
@@ -81,7 +70,7 @@ def side_lines(content: bytes, start: int, count: int) -> SideLines:
 
 def side_lines_before(content: bytes, end: int, count: int) -> SideLines:
     """Up to *count* lines of *content* before line *end* (1-based), within
-    :data:`MAX_LINES_ANSWER_BYTES` of text, cut short at the far end, so the line before
+    :data:`DIFF_LINE_ANSWER_MAX_BYTES` of text, cut short at the far end, so the line before
     *end* is always among them. The run stops at the side's last line where *end* is past
     it, and an *end* of 1 answers none, from line 1."""
 
@@ -94,7 +83,7 @@ def side_lines_before(content: bytes, end: int, count: int) -> SideLines:
     taken = 0
     kept = 0
     for begin, stop in reversed(spans):
-        if kept and taken + stop - begin > MAX_LINES_ANSWER_BYTES:
+        if kept and taken + stop - begin > DIFF_LINE_ANSWER_MAX_BYTES:
             break
         taken += stop - begin
         kept += 1
@@ -153,4 +142,4 @@ def _answer(content: bytes, start: int, spans: list[tuple[int, int]], total: int
     )
 
 
-__all__ = ["MAX_LINES_ANSWER_BYTES", "SideLines", "side_lines", "side_lines_before"]
+__all__ = ["SideLines", "side_lines", "side_lines_before"]

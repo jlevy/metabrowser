@@ -286,11 +286,11 @@ roadmap.
 
 ## References
 
-- [Architecture](../../../architecture.md)
-- [Development](../../../development.md)
-- [Plugin authoring](../../../plugins.md)
+- [Architecture](../../../metabrowser-architecture.md)
+- [Development](../../../dev-workflow.md)
+- [Plugin authoring](../../../plugin-sdk-reference.md)
 - [Metabrowser Agent Skill](../../../../skills/metabrowser/SKILL.md)
-- [Publishing](../../../publishing.md)
+- [Publishing](../../../dev-publishing.md)
 - [Supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md)
 - [KPress](https://github.com/jlevy/kpress)
 - [simple-modern-uv](https://github.com/jlevy/simple-modern-uv)

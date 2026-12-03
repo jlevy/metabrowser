@@ -638,7 +638,7 @@ NOT_BROWSER = ""
             NOT_BROWSER,
         ),
         ({"tests/golden/cli-api-git.tryscript.md": "x"}, NOT_BROWSER),
-        ({"docs/e2e-testing.md": "x", "README.md": "x", "CHANGELOG.md": "x"}, NOT_BROWSER),
+        ({"docs/dev-e2e-testing.md": "x", "README.md": "x", "CHANGELOG.md": "x"}, NOT_BROWSER),
         ({"devtools/check_goldens.py": "x"}, NOT_BROWSER),
         ({"apps/macos/Sources/App.swift": "x"}, NOT_BROWSER),
     ],

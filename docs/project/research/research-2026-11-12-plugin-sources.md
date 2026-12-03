@@ -931,10 +931,10 @@ The separate worker and watchdog probes provide the current supervision evidence
 
 ## References
 
-- [Plugin Authoring](../../plugins.md)
+- [Plugin Authoring](../../plugin-sdk-reference.md)
 - [Native macOS App for Metabrowser](research-2026-11-08-macos-app-packaging.md)
 - [Setup Flows for `metab` and the Native macOS App](research-2026-11-11-uv-and-macos-app-install.md)
-- [Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code)
+- [Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
 - `apps/macos/README.md` (A Folder’s Server, The Child’s Environment)
 - [PEP 734](https://peps.python.org/pep-0734/), multiple interpreters in the standard
   library

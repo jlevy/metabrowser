@@ -821,6 +821,9 @@ const diffView = {
       ...(ctx.embedded ? { embedded: true } : {}),
       ...(typeof ctx.showPreference === "string" ? { showPreference: ctx.showPreference } : {}),
       ...(typeof ctx.emptyText === "string" ? { emptyText: ctx.emptyText } : {}),
+      ...(!revision && ctx.path && mb.sourceKind() === "filesystem"
+        ? { rawPatchHref: `/raw?${new URLSearchParams({ path: ctx.path })}` }
+        : {}),
       viewFile,
       ...(!rendered
         ? {}
@@ -904,7 +907,7 @@ const diffView = {
    * open it (a pull request's page before Changes): diff-view-file.js and diff-type-filter.js,
    * which `render` imports on demand and awaits before it draws. Opened with the diff, they
    * were two local requests after the key, 7 to 25 ms of it the diff's whole wait, serial
-   * with the mount (docs/development.md, Asset Loading Tiers). Nothing is read from the
+   * with the mount (docs/dev-workflow.md, Asset Loading Tiers). Nothing is read from the
    * server; each import is the one `render` would make, so it finds the module in hand. A
    * failure is `render`'s to report when it asks again.
    *

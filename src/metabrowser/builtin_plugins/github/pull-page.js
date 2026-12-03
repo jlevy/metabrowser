@@ -355,7 +355,7 @@ const PULL_TABS = Object.freeze([
 ]);
 // A cheap tab visibility hint, which does not parse: the server's Markdown parser decides if a
 // guide exists, and counts only a top-level fence, so a description that shows the format inside
-// another fence gets a tab that says there is no guide (arch-github-pull-requests.md, "Guided Review").
+// another fence gets a tab that says there is no guide (arch-plugin-github.md, "Guided Review").
 const GUIDED_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*guided-review[ \t]*$/m;
 // The same hint for a native stack's guide, a `stack-review` block, which the stack's page
 // reads (`stack_guided_review` in guided_review.py) and Conversation names in its place.
@@ -1693,7 +1693,7 @@ function notes(record) {
  * store's shallow history cannot settle is not a failure to read: the diff could be
  * computed and would be a guess, so the page shows none, and a refresh fetches the history
  * that settles it. The reason itself stays in the record's `unavailable.comparison`, which
- * docs/reviewing-pull-requests.md explains.
+ * docs/reference-plugin-github.md explains.
  *
  * @param {unknown} why The record's `unavailable.comparison`.
  * @returns {string}
@@ -6683,7 +6683,7 @@ export function mountPullPage(container, ctx, mb) {
    *
    * The Markdown plugin owns the host for KPress's diagrams (markdown/diagrams.js) and
    * exports it as `drawDiagrams`, which this plugin, declaring markdown in `requires`,
-   * gets from `mb.plugins.load("markdown")` (docs/plugins.md, "Declared Dependencies"),
+   * gets from `mb.plugins.load("markdown")` (docs/plugin-sdk-reference.md, "Declared Dependencies"),
    * so it neither imports another plugin's files nor keeps a second copy of the adapter.
    * That plugin's static modules come with the first diagram, beside KPress's diagram
    * modules and Mermaid, which are far larger.
@@ -8378,7 +8378,7 @@ export function mountPullPage(container, ctx, mb) {
     load: diffComparisonLoader(mb),
     warm(comparison) {
       // The shared changed-files tree every diff draws its paths and summary with, so Changes
-      // never waits for it after its comparison (docs/development.md, Asset Loading Tiers).
+      // never waits for it after its comparison (docs/dev-workflow.md, Asset Loading Tiers).
       void mb.loadChangedFilesTree().catch(() => {});
       // The diff's own on-demand modules too, the View file controls and the File type
       // filter, which its render otherwise imports and awaits after the key opens Changes.

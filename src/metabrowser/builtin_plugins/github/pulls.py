@@ -1376,7 +1376,7 @@ async def probe_pull_request(
 
     Each request is conditional once there is something to compare with, and GitHub does
     not count one it answers ``304`` against the rate limit (measured 2026-11-22; see
-    docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md).
+    docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md).
 
     The pull request's issue is asked first (:func:`probe_path`), with the ETag of *seen*,
     what the last probe found, whichever record it ran beside. Its ``updated_at`` is the

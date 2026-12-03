@@ -21,7 +21,7 @@ const FILE_PREFETCH_HOVER_DELAY_MS = 250;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
 // Chunking comes from settings.py so the two planes cannot drift; see
-// docs/large-content-rendering.md for the measurements behind the sizes.
+// docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
   window.METABROWSER_SETTINGS?.TEXT_PREVIEW_CHUNK_BYTES || 2 * 1024 * 1024;
 const TEXT_PREVIEW_MAX_CHUNK_BYTES =
@@ -2162,12 +2162,11 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 }
 
 function treeTruncationNoteHtml(maxFiles) {
-  var limit = maxFiles ? ` The configured file limit is ${formatCount(maxFiles)}.` : "";
   return (
     '<div class="notice tree-truncation-note" data-severity="warning" role="status">' +
     "<strong>File list incomplete.</strong> " +
     "Indexing reached a resource limit, so some files and folders are not shown." +
-    limit +
+    (maxFiles ? ` The configured file limit is ${formatCount(maxFiles)}.` : "") +
     "</div>"
   );
 }

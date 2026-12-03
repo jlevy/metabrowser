@@ -222,9 +222,9 @@ LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 
    not the pull request’s head: `pgrep` lists one server, now started on the tree link,
    and the ref selector names `main`.
 3. **A ref with a `/`.**
-   `dev_open -b "$APP_ID" "$REPO/blob/claude/app-open-urls/docs/macos-app.md"` (any
-   branch whose name holds a `/` that GitHub still has) shows that file on that branch,
-   not a missing page.
+   `dev_open -b "$APP_ID" "$REPO/blob/claude/app-open-urls/docs/guide-macos-app.md"`
+   (any branch whose name holds a `/` that GitHub still has) shows that file on that
+   branch, not a missing page.
 4. **Asked before a clone.** With a small public repository you have never opened, which
    the cache does not hold, `dev_open -b "$APP_ID" URL` shows one confirmation naming
    it, whose default button, which Return presses, is Cancel; Cancel opens nothing and

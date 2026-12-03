@@ -97,7 +97,7 @@ MAX_ISSUED_COMPARISONS: Final = 8
 # 3.8 s for 20 minutes on 2026-11-23 (315 rounds) caught two changes, one answered 2 s
 # after its ``updated_at`` and one between about 8 and 13 s after, and reads 15 to 20 s
 # apart had seen two more inside 10 and 19 s. Too few to state an average.
-# See docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md.
+# See docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md.
 ATTENDED_PROBE_S: Final = 5.0
 # The shortest gap the server keeps between two probes of one pull request, however many
 # pages ask. Below the page's ATTENDED_PROBE_S, so an ask that arrives a little early, as

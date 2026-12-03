@@ -316,7 +316,7 @@ independent evidence.
 The ordinary comparison still needs its required interleaved sample count, hard and
 semantic gates, and the published disposition for each repeated relative miss.
 Any acceptance of a known regression must be explicit under the
-[publishing process](../../../docs/publishing.md).
+[publishing process](../../../docs/dev-publishing.md).
 
 The exact product passed full `make verify` in
 [run 46389654602, job 141748615909](https://github.com/jlevy/metabrowser/actions/runs/46389654602/job/141748615909)
