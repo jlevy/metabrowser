@@ -90,17 +90,12 @@ steps:
     wait: preview.shows(docs/reference-git-history.md)
     zoom: out
     hold: 1.2
-  # P lands on the top pull request, so the pane shows a page, not a prompt to choose one.
+  # Open the same merged pull request in every take.
   - chapter: Pull requests
-    key: P
-    wait: pulls.landed
-    caption: "P opens the pull requests; # finds one by number."
-    hold: 1.0
-  # A fixed, merged pull request, opened by number, so every take shows the same one. The
-  # newest row of the list changes from day to day.
-  - key: "#" # Quick Search with the pull request prefix entered
+    key: "#" # Quick Search with the pull request prefix entered
     wait: palette.ready
-    hold: 0.1
+    caption: "# finds a pull request by number."
+    hold: 0.4
   - type: "974"
     wait: "palette.selected(#974)"
     # A reader looks at the match before Enter, and the page it opens is warmed meanwhile

@@ -368,8 +368,8 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
 1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
-   Setup records the actual pull-request views and fills their neighboring file lists.
-   Before filming, the server prepares those views and refreshes the current landing.
+   Setup records the pull-request views and fills their neighboring file lists.
+   Before filming, the server refreshes the pull request the scenario opens.
 2. Run
    `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`.
    This copies the deliveries and their manifest to
