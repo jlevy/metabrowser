@@ -5,7 +5,7 @@ title: Prepare and publish Metabrowser CLI 0.16.0
 kind: task
 status: in_progress
 priority: 1
-version: 19
+version: 21
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -32,6 +32,15 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1020
     at: 2026-12-02T22:37:30.579Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1019
+    at: 2026-12-03T02:05:29.464Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1027
+    at: 2026-12-03T02:05:29.465Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47016665059
+    at: 2026-12-03T02:05:29.465Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -43,7 +52,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:25:47.627Z
-updated_at: 2026-12-03T00:59:15.034Z
+updated_at: 2026-12-03T02:05:29.465Z
 started_at: 2026-12-01T15:25:48.361Z
 ---
 After the focused stability changes land, run make verify and the installed-wheel comparison with CLI 0.15.0. Commit the experiment and generated report and assemble the changelog in a guided release-preparation PR. Record the exact green main commit and complete notes for approval. Publish through the existing PyPI workflow, smoke-test the published package, and use it as the minimum runtime for the first signed macOS app.
@@ -63,3 +72,5 @@ PR #1010 merged at c4bf11cd5cd93290c16fa72ad94fd27da7dda526 after exact-head hos
 Post-merge main CI 46802852465 completed green across 47 passing jobs at c4bf11cd5cd93290c16fa72ad94fd27da7dda526. Stack and typography are linked as remaining release prerequisites. The previous published control wheel was streamed from PyPI and its SHA-256 matched exactly. macOS still did not detect spud-ext2 at the end of this readiness pass.
 
 2026-12-02 release scope. User requested CLI 0.16.0 end to end as the basis for the first native release. Keep only focused, reviewed improvements. Monospace #1020 landed at 4ebd788a3. System preload #1019 has full exact-head CI green. Scope also includes the operational correctness stack #1024/#1025, advisory guide outline #1027, and verified stack tally and Git ancestry fix #1028. Native Doctor #1000 remains a separately qualified native candidate. Final main verification, fresh installed-wheel performance comparison and committed evidence, a guided release-prep PR, exact source/notes approval, and post-publication registry verification remain.
+
+All selected runtime changes are merged. System font #1019 landed at fd1beafda5920f07019eb1f51512888a357b8e9d; advisory guide outlines #1027 landed at 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7 after the exact latest main checks. Runtime source for the release gates is 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7. Stock hosted make verify and the five-pair installed-wheel project-10 comparison are being dispatched independently. The separate vidtk warning #1032, its historical path-attribution mb-27ol, CI deadline follow-ups, and native Settings remain outside the product cutoff. Do not publish until comparison, release prep PR and exact commit/notes approval.
