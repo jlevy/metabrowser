@@ -3,9 +3,9 @@ type: is
 id: is-01m8tea5pgdemjy8yegfsy7chm
 title: "Plan: the demo video as a release artifact and the README's lead"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 20
+version: 21
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
 refs:
   - kind: pr
@@ -30,9 +30,14 @@ child_order_hints:
   - is-01m8ywz343abem9yryq260cdnr
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-02T03:55:58.543Z
-updated_at: 2026-12-03T21:41:43.173Z
+updated_at: 2026-12-03T22:08:56.020Z
 started_at: 2026-12-02T03:56:02.316Z
+closed_at: 2026-12-03T22:08:56.019Z
+close_reason: "Plan and publishing tools merged in stack #1013 (#1011/#1012), merge 69d238101. Pinned make verify and exact post-merge main CI passed. First recording and embed remain tracked in mb-3fy1."
+resolution: null
+duplicate_of: null
 ---
 Spec under docs/project/specs/active/ for making the gui-demo quick video a release artifact (MP4 declared by digest, attached to a draft release) and embedding it at the top of README.md in place of images/screenshot-files.jpg, modelled on fdu's make release-demo. Deliverable: a draft plan PR; it waits for the implementation before merging.
 
