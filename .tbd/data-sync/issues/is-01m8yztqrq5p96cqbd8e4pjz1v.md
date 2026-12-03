@@ -1,0 +1,23 @@
+---
+type: is
+id: is-01m8yztqrq5p96cqbd8e4pjz1v
+title: Release Metabrowser CLI 0.17.0
+kind: epic
+status: in_progress
+priority: 1
+version: 4
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1057
+    at: 2026-12-03T22:19:11.338Z
+labels:
+  - release
+  - linear
+  - Improvement
+dependencies: []
+child_order_hints:
+  - is-01m8ywz3kvj56k7ksdgak8jvnn
+created_at: 2026-12-03T22:19:04.842Z
+updated_at: 2026-12-03T22:19:11.339Z
+---
+Qualify the next compatible CLI minor against the published CLI 0.16.0, land the release notes and evidence, obtain exact-source approval, publish through trusted PyPI, and verify the installed commands and Agent Skill.

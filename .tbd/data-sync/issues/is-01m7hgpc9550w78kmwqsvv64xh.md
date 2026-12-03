@@ -5,7 +5,7 @@ title: "Release 0.13: prepare the PyPI package and macOS app release (owner aske
 kind: epic
 status: in_progress
 priority: 1
-version: 98
+version: 99
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/485
@@ -91,6 +91,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/929
     at: 2026-11-28T18:10:10.595Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1058
+    at: 2026-12-03T22:19:13.608Z
 labels:
   - linear
   - Improvement
@@ -162,7 +165,7 @@ child_order_hints:
   - is-01m8hrw2v2rv9x5tr231ahnykk
   - is-01m8hrybztn1dng5z13e0kj8bq
 created_at: 2026-11-16T06:28:43.940Z
-updated_at: 2026-11-28T19:08:36.191Z
+updated_at: 2026-12-03T22:19:13.609Z
 extensions:
   linear:
     id: a18aa3cd-0329-4c1c-bca3-17921fe6703e
