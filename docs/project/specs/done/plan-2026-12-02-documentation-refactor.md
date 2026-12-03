@@ -2,8 +2,10 @@
 
 **Date:** 2026-12-02
 
-**Status:** In review in [#1034](https://github.com/jlevy/metabrowser/pull/1034). The
-plan-status and bead reconciliation is a separate review layer above it.
+**Status:** Complete.
+[#1034](https://github.com/jlevy/metabrowser/pull/1034) delivers the manuals, installed
+help, and UI walkthrough.
+[#1044](https://github.com/jlevy/metabrowser/pull/1044) reconciles plan and bead status.
 
 ## Overview
 

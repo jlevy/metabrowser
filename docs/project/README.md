@@ -94,9 +94,6 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Documentation refactor](specs/active/plan-2026-12-02-documentation-refactor.md):
-  reader-oriented manuals, installed help, and a single UI walkthrough, in review in
-  #1034.
 - [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
   a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
   repositories’ demo release paths, into one standalone toolkit that keeps demo media
@@ -180,6 +177,9 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Documentation refactor](specs/done/plan-2026-12-02-documentation-refactor.md):
+  reader-oriented manuals, installed help, and a single UI walkthrough.
 
 - [In-app link resolution](specs/done/plan-2026-11-26-in-app-link-resolution.md):
   rendered links route in place across Metabrowser.
