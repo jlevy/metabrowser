@@ -5,7 +5,14 @@ title: Indent file-type families under Overview Details headings
 kind: bug
 status: in_progress
 priority: 2
-version: 4
+version: 5
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1043
+    at: 2026-12-03T07:55:11.526Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47061648978
+    at: 2026-12-03T07:55:11.527Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,7 +20,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-03T07:37:21.385Z
-updated_at: 2026-12-03T07:53:19.569Z
+updated_at: 2026-12-03T07:55:11.527Z
 started_at: 2026-12-03T07:39:02.893Z
 ---
 In Files Overview Details, nest family labels below each category heading and distinguish extensions from their parent family. Keep metric columns aligned and check the narrow layout.
