@@ -29,7 +29,7 @@ metab --doctor
 
 Local files need no GitHub account.
 For Git history and public repository URLs, install Git.
-For private GitHub repositories or fresh pull-request data, also install
+For private GitHub URLs or fresh pull-request data, also install
 [GitHub CLI and sign in](docs/guide-installation.md#git-and-github-setup), then open the
 pull request:
 

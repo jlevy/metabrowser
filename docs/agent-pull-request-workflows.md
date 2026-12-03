@@ -53,8 +53,8 @@ branch and exit 0, so inspect the record before treating the pull request as rea
   as `gh_missing`, `not_logged_in`, or `not_found_or_private`. The
   [guide](reference-plugin-github.md#when-something-does-not-open) lists every name and
   what to do about it
-- When a nonblocking metadata failure leaves the default branch selected, `.pin_ref`
-  names that branch rather than `refs/pull/<n>/head`
+- After a nonblocking metadata failure, `.pin_ref` names the default branch rather than
+  `refs/pull/<n>/head`
 - A record can stand while its diff cannot: `.comparison_route` is then null, and
   `.record.unavailable.comparison` names why
 - A repository that is private or does not exist is a failure: the command exits 1, and

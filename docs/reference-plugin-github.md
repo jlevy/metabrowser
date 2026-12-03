@@ -618,7 +618,7 @@ account’s scopes.
 | `gh_missing` | `gh` is not on `PATH` | Install `gh` |
 | `gh_too_old` | This `gh` cannot report its active account | Upgrade `gh` |
 | `not_logged_in` | `gh` is not signed in to github.com | Run `gh auth login --hostname github.com` |
-| `not_found_or_private` | It does not exist, or the account cannot read it; GitHub does not say which | Check the URL, and that `metab --doctor` names an account with access and the `repo` scope |
+| `not_found_or_private` | It does not exist, or the account cannot read it; GitHub does not say which | Check the URL, selected account, repository access, and token permissions with [Git and GitHub Setup](guide-installation.md#git-and-github-setup) |
 | `rate_limited` | GitHub’s rate limit, with its reset time when GitHub gives one | Wait; the page tries again after the reset |
 | `network_error`, `network_unreachable`, `connection_interrupted`, `timed_out` | GitHub could not be reached, by `gh` or by Git | Restore the network, then **Retry** |
 | `too_large` | The first clone does not fit on the cache’s volume | See [large repositories](#large-repositories) |

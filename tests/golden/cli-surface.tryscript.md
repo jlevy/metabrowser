@@ -362,7 +362,7 @@ $ metab --help
  metab --plugins
  Setup: metab --doctor; metab --help-topic installation
  Git history and public clones need Git.
- Private GitHub access and fresh PR data also need signed-in gh.
+ Private GitHub URLs and fresh PR data also need signed-in gh.
  Manuals: metab --help-topic index
  Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
 ? 0
