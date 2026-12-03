@@ -137,9 +137,7 @@ jobs:
           [[ "$count" =~ ^[1-9][0-9]*$ ]]
           wait_for_idle
           backend_status=0
-          "${python_run[@]}" -m devtools.compare_builds "$support/project-$PROJECTS" \
-            --baseline "$support/control-env/bin/metab" --candidate "$support/candidate-env/bin/metab" \
-            --runs "$PAIRS" --corpus-name "project-$PROJECTS" --output "$results/backend.json" \
+          "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0160-backend.py" "$support" "$PROJECTS" "$PAIRS" \
             > "$results/backend.log" 2>&1 || backend_status=$?
 
           launch() {
@@ -364,9 +362,7 @@ jobs:
             retry_backend="$("${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0160-pairs.py" "$results" "$PAIRS" --backend-retries)"
             for original in $retry_backend; do
               wait_for_idle
-              "${python_run[@]}" -m devtools.compare_builds "$support/project-$PROJECTS" \
-                --baseline "$support/control-env/bin/metab" --candidate "$support/candidate-env/bin/metab" \
-                --runs 1 --corpus-name "project-$PROJECTS" --output "$results/backend-retry-$original.json" \
+              "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0160-backend.py" "$support" "$PROJECTS" "$PAIRS" --retry "$original" \
                 > "$results/backend-retry-$original.log" 2>&1 || backend_status=$?
             done
           fi

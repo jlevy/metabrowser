@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Any
 
 BROWSER = ("ttfb_ms", "fcp_ms", "first_row_ms", "interaction_p95_ms", "walk_elapsed_ms")
-BACKEND = ("spawn_to_serving", "first_row", "index_done")
+BACKEND = ("spawn_to_serving", "first_row", "index_done", "tally_overlap_tally_ms")
 BACKEND_DIAGNOSTICS = (
     "peak_rss_mb",
-    "tally_overlap_tally_ms",
     "tally_overlap_progress_max_ms",
     "tally_overlap_competing_tally_max_ms",
 )
