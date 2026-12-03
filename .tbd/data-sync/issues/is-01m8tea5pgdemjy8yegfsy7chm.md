@@ -5,7 +5,7 @@ title: "Plan: the demo video as a release artifact and the README's lead"
 kind: task
 status: in_progress
 priority: 2
-version: 18
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
 refs:
   - kind: pr
@@ -17,6 +17,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47207283534
     at: 2026-12-03T21:38:34.678Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/69d2381018f81f669f5ec5c80e8721892a96a436
+    at: 2026-12-03T21:41:43.172Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -28,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-02T03:55:58.543Z
-updated_at: 2026-12-03T21:38:34.679Z
+updated_at: 2026-12-03T21:41:43.173Z
 started_at: 2026-12-02T03:56:02.316Z
 ---
 Spec under docs/project/specs/active/ for making the gui-demo quick video a release artifact (MP4 declared by digest, attached to a draft release) and embedding it at the top of README.md in place of images/screenshot-files.jpg, modelled on fdu's make release-demo. Deliverable: a draft plan PR; it waits for the implementation before merging.
@@ -50,3 +53,5 @@ Agreed 2026-12-02 with the vidtk session (user's correction: vidtk is host-agnos
 2026-12-03: #1016 and the whole vidtk stack (#979, #987, #989, #1014) are on main (vendor/vidtk at c217ecae). Merged main into #1011 (1ee3d235c, plan rewrite pushed) and #1012 (7c14e8558: demo.mjs --release/--check-release/--prune, the three Make targets, tests/test_demo_release.py; demo_video.py removed). PR bodies, guides (#1011 5 steps, #1012 6, stack 1013 5) refreshed and ready. Remaining: a take passing all ten verify checks (blocked on mb-9d6b, mb-qmjn; a Codex agent drives vidtk under vt-1zy7), then create `demos`, make demo-prepare, make release-demo, commit the README embed and docs/demos/metabrowser-demo.json, mark both PRs ready; after main embeds the set, delete v0.15.0's four test files.
 
 2026-12-03, later: merged main again (#1011 b857e1f35, #1012 e68fa0021) and fixed the doc links main's renames broke (dev-publishing.md, dev-workflow.md). CI on both then failed lint's npm audit on DOMPurify <3.4.18 (GHSA-qm7q-q8h9-jg8q). That hits main too, and a Codex agent holds the fix as mb-krgo. #1012's unit shard also caught tests/test_demo_release.py's 60 s subprocess bound, which is over MAX_INNER_BOUND_S (50). Fixed at 30 s in 03d1adade. Next: once mb-krgo lands, merge main into both PRs and refresh their guides. #1012's guide is stale at 03d1adade.
+
+Phase 1 merged as formal GitHub stack #1013 (#1011 and #1012), merge 69d2381018f81f669f5ec5c80e8721892a96a436. The publishing and read-back commands retain historical demo assets. The first real recording and README embed remain tracked in mb-3fy1.
