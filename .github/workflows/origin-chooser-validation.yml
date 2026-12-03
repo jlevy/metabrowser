@@ -1,0 +1,70 @@
+name: Origin chooser hosted validation
+on:
+  push:
+    branches: [codex/files-origin-tag-refresh-validation]
+permissions:
+  contents: read
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+  MODE: prepare
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    # Provisional full-gate safety cap; ci.yml bounds the component validation tiers.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13"
+          enable-cache: false
+      - name: Install pinned Node
+        run: bash devtools/install_node.sh 24.18.0
+      - name: Prepare real recordings and validate immutable source
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(cat .github/origin-refresh-candidate)"
+          test "$(git rev-parse "$candidate^{commit}")" = "$candidate"
+          task="$RUNNER_TEMP/origin-chooser"
+          mkdir -p "$task"/{tmp,uv,cargo,npm,cache} .bench/origin-validation
+          export TMPDIR="$task/tmp" UV_CACHE_DIR="$task/uv" CARGO_TARGET_DIR="$task/cargo"
+          export NPM_CONFIG_CACHE="$task/npm" XDG_CACHE_HOME="$task/cache"
+          export PYTEST_ADDOPTS='-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1'
+          printf 'candidate=%s\ndriver=%s\n' "$candidate" "$(git rev-parse HEAD)" > .bench/origin-validation/source.txt
+          git worktree add --detach "$task/source" "$candidate"
+          cd "$task/source"
+          make install
+          golden_status=0
+          make golden-update ONLY='tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_source_freshness_session.py tests/test_cli_checkout_golden.py tests/test_cli_source_checkout_golden.py tests/test_cli_checkout_store_golden.py tests/test_cli_github_ref_pulls_golden.py tests/golden/cli-ui-source-*.tryscript.md tests/golden/cli-api-source.tryscript.md' || golden_status=$?
+          make format
+          make browser-types
+          tests_status=0
+          uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py -q || tests_status=$?
+          if [[ "$MODE" = verify ]]; then make verify; fi
+          test "$golden_status" = 0
+          test "$tests_status" = 0
+      - name: Retain generated source delta
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/.bench/origin-validation"
+          cd "$RUNNER_TEMP/origin-chooser/source"
+          git diff --binary HEAD > "$evidence/generated.patch"
+          git diff --stat HEAD > "$evidence/stat.txt"
+          git status --short > "$evidence/status.txt"
+          cd "$evidence"
+          sha256sum generated.patch stat.txt status.txt source.txt > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: origin-chooser-validation
+          path: .bench/origin-validation
+          retention-days: 30
+          if-no-files-found: error
