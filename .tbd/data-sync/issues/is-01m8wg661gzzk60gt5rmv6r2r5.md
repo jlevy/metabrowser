@@ -5,7 +5,7 @@ title: Make navigation metadata waits and retries terminate by construction
 kind: bug
 status: in_progress
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-02-operational-logging-and-status.md
 refs:
   - kind: pr
@@ -23,15 +23,19 @@ hold_until: null
 review: pending
 review_changed_at: 2026-12-02T23:43:10.113Z
 created_at: 2026-12-02T23:07:13.839Z
-updated_at: 2026-12-02T23:43:10.113Z
+updated_at: 2026-12-03T00:09:23.565Z
 started_at: 2026-12-02T23:07:14.606Z
 ---
 A request that cannot settle must release the visible loading state and any shared work queue. Give ordinary interactive metadata and refresh acknowledgements a shared bounded transport policy, preserve the ownership of existing server work and large comparison reads, and retry the failed operation. Cover real transport abort, cached data, queued work, and Retry with production-controller replays.
 
 ## Notes
 
-Implemented and published guided draft #1024 at 8c7d0fb0e81f77a3585250c9ae2c9185857122cb. Named GitHub metadata and acknowledgement policies use the shell's public mb.errors primitive. Covered PR Files, stack metadata/admission replies, row readiness, ordinary Pulls windows/refresh, and shared stacks catalog reads/refresh. Readiness waits are owner-cancellable before claiming; claims and demand are recomputed after the comparison quiet wait. Lost serial stack acknowledgements pause subsequent admissions until observed or explicitly retried. Large comparisons and deliberate PR-record waits retain separate policies (record follow-up mb-3x02).
+Published lower draft #1024 in formal stack #1026 at 2be819a7791f175f1a0ffa8f7207327d4d3a701a, based on main ff8e2b24b1878c4efa9420bd0d36a9abff6328a2. Upper #1025 at 8b88670851f12b1476e3a7894b17dd5a3771ecbd holds the separate deliberate PR-record policy (mb-3x02). Official gh-stack rebase and submit preserved the lower/upper dependency; the upstream conflict was only the shared Pulls session, retaining both operational status/visibility and real request-policy injection.
 
-Regression evidence: the production operational session failed against 30201e17 with PR Files still loading after expiry; the independent real-keep/two-lane replay retained a readiness claim after disposal and sent no GET. Catalog replay failed against fecdd1553 with polling ownership retained. Current production replays settle those waits, retain visible rows/membership, repeat the failed operation on Retry, and preserve sent work ownership. Commands and fixtures are committed; no historical native symptom is attributed solely to these structural regressions.
+Named GitHub metadata and acknowledgement policies use the shell's public mb.errors primitive. Covered PR Files, stack metadata/admission replies, row readiness, ordinary Pulls windows/refresh, and shared stacks catalog reads/refresh. Readiness waits are owner-cancellable before claiming; claims and demand are recomputed after comparison quiet. Lost serial stack acknowledgements pause subsequent admissions until observed or explicitly retried. Large comparisons retain their own lifetime.
 
-Validation: all three check-JS projects and full make lint-check passed on the integrated source. Combined focused Python run was 29 passed plus two fixture dependency failures; both corrected cases passed when rerun (31 total cases). Existing PR page/Pulls goldens passed 15 blocks after fixture timing corrections; readiness, stack page, operational, and stack-files goldens also passed. The explicit central Node fixture runs actual request-error.js and injects its policy into exact production constructors. Latest-main merge-tree was clean without rebasing. The pre-push quality repetition was excluded under the targeted-plus-full-lint draft publication instruction; hosted CI is the full validation gate. No merge or deployment performed.
+Negative controls: the production operational session failed against 30201e17 with PR Files still loading after expiry; a real-keep/two-lane replay retained a readiness claim after disposal and sent no GET. Catalog replay failed against fecdd1553 with polling ownership retained. Current replays settle those waits, retain visible content, repeat the failed operation on Retry, and preserve admitted work ownership. These structural regressions are not asserted to be the sole cause of any historical native symptom.
+
+Validation after upstream integration: 32 focused Python tests passed across file-tree, Pulls-panel, readiness, and stack-design sessions; four affected golden files passed all 18 commands. Full make -o install lint-check passed at a7a6c8c0. The final three-line Chrome fixture dependency wiring then passed the exact previously failing file-row Chrome test and normal pre-commit Biome plus all three browser type projects. The central fixture executes actual request-error.js; the Chrome fixture now does too. An old upper golden expectation was corrected on that upper layer and exercised through actual Retry.
+
+Lower guided review: all 7 steps and 18 references ready at final pins through metab. Top description also carries the five-step whole-stack guide. Final CI runs are 46999632979 (lower) and 46999633911 (upper), pending completion. Publication excluded only the repeated pre-push quality hook under the targeted-plus-full-lint draft instruction, avoiding a shared dependency reinstall; hosted CI remains the full validation gate. No merge or production deployment performed.
