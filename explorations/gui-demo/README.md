@@ -35,11 +35,13 @@ It clones the corpus, fills the demo cache once if none is kept (or when
 `attic/gui-demo/NAME/`. `DEMO_ARGS` go to `vidtk make` as they are, so `--set` changes
 any setting for one run.
 For the quick scenario, setup also fills the file lists beside the selected pull
-request. Before capture the filmed server prepares the guide and diff views from that
-trace and refreshes the pull requests the scenario opens, including the current top of
-the list. A take reads GitHub through the developer’s signed-in `gh`, as the product is
-used; `DEMO_FLAGS='--github cache'` serves pull requests from the kept cache alone, and
-the product then says on each that it could not refresh it.
+request.
+Before capture, a headless rehearsal opens the Pulls landing after the UI groups
+its stacks. The filming server prepares the guide and diff views from that trace and
+refreshes the pull requests the rehearsal opened.
+A take reads GitHub through the developer’s signed-in `gh`, as the product is used;
+`DEMO_FLAGS='--github cache'` serves pull requests from the kept cache alone, and the
+product then says on each that it could not refresh it.
 
 `make demo-prepare DEMO=NAME DEMO_ARGS='--repo jlevy/metabrowser --tag demos'` readies a
 made demo for publishing, as the

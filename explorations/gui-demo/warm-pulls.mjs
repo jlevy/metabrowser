@@ -105,13 +105,6 @@ export async function warmPullViews(base, track, github) {
   if (github === "cache") {
     return;
   }
-  // The repository can gain a PR between the setup take and this one. The open list's
-  // top rows, including grouped stacks, provide the landing when the reader presses P.
-  await request(base, `${API}pulls-refresh`, { state: "open", retry: true });
-  const list = await settled(base, `${API}pulls?state=open&limit=2`);
-  for (const row of list.rows) {
-    opened.add(row.number);
-  }
   for (const number of opened) {
     await request(base, `${API}pull-refresh`, { number, retry: true });
     await settled(base, `${API}pull?number=${number}`);

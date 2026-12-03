@@ -229,6 +229,33 @@ async function laneIdle(base) {
 }
 
 /**
+ * Run the scenario's real interactions off camera. The cold setup fills storage;
+ * the headless rehearsal sees the current grouped Pulls landing on the filming server.
+ * @param {Demo} demo @param {string} base @param {string} out @param {string[]} [settings]
+ */
+async function unfilmed(demo, base, out, settings = []) {
+  const { status } = await vidtk(
+    [
+      "take",
+      path.join(SCENARIOS, demo.scenario),
+      ...setFlags([
+        ...demo.set,
+        ...settings,
+        "video.camera.name=none",
+        "video.camera.frame=false",
+        "wait.timeout=60",
+      ]),
+      "--output",
+      out,
+    ],
+    { env: { ...process.env, METABROWSER_DEMO_URL: base } },
+  );
+  if (status !== 0) {
+    throw new Error(`the unfilmed run in ${out} failed (vidtk exited ${status})`);
+  }
+}
+
+/**
  * Fill the demo cache: run the demo's scenario once, unfilmed, from an empty cache with
  * the developer's signed-in `gh`, then keep the cache every take starts from.
  * @param {string} name @param {Demo} demo
@@ -238,23 +265,7 @@ async function setup(name, demo) {
   const server = await startServer({ github: "live" });
   try {
     console.log(`setup: ${name}, unfilmed, against GitHub, served at ${server.base}`);
-    const { status } = await vidtk(
-      [
-        "take",
-        path.join(SCENARIOS, demo.scenario),
-        ...setFlags(demo.set),
-        // No camera, so no window frame, which vidtk refuses without the window camera;
-        // and the waits a cold cache needs: the first read of a pull request from GitHub
-        // took up to 4.3 s in gui-demo (its README, "What Changes the Brief").
-        ...setFlags(["video.camera.name=none", "video.camera.frame=false", "wait.timeout=60"]),
-        "--output",
-        path.join(OUT, name, "setup"),
-      ],
-      { env: { ...process.env, METABROWSER_DEMO_URL: server.base } },
-    );
-    if (status !== 0) {
-      throw new Error(`the setup run failed (vidtk exited ${status}), so no cache was kept`);
-    }
+    await unfilmed(demo, server.base, path.join(OUT, name, "setup"));
     await laneIdle(server.base);
     if (demo.scenario === "quick.md") {
       await keepRevealFiles(server.base, path.join(OUT, name, "setup", "track.jsonl"));
@@ -302,7 +313,11 @@ async function make(name, argv) {
   const out = path.join(OUT, name);
   try {
     if (preparePulls) {
-      await warmPullViews(server.base, setupTrack, github);
+      // P opens the first real row after the UI groups stack members. That row can
+      // differ from both setup's landing and the first record of the GitHub catalog.
+      const rehearsal = path.join(out, "rehearsal");
+      await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
+      await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
     }
     fs.mkdirSync(out, { recursive: true });
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
