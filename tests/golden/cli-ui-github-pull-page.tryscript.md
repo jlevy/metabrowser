@@ -1854,3 +1854,15 @@ $ node tests/dom/github-pull-timeline-session.js
 }
 ? 0
 ```
+
+## Record Read and Refresh Recovery
+
+A page whose record body stalls can read it again.
+An unconfirmed refresh reads the server’s current record while the page keeps the
+previous one on screen.
+
+```console
+$ node tests/dom/github-pull-record-deadline-session.js
+{"requests":["GET","GET","POST","GET","GET","POST","GET","GET"],"keptRecord":"Count to two in the app","disposedReadAborted":true,"sentAskAborted":false,"abandonedSelections":1}
+? 0
+```

@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a native stack's combined changed files, under its Stack Overview row
 // in the Pulls tab (mb-odt4), through the production code.
 //
@@ -75,7 +76,7 @@ async function loadDiffView() {
     writable: true,
   });
   try {
-    await import(pathToFileURL(path.join(repoRoot, DIFF_VIEW)).href);
+    await import(pathToFileURL(path.join(repoRoot, DIFF_VIEW)).href).then(withOperationalRequests);
   } finally {
     if (saved === undefined) {
       delete globalThis.window;
@@ -88,8 +89,12 @@ async function loadDiffView() {
 }
 
 async function main() {
-  const tree = await import(pathToFileURL(path.join(GITHUB, "pull-files-tree.js")).href);
-  const stackFiles = await import(pathToFileURL(path.join(GITHUB, "stack-files.js")).href);
+  const tree = await import(pathToFileURL(path.join(GITHUB, "pull-files-tree.js")).href).then(
+    withOperationalRequests,
+  );
+  const stackFiles = await import(pathToFileURL(path.join(GITHUB, "stack-files.js")).href).then(
+    withOperationalRequests,
+  );
   const view = await loadDiffView();
   const answers = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "tests/fixtures/github-stack-responses.json"), "utf8"),
@@ -146,7 +151,6 @@ async function main() {
           }));
         },
         now: () => now,
-        metadataTimeoutMs: 100,
       },
       70,
       "Changed files of Stack #70",
@@ -506,7 +510,7 @@ async function main() {
   };
   const expire = (deadline) => {
     assert.ok(deadline, "a metadata request owns a deadline");
-    assert.equal(deadline.ms, 100, "the configured metadata bound is used");
+    assert.ok(deadline.ms > 0, "metadata has a finite allowance");
     deadline.controller.abort(new DOMException("metadata deadline", "TimeoutError"));
   };
   const untilAborted = (signal) =>
@@ -537,7 +541,11 @@ async function main() {
     assert.equal(stalled.model().loading, true);
     expire(deadline);
     await settle();
-    assert.equal(posts, 2, "a timed-out acknowledgement no longer blocks the next member");
+    assert.equal(
+      posts,
+      1,
+      "a lost acknowledgement pauses unsent members until admission is observed",
+    );
     stalled.look("the acknowledgement times out: polling can still observe an admitted job");
     assert.equal(stalled.model().loading, true);
     stalled.reads.push("pending");

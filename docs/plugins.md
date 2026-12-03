@@ -1143,6 +1143,13 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
   `takeAuthorTitles` took and takes off what it added (`giveAuthorTitlesBack(anchor)`),
   so a view never does.
 - `renderTextTruncationWarning(data)` preserves visible truncation warnings.
+- `errors.withRequestDeadline(start, { owner, timeoutMs })` bounds a short request and
+  rejects with the deadline or owner’s abort reason.
+  Pass the signal supplied to `start` into `fetch` and decode the response within
+  `start` so the deadline covers the body.
+  Omit `owner` for a sent request that the server may already have accepted.
+- `errors.waitForSignal(promise, signal)` lets one caller stop waiting for shared work.
+  The underlying operation can complete for its other callers.
 - `eventReports`, once `await mb.ensureAsset("event-reports")` has loaded it, tells the
   event log what the page waits for
   ([What the Page Reports](realtime-debugging.md#what-the-page-reports)).

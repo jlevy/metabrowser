@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: navigating to an item reveals it in the navigation pane, on the
 // production code (docs/design-system.md, "Navigation Reveals the Item").
 //
@@ -1217,7 +1218,9 @@ function recordedLists() {
  * story reads them.
  */
 async function recordedPullsController(deps, options) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const lists = recordedLists();
   return panel.createPullsController(
     {
@@ -1262,10 +1265,12 @@ async function recordedPullsController(deps, options) {
 }
 
 async function pullsStory() {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const { createStackIndex } = await import(
     pathToFileURL(path.join(GITHUB, "pull-stacks.js")).href
-  );
+  ).then(withOperationalRequests);
   const stacks = require("../fixtures/github-stacks-responses.json");
   const told = [];
   let model = null;
@@ -1374,7 +1379,9 @@ const MAX_PULL_REQUEST_NUMBER = 9_999_999_999;
  * next poll among them.
  */
 async function pullsDepthController(catalog, filter) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const template = recordedLists().open_current.body;
   const range = (high, low) => Array.from({ length: high - low + 1 }, (_, at) => high - at);
   const every = [...range(3000, 1000)];

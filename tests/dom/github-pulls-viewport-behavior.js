@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production mount with deterministic geometry; viewport growth must fill the newly visible area.
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
@@ -297,7 +298,7 @@ async function paint() {
 (async () => {
   const panel = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pulls-panel.js`)
-  );
+  ).then(withOperationalRequests);
   rowHeight = panel.ROW_ESTIMATE_PX;
   const handle = panel.mountPullsPanel(
     container,
@@ -435,7 +436,7 @@ async function paint() {
   assert.equal(opened[0].reader.initial.body.core_preview.observed_at, observedAt);
   const page = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pull-page.js`)
-  );
+  ).then(withOperationalRequests);
   assert(page.isEnvelope(opened[0].reader.initial.body));
   const model = page.describePull(opened[0].reader.initial.body, {
     number: 500,

@@ -50,6 +50,11 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
+import {
+  browserRequests,
+  VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
+  createOperationalRequests,
+} from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
 import {
@@ -144,17 +149,8 @@ export const PREFETCH_RESTED = 2;
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
-// How long the panel waits for a batch's answer, a cache check unless it starts a read.
-// Measured 2026-11-13 on 5,000 cataloged PRs: 14-34 ms idle; about 0.47 s, at most
-// 0.73 s, beside eight 1000-row list reads. The slowest ever logged was 6.5 s, in a
-// window serving a large repository, before those checks cost 2.5 times less. Each
-// timeout is above all of these: an answer given up on is work thrown away and asked
-// for again. A reader's next viewport aborts a visible batch sooner. A background batch
-// is aborted by any visible one, so its timeout only ends a server that never answers.
-// Cache-only row and stack summaries use the visible bound too; their read costs are
-// recorded in row-lines.js and stack-lines.js. Their deadline is a child signal, so an
-// expired read settles as a failure without cancelling the lane or blocking its next read.
-const CORE_VISIBLE_TIMEOUT_MS = 10000;
+// Visible cache reads use the shared measured metadata allowance. A background batch
+// yields to visible work; this separate allowance only ends a server that never answers.
 const CORE_BACKGROUND_TIMEOUT_MS = 30000;
 // A release clears ownership in memory, reading no disk.
 const CORE_RELEASE_TIMEOUT_MS = 2000;
@@ -750,6 +746,7 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -866,6 +863,7 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
@@ -1331,11 +1329,9 @@ export function createPullsController(deps, options = {}) {
     warmRead = controller;
     try {
       const after = warmAfter === null ? "" : `&after=${warmAfter}`;
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`,
-        { signal: controller.signal },
-      );
+      const response = await readList(`${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || warmRead !== controller || !coreLive()) {
         return;
       }
@@ -2753,10 +2749,12 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     render();
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body,
-        signal: controller.signal,
-      });
+      const response = await requests.acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body,
+          signal,
+        }),
+      );
       const answer = /** @type {{pulls?: unknown, code?: unknown} | null} */ (response.body);
       if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
         return;
@@ -2898,7 +2896,7 @@ export function createPullsController(deps, options = {}) {
    * `WARMED_READ_MS`.
    *
    * @param {string} path
-   * @param {{etag?: string | null, signal?: AbortSignal}} options
+   * @param {{etag?: string | null, signal: AbortSignal}} options
    */
   async function listRequest(path, options) {
     const kept = warmedReads.get(path);
@@ -2908,7 +2906,20 @@ export function createPullsController(deps, options = {}) {
         return kept.response;
       }
     }
-    return deps.request("GET", path, options);
+    return readList(path, options);
+  }
+
+  /**
+   * Ordinary catalog windows, including speculative reads, share one bounded policy.
+   * Detail reads that intentionally wait for server work have their own contract.
+   * @param {string} path
+   * @param {{etag?: string | null, signal: AbortSignal}} options
+   */
+  function readList(path, options) {
+    return requests.readMetadata(
+      (signal) => deps.request("GET", path, { ...options, signal }),
+      options.signal,
+    );
   }
 
   /**
@@ -2933,7 +2944,7 @@ export function createPullsController(deps, options = {}) {
     const controller = new AbortController();
     revealRead = controller;
     const get = async (/** @type {string} */ path) => {
-      const response = await deps.request("GET", path, { signal: controller.signal });
+      const response = await readList(path, { signal: controller.signal });
       if (disposed || controller.signal.aborted) {
         throw new Error("superseded");
       }
@@ -4455,6 +4466,7 @@ async function request(perf, method, route, options) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullsPanel(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const nav = ctx.pullsNav;
   if (nav === undefined) {
     throw new Error("metabrowser github plugin: the Pulls panel needs its host");
@@ -4905,6 +4917,7 @@ export function mountPullsPanel(container, ctx, mb) {
       const ask = (method, route, options) =>
         request(mb.perf, method, route, { ...options, signal: options.signal ?? signal });
       tree = mountFileTree({
+        requests,
         decorateExternalLink: mb.decorateExternalLink,
         number,
         autoExpandFiles: AUTO_EXPAND_FILES,
@@ -4926,10 +4939,10 @@ export function mountPullsPanel(container, ctx, mb) {
               id: `github-stack-files-${stack}`,
               list: createStackFileList(
                 {
+                  requests,
                   request: ask,
                   rows: comparisonRows,
                   now: () => Date.now(),
-                  metadataTimeoutMs: CORE_VISIBLE_TIMEOUT_MS,
                 },
                 stack,
                 `Changed files of ${stackLabel(stack)}`,
@@ -6267,6 +6280,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      requests,
       request: (method, route, options) =>
         request(mb.perf, method, route, {
           ...options,
@@ -6456,9 +6470,13 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createStackLines({
           read: (number, readSignal) =>
-            request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            requests.readMetadata(
+              (signal) =>
+                request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
+                  signal,
+                }),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
@@ -6477,9 +6495,18 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createRowLines({
           read: (numbers, readSignal) =>
-            request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            requests.readMetadata(
+              (signal) =>
+                request(
+                  mb.perf,
+                  "GET",
+                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
+                  {
+                    signal,
+                  },
+                ),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
@@ -6498,6 +6525,7 @@ export function mountPullsPanel(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           read: (numbers, readSignal) =>
             request(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
@@ -6848,6 +6876,7 @@ export function mountPullsPanel(container, ctx, mb) {
     },
     nav.shown,
     nav.refreshAhead === true,
+    requests,
   );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);

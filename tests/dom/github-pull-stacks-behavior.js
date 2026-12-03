@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -7,7 +8,7 @@ const { pathToFileURL } = require("node:url");
       pathToFileURL(
         path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pull-stacks.js"),
       ).href
-    );
+    ).then(withOperationalRequests);
   const identity = { source: "https://github.com/octo/demo", reader: "gh:octo-reader" };
   const cached = {
     ...identity,
@@ -117,9 +118,7 @@ const { pathToFileURL } = require("node:url");
   const second = controller.watch(() => {});
   assert.equal(calls.length, 1, "two consumers share one read");
   const settle = async () => {
-    for (let i = 0; i < 12; i += 1) {
-      await Promise.resolve();
-    }
+    await new Promise((resolve) => setImmediate(resolve));
   };
   pending.shift()({ status: 200, body: cached, etag: "v1" });
   await settle();
