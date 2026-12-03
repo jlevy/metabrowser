@@ -137,6 +137,13 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
         assert result[context]["meaningfulInset"], result[context]
         assert result[context]["balanced"], result[context]
 
+    assert result["narrowOpenPanel"] == {
+        "contained": True,
+        "truncated": True,
+        "actionHit": True,
+        "fullName": True,
+    }
+
     # The working tree's page: the folder's own profile, the live files, and the selector.
     tree = result["workingTree"]
     # The row says it shows the working tree, then the branch it is on (mb-cxpq).

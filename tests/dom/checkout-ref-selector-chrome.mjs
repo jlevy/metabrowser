@@ -654,6 +654,7 @@ async function observedHeadNames() {
     ),
   );
   const names = [];
+  const longBranch = `feature/${"long-branch-name".repeat(12)}`;
   // The initial HEAD watch can be in flight and headChanged(true) deliberately lets
   // it finish. Keep replay active until the label actually reflects each response.
   await chrome.evaluate(`(() => {
@@ -667,20 +668,25 @@ async function observedHeadNames() {
       return fixture.original(route, options);
     };
   })()`);
+  async function showHead(listing) {
+    const { head_name: branch, head_commit: commit } = listing.working_tree;
+    const ref = branch ?? commit.slice(0, 7);
+    await chrome.evaluate(`window.__checkoutHeadFixture.listing = ${JSON.stringify(listing)}`);
+    await chrome.waitFor(`(async () => {
+      await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
+      return ${SELECTOR}.querySelector(".source-ref-selector-label")
+        ?.textContent.trim().endsWith(${JSON.stringify(ref)});
+    })()`);
+  }
   try {
     for (const response of [recording.working_tree_moved, recording.working_tree_detached]) {
-      const { head_name: branch, head_commit: commit } = response.body.working_tree;
-      const ref = branch ?? commit.slice(0, 7);
-      await chrome.evaluate(
-        `window.__checkoutHeadFixture.listing = ${JSON.stringify(response.body)}`,
-      );
-      await chrome.waitFor(`(async () => {
-        await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
-        return ${SELECTOR}.querySelector(".source-ref-selector-label")
-          ?.textContent.trim().endsWith(${JSON.stringify(ref)});
-      })()`);
+      await showHead(response.body);
       names.push(await chooserName());
     }
+    const moved = recording.working_tree_moved.body;
+    await showHead({ ...moved, working_tree: { ...moved.working_tree, head_name: longBranch } });
+    const narrowOpenPanel = await openLongRefPanel(longBranch);
+    return { names, narrowOpenPanel };
   } finally {
     await chrome.evaluate(`(async () => {
       window.fetch = window.__checkoutHeadFixture.original;
@@ -688,7 +694,40 @@ async function observedHeadNames() {
       await window.MetabrowserSourceRefSelector.mounted().headChanged(true);
     })()`);
   }
-  return names;
+}
+
+async function openLongRefPanel(longBranch) {
+  const before = await chrome.evaluate(`(() => {
+    const pane = document.querySelector(".tree-pane");
+    const previous = pane.style.cssText;
+    pane.style.width = pane.style.maxWidth = "240px";
+    return previous;
+  })()`);
+  try {
+    await openPanel();
+    const layout = await chrome.evaluate(`(() => {
+      const summary = document.querySelector(".source-ref-selector-current");
+      const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+      const name = chip.querySelector(".git-ref-label");
+      const box = chip.getBoundingClientRect();
+      const bounds = summary.getBoundingClientRect();
+      const branch = ${JSON.stringify(longBranch)};
+      return {
+        contained: box.left >= bounds.left && box.right <= bounds.right,
+        truncated: name.scrollWidth > name.clientWidth,
+        actionHit: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === chip,
+        fullName: chip.getAttribute("aria-label") === "Actions for " + branch &&
+          JSON.parse(chip.dataset.refMenu).name === branch,
+      };
+    })()`);
+    await capture("working-tree-long-branch-panel");
+    return layout;
+  } finally {
+    await closePanel();
+    await chrome.evaluate(
+      `document.querySelector(".tree-pane").style.cssText = ${JSON.stringify(before)}; true`,
+    );
+  }
 }
 
 async function pressKey(key, code, virtualKey) {
@@ -780,7 +819,9 @@ try {
   // 1. The working tree's page.
   result.workingTreeLoadMs = await load("/view/README.md");
   result.names.workingTree = await chooserName();
-  result.names.observedHeads = await observedHeadNames();
+  const observedHeads = await observedHeadNames();
+  result.names.observedHeads = observedHeads.names;
+  result.narrowOpenPanel = observedHeads.narrowOpenPanel;
   takeDataRequests();
   result.workingTree = await chrome.evaluate(PAGE);
   result.workingTreeLayout = await sampledLayout();

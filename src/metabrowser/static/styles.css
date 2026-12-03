@@ -3262,6 +3262,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   white-space: nowrap;
 }
 .source-ref-selector-current > .git-ref {
+  flex-shrink: 1;
   min-width: 0;
 }
 .source-ref-selector-pull-number {
