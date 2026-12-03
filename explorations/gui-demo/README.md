@@ -94,6 +94,8 @@ uv --config-file uv.toml run --frozen python explorations/gui-demo/profile_metab
 
 Point `GUI_DEMO_METAB` at another worktree’s `.venv/bin/metab` to film a fix before it
 merges, and never edit the worktree a running take serves.
+If cold imports or the first inventory on an external disk exceed 60 seconds, set
+`METABROWSER_GUI_DEMO_STARTUP_TIMEOUT=300` to give the server five minutes to start.
 
 ## Layout
 

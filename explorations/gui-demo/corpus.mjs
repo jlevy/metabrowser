@@ -25,7 +25,7 @@
 //   what the setup run fetched and nothing on screen depends on the network that day; the
 //   product then says, on each pull request, that it could not refresh it (gui-demo's
 //   README, "What Changes the Brief").
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -107,12 +107,19 @@ const KEPT_CACHE = path.join(OUT, "kept-cache");
 /** The corpus's `origin`, which is what gives a served checkout its Pulls tab. */
 export const CORPUS_ORIGIN = "https://github.com/jlevy/metabrowser.git";
 
-// How long the server may take to listen and finish its first inventory of the corpus.
-// It took 1.5 to 4 s on a 10-core Mac at a load average of 14 to 17 (2026-11-30).
-const SERVER_READY_MS = 60000;
-// How long `metab --version` may take: 0.8 to 1.6 s here at a load average of 12
-// (2026-12-01), most of it Python starting and Git describing the checkout.
-const VERSION_BOUND_MS = 30000;
+// Both operations import the app from the demo checkout. A cold external disk can
+// spend over a minute on imports alone, before the server can answer a progress poll.
+const STARTUP_TIMEOUT_SECONDS = Number(process.env.METABROWSER_GUI_DEMO_STARTUP_TIMEOUT ?? 60);
+if (
+  !Number.isSafeInteger(STARTUP_TIMEOUT_SECONDS) ||
+  STARTUP_TIMEOUT_SECONDS <= 0 ||
+  STARTUP_TIMEOUT_SECONDS > 2147483
+) {
+  throw new Error(
+    "METABROWSER_GUI_DEMO_STARTUP_TIMEOUT must be a positive integer in seconds, up to 2147483",
+  );
+}
+const SERVER_READY_MS = STARTUP_TIMEOUT_SECONDS * 1000;
 // How long a stopped server is given to exit after SIGTERM before SIGKILL.
 const SERVER_EXIT_MS = 5000;
 const POLL_MS = 100;
@@ -121,8 +128,8 @@ const POLL_MS = 100;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @param {string[]} args @param {string} [cwd] */
-function git(args, cwd) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 120000 }).trim();
+function git(args, cwd, timeout = 120000) {
+  return execFileSync("git", args, { cwd, encoding: "utf8", timeout }).trim();
 }
 
 /**
@@ -136,17 +143,37 @@ export function buildCorpus() {
   const source = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], REPO);
   const commit = git(["rev-parse", "HEAD^{commit}"], REPO);
   if (fs.existsSync(path.join(CORPUS, ".git"))) {
-    if (git(["rev-parse", "HEAD"], CORPUS) === commit) {
+    // An earlier interrupted build can have an unborn HEAD. Only a missing revision is
+    // a cache miss; surface an unreadable or damaged repository.
+    const held = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+      cwd: CORPUS,
+      encoding: "utf8",
+      timeout: 120000,
+    });
+    if (held.error || (held.status !== 0 && held.status !== 1)) {
+      throw held.error ?? new Error(held.stderr || "could not read the demo corpus HEAD");
+    }
+    if (held.stdout.trim() === commit) {
       return { path: CORPUS, commit, created: false };
     }
-    fs.rmSync(CORPUS, { force: true, recursive: true });
+  } else if (fs.existsSync(CORPUS) && fs.readdirSync(CORPUS).length > 0) {
+    throw new Error(`the demo corpus path already contains files: ${CORPUS}`);
   }
   fs.mkdirSync(path.dirname(CORPUS), { recursive: true });
-  git(["init", "--quiet", "--initial-branch=main", CORPUS]);
-  git(["fetch", "--quiet", "--no-tags", source, commit], CORPUS);
-  git(["checkout", "--quiet", "-B", "main", "FETCH_HEAD"], CORPUS);
-  git(["remote", "add", "origin", CORPUS_ORIGIN], CORPUS);
-  stampCommitTimes();
+  const staging = fs.mkdtempSync(`${CORPUS}.building-`);
+  try {
+    git(["init", "--quiet", "--initial-branch=main", staging]);
+    // These operations copy only local history. A full checkout on an external disk
+    // can take several minutes; an arbitrary deadline discards all of that work.
+    git(["fetch", "--quiet", "--no-tags", source, commit], staging, 0);
+    git(["checkout", "--quiet", "-B", "main", "FETCH_HEAD"], staging, 0);
+    git(["remote", "add", "origin", CORPUS_ORIGIN], staging);
+    stampCommitTimes(staging);
+    fs.rmSync(CORPUS, { force: true, recursive: true });
+    fs.renameSync(staging, CORPUS);
+  } finally {
+    fs.rmSync(staging, { force: true, recursive: true });
+  }
   return { path: CORPUS, commit, created: true };
 }
 
@@ -155,12 +182,13 @@ export function buildCorpus() {
  * folder the newest time among its entries, deepest first. One walk of the first-parent
  * history, as fdu's examples/fdu/commit-mtimes.py dates its own corpus; a path that
  * arrived only through a merge is dated by that merge.
+ * @param {string} directory
  */
-function stampCommitTimes() {
+function stampCommitTimes(directory) {
   const log = execFileSync(
     "git",
     ["log", "--format=%x00%ct", "--name-only", "--first-parent", "-m", "--no-renames", "-z"],
-    { cwd: CORPUS, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 120000 },
+    { cwd: directory, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
   );
   /** @type {Map<string, number>} */
   const times = new Map();
@@ -183,12 +211,12 @@ function stampCommitTimes() {
   }
   /** @type {Map<string, number>} */
   const folders = new Map();
-  for (const file of git(["ls-files", "-z"], CORPUS).split("\0").filter(Boolean)) {
+  for (const file of git(["ls-files", "-z"], directory).split("\0").filter(Boolean)) {
     const time = times.get(file);
     if (time === undefined) {
       continue;
     }
-    fs.lutimesSync(path.join(CORPUS, file), time, time);
+    fs.lutimesSync(path.join(directory, file), time, time);
     for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
       folders.set(folder, Math.max(folders.get(folder) ?? 0, time));
       if (folder === ".") {
@@ -201,7 +229,7 @@ function stampCommitTimes() {
   );
   for (const folder of deepestFirst) {
     const time = /** @type {number} */ (folders.get(folder));
-    fs.utimesSync(path.join(CORPUS, folder), time, time);
+    fs.utimesSync(path.join(directory, folder), time, time);
   }
 }
 
@@ -380,7 +408,7 @@ export async function startServer({ github }) {
     }
     server.version = execFileSync(METAB, ["--version"], {
       encoding: "utf8",
-      timeout: VERSION_BOUND_MS,
+      timeout: SERVER_READY_MS,
     }).trim();
   } catch (error) {
     await server.stop();

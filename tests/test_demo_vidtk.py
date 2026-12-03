@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.required_tools import require_node
+from tests.required_tools import require_git, require_node
 
 
 @pytest.mark.parametrize("override", [False, True], ids=["submodule", "override"])
@@ -40,3 +40,61 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
     )
     assert result.returncode == 17, result.stderr
     assert json.loads(result.stdout) == ["guide", "two words"]
+
+
+def test_demo_corpus_recovers_unborn_checkout_and_dates_files(tmp_path: Path) -> None:
+    require_node()
+    git = require_git()
+    source = tmp_path / "repo"
+    adapter = source / "explorations" / "gui-demo"
+    adapter.mkdir(parents=True)
+    shutil.copyfile(
+        Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "corpus.mjs",
+        adapter / "corpus.mjs",
+    )
+    stamp = 1_000_000_000
+    demo_home = tmp_path / "home"
+    corpus = demo_home / "src" / "metabrowser"
+    corpus.mkdir(parents=True)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": f"{stamp} +0000",
+        "GIT_COMMITTER_DATE": f"{stamp} +0000",
+        "METABROWSER_GUI_DEMO_HOME": str(demo_home),
+    }
+
+    def run_git(repo: Path, *args: str) -> str:
+        return subprocess.run(
+            [git, *args], cwd=repo, env=env, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    run_git(corpus, "init", "--initial-branch=main")
+    run_git(source, "init", "--initial-branch=main")
+    run_git(source, "add", ".")
+    run_git(
+        source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "demo"
+    )
+    run_git(source, "branch", "private-work")
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            'import {buildCorpus} from "./explorations/gui-demo/corpus.mjs"; '
+            "console.log(JSON.stringify([buildCorpus(), buildCorpus()]));",
+        ],
+        cwd=source,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    first, second = json.loads(result.stdout)
+    assert first == {
+        "path": str(corpus),
+        "commit": run_git(source, "rev-parse", "HEAD"),
+        "created": True,
+    }
+    assert second == {**first, "created": False}
+    assert run_git(corpus, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+    assert int((corpus / "explorations" / "gui-demo" / "corpus.mjs").stat().st_mtime) == stamp
