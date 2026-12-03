@@ -1,12 +1,12 @@
 # Metabrowser for macOS
 
 **Status:** Alpha preview, built from source.
-[The installation guide](../../docs/installation.md) says what is released.
+[The installation guide](../../docs/guide-installation.md) says what is released.
 
 This folder is the native macOS app: an AppKit and `WKWebView` shell that finds a
 command-line install of `metab` and runs one server per folder or GitHub repository it
 opens. This README is for building, testing, and releasing it.
-[Using the app](../../docs/macos-app.md) is the user guide, and
+[Using the app](../../docs/guide-macos-app.md) is the user guide, and
 [the app’s architecture](../../docs/project/architecture/arch-macos-app.md) describes
 how it works.
 
@@ -18,7 +18,7 @@ an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app acce
 oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
 Select it in Settings > Setup > Choose metab… or launch the app with
 `open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
-minimum. [Installation](../../docs/installation.md) covers both routes.
+minimum. [Installation](../../docs/guide-installation.md) covers both routes.
 
 From the repository root (each target delegates to `apps/macos/Makefile`, whose header
 documents it, and prints a skip message on systems other than macOS):
@@ -366,11 +366,11 @@ In this order. The owner’s approvals, O7, come at steps 1, 3, and 8, and O8 is
    notes. The owner approves that exact SHA.
 
 2. **The tag.** The agent creates `macos-v$V` on GitHub at `RELEASE_COMMIT`, as
-   [macOS App Releases](../../docs/publishing.md#macos-app-releases) describes, never by
-   pushing it from a clone.
+   [macOS App Releases](../../docs/dev-publishing.md#macos-app-releases) describes,
+   never by pushing it from a clone.
    The tag is permanent from then on: a failure that needs a change is released under
    the next version, and a transient one is retried at the same tag
-   ([Failure Handling](../../docs/publishing.md#failure-handling)).
+   ([Failure Handling](../../docs/dev-publishing.md#failure-handling)).
 
 3. **The go-ahead, O7 (Owner).** At the build Mac, at a checkout of `RELEASE_COMMIT`,
    the owner unlocks the release keychain, typing its password at the prompt:
@@ -506,7 +506,7 @@ job only for a `v` tag, the Python package’s. No workflow builds, signs, or dr
 release yet; that job is
 [planned](../../docs/project/architecture/arch-macos-app.md#planned).
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
-privacy prompts, is in [the user guide](../../docs/macos-app.md).
+privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
 
 ### The Checks
 
@@ -552,7 +552,7 @@ app version. Use the [0.1.0 draft](release-notes/0.1.0.md) as the first-release 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
 requires. Group user-facing changes as described in
-[Release Notes](../../docs/publishing.md#release-notes), then give the checksum and
+[Release Notes](../../docs/dev-publishing.md#release-notes), then give the checksum and
 release-asset verification commands.
 Link the same-product comparison, or the tag’s source for the first release.
 

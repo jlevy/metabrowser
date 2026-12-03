@@ -45,7 +45,7 @@ and read projection for one root.
   file.
 
 How long a walk takes depends on the tree and the filesystem, slower on network mounts;
-[Scale Benchmark](../../scale-benchmark.md) measures it on synthetic trees.
+[Scale Benchmark](../../benchmark-scale.md) measures it on synthetic trees.
 
 ## The Watcher
 
@@ -221,7 +221,7 @@ The right-hand column is the cost of putting the operation on the per-entry path
 | `native_inventory_path`, nothing to unescape | 0.14 us | 42 ms |
 
 Two design constraints follow from the
-[per-entry rule](../../engine-performance-model.md#the-per-entry-rule):
+[per-entry rule](../../arch-engine-performance-model.md#the-per-entry-rule):
 
 - **The walker yields the retained record.** A contract entry per discovered entry would
   add a construction and two validations per entry.
@@ -269,9 +269,9 @@ it.
 
 - [Inventory Provider Contract](arch-inventory-provider.md): what this engine implements
 - [Live Delivery](arch-live-delivery.md): what consumes its changes
-- [Engine Performance Model](../../engine-performance-model.md): how these costs are
-  measured
-- [Scale Benchmark](../../scale-benchmark.md): the end-to-end scan and serving benchmark
+- [Engine Performance Model](../../arch-engine-performance-model.md): how these costs
+  are measured
+- [Scale Benchmark](../../benchmark-scale.md): the end-to-end scan and serving benchmark
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

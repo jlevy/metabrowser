@@ -22,7 +22,7 @@ Every derived alias and fallback described here — `type_tallies`, the `type_to
 and SDK parameter, `ROLLUP_FILE_TYPE_NAMED_LIMIT`, `ROLLUP_FILE_TYPE_RAW_LIMIT`, the
 `file-type-taxonomy-compat-v1` settings projection, and the `categories` and
 `categoryForFile` SDK aliases — has been removed rather than deferred.
-[Compatibility and Legacy Code](../../../development.md#compatibility-and-legacy-code)
+[Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code)
 now forbids adding a compatibility layer without a named consumer that cannot be updated
 in the same commit.
 
@@ -1087,12 +1087,12 @@ mergeable bounded summary separately; do not label an approximate top list as ex
 
 ### Documentation
 
-- Update `docs/architecture.md` with registry ownership, parsing boundary, portable
-  classification, and breakdown conservation.
+- Update `docs/metabrowser-architecture.md` with registry ownership, parsing boundary,
+  portable classification, and breakdown conservation.
 - Update `docs/design-system.md` with dynamic group order, singleton disclosures,
   special-parent children, icons, color identity, and cap behavior.
-- Update `docs/plugins.md` and SDK types with registry metadata and additive file-type
-  helpers.
+- Update `docs/plugin-sdk-reference.md` and SDK types with registry metadata and
+  additive file-type helpers.
 - Add a normative registry and interchange-format reference in this repository; other
   design and SDK documents link to it rather than duplicating the full seed list or
   schema.
@@ -1394,7 +1394,7 @@ Metabrowser.
 - [Implemented semantic family plan](../done/plan-2026-08-13-semantic-file-type-families.md)
 - [Folder Overview and Files summary plan](../done/plan-2026-08-12-directory-file-type-summary.md)
 - [Metabrowser design system](../../../design-system.md)
-- [Metabrowser architecture](../../../architecture.md)
+- [Metabrowser architecture](../../../metabrowser-architecture.md)
 - [fdu file-type registry](https://github.com/jlevy/fdu/blob/main/crates/fdu/rules/file-types.toml)
 - [fdu design principles](https://github.com/jlevy/fdu/blob/main/docs/project/architecture/fdu-design-principles.md)
 - [fdu rollup engine research](https://github.com/jlevy/fdu/blob/main/docs/project/research/research-2026-08-06-file-rollup-engine.md)

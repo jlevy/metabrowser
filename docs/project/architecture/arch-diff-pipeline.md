@@ -13,7 +13,8 @@ and anchoring a patch file to a repository, in the
 [File Diff Format v1](file-diff-format/file-diff-format.md) defines what a comparison
 document is. This document covers where documents come from, how much of one is sent and
 drawn at a time, what is kept, and the rendered view of a Markdown, YAML, or JSON
-change.
+change. The [Diff Interface](arch-plugin-diff-interface.md) covers the change summaries,
+file bars, and comparison controls that use the format.
 
 ## Three Stages
 
@@ -212,14 +213,14 @@ last hunk.
 start by counting newlines rather than splitting the side; the route reads the side
 within `MAX_LINES_SIDE_BYTES` (`builtin_plugins/diff/sidekick.py`), through the store’s
 shared readers or a folder’s `cat-file`, and an answer carries at most
-`MAX_LINES_ANSWER_BYTES` of line text, keeping the lines nearest the line it was asked
-from, and one longer line whole.
+`DIFF_LINE_ANSWER_MAX_BYTES` of line text, keeping the lines nearest the line it was
+asked from, and one longer line whole.
 A side the hunks do not number as its bytes, or cannot be read, is refused with 409 and
 a `code`: a deleted file’s, which has no new side (`no_side`), not a file’s text
 (`not_text`), past the bound (`blob_too_large`), or converted by a textconv driver in a
 folder (`textconv`), whose hunks number the conversion’s lines.
-`view=lines&whole=1` reads from the first line for Full source, using the single
-answer’s line and byte bounds.
+`view=lines&whole=1` reads from the first line for Full source, using
+`DIFF_FULL_SOURCE_MAX_LINES` and the same byte bound.
 The client compares the returned line count with the file’s total before it draws the
 result as Full. It keeps the excerpt if the file exceeds either bound.
 `cli-api-diff-lines.tryscript.md` pins both reads.
@@ -278,7 +279,7 @@ memory, can be computed again:
   request’s page reads for the document rather than for one page, keyed by the
   comparison’s route and bounded by `KEPT_COMPARISON_CHARS`, so a revisit draws its Diff
   summary and mounts Changes with no request; see
-  [The Comparison Keep](arch-github-pull-requests.md#the-comparison-keep).
+  [The Comparison Keep](arch-plugin-github.md#the-comparison-keep).
 
 A refusal is never kept, since a fetch can answer it.
 
@@ -445,7 +446,7 @@ either, saying which in the answer’s `view`.
   A link to a heading draws every chunk through the one that holds it before it scrolls,
   so the rows above the target stand at their own heights; `beforeprint` draws the rest.
   Find in page and Select All reach only the chunks drawn, as the
-  [large-content rules](../../large-content-rendering.md) record.
+  [large-content rules](../../arch-large-content-rendering.md) record.
 - **The reader’s place:** a Markdown file’s rows, to the diff’s place-keeping
   (`drawnRows` in `diff-view.js`), are its blocks in the page’s order, those inside an
   open fold among them, so the block at the pane’s top is the place wherever it is.
@@ -506,7 +507,7 @@ can map changes to what it draws.
 - [General diff rendering plan](../specs/active/plan-2026-08-17-general-diff-rendering.md),
   the design history of this pipeline
 - [File patch formats](../research/archive/research-2026-08-19-file-patch-formats.md)
-- [Rendering large content](../../large-content-rendering.md)
+- [Rendering large content](../../arch-large-content-rendering.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

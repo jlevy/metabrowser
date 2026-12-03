@@ -316,7 +316,7 @@ verified guarantee, and is flagged for verification above.
 - [fdu](https://github.com/jlevy/fdu) (standalone Rust file-rollup engine; first
   candidate for a native wheel)
 - Prior research: `research-2026-08-06-file-rollup-engine.md` (native engine decision),
-  `docs/architecture.md`, `docs/plugins.md` (plugin model)
+  `docs/metabrowser-architecture.md`, `docs/plugin-sdk-reference.md` (plugin model)
 
 ## 2026-11-08 Addendum: macOS-First Revision
 

@@ -29,7 +29,7 @@ Commands, run as ``python -m devtools.changelog <command>``:
   ``main`` that the last release lacks.
 - ``assemble`` writes every fragment's entries at the top of the Unreleased section, above
   the entries already there, and deletes the fragments. The release checklist in
-  ``docs/publishing.md`` runs it before tagging.
+  ``docs/dev-publishing.md`` runs it before tagging.
 
 Assembly orders fragments newest first. A fragment's time is that of the newest commit on
 ``HEAD``'s first-parent history that added it, which on ``main`` is the merge that landed

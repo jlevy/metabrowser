@@ -108,7 +108,7 @@ log = logging.getLogger(__name__)
 # open pulls): 90 ``200``s with ``updated_at`` unmoved, from
 # ``base.repo.open_issues_count`` (56), ``pushed_at`` (40), and ``mergeable`` (20), where
 # the issue answered ``304`` all 90 times.
-# See docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md.
+# See docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md.
 LIST_PROBE_S: Final = 10.0
 # The shortest gap the server keeps between two probes of one repository, however many
 # tabs ask. Below LIST_PROBE_S by the second ``PROBE_FLOOR_S`` leaves the record probe, so

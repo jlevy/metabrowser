@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The WebKit measurement gate: the large-content cases of docs/large-content-rendering.md,
+// The WebKit measurement gate: the large-content cases of docs/arch-large-content-rendering.md,
 // run in back-to-back pairs in Chrome and in the app's WKWebView on one machine.
 //
 //   make macos-webkit-gate                               # every case, 5 pairs
@@ -503,7 +503,7 @@ async function writeCorpora(directory, treemap = null) {
       512 * KIB,
     ),
     "print-check.md": Buffer.from(
-      `# Print check\n\n${(await trackedText("docs/large-content-rendering.md")).slice(0, 6000)}\n`,
+      `# Print check\n\n${(await trackedText("docs/arch-large-content-rendering.md")).slice(0, 6000)}\n`,
     ),
     "folder/inside.txt": Buffer.from("A file inside a folder, for the drop check.\n"),
   };

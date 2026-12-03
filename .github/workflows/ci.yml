@@ -2,7 +2,7 @@ name: CI
 
 # The suite as parallel jobs with one verdict, ci-ok. The design, and why each check
 # runs where it does, is docs/project/specs/active/plan-2026-11-16-fast-ci.md, and the
-# testing guide (docs/e2e-testing.md, "CI Jobs") says how to add a shard. A job's
+# testing guide (docs/dev-e2e-testing.md, "CI Jobs") says how to add a shard. A job's
 # timeout-minutes is about 1.5 times its measured 90th percentile, with the measurement
 # beside it. The testing guide covers time limits and shard balance. `make ci-report`
 # takes the times again. devtools/check_ci.py, in
@@ -514,7 +514,7 @@ jobs:
 
   demo:
     # The demo scenarios checked offline through vidtk, and the packages vidtk runs
-    # audited (docs/development.md, "Demo Videos"). The one job that checks out the vidtk
+    # audited (docs/dev-workflow.md, "Demo Videos"). The one job that checks out the vidtk
     # submodule: no other job runs vidtk. It needs Node and no Python.
     runs-on: ubuntu-latest
     # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took

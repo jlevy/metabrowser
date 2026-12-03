@@ -18,7 +18,7 @@ Metabrowser shows each file on its own: a person record opens as a Markdown docu
 and nothing shows the 577 people as one table.
 
 The tabular data plan
-([plan-2026-11-19-tabular-data-and-live-sqlite.md](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md))
+([plan-2026-11-19-tabular-data-and-live-sqlite.md](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md))
 left this as an open question: “Should a directory of SoftSchema records sharing one
 contract open as one table, as a knowledge base’s folders would?
 The protocol supports it; the open question is the kind rule and the cost of reading
@@ -425,7 +425,7 @@ Timing scripts ran each reader over the same file list in one process.
   [ptc2026-md](https://github.com/jlevy/ptc2026-md): the surveyed knowledge bases
 - [Paraverse](https://github.com/jlevy/paraverse): `db/src/paraverse_graph/` and
   `docs/project/specs/done/plan-2026-10-24-kb-browser.md`
-- [Tabular data plan](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md),
+- [Tabular data plan](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md),
   Open Questions
 - [Object data model plan](../specs/active/plan-2026-11-14-object-data-model-and-views.md)
 - [Plugin System](../architecture/arch-plugin-system.md) and

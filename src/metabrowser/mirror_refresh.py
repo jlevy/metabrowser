@@ -158,7 +158,7 @@ ELSEWHERE_WAIT_S: Final = GIT_ACQUISITION_TIMEOUT_S
 #
 # What these measurements do not cover, which the update-cadence plan keeps open as "Both
 # measured again on an idle machine"
-# (``docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md``): an idle
+# (``docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md``): an idle
 # machine; a ``file://`` origin; and a private repository, whose probe runs the provider's
 # credential helper each time.
 STORE_PROBE_S: Final = 5.0

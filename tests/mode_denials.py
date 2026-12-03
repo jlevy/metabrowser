@@ -6,7 +6,7 @@ root the write succeeds and the test fails on a refusal that never came, which s
 nothing about the product; the tests that ask here failed so in a cloud container whose
 shell is root (2026-11-26), and passed there as an ordinary user of a user namespace.
 CI runs as an ordinary user and runs them, so strict mode fails the skip there
-(``docs/e2e-testing.md``, "Skips").
+(``docs/dev-e2e-testing.md``, "Skips").
 
 A test calls :func:`require_mode_denials` before it stages the refusal, as
 ``tests/ipv6_loopback.py``'s tests ask for an IPv6 loopback.

@@ -5,7 +5,7 @@ the database or its log, create or delete a file beside it, roll back another pr
 journal, or take a lock that can refuse the owner's commit.
 `explorations/sqlite-guest-reads/README.md` records the measurements every rule here
 rests on, and the plan's access table
-(`docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md`, "Choosing
+(`docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md`, "Choosing
 how to open") is what :func:`choose` implements, row for row.
 
 Every connection made here runs in a reader process (:mod:`metabrowser.sqlite_readers`),

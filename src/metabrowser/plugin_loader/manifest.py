@@ -41,7 +41,7 @@ from metabrowser.keymap import view_key_error
 # Bump this only when the contract actually breaks, and update every
 # built-in manifest in the same commit. The host ships no shims for older
 # values: an external plugin is expected to update and declare it. See
-# docs/development.md "Compatibility and Legacy Code".
+# docs/dev-workflow.md "Compatibility and Legacy Code".
 PLUGIN_SDK_VERSION = "0.8"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
