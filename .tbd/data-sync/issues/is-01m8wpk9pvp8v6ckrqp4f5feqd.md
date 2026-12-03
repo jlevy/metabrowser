@@ -5,7 +5,7 @@ title: Prepare source-pinned hosted CLI make verify without local disk growth
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -24,7 +24,7 @@ parent_id: is-01m8s3chqd6ywj42jg434p2gnj
 hold: null
 hold_until: null
 created_at: 2026-12-03T00:59:15.034Z
-updated_at: 2026-12-03T02:28:57.900Z
+updated_at: 2026-12-03T02:29:24.252Z
 started_at: 2026-12-03T00:59:33.197Z
 ---
 Prepare an isolated branch-only GitHub Actions verifier for a settled full CLI source SHA. Reuse current CI action, uv, Node, and official Ubuntu/Chrome bootstrap; keep the token read-only, the performance campaign on a separate runner, and product workflows untouched. The initial publication must remain inert until the release owner supplies the settled source pin. Preserve source/workflow/run identity, full make verify output, result, and artifact digests. No tag, release, or production restart.
@@ -41,4 +41,10 @@ When the release owner supplies the settled full SHA, confirm the pinned bootstr
 
 Preparation is ready and deliberately held pending the parent's final release source. Performance campaign stays on its independent branch/runner.
 
-First exact run 47016841980 failed in test-parallel with 105 path expectation failures and 11,270 passes. The diagnostic runner put TMPDIR underneath its own HOME, so documented path display shortened it to ~/work/_temp while absolute-path fixtures expected a location outside home. All failures were examined. Two representative unchanged tests failed under home and both passed outside home. Failed evidence archive SHA-256 49d1b2360c635e77b4cd57cd38ced3221ac4a212ccaea19c8c99bbf3b2d10324. Diagnostic-only driver 53b754d18b83879e99e8b0b71f993718bda4c8e3 creates owned /tmp scratch outside home and runs unchanged stock make verify on exact 541f4ddb; rerun 47019914457 is active. No production or publish workflow edits.
+The release owner supplied final landed source 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7; GitHub's main ref matched it before dispatch. Diagnostic commit 0490061df6e25feaaa29d5f9a676b012e9e34eec changed only the source marker and launched https://github.com/jlevy/metabrowser/actions/runs/47016841980. Bootstrap and full lint passed. The parallel test tier then reported 105 failed, 11270 passed, 84 skipped, 1 xfailed in 726.61s. Later verify tiers did not run. The source remained exact and clean. Uploaded evidence artifact 15676888523 was downloaded durably and both archive digest and internal SHA256SUMS verified; archive SHA256 is 49d1b2360c635e77b4cd57cd38ced3221ac4a212ccaea19c8c99bbf3b2d10324.
+
+The diagnostic driver placed TMPDIR under RUNNER_TEMP, inside Linux HOME, making displayed paths home-relative rather than the absolute fixture expectations. Reviewed all 105 failure sections: 97 show home-abbreviated assertions directly; the remaining eight are identity/header/progress path assertions with abbreviated output. No independent failure signature was found. Two representative unchanged present/checkout tests reproduced two failures inside HOME (4.32s), then two passes outside HOME (3.41s), using the existing local environment. Test and relevant present/home source files are identical between this prepared checkout and the selected release source. The KPress .venv setup concern did not occur.
+
+With explicit release-owner direction, diagnostic-only commit 53b754d18b83879e99e8b0b71f993718bda4c8e3 now allocates TMPDIR with mktemp under /tmp, outside HOME, preserving upload storage and the unchanged exact source pin. All shell blocks, YAML, check_ci and diff checks passed. Corrected full stock make verify is running at https://github.com/jlevy/metabrowser/actions/runs/47019914457. No product, tests, publishing workflow, tag, release or user preview changed.
+
+Durable ignored evidence is under .bench/cli-release-verify/541f4ddb73fc014fc868f09ecffc21ec10d5b3e7/ in the author workspace. The first failed run, archive, digest, complete log, manifest and representative probes are preserved; the corrected run has its own run-47019914457 subdirectory. Final verdict remains pending.
