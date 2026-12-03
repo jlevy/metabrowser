@@ -35,8 +35,9 @@ jobs:
           candidate="$(cat .github/origin-refresh-candidate)"
           test "$(git rev-parse "$candidate^{commit}")" = "$candidate"
           task="$RUNNER_TEMP/origin-chooser"
-          mkdir -p "$task"/{tmp,uv,cargo,npm,cache} .bench/origin-validation
-          export TMPDIR="$task/tmp" UV_CACHE_DIR="$task/uv" CARGO_TARGET_DIR="$task/cargo"
+          # Match CI's fixture paths outside HOME; display paths under HOME use '~'.
+          mkdir -p "$task"/{uv,cargo,npm,cache} "/tmp/origin-chooser-$GITHUB_RUN_ID" .bench/origin-validation
+          export TMPDIR="/tmp/origin-chooser-$GITHUB_RUN_ID" UV_CACHE_DIR="$task/uv" CARGO_TARGET_DIR="$task/cargo"
           export NPM_CONFIG_CACHE="$task/npm" XDG_CACHE_HOME="$task/cache"
           export PYTEST_ADDOPTS='-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1'
           printf 'candidate=%s\ndriver=%s\n' "$candidate" "$(git rev-parse HEAD)" > .bench/origin-validation/source.txt
@@ -48,7 +49,7 @@ jobs:
           make format
           make browser-types
           tests_status=0
-          uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py -q || tests_status=$?
+          uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py tests/test_mirror_companion.py -q || tests_status=$?
           if [[ "$MODE" = verify ]]; then make verify; fi
           test "$golden_status" = 0
           test "$tests_status" = 0
