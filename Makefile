@@ -486,18 +486,15 @@ verify: install lint-check test audit build
 #   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 # The README demo's GitHub steps, which vidtk leaves to this repository, on the release
 # that demo.mjs's README_RELEASE names (docs/dev-workflow.md, "Publishing a Demo From a
-# Release"): `release-demo` uploads its prepared set and, once vidtk reads every file back
-# over HTTP, switches the README and its declaration to it; `demo-check-release` reads the
-# declared set from the release; `release-demo-prune` lists the sets no README names, and
-# deletes their files only with CONFIRM=1.
+# Release"). `release-demo` uploads its prepared set and switches the README and its
+# declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
+# declared set from the release.
 #   make release-demo
-#   make release-demo-prune CONFIRM=1
 VIDTK_DIR := vendor/vidtk
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: vidtk demo demo-check demo-audit demo-prepare release-demo demo-check-release \
-	release-demo-prune
+.PHONY: vidtk demo demo-check demo-audit demo-prepare release-demo demo-check-release
 vidtk:
 	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
 	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
@@ -523,9 +520,6 @@ release-demo: vidtk
 
 demo-check-release: vidtk
 	node explorations/gui-demo/demo.mjs --check-release
-
-release-demo-prune: vidtk
-	node explorations/gui-demo/demo.mjs --prune $(if $(filter 1,$(CONFIRM)),--confirm)
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.

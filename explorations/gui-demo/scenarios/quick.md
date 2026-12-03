@@ -133,10 +133,8 @@ enough to read.
 - **Quick Search.** `T` and a few letters find a file anywhere.
   The zoom is on the search while it is typed and eases out on `Enter`, so the file that
   matched is seen whole as it opens.
-- **Pull requests.** `P` lists the repository’s pull requests and opens the top one, so
-  the pane shows a page from the start; `#` with a number opens another.
-  Pull request 974 is fixed and merged, so every take shows the same page, whereas the
-  newest row of the list changes from day to day.
+- **Pull requests.** `#` and the number open PR #974 directly.
+  The merged pull request gives every take the same page.
   `G` shows its changes.
 
 ## Editing the Script

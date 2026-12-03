@@ -386,11 +386,9 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
 4. Check it: `make demo-check-release` has vidtk check every declared file on the
    release over HTTP, and `make demo-check` holds the README’s embed to the declaration
    offline, through `vidtk check` with no base URL.
-5. Prune, once `main` embeds the new set: `make release-demo-prune` has vidtk list the
-   sets on the release that neither `main`’s README nor the checkout’s names, and
-   `make release-demo-prune CONFIRM=1` deletes their files with
-   `gh release delete-asset`. Run it from a checkout of any branch whose README still
-   names an older set, or wait until that branch is merged or closed.
+
+Keep published sets on the release.
+Earlier README revisions and package descriptions can still point to them.
 
 The release is `demos` on `jlevy/metabrowser` (`README_RELEASE` in
 [demo.mjs](../explorations/gui-demo/demo.mjs)), a published release of its own that

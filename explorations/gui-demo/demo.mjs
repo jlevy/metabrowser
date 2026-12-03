@@ -378,8 +378,8 @@ async function make(name, argv, inspectUi = false) {
       await unfilmed(demo, server.base, path.join(out, "setup"));
     }
     if (preparePulls) {
-      // P opens the first real row after the UI groups stack members. That row can
-      // differ from both setup's landing and the first record of the GitHub catalog.
+      // Warm the pull requests the scenario actually opens, including any that differ
+      // from setup's landing.
       const rehearsal = path.join(out, "rehearsal");
       await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
       await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
@@ -454,7 +454,7 @@ async function prepared(name, args) {
  * Prepare a made demo for publishing: vidtk copies its deliveries to a set named by their
  * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
  * would have; and checks the committed README against its declared sets, offline. vidtk
- * reaches no host, so the steps that upload, check over HTTP, embed, and prune are
+ * reaches no host, so the steps that upload, check over HTTP, and embed are
  * printed as commands; `make release-demo` runs them for the README demo
  * (docs/dev-workflow.md, "Publishing a Demo From a Release"). `args` go to
  * `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`, which says where the set
@@ -616,72 +616,6 @@ async function checkRelease() {
   return status;
 }
 
-/**
- * List the sets on the release that neither `main`'s README, as GitHub has it, nor this
- * checkout's names, and with `confirm` delete their files. vidtk offers a set only when
- * its manifest is on the release, so another file there is never listed. A README on an
- * open branch that still names an older set keeps it only if it is this checkout's.
- * @param {boolean} confirm
- */
-async function prune(confirm) {
-  const { repo, tag } = README_RELEASE;
-  const assets = await releaseAssets();
-  const fetched = await run("git", ["fetch", "--quiet", "origin", "main"]);
-  const main = await run("git", ["show", "origin/main:README.md"], { collect: true });
-  if (fetched.status !== 0 || main.status !== 0) {
-    throw new Error("git could not read main's README from origin, for the reason above");
-  }
-  // Inputs vidtk reads, which rerunning this recreates.
-  const dir = path.join(OUT, "release");
-  fs.mkdirSync(dir, { recursive: true });
-  const listing = path.join(dir, `${tag}-assets.txt`);
-  const mainReadme = path.join(dir, "README.main.md");
-  fs.writeFileSync(listing, `${[...assets.keys()].join("\n")}\n`);
-  fs.writeFileSync(mainReadme, main.stdout);
-  const scenario = path.relative(REPO, path.join(SCENARIOS, DEMOS[README_DEMO].scenario));
-  const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
-  const found = await vidtk(
-    [
-      "--json",
-      "referenced",
-      path.relative(REPO, mainReadme),
-      "README.md",
-      "--unreferenced",
-      path.relative(REPO, listing),
-      "--settings",
-      scenario,
-    ],
-    { env, collect: true },
-  );
-  if (found.status !== 0) {
-    throw new Error(`vidtk referenced exited ${found.status}`);
-  }
-  const result = /** @type {{unreferenced: {key: string, files: string[]}[],
-    warnings: string[]}} */ (JSON.parse(found.stdout));
-  for (const warning of result.warnings) {
-    console.error(`warning: ${warning}`);
-  }
-  const names = result.unreferenced.flatMap((set) => set.files);
-  if (names.length === 0) {
-    console.log(`no set to prune: main's README or this checkout's names every set on ${tag}`);
-    return;
-  }
-  for (const set of result.unreferenced) {
-    console.log(`set ${set.key}, named by no README: ${set.files.join(", ")}`);
-  }
-  if (!confirm) {
-    console.log("nothing deleted: rerun with CONFIRM=1 to delete these files");
-    return;
-  }
-  for (const name of names) {
-    const gone = await run(GH, ["release", "delete-asset", tag, name, "--repo", repo, "--yes"]);
-    if (gone.status !== 0) {
-      throw new Error(`gh release delete-asset exited ${gone.status} on ${name}`);
-    }
-    console.log(`deleted ${name}`);
-  }
-}
-
 const argv = process.argv.slice(2);
 try {
   if (argv[0] === "--vidtk") {
@@ -697,13 +631,11 @@ try {
     await release();
   } else if (argv[0] === "--check-release" && argv.length === 1) {
     process.exitCode = await checkRelease();
-  } else if (argv[0] === "--prune" && (argv.length === 1 || argv[1] === "--confirm")) {
-    await prune(argv[1] === "--confirm");
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
       `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |
 ` +
-        `       --release | --check-release | --prune [--confirm] |
+        `       --release | --check-release |
 ` +
         `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}\n` +

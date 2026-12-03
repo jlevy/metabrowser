@@ -1,12 +1,9 @@
 """The README demo's GitHub steps in ``explorations/gui-demo/demo.mjs``.
 
-vidtk reaches no host, so ``demo.mjs --release``, ``--check-release``, and ``--prune``
-run ``gh`` themselves (docs/dev-workflow.md, "Publishing a Demo From a Release"). These
-tests run the real ``demo.mjs`` in a scratch repository, with ``GH_CLI`` and
+These tests run the real ``demo.mjs`` in a temporary checkout, with ``GH_CLI`` and
 ``VIDTK_CLI`` pointing at stand-ins that log each call, and pin what the steps promise:
 the README changes only after the host serves the whole set, no file on the release is
-ever replaced, a release that cannot serve a set is refused before anything is sent,
-and prune deletes nothing without ``--confirm``.
+ever replaced, and a release that cannot serve a set is refused before anything is sent.
 """
 
 from __future__ import annotations
@@ -20,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.required_tools import require_git, require_node
+from tests.required_tools import require_node
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GUI_DEMO = REPO_ROOT / "explorations" / "gui-demo"
@@ -33,8 +30,7 @@ FILES = {f"{NAME}-{SET}.{ext}": size for ext, size in MEMBERS.items()}
 RUN_TIMEOUT_S = 30
 
 # A stand-in vidtk: `prepare` writes the set and answers as vidtk does; `check` exits
-# with FAKE_CHECK_STATUS; `embed --write` marks the README; `referenced` answers with
-# FAKE_REFERENCED. Every call is logged.
+# with FAKE_CHECK_STATUS; `embed --write` marks the README. Every call is logged.
 FAKE_VIDTK = r"""
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,8 +63,6 @@ if (command === "prepare") {
   process.exit(Number(process.env.FAKE_CHECK_STATUS ?? "0"));
 } else if (command === "embed") {
   fs.appendFileSync("README.md", "embedded\n");
-} else if (command === "referenced") {
-  process.stdout.write(process.env.FAKE_REFERENCED ?? '{"unreferenced": [], "warnings": []}');
 }
 """
 
@@ -91,23 +85,16 @@ if (verb === "view") {
   for (const f of rest.slice(0, rest.indexOf("--repo"))) {
     state.assets.push({ name: path.basename(f), size: fs.statSync(f).size });
   }
-} else if (verb === "delete-asset") {
-  state.assets = state.assets.filter((a) => a.name !== rest[0]);
 }
 fs.writeFileSync(file, JSON.stringify(state));
 """
 
 
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-
 @pytest.fixture
 def demo(tmp_path: Path) -> Callable[..., tuple[subprocess.CompletedProcess[str], list[list[str]]]]:
-    """A scratch repository holding demo.mjs, and a runner for its release modes."""
+    """A temporary checkout holding demo.mjs, and a runner for its release modes."""
 
     require_node()
-    require_git()
     repo = tmp_path / "repo"
     here = repo / "explorations" / "gui-demo"
     (here / "scenarios").mkdir(parents=True)
@@ -116,35 +103,6 @@ def demo(tmp_path: Path) -> Callable[..., tuple[subprocess.CompletedProcess[str]
     for scenario in (GUI_DEMO / "scenarios").glob("*.md"):
         (here / "scenarios" / scenario.name).write_text("")
     (repo / "README.md").write_text("# Demo\n")
-    origin = tmp_path / "origin.git"
-    _git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
-    _git(repo, "init", "--quiet", "--initial-branch=main")
-    _git(
-        repo,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.com",
-        "commit",
-        "--quiet",
-        "--allow-empty",
-        "-m",
-        "start",
-    )
-    _git(repo, "add", "README.md")
-    _git(
-        repo,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.com",
-        "commit",
-        "--quiet",
-        "-m",
-        "readme",
-    )
-    _git(repo, "remote", "add", "origin", str(origin))
-    _git(repo, "push", "--quiet", "origin", "main")
     vidtk = tmp_path / "vidtk.cjs"
     vidtk.write_text(FAKE_VIDTK)
     gh = tmp_path / "gh"
@@ -274,26 +232,3 @@ def test_release_refuses_a_release_that_cannot_take_the_set(
     assert result.returncode != 0
     assert said in result.stderr
     assert not {"gh upload", "vidtk check", "vidtk embed"} & set(_verbs(calls))
-
-
-STALE = {"key": "metabrowser-demo-ffffffffffff", "files": ["old.webp", "old.json"]}
-
-
-def test_prune_lists_without_deleting_unless_confirmed(demo) -> None:
-    referenced = json.dumps({"unreferenced": [STALE], "warnings": []})
-    release = _release({"old.webp": 1, "old.json": 1, **FILES})
-
-    listed, calls = demo("--prune", release=release, env={"FAKE_REFERENCED": referenced})
-    assert listed.returncode == 0, listed.stderr
-    assert "gh delete-asset" not in _verbs(calls)
-    assert "CONFIRM=1" in listed.stdout
-    referenced_call = next(c for c in calls if "referenced" in c)
-    assert "README.md" in referenced_call
-    assert any(a.endswith("README.main.md") for a in referenced_call)
-
-    pruned, calls = demo("--prune", "--confirm", env={"FAKE_REFERENCED": referenced})
-    assert pruned.returncode == 0, pruned.stderr
-    deleted = [c[c.index("delete-asset") + 2] for c in calls if "delete-asset" in c]
-    assert deleted == STALE["files"]
-    state = json.loads(demo.state.read_text())
-    assert {a["name"] for a in state["assets"]} == set(FILES)
