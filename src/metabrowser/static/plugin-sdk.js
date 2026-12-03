@@ -1765,7 +1765,41 @@
     subscribeActive: global.MetabrowserViewState.subscribeActive,
   });
 
+  const changeHighlights = new WeakMap();
+
+  /** Tint live changes. */
+  function highlightChange(element, options = {}) {
+    if (options.signal?.aborted) {
+      return;
+    }
+    element.classList.add("tree-item-flash-in");
+    const animation = element
+      .getAnimations?.()
+      .find((item) => item.animationName === "tree-row-flash-in");
+    if (!animation) {
+      clearChangeHighlight(element);
+      return;
+    }
+    animation.currentTime = 0;
+    changeHighlights.set(element, animation);
+    const clear = () => {
+      if (changeHighlights.get(element) === animation) {
+        clearChangeHighlight(element);
+      }
+      options.signal?.removeEventListener("abort", clear);
+    };
+    animation.finished.then(clear, clear);
+    options.signal?.addEventListener("abort", clear, { once: true });
+  }
+
+  function clearChangeHighlight(element) {
+    changeHighlights.delete(element);
+    element.classList.remove("tree-item-flash-in");
+  }
+
   global.metabrowser = {
+    highlightChange,
+    clearChangeHighlight,
     plugins: Object.freeze({ load: loadPluginExports }),
     async loadStructuredTree() {
       const [, , expansion] = await Promise.all([

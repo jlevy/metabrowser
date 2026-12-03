@@ -1949,6 +1949,9 @@ type MetabrowserTreemapLayoutApi = {
 };
 
 type MetabrowserSdk = {
+  /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
+  highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
+  clearChangeHighlight(element: HTMLElement): void;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
   /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
    *  freshness class, after `options.className`, which places it. */

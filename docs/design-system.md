@@ -4390,8 +4390,9 @@ row with a run of three lines, which `tests/dom/github-pulls-row-lines-chrome.mj
 the measured rows to and holds within half a line of this repository’s own rows at the
 default pane.
 
-New pull requests use the [shared arrival highlight](#live-row-arrivals), and the rows’
-keys are under [Navigational Row Collections](#navigational-row-collections).
+New pull requests and changed visible PR data use the
+[shared highlight](#live-row-arrivals), and the rows’ keys are under
+[Navigational Row Collections](#navigational-row-collections).
 
 ## The Agents Views
 
@@ -8534,17 +8535,34 @@ reveal uses `--motion-reveal` rather than a duration of its own.
 
 ### Live Row Arrivals
 
-The Files tree and Pulls apply `.tree-item-flash-in` to a newly arrived row.
-The shared `--row-flash-bg` tint fades to transparent on the `.tree-item-flash-in`
-rule’s animation and uses the near-instant reduced-motion treatment.
-The highlight leaves the row’s size and controls in place.
+Files and Pulls use the SDK’s `highlightChange(element, {signal})` for live arrivals and
+visible data updates.
+It owns `.tree-item-flash-in`, restarts its existing animation when another change
+arrives, and clears it on animation end, cancellation, or the owner’s abort.
+If a hidden ancestor prevents the animation from starting, it consumes the mark at once,
+so revealing the item cannot replay the change.
+`clearChangeHighlight(element)` ends it when a row leaves the viewport or the surface is
+hidden. The shared `--row-flash-bg` tint and the animation’s duration live in
+`static/styles.css`, including the near-instant reduced-motion treatment.
+The tint changes no box, control, focus, or selection.
+Files removals keep their collapse animation in the same tint.
+A [data table](#data-tables) paints its cells with this same animation through
+`.table-row-flash`.
 
-Initial snapshots, older rows revealed by paging, and edits to existing rows use their
-regular presentation, except in a [data table](#data-tables), which flashes a row whose
-cells a live refresh changed as it flashes one that arrived (`.table-row-flash`). Each
-data source decides which rows arrived.
-A live list fed by another provider can apply the same treatment when it inserts a new
-item.
+Each data source identifies meaningful changes.
+A retained Pulls row flashes when its title, state, author, known line totals, or known
+readiness changes. The selected PR marks changed header fields, description, discussion
+cards, and individual check rows.
+It keeps the rest of the page in its regular presentation.
+`pull-live-changes.js`, loaded with the PR page, compares the content those regions
+draw.
+
+Initial snapshots, first metadata hydration, a full record replacing its preview,
+identical refreshes, cache revisions, ages, and navigation or paging remounts are quiet.
+An update outside the Pulls viewport is consumed without a deferred flash when the row
+returns.
+The browserless live-change session and the header Chrome suite’s `live-changes`
+part cover classification, retained controls and layout, cleanup, and reduced motion.
 
 PR arrival classification uses a conservative timestamp cutoff.
 A machine clock ahead of GitHub can suppress the tint.
