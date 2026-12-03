@@ -555,6 +555,13 @@
      tests/test_design_vocabulary.py holds the 4.5:1 for every family; see
      "Aggregate Distributions" in docs/design-system.md. */
   --mb-distribution-ink-share: 60%;
+  /* Compact file glyphs deepen the shared family fill toward text ink on light
+     surfaces and lift it on dark ones. Headless Chrome on macOS, 2026-12-03:
+     every registered family's ink clears 3:1 on --bg, lowest 3.10:1 in light
+     (TypeScript) and 6.78:1 in dark (Markdown). A 90% share left TypeScript at
+     2.80:1 in light. tests/test_overview_legend_hover_chrome.py holds the floor
+     and equal navigation, inline-link and Details ink in both themes. */
+  --mb-file-ink-share: 85%;
 
   /* Icons — one glyph size for every icon in the chrome, whether it is a
      button (gear, printer, copy), a file-type mark in a row, or a menu
@@ -4111,17 +4118,6 @@ html[data-prose-font="sans"] .kpress-prose h2,
 .file-identity-icon.ft-code,
 .file-identity-icon.ft-csv {
   color: var(--ft-color);
-}
-/* A family's icon is painted in that family's own colour, so the glyph, the
-   bar beside it and the row all name the same family.
-
-   After the ft-* rules above deliberately: those colour a glyph from the old
-   sixteen-entry extension table, which does not know about registry families —
-   it is the second taxonomy mb-xrh8 is about. On a family row the registry is
-   the authority, so its colour wins. The fallback keeps a family the palette
-   has no colour for looking like every other muted glyph. */
-.file-identity-icon.file-identity-icon-family {
-  color: var(--mb-distribution-color, var(--muted));
 }
 /* `.icon-state` is a folder variant (logs/state dirs), not a file-type. */
 .tree-item-icon.icon-state {
@@ -9055,25 +9051,27 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* A file row's identity colour, taken from the rollup registry.
  *
  * The two custom properties arrive per row because the colour belongs to the
- * family, not to a fixed class: 56 families cannot be 56 hand-written rules,
+ * family, not to a fixed class: per-family rules would duplicate the registry,
  * and the server has already resolved each hue against both themes (sRGB
  * cannot hold the target chroma everywhere, and a browser handed an
  * out-of-gamut oklch() clips it — moving hue further than the separation the
  * palette is built on).
  *
- * The same colours paint the distribution bars, from the same source, which is
- * what makes a family look like itself wherever it appears. */
+ * Distribution bars and Treemap cells use these colours as fills. Compact file
+ * glyphs use --mb-file-ink-share to mix the same family colour toward --text,
+ * giving every filename and Details icon one stronger ink tone. */
 .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-light);
+  --mb-file-color: var(--mb-file-color-light);
+  color: color-mix(in oklab, var(--mb-file-color) var(--mb-file-ink-share), var(--text));
 }
 
 :root[data-theme="dark"] .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-dark);
+  --mb-file-color: var(--mb-file-color-dark);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .file-identity-icon.file-identity-color {
-    color: var(--mb-file-color-dark);
+    --mb-file-color: var(--mb-file-color-dark);
   }
 }
 

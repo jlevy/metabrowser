@@ -684,24 +684,17 @@ function updateRows(handle, motion = null) {
       // there is no family row above it to do the naming.
       const extension = row.extension || (row.key.startsWith(".") ? row.key : null);
       const iconPath = row.iconPath ?? (row.child === true || !extension ? null : `x${extension}`);
-      const fileIcon = iconPath ? handle.fileTypeIcon(iconPath) : { className: "", svg: "" };
-      // A family's icon takes the family's own colour, so the glyph, the bar
-      // and the row all say the same thing about which family this is. The
-      // class rides in the assignment rather than through classList, which is
-      // the one write this element gets.
-      const familyIcon = row.kind === "family";
+      const fileIcon = iconPath
+        ? handle.fileTypeIcon(iconPath)
+        : { className: "", svg: "", style: "" };
       rowHandle.icon.hidden = !fileIcon.svg;
-      rowHandle.icon.className = [
-        "file-identity-icon",
-        fileIcon.className,
-        familyIcon ? "file-identity-icon-family" : "",
-      ]
+      rowHandle.icon.className = ["file-identity-icon", fileIcon.className]
         .filter(Boolean)
         .join(" ");
       rowHandle.icon.innerHTML = fileIcon.svg;
-      if (familyIcon) {
-        handle.palette.paint(rowHandle.icon, paletteKey);
-      }
+      // The shared resolver's class and theme properties form one file identity,
+      // just as they do for navigation and inline filenames.
+      rowHandle.icon.setAttribute("style", fileIcon.style);
       rowHandle.label.textContent = row.label;
       rowHandle.disclosureLabel.textContent = row.label;
       const disclosable = row.disclosable === true;
@@ -771,7 +764,7 @@ function updateRows(handle, motion = null) {
 /** @typedef {{key: string, rawKey?: string | null, extension?: string | null, iconPath?: string | null, label: string, category: string, kind?: string, child?: boolean, paletteKey?: string, disclosable?: boolean, children?: ReadonlyArray<SummaryRow>, files: number, bytes: number, filesText: string, bytesText: string, filePercent: string, bytePercent: string, fileShare: number, byteShare: number}} SummaryRow */
 /** @typedef {{classFor: (key: string) => string, styleFor: (key: string) => string, paint: (element: HTMLElement, key: string) => void}} Palette */
 /** @typedef {{countClass: (value: number) => string, sizeClass: (value: number) => string}} MetricClasses */
-/** @typedef {(path: string) => {svg: string, className: string}} FileTypeIconResolver */
+/** @typedef {Window["metabrowser"]["fileTypeIcon"]} FileTypeIconResolver */
 /** @typedef {(name: string) => string} CategoryIconResolver */
 /** @typedef {{state: "pending" | "failed" | "unavailable" | "populated" | "empty" | "ignored-only" | "zero-bytes" | "truncated", metric?: "files" | "size", rows: ReadonlyArray<SummaryRow>, legend?: ReadonlyArray<SummaryLegendEntry>, groups?: ReadonlyArray<SummaryGroup>, caption?: string, files?: number, bytes?: number, filesText?: string, allFilesText?: string, bytesText?: string, showIgnored?: boolean, ignoredFiles?: number, ignoredBytes?: number, ignoredFilesText?: string, ignoredBytesText?: string, ignoredFilePercent?: string, ignoredBytePercent?: string, ignoredFileShare?: number, ignoredByteShare?: number, scanning?: boolean, indexFailed?: boolean, indexedFiles?: number, maxFiles?: number, indexedFilesText?: string, maxFilesText?: string}} SummaryModel */
 /** @typedef {{body: HTMLTableSectionElement}} SummaryGroupHandle */

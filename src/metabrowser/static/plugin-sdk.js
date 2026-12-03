@@ -1060,10 +1060,12 @@
   }
 
   function fileTypeIcon(path) {
-    const icon = global.MetabrowserFileTypes?.iconFor?.(path);
-    return icon
-      ? { svg: icon.svg, className: icon.cls, style: icon.style }
-      : { svg: global.MetabrowserIcons?.file ?? "", className: "" };
+    const icon = global.MetabrowserFileTypes?.iconFor(path) ?? {
+      svg: global.MetabrowserIcons?.file ?? "",
+      cls: "",
+      style: "",
+    };
+    return { svg: icon.svg, className: icon.cls, style: icon.style };
   }
 
   function formatKpressError(payload) {

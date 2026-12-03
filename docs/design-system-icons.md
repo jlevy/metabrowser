@@ -61,8 +61,8 @@ break this rule ([Known Departures](#known-departures)).
   and add its row in the same change.
 - **Never choose a file’s icon by name.** Resolve it with
   `window.metabrowser.fileTypeIcon(path)`, which returns the type registry’s shape and
-  the family’s color class; the tree, plugin views, the Treemap, and the File types
-  table change together when a type is added.
+  the family’s complete color descriptor; the tree, plugin views, the Treemap, and the
+  File types table change together when a type is added.
 - **A disclosure is the chevron.** A row-like target leads with the registry’s `toggle`;
   a heading-like title ends with the section-disclosure mask.
   Both point right when closed and rotate down when open
@@ -104,6 +104,27 @@ shape otherwise. The shape is the broad type and the family’s hue is the subty
 `.file-identity-color` class, at `--icon-glyph` in an `--icon-box`, or in a tree row’s
 `--tree-icon-slot`, and at `1em` of the page’s title beside a file’s name in its view
 header ([View Headers](design-system.md#view-headers)).
+
+`fileTypeIcon` returns one `MetabrowserFileTypeIcon` with required `svg`, `className`,
+and `style` fields. `style` carries the family’s light and dark color properties and is
+empty for an unclaimed file type.
+Renderers carry the complete descriptor into the shared `.file-identity-icon` primitive.
+The descriptor also distinguishes cached canvas glyph colors; a class alone does not
+identify a family’s tone.
+
+The palette has two roles.
+Distribution bars and Treemap fills use the server’s family palette, from `LIGHT_THEME`
+and `DARK_THEME` in `color_oklch.py`, with the Treemap’s existing surface tint.
+Compact file glyphs use a stronger ink tone of the same family color:
+`--mb-file-ink-share` in `static/styles.css` mixes the resolved fill toward `--text` in
+OKLab, deepening it in light mode and lifting it in dark mode.
+The measurement beside that token sets the share for every family and caller.
+`tests/test_overview_legend_hover_chrome.py` checks every registered family’s ink
+against a graphical mark’s contrast floor in both themes and compares navigation,
+inline-link, and Details icon ink.
+`tests/test_treemap_containment_chrome.py` compares canvas glyph pixels with the shared
+file identity. Category-heading icons, such as Documentation, keep their heading’s
+neutral ink.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
