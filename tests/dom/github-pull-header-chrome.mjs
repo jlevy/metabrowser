@@ -1943,6 +1943,113 @@ const nearColor = (value, wanted) =>
   channels(value)?.every(
     (channel, at) => Math.abs(channel - wanted[at]) <= (at === 3 ? 0.005 : 1),
   ) ?? false;
+// The selected page's actual refresh path and the shared Files/Pulls tint in a real
+// engine. Classification itself has a browserless golden; this measures the paint.
+const LIVE_CHANGES = `async () => {
+  const realFetch = window.__realFetch ?? window.fetch;
+  const fixtures = await realFetch("/fixtures.json").then((response) => response.json());
+  const { mountPullPage } = await import("/github/pull-page.js");
+  const mb = window.metabrowser;
+  let body = structuredClone(fixtures.current.body);
+  body.fresh_for_s = 1000000000;
+  const pane = document.getElementById("preview-pane");
+  pane.style.width = "980px";
+  pane.style.height = "600px";
+  pane.style.overflow = "auto";
+  const container = document.createElement("main");
+  pane.replaceChildren(container);
+  history.replaceState(null, "", "/pull/" + body.number);
+  let reads = 0;
+  window.fetch = async (route) => {
+    const url = new URL(route, location.href);
+    if (url.pathname === "/api/plugin/github/pull") {
+      reads++;
+      return Response.json(body);
+    }
+    return new Response(null, { status: 404 });
+  };
+  const handle = mountPullPage(container, {
+    number: body.number, tab: "",
+    reader: { initial: { etag: null, body: structuredClone(body) }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    ensureAsset: async () => {},
+    ensureKindAssets: async () => {},
+    sourceKind: () => "filesystem",
+    repository: null,
+    whenIdle: () => () => {},
+    navigation: { href: () => "/view/" },
+  });
+  const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const until = async (test) => {
+    const deadline = performance.now() + 5000;
+    while (!test() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    if (!test()) throw new Error("live-change paint did not arrive");
+  };
+  await handle.ready;
+  await document.fonts.ready;
+  handle.activate();
+  await frames();
+  const flashes = () => [...container.querySelectorAll(".tree-item-flash-in")];
+  const end = async () => {
+    await Promise.allSettled(flashes().flatMap((node) => node.getAnimations()).map((animation) => animation.finished));
+    await frames();
+  };
+  const refresh = async () => {
+    const before = reads;
+    window.dispatchEvent(new Event("online"));
+    await until(() => reads > before);
+    await frames();
+  };
+  const initialQuiet = flashes().length === 0;
+  await refresh();
+  const identicalQuiet = flashes().length === 0;
+  const kept = container.querySelector(".github-pull-branches");
+  const button = kept.querySelector("button");
+  button?.focus({ preventScroll: true });
+  const beforeBox = kept.getBoundingClientRect();
+  const beforeScroll = pane.scrollTop;
+  body = structuredClone(body);
+  body.record_revision = "d".repeat(64);
+  body.record.pull.title += " updated";
+  await refresh();
+  const title = container.querySelector(".github-pull-title");
+  const affectedOnly = flashes().length === 1 && flashes()[0] === title;
+  const retained = kept === container.querySelector(".github-pull-branches") && (!button || document.activeElement === button);
+  const afterBox = kept.getBoundingClientRect();
+  const stable = beforeBox.top === afterBox.top && beforeBox.height === afterBox.height && pane.scrollTop === beforeScroll;
+  const animation = title.getAnimations().find((item) => item.animationName === "tree-row-flash-in");
+  animation?.pause();
+  if (animation) animation.currentTime = 0;
+  const actual = getComputedStyle(title).backgroundColor;
+  const probe = document.createElement("span");
+  probe.style.backgroundColor = "var(--row-flash-bg)";
+  container.append(probe);
+  const wanted = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const yellow = actual === wanted && actual !== "rgba(0, 0, 0, 0)";
+  animation?.play();
+  await end();
+  const cleaned = flashes().length === 0;
+  await refresh();
+  const repeatedQuiet = flashes().length === 0;
+  body.record_revision = "e".repeat(64);
+  body.record.pull.title += " again";
+  await refresh();
+  const laterEdit = flashes().length === 1;
+  handle.dispose();
+  const disposed = flashes().length === 0;
+  const file = document.createElement("div");
+  file.className = "tree-item";
+  container.append(file);
+  mb.highlightChange(file);
+  await frames();
+  const fileMotion = getComputedStyle(file).animationName;
+  mb.clearChangeHighlight(file);
+  window.fetch = realFetch;
+  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion };
+}`;
+
 const PARTS = [
   "launch",
   ...Object.keys(HEADER_PARTS),
@@ -1954,6 +2061,7 @@ const PARTS = [
   "cold-landing",
   "corner",
   "readiness",
+  "live-changes",
 ];
 const PART = (() => {
   const at = process.argv.indexOf("--part");
@@ -2016,6 +2124,37 @@ async function main() {
       const summaryWaits = [];
       const revisits = [];
       const briefs = [];
+      if (runs("live-changes")) {
+        const live = await browser.evaluate(`(${LIVE_CHANGES})()`);
+        for (const [name, passed] of Object.entries(live)) {
+          check(
+            `live changes: ${name}`,
+            name === "fileMotion" ? passed === "tree-row-flash-in" : passed === true,
+            JSON.stringify(live),
+          );
+        }
+        await browser.send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+        });
+        const reduced = await browser.evaluate(`(async () => {
+          const node = document.createElement("div");
+          document.body.append(node);
+          window.metabrowser.highlightChange(node);
+          const duration = getComputedStyle(node).animationDuration;
+          await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const cleared = !node.classList.contains("tree-item-flash-in");
+          node.remove();
+          return { duration, cleared };
+        })()`);
+        check(
+          "live changes: reduced motion keeps the shared near-instant duration",
+          reduced.duration === "0.001s" && reduced.cleared,
+          JSON.stringify(reduced),
+        );
+        await browser.send("Emulation.setEmulatedMedia", { features: [] });
+        lap("live changes and reduced motion");
+      }
       const widths = PART === "all" ? WIDTHS : (HEADER_PARTS[PART] ?? []);
       for (const width of widths) {
         const seen = {};

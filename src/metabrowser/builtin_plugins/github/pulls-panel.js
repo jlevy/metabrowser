@@ -4606,6 +4606,7 @@ export function mountPullsPanel(container, ctx, mb) {
    *   changeWords: HTMLElement,
    *   changePending: HTMLElement | null,
    *   changeKey: string,
+   *   changeValue: string | null,
    *   readinessKey: string,
    *   info: PullRow,
    *   key: string,
@@ -5174,6 +5175,11 @@ export function mountPullsPanel(container, ctx, mb) {
   /** @param {PaintedRow} entry @param {PullRow} row @param {string} key */
   function patchRow(entry, row, key) {
     const before = entry.info;
+    const changed =
+      before.title !== row.title ||
+      before.state !== row.state ||
+      before.author !== row.author ||
+      before.avatar !== row.avatar;
     // The run changes only the fields that differ (stack-member-row.js).
     entry.line = runLine(row, entry.line);
     entry.run.show(entry.line);
@@ -5184,6 +5190,7 @@ export function mountPullsPanel(container, ctx, mb) {
     entry.said.textContent = rowSaid(row, entry.label);
     entry.info = row;
     entry.key = key;
+    return changed;
   }
 
   /**
@@ -5281,6 +5288,7 @@ export function mountPullsPanel(container, ctx, mb) {
       changeWords,
       changePending: null,
       changeKey: "",
+      changeValue: null,
       readinessKey: "",
       info: row,
       key,
@@ -5303,11 +5311,13 @@ export function mountPullsPanel(container, ctx, mb) {
     const key =
       readiness === null ? "none" : `${readiness.verdict}:${readiness.tone}:${readiness.label}`;
     if (entry.readinessKey === key) {
-      return;
+      return false;
     }
+    const changed = entry.readinessKey !== "" && entry.readinessKey !== "none" && key !== "none";
     entry.readinessKey = key;
     entry.line = { ...entry.line, readiness };
     entry.run.show(entry.line);
+    return changed;
   }
 
   /**
@@ -5335,12 +5345,15 @@ export function mountPullsPanel(container, ctx, mb) {
         ? `${line.summary.generation}:${line.summary.additions}:${line.summary.deletions}`
         : line.phase;
     if (entry.changeKey === shown) {
-      return;
+      return false;
     }
     entry.changeKey = shown;
+    let changed = false;
     let words = null;
     if (line.phase === "shown") {
       const said = mb.changeLine(rowLineInput(line.summary, null));
+      changed = entry.changeValue !== null && entry.changeValue !== said.label;
+      entry.changeValue = said.label;
       entry.changeLine.replaceChildren(...mb.changeLineNodes(said));
       words = said.label;
     } else if (line.phase === "waiting") {
@@ -5361,6 +5374,7 @@ export function mountPullsPanel(container, ctx, mb) {
       entry.changeLine.replaceChildren();
     }
     entry.changeWords.textContent = rowLineHint(words);
+    return changed;
   }
 
   /**
@@ -5847,7 +5861,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   function clearArrivalFlashes() {
     for (const { row } of painted.values()) {
-      row.classList.remove("tree-item-flash-in");
+      mb.clearChangeHighlight(row);
     }
   }
 
@@ -5877,6 +5891,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   /** @param {number[]} arrivals */
   function paintWindow(arrivals) {
+    const changes = new Set(arrivals);
     let builtRefreshing = false;
     const view = tab.scrollRoot?.getBoundingClientRect();
     const listTop = view === undefined ? 0 : list.getBoundingClientRect().top;
@@ -5899,6 +5914,7 @@ export function mountPullsPanel(container, ctx, mb) {
         continue;
       }
       rowSizes?.unobserve(entry.item);
+      mb.clearChangeHighlight(entry.row);
       trees.get(number)?.detach();
       entry.item.remove();
       painted.delete(number);
@@ -5957,7 +5973,9 @@ export function mountPullsPanel(container, ctx, mb) {
         rowSizes?.observe(entry.item);
         builtRefreshing ||= markRefreshing(entry);
       } else if (entry.key !== key) {
-        patchRow(entry, row, key);
+        if (patchRow(entry, row, key)) {
+          changes.add(row.number);
+        }
       }
       paintPlace(entry, row.number, placed.stack);
       // A pull request under a stack's row is a level in, and its changed files with it
@@ -5966,8 +5984,11 @@ export function mountPullsPanel(container, ctx, mb) {
       entry.item.dataset.level = String(placed.level);
       entry.row.setAttribute("aria-posinset", String(placed.posinset ?? part.index + 1));
       entry.row.setAttribute("aria-setsize", String(placed.setsize ?? placedSize));
-      paintChange(entry);
-      paintReadiness(entry);
+      const changedLine = paintChange(entry);
+      const changedReadiness = paintReadiness(entry);
+      if (changedLine || changedReadiness) {
+        changes.add(row.number);
+      }
       nodes.push(entry.item);
     }
     for (const [key, gap] of gaps) {
@@ -6051,13 +6072,13 @@ export function mountPullsPanel(container, ctx, mb) {
     // An arrival only belongs to this paint. Overscan, protected offscreen rows,
     // and later virtualized remounts never get an animation.
     if (
-      arrivals.length > 0 &&
+      changes.size > 0 &&
       view !== undefined &&
       panelShown &&
       document.visibilityState === "visible"
     ) {
       const top = Math.max(view.top, filters.getBoundingClientRect().bottom);
-      for (const number of arrivals) {
+      for (const number of changes) {
         const entry = painted.get(number);
         const row = entry?.row;
         if (entry === undefined || !row?.isConnected) {
@@ -6066,7 +6087,7 @@ export function mountPullsPanel(container, ctx, mb) {
         const box = row.getBoundingClientRect();
         if (box.bottom > box.top && box.bottom > top && box.top < view.bottom) {
           // The row's lines arrive together: they are all its link's.
-          row.classList.add("tree-item-flash-in");
+          mb.highlightChange(row, { signal });
         }
       }
     }
@@ -6140,6 +6161,7 @@ export function mountPullsPanel(container, ctx, mb) {
       list.dataset.filter = model.filter;
       for (const [number, entry] of painted) {
         rowSizes?.unobserve(entry.item);
+        mb.clearChangeHighlight(entry.row);
         trees.get(number)?.detach();
       }
       painted.clear();
@@ -6806,15 +6828,6 @@ export function mountPullsPanel(container, ctx, mb) {
     { signal },
   );
   list.addEventListener("pointerout", () => window.clearTimeout(peekTimer), { signal });
-  list.addEventListener(
-    "animationend",
-    (event) => {
-      if (event.animationName === "tree-row-flash-in" && event.target instanceof HTMLElement) {
-        event.target.classList.remove("tree-item-flash-in");
-      }
-    },
-    { signal },
-  );
   document.addEventListener(
     "visibilitychange",
     () => {

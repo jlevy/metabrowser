@@ -1599,7 +1599,7 @@ row is marked busy, and `beat` is the one start time the breaths are aligned to.
 
 ```console
 $ node tests/dom/github-pulls-viewport-behavior.js
-{"case":"viewport-height-increase","before":43,"after":78,"observedRoot":1,"gapStartsAt":null,"viewportHeight":3000,"oneVisibleFlash":true,"retainedReadingPlace":true,"titleBreathing":{"admitted":{"asked":[454,453,452,451],"breathing":[454,453,452,451],"busyRows":0},"settled":[],"moved":{"asked":[404,403,402],"breathing":[404,403,402]},"offline":[],"beat":[100,100,50,100]}}
+{"case":"viewport-height-increase","before":43,"after":78,"observedRoot":1,"gapStartsAt":null,"viewportHeight":3000,"oneVisibleFlash":true,"changedRowFlash":true,"retainedReadingPlace":true,"titleBreathing":{"admitted":{"asked":[454,453,452,451],"breathing":[454,453,452,451],"busyRows":0},"settled":[],"moved":{"asked":[404,403,402],"breathing":[404,403,402]},"offline":[],"beat":[100,100,50,100]}}
 ? 0
 ```
 

@@ -61,6 +61,7 @@ import {
   guideReads,
 } from "./guide-reads.js";
 import { createOperationalRequests } from "./operational-requests.js";
+import { livePullChanges } from "./pull-live-changes.js";
 import {
   checkBadge,
   readinessBadge,
@@ -6005,6 +6006,9 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @type {PullModel | null} */
   let shown = null;
+  /** The conversation actually drawn, while a replacement may still await Markdown.
+   * @type {PullModel | null} */
+  let drawnConversation = null;
   let bodyKey = "";
   /** @type {() => void} */
   let resolveReady = () => {};
@@ -7414,8 +7418,24 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /** @param {PullModel} model */
-  function paintHeader(model) {
+  /** Mark after insertion, only while this page remains the reader's active page. */
+  /** @param {HTMLElement} node */
+  function highlightShownChange(node) {
+    queueMicrotask(() => {
+      if (
+        active &&
+        !listening.signal.aborted &&
+        node.isConnected &&
+        document.visibilityState === "visible" &&
+        addressShows(shown?.tab ?? "")
+      ) {
+        mb.highlightChange(node, { signal: listening.signal });
+      }
+    });
+  }
+
+  /** @param {PullModel} model @param {Set<string>} [changes] */
+  function paintHeader(model, changes = new Set()) {
     holdColdPage(model);
     /** @type {Element[]} */
     const children = [];
@@ -7453,6 +7473,9 @@ export function mountPullPage(container, ctx, mb) {
         });
         return heading;
       });
+      if (changes.has("title")) {
+        highlightShownChange(title);
+      }
       const root = mb.navigation.href({ path: "" });
       // The row's ages are told again below when it is kept; which of them it shows is
       // among its inputs.
@@ -7504,6 +7527,15 @@ export function mountPullPage(container, ctx, mb) {
         stackColumn,
       ]);
       children.push(title, counterpartCorner, openedRow, paintStateRow(pull), branchesRow);
+      for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
+        ["state", stateRow],
+        ["branches", branchesRow],
+        ["readiness", readinessSlot],
+      ])) {
+        if (changes.has(name)) {
+          highlightShownChange(node);
+        }
+      }
       // The labels follow the branches and take no row or gap if absent. They come
       // with its record or core, so the row is decided with the record's first paint; a
       // label's color and tooltip, which the repository's set may bring later, change no
@@ -7514,6 +7546,9 @@ export function mountPullPage(container, ctx, mb) {
           headerPart("labels", pull.labels, () => pull.labels.map(labelChip)),
         );
         children.push(labelsRow);
+        if (changes.has("labels")) {
+          highlightShownChange(labelsRow);
+        }
       }
     } else {
       if (coldSeed === undefined) {
@@ -7907,8 +7942,9 @@ export function mountPullPage(container, ctx, mb) {
    * already shows. Commit rows the timeline placed stay among the cards they follow.
    *
    * @param {PullModel} model
+   * @param {ReturnType<typeof livePullChanges>} changes
    */
-  function paintConversation(model) {
+  function paintConversation(model, changes) {
     const pull = /** @type {NonNullable<PullModel["pull"]>} */ (model.pull);
     texts.clear();
     observer?.disconnect();
@@ -7955,6 +7991,9 @@ export function mountPullPage(container, ctx, mb) {
           ...(STACK_GUIDE_FENCE.test(pull.text) ? [stackGuideCard()] : []),
         ]),
     );
+    if (changes.description) {
+      highlightShownChange(description);
+    }
     /** @type {Map<string, {node: HTMLElement, pending: boolean}>} */
     const cards = new Map();
     if (model.corePreview) {
@@ -7997,10 +8036,13 @@ export function mountPullPage(container, ctx, mb) {
         node: card,
         pending: item.kind === "review" && (item.at === null || item.review?.state === "PENDING"),
       });
+      if (changes.events.has(`${item.kind}/${item.id}`)) {
+        highlightShownChange(card);
+      }
     }
     if (!model.corePreview && model.reviewComments.length > 0) {
       section(["threads", pull.state, model.reviewComments, model.browse], () =>
-        reviewThreads(model),
+        reviewThreads(model, changes),
       );
     }
     for (const [index, note] of (model.corePreview ? [] : model.notes).entries()) {
@@ -8069,8 +8111,8 @@ export function mountPullPage(container, ctx, mb) {
     askForTexts(textElements);
   }
 
-  /** @param {PullModel} model */
-  function reviewThreads(model) {
+  /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
+  function reviewThreads(model, changes) {
     // Review comments are spaced as the Conversation's events are (mb-w7rt). Its heading's
     // tally sits beside the name after the separator, as every heading's does (the shell's
     // `.heading-tally`, docs/design-system.md, "Heading Tallies").
@@ -8129,13 +8171,16 @@ export function mountPullPage(container, ctx, mb) {
       }
       card.append(textBlock(comment.part, comment.text, comment.truncated));
       threads.append(card);
+      if (changes.threads.has(comment.part)) {
+        highlightShownChange(card);
+      }
     }
     return threads;
   }
 
   /** @param {PullModel} model @param {NonNullable<PullModel["pull"]>} pull */
-  /** @param {PullModel} model */
-  function paintChecks(model) {
+  /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
+  function paintChecks(model, changes) {
     const summary = model.checks;
     const checksSection = h("section", { class: "github-pull-section" }, [
       h("h2", { class: "section-heading" }, ["Checks"]),
@@ -8183,6 +8228,12 @@ export function mountPullPage(container, ctx, mb) {
       );
       if (checkRows.length > 0) {
         checksSection.append(h("ul", { class: "github-pull-checks" }, checkRows));
+      }
+      for (const at of changes.checks) {
+        const row = checkRows[at];
+        if (row !== undefined) {
+          highlightShownChange(row);
+        }
       }
     } else if (summary !== null) {
       checksSection.append(
@@ -9936,6 +9987,10 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model */
   function paint(model) {
+    const changes = livePullChanges(shown, model);
+    if (model.tab !== "" || model.pull === null) {
+      drawnConversation = null;
+    }
     container.dataset.corePreview = String(model.corePreview);
     shown = model;
     // The texts drawn read their links again if what they describe moved with the record.
@@ -9963,7 +10018,7 @@ export function mountPullPage(container, ctx, mb) {
     const hold = action === "repaint" ? holdFirstPaint(model) : null;
     // The header paints the record at once, held or not: only the body waits for its
     // Markdown, so the title shows as soon as the record is in hand (exp-099).
-    paintHeader(model);
+    paintHeader(model, changes.headers);
     askDocs(model);
     readGuideAhead(model);
     paintStacks(model);
@@ -10031,7 +10086,7 @@ export function mountPullPage(container, ctx, mb) {
         discussion = null;
         texts.clear();
         observer?.disconnect();
-        paintChecks(model);
+        paintChecks(model, changes);
       }
       return;
     }
@@ -10045,7 +10100,8 @@ export function mountPullPage(container, ctx, mb) {
         firstPaint.cover?.classList.add("github-pull-loading-cover");
       }
       bodyShows = "conversation";
-      paintConversation(model);
+      paintConversation(model, livePullChanges(drawnConversation, model));
+      drawnConversation = model;
     } else if (action === "reask") {
       askForTexts([...texts.values()]);
     }
@@ -10615,6 +10671,11 @@ export function mountPullPage(container, ctx, mb) {
     "visibilitychange",
     () => {
       controller.onVisibilityChange();
+      if (document.visibilityState !== "visible") {
+        for (const node of container.querySelectorAll(".tree-item-flash-in")) {
+          mb.clearChangeHighlight(/** @type {HTMLElement} */ (node));
+        }
+      }
       followTimeline();
       // A page opened behind another tab is not prefetched until it is looked at: the
       // wish is not recorded while hidden, so it is asked again when shown, on every tab

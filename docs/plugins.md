@@ -898,6 +898,10 @@ Useful helpers include:
   holds: a conventional-commit prefix such as `feat(ledger):` in a `span.title-prefix`,
   which the host draws at regular weight, then the rest, which keeps the element’s
   weight; a title with no prefix is its text alone ([Titles](design-system.md#titles));
+- `highlightChange(element, {signal})` for a meaningful live update on a visible item;
+  the host owns the yellow tint, restart, animation cleanup, and disposal.
+  `clearChangeHighlight(element)` ends it when hiding or unmounting an item
+  ([Live Row Arrivals](design-system.md#live-row-arrivals));
 - `shortCommit(commit)` for a commit’s ID as every line names one, cut from its full ID
   to the host’s one length; put it in an element of class `git-commit-sha`, which sets
   it in the commit-ID face and gray at the size of the text around it, so give the
