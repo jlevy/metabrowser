@@ -34,6 +34,7 @@ from metabrowser.builtin_plugins.github.pull_record import write_refresh_stamp
 from metabrowser.cache.identity import name_suffixes
 from metabrowser.cache.paths import source_pull_refresh
 from metabrowser.capabilities import Capabilities, set_capabilities
+from metabrowser.mirror_refresh import StoreTurn
 from tests.checkout_replica import fingerprint
 from tests.github_pull_fixture import (
     ANOTHER_READER,
@@ -50,7 +51,7 @@ from tests.github_pull_fixture import (
     page,
 )
 from tests.golden_harness import Invocation, origin_identity, run_metab
-from tests.loop_gate import held_until
+from tests.loop_gate import HELD_POLL_S, held_until
 from tests.required_tools import needs_git
 from tests.test_plugin_public_api import (
     _CHILD_TIMEOUT_S,  # pyright: ignore[reportPrivateUsage]
@@ -66,6 +67,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTILE_LINKS = json.loads(
     (REPO_ROOT / "tests" / "fixtures" / "inert-html-hostile-links.json").read_text(encoding="utf-8")
 )
+# How long a started refresh may take to queue on its store turn. It queues as soon as its
+# task first runs, so this bounds only a stalled loop, not the work under test.
+QUEUE_TIMEOUT_S = 5
+
+
+async def _queued_at(turn: StoreTurn) -> None:
+    """Wait until a job waits on *turn*, which a started refresh does only once its task runs.
+
+    ``start_pull_refresh`` and ``POST pull-refresh`` answer ``started`` once the refresh is
+    a task, before it has run, so asserting at once that it waits depends on scheduling
+    (mb-4mq0). One that took the turn instead never waits, and fails here.
+    """
+
+    deadline = asyncio.get_running_loop().time() + QUEUE_TIMEOUT_S
+    while not turn._waiting:  # pyright: ignore[reportPrivateUsage]
+        assert asyncio.get_running_loop().time() < deadline, "no job queued on the store turn"
+        await asyncio.sleep(HELD_POLL_S)
 
 
 def _logging_tool(directory: Path, name: str, *, then: str | None) -> Path:
@@ -1242,8 +1260,7 @@ def test_selected_conversation_can_publish_while_checkout_acquisition_holds_its_
                             )
                             == "started"
                         )
-                        await asyncio.sleep(0)
-                        assert turn._waiting  # pyright: ignore[reportPrivateUsage]
+                        await _queued_at(turn)
                         pending = await client.get("/api/plugin/github/pull?number=7")
                         assert pending.status_code == 200
                         assert pending.json()["state"] == "pending"
@@ -1296,7 +1313,7 @@ def test_selected_conversation_can_publish_while_checkout_acquisition_holds_its_
                     body=b'{"number":10,"retry":true,"comparison":true}',
                 )
                 assert later.json()["refresh"] == "started"
-                assert turn._waiting  # pyright: ignore[reportPrivateUsage]
+                await _queued_at(turn)
                 still_visible = (await client.get("/api/plugin/github/pull?number=7")).json()
                 assert still_visible["core_preview"]["pull"]["body"] == expected["body"]
                 assert checkout_module.checkout_pulls(repository).git_dir is None
