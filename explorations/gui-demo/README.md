@@ -9,14 +9,16 @@ vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
 their names into selectors, the corpus and demo home a take serves, and the list of
 demos the repository makes.
-vidtk is a submodule at `vendor/vidtk` until it is released on npm; the
-[development guide](../../docs/dev-workflow.md#demo-videos) says how to work with it.
+The demos use the vidtk submodule at `vendor/vidtk`. See the
+[development guide](../../docs/dev-workflow.md#demo-videos) for setup and
+[UI smoothness checks](../../docs/dev-workflow.md#checking-ui-smoothness).
 
 ## Run It
 
 You need what `node explorations/gui-demo/demo.mjs --vidtk doctor` names (Node, Google
 Chrome, and ffmpeg; for the macOS backend, macOS 14.4 or later and Xcode’s Swift
-toolchain), a signed-in `gh`, and this checkout’s `.venv/bin/metab` from `make install`.
+toolchain), and this checkout’s `.venv/bin/metab` from `make install`. Demos that open
+Pulls also need a signed-in `gh` to fill their cache.
 
 ```shell
 make demo-check
@@ -30,19 +32,19 @@ It also holds the README’s demo block to the set `docs/demos/metabrowser-demo.
 declares (`vidtk check`). It starts no server, browser, or host.
 
 `make demo DEMO=NAME` makes one demo.
-It clones the corpus, fills the demo cache once if none is kept (or when
-`DEMO_FLAGS=--setup` asks), serves the corpus with `metab`, and runs `vidtk make` into
-`attic/gui-demo/NAME/`. `DEMO_ARGS` go to `vidtk make` as they are, so `--set` changes
-any setting for one run.
-For the quick scenario, setup also fills the file lists beside the selected pull
-request.
-Before capture, a headless rehearsal opens the Pulls landing after the UI groups
-its stacks. The filming server prepares the guide and diff views from that trace.
+It clones the corpus, serves it with `metab`, and runs `vidtk make` into
+`attic/gui-demo/NAME/`. `DEMO_ARGS` go to `vidtk make`, so `--set` changes any setting
+for one run. Demos that open Pulls fill a shared cache at setup.
+`DEMO_FLAGS=--setup` rebuilds that cache for a Pulls demo or rehearses a local demo
+without filming. For the quick scenario, setup also fills the file lists beside the
+selected pull request.
+Before capture, a headless rehearsal opens the Pulls landing after the UI groups its
+stacks. The filming server prepares the guide and diff views from that trace.
 With live GitHub access, it also fetches headers for the neighboring rows that come into
 view and refreshes the pull requests the rehearsal opened.
-A take reads GitHub through the developer’s signed-in `gh`, as the product is used;
-`DEMO_FLAGS='--github cache'` serves pull requests from the kept cache alone, and the
-product then says on each that it could not refresh it.
+Demos that open Pulls read GitHub through the developer’s signed-in `gh`. Use
+`DEMO_FLAGS='--github cache'` to serve pull requests from the kept cache.
+Local demos use cache mode by default and can start with an empty cache.
 
 `make demo-prepare DEMO=NAME DEMO_ARGS='--repo jlevy/metabrowser --tag demos'` readies a
 made demo for publishing, as the
