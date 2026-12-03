@@ -598,12 +598,10 @@ Keep it short:
 
 Give each of these concerns a step, or a run of steps, of its own, in this order, and
 title each step so the list reads as the agenda.
-In a guide of more than about six steps, a concern with two steps or more is a group
-named as below, so the page’s step list shows the agenda as headings, and a concern with
-one step stays a step of its own, outside any group, whose title names the concern, such
-as “Testing: …”: a group of one step only repeats its title.
-A guide of about six steps or fewer stays flat, even when it covers several concerns,
-since its step titles name them:
+Use a single outline style throughout each pull request or stack guide.
+A short guide uses standalone steps whose titles name their concerns.
+When groups help organize a longer guide, put every step in a group.
+Name the groups for the concerns they cover and combine related concerns when useful.
 
 1. **Decisions.** Two kinds of step, in this order:
    - **Key decisions.** The few choices everything else follows from: a data shape, a
@@ -710,8 +708,9 @@ collection:
 ```
 ````
 
-A longer guide gathers each concern of two steps or more in a group, shown here with two
-steps in each; a concern of one step stays a step of its own between the groups:
+A longer guide can group its steps by concern.
+When using groups, put every step in a group.
+This example has two steps per group:
 
 ````markdown
 ```guided-review
@@ -752,7 +751,6 @@ collection:
 
 - A group is a `title`, an optional `note`, and its own `items`, which are steps only:
   groups do not nest, and an empty group is refused.
-  Steps outside a group may sit between groups.
   The page numbers the steps 1 to n through the groups, as `step` counts them.
 - Pin `merge_base` and `head` to the pull request’s comparison, which the route checks
   them against. When you open the pull request, Git gives the base its record will hold,
@@ -852,8 +850,11 @@ steps:
 
 ```shell
 <invocation> <url> --api '/api/plugin/github/guided-review?number=<n>' --format json > <tmp>/guide.json &&
-  jq -r '.state, (.message // empty), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
+  jq -r '.state, (.message // empty), (.authoring_warnings[]?.message), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
 ```
+
+When the route reports a mixed outline, use one style throughout before presenting the
+guide for review. Published mixed guides remain readable.
 
 Then read each step, with `<k>` from 1 to `.step_count`, and check its title, its note,
 and each reference’s state, with its range:
@@ -928,8 +929,8 @@ first step. Give it these groups and steps, in this order:
 | Testing and merging | One or two | Automated, agent-checked, and needs a person; the merge order, while a layer is open; deferred work with its tracker IDs | Tests, the plan |
 
 - Write ten to thirteen steps, as the table adds up to, and more only when the Documents
-  step splits. A group of one step stays a step of its own, whose title names its group,
-  as in a pull request’s guide.
+  step splits. Put every step in a group when using the groups in the table.
+  A short stack guide can use standalone steps throughout.
 - Keep each note to five lines, in the present tense, about the end state.
 - Cite at most three references a step, except in the layers step, which cites every
   layer; split the Documents step when its documents would pass three.
@@ -975,10 +976,12 @@ collection:
             - {pull: 811}
             - {pull: 812}
             - {pull: 813}
-    - title: "Testing and merging: what is covered, and the order"
-      note: The cache tests pin the snapshot, and the route's golden its answer. Merge #811, then #812, then #813.
-      references:
-        - {path: tests/test_cache.py}
+    - title: Testing and merging
+      items:
+        - title: Coverage and merge order
+          note: The cache tests pin the snapshot and the route's golden pins the response. Merge #811, then #812, then #813.
+          references:
+            - {path: tests/test_cache.py}
 ```
 ````
 
