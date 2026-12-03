@@ -83,7 +83,7 @@ steps:
     caption: "T finds any file by a few letters of its name."
     zoom: { to: palette.dialog, scale: 1.4 }
     hold: 0.3
-  - type: browsing-hist
+  - type: reference-git-hist
     wait: palette.searched(reference-git-history.md)
     hold: 0.7
   - key: Enter
