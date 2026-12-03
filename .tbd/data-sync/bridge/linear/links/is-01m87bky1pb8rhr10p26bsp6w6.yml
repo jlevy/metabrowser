@@ -5,8 +5,8 @@ base:
     - linear
     - Feature
   priority: 2
-  slot: in_progress
-  status: in_progress
+  slot: done
+  status: closed
   title: "A minimal built-in PDF plugin: native viewer, click-to-load in embedded
     contexts, Open in Preview from the macOS app"
 bead_id: is-01m87bky1pb8rhr10p26bsp6w6
@@ -15,7 +15,7 @@ external_key: OS-632
 external_url: https://linear.app/finterm-ai/issue/OS-632/a-minimal-built-in-pdf-plugin-native-viewer-click-to-load-in-embedded
 refinement_slot: in_progress
 refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
-remote_updated_at: 2026-11-25T03:56:11.837Z
+remote_updated_at: 2026-12-03T08:09:28.660Z
 state: linked
-synced_at: 2026-11-25T03:56:50.880Z
+synced_at: 2026-12-03T08:09:28.908Z
 type: lk
