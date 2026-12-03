@@ -560,7 +560,7 @@ def test_the_comparison_route_reports_unavailable_ancestry_as_retryable(
     response = asyncio.run(sidekick.stack_comparison_handler(request))
     assert response.status_code == 409
     assert response.headers["cache-control"] == "no-store"
-    assert json.loads(response.body) == {"code": "snapshot_unavailable"}
+    assert json.loads(bytes(response.body)) == {"code": "snapshot_unavailable"}
 
 
 def test_a_member_with_no_record_takes_its_author_from_the_cached_list(
