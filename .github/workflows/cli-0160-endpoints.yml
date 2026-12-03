@@ -1,0 +1,251 @@
+name: CLI 0.16.0 interaction endpoint diagnosis
+
+on:
+  push:
+    branches: [codex/cli-0160-endpoint-diagnosis]
+    paths:
+      - .github/workflows/cli-0160-endpoints.yml
+      - .github/release-diagnostics/interaction-endpoints/**
+
+permissions:
+  contents: read
+
+env:
+  CONTROL_SHA: 32575b57390ddebaa082075b5107aa966fba7f55
+  CANDIDATE_SHA: 541f4ddb73fc014fc868f09ecffc21ec10d5b3e7
+  CONTROL_WHEEL_SHA256: 917f477a04feb03379ec100d89f0227a78e1aaef2d6f79913291925a7cc491c2
+  CANDIDATE_WHEEL_SHA256: 8356bfc8d5f851df6b400ba99095afce2da935b7ba279a5275a2627eeea20575
+  PROJECTS: "10"
+  UV_EXCLUDE_NEWER: "14 days"
+
+jobs:
+  release-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+      - name: Build exact wheels and public corpus
+        id: build_exact_wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v0.15.0^{commit}')" = "$CONTROL_SHA"
+          test -z "$(git status --porcelain)"
+          command -v xvfb-run
+          command -v google-chrome
+          support="$RUNNER_TEMP/mb-release-comparison"
+          mkdir -p "$support"/{tmp,uv,cargo,evidence}
+          export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
+          git worktree add --detach "$support/control" "$CONTROL_SHA"
+          git worktree add --detach "$support/candidate" "$CANDIDATE_SHA"
+          df -h "$support"
+          mkdir -p "$support/control-wheel"
+          cd "$support/candidate"
+          uv --config-file uv.toml sync --locked --all-extras --all-groups
+          uv --config-file uv.toml build --clear --no-build-isolation --wheel --out-dir "$support/candidate-wheel"
+          curl --fail --silent --show-error --retry 3 https://pypi.org/pypi/metabrowser/0.15.0/json > "$support/release.json"
+          control_file=metabrowser-0.15.0-py3-none-any.whl
+          control_url="$(jq -er --arg hash "$CONTROL_WHEEL_SHA256" --arg file "$control_file" '.urls[] | select(.digests.sha256==$hash and .filename==$file) | .url' "$support/release.json")"
+          [[ "$control_url" == https://files.pythonhosted.org/* ]]
+          curl --proto '=https' --fail --silent --show-error --retry 3 "$control_url" -o "$support/control-wheel/$control_file"
+          echo "$CONTROL_WHEEL_SHA256  $support/control-wheel/$control_file" | sha256sum --check
+          for side in control candidate; do
+            (
+              cd "$support/$side"
+              wheel=("$support/$side-wheel"/metabrowser-*.whl)
+              test "${#wheel[@]}" -eq 1
+              UV_PROJECT_ENVIRONMENT="$support/$side-env" uv --config-file uv.toml sync --locked --no-dev --no-install-project
+              uv --config-file uv.toml pip install --no-deps --compile-bytecode --python "$support/$side-env/bin/python" "${wheel[0]}"
+              uv --config-file uv.toml pip check --python "$support/$side-env/bin/python"
+              expected="$(basename "${wheel[0]}" | cut -d- -f2)"
+              test "$("$support/$side-env/bin/metab" --version)" = "metab $expected"
+              printf '%s\n' "${wheel[0]}" > "$support/$side.wheel-path"
+              sha256sum "${wheel[0]}" | awk '{print $1}' > "$support/evidence/$side.sha256"
+              uv --config-file uv.toml pip list --format json --python "$support/$side-env/bin/python" > "$support/evidence/$side-dependencies.json"
+              "$support/$side-env/bin/python" -VV > "$support/evidence/$side-python.txt"
+            )
+          done
+          cmp "$support/evidence/control-python.txt" "$support/evidence/candidate-python.txt"
+          npm ci
+          uv --config-file uv.toml run --frozen python -c \
+            'import sys; from pathlib import Path; from devtools.bench_serving import build_project_corpus; print(build_project_corpus(Path(sys.argv[1]), int(sys.argv[2])))' \
+            "$support/project-$PROJECTS" "$PROJECTS"
+          test -z "$(git status --porcelain)"
+          cp "$support/project-$PROJECTS/.bench-corpus.json" "$support/evidence/corpus.json"
+          grep -Fqx "$CANDIDATE_WHEEL_SHA256" "$support/evidence/candidate.sha256"
+      - name: Trace exact interaction endpoints across A/A and A/B
+        shell: bash
+        run: |
+          set -euo pipefail
+          support="$RUNNER_TEMP/mb-release-comparison"
+          results="$support/evidence"
+          driver="$GITHUB_WORKSPACE/.github/release-diagnostics/interaction-endpoints"
+          (cd "$driver" && sha256sum capture-frame-trace.cjs frame-trace-hook.cjs PROTOCOL.md) > "$results/frame-driver.sha256"
+          export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
+          export METABROWSER_STATE_DIR="$support/state"
+          export XDG_CACHE_HOME="$support/cache" XDG_CONFIG_HOME="$support/config"
+          cd "$support/candidate"
+          bench=(uv --config-file uv.toml run --frozen python explorations/performance-loop/run.py)
+          ledger=explorations/performance-loop/results/runs.jsonl
+          pending=explorations/performance-loop/results/pending.json
+          capture_probe="$support/timed-profile-probe.js"
+          node - "$PWD/explorations/performance-loop/probe.js" "$capture_probe" <<'JAVASCRIPT'
+          const fs = require("node:fs");
+          const [input, output] = process.argv.slice(2);
+          let source = fs.readFileSync(input, "utf8");
+          const snapshot = "  const perf = profiler ? profiler.snapshot() : { raw_measure: [], label_totals: [] };";
+          const origin = "    measurement_origin: location.origin,";
+          if (source.split(snapshot).length !== 2 || source.split(origin).length !== 2) throw Error("Profile probe anchors changed");
+          source = source.replace(snapshot, "  const snapshotStarted = performance.now();\n" + snapshot + "\n  const snapshotFinished = performance.now();");
+          source = source.replace(origin, origin + "\n    diagnostic_snapshot: {started_ms: snapshotStarted, finished_ms: snapshotFinished},");
+          fs.writeFileSync(output, source);
+          JAVASCRIPT
+          sha256sum "$capture_probe" > "$results/timed-profile-probe.sha256"
+          control_wheel="$(cat "$support/control.wheel-path")"
+          candidate_wheel="$(cat "$support/candidate.wheel-path")"
+          {
+            uname -srmo
+            lscpu | grep -E '^(CPU\(s\)|Model name|Architecture):'
+            node --version
+            google-chrome --version
+            printf 'ImageOS=%s ImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            printf 'control=%s\ncandidate=%s\n' "$CONTROL_SHA" "$CANDIDATE_SHA"
+            printf 'diagnostic_driver_commit=%s\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          } > "$results/host.txt"
+
+          wait_for_idle() {
+            local attempt
+            for attempt in {1..24}; do
+              if awk '$1 < 1.1 {pass=1} END {exit !pass}' /proc/loadavg; then
+                cat /proc/loadavg >> "$results/load-before-runs.txt"
+                return 0
+              fi
+              sleep 5
+            done
+            printf 'Unable to reach 1-minute load below 1.1.\n' >&2
+            return 1
+          }
+
+          "${bench[@]}" count "$support/project-10" > "$results/count.txt"
+          count="$(awk '/^files / {gsub(/,/, "", $2); print $2}' "$results/count.txt")"
+          [[ "$count" =~ ^[1-9][0-9]*$ ]]
+
+          launch() {
+            local mode="$1" condition="$2" ref="$CANDIDATE_SHA" wheel="$candidate_wheel" expected label
+            if [[ "$condition" == control ]]; then
+              ref="$CONTROL_SHA"
+              wheel="$control_wheel"
+            fi
+            label="frame-trace-${CANDIDATE_SHA:0:12}-$mode-$condition"
+            local env="$support/candidate-env"
+            if [[ "$condition" == control ]]; then env="$support/control-env"; fi
+            expected="$(basename "$wheel" | cut -d- -f2)"
+            test "$("$env/bin/metab" --version)" = "metab $expected"
+            "${bench[@]}" serve --metab "$env/bin/metab" \
+              --artifact "$wheel" --build-ref "$ref" \
+              --tree "$support/project-10" --files "$count" --exp exp-144 --label "$label"
+          }
+
+          capture() {
+            local block="$1" mode="$2" condition="$3" slot="$4" attempt="$5"
+            local stem="$results/b$block-$mode-$condition-attempt$attempt"
+            local corpus profile_url origin probe ready=0 capture_status=0 record_status=0 state=refused
+            capture_admitted=0
+            wait_for_idle
+            launch "$mode" "$condition" > "$stem.serve.log" 2>&1
+            corpus="$(jq -er .corpus_fingerprint_baseline "$pending")"
+            profile_url="$(jq -er .url "$pending")"
+            origin="$(jq -er .measurement_origin "$pending")"
+            for probe in {1..15}; do
+              if curl --silent --show-error --fail --output /dev/null --max-time 2 "$origin/api/routes"; then ready=1; break; fi
+              sleep 0.05
+            done
+            test "$ready" = 1
+            jq -n --arg mode "$mode" --arg condition "$condition" --arg pending "$PWD/$pending" \
+              --arg corpus "$corpus" --argjson pair "$block" --argjson slot "$slot" \
+              '{mode:$mode,condition:$condition,pending:$pending,corpus_fingerprint:$corpus,pair:$pair,slot:$slot}' \
+              > "$stem.context.json"
+            FRAME_TRACE_CONTEXT="$stem.context.json" \
+              xvfb-run -a -s '-screen 0 1920x1200x24' node "$driver/capture-frame-trace.cjs" \
+                --headed --chrome "$(command -v google-chrome)" --width 1600 --height 1040 \
+                --probe "$capture_probe" --url "$profile_url" --output "$stem.json" \
+                > "$stem.log" 2>&1 || capture_status=$?
+            if (( capture_status == 0 )); then
+              jq 'del(.diagnostic_snapshot)' "$stem.json" > "$support/record.json"
+              "${bench[@]}" record --json-file "$support/record.json" >> "$stem.log" 2>&1 || record_status=$?
+              if (( record_status == 0 )) && grep -q '^recorded ' "$stem.log" &&
+                 jq -e 'select(.status == "retained" and .clock_alignment.status == "aligned")' "$stem.json.frame-trace.json" > /dev/null; then
+                state=recorded
+              fi
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$block" "$mode" "$condition" "$slot" "$attempt" "$state" "$capture_status" "$record_status" >> "$results/capture-manifest.tsv"
+            if [[ "$state" != recorded ]]; then
+              "${bench[@]}" fingerprint --timeout 120 > "$stem.fingerprint.log" 2>&1
+            else
+              capture_admitted=1
+            fi
+          }
+
+          wait_for_idle
+          launch ab control > "$results/serve-warmup.log" 2>&1
+          "${bench[@]}" fingerprint >> "$results/serve-warmup.log" 2>&1
+          printf 'block\tmode\tcondition\tslot\tattempt\tstate\tcapture_exit\trecord_exit\n' > "$results/capture-manifest.tsv"
+          printf 'block\tmode\tattempt\tstate\n' > "$results/pair-manifest.tsv"
+          failures=0
+          for block in {1..2}; do
+            modes=(ab aa)
+            if (( block % 2 == 0 )); then modes=(aa ab); fi
+            for mode in "${modes[@]}"; do
+              if [[ "$mode" == ab ]]; then
+                sides=(control candidate)
+              else
+                sides=(candidate-a candidate-b)
+              fi
+              if (( block % 2 == 0 )); then sides=("${sides[1]}" "${sides[0]}"); fi
+              pair_completed=0
+              for attempt in 1 2; do
+                admitted=0
+                for slot in 1 2; do
+                  capture "$block" "$mode" "${sides[slot - 1]}" "$slot" "$attempt"
+                  admitted=$((admitted + capture_admitted))
+                done
+                state=refused
+                if (( admitted == 2 )); then state=recorded; pair_completed=1; fi
+                printf '%s\t%s\t%s\t%s\n' "$block" "$mode" "$attempt" "$state" >> "$results/pair-manifest.tsv"
+                if (( pair_completed == 1 )); then break; fi
+              done
+              if (( pair_completed == 0 )); then failures=$((failures + 1)); fi
+            done
+          done
+          jq -c --arg prefix "frame-trace-${CANDIDATE_SHA:0:12}-" 'select(.label | startswith($prefix))' \
+            "$ledger" > "$results/browser-ledger.jsonl"
+          printf 'failed_pairs=%s\n' "$failures" > "$results/status.txt"
+          test "$failures" = 0
+      - name: Hash retained evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mb-release-comparison/evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-0160-exp-144-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/mb-release-comparison/evidence
+          if-no-files-found: warn
+          retention-days: 30
