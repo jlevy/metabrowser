@@ -5,12 +5,12 @@ title: Remove the vidtk submodule once vidtk is on npm
 kind: task
 status: open
 priority: 3
-version: 3
+version: 4
 labels: []
 dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 created_at: 2026-12-02T19:37:20.082Z
-updated_at: 2026-12-02T23:32:30.375Z
+updated_at: 2026-12-03T00:24:07.820Z
 ---
 Remove the transition-time vidtk submodule at vendor/vidtk once vidtk is released on npm with what Metabrowser's demos use (the GUI backends, prepare, check).
 
@@ -20,9 +20,9 @@ Added by https://github.com/jlevy/metabrowser/pull/1016 (branch claude/vendor-vi
 
 ## Notes
 
-State on 2026-12-02 (PR #1016, layer 5 of native stack 988 on #1014, which it starts: gui-demo toolkit deleted, adapter kept).
-- Pin: vendor/vidtk at be0551b (phase-2-chrome, jlevy/vidtk#6, top of vidtk stack 7 today). Move it to the stack tip once #8 joins stack 7.
-- Filmed through the submodule: transitions-chrome and quick-chrome on Chrome; results are in #1016. quick-chrome fails only the loading/holds checks, on Metabrowser busy states (Pulls title .mb-refreshing, the guide loading line), which belong in the app.
-- Deferred: quick-macos-frame and every macOS demo. The macOS layer is a follow-up after vidtk stack 7.
-- vidtk bug to fix there, not here: vidtk prepare refuses a GUI make MP4 ("has a receipt vidtk did not write"); src/publish/files.ts expects kind vidtk.render, GUI make writes vidtk.gui-render (src/render/gui.ts).
-- Publishing: the README demo declaration is vidtk default docs/demos/metabrowser-demo.json; the release targets (tag demos) belong to #1012. make demo-prepare runs only prepare, embed, check, and runs no gh.
+State on 2026-12-02 (PR #1016, layer 5 of native stack 988 on #1014: gui-demo toolkit deleted, adapter kept).
+- Pin: vendor/vidtk at ce7bd25 (phase-2-macos: merges phase-2-chrome be0551b, jlevy/vidtk#6, and adds the macOS backend; no vidtk PR or CI run at ce7bd25 yet). Move it to vidtk stack 7 tip once the macOS layer and #8 join.
+- Takes through the submodule (results in #1016): transitions-chrome 9/9. quick-chrome 8/9 and quick-macos-frame 8-9/10 fail only loading (once holds) on Metabrowser busy states: "Loading the guide" 33-290 ms as a pull page opens (past the 50 ms --loading-state-delay); a Pulls row change line pending while its files list is read. Fixed demo-side: README take needs DEMO_FLAGS=--setup (kept cache falls behind GitHub), setup turns the frame off with its camera.
+- macOS privacy: no TCC request attributed to vidtk-macos-host, node, or metab in either take span; host requests were preflights.
+- vidtk bug blocking publishing (fix in vidtk): vidtk prepare refuses GUI make deliveries ("has a receipt vidtk did not write"): receipts are vidtk.gui-render, src/publish/files.ts accepts only vidtk.render.
+- Publishing: declaration at vidtk default docs/demos/metabrowser-demo.json; release targets (tag demos) belong to #1012; make demo-prepare only runs prepare, embed, check, and no gh. Both #1012 and #1016 define demo-check.
