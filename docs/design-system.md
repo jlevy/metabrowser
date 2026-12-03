@@ -2910,8 +2910,9 @@ a file icon fills the slot, the row’s gap from its name.
 the slots and where the names start in Chrome.
 
 Files and exact file extensions use the `.file-identity-icon` alignment-box primitive.
-Resolve its host-owned SVG and subtype class with `window.metabrowser.fileTypeIcon()`;
-do not copy the filename matcher, SVG, or `ft-*` mapping into a component.
+Resolve its complete host-owned `svg`, `className`, and `style` descriptor with
+`window.metabrowser.fileTypeIcon()` and carry all three into the box; do not copy the
+filename matcher, SVG, or palette into a component.
 The navigation tree, plugin views, and aggregate rows therefore change together when a
 file type is added. Ordinary inline file links draw at the same `--icon-glyph` height as
 navigation, with their SVG’s intrinsic aspect ratio and a thin space before the text.

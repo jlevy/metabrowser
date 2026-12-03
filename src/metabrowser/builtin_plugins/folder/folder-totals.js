@@ -506,7 +506,7 @@ export function mountFolderTotalsView(container, totals, mb, initialMetric, hove
   function segmentTooltipHtml(segment, counts) {
     const icon = segment.iconPath ? mb.fileTypeIcon(segment.iconPath) : null;
     const iconHtml = icon?.svg
-      ? `<span class="${mb.escapeHtml(["file-identity-icon", "tm-tip-icon", icon.className].filter(Boolean).join(" "))}" aria-hidden="true">${icon.svg}</span>`
+      ? `<span class="${mb.escapeHtml(["file-identity-icon", "tm-tip-icon", icon.className].filter(Boolean).join(" "))}" style="${mb.escapeHtml(icon.style)}" aria-hidden="true">${icon.svg}</span>`
       : "";
     const category = segment.category
       ? `<div class="data-label">${mb.escapeHtml(segment.category)}</div>`

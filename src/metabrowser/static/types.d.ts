@@ -1910,7 +1910,7 @@ type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
   /** The shared file family's light and dark color properties. */
-  style?: string;
+  style: string;
 }>;
 
 type MetabrowserTreemapCell = {
