@@ -235,7 +235,6 @@ make demo DEMO=quick-macos-frame     # film, deliver, verify
 make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 make release-demo                    # upload, read back over HTTP, then embed
 make demo-check-release              # the release serves every declared file
-make release-demo-prune CONFIRM=1    # later: delete the sets no README names
 ```
 
 `make release-demo` refuses a missing, draft, or immutable release before it sends
@@ -269,6 +268,8 @@ they are deleted once `main`’s README embeds the set on `demos`.
 
 The declaration and the README change in one commit, after the release serves the set,
 so `main` never names a file that is not public.
+Published sets stay on `demos` because earlier README revisions and package descriptions
+can still point to them.
 
 #### Re-Recording
 
@@ -323,11 +324,11 @@ filming machine’s paths, user, and host.
 
 | Component | Change | State |
 | --- | --- | --- |
-| `explorations/gui-demo/demo.mjs` | `--release`, `--check-release`, and `--prune`, the GitHub steps | Stacked pull request |
-| `Makefile` | `release-demo`, `demo-check-release`, and `release-demo-prune` | Stacked pull request |
+| `explorations/gui-demo/demo.mjs` | `--release` and `--check-release`, the publishing steps | Stacked pull request |
+| `Makefile` | `release-demo` and `demo-check-release` | Stacked pull request |
 | `tests/test_demo_release.py` | The GitHub steps against stand-ins for `gh` and vidtk | Stacked pull request |
 | [Development](../../../dev-workflow.md) | The publishing loop’s steps and the release | Stacked pull request |
-| `README.md`, `docs/demos/`, `images/` | The demo’s embed and declaration replace `images/screenshot-files.jpg` | Stacked pull request |
+| `README.md`, `docs/demos/`, `images/` | The demo’s embed and declaration replace `images/screenshot-files.jpg` | Phase 2 |
 
 ### API Changes
 
@@ -340,8 +341,8 @@ apply.
 
 - [x] vidtk’s `prepare`, `embed`, `check`, and `referenced` (vidtk#3), vendored at
   `vendor/vidtk` (#1016).
-- [x] `demo.mjs --release`, `--check-release`, and `--prune`, and their tests.
-- [x] `make release-demo`, `make demo-check-release`, and `make release-demo-prune`.
+- [x] `demo.mjs --release` and `--check-release`, with tests for publication.
+- [x] `make release-demo` and `make demo-check-release`.
 - [x] The loop in
   [Publishing a Demo From a Release](../../../dev-workflow.md#publishing-a-demo-from-a-release).
 
@@ -363,9 +364,8 @@ apply.
 
 ### Phase 3: Re-Recording
 
-- [ ] Re-record with `make demo` when a release changes what the video shows, publish it
-  with Phase 2’s loop, and prune the old set with `make release-demo-prune` once `main`
-  embeds the new one.
+- [ ] Re-record with `make demo` when a release changes what the video shows, and
+  publish it with Phase 2’s loop.
 
 ## Testing Strategy
 
@@ -374,18 +374,19 @@ apply.
   `--release` uploads only the files the release lacks, never with `--clobber`, embeds
   only after vidtk’s check passes, leaves the README alone when it fails, and refuses a
   missing, draft, or immutable release and a held file with other bytes before it sends
-  anything. `--prune` deletes nothing without `--confirm`, and with it exactly the files
-  of the sets vidtk lists.
+  anything.
 - vidtk’s own tests cover `prepare`, `embed`, `check`, and `referenced` (vidtk#3).
 - By hand, once: the rendered README on a branch, on desktop and mobile web, in Chromium
   and Safari, and the MP4 link.
 
 ## Rollout Plan
 
-The publish path and the first recording land together, in the stacked pull request.
-The README keeps its screenshot until `make release-demo` has read the whole set back
-from `demos`. If an upload fails, rerunning `make release-demo` finishes the same set,
-and nothing names it until then.
+The stacked pull request lands the publishing tools.
+Publish and verify the first recording separately, then update the README and its
+declaration together.
+The README keeps its screenshot until the whole set is served from `demos` and the embed
+has been checked on GitHub and for the package description.
+If an upload fails, rerun `make release-demo` to finish the same set.
 
 ## Open Questions
 
