@@ -54,16 +54,26 @@ independent of Metabrowser’s license.
 
 - **Mermaid** v12.3.0
   ([MIT License](src/metabrowser/static/vendor/licenses/mermaid.txt),
-  [mermaid.js.org](https://mermaid.js.org)). Its ES module build is vendored under
-  `src/metabrowser/static/vendor/mermaid/`. The build bundles its own dependencies,
-  among them DOMPurify (MPL-2.0 or Apache-2.0), D3 (ISC), dagre (MIT), Cytoscape (MIT),
-  KaTeX (MIT), and the Eclipse Layout Kernel’s elkjs (EPL-2.0 or GPL-3.0-or-later, used
-  here under GPL-3.0-or-later, which is compatible with Metabrowser’s license; its text
-  is [elkjs.GPL-3.0.txt](src/metabrowser/static/vendor/licenses/elkjs.GPL-3.0.txt)). The
+  [mermaid.js.org](https://mermaid.js.org)). Its ES module build is vendored under the
+  versioned graph directory declared in `devtools/vendor_assets.py`. Its embedded
+  DOMPurify is replaced there with the official standalone module described below.
+  The build bundles other dependencies, among them D3 (ISC), dagre (MIT), Cytoscape
+  (MIT), KaTeX (MIT), and the Eclipse Layout Kernel’s elkjs (EPL-2.0 or
+  GPL-3.0-or-later, used here under GPL-3.0-or-later, which is compatible with
+  Metabrowser’s license; its text is
+  [elkjs.GPL-3.0.txt](src/metabrowser/static/vendor/licenses/elkjs.GPL-3.0.txt)). The
   source code of elkjs is available from
   [github.com/kieler/elkjs](https://github.com/kieler/elkjs).
   The license texts of all its production dependencies are vendored as
   [mermaid.bundled.txt](src/metabrowser/static/vendor/licenses/mermaid.bundled.txt).
+
+- **DOMPurify** v3.4.18
+  ([MPL-2.0 or Apache-2.0](src/metabrowser/static/vendor/licenses/dompurify.txt),
+  [cure53/DOMPurify](https://github.com/cure53/DOMPurify)). The official
+  `dist/purify.es.mjs` is vendored byte-for-byte within Mermaid’s versioned graph.
+  `devtools/vendor_assets.py` replaces the older embedded sanitizer with an import of
+  this module, attesting the input and output chunks by SHA-256. The module’s own
+  license notices and the Mermaid chunk’s retained regenerator-runtime notice remain.
 
 - **Primer Octicons GitHub mark**
   ([MIT License](https://github.com/primer/octicons/blob/ea8e6bb79894cc7e85564ee9b53d86b418738d04/LICENSE),

@@ -495,8 +495,8 @@ range. Its registry artifact hashes in `uv.lock` are unchanged.
 ### Mermaid (November 18, 2026)
 
 `mermaid` 12.3.0 is a new development dependency, vendored by
-`devtools/vendor_assets.py` into `src/metabrowser/static/vendor/mermaid/` so Markdown
-documents draw their Mermaid diagrams as GitHub does.
+`devtools/vendor_assets.py` into the graph directory it declares so Markdown documents
+draw their Mermaid diagrams as GitHub does.
 12.3.0 is the release GitHub’s own renderer embeds, and nothing in this repository draws
 diagrams without it.
 Its source is [mermaid-js/mermaid](https://github.com/mermaid-js/mermaid), published by
@@ -513,6 +513,37 @@ The vendored tree is only the ESM entry and its chunks; source maps are left out
 `TOTAL_CAP_BYTES` in `devtools/vendor_assets.py` records the measured size.
 The browser imports the entry only for a document with a diagram, and Mermaid runs with
 `securityLevel: "strict"`, which sanitizes labels and disables `click` callbacks.
+
+### DOMPurify for Mermaid (December 3, 2026)
+
+The explicit `dompurify` pin upgrades Mermaid’s existing transitive dependency from
+3.4.17 to 3.4.18 for
+[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). The patched
+release was published November 14, 2026, and clears the unchanged 14-day cool-off.
+Its source is [cure53/DOMPurify](https://github.com/cure53/DOMPurify), its license is
+MPL-2.0 or Apache-2.0, and it has no install scripts.
+The lock delta is that dependency alone and the root’s explicit pin.
+
+Updating the lock does not replace the sanitizer embedded in Mermaid’s published ESM
+build.
+`_externalize_mermaid_sanitizer` in `devtools/vendor_assets.py` therefore replaces
+the reviewed closure with an import of the official `dist/purify.es.mjs`, copied
+byte-for-byte. `MERMAID_SANITIZER_INPUT_SHA256` and `MERMAID_SANITIZER_OUTPUT_SHA256`
+attest the exact upstream and transformed chunks; the manifest records both origins.
+The removed closure’s bindings have no consumers outside it except the sanitizer
+binding, whose existing export is preserved.
+The retained regenerator-runtime helpers keep their notice, and both packages’ license
+texts ship beside the graph.
+
+`MERMAID_DIR` names a new namespace for the entire import graph, so cached immutable
+chunks cannot mix old and new sanitizers.
+The standalone module lives beside those chunks within the isolated diagram frame’s
+allowed script directory.
+The entry retains its ordinary stamped URL and loads only with the first diagram.
+The trusted and isolated Chrome diagram checks exercise the real graph; plain Markdown
+fetches neither Mermaid nor its sanitizer.
+Mermaid remains on its reviewed release, and neither the release-age policy nor the
+audit gate takes an exception.
 
 ### Node Type Declarations (November 11, 2026)
 
