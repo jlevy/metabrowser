@@ -5,7 +5,7 @@ title: "Plan: the demo video as a release artifact and the README's lead"
 kind: task
 status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
 delegate: claude-code@spud10.local
 labels: []
@@ -14,7 +14,7 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-02T03:55:58.543Z
-updated_at: 2026-12-02T23:35:33.579Z
+updated_at: 2026-12-03T06:20:26.128Z
 started_at: 2026-12-02T03:56:02.316Z
 ---
 Spec under docs/project/specs/active/ for making the gui-demo quick video a release artifact (MP4 declared by digest, attached to a draft release) and embedding it at the top of README.md in place of images/screenshot-files.jpg, modelled on fdu's make release-demo. Deliverable: a draft plan PR; it waits for the implementation before merging.
@@ -32,3 +32,5 @@ Not yet done: the README commit, which goes through vendor/vidtk once claude/ven
 Agreed 2026-12-02 with the vidtk session (user's correction: vidtk is host-agnostic, Metabrowser owns the gh steps): vidtk provides prepare/embed <base-url>/check [<base-url>]/referenced [--unreferenced]; sets are named metabrowser-demo-<12 hex set id>.{webp,gif,png,mp4,json}, the set id being sha256 over the members' sha256s (webp, gif, still, video); the manifest is a set member, and images/metabrowser-demo.json is that manifest plus base_url and an optional release label. claude/vendor-vidtk owns demo, demo-prepare, demo-check; #1012 owns release-demo, demo-check-release, release-demo-prune (a small Python GitHub module calling vendor/vidtk), release_facts by set pattern, and docs/publishing.md's iterate loop. A real test on a scratch release and the v0.15.0 move to a content-addressed set each need the user's own yes.
 
 2026-12-02, stable-state push (the user, relayed by the parent: "Bring all of this into a stable state so that we can merge the stack"). The user chose in this session "New `demos` release (Recommended)": create a published, mutable `demos` release on jlevy/metabrowser, upload the content-addressed set there, and delete v0.15.0's four fixed-name files once main's README embeds the new set. Design change from the agreement above: the gh steps live in explorations/gui-demo/demo.mjs (--release, --check-release, --prune [--confirm]), which already holds the scenario, the vidtk path, and CHECK_URL, not a Python module; version releases hold no demo, so release_facts and docs/publishing.md go back to main's. Drafted locally, unpushed until #1016 lands: branch claude/mb-44an-demo-publish-next (b8a653fdf) and the plan on claude/mb-44an-readme-demo-plan (2db2dd24f). Blocker for the README embed: vidtk prepare takes only files with vidtk render receipts, so the set needs a fresh `make demo DEMO=quick-macos-frame` (asked the parent who films it).
+
+2026-12-03: #1016 and the whole vidtk stack (#979, #987, #989, #1014) are on main (vendor/vidtk at c217ecae). Merged main into #1011 (1ee3d235c, plan rewrite pushed) and #1012 (7c14e8558: demo.mjs --release/--check-release/--prune, the three Make targets, tests/test_demo_release.py; demo_video.py removed). PR bodies, guides (#1011 5 steps, #1012 6, stack 1013 5) refreshed and ready. Remaining: a take passing all ten verify checks (blocked on mb-9d6b, mb-qmjn; a Codex agent drives vidtk under vt-1zy7), then create `demos`, make demo-prepare, make release-demo, commit the README embed and docs/demos/metabrowser-demo.json, mark both PRs ready; after main embeds the set, delete v0.15.0's four test files.
