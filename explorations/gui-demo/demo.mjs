@@ -28,13 +28,20 @@ import {
   restoreCache,
   startServer,
 } from "./corpus.mjs";
+import { keepRevealFiles, warmPullViews } from "./warm-pulls.mjs";
 
 /**
  * vidtk's command line: VIDTK_CLI, or the build of the submodule that `make vidtk` leaves.
  * Once vidtk is on npm it is a dev dependency, and this is its installed entry point.
  */
-const VIDTK =
-  process.env.VIDTK_CLI ?? path.join(REPO, "vendor", "vidtk", "dist", "src", "cli", "main.js");
+function vidtkEntry() {
+  if (process.env.VIDTK_CLI) {
+    return process.env.VIDTK_CLI;
+  }
+  const directory = path.join(REPO, "vendor", "vidtk");
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+  return path.resolve(directory, manifest.bin.vidtk);
+}
 const SCENARIOS = path.join(HERE, "scenarios");
 /**
  * The address a dry run gives a scenario's `url`. A dry run opens nothing, but vidtk
@@ -144,7 +151,7 @@ function run(command, args, { env = process.env, collect = false } = {}) {
  * @param {string[]} args
  * @param {{env?: NodeJS.ProcessEnv, collect?: boolean}} [options]
  */
-const vidtk = (args, options) => run(process.execPath, [VIDTK, ...args], options);
+const vidtk = (args, options) => run(process.execPath, [vidtkEntry(), ...args], options);
 
 /**
  * Dry-run one demo through vidtk: its scenario loads, its settings resolve, and vidtk's
@@ -233,15 +240,39 @@ async function laneIdle(base) {
         .then((response) => (response.ok ? response.json() : null))
         .catch(() => null)
     );
-    if (
-      report === null ||
-      ((report.running ?? null) === null && (report.queued ?? []).length === 0)
-    ) {
+    if (report?.running === null && Array.isArray(report.queued) && report.queued.length === 0) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, LANE_POLL_MS));
   }
-  throw new Error(`the Pulls prefetch lane was still busy after ${LANE_IDLE_MS / 1000} s`);
+  throw new Error(`the Pulls prefetch lane did not report idle within ${LANE_IDLE_MS / 1000} s`);
+}
+
+/**
+ * Run the scenario's real interactions off camera. The cold setup fills storage;
+ * the headless rehearsal sees the current grouped Pulls landing on the filming server.
+ * @param {Demo} demo @param {string} base @param {string} out @param {string[]} [settings]
+ */
+async function unfilmed(demo, base, out, settings = []) {
+  const { status } = await vidtk(
+    [
+      "take",
+      path.join(SCENARIOS, demo.scenario),
+      ...setFlags([
+        ...demo.set,
+        ...settings,
+        "video.camera.name=none",
+        "video.camera.frame=false",
+        "wait.timeout=60",
+      ]),
+      "--output",
+      out,
+    ],
+    { env: { ...process.env, METABROWSER_DEMO_URL: base } },
+  );
+  if (status !== 0) {
+    throw new Error(`the unfilmed run in ${out} failed (vidtk exited ${status})`);
+  }
 }
 
 /**
@@ -254,24 +285,11 @@ async function setup(name, demo) {
   const server = await startServer({ github: "live" });
   try {
     console.log(`setup: ${name}, unfilmed, against GitHub, served at ${server.base}`);
-    const { status } = await vidtk(
-      [
-        "take",
-        path.join(SCENARIOS, demo.scenario),
-        ...setFlags(demo.set),
-        // No camera, so no window frame, which vidtk refuses without the window camera;
-        // and the waits a cold cache needs: the first read of a pull request from GitHub
-        // took up to 4.3 s in gui-demo (its README, "What Changes the Brief").
-        ...setFlags(["video.camera.name=none", "video.camera.frame=false", "wait.timeout=60"]),
-        "--output",
-        path.join(OUT, name, "setup"),
-      ],
-      { env: { ...process.env, METABROWSER_DEMO_URL: server.base } },
-    );
-    if (status !== 0) {
-      throw new Error(`the setup run failed (vidtk exited ${status}), so no cache was kept`);
-    }
+    await unfilmed(demo, server.base, path.join(OUT, name, "setup"));
     await laneIdle(server.base);
+    if (demo.scenario === "quick.md") {
+      await keepRevealFiles(server.base, path.join(OUT, name, "setup", "track.jsonl"));
+    }
   } finally {
     await server.stop();
   }
@@ -305,13 +323,22 @@ async function make(name, argv) {
   }
   const corpus = buildCorpus();
   console.log(`corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`);
-  if (ours.includes("--setup") || !restoreCache()) {
+  const setupTrack = path.join(OUT, name, "setup", "track.jsonl");
+  const preparePulls = demo.scenario === "quick.md";
+  if (ours.includes("--setup") || (preparePulls && !fs.existsSync(setupTrack)) || !restoreCache()) {
     await setup(name, demo);
     restoreCache();
   }
   const server = await startServer({ github });
   const out = path.join(OUT, name);
   try {
+    if (preparePulls) {
+      // P opens the first real row after the UI groups stack members. That row can
+      // differ from both setup's landing and the first record of the GitHub catalog.
+      const rehearsal = path.join(out, "rehearsal");
+      await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
+      await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
+    }
     fs.mkdirSync(out, { recursive: true });
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
     const served = {
@@ -413,7 +440,7 @@ async function prepare(name, args) {
   console.log("\nThe committed README against its declared demo sets, offline:");
   const checked = await checkReadme();
   console.log(
-    `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, VIDTK)}\`` +
+    `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, vidtkEntry())}\`` +
       " (vidtk runs none of them):",
   );
   set.next.forEach((step, index) => {
@@ -610,7 +637,9 @@ async function prune(confirm) {
 
 const argv = process.argv.slice(2);
 try {
-  if (argv[0] === "--check") {
+  if (argv[0] === "--vidtk") {
+    process.exitCode = (await vidtk(argv.slice(1))).status;
+  } else if (argv[0] === "--check") {
     await checkAll();
   } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
     const rest = argv.slice(2);
@@ -623,8 +652,10 @@ try {
     await prune(argv[1] === "--confirm");
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
-      `usage: demo.mjs --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
-        `       --release | --check-release | --prune [--confirm] |\n` +
+      `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |
+` +
+        `       --release | --check-release | --prune [--confirm] |
+` +
         `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}`,
     );

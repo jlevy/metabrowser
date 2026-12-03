@@ -236,6 +236,14 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
+The shell’s font preload follows the saved interface font set.
+Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+A preload fetches a face even when the selected CSS stack never uses it, so the shell
+reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
+The optional sidebar faces stay registered for a later in-page change to Clean.
+`test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
+head for default, Clean, System, and unrecognized preferences.
+
 ### Serif Is for Documents
 
 Rendered text is one of two things, and the dividing line is again what the text is:
@@ -2231,6 +2239,20 @@ What a notice, an empty state, or an error may say, and where the detail it leav
 goes, is the subject of [Reader Messages](design-system-messages.md): one statement in
 the reader’s terms and at most one remedy, never a commit list, an internal path, or an
 exception’s text.
+
+### Operational Status
+
+Navigation operations report their state in the shared status area below the scrollable
+list.
+The area uses the navigation’s text size and spacing and keeps pull request counts,
+freshness, and the rows in place.
+It appears while an operation needs attention and clears when that operation recovers or
+the reader changes scope.
+
+Use the shared delayed progress indicator when work takes time.
+Pair a failure with one available action in the same status area.
+The renderer owns the live announcement and keeps focus reachable when the action goes
+away. Content advisories keep the bordered notice beside the affected text or object.
 
 ### Continuing Partial Content
 
@@ -4950,13 +4972,13 @@ when Refresh stood in that toolbar.
   if the last one removed it, else added if the first one added it, else renamed or
   modified), and every member’s lines summed (`pull_change_sums.py`). The server
   accumulates them from the cache (`GET stack-change`); it never asks GitHub, fetches,
-  or runs Git. Totals a member’s list could not count, a binary file it listed, are
-  followed by the Diff summary’s muted “(estimated)”, and the accessible name says
-  “estimated” after the line’s words.
+  or runs Git. Some totals are estimates because a member’s list could not count lines
+  for a file. The tooltip gives the estimated totals and the accessible name says
+  “estimated”. The compact line gives its space to the counts.
   The line and its chevron are one unit that never wraps, laid out as a pull request’s
-  row’s lines and chevron are (`.github-pulls-change`): the chevron right after the
-  line, and where the row has no room the line gives way to an ellipsis, “(estimated)”
-  first, while “Stack Overview” and the chevron stay (the owner’s word of 2026-11-26).
+  row’s lines and chevron are (`.github-pulls-change`). The chevron follows the line.
+  Where the row has no room for the counts, an ellipsis stands in for them while “Stack
+  Overview” and the chevron stay.
   It is read for the stacks the list draws, one at a time when the browser is idle,
   within the lines’ own hourly cap, apart from the comparison warms’, and read again
   never on a timer but when what it is made of may have changed: when a member moves or
@@ -5004,7 +5026,8 @@ the page’s Diff summary lists, the same rows in the same order.
 `tests/dom/github-pulls-stack-lines-session.js` runs what each stack shows of its change
 line, and when it is read, against the production code on the route’s recorded answers,
 and mounts the panel to print a Stack Overview row waiting, with its line, with none,
-and with “(estimated)”, and each stack’s heading the same through every step.
+and with estimated totals.
+Each stack’s heading stays the same through every step.
 `tests/test_github_pulls_stack_lines_chrome.py` measures in headless Chrome, at every
 width down to the pane’s minimum in both themes, that nothing in a Stack Overview row
 but its chevron, which follows the line, or in its stack’s row moves when the line
@@ -6351,9 +6374,9 @@ files no family claims, each its own segment in its own place, so there is no on
 to point at. The bars draw again whenever the folder’s sums arrive, which a changed file
 sends. A segment under the pointer is replaced, and the browser enters its replacement;
 an entry outlives the draw and hears nothing, so the bars draw its hover again
-themselves. A legend rebuilt or emptied under the pointer lets go of the hover its entry
-held, because a removed element never hears the pointer leave, and the browser enters
-the rebuilt entry under the pointer.
+themselves. When the index refreshes with the same visible legend and population, the
+entry remains under the pointer and keeps its tooltip.
+A change to the legend entries or population releases the hover before replacing them.
 In a window too short for the tooltip under the legend, the shell flips it above the
 entry, onto the bars, where it can cover part of the segments it lifts; File Overview is
 the first panel, so that takes a window about 330 px tall or less.
@@ -7007,8 +7030,9 @@ without a browser.
 Under each main tab’s toolbar, a line or two says what the list below holds and how
 current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
 GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 pull requests · 12 open”, with a connection line for
-first load, incomplete results, and failures.
+ago”; and the Pulls count, “381 pull requests · 12 open”.
+Pulls operations use the separate [status area](#operational-status); incomplete results
+carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
 recipes, and the reader saw it: 13px text 6px under the Files filters, 13px text centred
 in the Commits slot, and 12px muted text with no space above it under the Pulls filters.
@@ -7017,8 +7041,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   ([Type Scale](#type-scale)), in regular weight and `--text` ink, line height
   `--nav-metadata-line-height`, and tabular numerals, so a count that grows while it is
   counted does not jitter.
-  A remark on the line above it, such as a filter’s count or a connection’s state or
-  remedy, adds `.nav-metadata-note`, which mutes it and changes nothing else.
+  A remark on the line above it, such as a filter’s count, adds `.nav-metadata-note`,
+  which mutes it and changes nothing else.
   Inside a line, spans carry only what they mean: the gitignored half is muted, an age
   is the [age primitive](#age), a repository name is `.repository-name`, and a count’s
   number is bold, `.summary-number`
@@ -8525,18 +8549,21 @@ The new catalog row still appears with its regular controls and selection behavi
 ### Regions Keep Their Boxes
 
 Every region’s box is decided by the first paint and does not depend on data that
-arrives later, except a navigation toolbar in a pane too narrow for it (below), because
-chrome that comes and goes moves the content beside or below it
+arrives later, except a navigation toolbar in a pane too narrow for it (below) and the
+scoped [operational footer](#operational-status), because chrome that comes and goes
+moves the content beside or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
+The operational footer appears only while an action needs attention and resizes the list
+viewport; its header and count metadata stay fixed.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
 own toolbar at one height while each is one line (the Files filters, the Commits tally,
 the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
 gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s status and connection lines and its age
-column, the Files totals’ ignored line, which a folder with nothing ignored does not
-have ([Navigation Metadata Line](#navigation-metadata-line)), and the pull request
-header’s rows, but for a labels row a pull request with no labels does not have
+every file, a run badge’s width, the Pulls tab’s count line and its age column, the
+Files totals’ ignored line, which a folder with nothing ignored does not have
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
+rows, but for a labels row a pull request with no labels does not have
 ([Layout](#layout)). In a pane too narrow for a toolbar’s controls the toolbar wraps
 instead of cutting them ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the
 slot is as tall as the lines of the toolbar in front.
@@ -8708,8 +8735,8 @@ their breathing is paint alone and nothing marks them busy.
   and lifts toward full ink instead.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
-  tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows in view whose own data GitHub is being read for.
+  tree’s folder and file names, the Pulls operational status, and the titles of the rows
+  in view whose own data GitHub is being read for.
   A record the background prefetch reads ahead of the reader is a refresh the clock asks
   for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a

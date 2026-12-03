@@ -30,6 +30,9 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private var policy = NavigationPolicy()
     private let container: WebContainerView
     private let status = WindowStatus()
+    private let revealInFinder: (URL) -> Void
+    /// The failure view's exact explicit action; none before failure or on ordinary pages.
+    var finderRecovery: DiagnosticRecovery? { status.finderRecovery }
     private var linkProgress: NSView?
     /// Find on the page: WebKit's own find, run from the window's find bar (`PageFind`).
     private let find = PageFind()
@@ -63,17 +66,19 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// load once the server is ready, and a `discarded` page loads it only when shown.
     init(
         session: FolderSession, configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil,
-        discarded: Bool = false
+        discarded: Bool = false, finderRecovery: URL? = nil, revealInFinder: @escaping (URL) -> Void
     ) {
         self.session = session
         webView = Self.makeWebView(configuration ?? Self.pageConfiguration())
         loads = PageLoads(requested: address)
         isDiscarded = discarded
+        self.revealInFinder = revealInFinder
+        status.diagnosticRecovery = finderRecovery.map { DiagnosticRecovery(location: $0, revealInFinder: revealInFinder) }
 
         let statusView = NSHostingView(rootView: StatusView(
             folderName: session.folderName, folderPath: session.location, status: status,
             retry: { [weak session] in session?.retry() },
-            revealServerLog: { [weak session] in session?.revealLog() },
+            openServerLog: { [weak session] in session?.openLog() },
             showSettings: { (NSApp.delegate as? AppDelegate)?.showRuntimeSettings() }))
         container = WebContainerView(webView: webView, statusView: statusView)
         super.init(nibName: nil, bundle: nil)
@@ -145,6 +150,12 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         endpoint = nil
         status.phase = .failed(failure)
         container.showsStatus = true
+    }
+
+    /// An app-owned diagnostic opened in this page. If its in-app attempt fails, the
+    /// failure view can reveal the original diagnostic rather than another server log.
+    func offerFinderRecovery(for location: URL) {
+        status.diagnosticRecovery = DiagnosticRecovery(location: location, revealInFinder: revealInFinder)
     }
 
     /// A restored folder in a protected location, whose server starts when this page is
@@ -681,7 +692,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     }
 
     @objc func restartServer(_ sender: Any?) { session?.retry(from: self) }
-    @objc func revealServerLog(_ sender: Any?) { session?.revealLog() }
+    @objc func openServerLog(_ sender: Any?) { session?.openLog() }
 
     @objc func openInDefaultBrowser(_ sender: Any?) {
         if let url = currentServerURL { NSWorkspace.shared.open(url) }
@@ -746,6 +757,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         session?.pageChanged()
         guard reveal.reveals(onCommit: navigation) else { return }
+        status.diagnosticRecovery = nil
         container.showsStatus = false
         window?.makeFirstResponder(webView)
     }

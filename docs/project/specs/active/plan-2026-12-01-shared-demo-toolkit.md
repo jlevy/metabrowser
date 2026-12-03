@@ -529,17 +529,14 @@ consumer repository that adopts it.
    to Git sooner?
 6. **Fonts.** Fetch the stage fonts on first use (the plan), or bundle them in the
    package if their licence allows it, which removes the only first-run download?
-7. **Metabrowser’s README host.** Its README is also its PyPI page, where release-asset
-   images are broken. Options:
-   - host its demo on attachments;
-   - keep the release and accept a broken image on PyPI;
-   - make the fallback a still from attachments while the WebP stays on the release.
-8. **Metabrowser’s demo length and frame rate.** At 25.8 s and 50 fps its WebP is 6–8
-   MB, over the 5 MiB budget.
-   Options:
-   - keep 50 fps for smoothness, as first chosen;
-   - drop to 25 fps at about 4 MB;
-   - trim the loop.
+7. **Metabrowser’s README host.** Decided 2026-12-02: a dedicated, mutable `demos`
+   release on `jlevy/metabrowser`, so the demo can be remade by the iterate loop above
+   without touching a version’s release.
+   How the README reads as a PyPI long description, where release-asset images are
+   broken, stays open in Metabrowser’s README plan.
+8. **Metabrowser’s demo length and frame rate.** Decided 2026-12-02: the highest
+   reasonable frame rate, a 60 fps WebP at quality 90 (9.5 MB for the 25.8 s take), set
+   in its scenario; vidtk’s `github-readme` default stays 25 fps at quality 80.
 
 ## References
 

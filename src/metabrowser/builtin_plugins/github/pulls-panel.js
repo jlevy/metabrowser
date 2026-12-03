@@ -50,6 +50,11 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
+import {
+  browserRequests,
+  VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
+  createOperationalRequests,
+} from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
 import {
@@ -144,17 +149,8 @@ export const PREFETCH_RESTED = 2;
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
-// How long the panel waits for a batch's answer, a cache check unless it starts a read.
-// Measured 2026-11-13 on 5,000 cataloged PRs: 14-34 ms idle; about 0.47 s, at most
-// 0.73 s, beside eight 1000-row list reads. The slowest ever logged was 6.5 s, in a
-// window serving a large repository, before those checks cost 2.5 times less. Each
-// timeout is above all of these: an answer given up on is work thrown away and asked
-// for again. A reader's next viewport aborts a visible batch sooner. A background batch
-// is aborted by any visible one, so its timeout only ends a server that never answers.
-// Cache-only row and stack summaries use the visible bound too; their read costs are
-// recorded in row-lines.js and stack-lines.js. Their deadline is a child signal, so an
-// expired read settles as a failure without cancelling the lane or blocking its next read.
-const CORE_VISIBLE_TIMEOUT_MS = 10000;
+// Visible cache reads use the shared measured metadata allowance. A background batch
+// yields to visible work; this separate allowance only ends a server that never answers.
 const CORE_BACKGROUND_TIMEOUT_MS = 30000;
 // A release clears ownership in memory, reading no disk.
 const CORE_RELEASE_TIMEOUT_MS = 2000;
@@ -251,7 +247,7 @@ export const MAX_HELD_TREES = 8;
 
 // What the panel says of a way a refresh can end that it words itself, and of any outcome
 // neither it nor copy.js's shared words name, in one sentence each: a cached list shows
-// under any of them, and the connection row says so after it.
+// under any of them, and the operational status explains it separately.
 /** @type {Readonly<Record<string, string>>} */
 const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
@@ -329,6 +325,8 @@ const CHECKOUT_NOT_LISTED =
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
  *     canRefresh: boolean, retrying?: true, refreshing?: true, help?: "install" | "update"} | null,
+ *   operation: MetabrowserOperationalStatus | null,
+ *   advisory: string | null,
  *   refreshingRows?: number[],
  *   empty: string | null,
  *   progress: string | null,
@@ -405,7 +403,7 @@ function pullsCount(count, formatCount) {
 
 /**
  * What a list's last refresh failure says to a reader. Paging checks the settled
- * state, while the connection row can keep showing it during a recovery attempt.
+ * state, while the operational status can keep showing it during a recovery attempt.
  * @param {PullsEnvelope} envelope
  * @param {(iso: string) => string} formatTime
  * @param {{includeWhileRefreshing?: boolean}} [options]
@@ -449,14 +447,55 @@ function watchPaused(envelope) {
 }
 
 /**
+ * Typed operational state for the shared navigation surface. Content advisories never
+ * enter it, and a healthy refresh clears it without clearing the list.
+ * @param {PullsModel["connection"]} connection
+ * @param {boolean} holding
+ * @returns {MetabrowserOperationalStatus | null}
+ */
+export function describeOperationalStatus(connection, holding) {
+  if (connection === null || connection.state === "connected" || connection.text === "") {
+    return null;
+  }
+  const working = connection.state === "working";
+  const busy = working || connection.retrying === true || connection.refreshing === true;
+  const help = connection.help;
+  return {
+    state: working
+      ? "working"
+      : holding
+        ? "degraded"
+        : connection.state === "paused" && !connection.canRefresh
+          ? "paused"
+          : "failed",
+    text: connection.text,
+    busy,
+    ...(connection.retrying ? { retrying: true } : {}),
+    action:
+      help !== undefined
+        ? {
+            label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
+            href: "https://cli.github.com/",
+            disabled: false,
+          }
+        : connection.canRefresh || (!working && busy)
+          ? {
+              label: "Retry",
+              disabled: !connection.canRefresh,
+            }
+          : null,
+  };
+}
+
+/**
  * What the panel shows for one list. Pure.
  *
  * *rows* are the rows held so far, already described; the envelope is the last answer, whose
  * own `rows` are only a window.
  *
  * Rows already shown are never covered by progress. The navigation's Refresh gives the
- * latest completed refresh in its tooltip. The connection row explains first load,
- * incomplete results, and failures. *refreshingRows* are the rows
+ * latest completed refresh in its tooltip. Operational status explains first load and
+ * failures; a content advisory describes incomplete results. *refreshingRows* are the rows
  * whose own data GitHub is being read for now, whose titles breathe too.
  *
  * The list never says how many rows it holds. Below the last row held, `progress` is the
@@ -498,6 +537,8 @@ export function describePulls(envelope, page) {
     countSummary: null,
     catalogReady: envelope?.complete === true && !envelope.refreshing,
     connection: null,
+    operation: null,
+    advisory: envelope?.truncated ? "Some pull requests are not listed." : null,
     empty: null,
     progress: null,
     github: null,
@@ -540,10 +581,16 @@ export function describePulls(envelope, page) {
       canRefresh: online && !working,
     };
     model.live = model.connection.text;
+    model.operation = describeOperationalStatus(model.connection, false);
     return model;
   }
   const failure = refreshFailure(envelope, page.formatTime, { includeWhileRefreshing: true });
-  const holding = envelope.fetched > 0 || page.rows.length > 0;
+  const holding =
+    envelope.fetched > 0 ||
+    page.rows.length > 0 ||
+    ((envelope.state === "current" || envelope.state === "stale") &&
+      envelope.complete &&
+      envelope.total === 0);
   const name = repository === null ? "Pull requests" : `Pull requests of ${repository}`;
   const known = envelope.state === "current" || envelope.state === "stale";
   model.listName = known
@@ -563,6 +610,7 @@ export function describePulls(envelope, page) {
       state: "unavailable",
       text: page.error + cached,
       canRefresh: !heldByRate && !asking,
+      ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if (failure !== null) {
     model.connection = {
@@ -577,7 +625,7 @@ export function describePulls(envelope, page) {
   } else {
     model.connection = {
       state: "connected",
-      text: envelope.truncated ? "Some pull requests are not listed." : "",
+      text: "",
       canRefresh: !working,
       ...(working ? { refreshing: true } : {}),
     };
@@ -586,6 +634,7 @@ export function describePulls(envelope, page) {
     model.refreshingRows = page.refreshingRows;
   }
   model.live = model.connection.state === "connected" ? model.listName : model.connection.text;
+  model.operation = describeOperationalStatus(model.connection, holding);
   const belowTotal = envelope.total === null || page.rows.length < envelope.total;
   const providerMayHaveMore =
     !envelope.complete &&
@@ -697,6 +746,7 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -813,6 +863,7 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
@@ -1278,11 +1329,9 @@ export function createPullsController(deps, options = {}) {
     warmRead = controller;
     try {
       const after = warmAfter === null ? "" : `&after=${warmAfter}`;
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`,
-        { signal: controller.signal },
-      );
+      const response = await readList(`${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || warmRead !== controller || !coreLive()) {
         return;
       }
@@ -1678,6 +1727,14 @@ export function createPullsController(deps, options = {}) {
       // is not scrolling past, and for rows scrolled to once they stay put.
       const atOnce = landed || viewRows.length === 0;
       viewRows = numbers.slice();
+      if (
+        picked !== null &&
+        current === picked &&
+        revealRows[0] === picked &&
+        numbers.includes(picked)
+      ) {
+        readRevealAhead();
+      }
       if (numbers.length > 0) {
         landed = false;
         askFiles(atOnce ? 0 : FILES_DWELL_MS);
@@ -2700,10 +2757,12 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     render();
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body,
-        signal: controller.signal,
-      });
+      const response = await requests.acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body,
+          signal,
+        }),
+      );
       const answer = /** @type {{pulls?: unknown, code?: unknown} | null} */ (response.body);
       if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
         return;
@@ -2845,7 +2904,7 @@ export function createPullsController(deps, options = {}) {
    * `WARMED_READ_MS`.
    *
    * @param {string} path
-   * @param {{etag?: string | null, signal?: AbortSignal}} options
+   * @param {{etag?: string | null, signal: AbortSignal}} options
    */
   async function listRequest(path, options) {
     const kept = warmedReads.get(path);
@@ -2855,7 +2914,20 @@ export function createPullsController(deps, options = {}) {
         return kept.response;
       }
     }
-    return deps.request("GET", path, options);
+    return readList(path, options);
+  }
+
+  /**
+   * Ordinary catalog windows, including speculative reads, share one bounded policy.
+   * Detail reads that intentionally wait for server work have their own contract.
+   * @param {string} path
+   * @param {{etag?: string | null, signal: AbortSignal}} options
+   */
+  function readList(path, options) {
+    return requests.readMetadata(
+      (signal) => deps.request("GET", path, { ...options, signal }),
+      options.signal,
+    );
   }
 
   /**
@@ -2880,7 +2952,7 @@ export function createPullsController(deps, options = {}) {
     const controller = new AbortController();
     revealRead = controller;
     const get = async (/** @type {string} */ path) => {
-      const response = await deps.request("GET", path, { signal: controller.signal });
+      const response = await readList(path, { signal: controller.signal });
       if (disposed || controller.signal.aborted) {
         throw new Error("superseded");
       }
@@ -2956,6 +3028,18 @@ export function createPullsController(deps, options = {}) {
    * whose rows these are.
    */
   function readRevealAhead() {
+    // Opening a Quick Search result can change the list's filter and scroll position.
+    // Keep its neighbors in the prefetch queue until the measured viewport replaces them.
+    // Each files ask replaces the server's queue, even while the list is moving.
+    if (
+      picked !== null &&
+      current === picked &&
+      revealRows[0] === picked &&
+      coreLive() &&
+      !viewRows.includes(picked)
+    ) {
+      return;
+    }
     const order = grouping();
     const at = picked === null ? undefined : order.at.get(picked);
     /** @type {{number: number, head: string | null}[]} */
@@ -4305,6 +4389,8 @@ export function createPullsController(deps, options = {}) {
       }
       return Promise.resolve(null);
     },
+    /** A returning tab restores its status even when its unchanged model needs no paint. */
+    operation: () => (disposed ? null : model().operation),
     snapshot: () => ({
       filter,
       current,
@@ -4331,7 +4417,7 @@ export function createPullsController(deps, options = {}) {
  * @param {MetabrowserPublicSdk["perf"]} perf
  * @param {"GET" | "POST"} method
  * @param {string} route
- * @param {{etag?: string | null, body?: unknown, signal?: AbortSignal}} options
+ * @param {{etag?: string | null, body?: unknown, signal?: AbortSignal, reportFailure?: MetabrowserEventReports["failure"]}} options
  * @returns {Promise<PullsResponse>}
  */
 async function request(perf, method, route, options) {
@@ -4343,21 +4429,44 @@ async function request(perf, method, route, options) {
   if (method === "POST") {
     headers["content-type"] = "application/json";
   }
-  const response = await fetch(route, {
-    method,
-    headers,
-    cache: "no-store",
-    body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-    signal: options.signal,
-  });
+  const listOperation = [PULLS_ROUTE, REFRESH_ROUTE].includes(route.split("?")[0]);
+  /** @param {unknown} subject @param {"transport_failed" | "invalid_response"} code */
+  const reportFailure = (subject, code) => {
+    if (listOperation && !options.signal?.aborted) {
+      options.reportFailure?.(subject, { action: "refresh", scope: "github.pulls", code });
+    }
+  };
+  let response;
+  try {
+    response = await fetch(route, {
+      method,
+      headers,
+      cache: "no-store",
+      body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "AbortError")) {
+      reportFailure(error, "transport_failed");
+    }
+    throw error;
+  }
   let decoded = null;
+  let invalidCode = /** @type {"transport_failed" | "invalid_response"} */ ("invalid_response");
   if (response.status !== 304) {
     try {
       decoded = await perf.measureAsync("githubPulls:decode", () => response.json(), {
         route: route.split("?")[0],
       });
-    } catch {
+    } catch (error) {
       decoded = null;
+      invalidCode = error instanceof SyntaxError ? "invalid_response" : "transport_failed";
+    }
+  }
+  if (response.status >= 200 && response.status < 300 && listOperation) {
+    const envelope = route.split("?")[0] === PULLS_ROUTE ? decoded : decoded?.pulls;
+    if (!isEnvelope(envelope)) {
+      reportFailure(response, invalidCode);
     }
   }
   return {
@@ -4377,6 +4486,7 @@ async function request(perf, method, route, options) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullsPanel(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const nav = ctx.pullsNav;
   if (nav === undefined) {
     throw new Error("metabrowser github plugin: the Pulls panel needs its host");
@@ -4411,27 +4521,35 @@ export function mountPullsPanel(container, ctx, mb) {
   });
   // The count and the connection are the shell's navigation metadata line (`.nav-metadata`,
   // docs/design-system.md, "Navigation Metadata Line"): two lines of one band under the
-  // toolbar, set as the Files and Commits tallies are. The connection is shown for
-  // first load, incomplete results, and failures.
+  // toolbar, set as the Files and Commits tallies are. Operational state is mounted
+  // separately in the shell's fixed status host; content advisories stay with the list.
   const status = h("p", { class: "github-pulls-status nav-metadata" });
   // A tree: a row's changed files hang off it as a group. Its keys are this view's, bound by
   // the tab's host; the Files tree's keyboard handler is scoped to the Files tab and never
   // sees these rows.
   const list = h("ul", { class: "github-pulls-list", role: "tree" });
   const empty = h("p", { class: "github-pulls-empty" });
-  const connectionMessage = h("span", { class: "mb-refreshing-muted" });
-  const spinner = h("span", { class: "github-pulls-connection-spinner", hidden: "" }, [
-    h("span", { class: "spinner spinner-sm", "aria-hidden": "true" }),
-  ]);
-  const connectionText = h("span", { class: "github-pulls-connection-text" }, [
-    spinner,
-    connectionMessage,
-  ]);
-  const connectionHelp = h("span", { hidden: "" });
-  const connection = h("div", { class: "github-pulls-connection nav-metadata nav-metadata-note" }, [
-    connectionText,
-    connectionHelp,
-  ]);
+  const advisory = h("div", {
+    class: "notice github-pulls-advisory",
+    "data-severity": "warning",
+    role: "status",
+  });
+  const operational = mb.mountOperationalStatus(nav.operationalStatus ?? null, {
+    scope: "github.pulls",
+    activate: () => {
+      void controller.refresh();
+    },
+    restoreFocus() {
+      if (!panelShown || windowDisposed) {
+        return;
+      }
+      const anchor = controller.snapshot().anchor;
+      const row = anchor === null ? null : rowElement(anchor);
+      (row ?? tallies.find(({ value }) => value === controller.snapshot().filter)?.chip)?.focus({
+        preventScroll: true,
+      });
+    },
+  });
   // A pull request the address names that the list does not hold: a line of the band, as
   // the Files tree's outside-filter note is, there only while it has something to say
   // (docs/design-system.md, "Navigation Reveals the Item").
@@ -4452,14 +4570,14 @@ export function mountPullsPanel(container, ctx, mb) {
   // The filters are the tab's toolbar: in the navigation's toolbar slot when the host has one,
   // at the slot's height, so the list starts where the Files tree does. There they are a
   // toolbar row, which wraps between its controls in a narrow pane (`.nav-toolbar-row` in
-  // the shell's styles.css). The count and connection lines go in the band under the slot
+  // the shell's styles.css). The count goes in the band under the slot
   // when the host has one (`.nav-metadata-band`), outside the scroller that holds the list,
   // so their rule runs the pane's width and they stay in view while the list scrolls, as
   // the Files totals do.
   const toolbar = nav.toolbar ?? null;
   const band = nav.metadata ?? null;
-  const lines = band ? [] : [status, connection];
-  band?.replaceChildren(status, connection);
+  const lines = band ? [] : [status];
+  band?.replaceChildren(status);
   if (toolbar) {
     filters.classList.add("nav-toolbar-row");
     toolbar.replaceChildren(filters);
@@ -4819,6 +4937,7 @@ export function mountPullsPanel(container, ctx, mb) {
       const ask = (method, route, options) =>
         request(mb.perf, method, route, { ...options, signal: options.signal ?? signal });
       tree = mountFileTree({
+        requests,
         decorateExternalLink: mb.decorateExternalLink,
         number,
         autoExpandFiles: AUTO_EXPAND_FILES,
@@ -4840,10 +4959,10 @@ export function mountPullsPanel(container, ctx, mb) {
               id: `github-stack-files-${stack}`,
               list: createStackFileList(
                 {
+                  requests,
                   request: ask,
                   rows: comparisonRows,
                   now: () => Date.now(),
-                  metadataTimeoutMs: CORE_VISIBLE_TIMEOUT_MS,
                 },
                 stack,
                 `Changed files of ${stackLabel(stack)}`,
@@ -5512,22 +5631,22 @@ export function mountPullsPanel(container, ctx, mb) {
     if (entry.key !== key) {
       entry.key = key;
       let name = wholeStackHint(whole.stack);
+      entry.change.removeAttribute("data-tip-text");
       if (line.phase === "shown") {
         // Its line totals alone, with no file statuses, a total of zero left out, as a pull
         // request's row says its own (mb-lqkb, mb-efum).
         const said = mb.changeLine(stackLineInput(line.change));
         // "Stack Overview · +1,234 −567": the dot is a count summary's separator, which the
         // name, saying the line in words, needs no word for.
-        // Totals a member's list could not count, a binary file it listed, are not exact:
-        // the Diff summary's muted "(estimated)" follows them, and the name says so (B4 of
-        // review B on #484).
+        // Keep the estimate explanation off the compact line so it takes no room from
+        // the totals. The accessible name also identifies estimates.
         const estimated = line.change.exact === false;
+        if (estimated) {
+          entry.change.setAttribute("data-tip-text", `${said.text} (estimated across member PRs)`);
+        }
         entry.line.replaceChildren(
           ...mb.countPartsNodes([{ separator: "·" }]),
           ...mb.changeLineNodes(said),
-          ...(estimated
-            ? [h("span", { class: "github-pulls-stack-change-note" }, ["(estimated)"])]
-            : []),
         );
         name = wholeStackHint(whole.stack, estimated ? `${said.label}, estimated` : said.label);
       } else if (line.phase === "waiting") {
@@ -6089,8 +6208,7 @@ export function mountPullsPanel(container, ctx, mb) {
     tellAges();
     list.setAttribute("aria-label", model.listName);
     list.hidden = model.rows.length === 0;
-    // Keep the count's space while it loads. Add a connection line only when it has
-    // a status to show.
+    // Keep the count's space while it loads; operational status never enters this band.
     const summary = model.countSummary;
     status.replaceChildren(
       summary === null
@@ -6102,34 +6220,16 @@ export function mountPullsPanel(container, ctx, mb) {
               : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
           ]),
     );
-    const connected = model.connection;
-    const working = connected?.state === "working";
-    const retrying = connected?.retrying === true;
-    const refreshing = connected?.refreshing === true;
-    connectionText.classList.toggle("mb-delayed-loading", working);
-    spinner.classList.toggle("mb-delayed-loading", retrying);
-    spinner.hidden = !working && !retrying;
-    // An outage being retried keeps its text beside the cached rows.
-    connectionMessage.classList.toggle("mb-refreshing", refreshing);
-    // Busy is said of the status text, never of Refresh or the line's help link.
-    if (working || retrying || refreshing) {
-      connectionText.setAttribute("aria-busy", "true");
+    operational.update(panelShown ? model.operation : null);
+    if (model.advisory === null) {
+      advisory.remove();
     } else {
-      connectionText.removeAttribute("aria-busy");
-    }
-    const message = connected?.text ?? "";
-    if (refreshing && message === "") {
-      status.setAttribute("aria-busy", "true");
-    } else {
-      status.removeAttribute("aria-busy");
-    }
-    if (message === "") {
-      connection.remove();
-    } else if (connection.parentNode === null) {
-      status.parentNode?.insertBefore(connection, status.nextSibling);
-    }
-    if (connectionMessage.textContent !== message) {
-      connectionMessage.textContent = message;
+      if (advisory.textContent !== model.advisory) {
+        advisory.textContent = model.advisory;
+      }
+      if (advisory.parentNode === null) {
+        container.insertBefore(advisory, list);
+      }
     }
     const breathing = new Set(model.refreshingRows ?? []);
     if (
@@ -6144,24 +6244,6 @@ export function mountPullsPanel(container, ctx, mb) {
       if (any) {
         alignRefreshing(list);
       }
-    }
-    const help = connected?.help ?? "";
-    if (connectionHelp.dataset.help !== help) {
-      connectionHelp.dataset.help = help;
-      connectionHelp.hidden = help === "";
-      connectionHelp.replaceChildren(
-        ...(help === ""
-          ? []
-          : [
-              mb.decorateExternalLink(
-                h(
-                  "a",
-                  { href: "https://cli.github.com/", target: "_blank", rel: "noopener noreferrer" },
-                  [help === "install" ? "Install GitHub CLI" : "Update GitHub CLI"],
-                ),
-              ),
-            ]),
-      );
     }
     empty.textContent = model.empty ?? "";
     empty.hidden = model.empty === null;
@@ -6187,8 +6269,9 @@ export function mountPullsPanel(container, ctx, mb) {
     if (!sameFoot) {
       foot.replaceChildren(...footChildren);
     }
-    if (live.textContent !== model.live) {
-      live.textContent = model.live;
+    const announcement = model.operation === null ? model.live : "";
+    if (live.textContent !== announcement) {
+      live.textContent = announcement;
     }
     paintViewport(arrivals);
   }
@@ -6217,8 +6300,13 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      requests,
       request: (method, route, options) =>
-        request(mb.perf, method, route, { ...options, signal: options.signal ?? signal }),
+        request(mb.perf, method, route, {
+          ...options,
+          signal: options.signal ?? signal,
+          reportFailure: mb.eventReports?.failure,
+        }),
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       recheckTail() {
@@ -6307,8 +6395,7 @@ export function mountPullsPanel(container, ctx, mb) {
         }
         outsideNote.textContent = text;
         if (outsideNote.parentNode === null) {
-          const line = connection.parentNode === null ? status : connection;
-          line.parentNode?.insertBefore(outsideNote, line.nextSibling);
+          status.parentNode?.insertBefore(outsideNote, status.nextSibling);
         }
       },
       // A row, walked to by J and K or focused for Control-N, Control-P, or a keyboard Back,
@@ -6403,9 +6490,13 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createStackLines({
           read: (number, readSignal) =>
-            request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            requests.readMetadata(
+              (signal) =>
+                request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
+                  signal,
+                }),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
@@ -6424,9 +6515,18 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createRowLines({
           read: (numbers, readSignal) =>
-            request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: AbortSignal.any([readSignal, AbortSignal.timeout(CORE_VISIBLE_TIMEOUT_MS)]),
-            }),
+            requests.readMetadata(
+              (signal) =>
+                request(
+                  mb.perf,
+                  "GET",
+                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
+                  {
+                    signal,
+                  },
+                ),
+              readSignal,
+            ),
           schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
@@ -6445,6 +6545,7 @@ export function mountPullsPanel(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           read: (numbers, readSignal) =>
             request(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
@@ -6795,6 +6896,7 @@ export function mountPullsPanel(container, ctx, mb) {
     },
     nav.shown,
     nav.refreshAhead === true,
+    requests,
   );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);
@@ -6808,6 +6910,9 @@ export function mountPullsPanel(container, ctx, mb) {
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;
+      if (!visible) {
+        operational.update(null);
+      }
       if (visible && revealedPlace !== null && tab.scrollRoot !== null) {
         // The scroll the tab is shown at is the shell's, its saved scroll put back
         // (main-tabs.js, `activateNavPanel`), not the reader's: the row a reveal placed is
@@ -6821,6 +6926,7 @@ export function mountPullsPanel(container, ctx, mb) {
       stacks.setShown(visible);
       controller.setShown(visible);
       if (visible) {
+        operational.update(controller.operation());
         queueWindow();
       } else {
         // The place a reveal put the list in stays (keptPlace).
@@ -7003,7 +7109,8 @@ export function mountPullsPanel(container, ctx, mb) {
       // What it put in the toolbar slot and the band under it, outside the container.
       filters.remove();
       status.remove();
-      connection.remove();
+      advisory.remove();
+      operational.dispose();
       outsideNote.remove();
     },
   });

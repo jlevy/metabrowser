@@ -9,9 +9,10 @@ import WebKit
 /// (mb-4ek7), in real windows on screen. An earlier build could open a folder as a tab of
 /// the front window, and did whenever its Settings or System Settings said so.
 ///
-/// The sessions never start a server: the runtime they may start from is none, so each
-/// waits for one, and no `metab` runs. `NoFolderTabsSourceTests` checks that no source
-/// adds a tab or names a group for windows to tab into.
+/// Most sessions have no runtime and wait without starting a server. The diagnostic
+/// recovery case runs a stand-in that passes Setup and exits before serving.
+/// `NoFolderTabsSourceTests` checks that no source adds a tab or names a group for
+/// windows to tab into.
 @Suite(.serialized) struct FolderWindowTests {
     nonisolated static let setup = RuntimeSetup(
         runtime: Runtime(executable: "/opt/metab/bin/metab", version: MetabRequirement.minimum, source: .chosen),
@@ -67,6 +68,66 @@ import WebKit
             }
             try? FileManager.default.removeItem(at: directory)
         }
+    }
+
+    /// Passing Setup's version probe does not prove a runtime can serve. If an
+    /// app-owned diagnostic browse fails, its exact original file or folder remains
+    /// reachable through an explicit Finder action, without changing ordinary pages.
+    @Test(arguments: [false, true])
+    func aRuntimeThatPassesSetupButCannotServeOffersDiagnosticFinderRecovery(forFile: Bool) async throws {
+        await runAppKitEventLoop()
+        // This fixture can use an external volume. Other fixtures exercise macOS
+        // home-folder and executable trust, which depend on the mount and its permissions.
+        let scratch = ProcessInfo.processInfo.environment["METABROWSER_TEST_TMPDIR"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        } ?? FileManager.default.temporaryDirectory
+        let directory = try temporaryDirectory(under: scratch)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "metab")
+        try """
+            #!/bin/sh
+            for argument do
+              if [ "$argument" = --version ]; then
+                printf 'metab \(MetabRequirement.minimum)\\n'
+                exit 0
+              fi
+            done
+            echo 'This accepted runtime cannot serve a folder' >&2
+            exit 1
+            """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let path = executable.path(percentEncoded: false)
+        #expect(await RuntimeDiscovery.validate(path, .live(saved: nil), source: .chosen)
+            == .valid(version: MetabRequirement.minimum))
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen), tools: ToolPaths())
+        let folder = directory.appending(path: "diagnostic logs", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let location = forFile ? folder.appending(path: "original server.log") : folder
+        if forFile { try "Original server output\n".write(to: location, atomically: true, encoding: .utf8) }
+        let session = FolderSession(
+            root: .folder(folder), setup: setup, gate: LaunchGate(), accepted: { setup },
+            logDirectory: directory.appending(path: "app logs", directoryHint: .isDirectory))
+        let revealed = Recorder<URL>()
+        let page = session.makePage(
+            page: forFile ? .view(of: location.lastPathComponent) : nil,
+            finderRecovery: location, revealInFinder: { revealed.append($0) })
+        defer {
+            for page in Array(session.pages) { page.close() }
+        }
+        #expect(page.finderRecovery == nil, "in-app browsing is the primary attempt")
+        await session.startServer()
+        #expect(!session.isServing)
+        #expect(try String(contentsOf: session.logURL, encoding: .utf8).contains("This accepted runtime cannot serve a folder"))
+        #expect(revealed.all.isEmpty, "a failed in-app attempt never opens Finder on its own")
+        let recovery = try #require(page.finderRecovery)
+        #expect(recovery.location == location)
+        recovery.reveal()
+        #expect(revealed.all == [location], "recover the original diagnostic, not the failed browser's own log")
+        #expect(session.makePage().finderRecovery == nil, "ordinary failures keep their existing actions")
+        page.showStarting()
+        #expect(page.finderRecovery == nil, "Retry returns to in-app browsing")
+        await session.shutDown()
     }
 
     /// Fullscreen is a native window action, independent of Window > Zoom. AppKit

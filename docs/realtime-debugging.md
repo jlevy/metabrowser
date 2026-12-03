@@ -95,6 +95,12 @@ For a page that waits and nothing arrives:
    end of its stderr; a job whose work failed ends `failed` with the `failure` its
    refresh recorded.
 
+For the Pulls list, the job records `action=refresh`, `scope=github.pulls`, and its
+`refresh_outcome`. When GitHub supplies a typed cause, status, or rate-limit reset time,
+the job includes that detail.
+A refresh can fail while the request successfully serves the previous list.
+Read the job’s outcome and its child spans to diagnose the failure.
+
 At shutdown each span still open ends `abandoned`, and a turn of the event loop that
 took longer than `OPEN_AFTER_MS` is a `loop` record, so a blocked loop is on record too.
 The log holds request paths and folder names but never a token: command lines drop field

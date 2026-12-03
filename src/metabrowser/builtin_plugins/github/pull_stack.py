@@ -119,7 +119,7 @@ STACK_COMPARISON_ROUTE: Final = "/api/plugin/github/stack-comparison"
 
 # The restriction rule's name, in the comparison's key: a change to which files a stack's
 # comparison keeps moves every key, kept manifests beside the store included.
-_RESTRICTION: Final = "stack-files-v1"
+_RESTRICTION: Final = "stack-files-v2"
 
 # Combined comparisons kept in memory, each a restricted manifest and its layers. A
 # manifest weighs 3.1 to 4.1 KB a file (measured 2026-11-02 on real pull requests, beside
@@ -739,8 +739,13 @@ async def read_stack(
         held = await _contains(target, member_head, head)
         merge = record.pull.merge_commit_sha if record.pull.merged else None
         if not held and merge is not None:
-            held = await _contains(target, merge, head)
-        in_top.append(held is True)
+            merged_held = await _contains(target, merge, head)
+            # A negative fallback cannot resolve an unavailable head check.
+            if merged_held is not False:
+                held = merged_held
+        if held is None:
+            return StackRead(stack, members, None, "commits_unavailable", fetching)
+        in_top.append(held)
     pair = StackPair(number, base, head, stack_digest(pairs), pairs, tuple(in_top))
     return StackRead(stack, members, pair, None, fetching)
 

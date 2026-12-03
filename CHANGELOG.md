@@ -6,6 +6,192 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.16.0
+
+- Guided review authoring checks flag mixed outlines in pull request and stack guides.
+  Published mixed guides keep their order and remain readable.
+
+- Skip the unused Source Sans font preload when the saved font set is System.
+
+- Keep estimated line counts compact in the Stack Overview row and explain why a
+  comparison omits member pull requests.
+  If Git cannot verify a member’s commits, report that separately from a confirmed
+  omission.
+
+- GitHub catalogs, file lists, stack metadata, and readiness reads recover from stalled
+  requests without blocking later work.
+  Retry repeats the failed operation, drawn files stay visible, and closing a view
+  releases its metadata waits without interrupting shared comparison downloads or work
+  already admitted by the server.
+
+- A pull-request page offers Retry when its record read stalls.
+  It keeps the displayed record and checks the server again if a refresh acknowledgement
+  is lost.
+
+- A stalled scan-progress or source-status request releases the next poll.
+  A page that misses the acknowledgement of a source refresh checks its status before
+  asking again.
+
+- Inline code backgrounds sit closer to the center of the surrounding text.
+
+- Markdown’s inline code reads slightly smaller beside the regular text in headings,
+  prose, and tables.
+
+- Show Pulls refresh failures and Retry in the shared navigation footer while keeping
+  the last list available.
+  Record typed refresh outcomes in Metabrowser’s event log.
+
+- Opening a GitHub stack’s changed files fetches missing pull requests as capacity
+  becomes available and offers Retry if the list cannot be loaded.
+  Retry immediately repeats a failed comparison read, including after a late refresh
+  reply.
+
+- Pull request and stack change summaries stop waiting when a metadata request times
+  out, allowing other summaries to load while retaining the normal retry delay.
+
+- A stalled request can no longer keep a stack’s changed files loading indefinitely.
+  Slow comparison downloads retain their normal lifetime.
+
+- The event log shows how many pull requests a GitHub stack is waiting for and whether
+  each requested refresh started work.
+
+- Show a readable destination URL when hovering over an external link, including the
+  domain and the part of the URL that identifies the page.
+
+- File link tooltips always show the full path within the served root.
+  They show a document title from front matter and use the file header’s size and age
+  styling.
+
+- Resolved file links use the navigation row’s file icon and color.
+  In prose, a thin space separates destination icons from their labels as links wrap.
+
+- Open matching GitHub links such as `//github.com/owner/repo/blob/main/README.md` in
+  Metabrowser even when their Markdown source omits the URL scheme.
+
+- Explain how to upgrade `metab` when an existing cache or configuration uses a newer
+  format. Report newer cache formats from `metab --doctor`.
+
+- Inspect repository cache size and recorded age with `metab --cache-list`. Preview or
+  apply selected cleanup with `metab --cache-clean`, while preserving configuration and
+  Open Recent.
+
+- Opening a pull request’s Changes from its page no longer flashes a loading spinner.
+  The page now loads the diff’s remaining modules along with its comparison, and the
+  spinner waits longer when everything Changes needs is already read, since what is left
+  is drawing.
+
+- Switching to Pulls, or opening a pull request that moves the list, now shows each
+  row’s and each stack’s change line with the row, instead of a placeholder for each
+  while the lines are read: the tab reads them ahead while it is hidden, and reads a
+  newly drawn row’s line at once rather than after the page’s own reads.
+
+- A pull request selected in Quick Search now opens with its guide and changes already
+  drawn: the selection warms its page before Enter.
+
+- Quick Search on a pull request far down the Pulls list now also reads ahead the change
+  lines of the rows around it, and of their stacks, so the list that moves to the pull
+  request on Enter paints them with its rows instead of a placeholder for each.
+
+- The first pull request opened after the server starts no longer shows its guide
+  loading: listing a GitHub repository’s pull requests now readies what a pull request’s
+  page needs (the code that reads guides and the Markdown renderer) in the background.
+
+- Switching to Pulls now opens its top pull request with its diff summary already drawn:
+  the hidden tab warms the pull request it lands on, and one picked in Quick Search,
+  from the cache, with no GitHub request.
+
+- On macOS, quitting Metabrowser or closing its CLI input now stops Git and GitHub CLI
+  helpers that start during shutdown and releases the fetch locks they hold.
+
+- A tree or catalog the inventory could not read at one version, because the files kept
+  changing through every bounded attempt, now answers HTTP 503 with a `Retry-After`
+  header and the body `{"error", "code": "inventory_version_moved", "retry_after_s"}`,
+  instead of an internal server error.
+  Any other inventory error a route meets, such as a request still running when the
+  server shuts the inventory down, answers 503 with the code `inventory_unavailable` and
+  no retry hint; a folder’s file view answers the same instead of a degraded preview.
+  `metab --walk` stops with an error naming the code, `metab --show` of a folder stops
+  with the code and its sentence and exits 1, instead of showing an error envelope and
+  exiting 0, and `metab --api` prints the 503 body and exits non-zero.
+
+- The event stream no longer fails when its first snapshot cannot be read, and no longer
+  pauses for up to 30 seconds after a change it could not read again.
+  Either way it asks the browser to resynchronize, with the outcome’s code as the
+  reason, and the browser reconnects after its own backoff.
+
+- Quick Search no longer flashes “Searching…” for an instant when you type `#`, or shows
+  it while you are still typing a pull request’s number.
+  It now says it is searching only when the search is actually slow.
+
+- Switching to Pulls before its list has loaded now opens the top pull request as soon
+  as the list arrives, instead of staying on the empty pane that asks you to choose one.
+
+- Inline Markdown code uses a slightly smaller optical size derived from the surrounding
+  text. The same sizing applies in documents and pull request comparisons.
+
+- Switching to the Pulls tab for the first time opens the top pull request in the main
+  pane, as Commits opens the newest commit, instead of an empty pane that asked you to
+  choose one.
+
+- A file or page you open now starts at its top.
+  It used to open at the scroll position the previous page was read to, so a long README
+  read halfway down left the next file showing its middle.
+
+- A pull request with a guide opens on its guide at once from the Pulls tab: the tab
+  reads the guide’s first step ahead, with the comparison, for the pull requests you are
+  likely to open next.
+
+- The Pulls tab draws a merged or closed pull request’s change line from the local
+  checkout, as it does an open one’s, instead of waiting for GitHub to list its files.
+
+- The Pulls tab asks for its first rows’ changed files while it is read ahead in the
+  background, so opening it finds their change lines already drawn.
+
+- A Pulls row no longer breathes while the background prefetch reads its pull request
+  ahead of you; titles breathe only for the rows in view that are being refreshed.
+
+- The rows a Pulls tab opens on, or that opening a pull request by number scrolls to,
+  have their change lines asked for at once rather than after a half-second pause, and a
+  Pulls tab read ahead in the background groups its rows by stack before it asks.
+
+- The Pulls tab draws its rows’ change lines sooner: the server lists the pull requests
+  its store can compare four at a time, and checks which heads it already has in one
+  step instead of one per row.
+
+- Quick Search no longer shows its spinner over results already shown while it is still
+  checking pull requests; the pull requests that match join the list when they arrive.
+
+- A pull request’s Docs tab is read ahead with the rest of the page: once the page knows
+  the pull request changes a document, its Docs comparison is read while the reader is
+  on another tab and kept for the document, so Docs opens without reading it again, and
+  a second visit draws it with no request.
+
+- A pull request page says “Refreshing…” only when the refresh is news: GitHub changed
+  the pull request since it was cached, or you asked for the refresh.
+  A routine check of a pull request nothing says changed, such as one merged a day
+  earlier, runs quietly.
+
+- A pull request’s Docs and Changes tabs open on their first screen of rendered
+  documents without reading them again: the page reads them ahead, in the view each tab
+  opens a document in, and keeps them for the document, so neither tab shows its spinner
+  for them.
+
+- Show stack status and failures in consistent notice boxes, link omitted pull requests
+  to their changes, and show an accessible progress bar while stack members load.
+
+- The Markdown table of contents docks at 70 rem of preview width.
+  Wide tables use the space beside the rail and scroll within their own area when
+  needed. The docked rail fades in, and the drawer uses the app’s disclosure motion.
+  Widening the pane closes an open drawer so it stays closed if the pane narrows again.
+
+- Inline code matches the apparent size of surrounding text in rendered Markdown,
+  including pull request descriptions, headings, and table cells.
+
+- Folder plugins can discover related files through the same bounded content API in a
+  working tree and a cached Git revision.
+  SoftSchema collections now open their Table view at a selected revision and keep row
+  links on that revision.
+
 ## 0.15.0
 
 - Skip work on closed Folder Overview Details during indexing.

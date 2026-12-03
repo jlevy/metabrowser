@@ -31,8 +31,9 @@ changes nothing.
                cannot hold it, is a warning
 =============  ==================================================================  =========
 
-A ``problem`` is one ``metab`` cannot serve a folder with: it makes the doctor exit 1, and
-the report's ``problems`` lists it, the plugins' and ``open_in``'s one by one. A
+A ``problem`` makes the doctor exit 1, and the report's ``problems`` lists it, the
+plugins' and ``open_in``'s one by one. Inspect the check for the affected operation:
+``open_in`` can block ``--present`` handoff while local folder serving still works. A
 ``warning`` is a setup some work needs, cloning or the app, and never changes the exit
 status, as GitHub's state does not. A configuration directory that is a problem is
 reported once, by ``config``: ``open_in``, which reads its settings there, notes that it
@@ -66,6 +67,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -112,12 +114,18 @@ METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
     "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
 }
 _RELEASE: Final = re.compile(r"^([0-9]+(?:\.[0-9]+)*)")
+# App metadata is also interpolated into the quoted upgrade templates. Accept only a
+# complete ASCII dotted numeric release, never the running version's development suffix.
+_MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
 # check compares with that build's minimum, not the app LaunchServices finds first, which
 # is the release build when both are installed (DEFAULT_BUNDLE_IDS). The open_in check
 # keeps a terminal's lookup, since it says where `--present` in a terminal opens a target.
 DOCTOR_APP_ENV: Final = "METABROWSER_DOCTOR_APP"
+DOCTOR_DOCUMENTATION: Final = (
+    "https://github.com/jlevy/metabrowser/blob/main/docs/installation.md#diagnose-your-setup"
+)
 # What the app's servers get of the configuration and cache variables, by
 # ChildEnvironment's allowlist (apps/macos/Sources/ShellCore/Runtime/ChildEnvironment.swift),
 # which tests/test_macos_app_pins.py holds to these two sets; the state directory's, which
@@ -173,19 +181,43 @@ def _shown(path: str | Path) -> str:
     return display_segment(os.fsencode(path))
 
 
+def _copyable_command(arguments: Sequence[str]) -> str:
+    """Shell-quote paths without sending their invisible characters to a terminal.
+
+    Replacing a control character would silently name a different executable or plugin
+    directory. For those paths, keep the diagnostic safe without offering a false command.
+    """
+
+    if any(_shown(argument) != argument for argument in arguments):
+        return "A path contains invisible characters; rerun from the original launch environment."
+    return shlex.join(arguments)
+
+
 def _release(version: str) -> tuple[int, ...] | None:
     match = _RELEASE.match(version)
     return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def _minimum_release(minimum: str) -> tuple[int, ...] | None:
+    if _MINIMUM_RELEASE.fullmatch(minimum) is None:
+        return None
+    try:
+        return tuple(int(part) for part in minimum.split("."))
+    except ValueError:
+        # Python rejects excessively long numeric components; they are invalid app
+        # metadata too, rather than a reason for Doctor to fail without a report.
+        return None
 
 
 def meets_release(version: str, minimum: str) -> bool | None:
     """Whether *version*'s release numbers are *minimum*'s or later, missing ones zero.
 
     As the app's ``MetabRequirement.accepts`` compares: a development build of the minimum,
-    ``0.13.0.devN``, meets ``0.13.0``. ``None`` when either names no release numbers.
+    ``0.13.0.devN``, meets ``0.13.0``. ``None`` when the running version names no
+    release numbers or the minimum is not a complete dotted numeric release.
     """
 
-    found, needed = _release(version), _release(minimum)
+    found, needed = _release(version), _minimum_release(minimum)
     if found is None or needed is None:
         return None
     width = max(len(found), len(needed))
@@ -229,6 +261,12 @@ def declares_this_project(pyproject: Path) -> bool:
 def metab_upgrade_remedy(method: MetabInstallMethod, where: Path, minimum: str) -> Remedy:
     """The step that brings a ``metab`` installed by *method* at *where* to *minimum*."""
 
+    if _minimum_release(minimum) is None:
+        return Remedy(
+            "Use an app build that declares a complete dotted numeric metab minimum; "
+            "consult the setup documentation.",
+            url=DOCTOR_DOCUMENTATION,
+        )
     command = METAB_UPGRADE_COMMANDS[method].format(minimum=minimum)
     if method == "uv_tool":
         text = "Upgrade the uv tool install:"
@@ -299,7 +337,13 @@ def open_in_check(open_in: DoctorOpenIn, *, config_unreadable: bool) -> Check:
     return Check("open_in", "Opening from a terminal", state, open_in.summary, tuple(details))
 
 
-def metab_check(*, app_path: str | None, app_minimum: str | None, looked_up: bool) -> Check:
+def metab_check(
+    *,
+    app_path: str | None,
+    app_minimum: str | None,
+    looked_up: bool,
+    plugin_dirs: Sequence[Path] = (),
+) -> Check:
     """This ``metab``: its version, where it runs from, and the app's minimum if known.
 
     *looked_up* says whether ``open_in`` looked for the app, which it does unless the
@@ -310,34 +354,107 @@ def metab_check(*, app_path: str | None, app_minimum: str | None, looked_up: boo
     from softschema import yaml_parser_mode
 
     method, where = metab_install()
+    parser = yaml_parser_mode()
     executable = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else sys.executable
+    invocation = [executable]
+    main_module = sys.modules.get("__main__")
+    spec = main_module.__spec__ if main_module is not None else None
+    if spec is not None and spec.name in {"metabrowser.server", "metabrowser.cli.main"}:
+        # A module entry uses its source file as argv[0], which is not a console script.
+        invocation = [sys.executable, "-m", spec.name]
     details: list[tuple[str, str]] = [
         ("version", display_version(__version__)),
-        ("executable", _shown(executable)),
+        ("executable", _shown(invocation[0])),
         ("python", f"{platform.python_version()} at {_shown(sys.executable)}"),
-        ("SoftSchema YAML parser", yaml_parser_mode()),
+        ("SoftSchema YAML parser", parser),
         ("installed", f"{_INSTALLED_AS[method]} {_shown(where)}"),
     ]
     summary = f"metab {__version__}"
     state: CheckState = "ok"
     remedy: Remedy | None = None
+    valid_minimum = app_minimum is not None and _minimum_release(app_minimum) is not None
     if app_path is not None and app_minimum is not None:
-        details.append(("app", f"{_shown(app_path)} runs metab {app_minimum} or later"))
-        if meets_release(__version__, app_minimum) is False:
+        if not valid_minimum:
             state = "warning"
-            summary = (
-                f"metab {__version__} is older than {app_minimum}, the oldest the app at "
-                f"{_shown(app_path)} runs"
-            )
+            summary = "the app declares an invalid minimum metab release"
+            details.append(("app", f"{_shown(app_path)} declares an invalid minimum metab release"))
             remedy = metab_upgrade_remedy(method, where, app_minimum)
         else:
-            summary = f"metab {__version__}, which the app runs"
+            details.append(("app", f"{_shown(app_path)} runs metab {app_minimum} or later"))
+            meets = meets_release(__version__, app_minimum)
+            if meets is None:
+                state = "warning"
+                summary = f"cannot compare metab {__version__} with the app's minimum {app_minimum}"
+                details.append(
+                    ("if unresolved", "the app cannot verify that this metab meets its minimum")
+                )
+                remedy = metab_upgrade_remedy(method, where, app_minimum)
+            elif not meets:
+                state = "warning"
+                summary = (
+                    f"metab {__version__} is older than {app_minimum}, the oldest the app at "
+                    f"{_shown(app_path)} runs"
+                )
+                details.append(
+                    (
+                        "if unresolved",
+                        "the app refuses to start servers with this metab; terminal commands "
+                        "remain usable subject to the other checks",
+                    )
+                )
+                remedy = metab_upgrade_remedy(method, where, app_minimum)
+            else:
+                summary = f"metab {__version__}, which the app runs"
     elif app_path is not None:
         details.append(("app", f"{_shown(app_path)} names no minimum metab"))
     elif looked_up:
         details.append(("app", "none that takes a target"))
     else:
         details.append(("app", "not looked for"))
+    if remedy is not None and valid_minimum and method == "uv_tool" and parser == "c-first":
+        remedy = Remedy(
+            "Upgrade this uv tool install while preserving its YAML accelerator and "
+            "Python selection. Follow the installation options for the matching requirement.",
+            url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
+        )
+    rerun = [*invocation, "--doctor", "--json"]
+    for directory in plugin_dirs:
+        rerun.extend(("--plugins-dir", str(directory)))
+    details.extend(
+        (
+            (
+                "version policy",
+                "checks the app's declared minimum when known and tool capability/security floors; does not query the latest release",
+            ),
+            (
+                "GitHub capabilities",
+                "missing, old, or signed-out gh prevents opening uncached pull requests; "
+                "local folders and cached pull requests remain usable subject to the Git and "
+                "cache checks; missing_scope limits uncached access to public repositories",
+            ),
+            (
+                "scope",
+                "this process's effective configuration and executables; rerun in the same "
+                "launch environment after a fix, or use the app's Check Setup for its servers",
+            ),
+            (
+                "exit status",
+                "0 allows warnings about affected capabilities; 1 means at least one reported "
+                "problem; inspect its check for the affected operation and fix, and inspect "
+                "the GitHub state",
+            ),
+            ("rerun", _copyable_command(rerun)),
+            ("help", _copyable_command([*invocation, "--help"])),
+            ("documentation", DOCTOR_DOCUMENTATION),
+            (
+                "agent handoff",
+                "share this JSON report with the failing command and its error; built-in "
+                "structured details omit token values and arbitrary configuration values, "
+                "but paths, accounts, plugin/discovery diagnostics and other text may contain "
+                "private data; review the complete report before sharing",
+            ),
+        )
+    )
     return Check("metab", "metab", state, summary, tuple(details), remedy)
 
 
@@ -370,7 +487,14 @@ def git_check() -> Check:
             "warning",
             "no git on PATH, so metab clones no Git source, shows no branch or tag of a "
             "checkout, and dates no file of a Git revision",
-            (("executable", "not found on PATH"),),
+            (
+                ("executable", "not found on PATH"),
+                ("cloning and fetching", "unavailable without Git"),
+                ("partial-clone revisions", "unavailable without Git"),
+                ("file ages", "unavailable without Git"),
+                ("unaffected", "browsing local folders needs no Git"),
+                ("documentation", DOCTOR_DOCUMENTATION),
+            ),
             git_upgrade_remedy(None),
         )
     version, line = detect_git_version()
@@ -384,6 +508,28 @@ def git_check() -> Check:
         ("executable", _shown(executable)),
         ("version", line or "unknown"),
         ("file ages", ages_detail),
+        (
+            "cloning and fetching",
+            "available; meets the security floor"
+            if acquisition_allowed(version)
+            else f"unavailable; needs Git {required_acquisition_version_label()} "
+            "with the required security patches",
+        ),
+        (
+            "partial-clone revisions",
+            "available; meets the security and partial-clone floors"
+            if acquisition_allowed(version)
+            and version is not None
+            and version >= PARTIAL_CLONE_GIT_MINIMUM
+            else f"unavailable; needs the security floor and Git {partial_clone_version_label()}",
+        ),
+        ("unaffected", "browsing local folders and their filesystem times needs no Git"),
+        (
+            "after upgrading",
+            "ensure the intended git is on PATH, then rerun Doctor; the executable above "
+            "is the one this process uses",
+        ),
+        ("documentation", DOCTOR_DOCUMENTATION),
     )
     if version is None:
         summary = f"git at {_shown(executable)} did not name a version metab can read"
@@ -458,6 +604,31 @@ def _create_remedy(override: str) -> Remedy:
     )
 
 
+def _directory_remedy(override: str, source: str) -> Remedy:
+    variable = override if source == "default" else source
+    separation = (
+        "Set METABROWSER_CACHE_DIR and METABROWSER_CONFIG_DIR to separate, "
+        "non-overlapping directories. "
+        if override != "METABROWSER_STATE_DIR"
+        else ""
+    )
+    return Remedy(
+        f"Unset {variable} to use its default, or set it to a nonempty absolute path "
+        f"without '..' components. {separation}"
+        "Change the environment that launches metab; relaunch the app if applicable, "
+        "then rerun Doctor."
+    )
+
+
+def _access_remedy(override: str) -> Remedy:
+    return Remedy(
+        "Correct the storage ownership, permissions, or path problem above, "
+        f"or set {override} to a private absolute directory you own. "
+        "Change the environment that launches metab; relaunch the app if applicable, "
+        "then rerun Doctor."
+    )
+
+
 def config_check(*, app_path: str | None = None, from_app: bool = False) -> Check:
     """The configuration directory: where, whether it is private, and its ``config.yml``.
 
@@ -484,7 +655,14 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
     try:
         directory = configuration_directory()
     except StorageDirectoryError as exc:
-        return Check("config", heading, "problem", str(exc), (("source", source),))
+        return Check(
+            "config",
+            heading,
+            "problem",
+            str(exc),
+            (("source", source),),
+            _directory_remedy("METABROWSER_CONFIG_DIR", source),
+        )
     details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
     try:
         validate_private_home(directory)
@@ -513,16 +691,51 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             _servers_directory(directory, source, app_path, cache=False, from_app=from_app),
         )
     except (PrivateStorageError, StorageDirectoryError) as exc:
-        return Check("config", heading, "problem", str(exc), tuple(details))
+        return Check(
+            "config",
+            heading,
+            "problem",
+            str(exc),
+            tuple(details),
+            _access_remedy("METABROWSER_CONFIG_DIR"),
+        )
     except OSError as exc:
         why = exc.strerror or "it cannot be read"
         summary = f"the configuration directory cannot be read ({why})"
-        return Check("config", heading, "problem", summary, tuple(details))
+        return Check(
+            "config",
+            heading,
+            "problem",
+            summary,
+            tuple(details),
+            _access_remedy("METABROWSER_CONFIG_DIR"),
+        )
     try:
         config = read_config(directory, shared="keep")
     except FutureLayoutFormatError as exc:
-        return Check("config", heading, "problem", str(exc), tuple(details))
-    except (ConfigurationError, ConfigurationIOError) as exc:
+        return Check(
+            "config",
+            heading,
+            "problem",
+            str(exc),
+            tuple(details),
+            Remedy(
+                "Upgrade Metabrowser to a release that reads this configuration format, "
+                "or set METABROWSER_CONFIG_DIR to a different private absolute directory. "
+                "Keep the newer configuration intact."
+            ),
+        )
+    except ConfigurationIOError as exc:
+        details.append((CONFIG_RECORD, "unreadable"))
+        return Check(
+            "config",
+            heading,
+            "problem",
+            f"{CONFIG_RECORD} cannot be read: {exc}",
+            tuple(details),
+            _access_remedy("METABROWSER_CONFIG_DIR"),
+        )
+    except ConfigurationError as exc:
         details.append((CONFIG_RECORD, "unreadable"))
         return Check(
             "config",
@@ -533,6 +746,10 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             Remedy(f"Move {_shown(directory / CONFIG_RECORD)} aside; metab writes a fresh one."),
         )
     details.append((CONFIG_RECORD, "none" if config is None else "read"))
+    if config is not None:
+        # Extra user fields are permissive and can hold private notes. Only validated
+        # storage metadata belongs in a report intended for an agent handoff.
+        details.extend((("format", config.format), ("written by", config.written_by)))
     return _overridden(
         Check("config", heading, "ok", "the configuration directory is private", tuple(details)),
         _servers_directory(directory, source, app_path, cache=False, from_app=from_app),
@@ -578,7 +795,14 @@ def cache_check(*, app_path: str | None = None) -> Check:
         directory = application_cache()
         validate_storage_separation(directory)
     except StorageDirectoryError as exc:
-        return Check("cache", heading, "problem", str(exc), (("source", source),))
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            str(exc),
+            (("source", source),),
+            _directory_remedy("METABROWSER_CACHE_DIR", source),
+        )
     details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
     free = volume_free_bytes(directory)
     if free is not None:
@@ -607,11 +831,25 @@ def cache_check(*, app_path: str | None = None) -> Check:
         PrivateStorageError,
         StorageDirectoryError,
     ) as exc:
-        return Check("cache", heading, "problem", str(exc), tuple(details))
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            str(exc),
+            tuple(details),
+            _access_remedy("METABROWSER_CACHE_DIR"),
+        )
     except OSError as exc:
         why = exc.strerror or "it cannot be read"
         summary = f"the cache directory cannot be read ({why})"
-        return Check("cache", heading, "problem", summary, tuple(details))
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            summary,
+            tuple(details),
+            _access_remedy("METABROWSER_CACHE_DIR"),
+        )
     if not writable:
         return Check(
             "cache",
@@ -654,7 +892,14 @@ def event_log_check() -> Check:
         _, directory = event_log.log_directory()
     except StorageDirectoryError as exc:
         summary = f"the state directory, which holds the event log, does not resolve: {exc}"
-        return Check("event_log", heading, "warning", summary, (("source", source),))
+        return Check(
+            "event_log",
+            heading,
+            "warning",
+            summary,
+            (("source", source),),
+            _directory_remedy("METABROWSER_STATE_DIR", source),
+        )
     details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
     if not event_log.enabled_by_environment():
         return Check(
@@ -737,7 +982,11 @@ def running_app() -> tuple[str, str | None] | None:
 
 
 def doctor_checks(
-    *, plugin_count: int, plugin_problems: Sequence[str], open_in: DoctorOpenIn
+    *,
+    plugin_count: int,
+    plugin_problems: Sequence[str],
+    open_in: DoctorOpenIn,
+    plugin_dirs: Sequence[Path] = (),
 ) -> tuple[Check, ...]:
     """Every check, in the order the report lists them."""
 
@@ -752,7 +1001,9 @@ def doctor_checks(
     return (
         plugins_check(plugin_count, plugin_problems),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
-        metab_check(app_path=app_path, app_minimum=app_minimum, looked_up=looked_up),
+        metab_check(
+            app_path=app_path, app_minimum=app_minimum, looked_up=looked_up, plugin_dirs=plugin_dirs
+        ),
         git_check(),
         config,
         cache_check(app_path=app_path),

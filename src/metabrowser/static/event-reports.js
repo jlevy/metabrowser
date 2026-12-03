@@ -91,6 +91,10 @@
     let windowCount = 0;
     /** @type {Map<string, {name: string, at: number, reported: boolean}>} */
     const pending = new Map();
+    // Response/Error identity carries correlation without retaining settled requests.
+    /** @typedef {{name: string, client: string, dur_ms: number, status: number, cancelled: boolean, reported: boolean}} FailureSubject */
+    /** @type {WeakMap<object, FailureSubject>} */
+    const failureSubjects = new WeakMap();
     /** @type {unknown} */
     let sweepTimer = null;
     /** @typedef {{name: string, at: number, late: boolean, done: boolean, timer: unknown, hiddenMs: number, hiddenSince: number | null, detail: Record<string, string | number | boolean | null> | undefined, onLate: ((ms: number) => void) | undefined}} WaitState */
@@ -230,7 +234,7 @@
      * A tagged request answered or failed: reported when it was slow.
      *
      * @param {{id: string, name: string}} request
-     * @param {{status?: number, serverTiming?: string | null, error?: {name?: string} | null}} result
+     * @param {{status?: number, serverTiming?: string | null, error?: {name?: string} | null, subject?: unknown}} result
      */
     function settled(request, result) {
       const entry = pending.get(request.id);
@@ -243,11 +247,23 @@
         sweepTimer = null;
       }
       const duration = env.now() - entry.at;
+      const error = result.error ?? null;
+      const status = result.status ?? 0;
+      const subject = result.subject;
+      const failureSubject = {
+        name: entry.name,
+        client: request.id,
+        dur_ms: tenths(duration),
+        status,
+        cancelled: error?.name === "AbortError",
+        reported: false,
+      };
+      if (subject !== null && typeof subject === "object") {
+        failureSubjects.set(subject, failureSubject);
+      }
       if (duration < settings.slow_ms) {
         return;
       }
-      const error = result.error ?? null;
-      const status = result.status ?? 0;
       /** @type {MetabrowserEventReport["attrs"]} */
       const attrs = { status, threshold_ms: settings.slow_ms };
       const fromServer = serverMs(result.serverTiming);
@@ -257,7 +273,8 @@
       if (error !== null) {
         attrs.error = String(error.name || "Error").slice(0, 200);
       }
-      enqueue({
+      const failed = (error !== null && !failureSubject.cancelled) || status >= 500;
+      const recorded = enqueue({
         type: "fetch",
         event: "end",
         name: entry.name,
@@ -272,6 +289,58 @@
               ? "failed"
               : "ok",
         attrs,
+      });
+      failureSubject.reported = recorded && failed;
+    }
+
+    /**
+     * An explicit caller diagnosis of a browser-only request failure. HTTP/semantic
+     * errors belong to the server; neither response bodies nor exception text are read.
+     *
+     * @param {unknown} subject The original Response or caught transport error.
+     * @param {MetabrowserEventFailureOptions} options
+     * @returns {boolean} Whether a new report was queued.
+     */
+    function failure(subject, options) {
+      if (
+        !settings.log ||
+        subject === null ||
+        typeof subject !== "object" ||
+        options.action !== "refresh" ||
+        !/^[a-z][a-z0-9_.-]{0,63}$/.test(options.scope) ||
+        !["transport_failed", "invalid_response"].includes(options.code)
+      ) {
+        return false;
+      }
+      const state = failureSubjects.get(subject) ?? {
+        name: `${options.action} ${options.scope}`,
+        client: page,
+        dur_ms: 0,
+        status: 0,
+        cancelled: "name" in subject && subject.name === "AbortError",
+        reported: false,
+      };
+      if (
+        state.reported ||
+        state.cancelled ||
+        (state.status !== 0 && (state.status < 200 || state.status >= 300))
+      ) {
+        return false;
+      }
+      // One notification per subject, even if the page's rate limit drops it.
+      state.reported = true;
+      failureSubjects.set(subject, state);
+      return enqueue({
+        type: "fetch",
+        event: "end",
+        name: state.name,
+        client: state.client,
+        dur_ms: state.dur_ms,
+        outcome: "failed",
+        attrs: {
+          status: state.status,
+          detail: { action: options.action, scope: options.scope, code: options.code },
+        },
       });
     }
 
@@ -568,6 +637,7 @@
       tag,
       started,
       settled,
+      failure,
       wait,
       visibility,
       blocked,
@@ -606,8 +676,9 @@
           reporter.settled(request, {
             status: response.status,
             serverTiming: response.headers?.get?.("server-timing") ?? null,
+            subject: response,
           }),
-        (error) => reporter.settled(request, { error: error ?? { name: "Error" } }),
+        (error) => reporter.settled(request, { error: error ?? { name: "Error" }, subject: error }),
       );
       return sent;
     };
@@ -1078,6 +1149,7 @@
       page: reporter.page,
       lateMs: settings.late_ms,
       failureWindowS: settings.failure_window_s,
+      failure: reporter.failure,
       wait: reporter.wait,
       showDetails: details,
     });

@@ -28,7 +28,8 @@ exit: 0
       "name": "agents",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/agents",
       "requires": [
         "structured"
       ]
@@ -37,14 +38,16 @@ exit: 0
       "name": "binary",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/binary",
       "requires": []
     },
     {
       "name": "delimited",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/delimited",
       "requires": [
         "table"
       ]
@@ -53,7 +56,8 @@ exit: 0
       "name": "diff",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/diff",
       "requires": [
         "structured",
         "pdf"
@@ -63,7 +67,8 @@ exit: 0
       "name": "event-log",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/event_log",
       "requires": [
         "agents"
       ]
@@ -72,7 +77,8 @@ exit: 0
       "name": "folder",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/folder",
       "requires": [
         "markdown"
       ]
@@ -81,7 +87,8 @@ exit: 0
       "name": "fsqlite",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/fsqlite",
       "requires": [
         "sqlite",
         "table"
@@ -91,7 +98,8 @@ exit: 0
       "name": "github",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/github",
       "requires": [
         "markdown",
         "diff"
@@ -101,21 +109,24 @@ exit: 0
       "name": "html",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/html",
       "requires": []
     },
     {
       "name": "image",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/image",
       "requires": []
     },
     {
       "name": "markdown",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/markdown",
       "requires": [
         "pdf"
       ]
@@ -124,14 +135,16 @@ exit: 0
       "name": "pdf",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/pdf",
       "requires": []
     },
     {
       "name": "softschema",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/softschema",
       "requires": [
         "structured",
         "table"
@@ -141,7 +154,8 @@ exit: 0
       "name": "sqlite",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/sqlite",
       "requires": [
         "table"
       ]
@@ -150,7 +164,8 @@ exit: 0
       "name": "structured",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/structured",
       "requires": [
         "table"
       ]
@@ -159,21 +174,24 @@ exit: 0
       "name": "table",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/table",
       "requires": []
     },
     {
       "name": "text",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/text",
       "requires": []
     },
     {
       "name": "unknown-jsonl",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/unknown_jsonl",
       "requires": [
         "agents"
       ]
@@ -697,6 +715,38 @@ exit: 0
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -718,6 +768,26 @@ exit: 0
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -728,6 +798,14 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -871,6 +949,42 @@ exit: 1
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": {
@@ -885,6 +999,26 @@ exit: 1
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -917,6 +1051,14 @@ exit: 1
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -932,7 +1074,11 @@ exit: 1
           "value": "<text>"
         }
       ],
-      "remedy": null
+      "remedy": {
+        "text": "<text>",
+        "command": null,
+        "url": null
+      }
     },
     {
       "id": "event_log",

@@ -656,6 +656,7 @@
    */
   function createController(deps, options = {}) {
     const checkout = options.checkout === true;
+    const lifetime = new AbortController();
     /** @type {MetabrowserSourceStatus | null} */
     let status = null;
     /** @type {string | null} */
@@ -750,7 +751,7 @@
       return typeof every === "number" && every > 0 ? every * 1000 : null;
     }
 
-    function scheduleNext() {
+    function scheduleNext(pollOnly = false) {
       clearTimer();
       if (disposed || !deps.isVisible()) {
         return;
@@ -760,7 +761,7 @@
       // While a refresh runs the status is polled quickly, and the asks wait for its end.
       // A quiet one is not waited for: the page keeps its own interval through it.
       const refreshing = loudlyRefreshing(status) && error === null;
-      const askMs = refreshing || error !== null ? null : pageAskMs();
+      const askMs = refreshing || error !== null || pollOnly ? null : pageAskMs();
       const delay = askMs ?? (refreshing ? FAST_POLL_MS : SLOW_POLL_MS);
       timer = deps.schedule(() => {
         timer = null;
@@ -782,13 +783,26 @@
       }
     }
 
+    /** @param {Record<string, unknown>} body */
+    function acknowledgeRefresh(body) {
+      // Losing the reply cannot withdraw a refresh the server already admitted.
+      const reply = deps.operations.withRequestDeadline(
+        (signal) => deps.request("POST", REFRESH_ROUTE, { body, signal }),
+        { timeoutMs: deps.timeoutMs },
+      );
+      return deps.operations.waitForSignal(reply, lifetime.signal);
+    }
+
     async function poll() {
       if (disposed || polling || !deps.isVisible()) {
         return;
       }
       polling = true;
       try {
-        const response = await deps.request("GET", STATUS_ROUTE, { etag });
+        const response = await deps.operations.withRequestDeadline(
+          (signal) => deps.request("GET", STATUS_ROUTE, { etag, signal }),
+          { owner: lifetime.signal, timeoutMs: deps.timeoutMs },
+        );
         if (disposed) {
           return;
         }
@@ -802,6 +816,9 @@
           error = "The source's status could not be read.";
         }
       } catch {
+        if (disposed) {
+          return;
+        }
         error = "The server did not answer.";
       } finally {
         polling = false;
@@ -809,7 +826,7 @@
       if (disposed) {
         return;
       }
-      if (status?.stale && !status.refreshing && !refreshAskedWhileVisible) {
+      if (error === null && status?.stale && !status.refreshing && !refreshAskedWhileVisible) {
         // A folder's page that shows nothing of the store asks as a page does, so the
         // fetch is quiet: nothing on the page can change when it ends.
         await ask(checkout && !status.follows ? { for: "page" } : {}, { own: true });
@@ -851,7 +868,7 @@
       polling = true;
       pageAskedWhileVisible = true;
       try {
-        const response = await deps.request("POST", REFRESH_ROUTE, { body: { for: "page" } });
+        const response = await acknowledgeRefresh({ for: "page" });
         if (disposed) {
           return;
         }
@@ -869,6 +886,9 @@
           pageAskAnswered = false;
         }
       } catch {
+        if (disposed) {
+          return;
+        }
         error = "The server did not answer.";
       } finally {
         polling = false;
@@ -979,8 +999,12 @@
       refreshAskedWhileVisible = true;
       /** @type {{refresh: string, pullRefresh: string | null} | null} */
       let answered = null;
+      let unconfirmed = false;
       try {
-        const response = await deps.request("POST", REFRESH_ROUTE, { body });
+        const response = await acknowledgeRefresh(body);
+        if (disposed) {
+          return null;
+        }
         const answer =
           /** @type {{refresh?: unknown, pull_refresh?: unknown, status?: unknown, error?: unknown} | null} */ (
             response.body
@@ -1008,13 +1032,18 @@
               : "The refresh could not be started.";
         }
       } catch {
+        if (disposed) {
+          return null;
+        }
+        unconfirmed = true;
+        etag = null;
         if (!options.own) {
-          error = "The refresh request failed.";
+          error = "The refresh request could not be confirmed.";
         }
       }
       if (!disposed) {
         render();
-        scheduleNext();
+        scheduleNext(unconfirmed);
       }
       notifyChange();
       return answered;
@@ -1141,6 +1170,7 @@
 
     function dispose() {
       disposed = true;
+      lifetime.abort();
       clearTimer();
       notifyChange();
     }
@@ -1304,6 +1334,8 @@
     };
     controller = createController(
       {
+        operations: window.MetabrowserRequestErrors,
+        timeoutMs: /** @type {number} */ (window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS),
         async request(method, route, options) {
           /** @type {Record<string, string>} */
           const headers = {};
@@ -1316,6 +1348,7 @@
           const response = await fetch(route, {
             method,
             headers,
+            signal: options.signal,
             cache: "no-store",
             body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
           });

@@ -1491,3 +1491,26 @@ $ node tests/dom/source-freshness-session.js checkout-branch
 }
 ? 0
 ```
+
+A missed status or refresh acknowledgement returns control to the next poll.
+Closing the page cancels its status read while the server can finish a refresh it has
+already accepted.
+
+```console
+$ node tests/dom/source-freshness-session.js deadlines
+{
+  "failed": "The server did not answer.",
+  "unconfirmed": "The refresh request could not be confirmed.",
+  "requests": [
+    "GET",
+    "GET",
+    "POST",
+    "GET",
+    "POST",
+    "GET"
+  ],
+  "disposedReadAborted": true,
+  "sentAskAborted": false
+}
+? 0
+```

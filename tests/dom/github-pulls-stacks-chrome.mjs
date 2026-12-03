@@ -540,7 +540,7 @@ try {
       return await chrome.waitFor(expression, timeoutMs);
     } catch (error) {
       const held = await evaluate(
-        `[...document.querySelectorAll(".github-pulls-row")].slice(0, 8).map((r) => (r.dataset.stack ? "S" + r.dataset.stack : r.dataset.number) + ":" + r.getAttribute("aria-level")).join(" ") + " | " + (document.querySelector(".github-pulls-list")?.dataset.filter ?? "") + " | " + (document.querySelector(".github-pulls-connection")?.textContent ?? "")`,
+        `[...document.querySelectorAll(".github-pulls-row")].slice(0, 8).map((r) => (r.dataset.stack ? "S" + r.dataset.stack : r.dataset.number) + ":" + r.getAttribute("aria-level")).join(" ") + " | " + (document.querySelector(".github-pulls-list")?.dataset.filter ?? "") + " | " + (document.querySelector(".operational-status:not([hidden])")?.textContent ?? "")`,
       );
       const stacks = await evaluate(`fetch("/api/plugin/github/stacks").then((r) => r.text())`);
       throw new Error(

@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A pending file belongs to its Files visit, and survives replacement within that visit.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -39,7 +40,7 @@ const response = (body) => ({ status: 200, headers: { get: () => null }, json: a
 async function run() {
   const { FAST_POLL_MS, mountPullPage } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   // What each diff the page mounts is given, and the routes the page asks the shell to open.
   const rendered = [];
   const opened = [];

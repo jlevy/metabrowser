@@ -33,6 +33,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>changed fi
 <link rel="stylesheet" href="/diff/styles.css">
 <script src="/static/formatters.js"></script>
 <script src="/static/changed-files-tree.js"></script>
+<script src="/static/request-error.js"></script>
 <style>body { display: flex; gap: 24px; margin: 0; } .host { width: 360px; }</style>
 </head><body>
 <div class="host github-pulls"><div class="tree-content" id="pulls-scroll"><ul><li id="pulls-item"><a id="pulls-owner" aria-level="1" href="#">#7</a><div id="pulls-line"></div></li></ul></div></div>
@@ -80,6 +81,7 @@ const MOUNT = `(async () => {
   };
   // The Pulls tab's tree, as pulls-panel.js mounts it under a pull request's row.
   const { mountFileTree } = await import("/github/pull-files-view.js");
+  const { createOperationalRequests } = await import("/github/operational-requests.js");
   const listing = {
     state: "current", reason: null, number: 7, listed_from: "github",
     source: "https://github.com/octo/demo", generation: "0".repeat(32),
@@ -89,6 +91,7 @@ const MOUNT = `(async () => {
     rows: files,
   };
   const pulls = mountFileTree({
+    requests: createOperationalRequests(window.MetabrowserRequestErrors),
     number: 7, autoExpandFiles: 3000, current: null, shown: true,
     scrollRoot: document.getElementById("pulls-scroll"),
     chevron, href: (file) => "#" + file,

@@ -71,6 +71,7 @@
 
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
+import { browserRequests, createOperationalRequests } from "./operational-requests.js";
 import {
   actionText,
   actorSentence,
@@ -552,14 +553,14 @@ export function lackingText(envelope) {
  */
 function lackingParts(numbers) {
   /** @type {Array<string | number>} */
-  const result = ["This comparison omits changes from "];
+  const result = ["The top branch does not include the latest revisions of "];
   numbers.forEach((number, index) => {
     if (index > 0) {
       result.push(index === numbers.length - 1 ? (index === 1 ? " and " : ", and ") : ", ");
     }
     result.push(number);
   });
-  result.push(".");
+  result.push(". This overview may omit some of their changes.");
   return result;
 }
 
@@ -571,8 +572,7 @@ const ABSENT = Object.freeze({
   no_store: "This repository’s commits are not fetched yet. Open one of its pull requests first.",
   not_linear:
     "This stack’s changes cannot be shown together. Open each pull request for its changes.",
-  commits_unavailable:
-    "Some of this stack’s commits are not fetched yet. Open its pull requests to fetch them.",
+  commits_unavailable: "Could not read the Git commits needed for this comparison.",
 });
 
 /**
@@ -949,7 +949,8 @@ export function bodyMounted(body, key) {
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
  * @typedef {{
- *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown}): Promise<StackResponse>,
+ *   requests?: import("./operational-requests.js").OperationalRequests,
+ *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
@@ -970,6 +971,7 @@ export function bodyMounted(body, key) {
  * @param {{number: number}} options
  */
 export function createStackController(deps, options) {
+  const requests = deps.requests ?? browserRequests;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
@@ -986,6 +988,7 @@ export function createStackController(deps, options) {
   /** @type {unknown} */
   let timer = null;
   let disposed = false;
+  const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
   /** @type {Promise<void> | null} */
@@ -998,9 +1001,13 @@ export function createStackController(deps, options) {
   /** @param {number} number @param {string | null} held @param {boolean} retry */
   async function send(number, held, retry) {
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body: { number, ...(retry ? { retry: true } : {}), ...(held === null ? {} : { held }) },
-      });
+      owner.signal.throwIfAborted();
+      const response = await requests.acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body: { number, ...(retry ? { retry: true } : {}), ...(held === null ? {} : { held }) },
+          signal,
+        }),
+      );
       return response.status;
     } catch {
       return null;
@@ -1071,7 +1078,10 @@ export function createStackController(deps, options) {
     try {
       const since = deps.since();
       const route = since === null ? stackRoute : `${stackRoute}&since=${since}`;
-      const response = await deps.request("GET", route, { etag });
+      const response = await requests.readMetadata(
+        (signal) => deps.request("GET", route, { etag, signal }),
+        owner.signal,
+      );
       if (disposed) {
         return;
       }
@@ -1165,6 +1175,7 @@ export function createStackController(deps, options) {
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      owner.abort();
       if (timer !== null) {
         deps.cancel(timer);
         timer = null;
@@ -1567,6 +1578,7 @@ export function diffDrawing(tab, comparison, using) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountStackPage(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const number = Number(ctx.number);
   const given = /** @type {{open?: unknown}} */ (ctx).open;
   /** @type {(route: {number: number, tab: string, file?: string, stack?: boolean}) => Promise<unknown>} */
@@ -1853,6 +1865,7 @@ export function mountStackPage(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           async read(numbers, signal) {
             const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal,
@@ -3079,6 +3092,7 @@ export function mountStackPage(container, ctx, mb) {
   const refreshDetailListeners = new Set();
   const controller = createStackController(
     {
+      requests,
       async request(method, route, options) {
         const generation = connectionGeneration;
         /** @type {Record<string, string>} */
@@ -3094,7 +3108,7 @@ export function mountStackPage(container, ctx, mb) {
           headers,
           cache: "no-store",
           body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: listening.signal,
+          signal: options.signal,
         });
         let decoded = null;
         if (response.status !== 304) {
@@ -3142,13 +3156,18 @@ export function mountStackPage(container, ctx, mb) {
   );
   // The stack as the Pulls tab knows it, which the first paint lists its members from; told
   // synchronously, so the first paint below has it.
-  const stacks = watchStacks((index) => {
-    known = knownStack(index, number);
-    knownSource = index.source;
-    if (!listening.signal.aborted) {
-      paintHeader();
-    }
-  });
+  const stacks = watchStacks(
+    (index) => {
+      known = knownStack(index, number);
+      knownSource = index.source;
+      if (!listening.signal.aborted) {
+        paintHeader();
+      }
+    },
+    true,
+    false,
+    requests,
+  );
   paintHeader();
   paintTabs();
   void controller.start().finally(resolveReady);

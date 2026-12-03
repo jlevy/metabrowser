@@ -131,10 +131,11 @@ type MetabrowserPullsNavHost = Readonly<{
   /** The tab's toolbar in the navigation's slot, which the list's filters fill; or null. */
   toolbar?: HTMLElement | null;
   /**
-   * The band under the toolbar, outside the panel's scroller, which the list's count and
-   * connection lines fill; or null.
+   * The band under the toolbar, outside the panel's scroller, which the count fills; or null.
    */
   metadata?: HTMLElement | null;
+  /** The shell's fixed operational status host, outside the list's scroller. */
+  operationalStatus?: HTMLElement | null;
   /**
    * The navigation's one Refresh (static/refresh-plan.js), to which the list provides its
    * own refresh and the shown pull request page's; or null on a page with no Refresh.
@@ -755,6 +756,11 @@ type DisposableHandle = {
 };
 
 type MetabrowserRequestErrorRuntime = Readonly<{
+  waitForSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>;
+  withRequestDeadline<T>(
+    start: (signal: AbortSignal) => Promise<T>,
+    options: { owner?: AbortSignal; timeoutMs: number },
+  ): Promise<T>;
   RequestError: new (
     message: string,
     options?: { cause?: unknown; operation?: string; status?: number },
@@ -1880,6 +1886,15 @@ type MetabrowserDirectoryTotals = Readonly<{
   unignoredBytes: number;
 }>;
 
+/** One scoped operation's reader-facing state and available recovery action. */
+type OperationalStatus = Readonly<{
+  state: "working" | "degraded" | "failed" | "paused";
+  text: string;
+  busy: boolean;
+  retrying?: boolean;
+  action: Readonly<{ label: string; disabled: boolean; href?: string }> | null;
+}>;
+
 type MetabrowserDirectoryTotalsStore = Readonly<{
   get(path: string): MetabrowserDirectoryTotals | null;
   subscribe(path: string, listener: (value: MetabrowserDirectoryTotals | null) => void): () => void;
@@ -2222,6 +2237,14 @@ type MetabrowserSdk = {
       signal?: AbortSignal;
     },
   ): void;
+  mountOperationalStatus(
+    host: HTMLElement | null,
+    options: { scope: string; activate(): void; restoreFocus(): void },
+  ): {
+    element: HTMLElement;
+    update(model: MetabrowserOperationalStatus | null): void;
+    dispose(): void;
+  };
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
@@ -3647,6 +3670,14 @@ declare global {
 
   type MetabrowserEventOutcome = "ok" | "failed" | "cancelled" | "never_completed";
 
+  /** Explicit browser-only failure; HTTP and semantic failures are recorded by the server. */
+  type MetabrowserEventFailureOptions = {
+    action: "refresh";
+    /** A fixed machine scope, never a URL, response body, or exception message. */
+    scope: string;
+    code: "transport_failed" | "invalid_response";
+  };
+
   /** One report, as POST /api/event-log/client takes it. */
   type MetabrowserEventReport = {
     type: "fetch" | "render" | "wait";
@@ -3703,8 +3734,14 @@ declare global {
     started(request: { id: string; name: string }): void;
     settled(
       request: { id: string; name: string },
-      result: { status?: number; serverTiming?: string | null; error?: { name?: string } | null },
+      result: {
+        status?: number;
+        serverTiming?: string | null;
+        error?: { name?: string } | null;
+        subject?: unknown;
+      },
     ): void;
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     blocked(entry: {
       duration: number;
@@ -3789,6 +3826,8 @@ declare global {
     lateMs: number;
     /** The window, in seconds, a failure's recent count covers. */
     failureWindowS: number;
+    /** Original Response/Error identity preserves request correlation and deduplicates reports. */
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     showDetails(
       panel: HTMLElement,
@@ -4370,10 +4409,12 @@ declare global {
   type MetabrowserSourceResponse = { status: number; etag: string | null; body: unknown };
 
   type MetabrowserSourceFreshnessDependencies = {
+    operations: Pick<MetabrowserRequestErrorRuntime, "waitForSignal" | "withRequestDeadline">;
+    timeoutMs: number;
     request(
       method: "GET" | "POST",
       route: string,
-      options: { etag?: string | null; body?: unknown },
+      options: { etag?: string | null; body?: unknown; signal?: AbortSignal },
     ): Promise<MetabrowserSourceResponse>;
     schedule(callback: () => void, delayMs: number): unknown;
     cancel(handle: unknown): void;
@@ -5402,6 +5443,7 @@ declare global {
   }>;
 
   type MetabrowserPublicSdk = MetabrowserSdk;
+  type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;
     opening_line: number;
@@ -5785,6 +5827,7 @@ declare global {
       /** How long a page keeps asking for a read before it gives up, in milliseconds. */
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
+      STATUS_REQUEST_TIMEOUT_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;

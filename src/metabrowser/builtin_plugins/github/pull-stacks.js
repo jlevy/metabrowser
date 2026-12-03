@@ -15,6 +15,8 @@
 // shows, `stackUpdatedAt` the time its age tells, and `wholeStackHint` its Stack Overview row's
 // accessible name.
 
+import { browserRequests } from "./operational-requests.js";
+
 /** @typedef {{source: string | null, reader: string | null}} StackIdentity */
 /** @typedef {{number: number, updated_at: string} & Record<string, unknown>} StackLeader */
 /** @typedef {{number: number, base_ref: string, open: boolean, pulls: number[], titles: (string | null)[], authors: (string | null)[], avatars: (string | null)[], labels: (string[] | null)[], updated_at?: string | null, leaders?: Partial<Record<"open" | "closed" | "all", StackLeader>>}} NativeStack */
@@ -578,12 +580,14 @@ function isEnvelope(value) {
 
 /**
  * @param {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  * request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<{status: number, body: unknown, etag: string | null}>,
  * now(): number, schedule(callback: () => void, delay: number): unknown,
  * cancel(timer: unknown): void, isVisible(): boolean,
  * }} deps
  */
 export function createStackController(deps) {
+  const requests = deps.requests ?? browserRequests;
   /** @type {StackEnvelope | null} */
   let envelope = null;
   let index = createStackIndex(null);
@@ -682,10 +686,14 @@ export function createStackController(deps) {
     const ticket = epoch;
     owner = mine;
     try {
-      const answer = await deps.request("GET", "/api/plugin/github/stacks", {
-        etag,
-        signal: mine.signal,
-      });
+      const answer = await requests.readMetadata(
+        (signal) =>
+          deps.request("GET", "/api/plugin/github/stacks", {
+            etag,
+            signal,
+          }),
+        mine.signal,
+      );
       if (ticket !== epoch || mine.signal.aborted || !live()) {
         return;
       }
@@ -695,10 +703,12 @@ export function createStackController(deps) {
       }
       if (due()) {
         askedAt = deps.now();
-        const response = await deps.request("POST", "/api/plugin/github/stacks-refresh", {
-          body: {},
-          signal: mine.signal,
-        });
+        const response = await requests.acknowledge((signal) =>
+          deps.request("POST", "/api/plugin/github/stacks-refresh", {
+            body: {},
+            signal,
+          }),
+        );
         if (ticket !== epoch || mine.signal.aborted || !live()) {
           return;
         }
@@ -732,10 +742,14 @@ export function createStackController(deps) {
     owner = mine;
     readingAhead = mine;
     try {
-      const answer = await deps.request("GET", "/api/plugin/github/stacks", {
-        etag,
-        signal: mine.signal,
-      });
+      const answer = await requests.readMetadata(
+        (signal) =>
+          deps.request("GET", "/api/plugin/github/stacks", {
+            etag,
+            signal,
+          }),
+        mine.signal,
+      );
       // Held unless a reader's own read held one first.
       if (envelope === null && answer.status === 200 && isEnvelope(answer.body)) {
         etag = answer.etag;
@@ -800,9 +814,11 @@ let unwatch = null;
  * @param {(index: StackIndex) => void} notify
  * @param {boolean} [shown]
  * @param {boolean} [ahead] A hidden reader that reads ahead reads the held snapshot once.
+ * @param {import("./operational-requests.js").OperationalRequests} [requests]
  */
-export function watchStacks(notify, shown = true, ahead = false) {
+export function watchStacks(notify, shown = true, ahead = false, requests = browserRequests) {
   shared ??= createStackController({
+    requests,
     async request(method, route, options) {
       const response = await fetch(route, {
         method,

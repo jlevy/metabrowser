@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Changed-files prefetch in the Pulls panel: the rows a reader is likely to expand, those in
 // view and the one the pointer or focus rests on, have their lists read behind the reader, so a
 // first expansion draws from the cache. The exact production panel and file-tree controllers
@@ -448,6 +449,20 @@ const stories = {
     controller.pick(far);
     await seen.advance(0);
     assert.equal(seen.revealAsks.length, 1, "the same pick reads nothing more");
+    controller.setCurrent(far);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers.map((row) => row.number),
+      read.numbers,
+      "opening the pick keeps its predicted rows while the old viewport is still measured",
+    );
+    controller.prepareVisible([numbers[39], far, numbers[41]]);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers,
+      [],
+      "the new measured viewport takes over the picked row's neighbors",
+    );
     controller.pick(999999);
     await seen.advance(0);
     facts.revealUnknown = seen.revealAsks.at(-1).numbers;
@@ -826,7 +841,7 @@ const stories = {
   async comparisons({ panel, inView }, facts) {
     const { createStackIndex } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
-    );
+    ).then(withOperationalRequests);
     const seen = rig();
     const controller = panel.createPullsController(seen.deps, { filter: "open" });
     await controller.start({ shown: true });
@@ -931,10 +946,10 @@ const stories = {
 (async () => {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const tree = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-files-tree.js")).href
-  );
+  ).then(withOperationalRequests);
   const numbers = rows.map((row) => row.number);
   // A list pane of twenty rows: the rows in view, top first.
   const context = { panel, tree, numbers, inView: numbers.slice(0, 20) };

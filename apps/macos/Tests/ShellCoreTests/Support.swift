@@ -115,9 +115,9 @@ func eventually(within limit: Duration = .seconds(30), _ condition: () -> Bool) 
     return condition()
 }
 
-/// A fresh directory under the system temporary directory, canonicalized.
-func temporaryDirectory(_ name: String = #function) throws -> URL {
-    let base = URL(filePath: FileChecks.canonicalPath(FileManager.default.temporaryDirectory.path), directoryHint: .isDirectory)
+/// A fresh directory under the given test scratch directory, canonicalized.
+func temporaryDirectory(_ name: String = #function, under parent: URL = FileManager.default.temporaryDirectory) throws -> URL {
+    let base = URL(filePath: FileChecks.canonicalPath(parent.path), directoryHint: .isDirectory)
     let safe = name.filter { $0.isLetter || $0.isNumber }
     let url = base.appending(path: "shellcore-\(safe)-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

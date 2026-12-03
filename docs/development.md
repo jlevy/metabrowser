@@ -284,8 +284,8 @@ The demo targets run it first.
 CI job that never makes a demo fetches nothing.
 Clone with `--recurse-submodules`, or let the first demo target check it out.
 It never moves a checkout that is there, so a fix made inside the submodule is built as
-it stands. vidtk’s own commands run as `node vendor/vidtk/dist/src/cli/main.js`, such as
-`doctor`, `schema`, and `settings`.
+it stands. vidtk’s own commands run as `node explorations/gui-demo/demo.mjs --vidtk`,
+such as `doctor`, `schema`, and `settings`.
 
 ### Fixing vidtk Through the Submodule
 
@@ -330,17 +330,15 @@ replaced within one release as often as it is remade.
 The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
-1. Make the demo from a freshly filled cache and let `verify` pass:
-   `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup`. The kept cache falls behind
-   GitHub, and a take whose Pulls tab lands on a pull request opened since reads it on
-   camera.
-2. Prepare its set:
-   `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`
-   has vidtk copy the deliveries to a set in `attic/gui-demo/quick-macos-frame/sets/`,
-   print the README embed the set would have on that release, check the committed README
-   offline, and print the steps below as commands.
-   The README demo’s scenario names the set (`publish` in `quick.md`), and its title is
-   the image’s alt text.
+1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
+   Setup records the actual pull-request views and fills their neighboring file lists.
+   Before filming, the server prepares those views and refreshes the current landing.
+2. Run
+   `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`.
+   This copies the deliveries and their manifest to
+   `attic/gui-demo/quick-macos-frame/sets/`, prints the proposed README embed, and
+   checks the committed README against its declarations offline.
+   The scenario supplies the asset name and the image’s alt text.
 3. Publish it: `make release-demo` prepares the set again (a no-op for files already
    there), uploads whichever of its files the release lacks with `gh release upload`,
    has vidtk read the whole set back over HTTP, and only then switches the README’s
@@ -370,10 +368,11 @@ command when the release does not exist.
 
 Once vidtk is released on npm with what the demos use:
 
-1. Add `vidtk` at that exact version as a dev dependency, reviewed under
+1. Add `vidtk-cli` at that exact version as a dev dependency, reviewed under
    [Audited First-Party Exceptions](../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions),
    so `make audit` covers it with the rest of the lock.
-2. Point `demo.mjs` at the installed package instead of `vendor/vidtk` (`VIDTK` there).
+2. Point `demo.mjs` at the installed `vidtk-cli` package (`VIDTK` there).
+   The executable that package provides is `vidtk`.
 3. Remove the submodule with `git rm vendor/vidtk`, and the `vidtk` and `demo-audit`
    targets, `install`’s line that builds vidtk, the demo job’s submodule checkout,
    `NPM_AUDIT_SCOPE`, the exclusions of `vendor/` that `public_hygiene.py`,

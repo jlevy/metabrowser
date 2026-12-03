@@ -106,8 +106,8 @@ def demo(tmp_path: Path) -> Callable[..., tuple[subprocess.CompletedProcess[str]
     repo = tmp_path / "repo"
     here = repo / "explorations" / "gui-demo"
     (here / "scenarios").mkdir(parents=True)
-    for module in ("demo.mjs", "corpus.mjs"):
-        shutil.copy(GUI_DEMO / module, here / module)
+    for module in GUI_DEMO.glob("*.mjs"):
+        shutil.copy(module, here / module.name)
     for scenario in (GUI_DEMO / "scenarios").glob("*.md"):
         (here / "scenarios" / scenario.name).write_text("")
     (repo / "README.md").write_text("# Demo\n")

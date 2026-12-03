@@ -17,8 +17,9 @@ The macOS app is a developer preview built from source on your Mac.
 A public disk image and Homebrew cask are pending.
 Published downloads appear on
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-For this preview, the app needs `metab` 0.15.0 or later, available from PyPI.
-[The macOS App](#the-macos-app) explains how to select a compatible runtime.
+For this preview, the app needs `metab` 0.16.0 or later, available from PyPI. See the
+[app release notes](../apps/macos/README.md#release-notes) for the changes and
+[The macOS App](#the-macos-app) for how to select a runtime.
 
 ## Requirements
 
@@ -103,6 +104,37 @@ make install
 uv --config-file uv.toml run --frozen metab ./path/to/directory
 ```
 
+## Diagnose Your Setup
+
+Run Doctor with the same `metab` and environment that encountered the issue:
+
+```shell
+metab --doctor
+metab --doctor --json
+```
+
+The first command gives a readable report.
+The second gives the same checks as JSON for scripts and agents.
+The report identifies the installation, how it found relevant settings and tools, which
+capabilities are affected, and any commands or documentation that can help.
+An exit status of zero can include warnings.
+Use the row for the operation that failed to choose a remedy.
+[Diagnostics](command-line.md#diagnostics-and-plugins) describes what the checks cover.
+
+If the problem is in the desktop app, run
+[Check Setup](macos-app.md#checking-the-setup).
+The app may select a different executable or environment from your terminal.
+If `metab` itself cannot run, use
+[Setup](macos-app.md#what-the-app-shows-without-a-usable-metab) or
+[repair the installation](#install-metab).
+
+When asking an agent for help, give it the operation that failed, the selected
+executable and version, and the Doctor report or command shown by Check Setup.
+Review the report for private paths, account names, or sensitive text from a tool or
+plugin before sharing it.
+After applying the relevant remedy, rerun Doctor with the same setup and retry the
+original operation.
+
 ## Git and GitHub Setup
 
 Git and the GitHub CLI (`gh`) are separate tools; installing Metabrowser installs
@@ -143,13 +175,9 @@ gh --version
 gh auth status --active --hostname github.com
 ```
 
-`metab --doctor` runs the same check Metabrowser runs before GitHub work and prints
-`gh`’s path and version, the account, its token scopes, and the step that fixes a
-problem. It also checks Git against both floors, `metab` itself, and the configuration
-and cache directories ([Diagnostics](command-line.md#diagnostics-and-plugins)), so it is
-the first thing to run when something does not work.
-A private repository needs a token with the `repo` scope, which `gh auth login` grants
-by default.
+[Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by
+`metab`. A private repository needs a token with the `repo` scope, which `gh auth login`
+grants by default.
 
 If `gh` says you are not signed in, run `gh auth login --hostname github.com` and check
 again. A saved login is enough; for headless use `gh` also reads an
@@ -205,14 +233,13 @@ See
 
 If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
 install or upgrade it where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > Runtime >
-Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
-to open a folder. The app starts its server and displays its files in a window.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > Setup > Choose
+metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…** to
+open a folder. The app starts its server and displays its files in a window.
 
 If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
-the app uses. If you installed or updated `metab` while the app was running, click
-**Refresh** in the Runtime tab.
-Restart any folder servers the app offers to restart.
+the app uses. If you installed or updated `metab` while the app was running, use
+**Settings > Setup > Refresh**. Restart any folder servers the app offers to restart.
 See [Choosing a metab](macos-app.md#choosing-a-metab) for discovery and trust checks and
 [Checking the Setup](macos-app.md#checking-the-setup) for the report.
 

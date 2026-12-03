@@ -30,6 +30,7 @@
 // Nothing here touches the DOM: tests/dom/github-pulls-stack-files-session.js runs it from
 // the command line.
 
+import { browserRequests } from "./operational-requests.js";
 import { diffComparison, STACK_ROUTE, stackMemberRefresh } from "./stack-page.js";
 
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
@@ -160,10 +161,11 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *
  * `request` is the panel's; `rows` reads a comparison's files, the Diff summary's rows of it,
  * or null where they cannot be had, which the panel answers through the diff view; `now`
- * says when a failure was found. `metadataTimeoutMs` is the panel's measured metadata
- * bound, applied to stack reads and refresh acknowledgements, never comparison downloads.
+ * says when a failure was found. The shared metadata policy bounds stack reads and
+ * refresh acknowledgements, never comparison downloads.
  *
  * @param {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -174,13 +176,13 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
  *     signal: AbortSignal,
  *   ): Promise<MetabrowserChangedFileRow[] | null>,
  *   now(): number,
- *   metadataTimeoutMs: number,
  * }} deps
  * @param {number} stack
  * @param {string} label What the tree is called, before its count.
  * @returns {FileListSource}
  */
 export function createStackFileList(deps, stack, label) {
+  const requests = deps.requests ?? browserRequests;
   /** The comparison whose files are held. @type {{key: string, rows: MetabrowserChangedFileRow[]} | null} */
   let held = null;
   /** The comparison whose files are being read. @type {{key: string} | null} */
@@ -193,7 +195,7 @@ export function createStackFileList(deps, stack, label) {
   let admissionVersion = 0;
   /** Only reads sent after an accepted ask can confirm it ended. A declined ask has no
    * job to wait for. Keys include the held head so a new member version can be asked.
-   * @type {Map<string, {after: number, idleReadsLeft: number}>}
+   * @type {Map<string, {after: number, idleReadsLeft: number, uncertain: boolean}>}
    */
   const asked = new Map();
 
@@ -235,14 +237,23 @@ export function createStackFileList(deps, stack, label) {
     for (const [key, ask] of asked) {
       const member = pending.get(key);
       if (member === undefined) {
-        released ||= read > ask.after && ask.idleReadsLeft > 0;
+        released ||= read > ask.after && (ask.idleReadsLeft > 0 || ask.uncertain);
         asked.delete(key);
-      } else if (read > ask.after && ask.idleReadsLeft > 0) {
-        ask.idleReadsLeft = member.fetching === true ? FAILED_AFTER_READS : ask.idleReadsLeft - 1;
-        released ||= ask.idleReadsLeft === 0;
+      } else if (read > ask.after) {
+        if (member.fetching === true && ask.uncertain) {
+          ask.uncertain = false;
+          released = true;
+        }
+        if (ask.idleReadsLeft > 0) {
+          ask.idleReadsLeft = member.fetching === true ? FAILED_AFTER_READS : ask.idleReadsLeft - 1;
+          released ||= ask.idleReadsLeft === 0;
+        }
       }
     }
-    if (released || (last?.state === "pending" && answer.state !== "pending")) {
+    // A lost acknowledgement pauses the batch until that member's job is observed or
+    // Retry is explicit. Idle polls cannot start N more sequentially stalled requests.
+    const uncertain = [...asked.values()].some((ask) => ask.uncertain);
+    if ((!uncertain && released) || (last?.state === "pending" && answer.state !== "pending")) {
       admissionBlocked = false;
       admissionVersion += 1;
     }
@@ -264,9 +275,13 @@ export function createStackFileList(deps, stack, label) {
     label,
     async read(query, signal) {
       const read = ++reads;
-      const answer = await deps.request("GET", `${STACK_ROUTE}?number=${stack}`, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(deps.metadataTimeoutMs)]),
-      });
+      const answer = await requests.readMetadata(
+        (child) =>
+          deps.request("GET", `${STACK_ROUTE}?number=${stack}`, {
+            signal: child,
+          }),
+        signal,
+      );
       signal.throwIfAborted();
       if (answer.status !== 200 || !isStackAnswer(answer.body)) {
         return { status: answer.status === 200 ? 502 : answer.status, body: null };
@@ -330,11 +345,13 @@ export function createStackFileList(deps, stack, label) {
         // only its acknowledgement deadline aborts the transport, not the tree's owner.
         signal.throwIfAborted();
         const version = admissionVersion;
-        const answer = await deps
-          .request("POST", REFRESH_ROUTE, {
-            body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
-            signal: AbortSignal.timeout(deps.metadataTimeoutMs),
-          })
+        const answer = await requests
+          .acknowledge((child) =>
+            deps.request("POST", REFRESH_ROUTE, {
+              body: { number: member.number, ...(retry || member.retry ? { retry: true } : {}) },
+              signal: child,
+            }),
+          )
           .catch(() => null);
         signal.throwIfAborted();
         const accepted = answer?.status === 202;
@@ -356,12 +373,19 @@ export function createStackFileList(deps, stack, label) {
             // A lost acknowledgement can still have started a job. Observe the same
             // grace as an accepted ask before treating an idle member as failed.
             idleReadsLeft: accepted || answer === null ? FAILED_AFTER_READS : 0,
+            uncertain: answer === null,
           });
+          if (answer === null) {
+            admissionBlocked = true;
+          }
         }
         if (accepted) {
           taken += 1;
         } else if (answer?.status !== 200) {
           refused ??= typeof code === "string" ? code : "";
+        }
+        if (answer === null) {
+          break;
         }
       }
       const files = fileEnvelope(last, 0);

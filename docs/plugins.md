@@ -406,6 +406,22 @@ that applied, and carries a fingerprint so its view can tell a continued read fr
 changed file
 ([bounded binary byte preview](project/specs/done/plan-2026-08-11-binary-byte-preview.md)).
 
+#### HTTP Headers
+
+The host sets `X-Content-Type-Options: nosniff` on data-hook responses.
+Set the media type explicitly when a response is meant to load as a script or
+stylesheet. A hook that serves an HTML document owns that document’s content security
+policy.
+
+Built-in hooks read `Accept-Encoding` for gzip, `Content-Length` to bound reads,
+`If-None-Match` to revalidate cached responses, and `X-Metabrowser-Pin` to bind a
+request to the selected revision.
+Hook responses can carry `Content-Type` and `Content-Length`, `Cache-Control` and `ETag`
+for caching, `Content-Encoding` and `Vary` on negotiated diff responses, and
+`X-Metabrowser-Verified` on GitHub pull responses.
+The GitHub and PDF image hooks also set `Content-Security-Policy` and `Referrer-Policy`.
+PDF previews also set `Cross-Origin-Resource-Policy`.
+
 #### Reading Content
 
 Metabrowser serves two kinds of source: an attached folder and an immutable Git-revision
@@ -1143,6 +1159,13 @@ decorative; it is trusted host chrome, so never pass user-provided markup throug
   `takeAuthorTitles` took and takes off what it added (`giveAuthorTitlesBack(anchor)`),
   so a view never does.
 - `renderTextTruncationWarning(data)` preserves visible truncation warnings.
+- `errors.withRequestDeadline(start, { owner, timeoutMs })` bounds a short request and
+  rejects with the deadline or owner’s abort reason.
+  Pass the signal supplied to `start` into `fetch` and decode the response within
+  `start` so the deadline covers the body.
+  Omit `owner` for a sent request that the server may already have accepted.
+- `errors.waitForSignal(promise, signal)` lets one caller stop waiting for shared work.
+  The underlying operation can complete for its other callers.
 - `eventReports`, once `await mb.ensureAsset("event-reports")` has loaded it, tells the
   event log what the page waits for
   ([What the Page Reports](realtime-debugging.md#what-the-page-reports)).

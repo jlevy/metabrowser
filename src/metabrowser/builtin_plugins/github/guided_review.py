@@ -1809,6 +1809,13 @@ async def _step_answer(
     except (DiffSourceError, GitError):
         return {**identity, "state": "comparison_unavailable", **diagnostics}
     outline, groups = _outline(guide)
+    if None in groups and any(group is not None for group in groups):
+        diagnostics["authoring_warnings"] = [
+            {
+                "code": "mixed_grouping",
+                "message": "Put every step in a group or use standalone steps throughout the guide.",
+            }
+        ]
     group = groups[step_number - 1]
     opened = None if group is None else guide.items[group]
     # A group's note shows above its first step alone, so only that step renders it.

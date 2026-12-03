@@ -27,6 +27,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { FakeDocument, FakeElement } = require("./key-reveal-dom.js");
+const { manualDeadlines } = require("./request-deadlines.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const staticDir = path.join(repoRoot, "src/metabrowser/static");
@@ -56,6 +57,8 @@ function assert(condition, message) {
 function loadProductionModules(globals = {}) {
   const context = {
     window: {},
+    AbortController,
+    AbortSignal,
     console,
     Date,
     Headers,
@@ -73,6 +76,7 @@ function loadProductionModules(globals = {}) {
   // formatters.js names the offered commit as every line does, as the shell's startup
   // scripts load it first.
   for (const name of [
+    "request-error.js",
     "formatters.js",
     "source-freshness.js",
     "source-pin-guard.js",
@@ -86,6 +90,7 @@ function loadProductionModules(globals = {}) {
 
 const runtime = loadProductionModules();
 const freshness = runtime.MetabrowserSourceFreshness;
+const operations = runtime.MetabrowserRequestErrors;
 const pinGuard = runtime.MetabrowserSourcePinGuard;
 const historyWindow = runtime.MetabrowserGitHistoryWindow;
 assert(
@@ -127,6 +132,8 @@ function createPage() {
   }
 
   const deps = {
+    operations,
+    timeoutMs: 10000,
     async request(method, route, options) {
       if (method === "GET") {
         const conditional = options.etag ? ` If-None-Match: ${options.etag}` : "";
@@ -648,6 +655,7 @@ async function checkMountedFooter() {
   const { MetabrowserSourceFreshness: browser } = loadProductionModules({
     window: {
       METABROWSER_SOURCE_PIN: shown,
+      METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 10000 },
       location: { pathname: "/view/" },
       setTimeout: () => 1,
       clearTimeout() {},
@@ -685,7 +693,68 @@ async function checkMountedFooter() {
   controller.dispose();
 }
 
+async function runDeadlines() {
+  const page = createPage();
+  const clock = manualDeadlines();
+  page.deps.operations = loadProductionModules({
+    AbortSignal: clock.signals,
+  }).MetabrowserRequestErrors;
+  const status = { ...recorded.refreshed, stale: false, probe_every_s: null };
+  page.setStatus(status);
+  const requests = [];
+  const read = page.deps.request;
+  let held = Promise.withResolvers();
+  let signal;
+  page.deps.request = (method, route, options) => {
+    requests.push(method);
+    signal = options.signal;
+    return held ? held.promise : read(method, route, options);
+  };
+  const controller = freshness.createController(page.deps);
+  const first = controller.start();
+  const waiter = controller.fetchMissing();
+  clock.expireLast();
+  await first;
+  assert((await waiter).error, "a stalled status retained the commit waiter");
+  const failed = controller.snapshot().error;
+  const stale = held;
+  held = null;
+  await page.fireTimer();
+  stale.resolve({ status: 200, body: recorded.stale, etag: '"old"' });
+  await settle();
+  assert(controller.snapshot().status === status, "late status replaced the newer poll");
+  held = Promise.withResolvers();
+  const lostAck = held;
+  const pendingAsk = controller.requestRefresh();
+  clock.expireLast();
+  assert((await pendingAsk) === null, "an unanswered admission claimed success");
+  const unconfirmed = controller.snapshot().error;
+  held = null;
+  await page.fireTimer();
+  lostAck.reject(new Error("late transport failure"));
+  held = Promise.withResolvers();
+  const outstanding = controller.requestRefresh();
+  const ackSignal = signal;
+  const pendingRead = controller.poll();
+  const readSignal = signal;
+  controller.dispose();
+  await Promise.all([outstanding, pendingRead]);
+  assert(readSignal.aborted && !ackSignal.aborted, "disposal changed ownership of the sent ask");
+  held.resolve({ status: 200, body: recorded.stale, etag: '"disposed"' });
+  await settle();
+  assert(controller.snapshot().status === status, "late disposal response was accepted");
+  assert(requests.join() === "GET,GET,POST,GET,POST,GET", "a lost reply repeated an admission");
+  return {
+    failed,
+    unconfirmed,
+    requests,
+    disposedReadAborted: readSignal.aborted,
+    sentAskAborted: ackSignal.aborted,
+  };
+}
+
 async function run() {
+  await runDeadlines();
   await checkMountedFooter();
   const steps = [];
   // The steps of a page's own ask, printed under the `asks` argument: one transcript of
@@ -1628,19 +1697,23 @@ async function run() {
   return { steps, asks, folder, checkoutBranch, guard, landing, wired, history, refreshNow };
 }
 
-run()
-  .then(({ asks, folder, checkoutBranch, ...transcript }) => {
-    const printed =
-      process.argv[2] === "asks"
-        ? { part: "asks", steps: asks }
-        : process.argv[2] === "folder"
-          ? { part: "folder", steps: folder }
-          : process.argv[2] === "checkout-branch"
-            ? { part: "checkout-branch", steps: checkoutBranch }
-            : transcript;
-    process.stdout.write(`${JSON.stringify(printed, null, 2)}\n`);
-  })
-  .catch((error) => {
-    process.stderr.write(`${error.stack || error}\n`);
-    process.exitCode = 1;
-  });
+if (process.argv[2] === "deadlines") {
+  runDeadlines().then((outcome) => process.stdout.write(`${JSON.stringify(outcome, null, 2)}\n`));
+} else {
+  run()
+    .then(({ asks, folder, checkoutBranch, ...transcript }) => {
+      const printed =
+        process.argv[2] === "asks"
+          ? { part: "asks", steps: asks }
+          : process.argv[2] === "folder"
+            ? { part: "folder", steps: folder }
+            : process.argv[2] === "checkout-branch"
+              ? { part: "checkout-branch", steps: checkoutBranch }
+              : transcript;
+      process.stdout.write(`${JSON.stringify(printed, null, 2)}\n`);
+    })
+    .catch((error) => {
+      process.stderr.write(`${error.stack || error}\n`);
+      process.exitCode = 1;
+    });
+}
