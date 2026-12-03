@@ -76,12 +76,13 @@ def test_a_static_file_without_its_current_stamp_is_revalidated(
 
 def test_a_mermaid_chunk_is_immutable_at_its_plain_address(client: TestClient) -> None:
     """Mermaid's entry imports its chunks by relative specifiers, which drop the entry's
-    ``?v=``, and each chunk's name is a hash of its content, so it needs no stamp of ours;
-    revalidating each one on every load was review A of #597, A9."""
+    ``?v=``. Their graph namespace names the exact vendored versions, so the plain
+    chunk URLs need no extra stamp; revalidation was review A of #597, A9."""
     _shell(client)
-    chunks = server.STATIC_DIR / "vendor" / "mermaid" / "chunks" / "mermaid.esm.min"
+    vendor = server._MERMAID_VENDOR  # pyright: ignore[reportPrivateUsage]
+    chunks = server.STATIC_DIR / vendor / "chunks" / "mermaid.esm.min"
     name = min(path.name for path in chunks.glob("*.mjs"))
-    url = f"/static/vendor/mermaid/chunks/mermaid.esm.min/{name}"
+    url = f"/static/{vendor}/chunks/mermaid.esm.min/{name}"
     answer = client.get(url)
     assert answer.status_code == 200
     assert answer.headers["cache-control"] == IMMUTABLE
@@ -89,8 +90,13 @@ def test_a_mermaid_chunk_is_immutable_at_its_plain_address(client: TestClient) -
     assert again.status_code == 304
     assert again.headers["cache-control"] == IMMUTABLE
     # The entry's name holds no hash: only its `?v=` address is immutable.
-    entry = client.get("/static/vendor/mermaid/mermaid.esm.min.mjs")
+    entry = client.get(f"/static/{vendor}/mermaid.esm.min.mjs")
     assert entry.headers["cache-control"] == "no-cache"
+    # Its official sanitizer has an exact versioned name within the same graph.
+    sanitizer = client.get(f"/static/{vendor}/chunks/mermaid.esm.min/purify-3.4.18.es.mjs")
+    assert sanitizer.status_code == 200
+    assert sanitizer.headers["cache-control"] == IMMUTABLE
+    assert client.get("/static/vendor/mermaid/mermaid.esm.min.mjs").status_code == 404
 
 
 def test_a_self_named_file_is_immutable_only_while_the_stamp_holds_it(tmp_path: Path) -> None:

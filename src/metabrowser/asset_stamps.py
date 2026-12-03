@@ -36,8 +36,9 @@ inode it had when the stamp was taken. KPress resolves its own files, so its che
 that the bytes served are among those the stamp was taken from. One exception, as before
 these stamps: a KPress font at an address with no stamp segment, whatever its version
 segment, is immutable (``kpress_static_asset`` in ``server.py``). And a static file whose
-build named it by a hash of its content, under a prefix the ``/static`` mount is given,
-is immutable at its plain address while the stamp holds it (:class:`StampedStaticFiles`).
+path names its content hash or exact vendored graph version, under a prefix the
+``/static`` mount is given, is immutable at its plain address while the stamp holds it
+(:class:`StampedStaticFiles`).
 
 The work is bounded: a tree past :data:`MAX_TREE_FILES` files or :data:`MAX_TREE_BYTES`
 bytes is not stamped, and its assets keep unstamped addresses, which are revalidated.
