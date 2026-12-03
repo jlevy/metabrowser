@@ -130,7 +130,7 @@ struct RuntimeView: View {
 
     /// Setup and the no-runtime diagnostic report describe the same discovery outcomes.
     static func placesLooked(_ tried: [CandidateOutcome]) -> String {
-        tried.map { "\($0.path) — \(describe($0.result))" }.joined(separator: "\n")
+        tried.map { "\(DoctorRun.display($0.path)) — \(DoctorRun.display(describe($0.result)))" }.joined(separator: "\n")
     }
 
     static func describe(_ result: CandidateResult) -> String {

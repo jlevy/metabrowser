@@ -121,10 +121,15 @@ public final class RuntimeOperations {
     /// Holds new servers off the runtime, whose file changed, and checks it again, unless
     /// a search, recheck, or choice already running settles it first.
     public func beginRecheck() {
+        let wasUnverified = selection.isUnverified
         selection.markUnverified()
-        guard selection.needsRecheck, let previous = selection.setup else { return }
+        guard selection.needsRecheck, let previous = selection.setup else {
+            if !wasUnverified, selection.isUnverified { onChange() }
+            return
+        }
         let ticket = selection.startRecheck()
         onStart(.recheck(previous.runtime.executable))
+        onChange()
         Task { await recheck(previous, ticket) }
     }
 

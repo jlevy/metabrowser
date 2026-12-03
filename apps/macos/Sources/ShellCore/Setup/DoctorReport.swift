@@ -155,7 +155,44 @@ public nonisolated enum DoctorRun {
         return [
             "\(app.name): \(app.buildLine); runs metab \(MetabRequirement.minimum) or later",
             metab ?? "metab: none selected",
-        ]
+        ].map(display)
+    }
+
+    /// A copied command must name exactly the executable that ran. Replacing an
+    /// invisible character would instead offer a command for a different path.
+    public static func copyableCommand(spec: LaunchSpec) -> String? {
+        guard ([spec.executable] + spec.arguments).allSatisfy({ display($0) == $0 }) else { return nil }
+        return spec.commandLine
+    }
+
+    /// The same visible-name rule as CLI Doctor's `display_segment`: controls,
+    /// format characters, default ignorables and non-ASCII spaces become U+FFFD.
+    /// Variation selectors attached to a visible base remain part of that name.
+    public static func display(_ value: String) -> String {
+        let scalars = Array(value.unicodeScalars)
+        func selector(_ scalar: Unicode.Scalar) -> Bool {
+            (0xFE00...0xFE0F).contains(scalar.value) || (0xE0100...0xE01EF).contains(scalar.value)
+        }
+        func invisible(_ scalar: Unicode.Scalar) -> Bool {
+            if scalar.properties.isDefaultIgnorableCodePoint || scalar.value == 0x2800 { return true }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return true
+            case .spaceSeparator: return scalar.value != 0x20
+            default: return false
+            }
+        }
+        return scalars.enumerated().map { index, scalar in
+            if selector(scalar), index > 0 {
+                let base = scalars[index - 1]
+                let keycap = "#*0123456789".unicodeScalars.contains(base)
+                    && scalars.indices.contains(index + 1) && scalars[index + 1].value == 0x20E3
+                if keycap || (base.value > 0x7F && !invisible(base)
+                    && ![.unassigned, .privateUse].contains(base.properties.generalCategory)) {
+                    return String(scalar)
+                }
+            }
+            return invisible(scalar) ? "\u{FFFD}" : String(scalar)
+        }.joined()
     }
 
     /// Enough launch context to reproduce a diagnosis without dumping the child's
@@ -167,9 +204,10 @@ public nonisolated enum DoctorRun {
             "PYTHONNOUSERSITE", "PYTHONUNBUFFERED",
         ]
         return [
-            "command: \(spec.commandLine)",
+            copyableCommand(spec: spec).map { "command: \($0)" }
+                ?? "command: unavailable; a path contains invisible characters. Rerun from the original launch environment.",
             "Doctor uses the app's filtered environment; a terminal rerun may use different tools or configuration.",
-        ] + names.compactMap { name in spec.environment[name].map { "\(name): \($0)" } }
+        ] + names.compactMap { name in spec.environment[name].map { "\(name): \(display($0))" } }
     }
 
     /// Copy Report's text: `header`, then the report, or why there is none and all that

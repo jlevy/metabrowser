@@ -83,8 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Metabrowser > Settings…, made the first time it is shown and kept.
     private var settingsWindow: SettingsWindowController?
     private let checkSetupModel = CheckSetupModel()
-    /// The `metab --doctor --json` run Check Setup… awaits: at most one.
-    private var checkSetupRun: Task<Void, Never>?
     private var signalSources: [any DispatchSourceSignal] = []
     private var showPanelAfterDiscovery = false
     private var isTerminating = false
@@ -1019,6 +1017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Settings window shows what `selection` holds, and the watch follows it.
     private func presentRuntime() {
+        checkSetupModel.withholdUnless(selection.launchableSetup, app: appIdentity)
         runtimeModel.setup = selection.setup
         runtimeModel.isSearching = selection.isSearching
         runtimeModel.isChoosing = selection.isChoosing
@@ -1088,32 +1087,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runCheckSetup() {
-        guard checkSetupRun == nil else { return }
-        let setup = selection.setup
-        let model = checkSetupModel
-        let command = setup.map {
-            DoctorRun.spec(setup: $0, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath)
-        }
-        // A same-context rerun keeps the raw report's text selection and scroll; an old
-        // result must never be shown under a different runtime or command.
-        if model.setup != setup || model.launchSpec != command { model.answer = nil }
-        model.header = DoctorRun.header(app: appIdentity, setup: setup)
-        model.setup = setup
-        model.launchSpec = command
-        guard let command else { return }
-        model.isRunning = true
-        checkSetupRun = Task { [weak self] in
-            let result = await CommandRunner.run(
-                command,
-                timeout: DoctorRun.timeout)
-            let answer = DoctorRun.answer(result)
-            if case .unreadable(let reason, _) = answer {
-                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
-            }
-            model.answer = answer
-            model.isRunning = false
-            self?.checkSetupRun = nil
-        }
+        checkSetupModel.refresh(
+            app: appIdentity, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath,
+            eligible: { [weak self] in
+                guard let self, !isQuitting else { return nil }
+                recheckChangedRuntime()
+                return operations.launchableSetup()
+            })
     }
 
     // MARK: - Watching the Runtime

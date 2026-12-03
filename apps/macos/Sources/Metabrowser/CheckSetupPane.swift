@@ -12,6 +12,69 @@ import SwiftUI
     var answer: DoctorAnswer?
     var hasRuntime: Bool { setup != nil }
     var showsRawReport = false
+    private var run: Task<Void, Never>?
+    private var generation = 0
+
+    /// Runtime withholding invalidates the result synchronously, including while a
+    /// choice is already validating and therefore owns the next runtime decision.
+    func withholdUnless(_ eligible: RuntimeSetup?, app: AppIdentity) {
+        guard setup != eligible else { return }
+        invalidate(app: app, setup: eligible)
+    }
+
+    private func invalidate(app: AppIdentity, setup: RuntimeSetup? = nil) {
+        generation += 1
+        run?.cancel()
+        run = nil
+        isRunning = false
+        answer = nil
+        self.setup = setup
+        launchSpec = nil
+        header = DoctorRun.header(app: app, setup: setup)
+    }
+
+    /// Eligibility is checked both before spawning and after the await. A cancelled
+    /// command's late answer cannot replace a newer run, even for the same runtime.
+    func refresh(
+        app: AppIdentity, inherited: [String: String], appBundle: String,
+        eligible: @escaping () -> RuntimeSetup?,
+        execute: @escaping (LaunchSpec, Duration) async -> CommandResult = CommandRunner.live
+    ) {
+        let setup = eligible()
+        let command = setup.map { DoctorRun.spec(setup: $0, inherited: inherited, appBundle: appBundle) }
+        if self.setup != setup || launchSpec != command { invalidate(app: app) }
+        header = DoctorRun.header(app: app, setup: setup)
+        self.setup = setup
+        launchSpec = command
+        guard run == nil, let command else { return }
+        isRunning = true
+        generation += 1
+        let current = generation
+        run = Task { [weak self] in
+            guard let self, !Task.isCancelled, generation == current else { return }
+            let before = eligible()
+            guard before == setup else {
+                invalidate(app: app, setup: before)
+                return
+            }
+            guard !Task.isCancelled, generation == current else { return }
+            let result = await execute(command, DoctorRun.timeout)
+            guard !Task.isCancelled, generation == current else { return }
+            let after = eligible()
+            guard after == setup else {
+                invalidate(app: app, setup: after)
+                return
+            }
+            // The eligibility check can itself withhold the runtime and cancel us.
+            guard !Task.isCancelled, generation == current else { return }
+            answer = DoctorRun.answer(result)
+            if case .unreadable(let reason, _) = answer {
+                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
+            }
+            isRunning = false
+            run = nil
+        }
+    }
 
     /// The complete selectable report, including the invocation and safe launch context.
     var text: String? {
@@ -90,7 +153,7 @@ struct CheckSetupView: View {
 
     /// A recovery report uses discovery already in memory. It never invents a selected
     /// executable or runs an old candidate merely to produce something to copy.
-    private var reportText: String? {
+    var reportText: String? {
         if model.hasRuntime { return model.text }
         var lines = model.header + [
             "Selected metab: none; no executable path or version is selected.",
@@ -101,7 +164,7 @@ struct CheckSetupView: View {
         } else {
             lines += ["Places looked:", RuntimeView.placesLooked(runtime.tried)]
         }
-        if let notice = runtime.notice { lines.append("Runtime notice: \(notice)") }
+        if let notice = runtime.notice { lines.append("Runtime notice: \(DoctorRun.display(notice))") }
         lines += ["Open Setup to find or choose a usable metab, then run Doctor.", "Setup help: \(ProjectLinks.setupHelp.absoluteString)"]
         return lines.joined(separator: "\n") + "\n"
     }
@@ -110,18 +173,23 @@ struct CheckSetupView: View {
         if let setup = model.setup {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Selected CLI: metab \(setup.runtime.version)").bold()
-                Text(setup.runtime.executable)
+                Text(DoctorRun.display(setup.runtime.executable))
                     .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         if let spec = model.launchSpec {
-            HStack(alignment: .top, spacing: 10) {
-                Text(spec.commandLine)
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Copy Command") { Self.copy(spec.commandLine) }
+            if let command = DoctorRun.copyableCommand(spec: spec) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text(command)
+                        .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Copy Command") { Self.copy(command) }
+                }
+            } else {
+                Text("This path contains invisible characters; rerun from the original launch environment.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Text("Uses the app's tool paths and environment; a terminal rerun may use different settings.")
                 .font(.caption).foregroundStyle(.secondary)

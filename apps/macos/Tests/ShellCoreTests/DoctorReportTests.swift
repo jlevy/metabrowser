@@ -281,4 +281,26 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         #expect(spec.environment["PATH"]?.hasPrefix("/opt/homebrew/bin") == true)
         #expect(spec.environment[DoctorRun.appVariable] == "/Applications/Metabrowser.app", "this app, never an inherited one")
     }
+
+    @Test(arguments: ["\n", "\t", "\u{001B}", "\u{0085}", "\u{202E}", "\u{200B}", "\u{3164}", "\u{2800}", "\u{00A0}", "\u{2028}"])
+    func invisiblePathsAreShownSafelyAndNeverOfferedAsShellCommands(_ invisible: String) {
+        let path = "/opt/\(invisible)metab"
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen), tools: ToolPaths())
+        let spec = DoctorRun.spec(setup: setup, inherited: ["HOME": "/Volumes/Home/\(invisible)user"], appBundle: "/Applications/Metabrowser.app")
+        #expect(DoctorRun.copyableCommand(spec: spec) == nil)
+        let context = DoctorRun.context(spec: spec).joined(separator: "\n")
+        #expect(context.contains("command: unavailable"))
+        #expect(!context.contains(path))
+        #expect(context.contains("HOME: /Volumes/Home/\u{FFFD}user"))
+        let app = AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"])
+        #expect(DoctorRun.header(app: app, setup: setup).last?.contains(path) == false)
+    }
+
+    @Test(arguments: ["/opt/Pat's metab", "/opt/日本語/metab", "/opt/❤️/metab", "/opt/1️⃣/metab"])
+    func visiblePathsKeepTheirExactQuotedCommand(_ path: String) {
+        let spec = LaunchSpec(executable: path, arguments: DoctorRun.arguments, environment: [:])
+        #expect(DoctorRun.copyableCommand(spec: spec) == spec.commandLine)
+        #expect(DoctorRun.display(path) == path)
+    }
 }

@@ -235,8 +235,8 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
 - **Links:** a link to the same server stays in the window, and Command-click opens it
   in a new window of the same folder, which shares its server.
   Links to other sites open in your default browser.
-  Turn on **External URL clicks open as preview popover** in Settings → General to
-  preview those links in Metabrowser.
+  Turn on **External URL clicks open as preview popover** in Settings → Setup to preview
+  those links in Metabrowser.
   The preview keeps navigation on the original site and suppresses JavaScript dialogs.
   The preview’s **Open in Browser** button opens the original URL in your default
   browser. Hover over a link to see its destination.
