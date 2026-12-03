@@ -10,19 +10,21 @@ import { pullStateIcon } from "../../src/metabrowser/builtin_plugins/github/pull
 const mb = window.metabrowser;
 const samples = document.querySelector("#samples");
 const pulls = document.querySelector("#pulls");
+const navPane = document.createElement("div");
+navPane.className = "tree-pane";
+const navRows = document.createElement("div");
+navRows.id = "tab-files";
+navPane.append(navRows);
+const proseColumn = document.createElement("div");
+samples.append(navPane, proseColumn);
+const pairedSamples = [];
 for (const size of [null, 13, 16, 20]) {
-  const section = document.createElement("section");
-  section.className = "samples";
-  section.dataset.size = size ?? "default";
-  if (size !== null) {
-    section.style.fontSize = `${size}px`;
-  }
   for (const name of ["README.md", "config.json", "table.csv"]) {
     const icon = mb.fileTypeIcon(name);
     const row = document.createElement("div");
     row.className = "tree-item tree-file";
     if (size !== null) {
-      row.style.fontSize = "inherit";
+      row.style.fontSize = `${size}px`;
     }
     row.innerHTML = `<span class="tree-item-icon file-identity-icon ${icon.className}" style="${icon.style}">${icon.svg}</span><span class="tree-item-name">${name}</span>`;
     const prose = document.createElement("div");
@@ -32,9 +34,10 @@ for (const size of [null, 13, 16, 20]) {
       prose.querySelector("article").style.fontSize = `${size}px`;
     }
     mb.previewLink(prose, prose.querySelector("a"), { kind: "view", target: { path: name } });
-    section.append(row, prose);
+    pairedSamples.push({ name, size: size ?? "default", row, prose: prose.firstElementChild });
+    navRows.append(row);
+    proseColumn.append(prose);
   }
-  samples.append(section);
 }
 const header = document.createElement("div");
 header.className = "fixture-title";
@@ -102,6 +105,32 @@ window.__textIconProbe = () => {
     const r = element.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   };
+  const baseline = (before) => {
+    const marker = document.createElement("span");
+    marker.style.cssText = "display:inline-block;vertical-align:baseline;width:0;height:0";
+    before.after(marker);
+    const y = rect(marker).y;
+    marker.remove();
+    return y;
+  };
+  const capHeight = (after) => {
+    const marker = document.createElement("span");
+    marker.style.cssText = "display:inline-block;height:0;width:1cap";
+    after.after(marker);
+    const width = rect(marker).width;
+    marker.remove();
+    return width;
+  };
+  const svgInk = (svg) => {
+    const b = svg.getBBox();
+    const view = svg.viewBox.baseVal;
+    const box = rect(svg);
+    const scale = box.height / view.height;
+    return {
+      bottom: box.y + (b.y + b.height - view.y) * scale,
+      center: box.y + (b.y + b.height / 2 - view.y) * scale,
+    };
+  };
   const marks = [
     ...document.querySelectorAll(`
     .file-identity-icon > svg, .github-pull-state-icon > svg,
@@ -113,32 +142,43 @@ window.__textIconProbe = () => {
     box: rect(element),
     slot: rect(element.parentElement),
     ink: getComputedStyle(element).color,
-    standalone: !!element.closest("#standalone"),
+    usesCenteredLift: !element.closest("#standalone,.link-destination-icon"),
   }));
-  const pairs = [...samples.querySelectorAll(".samples")].flatMap((section) =>
-    [...section.querySelectorAll(".tree-item")].map((row, i) => {
-      const prose = section.querySelectorAll(".kpress")[i];
-      const nav = row.querySelector("svg");
-      const inline = prose.querySelector("svg");
-      const space = document.createElement("span");
-      space.textContent = "\u2009";
-      prose.append(space);
-      const thinSpace = rect(space).width;
-      space.remove();
-      return {
-        size: section.dataset.size,
-        nav: rect(nav),
-        inline: rect(inline),
-        slot: rect(nav.parentElement),
-        inlineSlot: rect(inline.parentElement),
-        thinSpace,
-        navFont: getComputedStyle(row).fontSize,
-        proseFont: getComputedStyle(prose).fontSize,
-        navInk: getComputedStyle(nav).color,
-        inlineInk: getComputedStyle(inline).color,
-      };
-    }),
-  );
+  const pairs = pairedSamples.map(({ name, size, row, prose }) => {
+    const nav = row.querySelector("svg");
+    const inline = prose.querySelector("svg");
+    const space = document.createElement("span");
+    space.textContent = "\u2009";
+    prose.append(space);
+    const thinSpace = rect(space).width;
+    space.remove();
+    const navText = row.querySelector(".tree-item-name");
+    const tail = document.createElement("span");
+    navText.append(tail);
+    const navBase = baseline(tail);
+    const navCap = capHeight(tail);
+    tail.remove();
+    const inlineBase = baseline(inline.parentElement);
+    const inlineCap = capHeight(inline.parentElement);
+    const inlineBox = rect(inline);
+    return {
+      name,
+      size,
+      nav: rect(nav),
+      inline: inlineBox,
+      slot: rect(nav.parentElement),
+      inlineSlot: rect(inline.parentElement),
+      thinSpace,
+      navFont: getComputedStyle(row).fontSize,
+      proseFont: getComputedStyle(prose).fontSize,
+      navInk: getComputedStyle(nav).color,
+      inlineInk: getComputedStyle(inline).color,
+      navInkDeltaToCapCenter: Math.abs(svgInk(nav).center - (navBase - navCap / 2)),
+      inlineCapHeight: inlineCap,
+      inlineCenterFromBaseline: inlineBox.y + inlineBox.height / 2 - inlineBase,
+      inlineInkBottomFromBaseline: svgInk(inline).bottom - inlineBase,
+    };
+  });
   return {
     offset: getComputedStyle(document.documentElement)
       .getPropertyValue("--text-icon-offset-y")

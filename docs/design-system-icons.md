@@ -105,8 +105,8 @@ shape otherwise. The shape is the broad type and the family’s hue is the subty
 `--tree-icon-slot`, and at `1em` of the page’s title beside a file’s name in its view
 header ([View Headers](design-system.md#view-headers)). Inline file links use the same
 ordinary glyph height, with natural SVG widths rather than a navigation slot.
-Text-adjacent icons share the optical lift described in
-[One Glyph Size](design-system.md#one-glyph-size).
+The row and inline layouts apply their optical alignment through the shared slots
+described in [One Glyph Size](design-system.md#one-glyph-size).
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |

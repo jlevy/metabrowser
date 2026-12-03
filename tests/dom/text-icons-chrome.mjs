@@ -32,7 +32,7 @@ const html = `<!doctype html><html data-theme="light"><head>
 <link rel="stylesheet" href="/kpress/css/components.css">
 <link rel="stylesheet" href="/src/metabrowser/static/styles.css">
 <link rel="stylesheet" href="/src/metabrowser/builtin_plugins/github/styles.css">
-<style>body { display:block; overflow:auto; padding:24px; } main { max-width:760px; } section { margin-block:12px; } .samples { display:grid; grid-template-columns:240px 1fr; gap:16px; } .fixture-title { margin-block:20px; } </style>
+<style>@font-face { font-family: "Metabrowser Sidebar Sans"; src:url("/kpress/fonts/source-sans-3-latin-wght-normal.woff2"); font-weight:200 900; font-display:optional; } body { display:block; overflow:auto; padding:24px; } main { max-width:760px; } #samples { display:grid; grid-template-columns:240px 1fr; gap:16px; } #samples .tree-pane { width:auto; } .fixture-title { margin-block:20px; } </style>
 </head><body><main><h2>File identities and text</h2><div id="samples"></div><div id="pulls"></div></main>
 <script src="/src/metabrowser/static/icons.js"></script>
 <script>window.METABROWSER_SETTINGS={FILE_TYPE_REGISTRY:${JSON.stringify(registry)}, DISTRIBUTION_COLORS:${JSON.stringify(registry.families.map((f) => ({ key: `family:${f.id}`, light: `oklch(59% 0.15 ${f.hue})`, dark: `oklch(72% 0.13 ${f.hue})` })))} };</script>
@@ -105,6 +105,11 @@ try {
       close(pair.nav.height, pair.inline.height);
       close(pair.slot.width, measured.pairs[0].slot.width);
       assert.equal(pair.navInk, pair.inlineInk);
+      close(pair.inlineCenterFromBaseline, -pair.inlineCapHeight / 2);
+      if (pair.size === "default" && pair.name === "README.md") {
+        assert(pair.inlineInkBottomFromBaseline > 0, "tall document ink crosses the baseline");
+        assert(pair.navInkDeltaToCapCenter < 1, "row glyph sits close to the capital band");
+      }
       assert(
         Math.abs(pair.inlineSlot.width - pair.inline.width - pair.thinSpace) < 0.1,
         "inline has only its natural glyph and thin space",
@@ -128,9 +133,26 @@ try {
         "optical adjustment keeps slots and hit targets fixed",
       );
       assert.equal(mark.ink, without.ink);
-      close(mark.box.y - without.box.y, mark.standalone ? 0 : Number.parseFloat(measured.offset));
+      close(
+        mark.box.y - without.box.y,
+        mark.usesCenteredLift ? Number.parseFloat(measured.offset) : 0,
+      );
     });
     assert.deepEqual(measured.text, neutral.text, "the optical adjustment does not reflow text");
+    await chrome.evaluate(`document.documentElement.style.setProperty('--nav-icon-lift','0px')`);
+    const withoutSidebarLift = await chrome.evaluate(read);
+    neutral.pairs.forEach((pair, i) => {
+      const flat = withoutSidebarLift.pairs[i];
+      assert(pair.nav.y < flat.nav.y, "a Files row lifts only its drawing");
+      assert.deepEqual(pair.slot, flat.slot);
+      assert.deepEqual(pair.inline, flat.inline);
+    });
+    await chrome.evaluate(`document.documentElement.dataset.proseFont = 'sans'`);
+    await chrome.evaluate("document.fonts.ready.then(() => true)");
+    const sans = await chrome.evaluate(read);
+    for (const pair of sans.pairs) {
+      close(pair.inlineCenterFromBaseline, -pair.inlineCapHeight / 2);
+    }
     console.log(
       `text icons in Chrome: ${measured.pairs.length} file pairs and ${measured.marks.length} glyphs checked`,
     );

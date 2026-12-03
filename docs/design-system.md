@@ -2883,14 +2883,16 @@ optically centered. In a text heading, lay out adjacent icons on one flex center
 align their ink with the visual center of the text.
 Apply any optical adjustment to the SVG inside its slot so the click target stays
 centered in the row.
-Text-adjacent marks use `--text-icon-offset-y` in `static/styles.css`: file identities,
-menu and search marks, category headings, destination links, View on GitHub, and the
-GitHub plugin’s PR state, status and stack marks share this adjustable optical lift.
+Centered text-adjacent marks read `--text-icon-offset-y` in `static/styles.css`. Files
+navigation applies `--nav-icon-lift` to its fixed slots.
+Inline links use the surrounding font’s capital height to center their glyphs.
+A drawing taller than that band extends below the baseline.
 Icon-only controls retain their geometric center.
 `tests/test_text_icons_chrome.py` checks the production CSS and renderers with the
 shipped fonts, including ordinary navigation beside KPress prose, enlarged text, file
-and PR titles, and PR rows; changing the token moves the ink without moving the text,
-slots or hit targets.
+and PR titles, and PR rows.
+The test checks inline position against the text baseline and the effect of moving
+centered glyphs without repositioning slots or labels.
 In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
 capital-height band.
 Info uses the source mark’s ink center as its reference.
