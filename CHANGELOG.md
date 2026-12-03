@@ -36,6 +36,9 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - File icons use consistent colors and alignment across navigation, inline links, and
   File Overview. Details indents file types beneath their categories, and a stationary
   pointer keeps its tooltip when a refresh leaves the legend unchanged.
+  Inventory responses expose a new file-type registry revision and fingerprint for the
+  Markdown palette change.
+  The file rows and counts are unchanged.
 - Mermaid uses patched DOMPurify 3.4.18 and host-controlled sanitizer options for
   offline diagrams. See
   [the security advisory](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
