@@ -50,6 +50,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - The Metabrowser agent skill points to the installed manuals for workflows such as
   presenting files, reading logs, and preparing guided reviews.
+- The README, CLI help, and agent manuals explain how to verify a CLI install with
+  Doctor, when GitHub CLI is needed, and how to check repository access after sign-in.
 
 ### Documentation
 

@@ -289,6 +289,11 @@ integrity, equivalence and gate arithmetic.
 The committed ledger appends all 12 admitted records verbatim.
 The generated report summarizes six admitted arms per condition.
 
+The release preparation also includes the
+[onboarding changes](https://github.com/jlevy/metabrowser/pull/1059). The only Python
+source change after the measured candidate is CLI help text.
+The served routes, renderers, and startup work measured here are unchanged.
+
 The measured performance and hard gates qualify the candidate, with the intended
 registry metadata differences explicitly accepted and the failed automation preserved as
 evidence.
