@@ -96,7 +96,7 @@ jobs:
           # The skill uses metabrowser@latest with the operator's uv cool-off.
           version="${RELEASE_TAG#v}"
           status=0
-          for doc in skills/metabrowser/SKILL.md README.md docs/installation.md; do
+          for doc in skills/metabrowser/SKILL.md README.md docs/guide-installation.md; do
             stale="$(grep -nE 'metabrowser[@=]=?[0-9]+\.[0-9]+\.[0-9]+' "$doc" \
               | grep -vE "metabrowser[@=]=?$version" || true)"
             if [ -n "$stale" ]; then

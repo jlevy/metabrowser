@@ -38,9 +38,9 @@ Plugins run JavaScript in the application page, and installed entry-point plugin
 run data hooks on the server, so install plugins only from sources you trust.
 The host adds `X-Content-Type-Options: nosniff` to data-hook responses.
 A plugin that serves an HTML document supplies its
-[content security policy](docs/plugins.md#http-headers).
-The served root is never an automatic plugin source; [the plugin guide](docs/plugins.md)
-lists where plugins are found.
+[content security policy](docs/plugin-sdk-reference.md#http-headers).
+The served root is never an automatic plugin source;
+[the plugin guide](docs/plugin-sdk-reference.md) lists where plugins are found.
 
 Report as security issues: path traversal or symlink escape, unsafe archive handling,
 browsed content reaching `/api` or the application page, cross-origin exposure, plugin
@@ -105,8 +105,8 @@ names you control.
 `--no-active-content` and `--allow-edits` set those switches one at a time.
 A flag outranks its environment variable, so `--untrusted` stays conservative whatever
 the environment says.
-The command-line guide owns the [trust flags](docs/command-line.md#content-trust) and
-every [environment variable](docs/command-line.md#environment-variables).
+The command-line guide owns the [trust flags](docs/reference-cli.md#content-trust) and
+every [environment variable](docs/reference-cli.md#environment-variables).
 
 **Images from the web.** Untrusted Markdown, a repository opened from its URL, a pull
 request’s text, or a folder served with `--untrusted`, shows its images from the web

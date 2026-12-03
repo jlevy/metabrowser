@@ -31,7 +31,7 @@
 // The agent-log views are registered here as stubs too, which load the renderers; once
 // agent-log.js has run it registers the renderers over them.
 //
-// Exports ("Declared Dependencies" in docs/plugins.md): `loadLogRenderers`, which answers
+// Exports ("Declared Dependencies" in docs/plugin-sdk-reference.md): `loadLogRenderers`, which answers
 // agent-log.js's exports, loading them and their stylesheet on demand. The unknown-jsonl
 // and event-log plugins, which require this one, draw with them, and the shell's live tail
 // appends events with its `renderLogEvent`. Loading this module stays as cheap as above.

@@ -216,7 +216,7 @@ The test changes inventory state and request cadence between regimes.
 It records wall time, so thread CPU and executor-phase attribution remain open.
 
 The hosted release comparison measures the first browser navigation and applies the
-[standard publishing gate](../../../docs/publishing.md).
+[standard publishing gate](../../../docs/dev-publishing.md).
 The earlier first-byte crossings still need attribution.
 
 The full raw archive is retained under

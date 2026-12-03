@@ -122,11 +122,11 @@ guide assumed it could not (“an image shown inline cannot come from one”).
   The host shows its window at the top left of the screen for the take’s length and
   never takes focus. The render still composes on Chrome.
 - **Release flow.** The CLI release is created already published (`gh release create`,
-  [Publishing](../../../publishing.md#agent-operated-releases)), from any machine.
+  [Publishing](../../../dev-publishing.md#agent-operated-releases)), from any machine.
   The macOS app’s release is built and drafted on a Mac, and the owner approves the
   draft before it is published
-  ([macOS App Releases](../../../publishing.md#macos-app-releases)). Immutable releases
-  are off today (`gh api repos/jlevy/metabrowser/immutable-releases` reports
+  ([macOS App Releases](../../../dev-publishing.md#macos-app-releases)). Immutable
+  releases are off today (`gh api repos/jlevy/metabrowser/immutable-releases` reports
   `"enabled": false`) and are planned on before the app’s first release (O5 in the
   [macOS publishing plan](plan-2026-11-16-macos-app-publishing.md)). On 2026-12-01 there
   is no `macos-v*` release; the newest is the CLI’s `v0.15.0`, published 2026-11-30,
@@ -227,7 +227,7 @@ it. History keeps it.
 
 vidtk prepares, embeds, checks, and lists sets, and reaches no host.
 `explorations/gui-demo/demo.mjs` runs the GitHub steps, the Makefile names them, and
-[Publishing a Demo From a Release](../../../development.md#publishing-a-demo-from-a-release)
+[Publishing a Demo From a Release](../../../dev-workflow.md#publishing-a-demo-from-a-release)
 has the loop:
 
 ```shell
@@ -326,7 +326,7 @@ filming machine’s paths, user, and host.
 | `explorations/gui-demo/demo.mjs` | `--release`, `--check-release`, and `--prune`, the GitHub steps | Stacked pull request |
 | `Makefile` | `release-demo`, `demo-check-release`, and `release-demo-prune` | Stacked pull request |
 | `tests/test_demo_release.py` | The GitHub steps against stand-ins for `gh` and vidtk | Stacked pull request |
-| [Development](../../../development.md) | The publishing loop’s steps and the release | Stacked pull request |
+| [Development](../../../dev-workflow.md) | The publishing loop’s steps and the release | Stacked pull request |
 | `README.md`, `docs/demos/`, `images/` | The demo’s embed and declaration replace `images/screenshot-files.jpg` | Stacked pull request |
 
 ### API Changes
@@ -343,7 +343,7 @@ apply.
 - [x] `demo.mjs --release`, `--check-release`, and `--prune`, and their tests.
 - [x] `make release-demo`, `make demo-check-release`, and `make release-demo-prune`.
 - [x] The loop in
-  [Publishing a Demo From a Release](../../../development.md#publishing-a-demo-from-a-release).
+  [Publishing a Demo From a Release](../../../dev-workflow.md#publishing-a-demo-from-a-release).
 
 ### Phase 2: The First Recording, on `demos`
 
@@ -418,7 +418,7 @@ and nothing names it until then.
   `docs/project/research/research-2026-11-29-gui-demo-videos.md` on pull request #979.
   Neither is on `main` yet.
 - The toolkit’s extraction into vidtk, pull request #1014.
-- [Publishing](../../../publishing.md), the app release runbook in
+- [Publishing](../../../dev-publishing.md), the app release runbook in
   [the macOS app README](../../../../apps/macos/README.md), and the
   [macOS publishing plan](plan-2026-11-16-macos-app-publishing.md).
 - [Supply-chain security](../../../../SUPPLY-CHAIN-SECURITY.md).

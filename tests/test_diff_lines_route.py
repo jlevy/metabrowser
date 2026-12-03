@@ -60,7 +60,7 @@ def test_a_line_keeps_its_carriage_return_and_bad_bytes_are_replaced() -> None:
 def test_an_answer_stops_before_the_line_that_would_pass_its_byte_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(side_lines_module, "MAX_LINES_ANSWER_BYTES", 10)
+    monkeypatch.setattr(side_lines_module, "DIFF_LINE_ANSWER_MAX_BYTES", 10)
     assert side_lines(b"aaaa\nbbbb\ncccc\n", 1, 3).lines == ("aaaa", "bbbb")
     # One line past the bound alone is still answered, so a reader is never stuck.
     assert side_lines(b"a" * 50 + b"\nb\n", 1, 2).lines == ("a" * 50,)
@@ -99,7 +99,7 @@ def test_a_run_cut_by_its_byte_bound_keeps_the_lines_nearest_where_it_was_asked_
 ) -> None:
     # A gap opened upward to a hunk asks for the lines before it, so the lines a short answer
     # keeps are the ones beside that hunk, and the page's nested bar stands for the rest.
-    monkeypatch.setattr(side_lines_module, "MAX_LINES_ANSWER_BYTES", 10)
+    monkeypatch.setattr(side_lines_module, "DIFF_LINE_ANSWER_MAX_BYTES", 10)
     cut = side_lines_before(b"aaaa\nbbbb\ncccc\ndddd\n", 5, 4)
     assert (cut.start, cut.lines) == (3, ("cccc", "dddd"))
     one = side_lines_before(b"b\n" + b"a" * 50 + b"\n", 3, 2)
@@ -194,6 +194,29 @@ def test_full_source_reads_the_pinned_new_side(repository: Path) -> None:
     ]
     status, refusal = _lines(file="app.py", whole="1", count="20")
     assert status == 400 and "whole=1" in refusal["message"]
+
+
+@needs_git
+def test_full_source_limit_does_not_cut_the_patch_or_context(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sidekick, "DIFF_FULL_SOURCE_MAX_LINES", 4)
+    status, full = _lines(file="app.py", whole="1")
+    assert status == 200
+    assert len(full["lines"]) == 4
+    assert full["line_count"] == 40
+    status, context = _lines(file="app.py", start="25", count="8")
+    assert status == 200
+    assert "line 30, changed" in context["lines"]
+    request = Mock(spec=["query_params", "headers"])
+    request.query_params = _Query({"revision": "HEAD", "file": "app.py"})
+    request.headers = {}
+    response = asyncio.run(sidekick.comparison_handler(request))
+    (patch,) = json.loads(bytes(response.body))["patches"].values()
+    assert patch["truncated"] is False
+    assert [
+        line["text"] for hunk in patch["hunks"] for line in hunk["lines"] if line["op"] == "add"
+    ] == ["line 5, changed", "line 30, changed"]
 
 
 @needs_git

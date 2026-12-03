@@ -8,7 +8,7 @@ files (``pull-files``, ``pull-files-refresh``), stacks
 ``cache-clear``, which discards all of a repository's, and ``status``, the GitHub status
 check, and ``gh-requests``, the report of what the event log says the servers asked of
 GitHub, which any served root answers. The table in
-``docs/project/architecture/arch-github-pull-requests.md``, checked against the manifest
+``docs/project/architecture/arch-plugin-github.md``, checked against the manifest
 by ``tests/test_github_route_table.py``, names each one.
 
 :mod:`metabrowser.builtin_plugins.github.pull_route`,

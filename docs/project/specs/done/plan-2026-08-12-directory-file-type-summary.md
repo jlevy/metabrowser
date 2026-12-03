@@ -1616,7 +1616,7 @@ types meet only in the final composition, avoiding a long serial implementation 
 ### Phase 5: Documentation, Packaging, and Validation
 
 - [x] Document the shipped `mb.folderOverview`, folder-context, view-state, rollup, and
-  Markdown mount contracts in `docs/plugins.md`.
+  Markdown mount contracts in `docs/plugin-sdk-reference.md`.
 - [x] Change the main architecture and design-system sections from planned to shipped,
   preserving this spec as the detailed authority.
 - [x] Verify manifest-driven JS/CSS inclusion, strict type coverage, wheel contents, and
@@ -1800,7 +1800,7 @@ empty, root, and nested folders alike.
 - [GitHub Linguist](https://github.com/github-linguist/linguist)
 - [GitHub GraphQL language-byte contract](https://docs.github.com/en/graphql/reference/objects#languageedge)
 - [Design system](../../../design-system.md)
-- [Architecture](../../../architecture.md)
+- [Architecture](../../../metabrowser-architecture.md)
 - [Filter controls and fine-grained navigation filtering](plan-2026-08-09-nav-filter-controls.md)
 - [Folder views, Treemap, and unified filtering](https://github.com/jlevy/metabrowser/pull/23)
 

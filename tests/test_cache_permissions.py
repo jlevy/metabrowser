@@ -136,7 +136,7 @@ _skip_off_darwin = pytest.mark.skipif(
 
 
 def darwin_only[Test: Callable[..., object]](test: Test) -> Test:
-    """Mark a test for the macOS tier, which CI does not run; see docs/e2e-testing.md."""
+    """Mark a test for the macOS tier, which CI does not run; see docs/dev-e2e-testing.md."""
 
     return pytest.mark.macos_tier(_skip_off_darwin(test))
 

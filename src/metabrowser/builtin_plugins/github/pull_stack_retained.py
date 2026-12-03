@@ -1,7 +1,7 @@
 """A stack's earlier comparisons, kept admitted after the stack moves, across restarts.
 
 A stack's page keeps the comparison it drew when a member moves, and offers the new one
-(docs/project/architecture/arch-github-pull-requests.md, "The Stack Page"). The parts it
+(docs/project/architecture/arch-plugin-github.md, "The Stack Page"). The parts it
 loads later, a deferred file, its Docs, a rendered document, an image, name the drawn
 pair, so the server must keep answering it, as a pull request's earlier pairs keep
 answering (:mod:`.pull_snapshot_cache`).

@@ -13,7 +13,7 @@ Every other operation is a mode flag on the same command.
 The CLI owns argument parsing, mode dispatch, the serving process’s lifecycle, and how
 that process ends; the application it serves is described in
 [Server and Content](arch-server-and-content.md).
-Every option and its meaning for users is in [Command Line](../../command-line.md).
+Every option and its meaning for users is in [Command Line](../../reference-cli.md).
 
 ## Modes
 
@@ -27,6 +27,7 @@ produce is refused rather than ignored.
 
 | Mode | Selected by | Module |
 | --- | --- | --- |
+| List or read installed manuals | `--help-topic TOPIC` | `help_topics.py` |
 | Serve a folder | No mode flag | `serve.py` |
 | Serve a Git source | No mode flag, with a `file://` or `https://` ROOT | `git_pin_cli.py` |
 | Acquire only | `--no-serve` | `acquire_cli.py` |
@@ -56,11 +57,12 @@ folder (serve, `--api`, `--show`, `--walk`, and `--check-api`): `_metab` replace
 with the directory the event log lives in (`cli/event_log_cli.py`, over
 `event_log.log_directory`), refuses a ROOT beside it, and, when serving without
 `--path`, selects the newest segment, so `metab --event-log` opens the log in the
-event-log plugin ([Real-Time Debugging](../../realtime-debugging.md#browsing-the-log)).
-A server whose folder is the log’s directory opens no log of its own
-(`event_log.open_log`’s `served_directory`), so browsing it does not write to it, and
-says why; a server whose folder only holds the directory logs, and skips the requests
-for what is inside it (`event_log.quiet_request`).
+event-log plugin
+([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log)). A server
+whose folder is the log’s directory opens no log of its own (`event_log.open_log`’s
+`served_directory`), so browsing it does not write to it, and says why; a server whose
+folder only holds the directory logs, and skips the requests for what is inside it
+(`event_log.quiet_request`).
 
 `--present` is a client mode, and reads ROOT without `_classified_root`, because a
 target it cannot present is a refusal it reports as data, with
@@ -390,10 +392,10 @@ gone.
 
 ## References
 
-- [Command Line](../../command-line.md): every mode and option
+- [Command Line](../../reference-cli.md): every mode and option
 - [Server and Content](arch-server-and-content.md): the application the serve mode runs
 - [Views, Models, and Routes](arch-views-models-routes.md): the routes `--api` reaches
-- [Development](../../development.md): the parity rule’s rationale
+- [Development](../../dev-workflow.md): the parity rule’s rationale
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

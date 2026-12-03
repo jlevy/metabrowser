@@ -1949,6 +1949,9 @@ type MetabrowserTreemapLayoutApi = {
 };
 
 type MetabrowserSdk = {
+  /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
+  highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
+  clearChangeHighlight(element: HTMLElement): void;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
   /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
    *  freshness class, after `options.className`, which places it. */
@@ -2120,7 +2123,7 @@ type MetabrowserSdk = {
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
   filterControls?: MetabrowserFilterControls;
-  /** How every menu closes (docs/plugins.md, "Menus"); feature-detect `menus?.dismissible`.
+  /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
    *  static/filter-controls.js sets it, so a load where that script failed has none, and
    *  the shell's own callers feature-detect it too (tests/test_menu_dismissal.py). */
   menus?: MetabrowserMenus;
@@ -3439,7 +3442,7 @@ type MetabrowserShellKeymapRuntime = Readonly<{
 }>;
 
 /**
- * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugins.md. A letter
+ * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugin-sdk-reference.md. A letter
  * key names a known meaning; a situational control asks for `numbered: true` instead and
  * takes its number from its place on screen, with no letter, group, order, or copy.
  */

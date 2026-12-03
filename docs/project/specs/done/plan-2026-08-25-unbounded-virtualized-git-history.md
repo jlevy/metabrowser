@@ -399,8 +399,8 @@ bounded panel, not an unmeasured higher cutoff.
 ## References
 
 - [Git graph nav panel and Git API](plan-2026-08-06-git-graph-view.md)
-- [Rendering large content](../../../large-content-rendering.md)
-- [End-to-end testing](../../../e2e-testing.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
+- [End-to-end testing](../../../dev-e2e-testing.md)
 - [Views, models, and routes](../../architecture/arch-views-models-routes.md)
 - [Performance loop](../../../../explorations/performance-loop/README.md)
 

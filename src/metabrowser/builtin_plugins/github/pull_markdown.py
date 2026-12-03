@@ -29,7 +29,7 @@ for the ones a reader sees rather than the server rendering them all at once.
 
 With no record cached, the description is the core preview's, the one the pull route
 serves (``core_preview`` in its envelope, "Lightweight Cores" in
-docs/project/architecture/arch-github-pull-requests.md), so a page that shows a preview
+docs/project/architecture/arch-plugin-github.md), so a page that shows a preview
 shows its description rendered rather than as Markdown source while the full record is
 fetched. That answer carries the preview's ``revision`` as ``core_revision``, with
 ``record_revision`` and ``fetched_at`` null, and every other part is refused as the record's

@@ -391,7 +391,7 @@ def test_initial_inventory_upserts_do_not_flash_until_completion() -> None:
 
     insert_start = js.index("function _insertRowSorted(container, entry, options")
     insert_block = js[insert_start : insert_start + 3200]
-    flash_add = insert_block.index('node.classList.add("tree-item-flash-in")')
+    flash_add = insert_block.index("window.metabrowser.highlightChange(node)")
     assert "if (highlightChange" in insert_block[:flash_add]
 
 

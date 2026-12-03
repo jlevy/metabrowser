@@ -21,7 +21,7 @@ const FILE_PREFETCH_HOVER_DELAY_MS = 250;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
 // Chunking comes from settings.py so the two planes cannot drift; see
-// docs/large-content-rendering.md for the measurements behind the sizes.
+// docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
   window.METABROWSER_SETTINGS?.TEXT_PREVIEW_CHUNK_BYTES || 2 * 1024 * 1024;
 const TEXT_PREVIEW_MAX_CHUNK_BYTES =
@@ -2090,7 +2090,7 @@ function reconcileTreeContainer(container, nextNodes, work) {
     if (!reconciledRow) {
       continue;
     }
-    reconciledRow.classList.remove("tree-item-flash-in");
+    window.metabrowser.clearChangeHighlight(reconciledRow);
     reconciledRow.dataset.treeLevel = String(treeLevelForContainer(container));
     reconciledRow.dataset.treePosition = String(nextIndex + 1);
     reconciledRow.dataset.treeSetSize = String(nextNodes.length);
@@ -8314,20 +8314,8 @@ function _insertRowSorted(container, entry, options, highlightChange) {
   for (var j = 0; j < nodes.length; j++) {
     var node = nodes[j];
     container.insertBefore(node, anchor);
-    // Only flash the .tree-item itself; the sibling .tree-children
-    // for folders is empty on insert (lazy placeholder) and would
-    // visually double-flash if we styled it too.
     if (highlightChange && node.classList?.contains("tree-item")) {
-      node.classList.add("tree-item-flash-in");
-      node.addEventListener(
-        "animationend",
-        (ev) => {
-          if (ev.animationName === "tree-row-flash-in") {
-            ev.currentTarget.classList.remove("tree-item-flash-in");
-          }
-        },
-        { once: true },
-      );
+      window.metabrowser.highlightChange(node);
     }
   }
   var mounted = /** @type {HTMLElement[]} */ (

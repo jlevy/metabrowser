@@ -1,7 +1,7 @@
 """The README demo's GitHub steps in ``explorations/gui-demo/demo.mjs``.
 
 vidtk reaches no host, so ``demo.mjs --release``, ``--check-release``, and ``--prune``
-run ``gh`` themselves (docs/development.md, "Publishing a Demo From a Release"). These
+run ``gh`` themselves (docs/dev-workflow.md, "Publishing a Demo From a Release"). These
 tests run the real ``demo.mjs`` in a scratch repository, with ``GH_CLI`` and
 ``VIDTK_CLI`` pointing at stand-ins that log each call, and pin what the steps promise:
 the README changes only after the host serves the whole set, no file on the release is

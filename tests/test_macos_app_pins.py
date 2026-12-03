@@ -134,7 +134,7 @@ def test_the_apps_minimum_metab_is_released_or_next() -> None:
     release meets it, or the app would send users to an upgrade PyPI cannot satisfy.
 
     The latest release is the first ``## X.Y.Z`` heading in ``CHANGELOG.md``, which the
-    release-preparation pull request adds before the tag (``docs/publishing.md``).
+    release-preparation pull request adds before the tag (``docs/dev-publishing.md``).
     """
 
     headings = re.findall(

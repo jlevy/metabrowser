@@ -1233,7 +1233,7 @@ async def gh_account() -> str:
     conditional ``gh api user`` answered ``304`` in 4 of 4 trials and moved the account's
     ``used`` by 0 in 3 of them, the fourth by 1 with another client spending beside it,
     and ``gh auth status`` moved it by 1 in 3 of 3
-    (docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md). Every
+    (docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md). Every
     job's account check is this one; :func:`gh_active_account` is the status check's,
     since only ``gh auth status`` reports the token's source and scopes.
 

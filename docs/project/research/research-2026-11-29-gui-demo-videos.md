@@ -241,7 +241,7 @@ file.
 - **A built-in key overlay:** holding Shift shows every live key on its control
   ([key-reveal.js](../../../src/metabrowser/static/key-reveal.js)).
 - **Offline pull requests:**
-  [fetched pull requests stay readable offline](../../reviewing-pull-requests.md#offline-and-cached-reading),
+  [fetched pull requests stay readable offline](../../reference-plugin-github.md#offline-and-cached-reading),
   and the cache directory can be redirected.
 
 ### What the Probes Showed
@@ -429,7 +429,7 @@ steps:
   - chapter: Files
     hold: 1.0
   - click: tree.row(docs)
-  - click: tree.row(docs/keyboard-shortcuts.md)
+  - click: tree.row(docs/reference-keyboard-shortcuts.md)
     wait: preview.ready
     hold: 1.5
   - key: T                          # Quick Search
@@ -501,8 +501,9 @@ steps:
   - key: "0"
 ```
 
-Every key and selector above is in [keyboard shortcuts](../../keyboard-shortcuts.md) or
-the source files cited in [Metabrowser’s Existing Hooks](#metabrowsers-existing-hooks).
+Every key and selector above is in
+[keyboard shortcuts](../../reference-keyboard-shortcuts.md) or the source files cited in
+[Metabrowser’s Existing Hooks](#metabrowsers-existing-hooks).
 Where focus lands after a tab key is not verified, which is why the quick scenario
 clicks the first pull request instead of pressing `J`.
 

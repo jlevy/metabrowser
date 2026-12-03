@@ -5,7 +5,7 @@ typed, bounded ``RefreshRequest`` values whenever the filesystem under the
 served root reports an mtime, create, or delete event. The selected provider
 verifies each hint and owns all retained-state mutation.
 
-Debugging a "no live updates" report? See ``docs/realtime-debugging.md``, which walks
+Debugging a "no live updates" report? See ``docs/dev-realtime-debugging.md``, which walks
 the producer/consumer chain layer by layer and names the DEBUG log line that proves each
 layer is healthy. ``docs/project/architecture/arch-inventory-engine-python.md`` describes
 this watcher.

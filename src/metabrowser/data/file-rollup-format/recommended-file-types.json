@@ -470,16 +470,16 @@
     },
     {
       "chroma_ratio": null,
-      "deviation": "GitHub puts Markdown at 261.42, inside a seven-family run -- python 246.50, xml 251.44, typescript 253.30, powershell 258.14, markdown, lua 264.05, php 272.03 -- and it read as Python's blue. Markdown is the most-viewed family in the app and Python's colour is the better known of the two, so Markdown is the one that moves. 276.0 clears every other family by 0.0355 rather than 0.0149 and is still plainly a blue rather than a violet. The rank puts it below the band, which is the deliberate part: at its upstream rank it painted 0.571 against Python's 0.599, and no hue move makes a lighter blue read as a darker one. #083fa1 is a dark navy, so this paints closer to the colour GitHub chose than the band alone allowed.",
+      "deviation": "Takes the app's --link hue in static/styles.css at the user's request. The rank puts Markdown below the theme's lightness band so it reads as a darker shade of link blue: lightness 0.530 against the light link's 0.5414, and 0.660 against the dark link's 0.750. The shared family colour reaches icons and distributions alike. Its nearest family is PowerShell, at Oklab dE 0.0467 light and 0.0512 dark, clearing the palette's separation floor without moving Python's better-known blue.",
       "extensions": [
         ".md"
       ],
       "group_id": "docs",
-      "hue": 276.0,
+      "hue": 246.71,
       "icon": null,
       "id": "markdown",
       "label": "Markdown",
-      "lightness_rank": -0.5,
+      "lightness_rank": -0.25,
       "linguist": "Markdown",
       "linguist_color": "#083fa1",
       "order": 100
@@ -981,7 +981,7 @@
       "order": 100
     }
   ],
-  "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
+  "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
   "groups": [
     {
       "icon": "alignLeft",
@@ -1911,7 +1911,7 @@
     }
   ],
   "max_extension_components": 2,
-  "revision": 5,
+  "revision": 6,
   "schema": "file-type-registry-v5",
   "schema_version": 5
 }

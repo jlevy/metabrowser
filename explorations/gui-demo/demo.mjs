@@ -1,5 +1,5 @@
 // Metabrowser's demo videos, made by vidtk from the scenarios beside this file. vidtk (a
-// submodule at vendor/vidtk while it stabilizes; docs/development.md, "Demo Videos") films,
+// submodule at vendor/vidtk while it stabilizes; docs/dev-workflow.md, "Demo Videos") films,
 // renders, and verifies; this adapter names each demo, prepares the corpus and the demo
 // home (corpus.mjs), serves them with this checkout's `metab`, and hands vidtk the address.
 //
@@ -111,7 +111,7 @@ const README_DEMO = "quick-macos-frame";
 /**
  * The release the README demo's sets are published on: one of its own, published and
  * mutable, so each new set is added beside the old ones and nothing a README names is
- * replaced (docs/development.md, "Publishing a Demo From a Release"). vidtk reaches no
+ * replaced (docs/dev-workflow.md, "Publishing a Demo From a Release"). vidtk reaches no
  * host, so this file runs the `gh` steps.
  */
 const README_RELEASE = { repo: "jlevy/metabrowser", tag: "demos" };
@@ -411,9 +411,10 @@ async function prepared(name, args) {
  * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
  * would have; and checks the committed README against its declared sets, offline. vidtk
  * reaches no host, so the steps that upload, check over HTTP, embed, and prune are
- * printed as commands for a person to run (docs/development.md, "Publishing a Demo From
- * a Release"). `args` go to `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`,
- * which says where the set will be served.
+ * printed as commands; `make release-demo` runs them for the README demo
+ * (docs/dev-workflow.md, "Publishing a Demo From a Release"). `args` go to
+ * `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`, which says where the set
+ * will be served.
  * @param {string} name @param {string[]} args
  */
 async function prepare(name, args) {

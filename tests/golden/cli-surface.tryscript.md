@@ -8,6 +8,7 @@ env:
   METABROWSER_PLUGINS_DIRS: ""
 patterns:
   ROOT_ARG: '\[ROOT\]'
+  WORDS: '~\d+(?:\.\d+k)? words'
   # A checkout appends how far past the tag it is and whether it is dirty,
   # which changes on every commit; the elision covers both forms.
   VERSION: '\d+[^\s]*( \([^)]*\))?'
@@ -53,8 +54,10 @@ $ metab --help
 │                     ssh stays closed. With no ROOT and no mode, prints help. │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --version          Show the installed version and exit.                      │
-│ --help             Show this message and exit.                               │
+│ --help-topic        TOPIC  Read an installed manual. Use 'index' for the     │
+│                            topic list.                                       │
+│ --version                  Show the installed version and exit.              │
+│ --help                     Show this message and exit.                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Shared by multiple modes (each option names its modes) ─────────────────────╮
 │ --cache-dir                PATH              Exact cache directory;          │
@@ -346,7 +349,8 @@ $ metab --help
  metab ./notes/report.md --present
  metab --event-log
  metab --plugins
- Guide: https://github.com/jlevy/metabrowser/blob/main/docs/command-line.md
+ Manuals: metab --help-topic index
+ Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
 ? 0
 ```
 
@@ -370,5 +374,48 @@ identical
 ```console
 $ metab --version
 metab [VERSION]
+? 0
+```
+
+## Test: discover and read installed manuals
+
+```console
+$ metab --help-topic index > manual-topics.txt
+? 0
+```
+
+```console
+$ awk '{$1 = $1; print}' manual-topics.txt
+Manuals (metab --help-topic TOPIC)
+installation [WORDS] Install the CLI, the Mac app, or the skill
+concepts [WORDS] Roots, sources, addresses, models, and views
+design [WORDS] Metabrowser system design and principles
+cli [WORDS] Command-line modes, configuration, and exit status
+agent-workflows [WORDS] Choose an agent workflow
+present [WORDS] Open a page for someone in the app or a browser
+inspect [WORDS] Inspect files, logs, and comparisons from the CLI
+review-workflow [WORDS] Read changes and publish a review guide
+pull-requests [WORDS] Pull-request and stack comparisons
+interface [WORDS] Walk through Files, Commits, and Pulls
+guided-review [WORDS] Use and write pull-request and stack guides
+files [WORDS] File, folder, search, and live-update views
+history [WORDS] Git revisions, history, and diffs
+sessions [WORDS] Agent session and log views
+working-with-agents [WORDS] Ask an agent to show or inspect content
+macos [WORDS] Use the native Mac app and choose its runtime
+keyboard [WORDS] Navigate and act with keyboard controls
+plugin-quickstart [WORDS] Build and validate a first plugin
+plugins [WORDS] Plugin manifests, browser SDK, and data hooks
+? 0
+```
+
+```console
+$ metab --help-topic concepts > concepts.md
+? 0
+```
+
+```console
+$ head -1 concepts.md
+# Metabrowser Concepts
 ? 0
 ```

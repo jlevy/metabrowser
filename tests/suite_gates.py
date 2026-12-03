@@ -1,6 +1,6 @@
 """Hooks that stop a test from being silently absent; ``tests/conftest.py`` registers them.
 
-A skipped test is judged against the tier it belongs to (``docs/e2e-testing.md``):
+A skipped test is judged against the tier it belongs to (``docs/dev-e2e-testing.md``):
 
 - a ``macos_tier`` test may not skip where ``make test-macos`` requires the tier;
 - a ``live_github`` test may skip, once the live tier is selected, only for what
@@ -82,7 +82,7 @@ def refused_skip(markers: Collection[str], reason: str, environ: Mapping[str, st
     ):
         return (
             f"{STRICT_SKIPS_ENV}=1, and this skip belongs to no tier that "
-            f"docs/e2e-testing.md names: {reason}"
+            f"docs/dev-e2e-testing.md names: {reason}"
         )
     return None
 

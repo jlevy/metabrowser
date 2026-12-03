@@ -339,7 +339,7 @@ Pair 4 remains a matched relative first-byte crossing in this instrumented diagn
 without a same-order clearing retry in this series.
 Preserve the unresolved significance and attribution.
 The final product still needs the ordinary
-[publishing gate](../../../docs/publishing.md); no release waiver follows from this
+[publishing gate](../../../docs/dev-publishing.md); no release waiver follows from this
 record.
 
 ## Retained Evidence

@@ -10,10 +10,10 @@ The write-ups are in [experiments/](experiments/), one file per round.
 
 The backend half measures the inventory engine.
 The rule about what may run once per entry is
-[the engine performance model](../../docs/engine-performance-model.md), the measurement
-discipline this bench enforces is
-[Benchmarking Scan and Serve](../../docs/development.md#measurement-discipline), and the
-reference engine’s measured costs are in
+[the engine performance model](../../docs/arch-engine-performance-model.md), the
+measurement discipline this bench enforces is
+[Benchmarking Scan and Serve](../../docs/dev-workflow.md#measurement-discipline), and
+the reference engine’s measured costs are in
 [the Python inventory engine](../../docs/project/architecture/arch-inventory-engine-python.md).
 
 Measurements taken once to set a design-system rule, in WebKit and Chrome, are in
@@ -24,7 +24,7 @@ driver, [`github_browsing.py`](github_browsing.py), which the in-process benchma
 `tests/test_github_browsing_benchmark.py` runs against the stand-in.
 
 The browser half is the Metabrowser adapter for the reusable
-[Web Performance Framework](../../docs/web-performance-framework.md).
+[Web Performance Framework](../../docs/arch-web-performance.md).
 The navigation-time recorder supplies browser-standard loading and responsiveness
 signals, `probe.js` adds application facts, `performance-budgets.toml` declares policy,
 and `run.py` refuses invalid evidence or a candidate that crosses a hard gate.
@@ -65,7 +65,7 @@ limit on comparison.
 ### Short HTTP rounds
 
 Use the development guide’s
-[single-build command](../../docs/development.md#comparing-file-navigation-without-a-browser)
+[single-build command](../../docs/dev-workflow.md#comparing-file-navigation-without-a-browser)
 for a short diagnostic.
 Run it against a clean, pinned checkout with a commit history.
 The committed case exercises the same first page as the Commits tab.
@@ -98,8 +98,8 @@ For a worked record that separates preparation from later reads, see
 
 ### GitHub and origin transport
 
-Read the [GitHub request report](../../docs/realtime-debugging.md#github-requests) for
-the server and time window that handled the trial.
+Read the [GitHub request report](../../docs/dev-realtime-debugging.md#github-requests)
+for the server and time window that handled the trial.
 Use its provider call durations, queue time, response status, duplicate calls, and
 reported budget charges together.
 Keep those separate from Git subprocess time and the browser’s useful-paint clock.
@@ -1864,8 +1864,8 @@ a quiet machine and never a substitute for the visible-Chrome captures `record` 
 **What loopback is sent.** Only a server started as the macOS app starts it, with
 `--exit-on-eof` on a loopback bind, its stdin held, and outside a remote session, sends
 a loopback client its answers uncompressed (H115,
-[Compression](../../docs/command-line.md#compression)). The harnesses that start a build
-make one of the two starts:
+[Compression](../../docs/reference-cli.md#compression)). The harnesses that start a
+build make one of the two starts:
 
 - **Compressed, the remote path’s bytes:** `run.py serve`, `transitions.mjs`,
   `pr-page.mjs`, and `server-time.mjs` by default start a build `--no-open` alone, as

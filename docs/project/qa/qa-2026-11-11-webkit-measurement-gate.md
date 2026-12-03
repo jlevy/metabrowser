@@ -17,8 +17,8 @@ describes what the app does differently in WebKit; the
 
 The [packaging brief](../research/research-2026-11-08-macos-app-packaging.md) keeps the
 `WKWebView` shell only if WebKit holds the large-content bounds that
-[rendering large content](../../large-content-rendering.md) sets in Chrome, within 1.3
-times Chrome in every back-to-back pair on one machine.
+[rendering large content](../../arch-large-content-rendering.md) sets in Chrome, within
+1.3 times Chrome in every back-to-back pair on one machine.
 `make macos-webkit-gate` runs `apps/macos/webkit-gate/run.mjs`, whose header lists its
 cases: it serves both engines the same generated corpora and committed diff benchmark
 pages from one `metab`, runs the in-page `probe.js` in the app’s own web view class and
