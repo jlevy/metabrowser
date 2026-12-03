@@ -47,6 +47,26 @@ front end over the same server.
 Use `--present` to hand it a page.
 See the [current macOS runtime requirement](guide-installation.md#release-status).
 
+## Check the Required Tools
+
+Local file browsing needs neither Git nor GitHub sign-in.
+Git history and anonymous public repository clones need Git.
+Private GitHub URLs and fresh pull-request metadata also need `gh` signed in with access
+to the repository, even for a public pull request.
+An existing checkout or cached record can still be read without new GitHub work.
+
+Use `<invocation> --doctor` to identify the runtime and tools in the environment that
+will run the task. Follow
+[Git and GitHub Setup](guide-installation.md#git-and-github-setup) when that capability
+needs repair; a missing optional tool does not prevent unrelated local file work.
+Have the user complete interactive `gh auth login --hostname github.com`, then verify
+with `gh auth status --active --hostname github.com`. Check repository visibility with
+`gh repo view owner/repo`, then verify the actual Metabrowser operation; authentication
+alone does not prove repository or pull-request access.
+Do not request a token in chat.
+For the Mac app, use its **Help > Check Setup…**, since it may select a different CLI
+and environment from the terminal.
+
 ## Route the Task
 
 - Show the user a folder, file, commit, diff, or pull request in the Metabrowser app or

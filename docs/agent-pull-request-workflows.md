@@ -9,6 +9,11 @@ comparison contains.
 
 ## Read a Pull Request
 
+Fresh pull-request data needs Git and a signed-in GitHub CLI, including for public
+repositories. Follow [Git and GitHub Setup](guide-installation.md#git-and-github-setup)
+and check `<invocation> --doctor` before the first GitHub task.
+Cached records remain readable without new provider work.
+
 Open a GitHub repository URL, a pull-request URL, or an existing checkout; a checkout
 whose `origin` is on github.com has a **Pulls** tab.
 The commands below read everything without a browser or a port.
@@ -31,9 +36,10 @@ and refresh the record:
 ```
 
 A first clone can take minutes, so run it in the background.
-Its exit status is 0 even when the pull request cannot be read, and `--no-serve` takes
-no `--format`, so passing one is a usage error with exit status 2. Check the record
-instead:
+Missing or outdated GitHub CLI, or a missing sign-in, stop an uncached pull-request open
+with an error. Other metadata failures can leave the repository available at its default
+branch and exit 0, so inspect the record before treating the pull request as ready.
+`--no-serve` takes no `--format`; passing one is a usage error with exit status 2:
 
 ```shell
 <invocation> <url> --api '/api/plugin/github/pull?number=<n>' --format json > <tmp>/pull.json &&
@@ -47,8 +53,8 @@ instead:
   as `gh_missing`, `not_logged_in`, or `not_found_or_private`. The
   [guide](reference-plugin-github.md#when-something-does-not-open) lists every name and
   what to do about it
-- When the pull request cannot be read, the command serves the default branch instead,
-  and `.pin_ref` names that branch rather than `refs/pull/<n>/head`
+- After a nonblocking metadata failure, `.pin_ref` names the default branch rather than
+  `refs/pull/<n>/head`
 - A record can stand while its diff cannot: `.comparison_route` is then null, and
   `.record.unavailable.comparison` names why
 - A repository that is private or does not exist is a failure: the command exits 1, and

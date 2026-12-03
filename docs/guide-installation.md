@@ -26,7 +26,8 @@ For this preview, the app needs `metab` 0.16.0 or later, available from PyPI. Se
 | To | You need |
 | --- | --- |
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
-| Read commits, open repositories, and review pull requests | Git, and the GitHub CLI for GitHub, as [Git and GitHub Setup](#git-and-github-setup) describes |
+| Read local Git history or clone public repositories | Git |
+| Open private GitHub URLs or fetch pull-request data | Git and GitHub CLI (`gh`), signed in with access, as [Git and GitHub Setup](#git-and-github-setup) describes |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
 
@@ -96,6 +97,21 @@ Metabrowser installs KPress, its Markdown renderer, at the exact version that
 Do not install a second KPress beside it or override it with a workspace source.
 No Node.js, npm, or database is needed to run Metabrowser.
 
+Check the installation before adding GitHub access or the Mac app:
+
+```shell
+metab --version
+metab --doctor
+metab --help-topic index
+```
+
+Doctor can report missing optional tools while local files still work.
+Read the affected capability and remedy in each row;
+[Diagnose Your Setup](#diagnose-your-setup) explains the report.
+The manuals are bundled with the installed build and work offline.
+If an older release does not recognize `--help-topic`, use `metab --help` and this
+guide.
+
 To run the code on `main` before it is released, use a source checkout:
 [Development](dev-workflow.md#set-up) has the setup, and then
 
@@ -144,9 +160,9 @@ neither.
 | --- | --- |
 | Browse local files | None |
 | Read commits and diffs | Git |
-| Open a public repository URL | Git; cloning is anonymous |
-| Fetch a repository’s pull requests | `gh`, signed in to github.com |
-| Open a private GitHub repository | Git and `gh`, signed in with access to it |
+| Open a public repository URL | Git; cloning is anonymous and needs no GitHub sign-in |
+| Read fresh GitHub pull-request data, including a public pull request | Git and `gh`, signed in to github.com |
+| Open a private GitHub repository URL | Git and `gh`, signed in with access to it |
 
 On macOS with Homebrew:
 
@@ -167,7 +183,8 @@ Opening a pull request that is not cached, and the doctor’s GitHub check, need
 command that upgrades it.
 A public clone and a pull request already cached still open with an older `gh`.
 
-Check the tools and the signed-in account in the terminal that runs `metab`:
+For GitHub pull requests or private repositories, check the tools and active account
+from the terminal that runs `metab`:
 
 ```shell
 git --version
@@ -175,14 +192,48 @@ gh --version
 gh auth status --active --hostname github.com
 ```
 
-[Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by
-`metab`. A private repository needs a token with the `repo` scope, which `gh auth login`
-grants by default.
+If `gh auth status` already reports the intended account with a working token, keep that
+sign-in. If you are not signed in, run:
 
-If `gh` says you are not signed in, run `gh auth login --hostname github.com` and check
-again. A saved login is enough; for headless use `gh` also reads an
+```shell
+gh auth login --hostname github.com
+gh auth status --active --hostname github.com
+```
+
+Authentication does not establish access to a particular repository.
+Check that separately, then open the actual repository or pull request using its HTTPS
+URL:
+
+```shell
+gh repo view owner/repo
+metab --doctor
+metab https://github.com/owner/repo
+metab https://github.com/owner/repo/pull/123
+```
+
+[Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by
+`metab`. A successful `gh repo view` confirms repository visibility; opening the actual
+pull request checks the additional access its metadata needs.
+If a view reports missing data or a permission error, check the account’s repository
+access and the token’s permissions for that operation.
+
+OAuth tokens and classic personal access tokens need the `repo` scope for private
+repositories; `gh auth login` requests it by default.
+Fine-grained and GitHub App tokens use repository permissions instead of that scope.
+They must cover the selected repository and the data the operation reads.
+See
+[GitHub’s token permissions](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+
+A saved login is enough; for headless use `gh` also reads an
 [environment token](https://cli.github.com/manual/gh_help_environment). Metabrowser
 takes GitHub credentials only from `gh` and never asks for a token itself.
+Its GitHub cache uses HTTPS and does not use your SSH keys or other configured Git
+credential helpers. GitHub SSH and scp spellings, such as
+`git@github.com:owner/repo.git`, are accepted and converted to HTTPS; private URLs still
+need the signed-in `gh` account.
+A successful ordinary `git clone` therefore does not establish that Metabrowser can open
+a private GitHub URL. You can also open an existing local checkout.
+Local history and anonymous public clones need no `gh` sign-in.
 
 If a command is not found, install it or put it on `PATH` in the terminal that starts
 Metabrowser.
