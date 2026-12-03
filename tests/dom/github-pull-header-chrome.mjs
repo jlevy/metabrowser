@@ -2019,15 +2019,38 @@ const LIVE_CHANGES = `async () => {
   const afterBox = kept.getBoundingClientRect();
   const stable = beforeBox.top === afterBox.top && beforeBox.height === afterBox.height && pane.scrollTop === beforeScroll;
   const animation = title.getAnimations().find((item) => item.animationName === "tree-row-flash-in");
-  animation?.pause();
-  if (animation) animation.currentTime = 0;
+  const ownedAnimation = animation !== undefined;
+  if (animation) {
+    animation.pause();
+    await animation.ready;
+    animation.currentTime = 0;
+  }
+  const atStart = animation?.currentTime === 0;
   const actual = getComputedStyle(title).backgroundColor;
   const probe = document.createElement("span");
   probe.style.backgroundColor = "var(--row-flash-bg)";
   container.append(probe);
   const wanted = getComputedStyle(probe).backgroundColor;
   probe.remove();
-  const yellow = actual === wanted && actual !== "rgba(0, 0, 0, 0)";
+  // Interpolation may serialize OKLCH as OKLab. Compare physical sRGB pixels, allowing
+  // one 8-bit rounding unit, while retaining the CSS strings for a failing CI log.
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const pixel = (color) => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const actualPixel = pixel(actual);
+  const wantedPixel = pixel(wanted);
+  const yellow = {
+    actual, wanted, actualPixel, wantedPixel,
+    matches: ownedAnimation && atStart && actualPixel[3] === 255 && wantedPixel[3] === 255 &&
+      wantedPixel[0] > wantedPixel[2] && wantedPixel[1] > wantedPixel[2] &&
+      actualPixel.every((channel, at) => Math.abs(channel - wantedPixel[at]) <= 1),
+  };
   animation?.play();
   await end();
   const cleaned = flashes().length === 0;
@@ -2067,7 +2090,7 @@ const LIVE_CHANGES = `async () => {
   mb.clearChangeHighlight(hiddenFile);
   hiddenParent.remove();
   window.fetch = realFetch;
-  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion, hiddenConsumed, revealedQuiet, rerevealedQuiet, revealedNewChange };
+  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, ownedAnimation, atStart, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion, hiddenConsumed, revealedQuiet, rerevealedQuiet, revealedNewChange };
 }`;
 
 const PARTS = [
@@ -2146,10 +2169,15 @@ async function main() {
       const briefs = [];
       if (runs("live-changes")) {
         const live = await browser.evaluate(`(${LIVE_CHANGES})()`);
+        lap(`live-change paint ${JSON.stringify(live.yellow)}`);
         for (const [name, passed] of Object.entries(live)) {
           check(
             `live changes: ${name}`,
-            name === "fileMotion" ? passed === "tree-row-flash-in" : passed === true,
+            name === "fileMotion"
+              ? passed === "tree-row-flash-in"
+              : name === "yellow"
+                ? passed.matches === true
+                : passed === true,
             JSON.stringify(live),
           );
         }
