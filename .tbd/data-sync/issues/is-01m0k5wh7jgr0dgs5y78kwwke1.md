@@ -3,10 +3,14 @@ type: is
 id: is-01m0k5wh7jgr0dgs5y78kwwke1
 title: "End-to-end load time: assets, time to first row, server and CLI"
 kind: epic
-status: closed
+status: in_progress
 priority: 0
-version: 95
+version: 97
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1048
+    at: 2026-12-03T17:59:11.341Z
 delegate: claude-code@spud10
 labels:
   - linear
@@ -102,7 +106,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-08-21T22:08:27.377Z
-updated_at: 2026-12-02T19:40:58.065Z
+updated_at: 2026-12-03T17:59:11.745Z
 started_at: 2026-12-02T19:32:38.590Z
 closed_at: 2026-12-02T19:40:58.065Z
 close_reason: "Merged in #1015: lint timeout 5 min from a fresh p90 of 2.8 min."
