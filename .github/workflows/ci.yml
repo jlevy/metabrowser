@@ -4,8 +4,8 @@ name: CI
 # runs where it does, is docs/project/specs/active/plan-2026-11-16-fast-ci.md, and the
 # testing guide (docs/e2e-testing.md, "CI Jobs") says how to add a shard. A job's
 # timeout-minutes is about 1.5 times its measured 90th percentile, with the measurement
-# beside it: one that trips means a tier grew by half, and the remedy is another shard or
-# a cheaper slow test. `make ci-report` takes the times again. devtools/check_ci.py, in
+# beside it. The testing guide covers time limits and shard balance. `make ci-report`
+# takes the times again. devtools/check_ci.py, in
 # `make lint-check`, holds this file to the jobs, targets, interpreters, shards,
 # triggers, and permissions its docstring lists, and tests/test_check_ci.py breaks each.
 
@@ -220,14 +220,11 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.unit-shards) }}
     runs-on: ubuntu-latest
-    # 3.2 to 5.0 minutes over the eight jobs of run 45066732637 (193 to 299 seconds, the
-    # longest on 3.14t), with the parts dealt by the measured time of 55 of the 465
-    # files; dealt by all of them the two parts hold the same seconds of tests
-    # (devtools/shard_weights.json). Before the parts were dealt by time the second set
-    # it: 90th percentile 4.2 minutes over 23 jobs in runs 44037230262 to 44046843606.
-    # The main path sets the limit: a pull request's parts took 2.5 to 3.2 minutes in
-    # three (run 45069289704).
-    timeout-minutes: 7
+    # The main matrix sets this limit. Eleven recent successful 3.14t second shards had
+    # a 403-second p90. Run 47009263980's second shard passed its tests in 383 seconds
+    # and then reached the former seven-minute job limit. Ten minutes restores roughly
+    # 1.5 times the measured p90, including setup and cleanup.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
