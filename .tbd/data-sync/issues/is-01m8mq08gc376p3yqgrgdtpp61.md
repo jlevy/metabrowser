@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -24,7 +24,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-02T00:44:36.627Z
+updated_at: 2026-12-03T01:08:06.093Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -38,3 +38,5 @@ The native Setup candidate 409cb09c3 passed 860 Swift tests, release script chec
 PR #990 subsequently merged the CLI 0.15.0 floor and distinct native release notes. The Settings resize stack at 6abf839f7 passed 862 Swift and 40 WebKit driver tests against the published CLI, plus 13 focused native window checks within that suite. The integrated developer build d7d8eb092, build 6693, is running with the pre-existing Contents update and selected runtime preserved. Astra found no integration issues against the published CLI. The first signed public app artifact remains gated on the release keychain and identity, Developer ID G2 intermediate, notary profile, and the published-image checks.
 
 2026-12-01 readiness audit. Main records released CLI 0.15.0 after PR #990. Prepare the signed app on the next published CLI from mb-a32r. Setup #1000 and its resizable Settings follow-up are in the stabilization queue. The first release uses local signing and notarization. Finish the signing prerequisites, repository release controls, exact source approval, and the signed draft download and launch checks. CI signing and the Homebrew cask follow the first release.
+
+Native readiness refreshed on December 2: see mb-1d8p for the canonical offline signing report, exact CI development artifact digest/source and reproducible post-publication CLI 0.16.0 qualification plan. Actual owner prerequisites remain O1–O3/O5 (mb-21t6), suitable host conditions/WebKit (mb-0msg/mb-76nv), and clean-account draft download checks (mb-5fp7). Doctor #1000 is exact green; resize/path child #1029 is formally stacked in #1030 and awaiting its new exact checks. No floor, tag, credential, live app or global CLI changes.

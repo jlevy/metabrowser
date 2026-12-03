@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -30,7 +30,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-02T03:11:23.757Z
+updated_at: 2026-12-03T01:08:05.451Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -61,3 +61,22 @@ The read-only signing doctor found Xcode 26.6 and notarytool available. The dedi
 2026-12-01 preflight: CLI 0.15.0 is published and validated. The fixed and reviewed Setup and resize layers are preparing for the formal stack. The planned 0.16.0 CLI cut is tracked in mb-a32r. The macOS package will pin the new published CLI after its PyPI checks. An arm64 ad hoc DMG rehearsal and installed-runtime native checks succeeded. The dedicated release keychain, Developer ID G2 intermediate, and notary profile remain missing from the offline signing check.
 
 2026-12-01 native prep. The cloud agent owns CLI 0.16.0. Current main f2ceeda8853ff6d2beeb645fbfd6a216a227d70a passed native workflow 46795867881 and general CI 46795867822. Hosted development DMG and unsigned release rehearsal passed at that baseline. Draft #1000 has one docs index conflict. The reviewed Doctor follow-up and resize transfer are on GitHub, and the matching Check Setup resolution passed Swift syntax parsing. Integrated tests and the unsigned DMG for the final native source await spud-ext2, which the Mac currently does not detect. Release notes are drafted for the planned published CLI 0.16.0 and the two Settings changes. Update the native floor, notes, and installation guide after PyPI verification. Owner signing setup, immutable releases, and tag protections remain pending. No macOS release tag exists.
+
+Native readiness snapshot, December 2, 2026 (read-only; no release approval).
+
+The inspected main was 4ebd788a3df646748d4771f8acd8ae54ae2cf224. Doctor #1000 is exact green b254b186fbefe50199b834ea6caeca0c4ae6f271; its merge with that main is clean (tree b13d9c514d082248e52202bac73f67b33da06659), with identical native subtree 7c8810166a095a43eb05a201b1ad7072aa6ca74d. Resize/path work is the focused formal child #1029 in stack #1030, currently awaiting exact hosted verification. Optional navigation history #930/#940/#941 and demo tooling are not first-release requirements.
+
+Offline make macos-signing-check reported three problems and no warnings: dedicated release keychain absent, reviewed Developer ID G2 intermediate not installed, and metabrowser-notary profile absent. Xcode 26.6, Swift 6.3.3, macOS 26.5.2, and notarytool 1.1.2 are available. Identity validity cannot be established without the release keychain. GitHub immutable releases are disabled, rulesets are empty, and no macos-v tag or release exists. Owner O1–O3 and O5 in apps/macos/README.md#owner-setup remain real prerequisites (mb-21t6). CI signing O4 and the cask O6 follow the first local release. Host was on AC with Low Power Mode enabled, with limited internal free space; do not interpret a new WebKit measurement under those conditions (mb-0msg, mb-76nv). The clean-account/signed-download matrix remains mb-5fp7.
+
+Baseline artifact evidence: successful macOS run https://github.com/jlevy/metabrowser/actions/runs/46999845225 uploaded raw development artifact 15670445513, Metabrowser-Dev-0.1.0-arm64.dmg, 1,858,472 bytes, SHA-256 0e3092dc80e93394518550ceb9db25f84e4d0326cbff6db7a970fe4c52478385. Its digest matches the GitHub record. EXPECTED_ARCHES=arm64 scripts/check-dmg.sh passed layout, architecture, signature, hardened-runtime and canary-icon checks. Read-only mount inspection found source f7b7b1a512ce69376859c4f166da6a822f278a37, the Actions merge of b254 into ff8e2b24b1878c4efa9420bd0d36a9abff6328a2; dev variant, app 0.1.0, minimum macOS 26.0 and CLI 0.15.0. It was never launched or registered. This ad hoc development artifact is not a signed-release candidate. With current gh 2.98.0, gh run download tried to unzip this archive:false artifact; the raw artifact API download worked and was checked against its recorded digest.
+
+Post-publication qualification plan (not executed; wait for verified CLI 0.16.0 and root approval of exact inputs):
+
+1. Record the published wheel filename/PyPI digest, selected requirement/interpreter, and the reviewed native RELEASE_COMMIT. Update the Swift minimum, Resources/Info.plist, notes and installation guide together after publication; keep isReleased true only for the verified published version. Current source remains on 0.15.0.
+2. Reuse the existing development environment, cache and interpreter. Install only the published runtime into a separate minimal task-owned uv tool prefix under a trusted private checkout's gitignored build/native-release-qualification directory; use explicit UV_TOOL_DIR/UV_TOOL_BIN_DIR, never the global tool. A prefix below /private/tmp fails native automatic-discovery trust by design, so do not weaken that check or use a wrapper to bypass it.
+3. Use the installation guide's reviewed requirement (currently metabrowser[yaml-accelerator]==0.16.0 with --python 3.14+gil, after confirming the published extra), --refresh-package metabrowser, and the release-specific --exclude-newer-package exception for Metabrowser alone. Preserve the dependency cool-off in the approved uv.toml.
+4. From an empty fixture cwd, run the installed absolute entry points with --version, --help, --doctor --json and --plugins --json; record outputs and actual installation identity. Then run the existing check_app_contract accepts against that absolute metab path and METABROWSER_SHELL_TEST_METAB=<published absolute metab> make macos-test. LiveMetabTests covers real discovery, process start/stop, Open Recent, links, cache and Doctor decoding; source contract goldens are complementary, not published-runtime proof.
+5. Run the exact native/primary CI and the complete handoff gate for the final preparation commit, plus the documented WebKit and native hand checks under suitable conditions. Existing macos-app.yml uses the checkout CLI, so its current green live suite alone does not qualify the eventual PyPI 0.16.0 installation. Rehearse make macos-release NOTARIZE=0 at the final approved inputs; record source, runtime and artifact identities separately.
+6. Follow the existing app runbook for source/notes approval, tag creation, owner unlock, signed app and image notarization, final checksum, draft attachment, BUILT=local EXPECTED_TEAM_ID download checks, owner LAUNCH=1/clean-account offline launch, and final checksum/notes approval before publication with --latest=false. Never rebuild or replace the approved signed bytes during promotion.
+
+No live app, global CLI, runtime floor, tag, repository setting, or signing credential was changed in this readiness pass. The separately observed accepted-Quit/new-child condition at development source 55aa4959c59961491950d020a3516ae0cbb6397b is still read-only triage: logs must distinguish an AppKit modal deferral before applicationShouldTerminate from runtime/session admission after quitting begins. It is not attributed to Doctor.
