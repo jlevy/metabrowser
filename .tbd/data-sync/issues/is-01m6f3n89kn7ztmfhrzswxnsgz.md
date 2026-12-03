@@ -5,7 +5,7 @@ title: "Review pull requests well on large repositories: fresh mirror and existi
 kind: epic
 status: in_progress
 priority: 1
-version: 134
+version: 135
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/768
@@ -13,6 +13,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/816
     at: 2026-11-25T06:03:43.248Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1047
+    at: 2026-12-03T17:52:22.652Z
 delegate: codex@spud10
 labels:
   - linear
@@ -116,7 +119,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-02T21:46:44.914Z
-updated_at: 2026-12-03T17:37:00.599Z
+updated_at: 2026-12-03T17:52:22.653Z
 started_at: 2026-11-07T05:39:51.585Z
 extensions:
   linear:
