@@ -5,7 +5,11 @@ title: CLI-first installation and GitHub onboarding
 kind: epic
 status: in_progress
 priority: 2
-version: 5
+version: 6
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1059
+    at: 2026-12-03T22:30:55.965Z
 delegate: codex@spud10
 labels:
   - linear
@@ -15,7 +19,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T22:23:41.208Z
-updated_at: 2026-12-03T22:24:48.454Z
+updated_at: 2026-12-03T22:30:55.966Z
 started_at: 2026-12-03T22:24:07.073Z
 extensions:
   linear:
