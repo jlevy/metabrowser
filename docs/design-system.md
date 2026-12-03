@@ -4531,17 +4531,23 @@ A served mirror or a served checkout has a revision row directly below the tab b
 above the Files filters, including Group by, and above the Commits tally
 (`static/source-ref-selector.js`). The row names what the page shows in one form: a ref
 alone, and, for a checkout’s files on disk, **Working tree** and the branch they are on.
-The row has two targets, and the same two whatever the page shows:
+The source indicator, name, and down chevron form one button that opens the revision
+chooser. It stays visually quiet at rest, and hover and keyboard focus surface the whole
+target with the icon button’s shared tokens.
+The button’s leading inset uses `--compact-chip-padding-inline` in
+[`static/styles.css`](../src/metabrowser/static/styles.css); the centered caret box
+supplies the trailing inset.
+Its tooltip says “Switch branch or tag”; its accessible name adds the visible current
+source to that action.
+The `W` shortcut opens the same list.
+The list spans the pane to give ref names, commit IDs, and ages room.
 
-- **The branch or tag chip** names the ref the page shows, or, on a checkout’s working
-  tree, the branch its `HEAD` is on.
-  Click its name to open that ref’s
-  [action menu](project/architecture/arch-interface-git-history.md#action-menu).
-- **The standalone down chevron** opens the revision chooser.
-  Its tooltip and accessible name say “Switch branch or tag”.
-  The `W` shortcut opens the same list.
-  It remains visible beside the chip and keeps its open highlight while the chooser is
-  open. The list spans the pane to give ref names, commit IDs, and ages room.
+The chooser begins with a compact current-source summary: **Working tree** and its
+branch or detached commit, or **Pinned revision** and the ref or commit being served.
+A named branch or tag has its shared
+[action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
+summary, with copy and open actions.
+Closing that action menu with Escape returns focus to the outer chooser button.
 
 The chooser has a tab for each list, a filter box, and one row per ref.
 A mirror’s tabs are **Branches** and **Tags**, and a checkout’s are **Working tree**,

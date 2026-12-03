@@ -4710,6 +4710,7 @@ declare global {
     root: HTMLElement;
     toggle: HTMLButtonElement;
     label: HTMLElement;
+    currentSource: HTMLElement;
     stale: HTMLElement;
     staleText: HTMLElement;
     reload: HTMLButtonElement;

@@ -3179,7 +3179,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 }
 
 /* The served revision sits above the Files filters and the Commits tally, the two tabs
-   that show it. The adjacent chooser opens a menu as wide as the row so branch names,
+   that show it. Its button opens a menu as wide as the row so branch names,
    commit IDs, and ages have room. */
 .nav-source-ref {
   position: relative;
@@ -3191,7 +3191,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-ref-selector[hidden] {
   display: none;
 }
-/* The row is one line whatever it names, its label and the chooser's button, so nothing
+/* The row is one line whatever it names, its button's label and caret, so nothing
    in it moves when the page shows something else or the chooser opens. A checkout's row
    on its files on disk says so before the branch (docs/design-system.md, "The Ref
    Selector"): "Working tree" in the row's ink, a muted dot, then the ref, which is cut
@@ -3215,8 +3215,23 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   gap: 4px;
   min-width: 0;
   max-width: 100%;
+  width: auto;
+  flex-shrink: 1;
+  /* The caret's centered box already supplies the trailing inset. */
+  padding-inline: var(--compact-chip-padding-inline) 0;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
 }
-.source-ref-selector-toggle > svg {
+.source-ref-selector-caret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-btn-size);
+  color: var(--muted);
+}
+.source-ref-selector-caret > svg {
   rotate: 90deg;
 }
 .source-ref-selector-label {
@@ -3229,8 +3244,15 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   flex-shrink: 1;
   min-width: 0;
 }
-.source-ref-selector-label .git-ref-menu-caret {
-  display: none;
+.source-ref-selector-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px var(--menu-row-inset);
+  white-space: nowrap;
+}
+.source-ref-selector-current > .git-ref {
+  min-width: 0;
 }
 .source-ref-selector-pull-number {
   font-weight: var(--pull-number-weight);
@@ -5023,8 +5045,9 @@ a.tab-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* By age, a section's name takes its band's age ink (docs/design-system.md, "Grouping
-   the Files Tree"): the ink every file age in the band reads in, and the one the
+/* By age, a section's name takes its band's age ink
+   (docs/project/architecture/arch-interface-files.md, "Grouping the Files Tree"):
+   the ink every file age in the band reads in, and the one the
    Modified within row for that window wears (FILTER_RECENCY_OPTIONS in app.js). Each
    band lies inside one tier of AGE_TIERS (formatters.js); Live is the activity state,
    as the Live badge and the Live row are. The band is the route's group id
@@ -5050,7 +5073,8 @@ a.tab-btn {
 .tree-section[data-tree-group="age:older"] .tree-section-label {
   color: var(--file-age-old);
 }
-/* Regrouping (docs/design-system.md, "Grouping the Files Tree", Waiting): while a
+/* Regrouping (docs/project/architecture/arch-interface-files.md,
+   "Grouping the Files Tree", Waiting): while a
    grouping's first sections are on their way, the tree on screen is the arrangement
    the reader left, so once the wait passes the quiet period it dims to
    --loading-dim-opacity, and the scan row below says what is coming. The metadata band,
@@ -8415,7 +8439,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-shrink: 1000;
   /* A commit's subject is a title, bold as a title is wherever it appears, so a
      conventional-commit prefix that starts it reads regular against the rest
-     (docs/design-system.md, "Titles"). The row keeps its 22px and the subject its one
+     (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
+     The row keeps its 22px and the subject its one
      line: the bolder face is only wider, so a long subject is cut short sooner. */
   font-weight: var(--weight-bold);
 }
@@ -8445,7 +8470,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-shrink: 0;
 }
 /* In a column too narrow for both, the author gives way and the age stays whole: "never
-   the age" (docs/design-system.md, "History Rows"), where the column's own clip cut the
+   the age" (docs/project/architecture/arch-interface-git-history.md, "History Rows"),
+   where the column's own clip cut the
    age's end at the narrowest pane. */
 .git-graph-meta > .actor-name {
   min-width: 0;
@@ -8693,7 +8719,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* ── Merge direction ────────────────────────────────────────── */
 
 /* A merge is source → target, left to right, wherever it appears
-   (docs/design-system.md, "Merge Direction"); `mergeRefs` writes it.
+   (docs/project/architecture/arch-interface-git-history.md, "Merge Direction");
+   `mergeRefs` writes it.
    The group is `dir="ltr"`, so the arrow points from source to target
    in a right-to-left page too. In a narrow place the two names share
    the room equally — a name that fits in its half keeps all of it, and
@@ -8761,8 +8788,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   font-size: var(--body-font-size);
 }
 
-/* A short commit ID, wherever a line names a commit (docs/design-system.md, "Short
-   Commit IDs"): the one face and the one gray, whatever the line around it is in, so
+/* A short commit ID, wherever a line names a commit
+   (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs"):
+   the one face and the one gray, whatever the line around it is in, so
    every ID reads as the same kind of thing. Its text is `shortCommit`'s, a fixed length
    cut from the full ID. It sets no size, so it is its line's, and its face is scaled to
    the sans's x-height (--font-sans-ex-height); no context sizes it (mb-qq4e). Its line
@@ -8847,7 +8875,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 /* A commit's changes in its hover card, in the Diff summary's words and paint: "32 files
    changed · 4 A, 28 M · +1,921 −160" (git-panel.js, renderCommitChangeStats;
-   docs/design-system.md, "Git Commit Summary"). Its file count is the shell's bold
+   docs/project/architecture/arch-interface-git-history.md, "Git Commit Summary").
+   Its file count is the shell's bold
    `.summary-number` in the line's ink, its status counts `.summary-status-count`, number
    and letter bold in their status's ink, its commas and dots `.summary-punctuation`, and its
    line totals the inline change stats: its file count, then the brief change line
