@@ -82,6 +82,20 @@ const root = path.resolve(__dirname, "../..");
   const checkEdit = structuredClone(checkBase);
   checkEdit.checks.items[0].label = "Pass";
   assert.deepEqual(step("one check changed", checkBase, checkEdit).checks, [0]);
+  const repeatedNames = {
+    ...checkBase,
+    checks: {
+      ...checkBase.checks,
+      items: [checkBase.checks.items[0], { ...checkBase.checks.items[0], label: "Pass" }],
+    },
+  };
+  assert.deepEqual(
+    step("identical checks with duplicate names", repeatedNames, structuredClone(repeatedNames)),
+    quiet,
+  );
+  const secondCheck = structuredClone(repeatedNames);
+  secondCheck.checks.items[1].label = "Fail";
+  assert.deepEqual(step("second duplicate check changed", repeatedNames, secondCheck).checks, [1]);
   assert.deepEqual(
     step(
       "first checks listing",

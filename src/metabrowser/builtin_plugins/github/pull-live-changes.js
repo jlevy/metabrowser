@@ -85,9 +85,16 @@ export function livePullChanges(before, next) {
     !before.checks.listing &&
     next.checks !== null
   ) {
-    const held = new Map(before.checks.items.map((item) => [item.name, item]));
+    /** Different workflows can report the same check name. Keep each occurrence.
+     * @type {Map<string, import("./pull-page.js").CheckItem[]>} */
+    const held = new Map();
+    for (const item of before.checks.items) {
+      const sameName = held.get(item.name) ?? [];
+      sameName.push(item);
+      held.set(item.name, sameName);
+    }
     for (const [at, item] of next.checks.items.entries()) {
-      if (changed(held.get(item.name), item)) {
+      if (changed(held.get(item.name)?.shift(), item)) {
         checks.add(at);
       }
     }

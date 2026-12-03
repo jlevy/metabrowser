@@ -94,6 +94,24 @@ $ node tests/dom/github-live-changes-session.js
       ]
     },
     {
+      "name": "identical checks with duplicate names",
+      "headers": [],
+      "description": false,
+      "events": [],
+      "threads": [],
+      "checks": []
+    },
+    {
+      "name": "second duplicate check changed",
+      "headers": [],
+      "description": false,
+      "events": [],
+      "threads": [],
+      "checks": [
+        1
+      ]
+    },
+    {
       "name": "first checks listing",
       "headers": [],
       "description": false,
