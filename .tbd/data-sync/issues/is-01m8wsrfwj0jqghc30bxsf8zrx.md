@@ -5,7 +5,7 @@ title: Chrome shard hits its deadline after all tests pass
 kind: bug
 status: in_progress
 priority: 2
-version: 7
+version: 9
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47014204196/job/143939585928
@@ -19,13 +19,16 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47048312508/job/144053966549
     at: 2026-12-03T06:43:47.657Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47048312508/job/144064868640
+    at: 2026-12-03T06:47:27.583Z
 delegate: codex@spud10
 labels: []
 dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-03T01:54:30.929Z
-updated_at: 2026-12-03T06:44:49.001Z
+updated_at: 2026-12-03T06:47:27.998Z
 started_at: 2026-12-03T01:56:45.612Z
 ---
 Main CI 47014204196 at fd1beafda5920f07019eb1f51512888a357b8e9d job 143939585928 was cancelled at its seven-minute job deadline. The cancelled log nevertheless recorded all 21 tests passed; pytest took 360.76 seconds after setup. Track as runner headroom, separate from the tooltip assertion mb-y7lw. Retry this failed shard once after the run completes, then measure a comparable Chrome shard p90 before any timeout or fixture change.
@@ -41,6 +44,8 @@ The two tests absent by exact node ID from devtools/shard_weights.json are test_
 Validation: production devtools.check_ci passed; all 136 tests/test_check_ci.py tests passed in 7.99s. Parsed workflow maps differ only in the Chrome timeout, and git diff --check passed. Existing environment used with frozen/no-sync/offline; only small temporary fixtures, no local build or broad gate because external scratch is unavailable. Normal pre-commit hooks passed; only the quality pre-push hook was excluded for this push, preserving other hooks. Published production guide has 2 ready steps, all 4 exact range references ready, no warnings, and matching base/head pins. Its retained evidence is in the durable ignored chrome-job-headroom-evidence directory beside the isolated source worktree.
 
 Hosted CI https://github.com/jlevy/metabrowser/actions/runs/47052085963 is pending. All 20 Chrome jobs for Python 3.12, 3.13, 3.14, and 3.14t are planned. Astra signed off the exact head and the parent posted source review. Keep the PR draft while CI runs; parent owns ready/merge and current-main qualification. No source changes to tests, rules, matrices, runners, scheduling, per-test limits, shard weights, other PRs, or the active app.
+
+Original-main retry completed: exact main d0e2e37c36b9ac3e2ea2e3b436067a6daca074b4 run 47048312508 attempt 2 is green. The selective Chrome 3.12 shard 5/5 retry, https://github.com/jlevy/metabrowser/actions/runs/47048312508/job/144064868640, passed in 365 seconds whole-job, from 06:39:25 to 06:45:30 UTC. The timeout repair remains supported by the broader comparable-job p90 and the original cancellations.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
