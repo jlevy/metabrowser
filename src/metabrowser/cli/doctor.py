@@ -59,7 +59,7 @@ parses, and a detail's ``name`` is a label, not a key. The ``github`` object's `
 has the same shape (:mod:`metabrowser.builtin_plugins.github.gh_status`).
 
 A key is added, never renamed or removed, without a new minor release
-(``docs/publishing.md#choosing-a-version``), and a reader ignores keys it does not know.
+(``docs/dev-publishing.md#choosing-a-version``), and a reader ignores keys it does not know.
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ _MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # keeps a terminal's lookup, since it says where `--present` in a terminal opens a target.
 DOCTOR_APP_ENV: Final = "METABROWSER_DOCTOR_APP"
 DOCTOR_DOCUMENTATION: Final = (
-    "https://github.com/jlevy/metabrowser/blob/main/docs/installation.md#diagnose-your-setup"
+    "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup"
 )
 # What the app's servers get of the configuration and cache variables, by
 # ChildEnvironment's allowlist (apps/macos/Sources/ShellCore/Runtime/ChildEnvironment.swift),

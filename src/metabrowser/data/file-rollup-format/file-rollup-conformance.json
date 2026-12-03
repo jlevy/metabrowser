@@ -28,8 +28,8 @@
           "others": null
         },
         "registry": {
-          "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
-          "revision": 5,
+          "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
+          "revision": 6,
           "schema_version": 5
         },
         "remaining_types": {
@@ -465,8 +465,8 @@
           }
         },
         "registry": {
-          "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
-          "revision": 5,
+          "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
+          "revision": 6,
           "schema_version": 5
         },
         "remaining_types": {
@@ -3335,8 +3335,8 @@
     }
   ],
   "registry": {
-    "fingerprint": "526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c",
-    "revision": 5,
+    "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
+    "revision": 6,
     "schema_version": 5
   },
   "schema": "file-type-conformance-v1"

@@ -5,7 +5,7 @@
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Informs
-[the treemap granularity plan](../specs/active/plan-2026-11-22-treemap-canvas-granularity.md)
+[the treemap granularity plan](../specs/done/plan-2026-11-22-treemap-canvas-granularity.md)
 (bead `mb-iirq`).
 
 ## Question
@@ -141,7 +141,7 @@ budgets and `top` values, with each tree laid out by the production `layoutTree`
 1223×587 with a 0.5 px cell floor.
 The replay and its outputs are in the worktree’s gitignored `attic/treemap-budget/`
 (`run.sh` reruns them); the table is in the
-[treemap granularity plan](../specs/active/plan-2026-11-22-treemap-canvas-granularity.md#where-the-area-goes).
+[treemap granularity plan](../specs/done/plan-2026-11-22-treemap-canvas-granularity.md#where-the-area-goes).
 In short: without ignored files the whole tree is 2,740 nodes and 0.49 MB of JSON, under
 today’s 4,000-node budget; with them it is 38,402 nodes, 7.49 MB of JSON (0.79 MB
 gzipped, 2.39 MB as positional arrays without paths), and today’s budget leaves 53.8% of

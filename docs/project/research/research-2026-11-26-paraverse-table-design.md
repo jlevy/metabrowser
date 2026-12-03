@@ -59,7 +59,7 @@ demonstrates a stable mounting, navigation, and style contract.
   and
   [record view](https://github.com/jlevy/paraverse/blob/main/db/src/paraverse_graph/web/js/record.js)
 - [Metabrowser data tables](../../design-system.md#data-tables) and
-  [table sources](../../plugins.md#table-sources)
+  [table sources](../../plugin-sdk-reference.md#table-sources)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

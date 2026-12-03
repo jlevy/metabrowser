@@ -2,7 +2,9 @@
 
 **Date:** 2026-12-01
 
-**Status:** Draft
+**Status:** Metabrowser’s CLI and native capture paths use the vidtk preview through the
+adapter landed in #1016 and updated in #1035 and #1038. A published toolkit release,
+shared hosting checks, and the remaining consumer migration stay in progress.
 
 ## Overview
 
@@ -23,8 +25,9 @@ for video documenting a terminal or GUI application.
 GitHub is one channel, not the center of the design.
 
 vidtk is an open-source (MIT) TypeScript package in its own repository, `jlevy/vidtk`.
-It is published to npm as `vidtk` and runs with no install through `npx vidtk`. It ships
-an agent skill, so a coding agent can make, check, and host a demo end to end.
+Its npm package is named `vidtk-cli`. After release, run a specific version without a
+project install using `npx vidtk-cli@<version>`. It ships an agent skill, so a coding
+agent can make, check, and host a demo end to end.
 
 It replaces two toolkits that grew separately and share much of their design:
 
@@ -54,8 +57,8 @@ replaces it.
   such as the exact `gh` commands and their requirements for GitHub, and the skill
   points an agent at them.
 - Every part of it reaches a user through npm in one consistent way.
-  `npx vidtk@<version> <command>` works on a machine with only Node and the system tools
-  `vidtk doctor` names, and so does a pinned dev dependency.
+  `npx vidtk-cli@<version> <command>` works on a machine with only Node and the system
+  tools `vidtk doctor` names, and so does a pinned dev dependency.
   Nothing it needs at run time is written into its own install directory.
 - An agent learns it from one portable skill, which the package ships and installs at
   project or user scope.
@@ -307,14 +310,15 @@ The user cache directory is `$XDG_CACHE_HOME/vidtk` or `~/Library/Caches/vidtk`.
 never writes into its own package, so it runs the same from an `npx` cache, a global
 install, or a project’s `node_modules`.
 
-Three ways to run it, all from npm:
+Once a version is published, it can be run three ways:
 
-- **Zero install:** `npx vidtk@<version> make demo.md`. Pin a version: an unpinned `npx`
-  fetches whatever is newest.
-- **Pinned in a project:** a dev dependency, recorded in the project’s lockfile, run as
-  `npx vidtk` or from a `package.json` script.
-  fdu and Metabrowser use this, under their supply-chain rules.
-- **Installed:** `npm install -g vidtk`.
+- Run `npx vidtk-cli@<version> make demo.md` without a project install.
+- Add `vidtk-cli` at an exact version as a dev dependency and record it in the project’s
+  lockfile. Run the `vidtk` executable from a `package.json` script.
+- Install it globally with `npm install -g vidtk-cli@<version>` and run `vidtk`.
+
+Until they adopt an npm release, fdu and Metabrowser pin the toolkit as a Git submodule
+under their supply-chain rules.
 
 Releases are published from `jlevy/vidtk` by a GitHub Actions workflow on each `v*` tag.
 It runs `npm publish --provenance --access public` through npm trusted publishing
@@ -333,7 +337,8 @@ vidtk is a self-installing CLI (L2 in `cli-agent-skill-patterns`):
   project’s agent skills directory, and `--user` to the user’s. An install replaces only
   its own bundle.
 - The skill never pre-approves a general runner such as `Bash(npx:*)`. It names the
-  pinned `npx vidtk@<version>` fallback and leaves the permission to the agent’s user.
+  pinned `npx vidtk-cli@<version>` fallback and leaves the permission to the agent’s
+  user.
 
 ### Release Publishing
 
@@ -494,8 +499,9 @@ consumer repository that adopts it.
 - **Same frames:** a recorded terminal take and a recorded GUI take are fixtures, and
   the extracted toolkit’s composite frame hashes must match the old toolkit’s.
 - **Zero install:** CI packs the package (`npm pack`) and runs
-  `npx ./vidtk-<version>.tgz` for `doctor` and a terminal `make`, with an empty `HOME`
-  and a read-only package directory, which proves nothing writes into the package.
+  `npx ./vidtk-cli-<version>.tgz` for `doctor` and a terminal `make`, with an empty
+  `HOME` and a read-only package directory, which proves nothing writes into the
+  package.
 - **Backends in CI:** Linux and macOS runners run the terminal end-to-end test with
   asciinema, ffmpeg, and Chrome; the Chrome backend films a static example page; the
   macOS runner builds the Swift host and drives a static page.

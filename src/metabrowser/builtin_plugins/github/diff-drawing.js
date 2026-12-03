@@ -1,6 +1,6 @@
 // How a pull request's page and a stack's draw their diffs: Docs' documents and Changes'
 // files, which a guided step's whole documents share. One module, so a stack's Docs opens
-// as a pull request's does (docs/project/specs/active/plan-2026-11-24-stack-review.md).
+// as a pull request's does (docs/project/specs/done/plan-2026-11-24-stack-review.md).
 
 /** The File type group the Docs tab shows, in the diff's `group=` vocabulary. */
 export const DOCS_GROUP = "type:docs";

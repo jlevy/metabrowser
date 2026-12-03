@@ -455,7 +455,7 @@ const SIDES = {
   // nearest its hunk begin.
   "shrunk.py": { lines: lines("moved shrunk ", 10, 0), newline: true },
 };
-// The lines one answer for `wide.json` holds, as the route's `MAX_LINES_ANSWER_BYTES` cuts a
+// The lines one answer for `wide.json` holds, as the route's `DIFF_LINE_ANSWER_MAX_BYTES` cuts a
 // run of long lines: those nearest the line it was asked from.
 const WIDE_ANSWER_LINES = 4;
 /** A file whose commit changes line *changed* of *after*, and its one hunk. */

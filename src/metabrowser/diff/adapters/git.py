@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from metabrowser.diff.adapters.base import DiffSourceError
-from metabrowser.diff.adapters.patch_file import MAX_PATCH_BYTES, name_paths, parse_unified_patch
+from metabrowser.diff.adapters.patch_file import name_paths, parse_unified_patch
 from metabrowser.diff.adapters.textconv import (
     kept_textconv_named,
     read_textconv_named,
@@ -81,6 +81,7 @@ from metabrowser.git.process import (
     run_git_at,
 )
 from metabrowser.git.shallow import PARENT_UNAVAILABLE, merge_base_answer, recorded_parents
+from metabrowser.settings import DIFF_CHANGE_LIST_MAX_FILES, DIFF_PATCH_MAX_BYTES
 
 _NO_MERGE_BASE = "these two commits share no history, so they have no merge base"
 
@@ -100,10 +101,7 @@ patch run passes it as ``--unified`` (:meth:`GitDiffSource._patch`), so a reader
 the diff view reads to tell where a last hunk's trailing context may not be the file's end
 (``hunkGaps`` in diff-view.js)."""
 
-MAX_MANIFEST_FILES = 2000
-"""Manifest cap. A 2000-file change set is far past reviewable; beyond it
-the manifest reports `truncated` with a cursor rather than growing without
-bound, matching the patch-file parser's section cap."""
+MAX_MANIFEST_FILES = DIFF_CHANGE_LIST_MAX_FILES
 
 MANIFEST_LISTING_OPTIONS = (
     "--raw",
@@ -132,13 +130,7 @@ MANIFEST_LISTING = (
 """The listing a kept manifest names: its options, the file cap, and how it is read. How
 the store's Git is run is named beside it (`_STORE_READ` in `pull_manifest.py`)."""
 
-MAX_FILE_PATCH_BYTES = MAX_PATCH_BYTES
-"""One file's patch, and what one run hydrates. A comparison is not a patch file a reader
-chose: nobody picked its size, and a cut through the whole patch cost them files they never
-asked about. So this bounds what the cost is, a file's parse and its rows. Measured
-2026-11-02 at load 3: 8.26 MB of +442,000 lines parses in 3.4 s, and its 50 files decode to
-13.5 MB. One file past this is `too_large`, and a file that would take a run past it is
-`deferred`, and loads alone when the reader reaches it."""
+MAX_FILE_PATCH_BYTES = DIFF_PATCH_MAX_BYTES
 
 MAX_PATHSPEC_BYTES = 128 * 1024
 """Past this much of paths the patch runs unrestricted. Git's argument list shares the

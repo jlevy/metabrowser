@@ -150,21 +150,13 @@ def test_the_description_without_its_guide_is_the_guides_introduction() -> None:
 
 
 def test_the_user_guides_example_block_is_a_guide() -> None:
-    """The block docs/reviewing-pull-requests.md gives authors to copy reads as a guide once
-    its two placeholders are filled (B17 of review B on #677)."""
-    guide = Path(__file__).parents[1] / "docs" / "reviewing-pull-requests.md"
+    """The block in the guided pull requests reference parses as printed."""
+    guide = Path(__file__).parents[1] / "docs" / "spec-guided-pull-requests.md"
     found = re.search(
         r"\n````markdown\n(```guided-review\n.*?\n```)\n````\n", guide.read_text("utf-8"), re.S
     )
     assert found is not None
-    example = found[1]
-    for placeholder, sha in (
-        ("<full merge-base commit ID>", "a" * 40),
-        ("<full PR head commit ID>", "b" * 40),
-    ):
-        assert placeholder in example
-        example = example.replace(placeholder, sha)
-    parsed = parse_guide(example)
+    parsed = parse_guide(found[1])
     assert parsed is not None
     assert [step.title for step in parsed.items] == ["Inspect the request path"]
 

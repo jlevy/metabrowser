@@ -2,7 +2,7 @@ name: CI
 
 # The suite as parallel jobs with one verdict, ci-ok. The design, and why each check
 # runs where it does, is docs/project/specs/active/plan-2026-11-16-fast-ci.md, and the
-# testing guide (docs/e2e-testing.md, "CI Jobs") says how to add a shard. A job's
+# testing guide (docs/dev-e2e-testing.md, "CI Jobs") says how to add a shard. A job's
 # timeout-minutes is about 1.5 times its measured 90th percentile, with the measurement
 # beside it. The testing guide covers time limits and shard balance. `make ci-report`
 # takes the times again. devtools/check_ci.py, in
@@ -348,16 +348,13 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.chrome-shards) }}
     runs-on: ubuntu-latest
-    # 4.0 to 4.4 minutes over the sixteen jobs of run 45066732637 (238 to 263 seconds),
-    # every part alike, since the parts are dealt by measured time
-    # (devtools/shard_weights.json). Dealt by rank in node-ID order, the first part took
-    # 6.0 to 6.6 minutes on run 45062416967 and the others 2.7 to 4.7. The main path
-    # sets the limit: a pull request deals the same tests into more parts
-    # (CHROME_SHARDS_PR in devtools/ci_plan.sh, with the measurement). By 2026-11-27
-    # four parts took up to 6.8 minutes (409 s on run 45976882655, 426 s on a pull
-    # request run on main's path, 45978583219), so main deals the tier into five
-    # (CHROME_SHARDS_MAIN, with the measurement).
-    timeout-minutes: 7
+    # Whole-job p90 was 397.5 s over 16 comparable successful Chrome shards, and
+    # 399.4 s over the latest nine (2026-12-03, mb-uhtc). Run 47014204196 hit
+    # seven minutes after all 21 tests passed; run 47048312508 stopped at 95%
+    # after a 47.6 s Chrome warm-up. Ten minutes rounds 1.5 times that p90 up
+    # to whole minutes, including setup and cleanup. The main path sets the limit;
+    # its shard count and the PR's are measured in devtools/ci_plan.sh.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -517,7 +514,7 @@ jobs:
 
   demo:
     # The demo scenarios checked offline through vidtk, and the packages vidtk runs
-    # audited (docs/development.md, "Demo Videos"). The one job that checks out the vidtk
+    # audited (docs/dev-workflow.md, "Demo Videos"). The one job that checks out the vidtk
     # submodule: no other job runs vidtk. It needs Node and no Python.
     runs-on: ubuntu-latest
     # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took

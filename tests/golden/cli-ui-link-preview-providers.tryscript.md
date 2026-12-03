@@ -11,7 +11,7 @@ rests on it, and the rest starts loading what the link opens.
 `static/link-preview-providers.js` answers both for each kind of page: a pull request, a
 stack, a commit, a file or a folder, and the list of pull requests.
 The
-[link preview tooltips plan](../../docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md)
+[link preview tooltips plan](../../docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md)
 is the design, and its “Data and Prefetch” table is the reads each kind makes.
 
 This session runs the exact module whole, with the exact modules it reads: the Commits

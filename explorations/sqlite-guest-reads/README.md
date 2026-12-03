@@ -1,7 +1,7 @@
 # Reading Another Application’s SQLite Database
 
 **Status:** Recorded on 2026-11-20 as the measured basis for the access rules in
-[Tabular Data Browsing and Live SQLite](../../docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#reading-another-applications-database),
+[Tabular Data Browsing and Live SQLite](../../docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#reading-another-applications-database),
 and rerun for the plan’s second and third reviews.
 Nothing here runs in CI. The plan’s nondestructive access tests grow from these cases.
 
@@ -261,7 +261,7 @@ write-ahead-log mode it does not mark a commit.
 ### Process
 
 What
-[Decision 13](../../docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-13-where-sqlite-connections-run)’s
+[Decision 13](../../docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-13-where-sqlite-connections-run)’s
 reader processes rest on.
 
 - **The race check’s handle.** A reader opens `-shm` before connecting and enters a read
@@ -310,7 +310,7 @@ Values are sized with `octet_length`, guarded by it in every expression, and pre
 through `blobopen` in the database’s encoding.
 The authorizer admits built-in functions inside views; cells and keys use encodings
 these failures require; and the generation token includes the log header.
-[SQLite Source](../../docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#the-sqlite-source)
+[SQLite Source](../../docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#the-sqlite-source)
 states each rule.
 
 One limit follows from these records rather than being measured: a lock-free read of a

@@ -719,6 +719,7 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
         "gapStartsAt": None,
         "viewportHeight": 3000,
         "oneVisibleFlash": True,
+        "changedRowFlash": True,
         "retainedReadingPlace": True,
         # The titles of an admitted core batch breathe, with no row busy, until a settled
         # receipt, a new window, or going offline ends it; `beat` is alignRefreshing's one

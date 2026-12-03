@@ -3,7 +3,7 @@
 // The viewer is an `<embed>` of the file's `/raw` address. Every `/raw` answer carries a
 // CSP sandbox, and a sandboxed document gets no PDF viewer inside an iframe, in WebKit or
 // Chrome; an `<embed>` and a top-level tab do get one (measured in
-// docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md). Every
+// docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md). Every
 // profile's page admits it: the untrusted policy's `object-src` names `/raw` alone
 // (capabilities.untrusted_content_security_policy; the threat it answers is in
 // docs/project/architecture/arch-threat-model.md). Only the file page mounts this view, so

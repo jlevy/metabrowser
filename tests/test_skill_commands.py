@@ -81,7 +81,7 @@ commit, the build the skill is written for:
 The reader ends a logical line with its block. A block of commands, any but a
 skeleton's Markdown or YAML, whose last line a quote or parenthesis leaves open has lost
 one, so it fails here, since no check could read that line.
-``docs/working-with-agents.md`` repeats the skill's commands for a person, so checks 1,
+``docs/guide-working-with-agents.md`` repeats the skill's commands for a person, so checks 1,
 2, 3, 5, and 10 read it too. Outside every check: the names of query parameters, package
 names, and one-word values such as ``stale`` outside the guided-review sections.
 
@@ -122,7 +122,17 @@ from tests.golden_harness import run_metab
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 SKILL: Final = REPO_ROOT / "skills" / "metabrowser" / "SKILL.md"
-GUIDE: Final = REPO_ROOT / "docs" / "working-with-agents.md"
+GUIDE: Final = REPO_ROOT / "docs" / "guide-working-with-agents.md"
+PULL_REQUEST_WORKFLOW: Final = REPO_ROOT / "docs" / "agent-pull-request-workflows.md"
+WORKFLOW_MANUALS: Final = tuple(
+    REPO_ROOT / "docs" / name
+    for name in (
+        "agent-workflows.md",
+        "agent-presenting-targets.md",
+        "agent-inspecting-data.md",
+        "agent-pull-request-workflows.md",
+    )
+)
 GOLDEN: Final = REPO_ROOT / "tests" / "golden" / "cli-skill-recipes.tryscript.md"
 # What `tests/test_cli_github_checkout_golden.py` pins for the checkout's refresh: the
 # transcript of the bodies it posts, and the answer to the one that asks for a comparison.
@@ -591,7 +601,9 @@ def refresh_recipe(text: str) -> tuple[str, str]:
 def refresh_body(number: int, text: str | None = None) -> dict[str, Any]:
     """The body the skill's refresh recipe posts for pull request *number*."""
 
-    body, _query = refresh_recipe(SKILL.read_text(encoding="utf-8") if text is None else text)
+    body, _query = refresh_recipe(
+        PULL_REQUEST_WORKFLOW.read_text(encoding="utf-8") if text is None else text
+    )
     return json.loads(body.replace("<n>", str(number)))
 
 
@@ -1283,7 +1295,8 @@ def frontmatter_findings(text: str) -> list[str]:
 
 @pytest.fixture
 def skill() -> str:
-    return SKILL.read_text(encoding="utf-8")
+    """Check the entry point and the recipes to which it routes an agent."""
+    return "\n\n".join(path.read_text(encoding="utf-8") for path in (SKILL, *WORKFLOW_MANUALS))
 
 
 @pytest.fixture

@@ -113,7 +113,7 @@ UNKNOWN_RESET_HOLD_S: Final = 60.0
 # changes start, the cores of its rows, and its timeline. Speculative work is held to its
 # own share below, so what is on screen reaches the ceiling only by its own spending, with
 # two such pages or CI running on one. That is arithmetic, not a measurement. See
-# docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md.
+# docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md.
 AUTOMATIC_CORE_PER_HOUR: Final = 300
 # The part of that ceiling speculative work may spend in a rolling hour: a third. What is
 # on screen keeps the other 200 whatever speculative work spends, which covers the 160 the

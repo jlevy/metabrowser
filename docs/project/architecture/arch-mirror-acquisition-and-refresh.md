@@ -6,7 +6,7 @@ github.com, clone progress, background refresh with typed outcomes, pin switchin
 ref listing, and explicit object recovery.
 Not built: SSH transport, which the root-argument grammar classifies and acquisition
 refuses, and converting a store between full and overlay, which the
-[pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md#conversions)
+[pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md#conversions)
 leaves to future work.
 
 A **mirror** is a published repository store and the source alias that names it, kept
@@ -71,8 +71,8 @@ Credentials belong to the provider:
 - With `gh` installed, the GitHub provider then refuses a first clone whose
   GitHub-reported size, packed, would leave less than the reserve free.
   It first runs
-  [the GitHub status check](arch-github-pull-requests.md#the-github-status-check), and
-  refuses a pull-request URL that `gh` is missing, too old, or not signed in to read.
+  [the GitHub status check](arch-plugin-github.md#the-github-status-check), and refuses
+  a pull-request URL that `gh` is missing, too old, or not signed in to read.
 
 Every fetch runs under `ACQUISITION_POLICY`, in the isolated Git environment of
 `git/process.py`: no inherited `GIT_*` variable, no system or global configuration,
@@ -153,7 +153,7 @@ checkout the reader named, so the fetch brings only what that checkout lacks.
 Every reader of a store is the same for both modes: the served pin, the batch readers,
 `pull_refs.py`, `update.py`, the freshness window, the fetch lock, and the pull-request
 records. The design and its experiments are in the
-[pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md),
+[pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md),
 and what borrowing means for content trust is in
 [Borrowed Objects](arch-server-and-content.md#borrowed-objects).
 
@@ -207,7 +207,7 @@ What happens when a reader names a checkout:
 | The path is no checkout | Refuses, whether or not a mirror of the source is cached |
 | A partial clone, or a checkout with its own `objects/info/alternates` | Says why and clones a full store: the first would find objects missing on read, and the second would follow a chain nothing recorded |
 | Another object format, unreadable objects, or objects another user owns | Says why and clones a full store |
-| A shallow checkout | Lends; history views stop at its boundary, `shallow` is true, and every comparison runs the [merge-base certainty check](arch-github-pull-requests.md#comparisons) |
+| A shallow checkout | Lends; history views stop at its boundary, `shallow` is true, and every comparison runs the [merge-base certainty check](arch-plugin-github.md#comparisons) |
 | A full store of the source is already cached | Keeps it, says so, and borrows nothing; no command converts one |
 | The store already borrows from another checkout that can still lend | Keeps that lender and says so |
 | The route is under `/api/cache/` | Says the flag is not applied to a cache route and answers it |
@@ -219,8 +219,7 @@ lender, never falling back to a full clone (`acquire_checkout_store` in
 and the GitHub plugin asks core for the same store for a pull request’s comparison.
 A served subdirectory resolves to its enclosing checkout first, and the lender’s path
 stays in private cache metadata.
-[GitHub Pull Requests](arch-github-pull-requests.md#beside-a-checkout) covers when it
-runs.
+[GitHub Pull Requests](arch-plugin-github.md#beside-a-checkout) covers when it runs.
 
 ## Refresh
 
@@ -307,11 +306,11 @@ store a repository folder keeps of its checkout’s origin
   Why each pull request’s job was started or joined (`RefreshAsk`) is kept with it for
   as long as it runs, and through a restart (`RefreshCoordinator.asks`), and the job’s
   `CompanionRefresh.refresh` reads what those asks need
-  ([What a job reads](arch-github-pull-requests.md#serving-pull-requests)). Graceful
-  shutdown cancels the jobs, which kills their Git; Ctrl-C kills the process groups and
-  exits at once. A one-shot command drains the coordinator before it shuts down, until no
-  job is left, so a job that a job started finishes too, with every round under one
-  deadline (`RefreshCoordinator.drain`).
+  ([What a job reads](arch-plugin-github.md#serving-pull-requests)). Graceful shutdown
+  cancels the jobs, which kills their Git; Ctrl-C kills the process groups and exits at
+  once. A one-shot command drains the coordinator before it shuts down, until no job is
+  left, so a job that a job started finishes too, with every round under one deadline
+  (`RefreshCoordinator.drain`).
 - **Turns at the store:** within one server, jobs that fetch into the store take turns
   (`StoreTurn`) before its fetch lock, so none finds another holding it.
   The mirror’s fetch and the attended pull request’s go first, since a page of code
@@ -321,8 +320,7 @@ store a repository folder keeps of its checkout’s origin
 - **When a refresh starts:** serve mode refreshes a stale mirror once at startup, and a
   page asks for one when it opens or becomes visible on a stale mirror.
   A visible pull request’s page asks more often, and its server probes GitHub between
-  full reads
-  ([Serving Pull Requests](arch-github-pull-requests.md#serving-pull-requests)). A
+  full reads ([Serving Pull Requests](arch-plugin-github.md#serving-pull-requests)). A
   refresh that moves the served branch moves the pin with it
   ([Following a Branch](#following-a-branch)). When another process holds the fetch
   lock, a served mirror follows that refresh (`ELSEWHERE_POLL_S`, up to
@@ -444,7 +442,7 @@ and on 2026-11-22 for a pull request’s head (bead `mb-6a6w`).
   commit has it, where the page reloads in place and keeps its line and scroll, or the
   root. A pull request’s page reloads where it is; its Changes then shows the new head’s
   diff, says which head it showed before, and holds the reader’s place in its file
-  ([Changes Follows the Head](arch-github-pull-requests.md#changes-follows-the-head)). A
+  ([Changes Follows the Head](arch-plugin-github.md#changes-follows-the-head)). A
   refused follow says why and offers a reload, and is not asked again until the reader’s
   refresh.
 - **A switch made in another tab** to another ref still only offers a reload: the reader
@@ -559,7 +557,7 @@ store reader pool’s generation, so no later read uses an unlinked pack.
 A corrupt object the lender still claims to have stays a typed refusal, since fetch
 negotiation cannot replace it, and an object the origin no longer serves is
 `commits_unavailable`. The pull-request request that triggers it is in
-[GitHub Pull Requests](arch-github-pull-requests.md#beside-a-checkout).
+[GitHub Pull Requests](arch-plugin-github.md#beside-a-checkout).
 
 ## Open Questions
 
