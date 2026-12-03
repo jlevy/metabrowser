@@ -5,7 +5,7 @@ title: Use Metabrowser’s own diagnostics and browsing from native Settings
 kind: epic
 status: in_progress
 priority: 2
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md
 refs:
   - kind: pr
@@ -31,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T19:19:51.862Z
-updated_at: 2026-12-03T01:27:52.875Z
+updated_at: 2026-12-03T05:34:39.115Z
 started_at: 2026-11-30T19:19:52.664Z
 ---
 Make Setup and Check Setup a usable entry point for developers and agents. The CLI reports effective configuration, checked capabilities, feature impact, and actionable remedies. The native app runs the same Doctor and opens logs and built-in plugins in Metabrowser. Ship one guided PR and verify the rebuilt development app.
@@ -63,3 +63,9 @@ Layer and whole-stack guides pin the authoritative comparisons and resolve all
 references. Both remain unmerged for coordinator review and platform hand checks; native
 signing/notarization/published-CLI qualification are separate.
 This stack does not block CLI 0.16.0.
+
+2026-12-03 native stabilization refresh: formal stack #1030 preserves both reviewed layers on approved main ad378b05b2186b7449e99bb79e05de29208fed1e. PR #1000 is a7620203c26db63469589dc98d154897c8024afe (tree b107c22e00996e8e424eb1af595ad6e62f60f7ca), PR #1029 is 31bbe84c45be8206257496bc61d603cb437ef0cc (tree b0a86c0781ed1bab5d972d5ec5714537f288205d). Both trees equal clean integrations of preserved b254/64ce with the approved main; an explicit parent commit retains eligibility/cancellation and safe-copy repairs omitted by ordinary merge-history rebasing. Original refs remain backed up.
+
+Exact general CI passed for both refreshed heads: https://github.com/jlevy/metabrowser/actions/runs/47042002560 and https://github.com/jlevy/metabrowser/actions/runs/47042002330 . These planned lanes passed lint/distribution/demo, four Python 3.13 unit shards, three golden/serial shards, two admitted-Git shards, and ci-ok; Chrome and stack-integration were skipped by this plan. Parent native qualification https://github.com/jlevy/metabrowser/actions/runs/47042002551 passed 877 Swift tests (796+61+19+1), app/image builds, ad-hoc rehearsal and downloader checks. Its development app artifact 15689516111 matches service SHA-256 c33b0e973a56bbaaa70a46249806d57fab2f79959c77dfd68e4d9e5c64844c12 and is stamped source f3c7fd021f11898d00dfff414077d0fa2b5d40ec, build 6906, minimum 0.15.0. Child native https://github.com/jlevy/metabrowser/actions/runs/47042003875 passed tests and is building images at handoff; coordinator owns its remaining result and the separate published-0.16.0 qualification layer.
+
+Local lightweight checks passed: 98 Doctor/app-contract/macOS-pin tests, Swift parse, static app-contract check, pinned Flowmark and diff checks. Published CLI 0.16.0 accepts all app commands and actually supplies plugins[].static_root for all 18 built-ins; no new required Doctor JSON fields were added. No local heavy build/full verify while external scratch was unavailable. Existing layer and combined guide pins/references validated before coordinator's third-layer edit; #1000 final guide validates 6 steps and 15 references. No merge, signing credentials, deployment, installed app or CLI changes.
