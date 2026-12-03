@@ -30,7 +30,7 @@ video:
 # `metabrowser-demo-<set id>.{webp,gif,png,mp4,json}`, and vidtk's default declaration for
 # that name, `docs/demos/metabrowser-demo.json` (docs/dev-workflow.md, "Publishing a Demo
 # From a Release"). The image's alt text is the title.
-publish: { name: metabrowser-demo }
+publish: { name: metabrowser-demo, fallback: gif }
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 7 }
@@ -83,24 +83,19 @@ steps:
     caption: "T finds any file by a few letters of its name."
     zoom: { to: palette.dialog, scale: 1.4 }
     hold: 0.3
-  - type: browsing-hist
+  - type: reference-git-hist
     wait: palette.searched(reference-git-history.md)
     hold: 0.7
   - key: Enter
     wait: preview.shows(docs/reference-git-history.md)
     zoom: out
     hold: 1.2
-  # P lands on the top pull request, so the pane shows a page, not a prompt to choose one.
+  # Open the same merged pull request in every take.
   - chapter: Pull requests
-    key: P
-    wait: pulls.landed
-    caption: "P opens the pull requests; # finds one by number."
-    hold: 1.0
-  # A fixed, merged pull request, opened by number, so every take shows the same one. The
-  # newest row of the list changes from day to day.
-  - key: "#" # Quick Search with the pull request prefix entered
+    key: "#" # Quick Search with the pull request prefix entered
     wait: palette.ready
-    hold: 0.1
+    caption: "# finds a pull request by number."
+    hold: 0.4
   - type: "974"
     wait: "palette.selected(#974)"
     # A reader looks at the match before Enter, and the page it opens is warmed meanwhile
@@ -138,10 +133,9 @@ enough to read.
 - **Quick Search.** `T` and a few letters find a file anywhere.
   The zoom is on the search while it is typed and eases out on `Enter`, so the file that
   matched is seen whole as it opens.
-- **Pull requests.** `P` lists the repository’s pull requests and opens the top one, so
-  the pane shows a page from the start; `#` with a number opens another.
-  Pull request 974 is fixed and merged, so every take shows the same page, whereas the
-  newest row of the list changes from day to day.
+- **Pull requests.** `#` and the number open the
+  [featured pull request](https://github.com/jlevy/metabrowser/pull/974) directly.
+  The merged pull request gives every take the same page.
   `G` shows its changes.
 
 ## Editing the Script

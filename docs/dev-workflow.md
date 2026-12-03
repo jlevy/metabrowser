@@ -368,27 +368,34 @@ The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise 
 `.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
 
 1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
-   Setup records the actual pull-request views and fills their neighboring file lists.
-   Before filming, the server prepares those views and refreshes the current landing.
+   Setup records the pull-request views and fills their neighboring file lists.
+   Before filming, the server refreshes the pull request the scenario opens.
 2. Run
    `make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'`.
    This copies the deliveries and their manifest to
    `attic/gui-demo/quick-macos-frame/sets/`, prints the proposed README embed, and
    checks the committed README against its declarations offline.
    The scenario supplies the asset name and the image’s alt text.
-3. When a set is approved for publication, follow the operator commands printed by
-   `demo-prepare`. Upload the content-named files to the `demos` release, check them
-   over HTTP, then update the README embed and its declaration in
-   `docs/demos/metabrowser-demo.json`. Run `make demo-check` for the offline check.
-   The
-   [shared demo toolkit plan](project/specs/active/plan-2026-12-01-shared-demo-toolkit.md)
-   tracks release, remote checking, and pruning automation.
+3. Run `make release-demo` to verify the recording again and upload the files missing
+   from the release. Once vidtk reads the complete set back over HTTP, the command
+   updates the README embed and `docs/demos/metabrowser-demo.json`. It never passes
+   `--clobber`: new content has new names, so nothing on the release is overwritten, and
+   it refuses a file of the set’s name that holds other bytes.
+   Rerun it after a failed upload to finish the same set.
+   Commit the README and the declaration together.
+4. Check it: `make demo-check-release` has vidtk check every declared file on the
+   release over HTTP, and `make demo-check` holds the README’s embed to the declaration
+   offline, through `vidtk check` with no base URL.
 
-An immutable release takes no new assets, so a demo goes on a release of its own, never
-on an immutable one.
-Until the README demo change adds `release-demo`, `demo-check-release`, and
-`release-demo-prune`, the GitHub entry points, run the commands `make demo-prepare`
-prints.
+Keep published sets on the release.
+Earlier README revisions and package descriptions can still point to them.
+
+The release is `demos` on `jlevy/metabrowser` (`README_RELEASE` in
+[demo.mjs](../explorations/gui-demo/demo.mjs)), a published release of its own that
+holds only demo sets and is never immutable, since an immutable release takes no new
+files and a draft’s files are not public.
+`make release-demo` refuses one that is either, and names the `gh release create`
+command when the release does not exist.
 
 ### Leaving the Submodule
 

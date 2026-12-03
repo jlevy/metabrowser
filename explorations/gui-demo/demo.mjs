@@ -112,18 +112,31 @@ const usesPulls = (demo) => demo.scenario === "quick.md" || demo.scenario === "w
 /** The demo the README embeds: its scenario's `publish` settings name its set. */
 const README_DEMO = "quick-macos-frame";
 
+/**
+ * The release the README demo's sets are published on: one of its own, published and
+ * mutable, so each new set is added beside the old ones and nothing a README names is
+ * replaced (docs/dev-workflow.md, "Publishing a Demo From a Release"). vidtk reaches no
+ * host, so this file runs the `gh` steps.
+ */
+const README_RELEASE = { repo: "jlevy/metabrowser", tag: "demos" };
+
+/** `gh`: GH_CLI, which the tests point at a stand-in, or the one on PATH. */
+const GH = process.env.GH_CLI ?? "gh";
+
 /** @param {string[]} set */
 const setFlags = (set) => set.flatMap((value) => ["--set", value]);
 
 /**
- * Run vidtk and resolve with its exit status, its output passed through or collected.
+ * Run a command in the checkout and resolve with its exit status, its output passed
+ * through or collected.
+ * @param {string} command
  * @param {string[]} args
  * @param {{env?: NodeJS.ProcessEnv, collect?: boolean}} [options]
  * @returns {Promise<{status: number, stdout: string}>}
  */
-function vidtk(args, { env = process.env, collect = false } = {}) {
+function run(command, args, { env = process.env, collect = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [vidtkEntry(), ...args], {
+    const child = spawn(command, args, {
       cwd: REPO,
       env,
       stdio: ["ignore", collect ? "pipe" : "inherit", "inherit"],
@@ -136,6 +149,13 @@ function vidtk(args, { env = process.env, collect = false } = {}) {
     child.once("close", (code, signal) => resolve({ status: code ?? (signal ? 128 : 1), stdout }));
   });
 }
+
+/**
+ * Run vidtk and resolve with its exit status, its output passed through or collected.
+ * @param {string[]} args
+ * @param {{env?: NodeJS.ProcessEnv, collect?: boolean}} [options]
+ */
+const vidtk = (args, options) => run(process.execPath, [vidtkEntry(), ...args], options);
 
 /**
  * Dry-run one demo through vidtk: its scenario loads, its settings resolve, and vidtk's
@@ -358,8 +378,8 @@ async function make(name, argv, inspectUi = false) {
       await unfilmed(demo, server.base, path.join(out, "setup"));
     }
     if (preparePulls) {
-      // P opens the first real row after the UI groups stack members. That row can
-      // differ from both setup's landing and the first record of the GitHub catalog.
+      // Warm the pull requests the scenario actually opens, including any that differ
+      // from setup's landing.
       const rehearsal = path.join(out, "rehearsal");
       await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
       await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
@@ -393,7 +413,7 @@ async function make(name, argv, inspectUi = false) {
 }
 
 /**
- * @typedef {{set: string, name: string, manifest: string, declaration: string,
+ * @typedef {{set: string, name: string, dir: string, manifest: string, declaration: string,
  *   location: {baseUrl: string} | null, members: {name: string, size: number}[],
  *   fallback: {role: string, reason: string},
  *   next: {step: string, what: string, command: string | null}[]}} Prepared
@@ -401,16 +421,13 @@ async function make(name, argv, inspectUi = false) {
  */
 
 /**
- * Prepare a made demo for publishing: vidtk copies its deliveries to a set named by their
- * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
- * would have; and checks the committed README against its declared sets, offline. vidtk
- * reaches no host, so the steps that upload, check over HTTP, embed, and prune are
- * printed as commands for a person to run (docs/dev-workflow.md, "Publishing a Demo From
- * a Release"). `args` go to `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`,
- * which says where the set will be served.
+ * vidtk's prepare of a made demo, with the scenario it read and the environment that
+ * loads it. Preparing again is cheap: a set's files are named by their content, and
+ * vidtk leaves those already there.
  * @param {string} name @param {string[]} args
+ * @returns {Promise<{set: Prepared, scenario: string, env: NodeJS.ProcessEnv}>}
  */
-async function prepare(name, args) {
+async function prepared(name, args) {
   const demo = DEMOS[name];
   if (demo === undefined) {
     throw new Error(`no demo "${name}"; the demos are ${Object.keys(DEMOS).join(", ")}`);
@@ -430,7 +447,22 @@ async function prepare(name, args) {
         `\`make demo DEMO=${name}\` delivered`,
     );
   }
-  const set = /** @type {Prepared} */ (JSON.parse(made.stdout));
+  return { set: /** @type {Prepared} */ (JSON.parse(made.stdout)), scenario, env };
+}
+
+/**
+ * Prepare a made demo for publishing: vidtk copies its deliveries to a set named by their
+ * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
+ * would have; and checks the committed README against its declared sets, offline. vidtk
+ * reaches no host, so the steps that upload, check over HTTP, and embed are
+ * printed as commands; `make release-demo` runs them for the README demo
+ * (docs/dev-workflow.md, "Publishing a Demo From a Release"). `args` go to
+ * `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`, which says where the set
+ * will be served.
+ * @param {string} name @param {string[]} args
+ */
+async function prepare(name, args) {
+  const { set, scenario, env } = await prepared(name, args);
   console.log(`${name}: set ${set.set} of ${set.name}, manifest ${set.manifest}`);
   for (const member of set.members) {
     console.log(`  ${member.name}  ${member.size} bytes`);
@@ -456,13 +488,135 @@ async function prepare(name, args) {
     `\nTo publish, run these from the checkout, with vidtk as \`node ${path.relative(REPO, vidtkEntry())}\`` +
       " (vidtk runs none of them):",
   );
-  set.next.forEach((step, index) => {
+  const publishSteps = set.next.filter(
+    ({ step }) => step !== "list-unreferenced" && step !== "prune",
+  );
+  publishSteps.forEach((step, index) => {
     console.log(`${index + 1}. ${step.step}: ${step.what}`);
     if (step.command !== null) {
       console.log(`   ${step.command}`);
     }
   });
   process.exitCode = checked;
+}
+
+/** `--repo` and `--tag` for vidtk: the README demo's release. */
+const releaseArgs = () => ["--repo", README_RELEASE.repo, "--tag", README_RELEASE.tag];
+
+/**
+ * The README demo's release, refused unless it can take a set and serve it: gh must
+ * find it, and it must be published, since a draft's files are not public, and mutable,
+ * since an immutable release takes no new files.
+ * @returns {Promise<Map<string, number>>} each file on it, by name, with its size
+ */
+async function releaseAssets() {
+  const { repo, tag } = README_RELEASE;
+  const view = await run(
+    GH,
+    ["release", "view", tag, "--repo", repo, "--json", "isDraft,isImmutable,assets"],
+    { collect: true },
+  );
+  if (view.status !== 0) {
+    throw new Error(
+      `gh could not read the release ${tag} of ${repo}, for the reason above. If it does ` +
+        `not exist, create it once, published and mutable:\n` +
+        `  gh release create ${tag} --repo ${repo} --title "Demo videos" ` +
+        `--notes "The README's demo videos." --latest=false`,
+    );
+  }
+  const facts = /** @type {{isDraft: boolean, isImmutable: boolean,
+    assets: {name: string, size: number}[]}} */ (JSON.parse(view.stdout));
+  if (facts.isDraft) {
+    throw new Error(`${repo}'s release ${tag} is a draft, whose files nobody else can read`);
+  }
+  if (facts.isImmutable) {
+    throw new Error(`${repo}'s release ${tag} is immutable, so it takes no new set`);
+  }
+  return new Map(facts.assets.map((asset) => [asset.name, asset.size]));
+}
+
+/**
+ * Verify the README recording before uploading its prepared set. Upload only the files
+ * the release lacks, then switch the README's embed and its declaration to the
+ * set only once vidtk reads every file back over HTTP, by size and SHA-256. Rerunning it
+ * after a failure finishes the same set.
+ */
+async function release() {
+  const { repo, tag } = README_RELEASE;
+  const { set, scenario, env } = await prepared(README_DEMO, releaseArgs());
+  if (set.location === null) {
+    throw new Error("vidtk prepare named no base URL for the release");
+  }
+  const recording = path.join(OUT, README_DEMO, path.parse(scenario).name);
+  const verified = await vidtk(
+    ["verify", `${recording}.take`, `${recording}.master.mp4`, "--still", `${recording}.png`],
+    { env },
+  );
+  if (verified.status !== 0) {
+    throw new Error("README demo verification failed before upload");
+  }
+
+  const files = set.members.map((member) => member.name).sort();
+  const assets = await releaseAssets();
+  const upload = [];
+  for (const file of files) {
+    const size = fs.statSync(path.join(REPO, set.dir, file)).size;
+    const held = assets.get(file);
+    if (held === undefined) {
+      upload.push(path.join(set.dir, file));
+    } else if (held !== size) {
+      // A set's names are its content's, so other bytes under one are a broken upload.
+      throw new Error(
+        `${tag} holds ${file} with ${held} bytes, not the set's ${size}: delete it with ` +
+          `\`gh release delete-asset ${tag} ${file} --repo ${repo} --yes\` and rerun`,
+      );
+    }
+  }
+  if (upload.length === 0) {
+    console.log(`${tag} already holds every file of set ${set.set}`);
+  } else {
+    // Never --clobber, which deletes a file before replacing it.
+    const sent = await run(GH, ["release", "upload", tag, ...upload, "--repo", repo]);
+    if (sent.status !== 0) {
+      throw new Error(`gh release upload exited ${sent.status}; rerun to finish the set`);
+    }
+  }
+  const base = set.location.baseUrl;
+  const read = await vidtk(["check", base, "--manifest", set.manifest, "--settings", scenario], {
+    env,
+  });
+  if (read.status !== 0) {
+    throw new Error(`${base} does not serve set ${set.set} whole, so the README is unchanged`);
+  }
+  const embedded = await vidtk(
+    [
+      "embed",
+      base,
+      "--manifest",
+      set.manifest,
+      "--write",
+      "--release",
+      tag,
+      "--settings",
+      scenario,
+    ],
+    { env },
+  );
+  if (embedded.status !== 0) {
+    throw new Error(`vidtk embed exited ${embedded.status}`);
+  }
+  console.log(`commit README.md and ${set.declaration} together`);
+}
+
+/**
+ * Read every committed demo set back from its host, all of its files or none.
+ * @returns {Promise<number>} vidtk's exit status
+ */
+async function checkRelease() {
+  const scenario = path.join(SCENARIOS, DEMOS[README_DEMO].scenario);
+  const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
+  const { status } = await vidtk(["check", "--remote", "--settings", scenario], { env });
+  return status;
 }
 
 const argv = process.argv.slice(2);
@@ -476,9 +630,16 @@ try {
   } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
     const rest = argv.slice(2);
     await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
+  } else if (argv[0] === "--release" && argv.length === 1) {
+    await release();
+  } else if (argv[0] === "--check-release" && argv.length === 1) {
+    process.exitCode = await checkRelease();
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
-      `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
+      `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |
+` +
+        `       --release | --check-release |
+` +
         `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
         `demos: ${Object.keys(DEMOS).join(", ")}\n` +
         `UI check: demo.mjs --check-ui NAME [--setup] [--github live|cache]`,

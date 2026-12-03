@@ -94,6 +94,11 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
+  a draft for leading the README with the scripted demo video of the macOS app’s window,
+  a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
+  below it, published through vidtk as content-addressed sets on a `demos` release and
+  declared in the tree by digest, with no media committed
 - [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
   a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
   repositories’ demo release paths, into one standalone toolkit that keeps demo media
