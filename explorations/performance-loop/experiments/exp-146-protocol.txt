@@ -1,0 +1,86 @@
+Experiment exp-146: CLI 0.17.0 candidate versus the published CLI 0.16.0
+
+Purpose
+
+Qualify candidate 69d2381018f81f669f5ec5c80e8721892a96a436 against the exact published 0.16.0
+installation. This is one preregistered ordinary whole-release rough-cut campaign,
+not a claim about a specific optimization. Any failure remains evidence and blocks
+qualification until investigated or explicitly accepted by the release owner.
+
+Frozen products and machinery
+
+Control source 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6, tag v0.16.0. Official PyPI metadata
+https://pypi.org/pypi/metabrowser/0.16.0/json was checked before launch and lists
+metabrowser-0.16.0-py3-none-any.whl, not yanked, SHA-256
+4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795, uploaded 2026-12-03T04:50:47.335989Z.
+The workflow refetches that metadata, selects this filename and digest together,
+restricts the download to files.pythonhosted.org over HTTPS, and verifies bytes.
+
+Candidate source 69d2381018f81f669f5ec5c80e8721892a96a436, tree
+5458051880fece9ff5a4ad467ff7cc0532ab7f3d. The workflow refuses a different marker,
+checks both detached source identities and cleanliness, builds the candidate wheel
+once from its frozen locked environment without isolation, and retains its digest.
+The installed-wheel harness attests installed bytes against each wheel at serve and
+record time. Retain the actual candidate version and digest before judging results.
+
+The reviewed hosted driver is 5cba6fb0bb2e6643c0f50eb7d1edca12393b1558 on
+origin/codex/cli-0160-performance-protocol. Both backend and pair-analysis helpers
+are byte-for-byte copies. Preserve its exact action pins, uv version and checksum,
+Node release, CPython 3.13 selection, ubuntu-24.04 runner, 90-minute safety cap,
+headed Chrome/Xvfb capture, instrumentation, budgets, deciding metrics, tolerance,
+retry rules, raw evidence retention, and complete-pair accounting. No profiler or
+product code changes are authorized on this branch.
+
+Adaptation
+
+Use branch codex/cli-0170-performance-protocol, experiment exp-146, isolated runner root
+mb-release-comparison-exp146, and labels exp-146-cli-0170-69d2381018f8-v0160 and
+exp-146-cli-0170-69d2381018f8-candidate. Keep source/driver/protocol identities in
+the artifact. Runtime uv.lock and uv.toml are identical between the two products;
+the workflow verifies that before building. Following the current README, browser
+arms share one fresh locked dependency environment and replace only Metabrowser,
+with compiled bytecode and pip-check/version checks on every replacement. Require
+the ordinary comparator to pass, including environment identity and hard gates.
+Backend arms retain separate clean environments and each product's own lock.
+Neither environment identities nor any validator verdicts are rewritten.
+
+Method and decisions
+
+Build the stock public repository-shaped project-10 corpus once and retain its
+marker and stable fingerprint. Capture five complete original browser pairs in
+alternating order, after the driver's warm-up traversal and quiet-load precondition.
+Use fresh server processes, origins and visible browser profiles, at 1600x1040,
+and the unchanged trusted sentinel pulses spanning the progressive-load window.
+Keep at most three refused-pair replacements. Keep every refused attempt and
+unmatched admitted arm. An isolated original metric crossing gets one same-order
+retry, with at most two refused-pair replacements. Repeated original crossings
+go to investigation, not more attempts. Do not pool another campaign or repeat
+independent campaigns until one passes.
+
+Keep the reviewed 1.3x paired rough-cut tolerance. Browser deciding metrics are
+first byte, FCP, first directory row, interaction p95 and inventory duration.
+Backend deciding metrics are spawn to serving, first row, inventory completion
+and tally under concurrent reads. Collect five alternating backend pairs with
+the unchanged stock ordered-row and tally equivalence, required-field checks,
+corpus checks, validity and budgets. Keep its isolated backend retry rule.
+Any repeated wrong-way metric, including its prescribed retry, is a hold even
+when absolute budgets pass. No hard responsiveness or correctness gate is waived.
+Ranges that overlap support no precise speedup claim. The release owner records
+the final release disposition from all evidence.
+
+Retained evidence and authority
+
+Retain raw backend reports and browser attempts, normalized ledger, stock verdict,
+paired summaries, admission/retry manifests, load readings, corpus marker and
+fingerprint, dependency/Python manifests, source trees and commits, exact wheel
+hashes, actual browser/host versions, protocol, driver and helper bytes, and hashes
+of all artifact members. Report environment differences from prior campaigns.
+The workflow records the diagnostic driver commit in host.txt.
+
+Local preparation performs only source generation and static validation. The
+external scratch volume is absent; no local install, corpus, build or benchmark
+is authorized. YAML and all Bash steps are parsed before branch publication;
+Python helpers are compiled by the pinned hosted interpreter before timed runs.
+The isolated branch push starts the workflow. Runtime authority is contents: read,
+checkout credentials are not persisted, and this campaign uses no publication
+environment, secret, OIDC, tag, release, deployment, or main workflow mutation.
