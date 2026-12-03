@@ -5,7 +5,7 @@ title: Remove the vidtk submodule once vidtk is on npm
 kind: task
 status: in_progress
 priority: 3
-version: 6
+version: 7
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,7 +13,7 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-02T19:37:20.082Z
-updated_at: 2026-12-03T22:07:52.111Z
+updated_at: 2026-12-03T22:12:03.873Z
 started_at: 2026-12-03T22:05:39.021Z
 ---
 Remove the transition-time vidtk submodule at vendor/vidtk once vidtk is released on npm with what Metabrowser's demos use (the GUI backends, prepare, check).
@@ -24,4 +24,11 @@ Added by https://github.com/jlevy/metabrowser/pull/1016 (branch claude/vendor-vi
 
 ## Notes
 
-Adopt the exact vidtk-cli 0.2.0 release under the first-party rule and credit the existing verified Metabrowser demo set a4049eccc24d in the README. Do not regenerate the recording. The coordinated PR will use the live registry tarball and its lock integrity; media publication and merge are coordinated separately.
+State on 2026-12-02 (PR #1016, layer 5 of native stack 988 on #1014: gui-demo toolkit deleted, adapter kept).
+- Pin: vendor/vidtk at ce7bd25 (phase-2-macos: merges phase-2-chrome be0551b, jlevy/vidtk#6, and adds the macOS backend; no vidtk PR or CI run at ce7bd25 yet). Move it to vidtk stack 7 tip once the macOS layer and #8 join.
+- Takes through the submodule (results in #1016): transitions-chrome 9/9. quick-chrome 8/9 and quick-macos-frame 8-9/10 fail only loading (once holds) on Metabrowser busy states: "Loading the guide" 33-290 ms as a pull page opens (past the 50 ms --loading-state-delay); a Pulls row change line pending while its files list is read. Fixed demo-side: README take needs DEMO_FLAGS=--setup (kept cache falls behind GitHub), setup turns the frame off with its camera.
+- macOS privacy: no TCC request attributed to vidtk-macos-host, node, or metab in either take span; host requests were preflights.
+- vidtk bug blocking publishing (fix in vidtk): vidtk prepare refuses GUI make deliveries ("has a receipt vidtk did not write"): receipts are vidtk.gui-render, src/publish/files.ts accepts only vidtk.render.
+- Publishing: declaration at vidtk default docs/demos/metabrowser-demo.json; release targets (tag demos) belong to #1012; make demo-prepare only runs prepare, embed, check, and no gh. Both #1012 and #1016 define demo-check.
+
+2026-12-03: Adopt the exact vidtk-cli 0.2.0 package under the first-party rule; credit the existing verified Metabrowser demo set a4049eccc24d in the README. Preserve the recorded media. Verify the live registry artifact and its lock integrity. Release operations are coordinated separately.
