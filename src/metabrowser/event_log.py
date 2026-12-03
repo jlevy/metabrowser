@@ -9,7 +9,7 @@ slow-request warning covers only requests; the work a page waits on after its re
 has returned, such as a pull request's refresh or a comparison's listing, is recorded
 only here. The specification is
 ``docs/project/specs/active/plan-2026-11-19-structured-event-log.md``, and
-``docs/realtime-debugging.md`` says how to read it.
+``docs/dev-realtime-debugging.md`` says how to read it.
 
 **Spans.** Each unit of work is a span with an integer ``span`` ID, unique within its
 process, and the ``parent`` span that was current where it started: a job started by a

@@ -6,7 +6,7 @@
 // description, comments, reviews, and Guided Review notes (builtin_plugins/github), a
 // commit's message (static/git-panel.js), and Markdown rendered in a diff
 // (builtin_plugins/diff). One decision, so the surfaces cannot drift apart;
-// docs/project/specs/active/plan-2026-11-26-in-app-link-resolution.md is its design.
+// docs/project/specs/done/plan-2026-11-26-in-app-link-resolution.md is its design.
 //
 // A GitHub URL is `https://github.com/<owner>/<repo>/<page>/<args>`, and this module reads
 // it in that order: the host and the repository (`readRepositoryUrl`), then the page, each
@@ -33,8 +33,8 @@
 // rule).
 //
 // A pull request's text has its page as its base on the server (pull_text_render.py), so
-// a path-relative reference such as `docs/development.md` arrives as github.com resolves it,
-// `github.com/<owner>/<repo>/pull/docs/development.md`, where github.com shows a missing page.
+// a path-relative reference such as `docs/dev-workflow.md` arrives as github.com resolves it,
+// `github.com/<owner>/<repo>/pull/docs/dev-workflow.md`, where github.com shows a missing page.
 // Read with a text context, such an address names the repository's file at the text's
 // commit, the head, and opens where Metabrowser can show that file (`textPath`).
 //

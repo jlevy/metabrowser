@@ -4,7 +4,9 @@
 
 **Author:** Joshua Levy, with Claude
 
-**Status:** Draft
+**Status:** In progress under `mb-fnfr`. Reusing the kept comparison and first-document
+paths is underway. The loading audit, remaining prefetch paths, and acceptance rerun are
+open.
 
 ## Overview
 

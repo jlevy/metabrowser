@@ -232,7 +232,7 @@ Markdown plugin. The other five:
   - **Explained:** no changed code is on the path, and at three runs the frames are no
     detectable effect.
 - **`main.commits_to_files.again`, network data requests 1 → 2.**
-  - The control’s one is the KPress render of `docs/architecture.md`.
+  - The control’s one is the KPress render of `docs/metabrowser-architecture.md`.
   - The candidate makes no render request: the render cache answers it.
   - The candidate’s two are the background walk’s catalog page (`github/pulls` and
     `pull-cores-prepare`, class background), which falls inside this transition’s
@@ -254,7 +254,7 @@ Markdown plugin. The other five:
   apart, with 2 of 3 pairs beyond: a result, and **not explained.**
   - Both builds made the same requests, and painted ready shows no detected difference
     (30.5 → 30.9 ms).
-  - The transition leaves `docs/architecture.md` for the Pulls tab.
+  - The transition leaves `docs/metabrowser-architecture.md` for the Pulls tab.
     Whether the Markdown mount is disposed there, and so whether the Worker’s release
     runs, was not traced.
   - In the excluded pairs, which are not judged, the settle times were 7.0 to 14.7 ms on

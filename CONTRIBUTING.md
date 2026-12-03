@@ -12,7 +12,7 @@ Security reports follow [SECURITY.md](SECURITY.md), not the public issue tracker
 
 1. Fork and clone the repository.
 2. Create a focused branch from current `main`.
-3. Install the prerequisites in [development](docs/development.md): uv and the Node
+3. Install the prerequisites in [development](docs/dev-workflow.md): uv and the Node
    version pinned for your version manager.
 4. Run `make install`.
 5. Add or update tests with the implementation, and write a
@@ -48,7 +48,7 @@ must be safe for a public repository and must not contain credentials, private p
 private issue IDs, or copied operational data.
 
 Choose the narrowest test layer that proves the behavior.
-See [end-to-end testing](docs/e2e-testing.md) for the suite structure.
+See [end-to-end testing](docs/dev-e2e-testing.md) for the suite structure.
 
 By contributing, you agree that your contribution is licensed under the repository’s
 [GNU Affero General Public License v3.0 or later](LICENSE).

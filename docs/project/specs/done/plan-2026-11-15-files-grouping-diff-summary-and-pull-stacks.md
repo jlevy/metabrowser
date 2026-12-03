@@ -1163,7 +1163,7 @@ once the last pull request in Stack Order had merged.
 - **Project docs:**
   - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
   - [Design system](../../../design-system.md)
-  - [Development](../../../development.md)
+  - [Development](../../../dev-workflow.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

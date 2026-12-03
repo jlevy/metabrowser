@@ -70,7 +70,7 @@ DOC_MAX_CHARS_DEFAULT = 102
 
 # ── Text preview chunking ────────────────────────────────────
 
-# See docs/large-content-rendering.md for the cost model these come from.
+# See docs/arch-large-content-rendering.md for the cost model these come from.
 #
 # The source view puts real text in a `white-space: pre` surface, so the
 # browser never searches for wrap opportunities and layout is proportional
@@ -122,7 +122,7 @@ TEXT_PREVIEW_MAX_CHUNK_BYTES = 8 * 1024 * 1024
 # compressed artifact.
 TEXT_PREVIEW_REQUEST_MAX_BYTES = 16 * 1024 * 1024
 # Highlight.js tokenization plus attached-DOM layout creates one span per token.
-# Chromium 141 measurements in docs/large-content-rendering.md put representative
+# Chromium 141 measurements in docs/arch-large-content-rendering.md put representative
 # 512 KiB sources at 0.34–1.14 s and 29k–170k spans; 2 MiB reaches 1.48–4.45 s
 # and 117k–682k spans. The shell performs this work after first paint and keeps
 # the loaded syntax-highlighted prefix at or below this bound.
@@ -141,7 +141,7 @@ INVENTORY_MAX_DEPTH = 20
 # routes answer from a partial index at once; this is where it stops. At the cap the
 # provider reports partial coverage with a resource-budget issue, keeps what it found
 # readable, and stops observing the tree; see "The Cap" in
-# docs/project/architecture/arch-inventory-provider.md. docs/scale-benchmark.md measures
+# docs/project/architecture/arch-inventory-provider.md. docs/benchmark-scale.md measures
 # walk times.
 INVENTORY_MAX_FILES = 500_000
 # One provider read may materialize this many tree rows. Complete route and event

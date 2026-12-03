@@ -15,8 +15,8 @@ export const SUBJECTS = {
   files: {
     markdown_small: "README.md",
     markdown_large: "docs/design-system.md",
-    markdown_mid: "docs/architecture.md",
-    markdown_hover: "docs/development.md",
+    markdown_mid: "docs/metabrowser-architecture.md",
+    markdown_hover: "docs/dev-workflow.md",
     source_large: "src/metabrowser/static/app.js",
     source_small: "pyproject.toml",
     json: "package-lock.json",
@@ -40,7 +40,7 @@ export const SUBJECTS = {
   viewsMarkdown: "README.md",
   viewsJson: "package-lock.json",
   viewsFolder: "docs",
-  mainTabsFile: "docs/architecture.md",
+  mainTabsFile: "docs/metabrowser-architecture.md",
   mainTabsCommit: "3669a358eb15743e45e004961f35f4cf4dae0003",
   mainTabsPull: 353,
   commits: {
@@ -69,10 +69,10 @@ export const SUBJECTS = {
   dwell: {
     ms: [0, 100, 200, 450],
     files: [
-      "docs/e2e-testing.md",
-      "docs/web-performance-framework.md",
-      "docs/reviewing-pull-requests.md",
-      "docs/large-content-rendering.md",
+      "docs/dev-e2e-testing.md",
+      "docs/arch-web-performance.md",
+      "docs/reference-plugin-github.md",
+      "docs/arch-large-content-rendering.md",
     ],
   },
 };

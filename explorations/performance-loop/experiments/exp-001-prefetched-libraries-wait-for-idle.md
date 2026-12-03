@@ -56,7 +56,7 @@ experiment:
   verdict:
     decision: accepted
     primary_metric: first_row_ms
-    reason: "Accepted against its own primary metric failing. first_row_ms did not move and its ranges overlap almost completely, so the part of H1 about competing with the tree render is unsupported at this corpus size. load_ms did move, on ranges that do not overlap, and the tier policy in docs/development.md already asked for idle. Kept on those two, and the prediction is recorded as failed rather than restated against load_ms."
+    reason: "Accepted against its own primary metric failing. first_row_ms did not move and its ranges overlap almost completely, so the part of H1 about competing with the tree render is unsupported at this corpus size. load_ms did move, on ranges that do not overlap, and the tier policy in docs/dev-workflow.md already asked for idle. Kept on those two, and the prediction is recorded as failed rather than restated against load_ms."
     commit: c4f0085
 ---
 # The prefetched libraries wait for idle
@@ -132,7 +132,7 @@ treats the page as still loading until then, not that 3.1 seconds of work disapp
 
 **ACCEPTED, with its primary metric unmet.** The reader-facing measure did not move.
 What justifies keeping the change is the `load_ms` result and the tier policy in
-[docs/development.md](../../../docs/project/architecture/arch-browser-shell.md#asset-loading-tiers),
+[docs/dev-workflow.md](../../../docs/project/architecture/arch-browser-shell.md#asset-loading-tiers),
 which already described this tier as fetched during idle while the code started it on
 `DOMContentLoaded`.
 

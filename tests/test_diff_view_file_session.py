@@ -289,7 +289,7 @@ def test_recording_is_what_the_servers_answer(
 def test_only_a_pinned_page_asks_for_the_view_file_module() -> None:
     """A served folder's diff requests what it did on v0.11.0; a pin's first diff adds one.
 
-    ``docs/development.md`` records the tier: a static import of ``diff-view-file.js``
+    ``docs/dev-workflow.md`` records the tier: a static import of ``diff-view-file.js``
     made every folder's first diff wait for a module it never calls.
     """
 

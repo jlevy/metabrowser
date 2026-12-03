@@ -9,7 +9,7 @@ The keymap check below is the build-time gate the Shift key reveal plan asks for
 reads every kind's views as the server merges them and fails on a duplicate letter or a
 reserved one, rather than letting the server drop a key quietly at run time.
 
-``docs/keyboard-shortcuts.md`` is the users' reference for the keys, and the last checks
+``docs/reference-keyboard-shortcuts.md`` is the users' reference for the keys, and the last checks
 here hold its table to what the registry, the manifests, and the built-in plugins bind,
 so the documentation cannot drift from the keys. The design system's "Keyboard
 Shortcuts" section keeps the rules a new key follows.
@@ -328,7 +328,7 @@ def test_letters_never_collide_on_one_screen() -> None:
     assert len(page) == len(set(page)), sorted(page)
 
 
-_KEYBOARD_SHORTCUTS = Path(__file__).parents[1] / "docs" / "keyboard-shortcuts.md"
+_KEYBOARD_SHORTCUTS = Path(__file__).parents[1] / "docs" / "reference-keyboard-shortcuts.md"
 
 
 def _documented_keymap(text: str | None = None) -> list[tuple[list[str], str]]:

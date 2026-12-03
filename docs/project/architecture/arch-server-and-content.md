@@ -3,7 +3,7 @@
 **Status:** Built, in `server.py`, `paths_safe.py`, `http_caching.py`,
 `capabilities.py`, and `inert_html.py`. Planned: write routes; `--allow-edits` publishes
 the `mutations` capability, and no route consumes it yet
-([trusted-local editing plan](../specs/active/plan-2026-07-16-trusted-local-file-editing.md)).
+([trusted-local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)).
 
 The server is a Starlette application that serves one subject, a folder or a pinned Git
 revision, to a browser on the same machine.
@@ -28,7 +28,7 @@ JavaScript it loaded until it reloads.
 `/api/*`, `window.metabrowser`, `METABROWSER_SETTINGS`, and the plugin manifest are
 therefore internal contracts, changed everywhere in one commit; see
 [AGENTS.md](../../../AGENTS.md) and
-[Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code).
+[Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code).
 
 ## Request Flow
 
@@ -41,13 +41,13 @@ Middleware runs outermost first, as `middleware` in `server.py` lists it:
 3. `SourcePinGuard` (`source_routes.py`) refuses, as `409 pin_changed`, an `/api`
    request made for a commit the server no longer serves.
 4. `_SlowRequestLogMiddleware` adds `Server-Timing` and logs slow requests; see
-   [Real-Time Debugging](../../realtime-debugging.md).
+   [Real-Time Debugging](../../dev-realtime-debugging.md).
 5. `TimedGZipMiddleware` (`server_timing.py`) compresses responses and times the
    encoding. Event streams are never compressed, and `delivery.py` decides, for this
    layer and for stamped assets alike, which clients are sent gzip: every one that
    accepts it, except a loopback client without proxy headers of a server started for
    local use, as the macOS app starts it
-   ([Compression](../../command-line.md#compression)).
+   ([Compression](../../reference-cli.md#compression)).
 
 Routes come from `routes` in `server.py`, `add_inventory_routes` in `events_route.py`,
 the Git, cache, source, and identity route tables, and each plugin’s routes.
@@ -114,7 +114,7 @@ A pinned revision takes the title from the blob’s bounded prefix and the age f
 revision’s cached file history.
 Request bodies are bounded by `MAX_REQUEST_BODY_BYTES`, and preview reads by the
 constants in `settings.py`; see
-[Rendering Large Content](../../large-content-rendering.md).
+[Rendering Large Content](../../arch-large-content-rendering.md).
 
 ## Validators and Caching
 
@@ -190,7 +190,7 @@ Browsed content never executes in the application page.
 Source views are entity-escaped before insertion, and Markdown renders through KPress in
 its sanitized mode, which strips scripts, event-handler attributes, and `javascript:`
 URLs. Plugin discovery never treats the served root as a plugin source; see
-[Plugins](../../plugins.md).
+[Plugins](../../plugin-sdk-reference.md).
 A render’s `diagnostics` are what the reader’s Diagnostics disclosure shows, faults the
 author can fix, such as a broken anchor; what the sanitizer removed (`html_sanitized*`)
 is answered apart, in `sanitizer_diagnostics`, for `--api` and debugging
@@ -430,7 +430,7 @@ a cross-site form or `text/plain` POST cannot reach a write path such as
 keeps mutations off; the individual switches override the profile; and a flag on the
 command line outranks the environment in both directions, so only another flag lifts
 `--untrusted`. The flags and their variables are documented in
-[Command Line](../../command-line.md).
+[Command Line](../../reference-cli.md).
 The resolved block is on `window.METABROWSER_SETTINGS.CAPABILITIES` and
 `GET /api/capabilities`, and the server is authoritative.
 
@@ -504,9 +504,9 @@ untrusted profile.
 ## References
 
 - [SECURITY.md](../../../SECURITY.md): reporting and the trust settings
-- [Command Line](../../command-line.md): trust flags and environment variables
+- [Command Line](../../reference-cli.md): trust flags and environment variables
 - [Live Delivery](arch-live-delivery.md): the event stream and what a quiet one means
-- [Rendering Large Content](../../large-content-rendering.md): bounds on one file
+- [Rendering Large Content](../../arch-large-content-rendering.md): bounds on one file
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

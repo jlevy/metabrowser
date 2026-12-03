@@ -155,7 +155,7 @@ finishing.
   it detached or hidden; a view without them keeps today’s rebuild.
   The hooks are additive, so `PLUGIN_SDK_VERSION` does not change: the repository bumps
   it only when the contract actually breaks
-  ([compatibility](../../../development.md#compatibility-and-legacy-code)).
+  ([compatibility](../../../dev-workflow.md#compatibility-and-legacy-code)).
   `CHANGELOG.md` notes the hooks for plugin authors.
   A bump, with every built-in manifest in the same commit, happens only if an
   implementation turns out to break the contract.

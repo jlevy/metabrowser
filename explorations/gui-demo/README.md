@@ -10,8 +10,8 @@ This folder holds what is Metabrowser’s own: the scenarios, the target map tha
 their names into selectors, the corpus and demo home a take serves, and the list of
 demos the repository makes.
 The demos use the vidtk submodule at `vendor/vidtk`. See the
-[development guide](../../docs/development.md#demo-videos) for setup and
-[UI smoothness checks](../../docs/development.md#checking-ui-smoothness).
+[development guide](../../docs/dev-workflow.md#demo-videos) for setup and
+[UI smoothness checks](../../docs/dev-workflow.md#checking-ui-smoothness).
 
 ## Run It
 
@@ -48,7 +48,7 @@ Local demos use cache mode by default and can start with an empty cache.
 
 `make demo-prepare DEMO=NAME DEMO_ARGS='--repo jlevy/metabrowser --tag demos'` readies a
 made demo for publishing, as the
-[development guide](../../docs/development.md#publishing-a-demo-from-a-release) says.
+[development guide](../../docs/dev-workflow.md#publishing-a-demo-from-a-release) says.
 `demo.mjs`’s `DEMOS` names each demo, its scenario, and the settings and deliveries it
 adds:
 
@@ -60,6 +60,11 @@ adds:
 | `transitions-macos` | transitions.md on macOS | The camera comparison on the macOS window camera |
 | `home-macos-frame` | [home.md](scenarios/home.md) as written | The home screenshot, a still |
 | `walkthrough-chrome` | [walkthrough.md](scenarios/walkthrough.md) as written | The longer walk through |
+
+Before publishing a walkthrough capture, compare the tab names, controls, and visible
+states with the [UI Walkthrough](../../docs/guide-ui-walkthrough.md).
+When a UI change affects a step, update the prose and the scenario together.
+Replace a walkthrough still when its view no longer matches the capture.
 
 ## Scenarios
 

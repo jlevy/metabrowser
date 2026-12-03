@@ -1,7 +1,7 @@
 """A native stack's page: its members, its combined comparison, and which layers change a file.
 
 A stack is one change delivered in layers, and its page shows the whole of it as one
-comparison (docs/project/architecture/arch-github-pull-requests.md, "The Stack Page"):
+comparison (docs/project/architecture/arch-plugin-github.md, "The Stack Page"):
 
 - **Old side:** the bottom member's merge base, its record's ``comparison.base``.
 - **New side:** the top member's head.

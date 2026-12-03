@@ -1,5 +1,5 @@
 // Metabrowser's demo videos, made by vidtk from the scenarios beside this file. vidtk (a
-// submodule at vendor/vidtk while it stabilizes; docs/development.md, "Demo Videos") films,
+// submodule at vendor/vidtk while it stabilizes; docs/dev-workflow.md, "Demo Videos") films,
 // renders, and verifies; this adapter names each demo, prepares the corpus and the demo
 // home (corpus.mjs), serves them with this checkout's `metab`, and hands vidtk the address.
 //
@@ -405,7 +405,7 @@ async function make(name, argv, inspectUi = false) {
  * content, with a manifest, in attic/gui-demo/NAME/sets; prints the README embed the set
  * would have; and checks the committed README against its declared sets, offline. vidtk
  * reaches no host, so the steps that upload, check over HTTP, embed, and prune are
- * printed as commands for a person to run (docs/development.md, "Publishing a Demo From
+ * printed as commands for a person to run (docs/dev-workflow.md, "Publishing a Demo From
  * a Release"). `args` go to `vidtk prepare`, such as `--repo OWNER/REPO --tag demos`,
  * which says where the set will be served.
  * @param {string} name @param {string[]} args

@@ -4,7 +4,7 @@
 // card}) are its Python sidekick's. Its browser half is the table view, which a source
 // plugin mounts for its own kind's Table view: the plugin has no kind, so a source
 // declares `requires = ["table"]` and asks for these exports with
-// `mb.plugins.load("table")` (docs/plugins.md, "Declared Dependencies").
+// `mb.plugins.load("table")` (docs/plugin-sdk-reference.md, "Declared Dependencies").
 //
 // `mountTable(container, {path})` draws the table at *path* into *container* and returns
 // a handle with `ready` and `dispose()`, as a view's render does. table-view.js holds the
