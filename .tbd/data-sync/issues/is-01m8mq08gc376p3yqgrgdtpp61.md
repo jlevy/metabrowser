@@ -5,7 +5,7 @@ title: Prepare the first Metabrowser macOS release after the CLI candidate is re
 kind: task
 status: in_progress
 priority: 1
-version: 25
+version: 26
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -71,7 +71,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-29T22:32:24.329Z
-updated_at: 2026-12-03T06:33:02.779Z
+updated_at: 2026-12-03T07:24:03.329Z
 started_at: 2026-11-30T18:06:45.877Z
 ---
 Run the first-release checklist after the CLI candidate is fully verified. Confirm the published minimum runtime, exact native candidate and clean installation rehearsal. Check the signing doctor, notarization, repository prerequisites and owner approval gates. Record evidence and any remaining owner-only release steps.
@@ -146,3 +146,9 @@ The published PyPI runtime run 47043315514 passed all 881 Swift tests, 40 Node t
 ### Stabilization merged
 
 Stack #1030 landed atomically at d0e2e37c36b9ac3e2ea2e3b436067a6daca074b4 after exact green PR checks and a successful permitted retry of the earlier main navigation flake. The resulting Git tree exactly matches the preflight. The local developer bundle contains identical native source. The separate full make verify run 47044105423 on reviewed head 43bb3817 exited 0, including 11,416 parallel tests, 84 serial tests, 102 Chrome tests, 169 golden files, dependency audits and installed-wheel checks. The post-merge native packaging and downloader run 47048312401 passed. The release prep bead remains open for signing and the clean-account release checks.
+
+### Native release readiness recheck
+
+The installed 0.1.0 developer bundle verifies and uses the published CLI 0.16.0. The live Trading server answered identity and completed indexing. Native packaging and the full verification of the reviewed native candidate passed. The Full Markdown and standalone-file navigation work in mb-oj6w and mb-kbkg is independent of this release. The current demo-only update changed a development submodule and its plan. It left native and CLI product source intact.
+
+The read-only signing doctor still reports the release keychain, Developer ID G2 intermediate in the login keychain, and the notary profile missing. Xcode and notarytool pass. Repository immutable releases and release tag protections are still unconfigured. The clean-account release launch and local WebKit performance rerun remain open. At the recheck, external build scratch was unavailable and the internal disk had 9 GiB free. No release tag or signing credentials changed.
