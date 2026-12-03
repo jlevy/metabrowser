@@ -469,9 +469,9 @@ try {
   } else if (argv[0] === undefined || argv[0].startsWith("-")) {
     throw new Error(
       `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |\n` +
-        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...] |\n` +
-        `       --check-ui NAME [--setup] [--github live|cache]\n` +
-        `demos: ${Object.keys(DEMOS).join(", ")}`,
+        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
+        `demos: ${Object.keys(DEMOS).join(", ")}\n` +
+        `UI check: demo.mjs --check-ui NAME [--setup] [--github live|cache]`,
     );
   } else {
     await make(argv[0], argv.slice(1));
