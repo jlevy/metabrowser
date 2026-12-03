@@ -933,8 +933,10 @@ Useful helpers include:
   ([Change Size Line](design-system.md#change-size-line));
 - `countClass(value)` and `sizeClass(value)` for the magnitude-driven emphasis classes
   of core numeric readouts;
-- `fileTypeClass(pathOrName)` for the shared `ft-*` subtype and
-  `fileTypeIcon(pathOrName)` for its host-owned SVG plus `className`;
+- `fileTypeIcon(pathOrName)` for the complete host-owned file identity descriptor:
+  `svg`, `className`, and required `style` with the family’s theme color properties.
+  `fileTypeClass(pathOrName)` returns the same class alone; rendering a colored icon
+  uses the complete descriptor;
 - `fileTypes` for the immutable File Rollup Format type catalog: its identity (`schema`,
   `schemaVersion`, `revision`, `fingerprint`, `registryIdentity`), its ordered `groups`,
   `families`, and `kinds`, and `classify`, `matchExtension`, `canonicalExtension`,
@@ -1100,7 +1102,10 @@ theme subscription.
 Build DOM elements and attach listeners rather than writing inline handler strings, and
 keep cleanup handles in the renderer closure.
 Place `fileTypeIcon()` output in the shared `.file-identity-icon` box, marked
-decorative; it is trusted host chrome, so never pass user-provided markup through it.
+decorative: append its `className`, set the element’s `style` attribute to its `style`,
+and render its `svg` inside the box.
+The class and theme properties carry one family identity together.
+This is trusted host chrome, so never pass user-provided markup through it.
 
 ### Data and Navigation
 

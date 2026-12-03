@@ -91,7 +91,7 @@ _FAMILIES = {
     "toml": 1,
 }
 _IGNORED = {"py": 2, "json": 3, "md": 1}
-# WCAG AA contrast for a meaningful graphical mark against the page background.
+# WCAG AA contrast for a meaningful graphical mark against its painted background.
 _ICON_CONTRAST = 3
 
 
@@ -223,11 +223,12 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
     measured: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
 
     for theme, reading in measured["iconColors"].items():
+        # The matrix covers normal Treemap fills. Filtered mark-layer hover can
+        # change the background independently of glyph ink; mb-zzu1 owns that gap.
         for family in reading["paletteInks"]:
-            assert family["carriesPalette"] and family["contrast"] >= _ICON_CONTRAST, (
-                theme,
-                family,
-            )
+            assert family["carriesPalette"], (theme, family)
+            for surface, ratio in family["contrasts"].items():
+                assert ratio >= _ICON_CONTRAST, (theme, family["family"], surface, ratio)
         families = reading["families"]
         assert len(families) == len(_FAMILIES), (theme, families)
         assert any(family["family"] == "markdown" for family in families), (theme, families)

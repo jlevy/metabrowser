@@ -120,8 +120,12 @@ Compact file glyphs use a stronger ink tone of the same family color:
 OKLab, deepening it in light mode and lifting it in dark mode.
 The measurement beside that token sets the share for every family and caller.
 `tests/test_overview_legend_hover_chrome.py` checks every registered family’s ink
-against a graphical mark’s contrast floor in both themes and compares navigation,
+against a graphical mark’s contrast floor in both themes on navigation, interaction,
+panel, tooltip, and normal tinted Treemap backgrounds, and compares navigation,
 inline-link, and Details icon ink.
+The matrix excludes Treemap’s filtered hover fill: its marks layer changes the
+background independently of the glyph ink.
+`mb-zzu1` tracks that hover-contrast treatment.
 `tests/test_treemap_containment_chrome.py` compares canvas glyph pixels with the shared
 file identity. Category-heading icons, such as Documentation, keep their heading’s
 neutral ink.

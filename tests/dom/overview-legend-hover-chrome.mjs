@@ -164,10 +164,47 @@ const FILE_ICON_COLORS = `(() => {
     const value = channel / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
-  const ground = luminance(rgb(getComputedStyle(document.documentElement).getPropertyValue("--bg")));
-  const contrast = (color) => {
+  const surfaceProbe = document.createElement("span");
+  inlineRoot.append(surfaceProbe);
+  const surfaceColor = (value) => {
+    surfaceProbe.style.backgroundColor = value;
+    return getComputedStyle(surfaceProbe).backgroundColor;
+  };
+  const painted = (base, overlay) => {
+    const back = surfaceColor(base);
+    const front = surfaceColor(overlay);
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = back;
+    context.fillRect(0, 0, 1, 1);
+    context.fillStyle = front;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const surfaces = {
+    page: painted("var(--bg)", "var(--bg)"),
+    navigation: painted("var(--bg)", "var(--sidebar-bg)"),
+    hover: painted("var(--sidebar-bg)", "var(--hover-bg)"),
+    selectedNavigation: painted("var(--sidebar-bg)", "var(--highlight-bg)"),
+    selectedPage: painted("var(--bg)", "var(--highlight-bg)"),
+    panel: painted("var(--bg)", "var(--viz-surface)"),
+    tooltip: painted("var(--bg)", "var(--viz-surface-raised)"),
+  };
+  const contrast = (color, background = surfaces.page) => {
+    const ground = luminance(background);
     const value = luminance(rgb(color));
-    return Math.round((Math.max(value, ground) + 0.05) / (Math.min(value, ground) + 0.05) * 100) / 100;
+    return (Math.max(value, ground) + 0.05) / (Math.min(value, ground) + 0.05);
+  };
+  const treemapSurface = document.createElement("div");
+  treemapSurface.className = "tm-cell tm-type-fill tm-file mb-distribution-mark";
+  inlineRoot.append(treemapSurface);
+  const markFilter = getComputedStyle(document.querySelector(".tm-marks")).filter;
+  const filtered = (color) => {
+    context.clearRect(0, 0, 1, 1);
+    context.filter = markFilter;
+    context.fillStyle = "rgb(" + color.join(",") + ")";
+    context.fillRect(0, 0, 1, 1);
+    context.filter = "none";
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
   };
   const ink = (element) => element ? getComputedStyle(element).color : null;
   const inlineIcon = (path) => {
@@ -182,10 +219,25 @@ const FILE_ICON_COLORS = `(() => {
     .every((theme) => icon.style.getPropertyValue("--mb-file-color-" + theme) === declared[theme]);
   try {
     return {
+      surfaces,
+      markFilter,
       paletteInks: window.METABROWSER_SETTINGS.FILE_TYPE_REGISTRY.families.map((family) => {
         const icon = inlineIcon("x" + family.extensions[0]);
         const declared = colors.find((color) => color.key === "family:" + family.id);
-        return { family: family.id, contrast: contrast(ink(icon)), carriesPalette: carriesPalette(icon, declared) };
+        for (const theme of ["light", "dark"]) {
+          treemapSurface.style.setProperty("--mb-distribution-color-" + theme, declared[theme]);
+        }
+        const treemap = rgb(getComputedStyle(treemapSurface).backgroundColor);
+        const contrasts = Object.fromEntries(
+          Object.entries({ ...surfaces, treemap }).map(([name, background]) => [name, contrast(ink(icon), background)]),
+        );
+        return {
+          family: family.id,
+          contrasts,
+          treemap,
+          filteredTreemapHover: contrast(ink(icon), filtered(treemap)),
+          carriesPalette: carriesPalette(icon, declared),
+        };
       }),
       families: [...document.querySelectorAll('tr[data-type-key^="family:"]:not(.file-type-summary-child-row)')].map((row) => {
         const key = row.dataset.typeKey;

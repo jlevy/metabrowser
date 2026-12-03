@@ -557,11 +557,14 @@
   --mb-distribution-ink-share: 60%;
   /* Compact file glyphs deepen the shared family fill toward text ink on light
      surfaces and lift it on dark ones. Headless Chrome on macOS, 2026-12-03:
-     every registered family's ink clears 3:1 on --bg, lowest 3.10:1 in light
-     (TypeScript) and 6.78:1 in dark (Markdown). A 90% share left TypeScript at
-     2.80:1 in light. tests/test_overview_legend_hover_chrome.py holds the floor
-     and equal navigation, inline-link and Details ink in both themes. */
-  --mb-file-ink-share: 85%;
+     every registered family's ink clears 3:1 on page, navigation (rest, hover,
+     selected), panel, tooltip, and normal tinted Treemap backgrounds. The lowest
+     is 3.07:1 in light (TypeScript's Treemap tint) and 4.44:1 in dark (Markdown's).
+     A 75% share left TypeScript at 2.90:1 on its light Treemap tint.
+     tests/test_overview_legend_hover_chrome.py holds the surface matrix and equal
+     navigation, inline-link and Details ink. Filtered Treemap hover fills need a
+     separate hover-ink treatment (mb-zzu1); their glyphs are on another layer. */
+  --mb-file-ink-share: 72%;
 
   /* Icons — one glyph size for every icon in the chrome, whether it is a
      button (gear, printer, copy), a file-type mark in a row, or a menu
