@@ -5,7 +5,7 @@ title: Indent file-type families under Overview Details headings
 kind: bug
 status: in_progress
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,11 +13,11 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-03T07:37:21.385Z
-updated_at: 2026-12-03T07:52:57.139Z
+updated_at: 2026-12-03T07:53:19.569Z
 started_at: 2026-12-03T07:39:02.893Z
 ---
 In Files Overview Details, nest family labels below each category heading and distinguish extensions from their parent family. Keep metric columns aligned and check the narrow layout.
 
 ## Notes
 
-Local implementation commit 23f42aacff9b7ae678a0dbd51aff016d9902f4f3 is ready for parent review. Frozen make format and make lint-check passed, plus configured pre-commit checks and Node syntax checks. Existing Chrome fixture now verifies category/family/extension text nesting, containment, metric alignment and wrapping across pane widths and font sets. Hosted Chrome and full verify remain with the parent; no local browser profiles, builds, pushes or PR were created because the required scratch volume is unavailable.
+Local implementation commit 23f42aacfef7575655fee03b13abbb06d96a5b09 is ready for parent review. Frozen make format and make lint-check passed, plus configured pre-commit checks and Node syntax checks. Existing Chrome fixture now verifies category/family/extension text nesting, containment, metric alignment and wrapping across pane widths and font sets. Hosted Chrome and full verify remain with the parent; no local browser profiles, builds, pushes or PR were created because the required scratch volume is unavailable.
