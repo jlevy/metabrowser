@@ -5,7 +5,7 @@ title: Refresh origin-backed revision lists when opened and show shared operatio
 kind: bug
 status: in_progress
 priority: 2
-version: 7
+version: 8
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1066
@@ -19,7 +19,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T22:57:40.879Z
-updated_at: 2026-12-04T00:58:14.360Z
+updated_at: 2026-12-04T00:59:57.975Z
 started_at: 2026-12-03T22:58:01.623Z
 ---
 Entering the Files chooser's origin-backed Tags or Remotes list must request real asynchronous fresh origin data, deduplicate in-flight work, preserve cached rows and polling bounds, and use shared progress/failure UI with compact timestamp freshness instead of the normal ready-state explanatory paragraph. Preserve local/mirror ref/filter and typed failure/cancellation behavior; cover the exact production controller with focused browserless sessions and goldens. Separate from CLI 0.17.0 release verification.
@@ -29,7 +29,7 @@ Entering the Files chooser's origin-backed Tags or Remotes list must request rea
 PR: https://github.com/jlevy/metabrowser/pull/1066 (unmerged).
 Current complete generated PR head: 234a2eebb75ba15fe313a36520e07b005c4f2112.
 Current source tree: dca252a1845dbc9057f2ef27cd283514b6a3baa1, exactly matching the hosted tested-tree.txt.
-Standard PR CI is awaiting GitHub dispatch at this head. Prior run https://github.com/jlevy/metabrowser/actions/runs/47237063783 failed on the now-corrected mirror address disclosure, reader-message wording, and two missed Markdown transcripts; it is not qualification evidence for this head.
+Final-head standard PR CI: https://github.com/jlevy/metabrowser/actions/runs/47239630880 (queued). It registered within the agreed ten-minute dispatch window without a close/reopen recovery or a new commit. Prior run https://github.com/jlevy/metabrowser/actions/runs/47237063783 failed on the now-corrected mirror address disclosure, reader-message wording, and two missed Markdown transcripts; it is not qualification evidence for this head.
 Exact-tree full make verify: https://github.com/jlevy/metabrowser/actions/runs/47238576787 (running), diagnostic driver 401224dc8d35f49b3b46f88651ee7e042ff9b396. It generates the real fixtures and complete refs transcript set from candidate 7d3028e84b9407bb190df3091740c050332293c9 before verifying the resulting tree.
 Generated artifact 15790835865: zip SHA256 0d463340e2cdcf25ff93ef7e2b8f477c53e65e5ce393fc0093165f6d9f46e391; all five member checksums verified. Seven generated files changed, limited to mirror address null, intended mirror origin metadata, and the plain failure message.
 Review B: https://github.com/jlevy/metabrowser/pull/1066#pullrequestreview-6181084274.
