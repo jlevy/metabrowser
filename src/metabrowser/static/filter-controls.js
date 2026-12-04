@@ -149,26 +149,19 @@
     const ariaLabel = spec.ariaLabel ? ` aria-label="${esc(spec.ariaLabel)}"` : "";
     const cls = spec.className ? ` ${esc(spec.className)}` : "";
     const disabled = spec.disabled ? " disabled" : "";
-    if (spec.icon && !spec.label) {
-      // Icon-only controls are all the same control: this rides the
-      // app's .icon-btn primitive, so it matches the settings gear and
-      // the print button rather than being a pill with a glyph in it.
-      // The badge sits outside the button because .icon-btn is a fixed
-      // --icon-btn-size box built to hold exactly one glyph.
-      return (
-        `${badge}<button type="button" class="icon-btn${cls}"` +
-        ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
-        `${controls}${ariaLabel}${tip}${disabled}>${spec.icon}</button>`
-      );
-    }
+    const iconOnly = spec.icon && !spec.label;
     const icon = spec.icon
       ? `<span class="chip-toggle-icon" aria-hidden="true">${spec.icon}</span>`
       : "";
-    const iconVariant = icon ? " chip-toggle-with-icon" : "";
+    const variant = iconOnly
+      ? "icon-btn"
+      : `chip chip-toggle${icon ? " chip-toggle-with-icon" : ""}`;
+    // A glyph-only button keeps its badge outside the fixed icon box.
     return (
-      `<button type="button" class="chip chip-toggle${iconVariant}${cls}"` +
+      `${iconOnly ? badge : ""}<button type="button" class="${variant}${cls}"` +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
-      `${controls}${ariaLabel}${tip}${disabled}>${icon}${esc(spec.label || "")}${badge}</button>`
+      `${controls}${ariaLabel}${tip}${disabled}>` +
+      `${iconOnly ? spec.icon : icon + esc(spec.label || "") + badge}</button>`
     );
   }
 
