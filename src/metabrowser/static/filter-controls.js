@@ -133,15 +133,12 @@
    * chip when it is a positive number, and nothing otherwise, so a
    * clean filter state carries no visual weight.
    *
-   * Passing `icon` (a raw SVG string, supplied by the caller so this
-   * module carries no icon dependency) makes it an icon-only control
-   * on the app's `.icon-btn` primitive. Such a button has no
-   * accessible name of its own, so `ariaLabel` stops being optional:
-   * pass one that says what will happen, not what the glyph looks
-   * like.
+   * A label stays the same in both states. A trusted icon SVG can
+   * accompany it. With only an icon, the control uses `.icon-btn`
+   * and the caller supplies its accessible name.
    *
    * @param {{key: string, label?: string, pressed?: boolean, badge?: number,
-   *          tip?: string, className?: string, controls?: string,
+   *          tip?: string, className?: string, controls?: string, disabled?: boolean,
    *          icon?: string, ariaLabel?: string}} spec
    */
   function toggleHtml(spec) {
@@ -151,7 +148,8 @@
     const controls = spec.controls ? ` aria-controls="${esc(spec.controls)}"` : "";
     const ariaLabel = spec.ariaLabel ? ` aria-label="${esc(spec.ariaLabel)}"` : "";
     const cls = spec.className ? ` ${esc(spec.className)}` : "";
-    if (spec.icon) {
+    const disabled = spec.disabled ? " disabled" : "";
+    if (spec.icon && !spec.label) {
       // Icon-only controls are all the same control: this rides the
       // app's .icon-btn primitive, so it matches the settings gear and
       // the print button rather than being a pill with a glyph in it.
@@ -160,13 +158,17 @@
       return (
         `${badge}<button type="button" class="icon-btn${cls}"` +
         ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
-        `${controls}${ariaLabel}${tip}>${spec.icon}</button>`
+        `${controls}${ariaLabel}${tip}${disabled}>${spec.icon}</button>`
       );
     }
+    const icon = spec.icon
+      ? `<span class="chip-toggle-icon" aria-hidden="true">${spec.icon}</span>`
+      : "";
+    const iconVariant = icon ? " chip-toggle-with-icon" : "";
     return (
-      `<button type="button" class="chip chip-toggle${cls}"` +
+      `<button type="button" class="chip chip-toggle${iconVariant}${cls}"` +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
-      `${controls}${ariaLabel}${tip}>${esc(spec.label || "")}${badge}</button>`
+      `${controls}${ariaLabel}${tip}${disabled}>${icon}${esc(spec.label || "")}${badge}</button>`
     );
   }
 
