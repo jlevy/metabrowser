@@ -745,6 +745,15 @@ th[aria-sort="descending"] .agents-sort::after {
     column-gap: 10px;
     align-items: center;
   }
+  /* A large reading can wrap its lane heading. Give that row and the
+     source disclosure the same two-line space before the meter fills. */
+  .agents-meter-lane .section-heading {
+    min-block-size: 2lh;
+    align-content: center;
+  }
+  .agents-meter-coverage summary {
+    min-block-size: 2lh;
+  }
   .agents-meter-lane + .agents-meter-lane {
     border-inline-start: 0;
     border-block-start: 1px solid var(--border);
