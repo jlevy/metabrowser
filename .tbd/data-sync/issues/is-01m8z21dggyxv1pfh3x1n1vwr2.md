@@ -3,9 +3,9 @@ type: is
 id: is-01m8z21dggyxv1pfh3x1n1vwr2
 title: Refresh origin-backed revision lists when opened and show shared operation state
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 13
+version: 15
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1066
@@ -16,6 +16,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47238576787
     at: 2026-12-04T01:38:29.472Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/65ea80cf3373a70337046cc2d6d02d1064650d2f
+    at: 2026-12-04T04:04:43.610Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -27,9 +30,14 @@ child_order_hints:
   - is-01m8zf9ezhpffbfqbya747g6rx
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T22:57:40.879Z
-updated_at: 2026-12-04T02:49:16.016Z
+updated_at: 2026-12-04T04:04:45.837Z
 started_at: 2026-12-03T22:58:01.623Z
+closed_at: 2026-12-04T04:04:45.837Z
+close_reason: "Merged #1066 at verified exact tree after all tbd review and pre-merge CI gates passed"
+resolution: null
+duplicate_of: null
 ---
 Entering the Files chooser's origin-backed Tags or Remotes list must request real asynchronous fresh origin data, deduplicate in-flight work, preserve cached rows and polling bounds, and use shared progress/failure UI with compact timestamp freshness instead of the normal ready-state explanatory paragraph. Preserve local/mirror ref/filter and typed failure/cancellation behavior; cover the exact production controller with focused browserless sessions and goldens. Separate from CLI 0.17.0 release verification.
 

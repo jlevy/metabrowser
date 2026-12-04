@@ -3,9 +3,9 @@ type: is
 id: is-01m8zbj32frvkkkwcxp4r651t9
 title: Make Git ref freshness and memo admission one observation
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 8
+version: 10
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1066
@@ -28,15 +28,23 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47249882240
     at: 2026-12-04T02:15:57.930Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/65ea80cf3373a70337046cc2d6d02d1064650d2f
+    at: 2026-12-04T04:04:42.620Z
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8z21dggyxv1pfh3x1n1vwr2
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T01:44:04.430Z
-updated_at: 2026-12-04T02:20:00.964Z
+updated_at: 2026-12-04T04:04:45.810Z
 started_at: 2026-12-04T01:44:29.176Z
+closed_at: 2026-12-04T04:04:45.807Z
+close_reason: "Merged #1066 at verified exact tree after all tbd review and pre-merge CI gates passed"
+resolution: null
+duplicate_of: null
 ---
 Use one checkout/mirror read boundary to bind Git ref rows, origin fetch metadata, and memo eligibility. A read that crosses a change must never claim a newer completion for older rows or enter the memo under a mismatched generation. Represent read uncertainty separately from actual refresh activity. Reuse existing Git ref fingerprints, HTTP memoization, request deadlines, and shared operational status where they apply. Keep release remediation and broad refresh abstractions independent.
 
