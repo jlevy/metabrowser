@@ -109,10 +109,10 @@ def _anchor(fd: int, offset: int) -> str:
     return _key(head + os.pread(fd, offset - start, start))
 
 
-def _recent_start(fd: int, data: bytes, offset: int) -> tuple[int, bool]:
+def _recent_start(data: bytes, previous_byte: bytes | None) -> tuple[int, bool]:
     """Keep at most one recent page, dropping an initial cut line."""
     first = 0
-    if offset and os.pread(fd, 1, offset - 1) != b"\n":
+    if previous_byte is not None and previous_byte != b"\n":
         newline = data.find(b"\n")
         if newline == -1:
             return len(data), True
@@ -163,13 +163,14 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
         offset, skipping_start = cursor.offset, cursor.skipping_start
     requested = min(PAGE_BYTES, size - offset)
     read_start = offset
+    previous_byte = os.pread(fd, 1, read_start - 1) if recent and read_start else None
     read_block = _read_batch(fd, read_start, requested, recent=recent)
     block = read_block
     earlier = False
     omitted = False
     lines: list[FollowLine] = []
     if recent:
-        first, cut = _recent_start(fd, block, offset)
+        first, cut = _recent_start(block, previous_byte)
         if cut:
             skipping_start = UNKNOWN_LINE_START
         earlier = offset + first > 0
@@ -211,6 +212,7 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
         or os.pread(fd, len(read_block), read_start) != read_block
         or _anchor(fd, offset) != key
         or (not recent and cursor is not None and _anchor(fd, cursor.offset) != cursor.anchor)
+        or (previous_byte is not None and os.pread(fd, 1, read_start - 1) != previous_byte)
     ):
         raise FollowChangedError
     next_cursor = _Cursor(scope, incarnation, size, sample.st_mtime_ns, offset, key, skipping_start)
