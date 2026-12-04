@@ -64,7 +64,7 @@ route-backed selections of `cli/show_cli.py` register them.
 | `markdown` | `.md` | Document `V`, Source `S` | File envelope and KPress render. Frontmatter and verified YAML and JSON fences use `structured/parsed?projection=nodes` with `frontmatter=1` or `fence_line` for embedded Values, Tree and exact Source |
 | `mermaid` | `.mmd`, `.mermaid` | Diagram `V`, Source `S` | The file’s text as one `mermaid` fence through `/api/kpress/render`, drawn as a document’s diagrams are |
 | `html` | `.html`, `.htm` | Preview `V`, Source `S` | File envelope; sandboxed raw document |
-| `text` | Text files | Source, Tail `L` | File envelope. Tail reads `log-tail/records`. |
+| `text` | Text files | Source, Tail `L` on `.log`, `.out`, and `.err` | File envelope. Tail reads `log-tail/records`. |
 | `structured` | `.json`, `.yaml`, `.yml` | Values `A`, Tree `V`, Source `S` | File envelope and the `structured/parsed` hook. Values requests a page of addressed nodes with `projection=nodes` or opens the shared grid for a record list through `table/*` ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `delimited` | `.csv`, `.tsv` | Table `V`, Source `S` | File envelope; one table through the `table/*` hooks, which the table plugin’s view draws ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `diff` | `.patch`, `.diff` | Diff | [File Diff Format](file-diff-format/file-diff-format.md) |
@@ -250,8 +250,9 @@ counts is missing here; the asset routes are not counted.
 Plugin hooks currently registered: `diff/document`, `diff/children`, and
 `diff/comparison` ([Diff Pipeline](arch-diff-pipeline.md)); `fsqlite/info`,
 `fsqlite/schema`, and `fsqlite/children` (an fsqlite store, above); `binary/chunk`,
-`structured/parsed`, and `agents/charts` ([Plugin System](arch-plugin-system.md));
-`event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
+`structured/parsed`, `agents/charts`, and `log-tail/records`
+([Plugin System](arch-plugin-system.md)); `event-log/timeline`, `event-log/slowest`,
+`event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
 `agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
 `agents/live`, the catalog of Claude Code and Codex sessions under a served folder

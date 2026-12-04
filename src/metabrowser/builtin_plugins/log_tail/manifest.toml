@@ -10,6 +10,7 @@ kind = "text"
 id = "tail"
 label = "Tail"
 key = "l"
+offer = "metabrowser.builtin_plugins.log_tail.routes:offers_text_tail"
 render_runtime = "client"
 
 [[view]]

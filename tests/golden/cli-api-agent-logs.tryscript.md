@@ -17,7 +17,7 @@ before: >-
 A Claude Code session transcript opens with queue operations, attachments, and session
 metadata, and its first `assistant` record comes after line 20. A Codex rollout wraps
 each record in a `{timestamp, ordinal, type, payload}` envelope.
-Both are agent logs, with the Log, Charts, and Raw JSON views.
+Both are agent logs, with the Log, Charts, Raw JSON and Tail views.
 The fixtures are synthetic; `tests/test_agent_log_formats.py` pins the parsed events.
 
 ## Test: a Claude Code session transcript
@@ -27,7 +27,7 @@ $ metab root --show claude-transcript.jsonl
 show: claude-transcript.jsonl
 route: /view/claude-transcript.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=10570
 ? 0
 ```
@@ -39,7 +39,7 @@ $ metab root --show codex-rollout.jsonl
 show: codex-rollout.jsonl
 route: /view/codex-rollout.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=6611
 ? 0
 ```
