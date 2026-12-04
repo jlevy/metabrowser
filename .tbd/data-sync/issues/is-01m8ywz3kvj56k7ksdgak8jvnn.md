@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 34
+version: 38
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -106,6 +106,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47319009552
     at: 2026-12-04T10:46:52.394Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47319009552/artifacts/15834146475
+    at: 2026-12-04T11:11:35.026Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47316151949/job/144983616548
+    at: 2026-12-04T11:11:35.027Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -118,10 +124,12 @@ child_order_hints:
   - is-01m906m4reqxnkkzg17r956gcz
   - is-01m906zvq9gy8cdtya9745jvwj
   - is-01m90bx2t9q9wmswm2qb3kz6m2
+  - is-01m90c15gsnb1v75nz3w91v3cg
+  - is-01m90c164k7yv0nj7m73ssxfkz
 hold: blocked
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T11:09:19.047Z
+updated_at: 2026-12-04T11:11:35.027Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -155,3 +163,7 @@ Final PR red-main CI 47311173197 and complete hosted make verify 47311277299 are
 PR #1072 merged from 4bc77baf0969390d3f563547e54f2faa9d95bb6c after independent F/G/H follow-up, correctness and performance reviews passed, as did all Chrome tiers and exact red-main ci-ok in run 47316066089. The E1 disposition is 7408750041. Release candidate 491b1ed959a74c6b4c8f3934b5b4295bb6e31225 has exact tested tree b37f6a99ccdbc2f9323a8037f5b74bd40c0f6abf. Main CI 47318987045 and exact-tree hosted make verify 47316151949 are underway. Prepared notes pin the candidate commit, SHA-256 9644adcede274a8be1d1e457a5dec04cb7d1f61eea4381bf1299ded0f00711ce.
 
 Preregistered installed comparison exp-149, driver a10f35c95154adb455c31e7bbe1959807cb9198a and run 47319009552, is comparing that exact commit with the official published 0.16.0 wheel. It retains the previous tolerance and hard budgets. This is a new runtime candidate, leaving exp-147's hold and raw results intact. Publication remains gated on this comparison, the finished full gate, and exact main CI.
+
+Exact main CI 47318987045 passed; checkout and Pulls fixes closed. Exp-149 is complete and release remains blocked. Verified artifact 15834146475 ZIP SHA-256 1d3d5fa95ee2ccb374cc4a68d843ce4899426ff95cddf9d3e112ead87b4cb96b. Every absolute browser budget passed. The preregistered paired decision holds on TTFB (3/5, median 27 to 58ms) and interaction p95 (2/5, 16 to 32ms). Backend pair 4 exceeds the absolute progress budget (279.3ms vs 200ms); backend pair 1 reports an extra live ignored-file tally difference, 174150 to 0. Expected registry fingerprint/revision differences do not explain these. The protocol forbids a timing retry after repeated original crossings. Preserve archive without changing the verdict.
+
+Full make verify 47316151949 passed 11,515 non-Chrome checks and 103 Chrome tests but failed the known class of link-card optional file-size snapshot assertion in one Chrome test. The same run showed the correct size on first and subsequent hovers around that failed snapshot. Scope this repair under mb-wviy. Keep GitHub tag and PyPI publication on hold pending the remaining exact gates.
