@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 18
+version: 20
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -61,6 +61,18 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47268638637
     at: 2026-12-04T04:45:19.593Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47268638637/artifacts/15809489349
+    at: 2026-12-04T04:56:32.695Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47269873318
+    at: 2026-12-04T04:56:32.696Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47269900529
+    at: 2026-12-04T04:56:32.696Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1068#pullrequestreview-6183532631
+    at: 2026-12-04T04:56:32.696Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -71,7 +83,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T04:51:28.162Z
+updated_at: 2026-12-04T04:56:33.050Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -87,3 +99,7 @@ Owner authorized continuation of preparation. Release notes commit 6a621c74dd12f
 Agent Skill smoke rehearsal used policy-eligible skills 1.5.20 (published 2026-07-22T04:35:19.394Z) with yaml 2.9.1, exact UTC npm cutoff 2026-11-20T04:20:14.703Z, no scripts, zero npm advisories, both registry signatures verified and one registry provenance attestation verified. Preflight lock SHA256 fd87654d39716639a146da364cace330d1525864c63199b9f7f33a6fd28eb97f. The copied project-local Skill matched Git blob aefe18cef99f5adfaf7708721535975ad0cfc03c and content SHA256 0b092ba457199fc013d5bef8f04ee4051afd869193ffb9330b5e3fb874a9bfaa. Newer age-eligible installer locks were declined because they include vulnerable tar versions. Recheck and repeat the project-local install from the final approved release source after publication, as required by the release checklist.
 
 exp-147 completed with a performance hold, independently of expected registry metadata differences. Tests met all hard responsiveness gates; the repeated wrong-way metric was top-level navigation time to first byte. Five complete alternating browser pairs, control→candidate milliseconds: 10→13, 9→11, 21→11, 10→19, 12→21. The last two cross the preregistered 1.3× limit and prohibit a retry under the current protocol. Paired median 10→13 ms; observed ranges 9–21 vs 11–21 ms. First row median 159→152 ms and no timing crossing there. Backend row data identical, with only expected registry revision/fingerprint changes, and no backend timing crossings. Keep hold until adjudicated; report evidence without rewriting raw results. ZIP artifact 15808818196 SHA256 75889460a69a9537ae8a776e8258c6c08d3031bccebf23ae168f624fb69b6df2 retained and verified in the worktree's .bench/cli-0170-exp-147/. Independent Astra attribution is in progress. The publication tag still requires explicit approval at the exact source and notes.
+
+Separate attribution run 47268638637 completed at driver c62f5e259c6b211f3fc9a8db3a015f75db966816. Artifact 15809489349 SHA256 8e3311f5ca32ae220eed150d571b9dec8f9a46d7a734445b68f6ee5f8fc513d8; member hashes and three exact wheel hashes verified. Nine startup landings and nine settled landings. Startup TTFB milliseconds: published 0.16.0 31.7/7.1/11.8, prior candidate 8.3/8.6/8.8, current candidate 7.7/7.5/9.4. Control’s 31.7 ms outlier spent 24.4 ms before requestStart, with 5.9 ms in the server. Settled TTFB was 5.6–5.8 ms throughout. The diagnostic used a different hosted CPU and controls browser launch timing, so its results cannot be pooled with exp-147. It found no new candidate-specific shell cost or actionable mechanism. The original release hold stays in effect pending owner disposition.
+
+Release-prep PR #1068 corrected exact head 5fddac8fb168d00b361557fc1d64428b68bd11d8, tree ad152a1670b5989220a256659e5372ee421b41c7. Archived analyzer and JSON are byte-identical text snapshots to preserve preregistered evidence without changing lint rules. Review A1/A2 fixed under mb-uowc and mb-11ih, disposition issuecomment-7401765634, Astra review B 6183532631. Corrected exact CI 47269873318 and full make verify 47269900529. All three guided steps and five anchors validated with installed Metabrowser. Publication is separate from merging the prep record.
