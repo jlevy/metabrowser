@@ -384,5 +384,6 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
         )
     finally:
         _stop(server)
-    assert not run.timed_out, run.stderr
-    assert run.returncode == 0, run.stderr or run.stdout
+    diagnostics = f"{run.stderr or run.stdout}\nServer log:\n{log.read_text()[-4000:]}"
+    assert not run.timed_out, diagnostics
+    assert run.returncode == 0, diagnostics

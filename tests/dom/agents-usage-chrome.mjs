@@ -342,7 +342,17 @@ async function inspectLiveIntervals() {
       ["5s", 5, 2],
     ]) {
       await chrome.evaluate(`${intervalButton(choice)}.click()`);
-      await chrome.waitFor(`${plot}.getAttribute("aria-label").includes("per ${width} seconds")`);
+      assert.equal(
+        await chrome.evaluate(`${intervalButton(choice)}.getAttribute("aria-checked")`),
+        "true",
+        `the chooser selected ${choice}`,
+      );
+      // A held query can wait behind the preceding range and activity reads. The
+      // synthetic run saw requests take up to 23 seconds on a busy host.
+      await chrome.waitFor(
+        `${plot}.getAttribute("aria-label").includes("per ${width} seconds")`,
+        60000,
+      );
       assert.match(
         await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
         new RegExp(`^Last ${windowMinutes} min`),
