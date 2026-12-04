@@ -11,6 +11,10 @@ to a document holding every heading level, paragraphs, lists, a quote, and a cod
 through the production ``blockRow`` and ``sanitizeBlock``, sets KPress's render of
 each version in a Document view's frame beside it, and measures both.
 
+The same mounts then show identical tables in both themes. Screenshot pixels prove that
+header and alternating-row fills retain added and removed tints, while enabling the diff
+stylesheet changes no standalone table pixel sampled by the check.
+
 Before the rows let their blocks' margins collapse (mb-6d1s), each row padded 4 px above
 and below its block and kept the block's margins inside it, so two blocks' margins added
 up and the rows' padding with them: 52 px from a paragraph to an h2 where the document

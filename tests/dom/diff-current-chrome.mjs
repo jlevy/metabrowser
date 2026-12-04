@@ -331,7 +331,9 @@ const MOUNT = `async (hostId, options, comparison, answer, imageRoute, typeState
   for (let frame = 0; frame < 240; frame += 1) {
     const rendered = host.querySelector(".diff-markdown");
     const drawn = markdown
-      ? rendered && !rendered.hidden && rendered.querySelector(".diff-markdown-block")
+      ? answer?.status === "refused"
+        ? host.querySelector(".diff-file-body:not([hidden]) .diff-line")
+        : rendered && !rendered.hidden && rendered.querySelector(".diff-markdown-block")
       : host.querySelector(".diff-line");
     if (drawn) {
       for (let settle = 0; settle < 3; settle += 1) {
@@ -1066,7 +1068,7 @@ try {
       return { focused: summary === document.activeElement, open: summary.parentElement.open };
     })()`);
     check(
-      "the native summary keeps focus and toggles with " + code,
+      `the native summary keeps focus and toggles with ${code}`,
       toggled.focused && toggled.open === open,
       JSON.stringify(toggled),
     );
@@ -1268,6 +1270,141 @@ try {
       blockAfter !== null &&
       Math.abs(blockBefore - blockAfter) < 1,
     JSON.stringify({ removedBlock, blockBefore, blockAfter, now: await atTop() }),
+  );
+
+  // The same production card, as an added file in Docs, through every presentation
+  // and format. The source chooser is clickable throughout; the rail changes no box.
+  const addedFile = structuredClone(COMPARISON);
+  addedFile.manifest.files = [
+    {
+      ...addedFile.manifest.files[0],
+      kind: "added",
+      old: null,
+      additions: 1,
+      deletions: 0,
+    },
+  ];
+  addedFile.manifest.totals = { additions: 1, deletions: 0, exact: true, files: 1 };
+  addedFile.patches = {
+    f1: {
+      file_id: "f1",
+      truncated: false,
+      hunks: [hunk(0, 0, 1, 1, [["add", "# Added document"]])],
+    },
+  };
+  const addedAnswer = {
+    ...recorded.answers.f1["view=prefer-full"],
+    blocks: [{ kind: "added", side: "new", html: "<h1>Added document</h1>", source_only: false }],
+    count: 1,
+    folds: [],
+    frontmatter: undefined,
+  };
+  const rail = () =>
+    chrome.evaluate(`(() => {
+    const section = document.querySelector("#long .diff-file");
+    const style = getComputedStyle(section, "::after");
+    const box = section.getBoundingClientRect();
+    const bar = section.querySelector(".diff-file-bar").getBoundingClientRect();
+    const source = section.querySelector('.diff-markdown-control [data-chip-value="source"]');
+    return { status: section.dataset.fileStatus, width: style.borderInlineStartWidth,
+      color: style.borderInlineStartColor, style: style.borderInlineStartStyle,
+      height: Number.parseFloat(style.height), cardHeight: box.height - 2 * section.clientTop,
+      barOffset: bar.left - box.left,
+      source: !!source && source.getAttribute("aria-disabled") !== "true",
+      sourceShown: !section.querySelector(".diff-file-body").hidden,
+    };
+  })()`);
+  const railPaint = async () => {
+    const clip = await chrome.evaluate(`(() => {
+      const section = document.querySelector("#long .diff-file");
+      const box = section.getBoundingClientRect();
+      const width = Number.parseFloat(getComputedStyle(section, "::after").borderInlineStartWidth);
+      return { x: box.left + section.clientLeft, y: box.top + section.clientTop,
+        width: width + 1, height: section.clientHeight, scale: 1 };
+    })()`);
+    const { data } = await chrome.send("Page.captureScreenshot", { format: "png", clip });
+    return chrome.evaluate(`(async () => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + ${JSON.stringify(data)};
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return [3, image.height - 3].map((y) => [0, image.width - 2, image.width - 1].map((x) =>
+        [...context.getImageData(x, y, 1, 1).data]));
+    })()`);
+  };
+  for (const theme of ["light", "dark"]) {
+    await fresh();
+    await chrome.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    await mount("long", DOCS, { comparison: addedFile, answer: addedAnswer });
+    const initial = await rail();
+    for (const show of ["diff", "current", "full"]) {
+      await click("long", ".diff-show-control", show);
+      for (const format of ["source", "rendered"]) {
+        await click("long", ".diff-markdown-control", format);
+        const now = await rail();
+        check(
+          `${theme}: added rail and Source survive ${show}/${format}`,
+          now.status === "added" &&
+            Number.parseFloat(now.width) > 0 &&
+            now.source &&
+            near(now.height, now.cardHeight) &&
+            now.barOffset === initial.barOffset &&
+            now.color === initial.color &&
+            now.sourceShown === (format === "source"),
+          JSON.stringify(now),
+        );
+      }
+    }
+    const pixels = await railPaint();
+    check(
+      `${theme}: the card paints one continuous rail over its bar and body`,
+      pixels.every(
+        (row) =>
+          JSON.stringify(row[0]) === JSON.stringify(pixels[0][0]) &&
+          JSON.stringify(row[2]) !== JSON.stringify(row[0]),
+      ) && JSON.stringify(pixels[0][0]) === JSON.stringify(pixels[0][1]),
+      JSON.stringify(pixels),
+    );
+    await shot("long", `added-rail-${theme}`);
+    await chrome.evaluate(`(async () => {
+      const section = document.querySelector("#long .diff-file");
+      section.querySelector(".diff-file-toggle").click();
+      // The progress icon keeps an infinite animation even when hidden. Only the
+      // disclosure's finite CSS transitions determine when its box has settled.
+      await Promise.all(section.getAnimations({ subtree: true })
+        .filter((animation) => animation instanceof CSSTransition)
+        .map((animation) => animation.finished));
+    })()`);
+    const collapsed = await rail();
+    check(
+      `${theme}: a collapsed added card retains its whole rail`,
+      near(collapsed.height, collapsed.cardHeight) && collapsed.height < initial.height,
+      JSON.stringify(collapsed),
+    );
+  }
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  const forcedRail = await rail();
+  check(
+    "forced colors retain the added card border",
+    Number.parseFloat(forcedRail.width) > 0 && forcedRail.style === "solid",
+    JSON.stringify(forcedRail),
+  );
+  await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  await fresh();
+  await mount("long", DOCS, { comparison: addedFile, answer: { status: "refused" } });
+  const refusedRail = await rail();
+  check(
+    "a refused render retains the added rail and reachable Source",
+    refusedRail.status === "added" &&
+      refusedRail.source &&
+      refusedRail.sourceShown &&
+      near(refusedRail.height, refusedRail.cardHeight),
+    JSON.stringify(refusedRail),
   );
 } finally {
   await chrome?.close();

@@ -5,6 +5,12 @@ implementation layer covers the added-file rail (`mb-si50`) and translucent tabl
 surfaces (`mb-xkr0`). Rich objects (`mb-o6p4`) and commit parity (`mb-vpp6`) follow.
 Each PR receives delegated review before merging.
 
+**Progress:** The first code layer implements the shared rail and translucent table
+fills, with browserless status/Source checks and focused Chrome paint checks.
+It awaits review and the full handoff gate.
+Rich rendering and commit parity remain unimplemented; this layer changes no rendering
+or asset route.
+
 **Date:** 2026-12-04
 
 **Author:** Metabrowser maintainers with agent assistance

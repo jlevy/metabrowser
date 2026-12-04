@@ -320,6 +320,14 @@ file’s **Rendered** | **Source** chooser when the file supports both formats.
 A Markdown file can also expand or collapse its unchanged sections in Diff.
 The [toolbar](#diff-toolbar) chooses the presentation for the whole comparison.
 
+An added file has a green leading rail along its whole card, including the bar.
+`renderFileSection` puts the manifest’s authoritative file status on the card; the rail
+therefore survives Source, Rendered, collapsed, pending, empty, and refused bodies.
+A modified file containing only added lines does not receive this rail.
+The existing A status remains the non-color cue.
+The diff plugin paints the rail with its shared change-gutter tokens at the existing
+gutter, without moving content or doubling the body’s own added gutter.
+
 The bar reveals the copy control while the pointer is on it or the keyboard’s focus is
 in it; unseen, the control keeps its place, so nothing moves when it shows.
 Unlike the file header’s, whose copy control ends its row, this one sits mid-row, so at

@@ -1164,6 +1164,10 @@ async function headLinkChecks(mountDiffView, byName) {
       }
       await turns();
       const [body] = host.find("diff-file-body");
+      check(
+        "the added-file status survives pending, rendered, and refused bodies",
+        host.find("diff-file")[0].dataset.fileStatus === "added",
+      );
       return {
         handle,
         body,
@@ -1957,6 +1961,41 @@ async function main() {
   const firstNumbers = lines[0].find("diff-line-number").map((cell) => cell.textContent);
   check("context rows carry both numbers", JSON.stringify(firstNumbers) === '["3","3"]');
   check("hunk heading renders", container.text().includes("def f():"));
+
+  // The card describes the file, not the visible rows. A modified file can have an
+  // additions-only hunk; an added file can have no body at all.
+  const added = structuredClone(byName.get("added-text-file"));
+  const additionsOnly = structuredClone(added);
+  additionsOnly.manifest.files[0].kind = "modified";
+  additionsOnly.manifest.files[0].old = structuredClone(additionsOnly.manifest.files[0].new);
+  const emptyAdded = structuredClone(added);
+  emptyAdded.manifest.files[0].additions = 0;
+  emptyAdded.manifest.totals.additions = 0;
+  emptyAdded.patches.f1.hunks = [];
+  const deferredAdded = structuredClone(added);
+  deferredAdded.manifest.files[0].availability = "deferred";
+  deferredAdded.patches = {};
+  for (const fixture of [
+    added,
+    additionsOnly,
+    emptyAdded,
+    deferredAdded,
+    byName.get("binary-added-elided"),
+    byName.get("rename-with-edit"),
+    byName.get("copied-file"),
+  ]) {
+    const host = new FakeElement("div");
+    const mounted = mountDiffView(host, fixture);
+    const [section] = host.find("diff-file");
+    const kind = fixture.manifest.files[0].kind;
+    host.find("diff-file-bar")[0].click();
+    check(
+      `${kind} file status is independent of its rows, availability, and disclosure`,
+      section.dataset.fileStatus === kind && section.classList.contains("diff-file-collapsed"),
+      JSON.stringify(section.dataset),
+    );
+    mounted.dispose();
+  }
 
   // Current's rows, by the rules that draw and reserve them: the new file's lines alone,
   // a hunk with none of them left out, and a file with no new version said in a sentence.

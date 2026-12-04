@@ -4519,6 +4519,7 @@ _EXTERNAL_PROPERTIES: frozenset[str] = frozenset(
         "--kpress-line-height-normal",
         "--kpress-toc-toggle-clearance",
         "--kpress-column-inset",
+        "--kpress-doc-surface-bg",
     }
 )
 _VAR_WITHOUT_FALLBACK = re.compile(r"var\(\s*(--[\w-]+)\s*\)")

@@ -1038,6 +1038,16 @@ in a wide and a narrow pane, with nothing padded twice and no overflow.
 
 ### Rendered Diff Spacing
 
+Rendered diff table headers and alternating rows use the diff plugin’s
+`--diff-table-surface-bg`, a translucent version of KPress’s themed document surface.
+The neutral surface composes with the added or removed band beneath it, preserving both
+the table’s rhythm and the change tint.
+Text and borders stay opaque.
+Only `.diff-markdown` tables take this treatment; standalone Document and source tables
+keep their existing appearance.
+`tests/test_diff_markdown_spacing_chrome.py` compares actual table paint in both themes
+and checks the standalone table with the diff stylesheet enabled and disabled.
+
 A rendered Markdown diff, in a pull request’s Changes and Docs, is the document it
 compares, so it spaces its blocks as the Document view of the same text does: the
 distance from one block’s text to the next block’s is the Document view’s, between two
