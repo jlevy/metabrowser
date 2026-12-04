@@ -1,0 +1,23 @@
+{
+  "schema": "browser-hypotheses-launch/v1",
+  "status": "Executable sequential campaign.cjs enforces this contract. Hosted workflow and submission remain external. No local campaign run.",
+  "schedule": [
+    {"arm":1,"pair":1,"mode":"ab","condition":"control","slot":1},
+    {"arm":2,"pair":1,"mode":"ab","condition":"candidate","slot":2},
+    {"arm":3,"pair":1,"mode":"aa","condition":"candidate-a","slot":1},
+    {"arm":4,"pair":1,"mode":"aa","condition":"candidate-b","slot":2},
+    {"arm":5,"pair":2,"mode":"aa","condition":"candidate-b","slot":1},
+    {"arm":6,"pair":2,"mode":"aa","condition":"candidate-a","slot":2},
+    {"arm":7,"pair":2,"mode":"ab","condition":"candidate","slot":1},
+    {"arm":8,"pair":2,"mode":"ab","condition":"control","slot":2}
+  ],
+  "before_campaign": ["Use Node v24.18.0 and task-specific TMPDIR, UV_CACHE_DIR and CARGO_TARGET_DIR", "Verify passed native endpoint capability on Chrome/158.0.8127.88; pin its recorded revision", "Reuse successful 05d8ccda0afa active-attribution installed wheel-byte, PEP503-normalized locked dependency and Python/platform checks; admit only the stock synthetic .git/HEAD marker, no real Git checkout", "Hash all prepared scripts and protocol; require fresh evidence directory", "Use existing loopback free-port allocation and bounded process-group cleanup; no npm, builds, installs or corpus creation"],
+  "server_argv": ["uv","run","--no-project","--offline","--python","<side-env>/bin/python","python","<diagnostic>/server/browser_probe.py","<existing-public-project-10>","--no-open","--host","127.0.0.1","--port","<free-port>"],
+  "server_env": {"SHELL_DIAGNOSTIC_MODE":"phases","METABROWSER_INVENTORY_PROVIDER":"python","METABROWSER_RECORD_RECENT":"0","METABROWSER_STATE_DIR":"<arm-specific>/state","XDG_CONFIG_HOME":"<arm-specific>/config","XDG_CACHE_HOME":"<arm-specific>/cache"},
+  "unset": ["PYTHONPATH","METABROWSER_REQUEST_LOG"],
+  "per_capture": ["Retain /api/routes readiness and arm load samples", "Create independent 32-hex nonce and exact pending/context JSON for each startup or settled capture", "Set FRAME_TRACE_CONTEXT=<context.json>, DIAGNOSTIC_CHROME_REVISION=<capability revision>, DIAGNOSTIC_REGIME=startup or settled", "For settled require /api/index/progress status done and complete provider coverage, not truncated; retain proof before navigation", "Run the exact capture argv, preserve exit status and all partial files without retry", "After capture export /_shell-diagnostic; reject any request/thread/coordinator overflow", "Require every browser /view/ and /api/tree request to join one server row by x-mb-diagnostic-request", "Run both observer-selected replay and all-input receipt replay; keep any refusal", "Save server operational logs, identities and corpus before/after digest outside scratch"],
+  "capture_argv": ["xvfb-run","-a","-s","-screen 0 1920x1200x24","node","<diagnostic>/prepared/capture-browser.cjs","--headed","--chrome","<verified-.88-chrome>","--width","1600","--height","1040","--probe","<diagnostic>/prepared/probe.js","--url","http://127.0.0.1:<port>/view/?measurement_run_id=<nonce>","--output","<evidence>/<arm>-<regime>.json"],
+  "context_json": {"mode":"ab or aa","condition":"control, candidate, candidate-a, or candidate-b","pair":"1 or 2, integer","slot":"1 or 2, integer","corpus_fingerprint":"<verified existing fingerprint>","pending":"<absolute pending.json path>"},
+  "pending_json": {"commit":"<exact source for role>","label":"frame-trace-9a462dbf8d24-<mode>-<condition>","artifact_sha256":"<verified role wheel SHA256>","build_identity":"wheel:sha256:<verified role wheel SHA256>","corpus_fingerprint_baseline":"<verified existing fingerprint>","measurement_run_id":"<nonce>","measurement_origin":"http://127.0.0.1:<port>"},
+  "decision": "Diagnostic only. No stock admission, threshold change, retries for timing crossings, or claim to clear exp-152."
+}
