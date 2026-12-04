@@ -3,9 +3,9 @@ type: is
 id: is-01m901y48afn27hg8hp057smdk
 title: Replace the README screenshot with the Vidtk demo
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1065
@@ -16,9 +16,14 @@ dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T08:15:07.528Z
-updated_at: 2026-12-04T08:24:52.712Z
+updated_at: 2026-12-04T08:30:48.049Z
 started_at: 2026-12-04T08:15:16.503Z
+closed_at: 2026-12-04T08:30:48.048Z
+close_reason: "README screenshot replaced and linked Vidtk credit added in #1065 at d8825b9f2. All 21 hosted checks passed. Verified GitHub rendering, six scenario checks, four public asset digests, and full MP4 decoding. A fresh release-build recording remains tracked in mb-3fy1."
+resolution: null
+duplicate_of: null
 ---
 Use the verified Vidtk video in place of the main README screenshot, with a caption linking to jlevy/vidtk. Verify the release assets and check the current Vidtk workflow.
 
