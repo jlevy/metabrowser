@@ -386,7 +386,7 @@ def _text_blocks(value: object) -> str:
 class Presentation:
     kind: str
     role: str | None = None
-    title: str | None = None
+    heading: str | None = None
     text: str | None = None
     tool: str | None = None
     child_ids: tuple[str, ...] = ()
@@ -409,19 +409,19 @@ def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
     if item_type == "reasoning":
         return Presentation(
             "thinking",
-            title="Reasoning summary",
+            heading="Reasoning summary",
             text=_text_blocks(
                 item.get("summary_text") or item.get("summaryText") or item.get("summary")
             ),
         )
     if item_type in ("contextcompaction", "compaction"):
-        return Presentation("context", title="Context compacted")
+        return Presentation("context", heading="Context compacted")
     if item_type == "subagentactivity":
         identifier = as_str(item.get("agent_thread_id") or item.get("agentThreadId"))
         action = as_str(item.get("kind"))
         return Presentation(
             "tool-result",
-            title="Subagent activity",
+            heading="Subagent activity",
             text=action,
             child_ids=(identifier,) if identifier else (),
             spawn=action == "spawned",
@@ -442,7 +442,7 @@ def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
         )
         return Presentation(
             "tool-result",
-            title=tool,
+            heading=tool,
             tool=tool,
             text=_body(item.get("prompt")),
             child_ids=ids,
@@ -469,8 +469,8 @@ def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
             or item.get("command")
             or item.get("arguments")
         )
-        return Presentation("tool-result", title=tool, text=_body(details), tool=tool)
-    return Presentation("context", title=reported_type or as_str(item.get("type")))
+        return Presentation("tool-result", heading=tool, text=_body(details), tool=tool)
+    return Presentation("context", heading=reported_type or as_str(item.get("type")))
 
 
 def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentation, ...]:
@@ -497,12 +497,14 @@ def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentati
             return (_item(payload, None),)
         if subtype.endswith("_call_output"):
             return (
-                Presentation("tool-result", title="Tool output", text=_body(payload.get("output"))),
+                Presentation(
+                    "tool-result", heading="Tool output", text=_body(payload.get("output"))
+                ),
             )
         if subtype.endswith("_call"):
             tool = as_str(payload.get("name")) or subtype
             details = payload.get("arguments") or payload.get("input") or payload.get("action")
-            return (Presentation("tool-call", title=tool, text=_body(details), tool=tool),)
+            return (Presentation("tool-call", heading=tool, text=_body(details), tool=tool),)
     if raw_type == "event_msg":
         if subtype == "item_completed" and (item := as_dict(payload.get("item"))) is not None:
             return (_item(item, None),)
@@ -513,17 +515,17 @@ def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentati
             return (
                 Presentation(
                     "error",
-                    title=subtype,
+                    heading=subtype,
                     text=_body(payload.get("message") or payload.get("reason")),
                 ),
             )
         if subtype in ("agent_reasoning", "agent_reasoning_section_break"):
             return ()
     if raw_type == "compacted" or subtype == "context_compacted":
-        return (Presentation("context", title="Context compacted"),)
+        return (Presentation("context", heading="Context compacted"),)
     if raw_type == "token_usage_record" or subtype == "token_count":
-        return (Presentation("metering", title="Recorded usage"),)
-    return (Presentation("context", title=subtype or raw_type),)
+        return (Presentation("metering", heading="Recorded usage"),)
+    return (Presentation("context", heading=subtype or raw_type),)
 
 
 def _claude(
@@ -534,7 +536,7 @@ def _claude(
         return ()
     raw_type = as_str(record.get("type"))
     if raw_type not in ("user", "assistant"):
-        return (Presentation("context", title=as_str(record.get("subtype")) or raw_type),)
+        return (Presentation("context", heading=as_str(record.get("subtype")) or raw_type),)
     message = as_dict(record.get("message")) or {}
     content = message.get("content")
     if isinstance(content, str):
@@ -547,12 +549,12 @@ def _claude(
             views.append(_message(raw_type, as_str(block.get("text")) or ""))
         elif block_type == "thinking":
             views.append(
-                Presentation("thinking", title="Reasoning", text=as_str(block.get("thinking")))
+                Presentation("thinking", heading="Reasoning", text=as_str(block.get("thinking")))
             )
         elif block_type == "tool_use":
             tool = as_str(block.get("name"))
             views.append(
-                Presentation("tool-call", title=tool, text=_body(block.get("input")), tool=tool)
+                Presentation("tool-call", heading=tool, text=_body(block.get("input")), tool=tool)
             )
         elif block_type in ("tool_result", "server_tool_result"):
             result = as_dict(record.get("toolUseResult")) or {}
@@ -567,7 +569,7 @@ def _claude(
             views.append(
                 Presentation(
                     "tool-result",
-                    title="Tool output",
+                    heading="Tool output",
                     text=_body(block.get("content")),
                     child_ids=(child_id,) if child_id else (),
                 )
@@ -585,7 +587,7 @@ def project_rows(
         raw, omitted = _decode(record)
         raw_size = len(record.raw.encode() if isinstance(record.raw, str) else record.raw or b"")
         if raw is None:
-            views = (Presentation("unknown", title="Record unavailable"),)
+            views = (Presentation("unknown", heading="Record unavailable"),)
         elif session.agent == "codex":
             views = _codex(raw, record.item_type)
         else:
@@ -617,7 +619,7 @@ def project_rows(
                     "kind": view.kind,
                     "role": view.role,
                     "timestamp": timestamp,
-                    "title": view.title,
+                    "title": view.heading,
                     "text": view.text,
                     "tool_name": view.tool,
                     "locator": {
