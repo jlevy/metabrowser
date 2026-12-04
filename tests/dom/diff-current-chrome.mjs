@@ -1312,6 +1312,8 @@ try {
       barOffset: bar.left - box.left,
       source: !!source && source.getAttribute("aria-disabled") !== "true",
       sourceShown: !section.querySelector(".diff-file-body").hidden,
+      documentSurface: getComputedStyle(section.querySelector(".kpress"))
+        .getPropertyValue("--kpress-doc-surface-bg").trim(),
     };
   })()`);
   const railPaint = async () => {
@@ -1335,11 +1337,17 @@ try {
         [...context.getImageData(x, y, 1, 1).data]));
     })()`);
   };
+  const documentSurfaces = {};
   for (const theme of ["light", "dark"]) {
     await fresh();
-    await chrome.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    await chrome.evaluate(`(() => {
+      // applyThemeMode owns both attributes in the production shell.
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+      document.documentElement.dataset.kpressResolvedTheme = ${JSON.stringify(theme)};
+    })()`);
     await mount("long", DOCS, { comparison: addedFile, answer: addedAnswer });
     const initial = await rail();
+    documentSurfaces[theme] = initial.documentSurface;
     for (const show of ["diff", "current", "full"]) {
       await click("long", ".diff-show-control", show);
       for (const format of ["source", "rendered"]) {
@@ -1385,6 +1393,11 @@ try {
       JSON.stringify(collapsed),
     );
   }
+  check(
+    "both themes exercise distinct KPress document palettes",
+    documentSurfaces.light !== documentSurfaces.dark,
+    JSON.stringify(documentSurfaces),
+  );
   await chrome.send("Emulation.setEmulatedMedia", {
     features: [{ name: "forced-colors", value: "active" }],
   });

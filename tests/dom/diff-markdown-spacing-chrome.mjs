@@ -422,10 +422,16 @@ try {
   // The reading font moved the document's face, so the spacing held in both faces.
   check("the reading fonts set two faces", faces.serif !== faces.sans, JSON.stringify(faces));
   await chrome.evaluate(`(${TABLES})()`);
+  const headers = {};
   for (const theme of ["light", "dark"]) {
-    await chrome.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    await chrome.evaluate(`(() => {
+      // applyThemeMode owns both attributes in the production shell.
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+      document.documentElement.dataset.kpressResolvedTheme = ${JSON.stringify(theme)};
+    })()`);
     await chrome.evaluate(FRAME);
     const paint = await tablePaint(chrome);
+    headers[theme] = paint.document[0][0];
     const [neutral, added, removed] = paint.diff;
     const different = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
     for (const [index, label] of ["header", "plain row", "striped row"].entries()) {
@@ -467,6 +473,11 @@ try {
     );
     process.stderr.write(`${theme} table paint ${JSON.stringify(paint)}\n`);
   }
+  check(
+    "both themes paint distinct standalone KPress table headers",
+    JSON.stringify(headers.light) !== JSON.stringify(headers.dark),
+    JSON.stringify(headers),
+  );
 } finally {
   await chrome?.close();
   server.close();
