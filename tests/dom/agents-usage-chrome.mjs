@@ -146,7 +146,9 @@ async function inspectInitialLayout() {
   } finally {
     await chrome.evaluate("window.usageLayoutProbe.release()");
   }
-  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 15m")`);
+  // Test first paint as the live reading lands. inspectRangeLayout already
+  // waits for the historical charts to finish before checking their positions.
+  await chrome.waitFor(`Boolean(${meter}?.querySelector(".agents-meter-scale")?.textContent)`);
   layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
   assert.deepEqual(
     layouts.initial.settled,
