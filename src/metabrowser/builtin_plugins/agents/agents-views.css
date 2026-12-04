@@ -471,6 +471,7 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-reading span,
 .agents-meter-scale {
+  min-block-size: 1lh;
   color: var(--muted);
 }
 .agents-meter-reading span {
@@ -516,14 +517,7 @@ th[aria-sort="descending"] .agents-sort::after {
   background: var(--mb-distribution-track);
 }
 .agents-meter-bin:hover .agents-meter-fill {
-  filter: var(--viz-data-mark-hover-filter);
-  transform: scaleX(var(--viz-hover-grow));
-}
-.agents-meter-bin[data-overflow]::after {
-  content: "";
-  position: absolute;
-  inset: 1px 0 auto;
-  border-block-start: 2px dashed var(--text);
+  filter: brightness(var(--viz-bar-hover-ink));
 }
 .agents-meter-scale {
   font-size: var(--micro-font-size);
@@ -566,6 +560,7 @@ th[aria-sort="descending"] .agents-sort::after {
   align-items: baseline;
   gap: 2px 10px;
   min-inline-size: 0;
+  min-block-size: calc(2lh + 2px);
   overflow-wrap: anywhere;
 }
 .agents-meter-label,
@@ -604,6 +599,7 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-history-note {
   margin: 5px 0;
+  min-block-size: 1lh;
 }
 .agents-history-plots {
   display: grid;
@@ -620,6 +616,7 @@ th[aria-sort="descending"] .agents-sort::after {
 .agents-chart-anchor {
   position: absolute;
   inset-block: 0;
+  left: clamp(0px, var(--agents-chart-anchor-x, 0px), calc(100% - 1px));
   inline-size: 1px;
   pointer-events: none;
 }
@@ -629,6 +626,9 @@ th[aria-sort="descending"] .agents-sort::after {
   gap: 3px 12px;
   grid-column: 1 / -1;
   color: var(--muted);
+  align-content: start;
+  block-size: 1lh;
+  overflow-y: auto;
 }
 .agents-model-mark {
   display: inline-block;
@@ -642,6 +642,17 @@ th[aria-sort="descending"] .agents-sort::after {
   grid-column: 1 / -1;
 }
 @container (max-width: 400px) {
+  /* A 233px reading pane fits the rate summary on three lines and its three
+     model keys on separate rows. Keep the charts in place while ranges load. */
+  .agents-history-note {
+    min-block-size: 3lh;
+  }
+  .agents-history-legend {
+    block-size: calc(3lh + 6px);
+  }
+  .agents-meter-packet {
+    min-block-size: calc(6lh + 6px);
+  }
   .agents-history-plots {
     grid-template-columns: minmax(0, 1fr);
   }

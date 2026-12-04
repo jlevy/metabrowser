@@ -3,10 +3,10 @@
 const assert = require("node:assert/strict");
 
 async function run() {
-  const { createUsageState } = await import(
+  const { createUsageState, DEFAULT_HISTORY_RANGE } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-state.js"
   );
-  const { clockBins, packetParts } = await import(
+  const { clockBins, expandedCeiling, packetParts } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-model.js"
   );
   const requests = [];
@@ -40,21 +40,23 @@ async function run() {
     requests[index].resolve({ range: requests[index].params.range, now, bucket_seconds: 5 });
   const first = state.start();
   answer(0, 101);
+  await new Promise(setImmediate);
+  assert.equal(requests[1].params.range, DEFAULT_HISTORY_RANGE);
+  answer(1, 101);
   await first;
-  assert.equal(requests.length, 1, "the minute timeline shares the speedometer's response");
   state.toggle();
   assert.equal(timers.size, 0);
   state.choose("7d");
   state.choose("5m");
-  assert.ok(requests[1].signal.aborted);
-  answer(1, 999);
-  answer(2, 101);
+  assert.ok(requests[2].signal.aborted);
+  answer(2, 999);
+  answer(3, 101);
   await new Promise(setImmediate);
-  assert.equal(requests[2].params.now, 101, "a paused range holds the observation clock");
+  assert.equal(requests[3].params.now, 101, "a paused range holds the observation clock");
   state.toggle();
-  answer(3, 107);
-  await new Promise(setImmediate);
   answer(4, 107);
+  await new Promise(setImmediate);
+  answer(5, 107);
   await new Promise(setImmediate);
   state.choose("live");
   state.choose("live");
@@ -62,8 +64,8 @@ async function run() {
   const paintedBeforeDispose = [...painted];
   state.choose("30d");
   state.dispose();
-  assert.ok(requests[5].signal.aborted);
-  answer(5, 111);
+  assert.ok(requests[6].signal.aborted);
+  answer(6, 111);
   await new Promise(setImmediate);
   assert.deepEqual(painted, paintedBeforeDispose);
   assert.ok(!painted.some((line) => line.includes("999")));
@@ -87,6 +89,11 @@ async function run() {
     ],
   };
   const bins = clockBins(sample);
+  const ceilings = [10];
+  for (const peak of [7, 23, 2, 101, 0]) {
+    ceilings.push(expandedCeiling(ceilings.at(-1), peak));
+  }
+  assert.deepEqual(ceilings, [10, 10, 40, 40, 160, 160]);
   assert.equal(bins.length, 13);
   const parts = Object.fromEntries(
     ["responses", "input", "output"].map((metric) => {
@@ -106,6 +113,7 @@ async function run() {
         painted,
         window: [bins[0].start, bins.at(-1).start],
         emptyBins: bins.filter((b) => !b.responses).length,
+        ceilings,
         parts,
       },
       null,
