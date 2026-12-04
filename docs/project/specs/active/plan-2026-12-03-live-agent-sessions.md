@@ -229,8 +229,11 @@ ambiguity.
 | Input/output detail | Codex input already includes cached input. Claude input totals combine uncached input, cache reads and cache creation. Treat reasoning/thinking as a subset of output when supplied. Report missing fields and denominators. Totals must conserve known parts and keep unclassified remainder visible. |
 | Corrected or overlapping sources | Upsert by stable identity with revision and evidence priority. Retract the old contribution before applying its replacement. Multiple records of one response, duplicate history imports and replays leave aggregate totals invariant. Prescribe deterministic tie handling and flag conflicts for inspection. |
 
-Default Usage to the trailing 60 seconds across the selected home(s), with separate
-rates for responses metered, input tokens and output tokens.
+Show the Token speedometer in the default Agents overview when Metabrowser opens a Codex
+or Claude Code home.
+It starts with the trailing 60 seconds across the homes in scope, with separate rates
+for responses metered, input tokens and output tokens.
+Use the same query for historical Usage and per-session analysis.
 Show per-response segments in clock-aligned five-second bars with stable, labelled
 scales. The spike used ceilings of 10 responses, one million input tokens and 5,000
 output tokens per slot.
@@ -450,11 +453,12 @@ diagnostics and test evidence.
 - [ ] Extend Agents with versioned Claude/Codex observations, identity reconciliation, a
   cursor-paged turn model and exact source drill-down.
   Pin the route and CLI models.
-- [ ] Register Usage and Conversation as independent views, wire their links from the
-  existing surfaces, and deliver the chooser, scope, source/connection details, native
-  typography and disclosures, live meter, chat paging and pause/resume.
+- [ ] Put the live speedometer on the existing Agents overview and link to detailed
+  Usage. Keep Conversation on the session file.
+  Deliver the chooser, scope, connection details, native typography and disclosures, and
+  chat paging and pause/resume.
 - [ ] Release for supported sources with clearly stated recent coverage.
-  Retain existing defaults during this phase.
+  Retain the Agents overview as the default agent-home view.
   Require provider fixtures and a controlled live write-to-paint check for each
   supported provider.
 
@@ -475,7 +479,7 @@ diagnostics and test evidence.
 | Reader correctness and recovery | Synthetic sequenced writers exercise split UTF-8, CRLF, no final newline, malformed JSON, an oversized record, rotation, truncate/regrow, same-size rewrite, deletion/reappearance, hidden pages, restart, overflow and concurrent sources. Compare captured identities and order against a writer ledger. Require zero silent loss or duplicate delivery, or an explicitly delimited unrecoverable gap. |
 | Provider and ledger accounting | Golden fixtures for Claude multi-block messages and retries, Codex response/summary echoes and counter resets, resumed/copied segments, children, revisions, unknown models, absent breakdowns, compressed and database-only sources. Use two sibling homes with the same session ID to verify separate account totals and navigation. Compare historical totals and drill-down through the CLI and Usage for an observation older than 90 days. Exercise the chooser, indexed record and Back with the rollout absent. |
 | Terminal and plugin parity | Register every new route, persisted state and functional interaction with its `metab --api` golden or production-JavaScript browserless session. Load an independent sample adapter/renderer using only public contracts. Exercise plugin absence, data-hook errors, navigation, keyboard and disposal. Run the parity checker and `make verify` in the native checkout. |
-| Native UI and performance | Browser evidence in both themes, short and narrow panes, enlarged type, long names, large trees and child expansions. Assert computed text roles, icon orientation, single tooltip, native Markdown and virtualized Tree, keyboard disclosure, focus and scroll anchoring. Pin screenshots for the latest-model strip with its token-flow diagram, vertical tooltips, and matching Meter and chart headings. Golden-test selecting each segmented range and activating the single waveform/LIVE toggle by mouse and keyboard, including its pressed and disabled semantics. Check retained DOM size, frame time and hidden-tab work during bursts. |
+| Native UI and performance | Browser evidence in both themes, short and narrow panes, enlarged type, long names, large trees and child expansions. Assert computed text roles, icon orientation, single tooltip, native Markdown and virtualized Tree, keyboard disclosure, focus and scroll anchoring. Pin screenshots for the latest-model strip with its token-flow diagram, vertical tooltips, and matching Meter and chart headings. Golden-test selecting each segmented range and activating the shared lightning Live toggle by mouse and keyboard, including its pressed and disabled semantics. Check retained DOM size, frame time and hidden-tab work during bursts. |
 | Tail and live latency | Use one reproducible synthetic writer, filesystem and watch mode. Compare steady-state single-file output to GNU `tail -F`, multi-file fairness and resources to lnav or MultiTail, and big-file initial read to lnav or klogg. Measure writer-to-read, read-to-paint, observation lag, cold first paint, throughput, idle CPU, RSS, descriptors and bytes reread. Include a 30-minute steady run, a noisy writer beside a sparse one, and rotation/reconnect. Publish medians, p95 and worst run. |
 | Boundaries and privacy | Test served-root escapes, symlink swaps at reopen, unsafe links and Markdown, archived expansion limits, unrelated homes and account scopes, read-only/locked SQLite, unwritable cache, revoked child access and content-free observability. Test concurrent cache rebuild and removal while querying. |
 
@@ -490,10 +494,11 @@ Record benchmark version, workload and limits next to the constants they justify
 ## Rollout Plan
 
 Ship the follow reader/Tail first with CLI and plugin fixtures.
-Expose the two new agent views on eligible sources and link them from the existing
-views. Maintain one named source of truth per fact while migrating built-in consumers.
-Keep existing defaults until both providers qualify and ordinary folder, log, exported
-file and Git navigation pass.
+Expose the speedometer in the Agents overview, with links to detailed Usage and session
+Conversation. Maintain one named source of truth per fact while migrating built-in
+consumers.
+Qualify both providers and confirm ordinary folder, log, exported file and Git
+navigation before release.
 On an unsupported source the interface retains accessible historical views and names the
 unavailable capability.
 Switching off live projection or rebuilding the derived cache preserves original agent

@@ -136,7 +136,6 @@ def test_the_agents_views_in_chrome(tmp_path: Path, chrome_profile: Path) -> Non
             "sessions": 13 + BULK,
             "listed": listed,
             "reviews": reviews,
-            "codex": 7,
             "pageSize": _constant("session-list-state.js", "PAGE_SIZE"),
             "livePollMs": _constant("poller.js", "LIVE_POLL_MS"),
             "claude": f".claude/projects/-work-alpha/{synthetic.S1}.jsonl",

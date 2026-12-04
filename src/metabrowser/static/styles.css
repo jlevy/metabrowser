@@ -4306,10 +4306,8 @@ a.tab-btn {
                                         keep individual pill borders
      .chip-toggle                   a standalone boolean chip
 
-   The accent-versus-neutral fill is the only cue that separates
-   single- from multi-select before a click, so it is load-bearing:
-   it matches .menu-seg[aria-checked], which already means "one of
-   these" elsewhere in the app. */
+   The accent marks a selected single choice or a standalone toggle that is on.
+   The neutral inset frame distinguishes selections inside additive groups. */
 .chip {
   font: inherit;
   font-size: var(--ui-small-font-size);
@@ -4382,8 +4380,14 @@ a.tab-btn {
 .chip-group > .chip:hover {
   background: var(--hover-bg);
 }
-/* Single-select: accent fill, the .menu-seg[aria-checked] treatment. */
-.chip-group[data-select="one"] > .chip[aria-checked="true"] {
+/* Standalone toggles keep one shape and type weight in both states. */
+.chip-toggle {
+  background: var(--viz-surface-sunken);
+  font-weight: var(--weight-medium);
+}
+/* Single-choice groups and standalone toggles use the menu segment's accent fill. */
+.chip-group[data-select="one"] > .chip[aria-checked="true"],
+.chip-toggle[aria-pressed="true"] {
   background: var(--highlight-bg);
   color: var(--link);
   font-weight: var(--weight-medium);
@@ -4403,11 +4407,9 @@ a.tab-btn {
    them reads as several independent switches rather than one
    exclusive choice. The frame is doing real work — --hover-bg alone
    is nearly invisible on the light theme's white surface, and a
-   pressed toggle has to be unmistakable when several siblings are
-   also pressed. It also keeps the accent reserved for "one of
-   these", per the fill convention above. */
-.chip-group[data-select="many"] > .chip[aria-pressed="true"],
-.chip-toggle[aria-pressed="true"] {
+   pressed chip has to be unmistakable when several siblings are
+   also pressed. */
+.chip-group[data-select="many"] > .chip[aria-pressed="true"] {
   background: var(--hover-bg);
   color: var(--text);
   font-weight: var(--weight-medium);
@@ -4418,7 +4420,6 @@ a.tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: var(--weight-medium);
 }
 .chip-toggle-icon {
   display: inline-flex;

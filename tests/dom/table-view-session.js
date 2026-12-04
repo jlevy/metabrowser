@@ -310,6 +310,7 @@ function keyOf(route, params) {
 const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
   menus: shellSdk.menus,
+  filterControls: shellSdk.filterControls,
   fileTypeIcon: (path) => ({
     ...shellSdk.fileTypeIcon(path),
     style: `--fixture-file-color:${path}`,
@@ -940,7 +941,7 @@ function fileChanges(version, times = 1) {
 
 function pill(view) {
   const found = find(view.container, hasClass("table-live-pill"));
-  return found.hidden ? null : text(found);
+  return found.hidden ? null : { label: text(found), pressed: found.getAttribute("aria-pressed") };
 }
 
 function flashing(view) {
@@ -1032,6 +1033,10 @@ async function liveTable() {
   fileChanges("G4", 2);
   tick(LIVE_COALESCE);
   await settle();
+  assert.match(
+    find(view.container, hasClass("table-live-pill")).dataset.tipText,
+    /Paused · 2 changes/,
+  );
   step(
     "live: sorted, scrolled two rows down, a row focused, and paused: changes counted, not read",
     {
