@@ -70,7 +70,7 @@ inventory and navigation prerequisites.
 
 | Capability | Current State | Consequence |
 | --- | --- | --- |
-| Server inventory | The inventory engine’s Python provider asynchronously tracks up to 500,000 files (`INVENTORY_MAX_FILES`) with no depth limit and can snapshot `all-known` entries | A server provider can search filenames without another crawl |
+| Server inventory | The Python inventory provider discovers files asynchronously up to the effective [`inventory_max_files`](../../../reference-cli.md#global-settings) budget, without a depth limit, and can snapshot `all-known` entries | A server provider can search filenames without another crawl |
 | Initial browser inventory | `/api/events?scope=root-depth-2` replaces `FileStore` with entries through depth two | `FileStore` is a partial candidate source, not a complete filename catalog |
 | Lazy navigation | `/api/tree` returns the initial tree and lazy subtree responses; direct children are mounted in pages of 200 | Files encountered through navigation are known to the browser even though they are not added to `FileStore` |
 | Recent files | `/api/recent` returns up to 2,000 files from the all-known inventory into `recentBaseEntries` | Recent files are another useful bounded candidate source |
