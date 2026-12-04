@@ -15,7 +15,6 @@ import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
 
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 const server =
@@ -117,7 +116,7 @@ export function mountMeter(root, mb, folder, clock) {
       view.ceiling = expandedCeiling(view.ceiling, Math.max(...bins.map((bin) => bin[lane.key])));
       const unit = lane.key === "responses" ? "responses" : "tokens";
       value.textContent = pending ? "—" : count(answer.totals[lane.key]);
-      scale.textContent = `${intervalLabel(answer.bucket_seconds)} per bar · 0–${compact.format(view.ceiling)} ${unit}`;
+      scale.textContent = `${intervalLabel(answer.bucket_seconds)} per bar · 0–${mb.formatInteger(view.ceiling)} ${unit}`;
       scale.setAttribute(
         "aria-label",
         `${intervalLabel(answer.bucket_seconds)} per bar, scale 0 to ${count(view.ceiling)} ${unit}`,
@@ -219,7 +218,7 @@ export function mountMeter(root, mb, folder, clock) {
         '<span class="agents-meter-label">Latest response</span>' +
         `<div><strong>${model}</strong> · ${mb.escapeHtml(agentLabel(packet.agent))} · ${mb.ageLabelHtml(packet.at, { now: answer.now, tip: mb.formatTimestamp(packet.at) })}</div>` +
         `<div>${count(packet.input)} input · ${count(packet.output)} output</div>` +
-        `<div class="agents-muted agents-meter-subclasses">${[detail(packet.cached_input, "Cache read"), detail(packet.cache_write_input, "cache write"), detail(packet.reasoning_output, "reasoning")].join(" · ")}</div>`;
+        `<div class="agents-muted agents-meter-subclasses">${[detail(packet.cached_input, "Reused input"), detail(packet.cache_write_input, "input saved for reuse"), detail(packet.reasoning_output, "reasoning")].join(" · ")}</div>`;
     } else {
       last.textContent = pending
         ? "Looking for metered sessions…"

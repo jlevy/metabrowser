@@ -8,7 +8,6 @@ import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usag
 /** @typedef {import('./usage-model.js').Metric} Metric */
 
 const COLORS = ["info", "result", "thinking", "warning", "error", "info-soft", "success", "system"];
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const minute = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const second = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -267,7 +266,10 @@ export function mountHistory(host, mb) {
           : [
               `${count(row[lane.key])} ${lane.label.toLowerCase()}`,
               ...(lane.key === "input"
-                ? [detail("cached_input", "Cache read"), detail("cache_write_input", "Cache write")]
+                ? [
+                    detail("cached_input", "Reused input"),
+                    detail("cache_write_input", "Input saved for reuse"),
+                  ]
                 : [detail("reasoning_output", "Reasoning")]),
             ];
         mb.tooltip.show(
@@ -298,7 +300,7 @@ export function mountHistory(host, mb) {
           font,
           maxTicksLimit: 4,
           precision: 0,
-          callback: (/** @type {number} */ n) => compact.format(n),
+          callback: (/** @type {number} */ n) => mb.formatInteger(n),
         },
       };
       const chart = mb.chart(
