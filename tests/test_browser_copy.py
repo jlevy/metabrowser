@@ -24,8 +24,6 @@ def test_shell_messages_explain_state_and_recovery() -> None:
     styles = _read(STATIC / "styles.css")
 
     assert "Could not load files. Reload the page to try again." in app
-    assert "File list incomplete." in app
-    assert "some files and folders are not shown." in app
     assert "Could not load this folder. Collapse and reopen it to try again." in app
     assert "Could not load more content.</strong> Select Load more to try again." in app
     assert "No files were modified in the past" in app

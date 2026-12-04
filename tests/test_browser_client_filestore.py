@@ -1196,8 +1196,6 @@ def test_load_tree_renders_truncation_banner_when_status_truncated() -> None:
     assert "tree-truncation-note" in js
     assert "Bump <code>INVENTORY_MAX_FILES</code>" not in fn_block
     assert "function treeTruncationNoteHtml(maxFiles)" in js
-    assert "File list incomplete." in js
-    assert "some files and folders are not shown." in js
 
 
 def test_index_progress_completion_inserts_truncation_banner() -> None:

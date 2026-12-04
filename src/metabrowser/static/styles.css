@@ -2827,8 +2827,8 @@ html.theme-anim .menu {
 }
 
 /* Walker-truncation banner: shown only when /api/tree returns
-   tally_cache_status="truncated" (the BFS stopped at
-   INVENTORY_MAX_FILES). Finalized dirs still carry usable totals;
+   tally_cache_status="truncated" (discovery stopped at the effective
+   file limit). Finalized dirs still carry usable totals;
    this just tells the user the tree is partial. */
 .tree-truncation-note {
   margin: 4px var(--pane-header-padding-x) 8px;
