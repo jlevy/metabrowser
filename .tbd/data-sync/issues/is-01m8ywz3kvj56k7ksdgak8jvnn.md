@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 31
+version: 33
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -97,6 +97,15 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47316151949
     at: 2026-12-04T10:28:32.356Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/491b1ed959a74c6b4c8f3934b5b4295bb6e31225
+    at: 2026-12-04T10:46:52.393Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47318987045
+    at: 2026-12-04T10:46:52.394Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47319009552
+    at: 2026-12-04T10:46:52.394Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -111,7 +120,7 @@ child_order_hints:
 hold: blocked
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T10:28:32.356Z
+updated_at: 2026-12-04T10:46:52.394Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -141,3 +150,7 @@ Exact release verification completed. RELEASE_COMMIT=25a02d2eb705794bbd11a85ae4f
 The user explicitly requested autonomous completion of this release if the measured improvements are adequate and asked for no further confirmation. Focused PRs #1070, #1009, and #1065 are merged, with exact reviews/CI. #1070 passed full verify before merge. Final visible CLI notes and two corrections for red-main CI 47307422194 are in #1072 at 8373e54a098c95a0b17435fd6304692856d015f5, tree 3a7bde9a367bd536b62417c6a1b331c139470811. mb-d1tk keeps readiness assertions and handles only the documented checkout transient. mb-a9qz fixes the reproduced 30-second wait for a sought PR's row/focus when a continuation encounters a new list generation, with one replay per seek and deterministic bounded- and focus-behavior tests. The source CI trace lacks the response generation, and the exact local Chrome case subsequently passed before and after the fix.
 
 Final PR red-main CI 47311173197 and complete hosted make verify 47311277299 are underway. Follow current-main gate, independent engineering/performance reviews, and confirmed tree equality at the merge commit. Run preregistered exp-149 using that intended release commit and the public official 0.16.0 wheel. Prior experiment threshold and release hold remain intact until a complete qualifying comparison of the new candidate. There is no v0.17.0 publication yet.
+
+PR #1072 merged from 4bc77baf0969390d3f563547e54f2faa9d95bb6c after independent F/G/H follow-up, correctness and performance reviews passed, as did all Chrome tiers and exact red-main ci-ok in run 47316066089. The E1 disposition is 7408750041. Release candidate 491b1ed959a74c6b4c8f3934b5b4295bb6e31225 has exact tested tree b37f6a99ccdbc2f9323a8037f5b74bd40c0f6abf. Main CI 47318987045 and exact-tree hosted make verify 47316151949 are underway. Prepared notes pin the candidate commit, SHA-256 9644adcede274a8be1d1e457a5dec04cb7d1f61eea4381bf1299ded0f00711ce.
+
+Preregistered installed comparison exp-149, driver a10f35c95154adb455c31e7bbe1959807cb9198a and run 47319009552, is comparing that exact commit with the official published 0.16.0 wheel. It retains the previous tolerance and hard budgets. This is a new runtime candidate, leaving exp-147's hold and raw results intact. Publication remains gated on this comparison, the finished full gate, and exact main CI.
