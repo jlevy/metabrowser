@@ -4189,7 +4189,9 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         if os.name == "posix"
         and root is not None
         and native is not None
-        and root / native == target
+        and target.is_relative_to(root)
+        and target.relative_to(root).as_posix() == native
+        and canonical_inventory_path(native) == subpath
         and not artifact.is_compressed
         else None
     )
