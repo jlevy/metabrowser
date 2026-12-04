@@ -359,7 +359,7 @@ try {
     });
     await chrome.send("Page.navigate", { url: `${base}/view/` });
     await chrome.waitFor(
-      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent .agents-session-row")?.getBoundingClientRect().height)`,
+      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent")?.getBoundingClientRect().height)`,
     );
     layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
     await capture("layout-initial-pending");
