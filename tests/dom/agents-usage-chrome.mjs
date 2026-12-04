@@ -443,7 +443,35 @@ try {
       JSON.stringify(progress, null, 2),
     );
   }
+  for (const sample of progress) {
+    assert.deepEqual(sample.ys, progress[0].ys, "index progress moved the graphs or session lists");
+  }
   await capture("six-hour-backfill");
+  const activity = `${meter}.querySelector(".agents-turn-activity")`;
+  await chrome.waitFor(
+    `${activity}?.querySelector(".agents-turn-scale")?.textContent.includes("5 min per bar") &&
+    ${activity}.querySelector(".agents-turn-plot [role=listitem]")?.getBoundingClientRect().height > 0`,
+    45000,
+  );
+  const turnPlot = await chrome.evaluate(`(() => {
+    const section = ${activity};
+    const plot = section.querySelector(".agents-turn-plot");
+    const {height,width} = plot.getBoundingClientRect();
+    return {title: section.querySelector("h5").textContent, name: plot.getAttribute("aria-label"),
+      height, width, description: section.querySelector(".agents-turn-description").textContent,
+      scale: section.querySelector(".agents-turn-scale").textContent, bins:plot.childElementCount};
+  })()`);
+  assert.equal(turnPlot.title, "Active Codex sessions");
+  assert.match(turnPlot.name, /Codex sessions.*turn in flight/);
+  assert.ok(turnPlot.width > 0 && turnPlot.height > 0 && turnPlot.bins > 1);
+  if (process.env.METABROWSER_USAGE_SHOTS) {
+    await chrome.evaluate(`${activity}.scrollIntoView({block:"center"})`);
+    await capture("six-hour-turn-activity");
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "turn-activity.json"),
+      JSON.stringify(turnPlot, null, 2),
+    );
+  }
   const snapshot = await chrome.evaluate(
     `fetch("/api/plugin/agents/usage?folder=&range=7d&sync=1").then(r=>r.json())`,
   );

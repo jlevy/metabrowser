@@ -1,7 +1,9 @@
 // Turn occupancy uses observed start/finish intervals, independently of metered responses.
+
+import { createPoller, LIVE_POLL_MS } from "./poller.js";
 import { refusal } from "./support.js";
 import { intervalLabel, timeInterval } from "./usage-history.js";
-import { createPoller, LIVE_POLL_MS } from "./poller.js";
+import { expandedCeiling } from "./usage-model.js";
 
 /** @typedef {{start:number,end:number,peak:number,agent_seconds:number}} ActivityBucket */
 /** @typedef {{range:string,bucket_seconds:number,buckets:ActivityBucket[],coverage:{
@@ -25,6 +27,7 @@ export function mountTurnActivity(host, mb, folder, clock) {
   const detail = /** @type {HTMLElement} */ (host.querySelector(".agents-turn-description"));
   const plot = /** @type {HTMLElement} */ (host.querySelector(".agents-turn-plot"));
   const scale = /** @type {HTMLElement} */ (host.querySelector(".agents-turn-scale"));
+  /** @type {Map<string,number>} */
   const ceilings = new Map();
   /** @type {{range:string,now?:number}|undefined} */
   let query;
@@ -38,11 +41,12 @@ export function mountTurnActivity(host, mb, folder, clock) {
   /** @param {ActivityAnswer} answer */
   function paint(answer) {
     const peak = Math.max(0, ...answer.buckets.map((bucket) => bucket.peak));
-    let ceiling = ceilings.get(answer.range) ?? 4;
-    while (ceiling < peak) ceiling *= 2;
+    const ceiling = expandedCeiling(ceilings.get(answer.range) ?? 4, peak);
     ceilings.set(answer.range, ceiling);
     const key = JSON.stringify([answer.range, answer.buckets, answer.coverage]);
-    if (key === signature) return;
+    if (key === signature) {
+      return;
+    }
     signature = key;
     painted = true;
     detail.textContent = `Peak ${mb.formatInteger(peak)} · Recorded turns in flight${answer.coverage.partial ? " · Partial coverage" : ""}`;
@@ -84,16 +88,22 @@ export function mountTurnActivity(host, mb, folder, clock) {
 
   /** @param {AbortSignal} signal */
   async function read(signal) {
-    if (!enabled || !query || disposed) return;
+    if (!enabled || !query || disposed) {
+      return;
+    }
     try {
       const result = /** @type {ActivityAnswer} */ (
         /** @type {unknown} */ (
           await mb.fetchPluginData("agents", "turn-activity", { folder, ...query }, { signal })
         )
       );
-      if (signal.aborted || disposed) return;
+      if (signal.aborted || disposed) {
+        return;
+      }
       if (result.coverage.state === "indexing") {
-        if (!painted) detail.textContent = "Reading recorded turn activity…";
+        if (!painted) {
+          detail.textContent = "Reading recorded turn activity…";
+        }
         poll.start();
         return;
       }
@@ -104,8 +114,12 @@ export function mountTurnActivity(host, mb, folder, clock) {
       }
       paint(result);
     } catch (error) {
-      if (signal.aborted || disposed) return;
-      if (!painted) detail.textContent = refusal(error).message;
+      if (signal.aborted || disposed) {
+        return;
+      }
+      if (!painted) {
+        detail.textContent = refusal(error).message;
+      }
       poll.start();
     }
   }
@@ -123,7 +137,9 @@ export function mountTurnActivity(host, mb, folder, clock) {
     },
     /** @param {{range:string, now:number}} answer @param {boolean} following */
     show(answer, following) {
-      if (!enabled || disposed) return;
+      if (!enabled || disposed) {
+        return;
+      }
       const next = { range: answer.range, ...(following ? {} : { now: answer.now }) };
       if (
         query?.range === next.range &&
@@ -138,7 +154,9 @@ export function mountTurnActivity(host, mb, folder, clock) {
       first = new AbortController();
       const controller = first;
       void read(controller.signal).finally(() => {
-        if (first === controller) first = undefined;
+        if (first === controller) {
+          first = undefined;
+        }
       });
     },
     dispose() {

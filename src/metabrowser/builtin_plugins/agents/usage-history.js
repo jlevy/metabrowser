@@ -143,14 +143,16 @@ export function mountHistory(host, mb) {
       detail.push("Partial coverage.");
     }
     if (!indexing && coverage.oldest_response_at != null) {
-      detail.push(`Oldest response in range: ${mb.formatTimestamp(coverage.oldest_response_at)}.`);
+      detail.push(`Oldest: ${mb.formatTimestamp(coverage.oldest_response_at)}.`);
     }
     const message = detail.join(" ");
     if (progress.textContent !== message) {
       progress.textContent = message;
     }
     plots.setAttribute("aria-busy", String(indexing));
-    if (indexing && responses === 0 && charts.length) return;
+    if (indexing && responses === 0 && charts.length) {
+      return;
+    }
     note.textContent =
       discovering(usage) && !indexing
         ? "Looking for metered sessions…"
