@@ -12,11 +12,12 @@ current pair, computed as the ``stack`` route computes it (:mod:`.pull_stack`), 
 members' records and their ancestry, and an earlier pair that route answered while it is
 kept (:mod:`.pull_stack_retained`), since a stack's page keeps the comparison it drew.
 
-``GET github/pull-image`` serves one image at the head of an admitted pair, for the
+``GET github/pull-image`` serves one image at either side of an admitted pair, for the
 rendered Markdown of Changes: the pull envelope's ``image_route`` names the pair
-(:func:`.pull_route.image_route`), and the rendered diff adds ``path``. A document link in
-that Markdown is not this route's: it names the file's ``/view/`` address on the head,
-which the page keeps only while it shows that head (:meth:`Snapshot.reference`).
+(:func:`.pull_route.image_route`), and the rendered diff adds ``side`` and ``path``.
+A document link in that Markdown is not this route's: it names the file's ``/view/``
+address on the head, which the page keeps only while it shows that head
+(:meth:`Snapshot.reference`).
 
 Outcomes, each a JSON answer with a stable ``code``:
 
@@ -75,6 +76,7 @@ from metabrowser.view_routes import VIEW_ROUTE_PREFIX
 
 if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_stack import StackPair
+    from metabrowser.diff.markdown_projection import ReferenceSide
 
 # What an `<img>` in rendered Markdown shows. The formats the browser decodes as pictures
 # only: an SVG is a document, so a reference to one is dropped.
@@ -106,25 +108,27 @@ class Snapshot:
     store: str
     scope: Literal["pull", "stack"] = "pull"
 
-    def image_href(self, path: GitPath) -> str:
-        """The image route's address of *path* at the head."""
+    def image_href(self, path: GitPath, side: ReferenceSide) -> str:
+        """The image route's address of *path* at one side of the admitted pair."""
 
-        query = urlencode({"path": path.to_wire()})
+        query = urlencode({"side": side, "path": path.to_wire()})
         if self.scope == "stack":
             names = {"stack": self.number, "left": self.base, "right": self.head}
             return f"{IMAGE_ROUTE}?{urlencode({**names, 'store': self.store})}&{query}"
         return f"{image_route(self.number, self.base, self.head, store=self.store)}&{query}"
 
-    def reference(self, source: GitPath, href: str, image: bool) -> str | None:
-        """Rewrite an already sanitized, local reference of *source* into the head's tree.
+    def reference(self, source: GitPath, href: str, image: bool, side: ReferenceSide) -> str | None:
+        """Rewrite a sanitized reference from the document path on its own side.
 
-        An image becomes its address on the image route. A link becomes the file's
-        ``/view/`` address on the head, which is the same for every page: the page keeps it
-        only while it shows the head, where that address opens this file, and makes it
+        An image becomes its address on that side's image route. A new-side link becomes
+        the file's ``/view/`` address on the head, which is the same for every page: the
+        page keeps it only while it shows the head, where that address opens this file, and makes it
         plain text otherwise. ``None`` drops it: a reference that leaves the tree, a
         folder's (written with a trailing ``/``), or an image in a format
         :data:`_IMAGE_TYPES` does not name.
         """
+        if not image and side == "old":
+            return None
         try:
             url = urlsplit(href)
         except ValueError:
@@ -154,7 +158,7 @@ class Snapshot:
             return None
         path = GitPath(tuple(segments))
         if image:
-            return self.image_href(path) if _extension(path) in _IMAGE_TYPES else None
+            return self.image_href(path, side) if _extension(path) in _IMAGE_TYPES else None
         target = VIEW_ROUTE_PREFIX + path.to_wire()
         if url.fragment:
             target += fragment_link("#" + quote(url.fragment, safe="-%._~"))
@@ -368,7 +372,7 @@ def _error(code: str, message: str, status: int) -> JSONResponse:
 
 
 async def pull_image_handler(request: Request) -> Response:
-    """One image at the head of an admitted pair.
+    """One image at the selected side of an admitted pair.
 
     Every response leaves through here, so each carries :data:`_HEADERS` and no later
     return can forget them.
@@ -383,9 +387,13 @@ async def _respond(request: Request) -> Response:
     try:
         number, scope = requested_snapshot(params)
         base, head = params.get("left", ""), params.get("right", "")
+        side = params.get("side", "")
         if (
             not is_full_revision(base)
             or not is_full_revision(head)
+            or side not in {"old", "new"}
+            or len(params.getlist("side")) != 1
+            or len(params.getlist("path")) != 1
             or len(params.get("path", "")) > 8192
         ):
             raise ValueError
@@ -409,7 +417,7 @@ async def _respond(request: Request) -> Response:
             410,
         )
     try:
-        tree = await _open_tree(published, snapshot.head)
+        tree = await _open_tree(published, snapshot.base if side == "old" else snapshot.head)
         try:
             return await _image(tree, path)
         finally:

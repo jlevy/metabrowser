@@ -64,8 +64,24 @@ def test_the_child_protocol_answers_what_the_server_would_compute() -> None:
     assert ready == {"ready": True}
     decoded = worker_module._decode(answer)  # pyright: ignore[reportPrivateUsage]
     assert decoded == prepare_markdown_diff(old=OLD, new=NEW, patch=_patch(OLD, NEW), namespace="n")
-    bound = bind_markdown_diff(decoded, lambda href, _image: f"/snapshot/{href}")
+    bound = bind_markdown_diff(decoded, lambda href, _image, _side: f"/snapshot/{href}")
     assert 'href="/snapshot/new.md"' in bound["blocks"][-1]["html"]
+
+
+def test_image_sides_survive_the_worker_protocol_and_binding() -> None:
+    old, new = b"![Old](logo.png)\n", b"![New](logo.png)\n"
+    request = worker_module._encode(old, new, _patch(old, new), "images")  # pyright: ignore[reportPrivateUsage]
+    sink = io.BytesIO()
+    serve(io.BytesIO(worker_module._frame(request)), sink)  # pyright: ignore[reportPrivateUsage]
+    _, answer = _frames(sink.getvalue())
+    decoded = worker_module._decode(answer)  # pyright: ignore[reportPrivateUsage]
+    assert [(reference.href, reference.side) for reference in decoded.references] == [
+        ("logo.png", "old"),
+        ("logo.png", "new"),
+    ]
+    bound = bind_markdown_diff(decoded, lambda href, _image, side: f"/snapshot/{side}/{href}")
+    assert 'src="/snapshot/old/logo.png"' in bound["blocks"][0]["html"]
+    assert 'src="/snapshot/new/logo.png"' in bound["blocks"][1]["html"]
 
 
 def test_a_thread_worker_and_a_single_request_never_start_a_child() -> None:

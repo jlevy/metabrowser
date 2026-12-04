@@ -764,7 +764,7 @@
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 5.</p>", "source_only": false},
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 6.</p>", "source_only": false},
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 7.</p>", "source_only": false},
-          {"kind": "context", "side": "new", "html": "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;side=new&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">", "source_only": false},
           {"kind": "removed", "side": "old", "html": "<p>The <del>old</del> closing line.</p>", "source_only": false},
           {"kind": "added", "side": "new", "html": "<p>The <ins>new</ins> closing line.</p>", "source_only": false}
         ],
@@ -824,7 +824,7 @@
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 5.</p>", "source_only": false},
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 6.</p>", "source_only": false},
           {"kind": "context", "side": "new", "html": "<p>Unchanged paragraph 7.</p>", "source_only": false},
-          {"kind": "context", "side": "new", "html": "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;side=new&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">", "source_only": false},
           {"kind": "removed", "side": "old", "html": "<p>The <del>old</del> closing line.</p>", "source_only": false},
           {"kind": "added", "side": "new", "html": "<p>The <ins>new</ins> closing line.</p>", "source_only": false}
         ],
@@ -1100,7 +1100,7 @@
     "<p>Unchanged paragraph 5.</p>": [{"tag": "p", "attrs": [], "children": ["Unchanged paragraph 5."]}],
     "<p>Unchanged paragraph 6.</p>": [{"tag": "p", "attrs": [], "children": ["Unchanged paragraph 6."]}],
     "<p>Unchanged paragraph 7.</p>": [{"tag": "p", "attrs": [], "children": ["Unchanged paragraph 7."]}],
-    "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">": [{"tag": "img", "attrs": [["loading", "lazy"], ["src", "/api/plugin/github/pull-image?number=7&left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&store=0123456789abcdef&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc"], ["alt", "Diagram"]], "children": []}],
+    "<img loading=\"lazy\" src=\"/api/plugin/github/pull-image?number=7&amp;left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&amp;store=0123456789abcdef&amp;side=new&amp;path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc\" alt=\"Diagram\">": [{"tag": "img", "attrs": [["loading", "lazy"], ["src", "/api/plugin/github/pull-image?number=7&left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&store=0123456789abcdef&side=new&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc"], ["alt", "Diagram"]], "children": []}],
     "<p>The <del>old</del> closing line.</p>": [{"tag": "p", "attrs": [], "children": ["The ", {"tag": "del", "attrs": [], "children": ["old"]}, " closing line."]}],
     "<p>The <ins>new</ins> closing line.</p>": [{"tag": "p", "attrs": [], "children": ["The ", {"tag": "ins", "attrs": [], "children": ["new"]}, " closing line."]}],
     "<p align=\"center\"><img loading=\"lazy\" referrerpolicy=\"no-referrer\" src=\"https://example.com/logo.png\" width=\"64\"></p>": [{"tag": "p", "attrs": [["align", "center"]], "children": [{"tag": "img", "attrs": [["loading", "lazy"], ["referrerpolicy", "no-referrer"], ["src", "https://example.com/logo.png"], ["width", "64"]], "children": []}]}],

@@ -21,10 +21,10 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA
 status: 415
 {
   "code": "unsupported_image",
@@ -34,12 +34,12 @@ status: 415
 selection: pull_request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA
+api: /api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA
 status: 410
 {
   "code": "snapshot_expired",
@@ -49,12 +49,12 @@ status: 410
 selection: pull_request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 410
+Error: /api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 410
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path='
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path='
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=
 status: 400
 {
   "code": "invalid_image",
@@ -64,12 +64,42 @@ status: 400
 selection: pull_request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path= returned HTTP 400
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path= returned HTTP 400
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YWJzZW50LnBuZw'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=head&path=g1-c3Jj/g1-YXBwLnR4dA'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YWJzZW50LnBuZw
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=head&path=g1-c3Jj/g1-YXBwLnR4dA
+status: 400
+{
+  "code": "invalid_image",
+  "message": "This image address is invalid."
+}
+--- stderr ---
+selection: pull_request
+pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
+pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=head&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 400
+--- gh ---
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA'
+exit: 1
+--- stdout ---
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA
+status: 400
+{
+  "code": "invalid_image",
+  "message": "This image address is invalid."
+}
+--- stderr ---
+selection: pull_request
+pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
+pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 400
+--- gh ---
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YWJzZW50LnBuZw'
+exit: 1
+--- stdout ---
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YWJzZW50LnBuZw
 status: 404
 {
   "code": "file_not_found",
@@ -79,12 +109,12 @@ status: 404
 selection: pull_request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YWJzZW50LnBuZw returned HTTP 404
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YWJzZW50LnBuZw returned HTTP 404
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj
 status: 404
 {
   "code": "not_a_file",
@@ -94,7 +124,7 @@ status: 404
 selection: pull_request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj returned HTTP 404
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj returned HTTP 404
 --- gh ---
 # sources/<SLUG>/pulls/7.snapshots.json
 [{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"}]
@@ -605,10 +635,10 @@ gh api graphql status number=7 cursor=start
 # sources/<SLUG>/pulls/7.snapshots.json
 [{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"},{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"de22d10b6b8d1dd5f87861fb532b0ab66af5f408"}]
 
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&path=g1-bG9nby5wbmc'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=new&path=g1-bG9nby5wbmc'
 exit: 0
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&path=g1-bG9nby5wbmc
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=new&path=g1-bG9nby5wbmc
 status: 200
 logo bytes
 
@@ -617,25 +647,10 @@ selection: pull_request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA'
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=old&path=g1-bG9nby5wbmc'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA
-status: 415
-{
-  "code": "unsupported_image",
-  "message": "This image cannot be displayed."
-}
---- stderr ---
-selection: pull_request
-pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
-pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
---- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-bG9nby5wbmc'
-exit: 1
---- stdout ---
-api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-bG9nby5wbmc
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=old&path=g1-bG9nby5wbmc
 status: 404
 {
   "code": "file_not_found",
@@ -645,5 +660,35 @@ status: 404
 selection: pull_request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
-Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-bG9nby5wbmc returned HTTP 404
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=old&path=g1-bG9nby5wbmc returned HTTP 404
+--- gh ---
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA'
+exit: 1
+--- stdout ---
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA
+status: 415
+{
+  "code": "unsupported_image",
+  "message": "This image cannot be displayed."
+}
+--- stderr ---
+selection: pull_request
+pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
+pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
+--- gh ---
+# metab <PATH>/pull/7 --api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-bG9nby5wbmc'
+exit: 1
+--- stdout ---
+api: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-bG9nby5wbmc
+status: 404
+{
+  "code": "file_not_found",
+  "message": "This file is absent at this revision."
+}
+--- stderr ---
+selection: pull_request
+pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
+pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
+Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-bG9nby5wbmc returned HTTP 404
 --- gh ---

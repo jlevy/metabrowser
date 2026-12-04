@@ -174,7 +174,8 @@ _INFO = "metabrowser_info"
 # Built once: the same core and plugins KPress's parse_markdown builds per call.
 _KPRESS = _markdown_it(trust_mode="sanitized", diagrams="mermaid", math="off")
 _KPRESS.options["maxNesting"] = _MAX_NESTING
-_RewriteLocal = Callable[[str, bool], str | None]
+type ReferenceSide = Literal["old", "new"]
+_RewriteLocal = Callable[[str, bool, ReferenceSide], str | None]
 
 # ── Footnotes, each where its source is ─────────────────────────
 
@@ -393,10 +394,11 @@ class MarkdownDiffProjection(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class LocalReference:
-    """A live-side destination inside the repository, bound by the caller."""
+    """A destination inside one side's repository tree, bound by the caller."""
 
     href: str
     image: bool
+    side: ReferenceSide
     # For an image, its tag with ``\\0src\\0`` for the bound address, and its alt text.
     template: str = ""
     fallback: str = ""
@@ -564,7 +566,7 @@ class _Block:
     # Comments, attribute syntax, a title, or a fence info string that is not exactly one
     # language name (_FENCE_LANGUAGES): content of this block that no render shows at all.
     concealed: bool
-    # An image's alt text, which the added side hides under the image it shows.
+    # An image's alt text, hidden under the image on either side.
     alt: bool
     # Each link's or image's rendered label and destination, in order.
     links: tuple[tuple[str, str], ...]
@@ -849,8 +851,7 @@ def _hidden(tokens: Sequence[Token]) -> _Hidden:
                     )
             if member.type == "image":
                 found.append(("alt", member.content))
-                # Under an image the page shows, its alt text is shown nowhere; a removed
-                # image is shown as its alt text.
+                # Under an image the page shows, its alt text is shown nowhere.
                 alt |= bool(member.content.strip())
                 links.append((" ".join(member.content.split()), attrs.get("src", "")))
             elif member.type == "link_open":
@@ -1734,7 +1735,7 @@ def _html(
     changed: bool,
     references: list[LocalReference],
 ) -> str:
-    """Serialize a block; a live local destination becomes a numbered placeholder.
+    """Serialize a block; a local destination becomes a side-bound placeholder.
 
     A `<details>` in a *changed* block, removed or added, is written open, so the marks
     inside it show without a reader opening each side's to compare them. KPress's
@@ -1752,9 +1753,8 @@ def _html(
     if not node.tag:
         return inner()
     alt = escape(dict(node.attrs).get("alt") or "image", quote=False)
-    if removed and node.tag == "img":
-        return alt
     tag = "span" if removed and node.tag == "a" else node.tag
+    side: ReferenceSide = "old" if removed else "new"
     attrs: list[str] = []
     local_image = ""
     for name, value in node.attrs:
@@ -1772,7 +1772,7 @@ def _html(
                 local_image = value
                 attrs.append(f' {name}="{_SOURCE_MARK}"')
             else:
-                references.append(LocalReference(value, image=False))
+                references.append(LocalReference(value, image=False, side=side))
                 attrs.append(f"\x00{len(references) - 1}\x00")
             continue
         attrs.append(f' {name}="{escape(value)}"')
@@ -1780,7 +1780,7 @@ def _html(
         attrs.append(" open")
     start = f"<{tag}{''.join(attrs)}>"
     if local_image:
-        references.append(LocalReference(local_image, True, start, alt))
+        references.append(LocalReference(local_image, True, side, start, alt))
         return f"\x00{len(references) - 1}\x00"
     if tag in _VOID:
         return start
@@ -2089,12 +2089,10 @@ class _Projector:
                 self.notice = True
         else:
             # An added link shows its destination on hover; a comment, attribute syntax,
-            # a title, an added image's alt text, or a label whose link moved elsewhere
+            # a title, an image's alt text, or a label whose link moved elsewhere
             # in the document does not show.
-            source_only = (
-                any(block.concealed for block in old)
-                or any(block.concealed or block.alt for block in new)
-                or any(label in self.rebound for block in (*old, *new) for label, _ in block.links)
+            source_only = any(block.concealed or block.alt for block in (*old, *new)) or any(
+                label in self.rebound for block in (*old, *new) for label, _ in block.links
             )
         self.consume(old, new)
         for index, block in enumerate(old):
@@ -2401,7 +2399,7 @@ def prepare_markdown_diff(
     namespace: str,
     stoppable: bool = False,
 ) -> PreparedMarkdownDiff:
-    """The projection with its live local destinations still unbound.
+    """The projection with its side-bound local destinations still unbound.
 
     It holds only plain data, so a worker process can compute it and the server bind it.
     *stoppable* says the caller stops this run at a deadline, as the Markdown child's
@@ -2419,11 +2417,15 @@ def prepare_markdown_diff(
 def bind_markdown_diff(
     prepared: PreparedMarkdownDiff, rewrite_local: _RewriteLocal | None
 ) -> MarkdownDiffProjection:
-    """Bind each live local destination; one *rewrite_local* refuses goes inert."""
+    """Bind each side's local destinations; one *rewrite_local* refuses goes inert."""
 
     def bound(match: re.Match[str]) -> str:
         reference = prepared.references[int(match.group(1))]
-        target = None if rewrite_local is None else rewrite_local(reference.href, reference.image)
+        target = (
+            None
+            if rewrite_local is None
+            else rewrite_local(reference.href, reference.image, reference.side)
+        )
         if reference.image:
             if target is None:
                 return reference.fallback

@@ -390,7 +390,7 @@ const HEAD_LINK = /^\/view\/g1-[\w-]+(?:\/g1-[\w-]+)*(?:#[\w%.~-]+)?$/;
  * address each keeps:
  *
  * - an image, on the comparison's own image route, which the server completes with the
- *   path of an image at the head in the Git path codec's wire form;
+ *   side and path of an image in the Git path codec's wire form;
  * - a link to a file of the head, at its `/view/` address while *linksOpen* says the page
  *   shows that head, and otherwise at *headFile*'s, that file at the head on github.com.
  *   Anywhere else the `/view/` address would open the same path at another commit, and a
@@ -420,7 +420,9 @@ export function markdownTargets(imageRoute, linksOpen, headFile = () => null) {
       return null;
     }
     const query = new URLSearchParams(value.slice(images.length + 1));
-    return [...query.keys()].join() === "path" && GIT_PATH.test(query.get("path") ?? "")
+    return [...query.keys()].join() === "side,path" &&
+      (query.get("side") === "old" || query.get("side") === "new") &&
+      GIT_PATH.test(query.get("path") ?? "")
       ? value
       : null;
   };

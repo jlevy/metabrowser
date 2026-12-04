@@ -132,7 +132,9 @@ def _projection(old: bytes | None, new: bytes | None, path: str) -> dict[str, An
                 new=new,
                 patch=_patch(old, new),
                 namespace=f"comparison/{path}",
-                rewrite_local=lambda href, image: _SNAPSHOT.reference(source, href, image),
+                rewrite_local=lambda href, image, side: _SNAPSHOT.reference(
+                    source, href, image, side
+                ),
                 stoppable=stoppable,
             )
         )

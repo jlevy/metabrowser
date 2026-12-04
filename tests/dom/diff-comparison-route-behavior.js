@@ -193,7 +193,7 @@ async function main() {
   // An image of the head opens on the comparison's image route; a link to a file of the
   // head opens only while the page shows that head, which a page with no pin never does, and
   // a page with no GitHub repository has no github.com address for it either.
-  const target = `${image_route}&path=g1-UkVBRE1FLm1k`;
+  const target = `${image_route}&side=new&path=g1-UkVBRE1FLm1k`;
   assert.equal(mounted.options.markdownTargets(target, true), target);
   assert.equal(mounted.options.markdownTargets(target, false), null);
   assert.equal(mounted.options.markdownTargets("/view/g1-UkVBRE1FLm1k", false), null);

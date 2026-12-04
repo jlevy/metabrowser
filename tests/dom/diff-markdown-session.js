@@ -1050,14 +1050,31 @@ async function main() {
       [
         ["/view/g1-ZG9jcw/g1-c2V0dXAubWQ", false],
         ["/view/g1-ZG9jcw/g1-c2V0dXAubWQ#user-content-setup", false],
+        [`${route}&side=old&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, true],
+        [`${route}&side=new&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, true],
+        [`${route}&side=new&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, false],
         [`${route}&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, true],
-        [`${route}&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, false],
         [`${route}&side=head&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, true],
+        [`${route}&side=new&side=old&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`, true],
+        [`${route}&side=new&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc&path=g1-eA`, true],
+        [`${route}&side=new&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc&extra=1`, true],
         [route.replace("left=a", "left=0"), true],
         ["/api/tree?path=docs", false],
       ].map(([href, image]) => [`${image ? "image" : "link"} ${href}`, isTarget(href, image)]),
     ),
   };
+  for (const side of ["old", "new"]) {
+    const address = `${route}&side=${side}&path=g1-ZG9jcw%2Fg1-ZGlhZ3JhbS5wbmc`;
+    assert(isTarget(address, true) === address, `the admitted ${side} image stays bound`);
+    assert(
+      isTarget(address.replace(route, route.replace("left=a", "left=0")), true) === null,
+      "an image cannot substitute another pair",
+    );
+  }
+  assert(
+    Object.values(links.opens).filter((value) => value !== null).length === 4,
+    "only two document links and the two exact image sides are admitted",
+  );
   // A block whose links name a file and a folder on the pull request's branch on github.com,
   // drawn on each page as a file's body draws one (`build` in diff-markdown.js): through the
   // production sanitizer and then the page's resolver. Only the page that shows the head

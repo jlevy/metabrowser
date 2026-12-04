@@ -494,7 +494,7 @@ async function main() {
     () => showsHead,
     (href) => (href.startsWith(link) ? onGithub : null),
   );
-  const image = `${route}&path=g1-ZG9jcw%2Fg1-UkVBRE1FLm1k`;
+  const image = `${route}&side=new&path=g1-ZG9jcw%2Fg1-UkVBRE1FLm1k`;
   const link = "/view/g1-ZG9jcw/g1-UkVBRE1FLm1k";
   assert.equal(isTarget(image, true), image);
   assert.equal(isTarget(image, false), null, "an image's address is no link");
