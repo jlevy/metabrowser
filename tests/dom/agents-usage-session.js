@@ -198,6 +198,7 @@ async function run() {
   let visible = true;
   const listeners = new Set();
   const historyFailures = [];
+  const historyLoading = [];
   async function tick() {
     assert.equal(timers.size, 1);
     const [timer] = timers;
@@ -229,8 +230,10 @@ async function run() {
       chosen: (range) => states.push(range),
       bucketChosen: (bucket) => states.push(`bar interval ${bucket}`),
       error: () => assert.fail("unexpected route failure"),
-      historyStatus: (message, preserveCharts = false) => {
-        if (message !== "Reading model history…") {
+      historyStatus: (message, preserveCharts = false, reading = false) => {
+        if (reading) {
+          historyLoading.push(message);
+        } else {
           historyFailures.push({ message, preserveCharts });
         }
       },
@@ -307,7 +310,24 @@ async function run() {
   answer(heldRead, 107);
   await new Promise(setImmediate);
   assert.equal(painted.at(-1), "meter 110", "an older held reply cannot repaint the live meter");
+  state.chooseBucket("30s");
+  const advancingRead = latestRequest();
   state.toggle();
+  assert.ok(requests[advancingRead].signal.aborted, "pausing cancels the advancing clock");
+  assert.deepEqual(
+    requests.at(-1).params,
+    {
+      folder: "both",
+      range: "live",
+      bucket: "30s",
+      now: 110,
+    },
+    "pausing while an interval loads finishes that selection using the held clock",
+  );
+  answer(latestRequest(), 110);
+  answer(advancingRead, 114);
+  await new Promise(setImmediate);
+  assert.equal(painted.at(-1), "meter 110");
   state.choose("6h");
   answer(latestRequest(), 110, "indexing");
   await new Promise(setImmediate);
@@ -435,6 +455,7 @@ async function run() {
         requests: requests.map(({ params, signal }) => ({ ...params, cancelled: signal.aborted })),
         painted,
         historyFailures,
+        historyLoading,
         window: [bins[0].start, bins.at(-1).start],
         emptyBins: bins.filter((b) => !b.responses).length,
         ceilings,

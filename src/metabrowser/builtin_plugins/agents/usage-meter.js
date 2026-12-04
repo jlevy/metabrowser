@@ -10,6 +10,7 @@ import {
   DEFAULT_LIVE_BUCKET,
   discovering,
   groupKey,
+  historyRangeLabel,
   LIVE_BUCKETS,
   METER_CEILINGS,
   meterCeilings,
@@ -22,6 +23,10 @@ import {
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
+
+const SLOT_SLIDE_MS = 320;
+const PART_REVEAL_MS = 180;
+const PART_STAGGER_SPAN_MS = 200;
 
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
@@ -125,6 +130,7 @@ export function mountMeter(root, mb, folder, clock) {
   let coverageKey = "";
 
   let plottedSeconds = 0;
+  let hadLiveData = false;
   let ceilings = { ...METER_CEILINGS };
   const recorded = "A request counts when its response is recorded in the session log.";
   lanes.innerHTML =
@@ -172,8 +178,9 @@ export function mountMeter(root, mb, folder, clock) {
 
   /** @param {HTMLElement} fill @param {import('./usage-model.js').Bucket} bin
    * @param {import('./usage-model.js').Metric} key @param {number} ceiling
-   * @param {ReturnType<typeof modelTones.assign>} tones */
-  function paintParts(fill, bin, key, ceiling, tones) {
+   * @param {ReturnType<typeof modelTones.assign>} tones
+   * @param {number|null} revealDelay */
+  function paintParts(fill, bin, key, ceiling, tones, revealDelay) {
     const parts = packetParts(bin, key);
     const signature = JSON.stringify(parts);
     fill.dataset.ceiling = String(ceiling);
@@ -182,10 +189,27 @@ export function mountMeter(root, mb, folder, clock) {
       return;
     }
     fill.dataset.parts = signature;
-    fill.replaceChildren();
-    for (const { amount, group, combined } of parts) {
-      const part = doc.createElement("i");
+    const previous = new Map(
+      [...fill.querySelectorAll("i[data-part-key]")]
+        .filter((node) => node instanceof HTMLElement)
+        .map((node) => [node.dataset.partKey, node]),
+    );
+    // Packet observations have a timestamp and model. Preserve their order even when
+    // more than one shares that timestamp, or a poll discovers an older packet late.
+    /** @type {Map<string, number>} */
+    const occurrences = new Map();
+    /** @type {Array<{node:HTMLElement,at:number}>} */
+    const arrivals = [];
+    const marks = parts.map(({ amount, group, combined, at }) => {
+      const owner = group ? groupKey(group) : null;
+      const identity = JSON.stringify([at, owner]);
+      const occurrence = occurrences.get(identity) ?? 0;
+      occurrences.set(identity, occurrence + 1);
+      const id = `${identity}:${occurrence}`;
+      const existing = previous.get(id);
+      const part = existing ?? doc.createElement("i");
       part.className = "agents-meter-segment";
+      part.dataset.partKey = id;
       part.style.flexGrow = String(amount);
       part.dataset.combined = String(combined);
       if (group) {
@@ -194,16 +218,36 @@ export function mountMeter(root, mb, folder, clock) {
       }
       paintUsageTone(
         part,
-        key === "responses" || !group ? null : (tones.get(groupKey(group)) ?? null),
+        key === "responses" || owner === null ? null : (tones.get(owner) ?? null),
       );
-      fill.append(part);
+      if (!existing && at !== undefined) {
+        arrivals.push({ node: part, at });
+      }
+      return part;
+    });
+    fill.replaceChildren(...marks);
+    if (revealDelay !== null) {
+      const stagger = Math.min(60, PART_STAGGER_SPAN_MS / Math.max(1, arrivals.length));
+      for (const [index, { node }] of arrivals.sort((a, b) => a.at - b.at).entries()) {
+        node.animate([{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], {
+          delay: revealDelay + index * stagger,
+          duration: PART_REVEAL_MS,
+          easing: "ease-out",
+          fill: "backwards",
+        });
+      }
     }
   }
 
   /** @param {Usage} answer */
   function paintLive(answer) {
     const pending = discovering(answer);
-    const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motion =
+      hadLiveData &&
+      !pending &&
+      following &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    hadLiveData = !pending;
     const bins = clockBins(answer);
     if (plottedSeconds !== answer.bucket_seconds) {
       plottedSeconds = answer.bucket_seconds;
@@ -219,7 +263,8 @@ export function mountMeter(root, mb, folder, clock) {
     ceilings = meterCeilings(ceilings, bins);
     const minutes = (answer.now - answer.start) / 60;
     const duration = count(minutes);
-    scope.textContent = `Last ${duration} min`;
+    lanes.removeAttribute("aria-busy");
+    paintIndexStatus(scope, mb, `Last ${duration} min`, false);
     scope.setAttribute(
       "aria-label",
       `Live window: ${duration} minutes. Rates are per-minute averages over this window.`,
@@ -282,6 +327,7 @@ export function mountMeter(root, mb, folder, clock) {
       }
       for (const bin of bins) {
         let bar = nodes.get(bin.start);
+        const reveal = motion && (bar !== undefined || shift) && bin === bins.at(-1);
         if (!bar) {
           bar = doc.createElement("div");
           bar.className = "agents-meter-bin";
@@ -310,7 +356,7 @@ export function mountMeter(root, mb, folder, clock) {
               { transform: "translateX(calc(100% + var(--agents-meter-bin-gap)))" },
               { transform: "translateX(0)" },
             ],
-            { duration: 320, easing: "ease-out" },
+            { duration: SLOT_SLIDE_MS, easing: "ease-out" },
           );
         }
         bar.toggleAttribute("data-current", bin === bins[bins.length - 1]);
@@ -362,7 +408,14 @@ export function mountMeter(root, mb, folder, clock) {
           const fill = /** @type {HTMLElement} */ (
             bar.querySelector(`.agents-meter-fill[data-metric="${key}"]`)
           );
-          paintParts(fill, bin, key, ceilings[key], tones);
+          paintParts(
+            fill,
+            bin,
+            key,
+            ceilings[key],
+            tones,
+            reveal ? (shift ? SLOT_SLIDE_MS : 0) : null,
+          );
         }
       }
     }
@@ -459,7 +512,7 @@ export function mountMeter(root, mb, folder, clock) {
       select: "one",
       layout: "joined",
       value: range,
-      options: RANGES.map((value) => ({ value, label: value === "live" ? "1m" : value })),
+      options: RANGES.map((value) => ({ value, label: historyRangeLabel(value) })),
     });
     restore();
   }
@@ -494,13 +547,24 @@ export function mountMeter(root, mb, folder, clock) {
     },
     historyStatus: history.status,
     error: (message) => {
+      if (lanes.hasAttribute("aria-busy")) {
+        lanes.removeAttribute("aria-busy");
+        paintIndexStatus(scope, mb, "Previous window", false);
+        scope.removeAttribute("aria-label");
+      }
       failure.textContent = message;
       if (model.classList.contains("index-progress")) {
         paintIndexStatus(model, mb, "Activity unavailable.", false);
       }
     },
     chosen: updateChooser,
-    bucketChosen: updateBucketChooser,
+    bucketChosen: (bucket) => {
+      updateBucketChooser(bucket);
+      lanes.setAttribute("aria-busy", "true");
+      scope.removeAttribute("aria-label");
+      paintIndexStatus(scope, mb, `Loading ${bucket} bars…`, true);
+      scope.classList.remove("mb-delayed-loading");
+    },
     following: (pressed) => {
       following = pressed;
       fc.setTogglePressed(liveButton, pressed);
@@ -539,7 +603,7 @@ export function mountMeter(root, mb, folder, clock) {
   lanes.addEventListener("mouseout", hover);
   liveButton.addEventListener("click", state.toggle);
   paintIndexStatus(model, mb, "Checking activity…", true);
-  history.status("Reading model history…", true, true);
+  history.status(`Reading ${historyRangeLabel(DEFAULT_HISTORY_RANGE)} history…`, true, true);
   void state.start();
   return {
     /** @param {boolean} enabled */
