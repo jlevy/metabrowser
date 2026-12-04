@@ -6,14 +6,14 @@ import gzip
 import hashlib
 import os
 import sqlite3
-import sys
 import threading
 import zlib
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
-from typing import IO, Final, cast
+from typing import IO, Final, Protocol, cast
 from uuid import uuid4
 
 from metabrowser.plugin_api import (
@@ -27,12 +27,16 @@ from .readers import MAX_LINE_BYTES
 from .usage import Observation, Response
 from .usage_sources import parse_meter_lines
 
-if sys.version_info >= (3, 14):
-    try:
-        from compression import zstd
-    except ImportError:  # Some Python builds omit the optional native module.
-        zstd = None
-else:
+
+class _Zstd(Protocol):
+    ZstdFile: Callable[[IO[bytes], str], IO[bytes]]
+    ZstdError: type[Exception]
+
+
+try:
+    # Python before 3.14 and builds without the optional codec use partial coverage.
+    zstd = cast("_Zstd", import_module("compression.zstd"))
+except ImportError:
     zstd = None
 
 # The largest measured Codex rollout was 514 MB (catalog.py); allow a GiB of
@@ -137,7 +141,7 @@ def _stream(fd: int, suffix: str) -> Generator[IO[bytes]]:
             if zstd is None:
                 raise UnsupportedArchive
             with zstd.ZstdFile(raw, "rb") as zs:
-                yield cast("IO[bytes]", zs)
+                yield zs
         else:
             yield raw
 
