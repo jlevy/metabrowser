@@ -1,0 +1,62 @@
+{
+  "schema": "shell-active-attribution/v1",
+  "status": "Prepared diagnostic proposal; local wiring smoke is separate from hosted active-walk measurements.",
+  "bead": "mb-guj3",
+  "runtime_identity": "Exp-152 pinned control and candidate wheels, matching locked production dependencies, Python 3.13.14; Linux x86_64. Reuse already-installed environments and project-10; this runner performs no installation, build, corpus construction, or network access.",
+  "schedule": [
+    "plain control",
+    "plain candidate",
+    "phases candidate",
+    "phases control",
+    "phases control",
+    "phases candidate"
+  ],
+  "request_groups_seconds_after_http_ready": [
+    0.825,
+    2,
+    4
+  ],
+  "group_routes_in_order": [
+    "/view/",
+    "/api/tree?depth=0",
+    "/api/tree?depth=1"
+  ],
+  "sample_count": {
+    "fresh_processes": 6,
+    "requests_per_process": 9,
+    "total_target_requests": 54
+  },
+  "arrival_basis": "Archived exp-152 navigation timeOrigin minus HTTP readiness is approximately 815–827 ms. The first group uses 825 ms; later groups sample the ongoing scan without waiting for completion. Late groups execute immediately and record actual lateness; no discarded/replacement samples.",
+  "tree_metric": "probe.js selects the first /api/tree request without path=, independent of depth. app.js startup navigation tallies use depth=0; the final reprobe uses depth=1. Keep exact query strings and classify NavigationQuery versus DirectoryQuery before comparing.",
+  "limits": {
+    "readiness_seconds": 30,
+    "request_seconds": 5,
+    "process_cleanup_seconds": 10,
+    "automatic_retries": 0,
+    "target_request_rows": 32,
+    "thread_spans_per_request": 64,
+    "coordinator_spans_per_request": 64
+  },
+  "quiet_preflight": "Original exp-152 Linux one-minute load <1.1 predicate, at most 24 checks at five-second spacing before each arm. Retain every attempt and load sample. Exhaustion writes a refusal and stops before launching that arm; no product observation is retried. Expected active measurement time 45–75 seconds after setup, plus admitted quiet waits; worst-case quiet waiting alone is bounded at 12 minutes across six arms.",
+  "logging": "Leave METABROWSER_REQUEST_LOG unset to retain the release capture's default operational logging; do not disable application event logging. Each isolated state/cache/config is retained for the external launcher to archive after measurement. Capture server stdout/stderr in the per-arm log.",
+  "retained": [
+    "Full request TTFB/body elapsed, Server-Timing, actual request offsets, source version/hash, dependency versions, noneditable status, verified wheel hashes, host/load and immutable corpus marker.",
+    "Each measured request has ASGI enter, response-start and end clocks; shell retains assets, coordinator initial read, HTML literal and total index markers.",
+    "Every to_thread in those request contexts retains function, submit, worker start/end, worker thread CPU and coroutine resume. Background scan work without the request context is untouched.",
+    "Provider _read_sync returns existing constant-size work counters, boundary CPU/wall/lock-wait/bytes-copied metrics, lifecycle phase, coverage completeness and progress; retain them without a new scan/read or projection copy.",
+    "InventoryCoordinator.read and InventoryReadSession.read start/end spans bound host coordination around provider work. These nested spans must not be added to their child spans.",
+    "Overflow, failed captures and incomplete coverage are explicit. Diagnostic export happens after the ninth request, followed by process cleanup."
+  ],
+  "interpretation": [
+    "Greater provider CPU/work/bytes at comparable coverage supports a product-work difference. Greater pool queue or worker-end-to-resume with similar provider work/CPU supports scheduling or contention; worker wall minus thread CPU can also be GIL/OS descheduling or blocking, so inspect existing lock-wait rather than labeling all of it event-loop delay.",
+    "Coordinator wall minus covered provider intervals can include host-lock wait, joins and task scheduling. ASGI response-start includes middleware/encoding; client TTFB additionally contains transport, connection setup and pre-ASGI scheduling. None is pure CPU time.",
+    "A product can itself cause contention: scheduler attribution is not proof that the runner alone caused it. Alternation, coverage/progress, matched work and plain arms reduce confounding; repeated representative effects and a targeted intervention are needed for a causal product-regression conclusion.",
+    "The active scan must actually be incomplete at the returned provider boundaries. Completed coverage is retained and labeled settled, not retried. If both arms miss the active regime this diagnostic has not answered the active-walk question.",
+    "This HTTP-only probe deliberately omits browser static-asset concurrency and paints. It can isolate backend scan contention, not fully reconstruct the browser request interleaving. A negative result leaves browser-driven server concurrency or runner scheduling unresolved.",
+    "Hook perturbation: wrapper/context lookups and a bounded record per thread/read, plus constant-size dataclass serialization. Serialization occurs after measured worker-end and before await resume, so observed resume contains that small diagnostic cost. The plain pair gives scale only, not an unbiased overhead bound; never subtract overhead or use these diagnostic results as stock admission."
+  ],
+  "interaction_note": "Parent has prior exact-course exp-149 Event Timing attribution: reuse that evidence first. If new capture is necessary, append bounded scalar rows in perf.js's existing eventObserver callback after its existing measurement-window filter: interactionId, name, startTime, processingStart, processingEnd, duration, delivery clock and overflow count. Keep the original durationThreshold=16 and original aggregation unchanged. Retain all IDs/events and ties; group by nonzero interactionId and take max-duration event. Add scalar startTime/duration/renderStart/styleAndLayoutStart/firstUIEventTimestamp from the existing long-animation-frame observer before its 200 ms reporting cutoff. This adds no new observer or rAF loop. Export only after stock raw-profile output through the prior finalizer. For a 16→32 ms boundary there may be no Long Animation Frame entry (its native threshold is 50 ms): event duration quantization means startTime+duration is only an approximate presentation endpoint. Exact frame attribution, if still needed, requires a separate short bounded CDP trace with input/event/render scheduling categories and a plain overhead control; do not silently call this endpoint an exact paint timestamp.",
+  "command": "uv run --no-project --offline --python <existing-support>/candidate-env/bin/python python .bench/cli-0170-shell-diagnosis/active/run.py --support <existing-support> --output <durable-new-evidence-directory>",
+  "single_runtime_integration": "The server_probe.py entry point also supports an already-installed shared runtime. Before each arm, the external launcher may use the original exp-152 verified-wheel swap with --no-deps --compile-bytecode --reinstall-package metabrowser; attest installed bytes and identical dependencies. Launch probe with SHELL_DIAGNOSTIC_MODE=plain or phases. The probe itself never installs or changes product files.",
+  "pinned_dependencies": "expected-dependencies.json copies the 45 non-Metabrowser distributions from immutable exp-152 control-dependencies.json; preflight requires exact equality in both runtimes, not merely equality to one another."
+}
