@@ -30,9 +30,9 @@ experiment:
       path: exp-147-protocol.txt
       sha256: 6a5ac32c513f0a02887e2ab815393d3d8566cd32b70c0463d9eb262d18f87850
     analysis:
-      - path: exp-147-pairs.py
+      - path: exp-147-pairs.py.txt
         sha256: 6aea84357a34a245ef6c3b0f6495ede9013645023bcf8561d06a2a8dcf60e6d6
-    record: exp-147-paired-results.json; ../results/runs.jsonl labels
+    record: exp-147-paired-results.json.txt; ../results/runs.jsonl labels
       exp-147-cli-0170-65ea80cf3373-v0160 and exp-147-cli-0170-65ea80cf3373-candidate
   results:
     - metric: browser_ttfb_ms
@@ -128,8 +128,8 @@ candidate, `65ea80cf3373a70337046cc2d6d02d1064650d2f`, tree
 The workflow is the experiment 146 driver at `d59e91c58e2d68fc9246c628c3d88eac6a5f62ed`,
 changed only in its experiment, branch and candidate identities.
 Its SHA-256 is `26ade5cede76eed6759714659136413df41773e7a479159985c23642adaeb729`. Both
-helpers are unchanged byte for byte; the [registered pair analyzer](exp-147-pairs.py) is
-retained beside this record.
+helpers are unchanged byte for byte; the
+[registered pair analyzer](exp-147-pairs.py.txt) is retained beside this record.
 Action and tool pins, headed capture, budgets, complete-pair accounting, alternating
 order, retry rules and the safety cap remain unchanged.
 YAML and all four Bash steps passed syntax checks before publication; the hosted
@@ -190,8 +190,8 @@ Nothing was removed from the evidence to improve a timing result.
 
 The table gives medians and ranges in milliseconds for five complete pairs.
 The final column counts candidate values strictly above their adjacent control by 1.3×.
-The [raw paired summary](exp-147-paired-results.json) retains the original values and
-stock analyzer verdict.
+The [raw paired summary](exp-147-paired-results.json.txt) retains the original values
+and stock analyzer verdict.
 
 | Metric | Published 0.16.0, ms | Candidate, ms | Pairs Above 1.3× |
 | --- | ---: | ---: | ---: |
@@ -279,8 +279,9 @@ paired-summary SHA-256 is
 The archive retains all browser attempts, stock backend reports, admission and retry
 manifests, source identities, dependency manifests, load readings, corpus identity and
 raw failure statuses.
-The committed ledger preserves the 11 admitted records, and the paired summary and
-analyzer are committed beside this record.
+The committed ledger preserves the 11 admitted records.
+The paired summary and analyzer are preserved as text files beside this record so
+formatting cannot change their bytes.
 
 Operator conclusion: the campaign produced complete evidence and a repeated first-byte
 crossing under its registered rules.
