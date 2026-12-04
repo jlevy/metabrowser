@@ -47,6 +47,31 @@ async function capture(name) {
   }
 }
 
+async function discoverFixtureSources() {
+  const names = [basename(codex), basename(claude)];
+  const deadline = Date.now() + 30000;
+  // Discover both real files before starting the trailing-minute stream test.
+  // The independent layout probe controls the arrival of usage separately.
+  let sources = [];
+  do {
+    const catalog = await fetch(`${base}/api/plugin/agents/catalog?sync=1`, {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    });
+    assert.ok(catalog.ok, `fixture catalog returned ${catalog.status}`);
+    await catalog.json();
+    const meter = await fetch(`${base}/api/plugin/agents/usage?range=live`, {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    });
+    assert.ok(meter.ok, `fixture usage returned ${meter.status}`);
+    sources = (await meter.json()).coverage.sources;
+    if (names.every((name) => sources.some((source) => source.endsWith(`/${name}`)))) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } while (Date.now() < deadline);
+  assert.fail(`usage did not discover both fixture files: ${sources.join(", ")}`);
+}
+
 const overviewBoxes = `((initial = false) => {
   const home = document.querySelector("${committedPane} .agents-home");
   const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-live-rows, .agents-bars, .agents-histogram") || [];
@@ -391,8 +416,9 @@ try {
     // One MiB of non-metering records puts both earlier completions outside the
     // live tail. A six-hour overview must still find the three-hour-old response.
     ...Array.from({ length: 128 }, () => ({ type: "system", content: "x".repeat(8192) })),
-    assistant("first", "claude-meter", -5000, 13, 7),
   ]);
+  await discoverFixtureSources();
+  await append(claude, [assistant("first", "claude-meter", -5000, 13, 7)]);
   const context = { turn_id: "meter-turn", model: "codex-meter" };
   await append(codex, [
     { type: "turn_context", timestamp: timestamp(-3000), payload: context },
