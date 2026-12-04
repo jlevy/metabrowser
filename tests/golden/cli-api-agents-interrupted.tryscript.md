@@ -21,7 +21,11 @@ remain unknown. Unsupported native source names remain visible as unknown origin
 ## Test: Interruptions Filter and Reload From Cache
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=interrupted' | sed '1,2d' | jq '{total, statuses: [.sessions[].status], terminal: [.sessions[] | .ended_at != null]}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=interrupted' --format json > interrupted.json
+```
+
+```console
+$ jq '{total, statuses: [.sessions[].status], terminal: [.sessions[] | .ended_at != null]}' interrupted.json
 {
   "total": 1,
   "statuses": [
