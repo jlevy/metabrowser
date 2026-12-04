@@ -1,23 +1,34 @@
 // Mounted only in a folder offering the Agents home. A stopped meter holds its last
 // observation, including when asking for another history range at that observation time.
 
-import { agentLabel, paintIndexStatus } from "./support.js";
+import { paintIndexStatus } from "./support.js";
 import { mountTurnActivity } from "./turn-activity.js";
-import { createModelTones, paintUsageTone } from "./usage-colors.js";
+import { createModelTones, paintUsageTone, usageModelLabel } from "./usage-colors.js";
 import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
 import {
   clockBins,
+  DEFAULT_LIVE_BUCKET,
   discovering,
   groupKey,
+  LIVE_BUCKETS,
   METER_CEILINGS,
   meterCeilings,
+  meterStartCeilings,
   packetFlowScales,
   packetParts,
+  perMinute,
   RANGES,
 } from "./usage-model.js";
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
+
+// Window averages keep fractional requests visible; ruler labels leave room for bins.
+const averageNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const axisNumber = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumSignificantDigits: 3,
+});
 
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
@@ -44,16 +55,18 @@ export function mountMeter(root, mb, folder, clock) {
   const count = mb.formatInteger;
   root.setAttribute("aria-label", "Token speedometer");
   root.innerHTML =
-    '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3></div>' +
+    '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3>' +
+    '<div class="agents-meter-live-controls"><div class="agents-meter-bucket" data-fit-joined></div></div></div>' +
     '<div class="agents-meter-latest"></div>' +
     '<div class="agents-meter-lanes"></div>' +
     '<div class="agents-meter-coverage agents-muted"></div>' +
-    '<div class="agents-meter-history-head"><h4 class="section-heading agents-heading">Model history</h4><div class="agents-meter-range" data-fit-joined></div></div>' +
+    '<div class="agents-meter-history-head"><h3 class="section-heading agents-heading">Model history</h3><div class="agents-meter-range" data-fit-joined></div></div>' +
     '<div class="agents-meter-history"></div>';
   const el = (/** @type {string} */ selector) =>
     /** @type {HTMLElement} */ (root.querySelector(selector));
   const liveButton = fc.liveToggle(doc, true);
-  el(".agents-meter-head").append(liveButton);
+  el(".agents-meter-live-controls").append(liveButton);
+  const bucketChooser = el(".agents-meter-bucket");
   const modelTones = createModelTones();
   const history = mountHistory(el(".agents-meter-history"), mb, modelTones);
   const activitySection = doc.createElement("section");
@@ -112,12 +125,13 @@ export function mountMeter(root, mb, folder, clock) {
   const values = [...packetValues.querySelectorAll("dd")];
   const scope = doc.createElement("p");
   scope.className = "agents-meter-scope agents-muted";
-  scope.textContent = "Last 60 seconds";
+  scope.textContent = "Live window";
   latest.append(scope, flow, last);
   let following = true;
   let previousPacket = "";
   let coverageKey = "";
 
+  let plottedSeconds = 0;
   let ceilings = { ...METER_CEILINGS };
   const recorded = "A request counts when its response is recorded in the session log.";
   lanes.innerHTML =
@@ -125,18 +139,25 @@ export function mountMeter(root, mb, folder, clock) {
     `<h4 class="section-heading agents-heading" data-tip-text="${recorded}">Completed requests</h4>` +
     '<div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>' +
     '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span>${mb.escapeHtml(count(ceilings.responses))}</span><span>0</span></div>` +
-    '<div class="agents-meter-plot" role="list"></div></div>' +
+    `<span>${mb.escapeHtml(axisNumber.format(ceilings.responses))}</span><span>0</span></div>` +
+    `<div class="agents-meter-plot" data-ceiling="${ceilings.responses}" role="list"></div></div>` +
     '<div class="agents-meter-scale">Per time bin</div></section>' +
     '<section class="agents-meter-lane" data-metric="tokens">' +
     '<h4 class="section-heading agents-heading">Tokens</h4>' +
+    '<div class="agents-meter-rate-spacer" aria-hidden="true"></div>' +
+    '<div class="agents-meter-chart agents-meter-token-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
+    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(axisNumber.format(ceilings.input))}</span>` +
+    '<span class="agents-meter-ruler-zero" data-metric="input" data-axis="zero">0</span>' +
+    '<span class="agents-meter-ruler-zero" data-metric="output" data-axis="zero">0</span>' +
+    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(axisNumber.format(ceilings.output))}</span></div>` +
+    `<div class="agents-meter-plot agents-meter-token-plot" data-input-ceiling="${ceilings.input}" data-output-ceiling="${ceilings.output}" role="list">` +
+    '<span class="agents-meter-break" aria-hidden="true"></span>' +
+    '<span class="agents-meter-zero" data-metric="input" aria-hidden="true"></span>' +
+    '<span class="agents-meter-zero" data-metric="output" aria-hidden="true"></span></div>' +
     '<div class="agents-meter-token-readings">' +
-    '<div class="agents-meter-reading" data-metric="input"><span>Input ↑ per min</span><strong>—</strong></div>' +
-    '<div class="agents-meter-reading" data-metric="output"><span>Output ↓ per min</span><strong>—</strong></div></div>' +
-    '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span>+${mb.escapeHtml(count(ceilings.tokens))}</span><span class="agents-meter-ruler-zero">0</span><span>−${mb.escapeHtml(count(ceilings.tokens))}</span></div>` +
-    '<div class="agents-meter-plot agents-meter-token-plot" role="list"><span class="agents-meter-zero" aria-hidden="true"></span></div></div>' +
-    '<div class="agents-meter-scale">Shared token scale</div></section>';
+    '<div class="agents-meter-reading" data-metric="input"><span>Input ↑ / min</span><strong>—</strong></div>' +
+    '<div class="agents-meter-reading" data-metric="output"><span>Output ↓ / min</span><strong>—</strong></div></div></div>' +
+    '<div class="agents-meter-scale">Separate token scales</div></section>';
   const plotViews = /** @type {const} */ ([
     { metric: "responses", keys: ["responses"] },
     { metric: "tokens", keys: ["input", "output"] },
@@ -162,6 +183,7 @@ export function mountMeter(root, mb, folder, clock) {
   function paintParts(fill, bin, key, ceiling, tones) {
     const parts = packetParts(bin, key);
     const signature = JSON.stringify(parts);
+    fill.dataset.ceiling = String(ceiling);
     fill.style.height = `${(bin[key] * 100) / ceiling}%`;
     if (fill.dataset.parts === signature) {
       return;
@@ -190,7 +212,25 @@ export function mountMeter(root, mb, folder, clock) {
     const pending = discovering(answer);
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const bins = clockBins(answer);
+    if (plottedSeconds !== answer.bucket_seconds) {
+      plottedSeconds = answer.bucket_seconds;
+      ceilings = meterStartCeilings(plottedSeconds);
+      for (const view of plotViews) {
+        for (const bar of view.bins.values()) {
+          mb.tooltip.hide(bar);
+          bar.remove();
+        }
+        view.bins.clear();
+      }
+    }
     ceilings = meterCeilings(ceilings, bins);
+    const minutes = (answer.now - answer.start) / 60;
+    const duration = averageNumber.format(minutes);
+    scope.textContent = `Last ${duration} min`;
+    scope.setAttribute(
+      "aria-label",
+      `Live window: ${duration} minutes. Rates are per-minute averages over this window.`,
+    );
     const identities = [
       ...answer.groups,
       ...bins.flatMap((bin) => [...bin.groups, ...bin.segments]),
@@ -198,36 +238,45 @@ export function mountMeter(root, mb, folder, clock) {
     ];
     const tones = modelTones.assign(identities);
     for (const { key, value } of readings) {
-      value.textContent = pending ? "—" : count(answer.totals[key]);
+      const average = averageNumber.format(perMinute(answer.totals[key], answer));
+      value.textContent = pending ? "—" : average;
       const label = key === "responses" ? "completed requests" : `${key} tokens`;
       value.dataset.tipText = pending
         ? "Checking activity…"
-        : `${count(answer.totals[key])} ${label} in the last minute`;
+        : `${average} ${label} per minute. ${count(answer.totals[key])} in the last ${duration} min.`;
     }
     for (const view of plotViews) {
       const { metric, plot, ruler, scale, bins: nodes } = view;
-      const ceiling = ceilings[metric];
       const tokens = metric === "tokens";
-      if (ruler.firstElementChild) {
-        ruler.firstElementChild.textContent = `${tokens ? "+" : ""}${count(ceiling)}`;
-      }
-      if (tokens && ruler.lastElementChild) {
-        ruler.lastElementChild.textContent = `−${count(ceiling)}`;
+      if (tokens) {
+        for (const key of view.keys) {
+          const limit = ruler.querySelector(`[data-metric="${key}"][data-axis="limit"]`);
+          if (limit) {
+            limit.textContent = `${key === "input" ? "↑" : "↓"} ${axisNumber.format(ceilings[key])}`;
+          }
+        }
+        plot.dataset.inputCeiling = String(ceilings.input);
+        plot.dataset.outputCeiling = String(ceilings.output);
+      } else {
+        if (ruler.firstElementChild) {
+          ruler.firstElementChild.textContent = axisNumber.format(ceilings.responses);
+        }
+        plot.dataset.ceiling = String(ceilings.responses);
       }
       const intervalText = `${intervalLabel(answer.bucket_seconds)} per bar`;
       scale.textContent = tokens
-        ? `${intervalText} · Shared token scale`
-        : `${intervalText} · 0–${count(ceiling)} requests`;
+        ? `${intervalText} · Separate token scales`
+        : `${intervalText} · 0–${count(ceilings.responses)} requests`;
       const axis = tokens
-        ? `Input above zero, output below zero. Both directions use 0 to ${count(ceiling)} tokens.`
-        : `0 to ${count(ceiling)} completed requests. ${recorded}`;
+        ? `Input grows upward from its zero baseline, from 0 to ${count(ceilings.input)} tokens. Output grows downward from its own zero baseline, from 0 to ${count(ceilings.output)} tokens. The break separates independent scales.`
+        : `0 to ${count(ceilings.responses)} completed requests. ${recorded}`;
       scale.setAttribute("aria-label", `${intervalText}. ${axis}`);
-      plot.dataset.ceiling = String(ceiling);
       plot.setAttribute(
         "aria-label",
         `${tokens ? "Input and output tokens" : "Completed requests"} per ${answer.bucket_seconds} seconds. ${axis}`,
       );
-      const halfPixels = tokens ? plot.clientHeight / 2 : 0;
+      plot.dataset.bucketSeconds = String(answer.bucket_seconds);
+      let halfPixels = 0;
       const before = bins[0].start;
       const wasFirst = nodes.keys().next().value;
       const shift = motion && wasFirst !== undefined && before - wasFirst === answer.bucket_seconds;
@@ -264,7 +313,10 @@ export function mountMeter(root, mb, folder, clock) {
         }
         if (shift) {
           bar.animate(
-            [{ transform: "translateX(calc(100% + 2px))" }, { transform: "translateX(0)" }],
+            [
+              { transform: "translateX(calc(100% + var(--agents-meter-bin-gap)))" },
+              { transform: "translateX(0)" },
+            ],
             { duration: 320, easing: "ease-out" },
           );
         }
@@ -285,14 +337,22 @@ export function mountMeter(root, mb, folder, clock) {
         }
         for (const group of bin.groups) {
           lines.push(
-            `${agentLabel(group.agent)} · ${group.model ?? "Unknown model"}: ${count(group.input)} input tokens, ${count(group.output)} output tokens`,
+            `${usageModelLabel(group, identities)}: ${count(group.input)} input tokens, ${count(group.output)} output tokens`,
           );
         }
         let subpixel = false;
         if (tokens) {
+          if (bin === bins[0]) {
+            halfPixels =
+              bar.querySelector(".agents-meter-half")?.getBoundingClientRect().height ?? 0;
+          }
           for (const key of view.keys) {
             const half = bar.querySelector(`.agents-meter-half[data-metric="${key}"]`);
-            const tiny = halfPixels > 0 && bin[key] > 0 && (bin[key] / ceiling) * halfPixels < 1;
+            const tiny =
+              halfPixels > 0 && bin[key] > 0 && (bin[key] / ceilings[key]) * halfPixels < 1;
+            if (half instanceof HTMLElement) {
+              half.dataset.ceiling = String(ceilings[key]);
+            }
             half?.toggleAttribute("data-subpixel", tiny);
             subpixel ||= tiny;
           }
@@ -309,7 +369,7 @@ export function mountMeter(root, mb, folder, clock) {
           const fill = /** @type {HTMLElement} */ (
             bar.querySelector(`.agents-meter-fill[data-metric="${key}"]`)
           );
-          paintParts(fill, bin, key, ceiling, tones);
+          paintParts(fill, bin, key, ceilings[key], tones);
         }
       }
     }
@@ -325,10 +385,10 @@ export function mountMeter(root, mb, folder, clock) {
       }
     }
     const flowLabel = packet
-      ? `Latest completion from ${agentLabel(packet.agent)} · ${packet.model ?? "Unknown model"}. ${count(packet.input)} input tokens to the server, ${count(packet.output)} output tokens to the laptop.`
+      ? `Latest completion from ${usageModelLabel(packet, identities)}. ${count(packet.input)} input tokens to the server, ${count(packet.output)} output tokens to the laptop.`
       : pending
         ? "Waiting for a completed request."
-        : "No completed request in the last minute.";
+        : `No completed request in the last ${duration} min.`;
     flow.setAttribute("aria-label", flowLabel);
     flow.dataset.tipText = flowLabel;
     if (packet) {
@@ -359,7 +419,7 @@ export function mountMeter(root, mb, folder, clock) {
       model.removeAttribute("role");
       model.removeAttribute("aria-live");
       model.innerHTML =
-        `<strong>${mb.escapeHtml(packet.model ?? "Unknown model")}</strong> · ${mb.escapeHtml(agentLabel(packet.agent))} · ` +
+        `<strong>${mb.escapeHtml(usageModelLabel(packet, identities))}</strong> · ` +
         mb.ageLabelHtml(packet.at, { now: answer.now });
     } else {
       paintIndexStatus(model, mb, pending ? "Checking activity…" : "No recent response", pending);
@@ -411,6 +471,23 @@ export function mountMeter(root, mb, folder, clock) {
     restore();
   }
   updateChooser(DEFAULT_HISTORY_RANGE);
+  /** @param {string} bucket */
+  function updateBucketChooser(bucket) {
+    if (!fc) {
+      return;
+    }
+    const restore = fc.keepFocus(bucketChooser);
+    bucketChooser.innerHTML = fc.groupHtml({
+      key: "usage-bucket",
+      label: "Live bar interval",
+      select: "one",
+      layout: "joined",
+      value: bucket,
+      options: LIVE_BUCKETS.map((value) => ({ value, label: value })),
+    });
+    restore();
+  }
+  updateBucketChooser(DEFAULT_LIVE_BUCKET);
   const state = createUsageState(folder, clock, {
     fetch: async (params, signal) =>
       /** @type {Usage} */ (
@@ -430,6 +507,7 @@ export function mountMeter(root, mb, folder, clock) {
       }
     },
     chosen: updateChooser,
+    bucketChosen: updateBucketChooser,
     following: (pressed) => {
       following = pressed;
       fc.setTogglePressed(liveButton, pressed);
@@ -439,6 +517,9 @@ export function mountMeter(root, mb, folder, clock) {
     },
   });
   const unbind = fc.bind(chooser, { onChange: (_key, value) => state.choose(value) });
+  const unbindBucket = fc.bind(bucketChooser, {
+    onChange: (_key, value) => state.chooseBucket(value),
+  });
   /** @param {MouseEvent} event */
   function hover(event) {
     const bar = /** @type {HTMLElement|null} */ (
@@ -479,6 +560,7 @@ export function mountMeter(root, mb, folder, clock) {
       activity.dispose();
       state.dispose();
       unbind();
+      unbindBucket();
       lanes.removeEventListener("mouseover", hover);
       lanes.removeEventListener("mouseout", hover);
       history.dispose();

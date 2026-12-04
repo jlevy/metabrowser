@@ -8,10 +8,12 @@ Pausing holds the observation time across history range changes.
 History indexing continues while the meter is paused, holds while the view is hidden,
 and stops on completion, terminal failure or disposal.
 A replaced or disposed request cannot paint.
-The minute timeline shares the meter’s request, including when the selected range
-returns to one minute.
-Five-second bins preserve empty intervals and count the combined remainder when packet
-detail is capped.
+The one-minute history requests its own range without the live interval parameter.
+Changing live intervals while paused replaces the meter request at the held time and
+leaves polling paused.
+Resuming during that read cancels it, so its older reply cannot paint over the live
+result. Five-second bins preserve empty intervals and count the combined remainder when
+packet detail is capped.
 
 ```console
 $ node tests/dom/agents-usage-session.js
@@ -23,6 +25,11 @@ $ node tests/dom/agents-usage-session.js
     "following",
     "live",
     "paused",
+    "bar interval 30s",
+    "bar interval 10s",
+    "bar interval 1m",
+    "following",
+    "paused",
     "6h",
     "24h",
     "15m",
@@ -32,6 +39,7 @@ $ node tests/dom/agents-usage-session.js
     {
       "folder": "both",
       "range": "live",
+      "bucket": "5s",
       "cancelled": false
     },
     {
@@ -54,6 +62,7 @@ $ node tests/dom/agents-usage-session.js
     {
       "folder": "both",
       "range": "live",
+      "bucket": "5s",
       "cancelled": false
     },
     {
@@ -63,50 +72,82 @@ $ node tests/dom/agents-usage-session.js
     },
     {
       "folder": "both",
-      "range": "6h",
-      "now": 107,
+      "range": "live",
       "cancelled": false
     },
     {
       "folder": "both",
-      "range": "6h",
-      "now": 107,
-      "cancelled": false
-    },
-    {
-      "folder": "both",
-      "range": "6h",
-      "now": 107,
-      "cancelled": false
-    },
-    {
-      "folder": "both",
-      "range": "24h",
-      "now": 107,
-      "cancelled": false
-    },
-    {
-      "folder": "both",
-      "range": "24h",
+      "range": "live",
+      "bucket": "30s",
       "now": 107,
       "cancelled": true
     },
     {
       "folder": "both",
+      "range": "live",
+      "bucket": "10s",
+      "now": 107,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "1m",
+      "now": 107,
+      "cancelled": true
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "1m",
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "6h",
+      "now": 110,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "6h",
+      "now": 110,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "6h",
+      "now": 110,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "24h",
+      "now": 110,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "24h",
+      "now": 110,
+      "cancelled": true
+    },
+    {
+      "folder": "both",
       "range": "15m",
-      "now": 107,
+      "now": 110,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "30d",
-      "now": 107,
+      "now": 110,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "30d",
-      "now": 107,
+      "now": 110,
       "cancelled": true
     }
   ],
@@ -117,11 +158,13 @@ $ node tests/dom/agents-usage-session.js
     "meter 107",
     "history 5m at 107",
     "history live at 107",
-    "history 6h at 107",
-    "history 6h at 107",
-    "history 24h at 107",
-    "history 15m at 107",
-    "history 30d at 107"
+    "meter 107",
+    "meter 110",
+    "history 6h at 110",
+    "history 6h at 110",
+    "history 24h at 110",
+    "history 15m at 110",
+    "history 30d at 110"
   ],
   "historyFailures": [
     {

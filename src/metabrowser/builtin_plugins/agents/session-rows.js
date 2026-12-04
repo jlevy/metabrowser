@@ -229,7 +229,7 @@ export function sessionRowsHtml(mb, items, options) {
 
 /**
  * Both overview rosters use the route's origin groups and the same entity rows.
- * Unknown origins remain visible without claiming they were human-started.
+ * Unconfirmed origins share the right column, labeled separately from known automation.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {ReadonlyArray<RowItem & {group: string}>} items
@@ -239,20 +239,29 @@ export function sessionGroupsHtml(mb, items, options) {
   const groups = [
     { id: "human", label: "Human-started" },
     { id: "automated", label: "Automated" },
-    { id: "unknown", label: "Origin not yet known" },
   ];
   const columns = groups.map(({ id, label }) => {
     const rows = items.filter((item) => item.group === id);
-    if (id === "unknown" && rows.length === 0) {
-      return "";
-    }
+    const unconfirmed = id === "automated" ? items.filter((item) => item.group === "unknown") : [];
     const content = rows.length
       ? sessionRowsHtml(mb, rows, { label: `${options.label}: ${label}`, now: options.now })
-      : `<p class="agents-empty">${mb.escapeHtml(options.empty)}</p>`;
+      : unconfirmed.length
+        ? ""
+        : `<p class="agents-empty">${mb.escapeHtml(options.empty)}</p>`;
+    const pending = unconfirmed.length
+      ? '<div class="agents-origin-unconfirmed">' +
+        `<p class="agents-muted agents-unconfirmed-heading">Origin unconfirmed <span>${mb.formatInteger(unconfirmed.length)}</span></p>` +
+        sessionRowsHtml(mb, unconfirmed, {
+          label: `${options.label}: Origin unconfirmed`,
+          now: options.now,
+        }) +
+        "</div>"
+      : "";
     return (
       `<section class="agents-session-group" data-agents-group="${id}">` +
       `<h4 class="agents-group-heading">${label} <span class="agents-muted">${mb.formatInteger(rows.length)}</span></h4>` +
       content +
+      pending +
       "</section>"
     );
   });

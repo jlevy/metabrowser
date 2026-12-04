@@ -7,7 +7,8 @@
 // a command line reaches the same answers with `metab --api` (tests/golden/cli-api-agents-views.tryscript.md).
 //
 // A file that is in no agent home (an exported transcript, or one from a Git revision) has
-// no session in the catalog. The page then falls back to the plain Log the file always had.
+// no session in the catalog. The page falls back to Log when a projection exists, or
+// points to Tail when the file is too large for the full preview.
 // While a home's first pass has not listed its sessions, the routes answer
 // `catalog_incomplete` instead, since the file may only be unlisted so far: the page then
 // shows the catalog's progress and asks again, through `createPoller`, until the answer is
@@ -393,6 +394,24 @@ export function mountSession(container, ctx, mb, withHeader) {
    * @param {string} message
    */
   async function fallback(message) {
+    const raw = ctx.raw;
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "projection_limited" in raw &&
+      raw.projection_limited === true
+    ) {
+      const hasTail =
+        "views" in raw &&
+        Array.isArray(raw.views) &&
+        raw.views.some((view) => view && typeof view === "object" && view.id === "tail");
+      showMessage(
+        hasTail
+          ? "This file is not in a supported agent home. Open Tail to read recent lines."
+          : message,
+      );
+      return;
+    }
     const view = ctx.kind === "agent-log" ? mb.getRegisteredView("agent-log", "log") : null;
     if (view) {
       container.replaceChildren();

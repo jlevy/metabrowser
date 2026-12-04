@@ -5382,9 +5382,11 @@ subscription is also released.
 
 Use the theme-aware Files Overview palette for model series.
 Provider hue families distinguish providers at a glance.
-Within a provider, related model names start from nearby hues and variants receive
-distinct shades. Infer the provider and model family from name prefixes and use the
-reporting agent for unfamiliar prefixes.
+Within a provider, related names start in the same hue group.
+Vary the hue and shade across that group so several related releases remain
+distinguishable in one stack.
+Infer the provider and model family from name prefixes and use the reporting agent for
+unfamiliar prefixes.
 A new release gets a color from its name when it first appears.
 
 Use lighter shades for names that indicate a compact model, deeper shades for names that

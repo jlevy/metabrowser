@@ -25,6 +25,10 @@ RANGES: Final = {
     "30d": (2592000, 43200),
     "90d": (7776000, 86400),
 }
+# The live meter uses a fixed number of intervals. Explicit buckets change the
+# trailing duration without changing the catalog and per-file sampling limits.
+LIVE_BUCKETS: Final = {"5s": 5, "10s": 10, "30s": 30, "1m": 60}
+LIVE_INTERVALS: Final = 24
 # Beyond this the plot shows the full totals and an explicit omitted-segment count.
 LIVE_SEGMENTS_PER_BUCKET: Final = 128
 
@@ -199,21 +203,31 @@ def _revision(pair: tuple[str, Observation]) -> tuple[float, str, int, int, int,
 
 
 def reduce_usage(
-    observations: Iterable[tuple[str, Observation]], period: str, now: float
+    observations: Iterable[tuple[str, Observation]],
+    period: str,
+    now: float,
+    *,
+    live_bucket: str | None = None,
 ) -> dict[str, object]:
     rows = sorted(observations, key=lambda pair: (_identity(pair), _revision(pair)))
-    return reduce_ordered(rows, period, now)
+    width = LIVE_BUCKETS[live_bucket] if live_bucket is not None else None
+    window = (LIVE_INTERVALS * width, width) if width is not None else RANGES[period]
+    return reduce_ordered(rows, period, now, window=window)
 
 
 def reduce_ordered(
-    observations: Iterable[tuple[str, Observation]], period: str, now: float
+    observations: Iterable[tuple[str, Observation]],
+    period: str,
+    now: float,
+    *,
+    window: tuple[int, int] | None = None,
 ) -> dict[str, object]:
     """Reduce rows ordered by home, agent, response identity and revision.
 
     The live reader sorts its small sample in memory. History uses a database
     cursor, keeping one response identity and the selected chart bins in memory.
     """
-    duration, width = RANGES[period]
+    duration, width = window or RANGES[period]
     start = now - duration
     aggregate = _Bin()
     bins: defaultdict[int, _Bin] = defaultdict(_Bin)

@@ -5,7 +5,7 @@
 /** @typedef {Record<Metric, number>} Counts */
 /** @typedef {{agent:string,model:string|null}} ModelIdentity */
 /** @typedef {{amount:number,group:ModelIdentity|null,combined:boolean}} PacketPart */
-/** @typedef {{responses:number,tokens:number}} MeterCeilings */
+/** @typedef {Counts} MeterCeilings */
 /** @typedef {"cached_input" | "cache_write_input" | "reasoning_output"} Subclass */
 /** @typedef {Counts & {agent:string, model:string|null,details:Record<Subclass,{tokens:number,reported:number}>}} Group */
 /** @typedef {{at:number, agent:string, model:string|null, input:number, output:number, cached_input:number|null, cache_write_input:number|null, reasoning_output:number|null}} Packet */
@@ -19,6 +19,8 @@ export function discovering(usage) {
 }
 
 export const RANGES = ["live", "5m", "15m", "60m", "6h", "24h", "7d", "30d", "90d"];
+export const LIVE_BUCKETS = /** @type {const} */ (["5s", "10s", "30s", "1m"]);
+export const DEFAULT_LIVE_BUCKET = LIVE_BUCKETS[0];
 // Initial five-second ceilings from the live-meter prototype. A lane can expand
 // to accommodate sustained demand without changing its scale as traffic quiets.
 export const LANES = /** @type {const} */ ([
@@ -27,12 +29,29 @@ export const LANES = /** @type {const} */ ([
   { key: "output", label: "Output tokens", ceiling: 5_000 },
 ]);
 
-// Both token directions use the largest initial token ceiling from model history.
+// Live plots start at their own model-history ceiling and expand independently.
 /** @type {MeterCeilings} */
 export const METER_CEILINGS = {
   responses: LANES[0].ceiling,
-  tokens: Math.max(LANES[1].ceiling, LANES[2].ceiling),
+  input: LANES[1].ceiling,
+  output: LANES[2].ceiling,
 };
+
+/** @param {number} bucketSeconds */
+export function meterStartCeilings(bucketSeconds) {
+  const ratio = bucketSeconds / 5;
+  return {
+    responses: METER_CEILINGS.responses * ratio,
+    input: METER_CEILINGS.input * ratio,
+    output: METER_CEILINGS.output * ratio,
+  };
+}
+
+/** @param {number} total @param {Pick<Usage, "start" | "now">} window */
+export function perMinute(total, window) {
+  const seconds = window.now - window.start;
+  return seconds > 0 ? (total * 60) / seconds : 0;
+}
 
 /** @param {number} ceiling @param {number} peak */
 export function expandedCeiling(ceiling, peak) {
@@ -42,17 +61,17 @@ export function expandedCeiling(ceiling, peak) {
   return ceiling;
 }
 
-/** The two token directions share a scale that never shrinks during this mount.
+/** Each metric has its own scale that never shrinks during this mount.
  * @param {MeterCeilings} previous @param {ReadonlyArray<Bucket>} bins
  * @returns {MeterCeilings} */
 export function meterCeilings(previous, bins) {
-  let responses = previous.responses;
-  let tokens = previous.tokens;
+  const ceilings = { ...previous };
   for (const bin of bins) {
-    responses = expandedCeiling(responses, bin.responses);
-    tokens = expandedCeiling(tokens, Math.max(bin.input, bin.output));
+    for (const { key } of LANES) {
+      ceilings[key] = expandedCeiling(ceilings[key], bin[key]);
+    }
   }
-  return { responses, tokens };
+  return ceilings;
 }
 
 /** @param {Usage} usage */
