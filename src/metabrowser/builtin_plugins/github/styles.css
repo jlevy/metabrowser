@@ -16,8 +16,15 @@
      Conversation's alone: the Files and Checks tabs keep the gap between their notices and
      what they show, and Review comments keeps its break below a card (below). */
   --github-pull-rhythm: 20px;
-  /* The column includes the pane gutter on each side. */
-  --page-reading-gutter: var(--content-padding-x);
+  --reading-inset: 0px;
+  /* A reading card's frame includes the text's actual inset and shared border. */
+  --github-pull-reading-width: calc(
+    var(--doc-measure) +
+    2 *
+    var(--github-pull-text-inset) +
+    2 *
+    var(--page-card-border-width)
+  );
   /* The box the header's corner is placed in (below). */
   position: relative;
   display: flex;
@@ -59,12 +66,8 @@
    on GitHub"), is a view header's, `.view-header-end` in static/styles.css, placed in the
    page rather than in the header: the page is as wide as the main view, so the button is at
    the same insets from the title's first line and the page's right edge as a file's and a
-   folder's from theirs, on the title's baseline, and where it will be once the header is a
-   view header as wide as the view (mb-7t5s). The header is the
-   reading column, which in a wide pane ends left of the button; where it does not, the
-   title leaves the button its room, less the space beside the column: the page's width,
-   `100cqi` of the main view, which is the query container, less the header's, the title's
-   `100%` and the header's pads. */
+   folder's from theirs, on the title's baseline. The title leaves room for the button,
+   subtracting the space beside the title inside the main view's query container. */
 .github-pull-header:has(> .view-header-end[data-counterpart]) > .github-pull-title {
   padding-inline-end: max(
     0px,
@@ -769,7 +772,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--github-pull-gap);
+  min-inline-size: 0;
   padding: var(--content-padding-y) var(--content-padding-x);
+}
+/* Keep the timeline's sibling rows and local hunk scrollers. The outer work
+   area retains its width when the reader changes tabs. */
+.github-pull-conversation > * {
+  min-inline-size: 0;
+  max-inline-size: var(--github-pull-reading-width);
 }
 .github-pull-card-head {
   min-height: var(--ui-row-height);
@@ -2113,6 +2123,7 @@
    nothing, so nothing shown moves until it takes the shown step's place. */
 .github-pull-guided-review {
   position: relative;
+  min-inline-size: 0;
 }
 .github-pull-guided-review > .github-pull-guide-incoming {
   position: absolute;
@@ -2154,7 +2165,12 @@
   column-gap: 8px;
 }
 .github-pull-guide-outline {
+  --reading-region-measure: calc(var(--doc-measure) + 2 * var(--github-pull-text-inset));
   margin-block-end: 1rem;
+}
+.github-pull-guide-description-slot,
+.github-pull-guide-pager {
+  --reading-region-measure: var(--github-pull-reading-width);
 }
 .github-pull-guide-outline-head {
   display: flex;
@@ -2415,8 +2431,7 @@
    owner's word of 2026-11-26, mb-4qpz); before, the list was a page card (`.page-card`).
 
    Each row keeps the card text's inset (`--github-pull-text-inset`), so a member's state
-   icon starts in the column every card's content on a pull request's page starts in. The body's column is the pull request
-   page's (`bodyInColumn` in stack-page.js). */
+   icon starts where the card content starts on a pull request's page. */
 .github-pull-stack-members {
   margin: 0;
   padding: 0;

@@ -859,22 +859,6 @@ export function bodyOpened(body, file) {
  */
 
 /**
- * Whether the body is set in the reading column, as a pull request's is (pull-page.js, where
- * Conversation, Guided Review, Checks, and a page with no record take the column, and Docs
- * and Changes the full pane): Guided Review, a notice, and a body with nothing drawn yet
- * start and end where the header and the tab bar do, and Docs and Changes keep the full
- * pane so a diff has room for Split. In the full pane Guided Review's cards ran 233.75 px
- * past the header's end in a 1280 px window with the navigation pane shown (Chrome 152,
- * 2026-11-25; docs/design-system.md, "The Stack Page").
- *
- * @param {StackBody} body
- * @param {StackTab} tab
- */
-export function bodyInColumn(body, tab) {
-  return body.drawn === null || (tab !== "docs" && tab !== "changes");
-}
-
-/**
  * What the body does now, and the body once it has: `wait` before any answer or a tab, a
  * `notice` while nothing is drawn, `mount` the drawn comparison in the tab when that is
  * not what is mounted (Guided Review reads its guide against the stack's comparison, and
@@ -1721,9 +1705,8 @@ export function mountStackPage(container, ctx, mb) {
   status.classList.add("github-pull-stack-status");
   const { summary: summaryPending, size: sizePending } = summaryPlaceholders();
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Stack" });
-  const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  // In the reading column until a diff tab draws (`bodyInColumn`), as a pull request's is.
-  const body = h("div", { class: "github-pull-body page-reading-column" });
+  const tabColumn = h("div", { class: "github-pull-tabs" }, [tabBar]);
+  const body = h("div", { class: "github-pull-body" });
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
   container.replaceChildren(header, tabColumn, body, live);
 
@@ -2996,7 +2979,6 @@ export function mountStackPage(container, ctx, mb) {
     );
     shown = plan.body;
     const action = plan.action;
-    body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
     readGuideAhead();
     if (shown.drawn !== null) {
       void showSummary(shown.drawn);
