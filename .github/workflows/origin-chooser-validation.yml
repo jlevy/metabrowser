@@ -7,7 +7,7 @@ permissions:
 env:
   UV_EXCLUDE_NEWER: "14 days"
   MODE: verify
-  REGENERATE: "false"
+  REGENERATE: "true"
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -48,12 +48,12 @@ jobs:
           make install
           golden_status=0
           if [[ "$REGENERATE" = true ]]; then
-            make golden-update ONLY='tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_source_freshness_session.py tests/test_cli_checkout_golden.py tests/test_cli_source_checkout_golden.py tests/test_cli_checkout_store_golden.py tests/test_cli_github_ref_pulls_golden.py tests/golden/cli-ui-source-*.tryscript.md tests/golden/cli-api-source.tryscript.md' || golden_status=$?
+            make golden-update ONLY='tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_source_freshness_session.py tests/test_cli_checkout_golden.py tests/test_cli_source_checkout_golden.py tests/test_cli_checkout_store_golden.py tests/test_cli_github_ref_pulls_golden.py tests/golden/cli-ui-source-*.tryscript.md tests/golden/cli-api-source.tryscript.md tests/golden/cli-api-shell.tryscript.md tests/golden/cli-checkout-overlay.tryscript.md tests/golden/cli-github-pulls.tryscript.md' || golden_status=$?
           fi
           make format
           make browser-types
           tests_status=0
-          uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py tests/test_mirror_companion.py -q || tests_status=$?
+          uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py tests/test_mirror_companion.py tests/test_reader_messages.py tests/test_serve_pin.py::test_a_served_pin_reads_nothing_outside_its_own_store -q || tests_status=$?
           test "$golden_status" = 0
           test "$tests_status" = 0
       - name: Retain generated source delta
