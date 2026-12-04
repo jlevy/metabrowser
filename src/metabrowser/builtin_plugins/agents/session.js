@@ -15,6 +15,7 @@
 
 import { durationText, progressView } from "./home-model.js";
 import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
+import { statusBadge } from "./session-rows.js";
 import {
   agentLabel,
   conversationLoadingIndicator,
@@ -164,11 +165,6 @@ function headerHtml(mb, session, family) {
     `<div class="agents-stat"><span class="agents-stat-label">${esc(label)}</span><span class="agents-stat-value">${html}</span></div>`;
   const fact = (/** @type {string} */ label, /** @type {string} */ value) =>
     factHtml(label, esc(value));
-  const status = {
-    running: "badge-running",
-    finished: "badge-completed",
-    failed: "badge-failed",
-  }[/** @type {"running" | "finished" | "failed"} */ (session.status)];
   const link = (/** @type {SessionDetail} */ other) =>
     `<li>${sessionLinkHtml(mb, titleOf(other), sessionFile(other))} <span class="agents-muted">${esc(other.status)}, ${esc(durationText(other.duration_seconds))}, ${esc(mb.formatSize(other.size_bytes))}</span></li>`;
   const relatives =
@@ -187,7 +183,7 @@ function headerHtml(mb, session, family) {
     '<header class="agents-session-head page-header">' +
     `<h2 class="agents-title page-heading">${esc(titleOf(session))}</h2>` +
     `<p class="agents-session-line page-header-line"><span class="agents-agent">${esc(agentLabel(session.agent))}</span> ` +
-    `<span class="file-header-badge ${status ?? "badge-pending"}">${esc(session.status)}</span> ` +
+    `<span class="file-header-badge ${statusBadge(session.status)}">${esc(session.status)}</span> ` +
     `<span class="agents-muted">${joinGroups(mb, [
       esc(session.origin),
       session.project ? esc(session.project) : "",

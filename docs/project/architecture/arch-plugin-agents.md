@@ -25,7 +25,7 @@ The checked count includes sessions whose details could not be read.
 
 ### Session Rows
 
-The home’s **Active sessions** and **Latest sessions** share two-line rows
+The home’s **Active sessions** and **Recent sessions** share two-line rows
 (`sessionRowsHtml` in `session-rows.js`), in the manner of
 [The Pulls Tab](arch-plugin-github-interface.md#the-pulls-tab)’s rows.
 The session title leads, with the provider in muted ink and the age at the end in
@@ -33,8 +33,8 @@ tabular numerals. A row with a session file is one entity link, with the shared 
 ground and focus treatment.
 The Sessions table gives the title and provider its first two columns, and a plain click
 on the row opens the title link’s destination.
-The second line is muted: a status badge where the list has one, the project, then the
-model, parted by the design’s separator
+The second line is muted.
+It shows the project and model, parted by the design’s separator
 ([Count Summaries Bold Their Numbers](../../design-system.md#count-summaries-bold-their-numbers)).
 The title and the project are cut short with an ellipsis, the project first, and the
 model keeps its words unless it alone runs past its cap (`.agents-row-model`’s
@@ -47,6 +47,15 @@ line and the row keeps its height under a long title and a long path.
 Active sessions lists every row returned by the same bounded discovery that produces its
 count. The rows scroll with the page and grow below the charts, where new sessions can
 arrive without moving the charts above.
+Recent sessions uses the same catalog snapshot and excludes Active sessions by provider,
+session ID, and home.
+Both sections show Human-started and Automated columns, which stack in a narrow pane.
+Automation includes subagents, reviews, and scheduled work.
+A separate group holds rows whose origin is unavailable or still being read.
+Codex’s historical rows without a source keep their catalog classification of human.
+An unfamiliar, nonempty source appears in the unknown group.
+The [session state badges](../../design-system.md#session-state-badges) in the Sessions
+table and transcript give the recorded status.
 
 Recognized session links choose Session at the source file’s address.
 Session opens Conversation when its underlying log or history index is readable and

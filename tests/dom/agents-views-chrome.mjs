@@ -233,6 +233,10 @@ try {
       colors,
     );
   }
+  await until(
+    chrome,
+    `${SHOWN}?.view.querySelectorAll(".agents-recent .agents-session-row").length === 8`,
+  );
   const totals = await chrome.evaluate(`(() => {
     const view = ${SHOWN}.view;
     const stats = Object.fromEntries([...view.querySelectorAll(".agents-stat")].map((s) => [
@@ -252,7 +256,30 @@ try {
     totals.stats.Sessions === String(expected.sessions),
     totals,
   );
-  check("the recent table lists a page of sessions", totals.recent === 8, totals);
+  check("the recent roster lists a page of sessions", totals.recent === 8, totals);
+  const rosters = await chrome.evaluate(`(() => {
+    const view = ${SHOWN}.view;
+    const identity = row => JSON.stringify([row.dataset.agent, row.dataset.session, row.dataset.home]);
+    const active = new Set([...view.querySelectorAll('.agents-live-rows .agents-session-row')].map(identity));
+    return {
+      headings: [...view.querySelectorAll('.agents-recent h3')].map(heading => heading.textContent),
+      overlap: [...view.querySelectorAll('.agents-recent .agents-session-row')].filter(row => active.has(identity(row))).length,
+      badges: view.querySelectorAll('.agents-live-rows .file-header-badge, .agents-recent .file-header-badge').length,
+      groups: [...view.querySelectorAll('.agents-session-groups')].map(list =>
+        [...list.querySelectorAll('.agents-session-group')].map(group => group.dataset.agentsGroup)),
+    };
+  })()`);
+  check(
+    "recent membership excludes active identities and headings carry roster status",
+    rosters.overlap === 0 && rosters.badges === 0 && rosters.headings.includes("Recent sessions"),
+    rosters,
+  );
+  check(
+    "both rosters keep the two origin groups even when one is empty",
+    rosters.groups.length === 2 &&
+      rosters.groups.every((groups) => groups.includes("human") && groups.includes("automated")),
+    rosters,
+  );
   check("both homes are listed", totals.homes.length === 2, totals);
   check("the size histogram has rows", totals.bars > 0, totals);
   check("the live strip answers", /Active sessions/.test(totals.live ?? ""), totals);
@@ -319,7 +346,8 @@ try {
       window.fetch = originalFetch;
       const live = await response.json();
       const sessions = Array.from({ length: 12 }, (_, i) => ({
-        agent: "claude", session_id: \`live-\${i}\`, name: \`Active session \${i}\`,
+        agent: "claude", home: ".claude", group: i % 2 ? "automated" : "human",
+        session_id: \`live-\${i}\`, name: \`Active session \${i}\`,
         updated_at: live.now, models: [], source_paths: [${JSON.stringify(expected.claude)}],
       }));
       return Response.json({ ...live, sessions, total: sessions.length });
@@ -352,6 +380,53 @@ try {
       liveLayout.linkCoversRow,
     liveLayout,
   );
+  const GROUP_LAYOUT = `(() => [...${SHOWN}.view.querySelectorAll('.agents-session-groups')].map(list => {
+    const human = list.querySelector('[data-agents-group="human"]').getBoundingClientRect();
+    const automated = list.querySelector('[data-agents-group="automated"]').getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    return { width: box.width, human: { x: human.x, y: human.y, width: human.width, bottom: human.bottom },
+      automated: { x: automated.x, y: automated.y, width: automated.width },
+      overflow: list.scrollWidth > list.clientWidth };
+  }))()`;
+  const wideGroups = await chrome.evaluate(GROUP_LAYOUT);
+  check(
+    "wide overview rosters use two readable columns",
+    wideGroups.length === 2 &&
+      wideGroups.every(
+        (group) =>
+          Math.abs(group.human.y - group.automated.y) < 1 &&
+          group.automated.x > group.human.x &&
+          !group.overflow,
+      ),
+    wideGroups,
+  );
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const narrowGroups = await chrome.evaluate(GROUP_LAYOUT);
+  check(
+    "narrow overview rosters stack the same groups without clipping",
+    narrowGroups.every(
+      (group) =>
+        Math.abs(group.human.x - group.automated.x) < 1 &&
+        group.automated.y >= group.human.bottom &&
+        !group.overflow,
+    ),
+    narrowGroups,
+  );
+  measure("overview group geometry at 1280 and 640 viewport widths", {
+    wide: wideGroups,
+    narrow: narrowGroups,
+  });
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   step("home");
 
   // -- leaving the home stops its poll ------------------------------------------------

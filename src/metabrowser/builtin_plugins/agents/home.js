@@ -2,7 +2,7 @@
 //
 // A folder view of the `folder` kind that the plugin offers only where `holds_homes`
 // accepts the folder (manifest.toml), and that is then the folder's default. Its data is
-// the `catalog`, `sessions`, `live`, and `usage` routes, each reached from a command line with
+// the `catalog`, `live`, and `usage` routes, each reached from a command line with
 // `metab --api` (docs/project/architecture/arch-views-models-routes.md, "Agent Catalog").
 //
 // The home and its meter poll through `createPoller` while the view is active:
@@ -25,7 +25,7 @@ import {
   PROGRESS_POLL_MS,
   progressRun,
 } from "./poller.js";
-import { sessionRowsHtml } from "./session-rows.js";
+import { sessionGroupsHtml } from "./session-rows.js";
 import {
   agentLabel,
   countHtml,
@@ -39,9 +39,6 @@ import {
   titleOf,
 } from "./support.js";
 import { mountMeter } from "./usage-meter.js";
-
-/** The most recent sessions the home lists before the full list. */
-export const RECENT_ROWS = 8;
 
 /** @typedef {import("./session-rows.js").SessionRow} SessionRow */
 
@@ -62,6 +59,8 @@ export const RECENT_ROWS = 8;
  * @typedef {object} LiveRow
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} home
+ * @property {string} group
  * @property {string | null} title
  * @property {string | null} name
  * @property {string | null} project
@@ -90,7 +89,7 @@ export function mountHome(container, ctx, mb) {
   let disposed = false;
   /** @type {CatalogAnswer | null} */
   let catalog = null;
-  /** @type {ReadonlyArray<SessionRow>} */
+  /** @type {ReadonlyArray<SessionRow & {group: string}>} */
   let recent = [];
   /** @type {ReadonlyArray<LiveRow>} */
   let live = [];
@@ -286,28 +285,30 @@ export function mountHome(container, ctx, mb) {
     const element = slot("recent", "agents-recent");
     if (!element.firstChild) {
       element.innerHTML =
-        '<div class="agents-heading-row"><h3 class="section-heading agents-heading">Latest sessions</h3>' +
+        '<div class="agents-heading-row"><h3 class="section-heading agents-heading">Recent sessions</h3>' +
         '<button type="button" class="btn" data-agents-all-sessions>All sessions</button></div>' +
         '<div class="agents-recent-rows"></div>';
     }
     const list = /** @type {HTMLElement} */ (element.querySelector(".agents-recent-rows"));
-    const now = catalog?.now ?? liveNow;
+    const now = liveNow;
     const rows =
-      recent.length === 0
-        ? '<p class="agents-empty">No sessions yet.</p>'
-        : sessionRowsHtml(
+      liveTotal === null
+        ? `<p class="agents-empty">${liveKnown ? "Recent sessions unavailable." : "Checking recent sessions…"}</p>`
+        : sessionGroupsHtml(
             mb,
             recent.map((row) => ({
               agent: row.agent,
               session_id: row.session_id,
+              home: row.home,
+              group: row.group,
               title: titleOf(row),
               path: sessionFile(row),
               at: row.last_activity,
               project: row.project,
               models: row.models,
-              status: row.status,
+              status: null,
             })),
-            { label: "Latest sessions", now },
+            { label: "Recent sessions", empty: "No recent sessions.", now },
           );
     updateSessionRows(list, rows);
   }
@@ -321,11 +322,13 @@ export function mountHome(container, ctx, mb) {
         '<div class="agents-live-rows"></div>';
     }
     const list = /** @type {HTMLElement} */ (element.querySelector(".agents-live-rows"));
-    const rows = sessionRowsHtml(
+    const rows = sessionGroupsHtml(
       mb,
       live.map((row) => ({
         agent: row.agent,
         session_id: row.session_id,
+        home: row.home,
+        group: row.group,
         title: row.name || titleOf(row),
         path: sessionFile(row),
         at: row.updated_at,
@@ -333,7 +336,7 @@ export function mountHome(container, ctx, mb) {
         models: row.models,
         status: null,
       })),
-      { label: "Active sessions", now: liveNow },
+      { label: "Active sessions", empty: "No active sessions.", now: liveNow },
     );
     const emptyText =
       liveTotal === 0
@@ -341,7 +344,7 @@ export function mountHome(container, ctx, mb) {
         : liveKnown
           ? "Activity unavailable."
           : "Checking…";
-    updateSessionRows(list, live.length === 0 ? `<p class="agents-empty">${emptyText}</p>` : rows);
+    updateSessionRows(list, liveTotal === null ? `<p class="agents-empty">${emptyText}</p>` : rows);
   }
 
   /** The sections' order is fixed, whichever answer arrived first. */
@@ -388,20 +391,11 @@ export function mountHome(container, ctx, mb) {
 
   /** @param {AbortSignal} signal */
   async function loadCatalog(signal) {
-    const [answer, listing] = await Promise.all([
-      mb.fetchPluginData("agents", "catalog", { folder }, { signal }),
-      mb.fetchPluginData(
-        "agents",
-        "sessions",
-        { folder, sort: "activity", limit: RECENT_ROWS },
-        { signal },
-      ),
-    ]);
+    const answer = await mb.fetchPluginData("agents", "catalog", { folder }, { signal });
     if (signal.aborted || disposed) {
       return null;
     }
     catalog = /** @type {CatalogAnswer} */ (/** @type {unknown} */ (answer));
-    recent = /** @type {ReadonlyArray<SessionRow>} */ (listing.sessions ?? []);
     liveNow = catalog.now;
     slots.get("error")?.remove();
     slots.delete("error");
@@ -416,6 +410,10 @@ export function mountHome(container, ctx, mb) {
       return;
     }
     live = /** @type {ReadonlyArray<LiveRow>} */ (answer.sessions ?? []);
+    const roster = /** @type {{sessions: ReadonlyArray<SessionRow & {group: string}>}} */ (
+      /** @type {unknown} */ (answer.recent)
+    );
+    recent = roster.sessions;
     liveTotal = typeof answer.total === "number" ? answer.total : live.length;
     const activeCount = slots.get("totals")?.querySelector(".agents-active-count");
     if (activeCount) {
@@ -462,6 +460,7 @@ export function mountHome(container, ctx, mb) {
       // The strip is a convenience: the page already shows the catalog.
       liveKnown = true;
       paintLive();
+      paintRecent();
     }
     if (!disposed) {
       livePoll.start();

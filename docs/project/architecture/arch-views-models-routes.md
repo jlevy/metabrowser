@@ -294,7 +294,7 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
 | `usage` | `folder`, `range`, optional `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
 | `turn-activity` | `folder`, `range`, optional `now` and `sync` | Peak distinct Codex sessions with a recorded turn underway, agent-seconds per bucket, and coverage of the turn stores |
-| `live` | `folder` | Sessions a pid file, an active turn, or a recent update vouches for |
+| `live` | `folder` | Active sessions from process and native activity signals, and a bounded recent roster from the same catalog snapshot. Each row names its overview group. Recent excludes Active identities in the same agent home. |
 
 The live Usage hook samples the most recently active plain transcripts and rollouts in
 each home. Historical ranges index complete source generations on a background worker.

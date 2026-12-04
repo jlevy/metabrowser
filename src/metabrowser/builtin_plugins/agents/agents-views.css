@@ -1011,3 +1011,32 @@ th[aria-sort="descending"] .agents-sort::after {
 .agents-meter-coverage p {
   margin: 4px 0;
 }
+
+/* Overview rosters share their groups and entity rows. Unknown origins stay visible
+   below the two classified columns while the catalog discovers their metadata. */
+.agents-session-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+.agents-session-group {
+  min-inline-size: 0;
+}
+.agents-session-group[data-agents-group="unknown"] {
+  grid-column: 1 / -1;
+}
+.agents-group-heading {
+  margin: 0 0 6px;
+  font-size: inherit;
+}
+.agents-session-group > .agents-empty {
+  margin: 0;
+  padding: var(--agents-row-padding, 6px) var(--menu-row-inset);
+}
+/* Chrome fixture, 2026-12-04: 1280px viewport gives two 448.5px columns;
+   640px gives one 281px column, including full-row links, with no horizontal overflow. */
+@container agents-home (max-width: 44rem) {
+  .agents-session-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

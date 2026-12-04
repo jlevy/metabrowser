@@ -360,9 +360,10 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 
 | Layer | Work and evidence |
 | --- | --- |
-| Shared geometry and Agents | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, and direct Conversation `mb-e995` |
-| Review, diff, and data views | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
-| Agents usage follow-ups | Distinct model shades `mb-g7iz`, token flow `mb-5iwo`, and missing-value tooltips `mb-vu0z` |
+| Shared geometry and Agents [#1081](https://github.com/jlevy/metabrowser/pull/1081) | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, direct Conversation `mb-e995`, child fallback `mb-wguv`, and missing-value tooltips `mb-vu0z` |
+| Review, diff, and data views [#1085](https://github.com/jlevy/metabrowser/pull/1085) | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
+| Agents usage follow-ups | Model color design `mb-75zv`, distinct model shades `mb-g7iz`, token flow `mb-5iwo`, loading progress `mb-t6oj`, live model colors `mb-snvr`, shared token chart `mb-a5f3`, and completed requests `mb-rtpg` |
+| Agents session overview | Active groups `mb-8wy0`, Recent membership `mb-l8y7`, session row indicators `mb-23ug`, status palette `mb-kobi`, unknown-status evidence `mb-5eao`, and explicit Interrupted status `mb-2zqo` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
 
@@ -431,6 +432,51 @@ Grid tables retain intrinsic column widths and scroll inside their viewport.
 Record fields wrap into a vertical label and value in a narrow pane.
 The existing Source, Raw, log, media, Treemap, and overlay layout roles in the inventory
 already match these rules and require no migration.
+
+### Agents Usage Follow-ups
+
+The model history applies [model colors](../../../design-system.md#model-colors)
+consistently across the legend and plots.
+Provider and model prefixes group related names, and a distinct shade within each tier
+keeps each series readable in a stack.
+The design uses the names as a rough size and cost cue alongside text labels.
+
+The live chart shares that palette for input and output tokens and for the diagram’s
+direction markers. Input extends above the shared zero line and output extends below it.
+The next chart counts completed requests in a single color.
+It counts a request when the log records its response.
+History shows which models contributed.
+For a positive token count whose height is less than one CSS pixel, an offset hairline
+marks its presence and the tooltip reports the exact count.
+
+The larger laptop and server diagram shows the observed input and output tokens in the
+latest completed response.
+The response sets the scale for the circle areas in both directions.
+Exact values are in the diagram tooltip.
+These are metered tokens from the session records.
+The diagram has no network byte or individual request timing source.
+
+Agents loading progress uses the shell’s neutral loading spinner beside any progress bar
+for work still underway.
+The state line and charts retain their layout while the operation is active.
+
+### Agents Session Overview
+
+Active and Recent sessions share entity rows and two primary groups for human-started
+work and automation.
+Recent lists the newest sessions absent from the active roster.
+The groups stack in a narrow pane and retain a place for a session whose origin is still
+unknown. The section heading supplies current or recent context.
+The Sessions table, session header, and child conversations retain explicit
+[state badges](../../../design-system.md#session-state-badges).
+Codex’s native interrupted outcome takes the Interrupted badge.
+A session with no turn history or an old in-progress marker without an ending stays
+unknown.
+
+The overview Chrome fixture exercises aligned side-by-side groups in a wide pane and
+stacked groups in a narrow pane, with every active identity represented once.
+The catalog and interrupted CLI goldens check identity across provider and home, origin
+filters, and whether an interruption survives a cache reload.
 
 ## Testing Strategy
 

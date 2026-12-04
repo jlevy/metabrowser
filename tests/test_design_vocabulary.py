@@ -4692,6 +4692,7 @@ _STATUS_TEXT_TOKENS = (
 _BADGE_TONES = (
     "completed",
     "failed",
+    "interrupted",
     "running",
     "pending",
     "adapter",

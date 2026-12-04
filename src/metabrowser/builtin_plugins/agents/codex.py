@@ -39,6 +39,7 @@ from .model import (
     Home,
     LiveSession,
     SessionSummary,
+    Status,
     merge_drift,
     parse_timestamp,
 )
@@ -56,7 +57,7 @@ from .readers import (
 AGENT: Final = "codex"
 
 # The measure families a Codex summary holds, each with its schema version.
-FAMILY_VERSIONS: Final = {"session": 1, "drift": 1}
+FAMILY_VERSIONS: Final = {"session": 2, "drift": 1}
 
 # The most threads one discovery reads, newest first, by an indexed read that never scans.
 # Measured on the maintainer's machine (see `catalog.py`, "Measurements"): one real store
@@ -446,12 +447,17 @@ def discover(
             with contextlib.suppress(OSError):
                 size += file.stat().st_size
         source = as_str(record.get("thread_source"))
+        # A missing source is the legacy interactive default; new named sources stay unknown.
         origin = (
             "subagent"
-            if thread_id in parents
+            if thread_id in parents or source == "subagent"
             else "review"
             if source == "guardian_review"
+            else "automation"
+            if source in ("pull_request_fix_automation", "agent_created_thread")
             else "human"
+            if not source or source in ("user", "vscode")
+            else "unknown"
         )
         model = as_str(record.get("model"))
         sessions.append(
@@ -821,7 +827,8 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     """Stream the thread's events and its turns, and fill in what discovery left out.
 
     Status comes from the last turn: ``failed`` when it has an error, ``unknown`` while
-    it is ``inProgress`` (an orphan until :func:`live` says otherwise), else ``finished``.
+    it is ``inProgress`` (an orphan until :func:`live` says otherwise), ``interrupted``
+    when the source explicitly says so, else ``finished``.
     """
 
     drift = DriftCollector()
@@ -832,7 +839,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     turns, status = _turns(home, session, drift)
     updated = dataclasses.replace(
         session,
-        ended_at=session.last_activity if status in ("finished", "failed") else None,
+        ended_at=session.last_activity if status in ("finished", "interrupted", "failed") else None,
         records=records,
         turns=turns,
         status=status,
@@ -841,7 +848,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     return updated, merge_drift([drift.freeze(), schema_drift(home)])
 
 
-def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, str]:
+def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, Status]:
     """(turn count, status) from the thread's turns, segment by segment.
 
     Ordinals are not assumed to continue across segments, so turns are read per segment
@@ -878,6 +885,8 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
         return len(rows), "failed"
     if last_status == "inProgress":
         return len(rows), "unknown"
+    if last_status == "interrupted":
+        return len(rows), "interrupted"
     return len(rows), "failed" if last_status == "failed" else "finished"
 
 

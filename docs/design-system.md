@@ -6179,6 +6179,15 @@ These references describe how specific features use the shared design rules abov
 
 [Session Rows interface reference](project/architecture/arch-plugin-agents.md#session-rows).
 
+#### Session State Badges
+
+Keep the state name visible.
+Running uses a deep blue-green treatment, finished uses neutral gray, interrupted uses
+muted amber, and failures use the shared failure red.
+An unknown state uses the neutral pending treatment.
+Use the same badge tones in session tables, file headers, and child conversations.
+The overview sections communicate activity through their membership and headings.
+
 #### Session Links
 
 [Session Links interface reference](project/architecture/arch-plugin-agents.md#session-links).
