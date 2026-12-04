@@ -91,6 +91,11 @@ export function ensureLogStyles(doc = document) {
   return ensureSheet("agent-log.css", doc);
 }
 
+/** @param {Document} doc */
+export function ensureConversationStyles(doc) {
+  return ensureSheet("conversation.css", doc);
+}
+
 /**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).

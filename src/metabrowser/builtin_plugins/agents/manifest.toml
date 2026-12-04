@@ -137,6 +137,11 @@ sidekick = "metabrowser.builtin_plugins.agents.routes:records_handler"
 methods = ["GET"]
 
 [[data_hook]]
+route = "conversation"
+sidekick = "metabrowser.builtin_plugins.agents.routes:conversation_handler"
+methods = ["GET"]
+
+[[data_hook]]
 route = "live"
 sidekick = "metabrowser.builtin_plugins.agents.routes:live_handler"
 methods = ["GET"]

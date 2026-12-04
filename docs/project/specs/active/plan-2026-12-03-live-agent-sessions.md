@@ -347,6 +347,30 @@ Filter multi-session lanes by project and expand them to turns.
 Label turn counts separately from usage, drill to a time/record, and render only visible
 lanes and buckets.
 
+#### Native Subagent Slice
+
+Conversation is an on-demand presentation within the Agents Session view.
+The existing Events presentation remains available for record-kind filtering.
+Conversation uses `agents/conversation` for the selected file or a provider, home and
+session ID, so an indexed-only child has the same transcript as a child with a rollout.
+
+An explicit spawn or agent-return record places a collapsed child at that point in the
+parent. The Subagents list provides access when the spawn is outside the loaded page or
+there is only catalog evidence.
+Opening one of those children as a conversation gives it the full pane.
+Back restores the parent’s reading position and focus.
+Each expanded child owns its own page and follow cursor.
+Collapsing a child stops its request and watch work.
+Reopening resumes its retained window.
+
+The API reports which source it read and carries byte or index locators for the original
+records displayed in the shared JSON Tree.
+It reports missing history and source rewrites explicitly.
+The first slice uses the provider’s recorded observations and verifies rollout follow,
+indexed paging and nested reads separately.
+Family usage aggregation, provider-specific task grouping and a shared Markdown fragment
+surface remain in the broader plan.
+
 ### Native Design System
 
 Build additions at the shared component owner.
