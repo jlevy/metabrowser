@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 49
+version: 50
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -149,10 +149,10 @@ child_order_hints:
   - is-01m917v8yyktwtyc5wekrbjc3a
   - is-01m91bqyyy2p8k4kzq7w913y4j
   - is-01m91c22zwtvsn3ds4bhsfj3mc
-hold: blocked
+hold: null
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T20:31:17.500Z
+updated_at: 2026-12-04T20:36:43.939Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -194,3 +194,5 @@ Full make verify 47316151949 passed 11,515 non-Chrome checks and 103 Chrome test
 The experiment 149 evidence is preserved on main in merged #1075. Test-only #1076 merged as ad0fc75262d2c28012ed8ae528fa02e7cdbe84e0 after real Chrome passed both folder contexts, 29 scoped tests and final PR CI. Main CI 47327861053 and full verification 47326598970 are underway on the exact resulting tree. Product source, dependency locks, and workflow files match the measured 491b1ed9 candidate. The separate completed timing diagnostic 47326695206, artifact 15837870691, captured faster first byte in all three controlled startup pairs with no consistent increase in server wall time. Frame-sensitive interaction p95 varied in both directions and per-event handler processing remained at most 0.3 ms. The diagnostic uses a different controlled arrival and input protocol and leaves the release hold in place. No evidence-backed further product performance fix was identified.
 
 Exact merged main commit ad0fc75262d2c28012ed8ae528fa02e7cdbe84e0 passed main CI 47327861053 and full make verify 47326598970. Full-hosted artifact 15841305779 ZIP SHA-256 12abc77c3accedf0b7d11c25c6ff00e81ae509741127f3ded5995d2d6e92cbef had all member hashes checked and reports tested and verified tree e39c2b46d0a7fbfe75e0bf79e981a71a29ee6cdf, identical to merged main. Closed mb-wviy and mb-lfjc. The sole remaining release decision is performance qualification from exp-149, including two repeated paired metrics, the backend progress hard-cap breach and the unresolved live tally difference. New controlled diagnostic evidence is retained separately. No v0.17.0 tag or PyPI publish was performed. Published release remains 0.16.0.
+
+Current qualification. Exp-151 hard and paired responsiveness gates passed on 3de43c92. Its exact full gate passed. Raw backend output flags only the documented file-type registry revision/fingerprint and the intentional inventory cap of 1,000,000. The archive is in #1095. The reviewed rendering runtime merged at a5e4d53, an exact match for exp-152 candidate tree 2548ea6d. Final installed comparison 47417570076 and exact full gate 47417365733 run in parallel. Release notes #1096 preserve the contract entry and have a fresh review. Native development preview is deployed and verified separately. CLI publication remains pending the final gates and evidence.
