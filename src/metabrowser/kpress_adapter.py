@@ -28,6 +28,7 @@ import re
 import threading
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache, lru_cache
 from html import escape
 from importlib.metadata import version as distribution_version
@@ -36,7 +37,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from urllib.parse import quote
 
-from metabrowser.asset_stamps import StampedTree
+from metabrowser import encoded_assets
+from metabrowser.asset_stamps import MAX_PREPARED_STYLESHEET_BYTES, StampedTree, TreeStamp
 from metabrowser.http_caching import editable_install
 from metabrowser.kpress_fences import MarkedMarkdown, mark_fences
 
@@ -119,10 +121,22 @@ _TOC_COLLAPSE_DEPTH = 1
 # These two package assets are unconditional browser-shell dependencies. Serve
 # resolves them before Uvicorn starts so their first requests do not pay the
 # deferred KPress import while inventory startup is competing for the CPU.
+_BROWSER_SHELL_STYLESHEET = "css/style-tokens.css"
 _BROWSER_SHELL_ASSET_PATHS = (
     "fonts/source-sans-3-latin-wght-normal.woff2",
-    "css/style-tokens.css",
+    _BROWSER_SHELL_STYLESHEET,
 )
+
+
+@dataclass(frozen=True)
+class _PreparedStylesheet:
+    path: str
+    stamp: TreeStamp
+    asset: KPressAsset
+
+
+_prepared_stylesheet: _PreparedStylesheet | None = None
+_static_root_overridden = False
 
 
 class KPressRenderError(RuntimeError):
@@ -160,6 +174,7 @@ __all__ = [
     "kpress_stamp_is_current",
     "kpress_static_url",
     "prepare_browser_assets",
+    "prepared_browser_stylesheet",
     "render_kpress_view",
     "set_kpress_static_root_for_tests",
 ]
@@ -263,6 +278,9 @@ def clear_render_cache() -> None:
 def set_kpress_static_root_for_tests(path: Path | None) -> None:
     """Override KPress static asset root for route tests."""
 
+    global _prepared_stylesheet, _static_root_overridden
+    _prepared_stylesheet = None
+    _static_root_overridden = path is not None
     _runtime().set_static_root_for_tests(path)
 
 
@@ -397,18 +415,55 @@ def get_kpress_static_asset(rel_path: str) -> KPressAsset:
         raise KPressAssetNotFoundError(str(exc)) from exc
 
 
-def prepare_browser_assets() -> None:
+def prepared_browser_stylesheet(path: str) -> KPressAsset | None:
+    """The installed shell stylesheet at its exact prepared address, without I/O.
+
+    Installed package trees stay fixed for the process, as their stamps do. An
+    editable tree, an old stamp, and every other path still use KPress's reader.
+    """
+
+    prepared = _prepared_stylesheet
+    if prepared is None or path != prepared.path:
+        return None
+    tree = _kpress_tree()
+    if tree is None or tree.live or tree.latest() is not prepared.stamp:
+        return None
+    return prepared.asset
+
+
+def prepare_browser_assets(*, precompress: bool) -> None:
     """Initialize KPress and resolve the browser shell's required assets.
 
     Serve calls this before Uvicorn starts. Other CLI modes keep the deferred
     runtime boundary and pay no KPress renderer import cost. The package's asset
     stamp is taken here too, so the first page does not wait for its files to be
-    read.
+    read. Keep its token stylesheet and, for compressed delivery, its gzip bytes
+    too: that request then needs neither a file read nor a worker dispatch while
+    the inventory is running. Retention uses the same bound as the core stylesheet.
     """
 
-    for rel_path in _BROWSER_SHELL_ASSET_PATHS:
-        get_kpress_static_asset(rel_path)
-    kpress_asset_url_prefix()
+    global _prepared_stylesheet
+    _prepared_stylesheet = None
+    assets = {rel: get_kpress_static_asset(rel) for rel in _BROWSER_SHELL_ASSET_PATHS}
+    prefix = kpress_asset_url_prefix()
+    tree = _kpress_tree()
+    if _static_root_overridden or tree is None or tree.live:
+        return
+    stamp = tree.latest()
+    stylesheet = assets[_BROWSER_SHELL_STYLESHEET]
+    if (
+        stamp is None
+        or len(stylesheet.content) > MAX_PREPARED_STYLESHEET_BYTES
+        or not stamp.holds_content(stylesheet.content)
+    ):
+        return
+    encoded_assets.ENCODED_ASSETS.prepare(
+        f"kpress:{stylesheet.etag}", stylesheet.content, precompress=precompress
+    )
+    path = kpress_static_url(_BROWSER_SHELL_STYLESHEET, prefix=prefix).removeprefix(
+        "/kpress-static/"
+    )
+    _prepared_stylesheet = _PreparedStylesheet(path, stamp, stylesheet)
 
 
 def build_export_request(**kwargs: Any) -> KPressExportRequest:
