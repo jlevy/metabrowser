@@ -12,7 +12,7 @@ from pathlib import Path
 from time import perf_counter_ns
 from unittest.mock import patch
 
-import httpx
+from metabrowser.cli.asgi_client import InProcessClient
 
 
 def load_module(name: str, source: Path):
@@ -54,18 +54,17 @@ async def measure(source: Path, static_assets: Path, root: Path) -> None:
         return is_file(path, **kwargs)
 
     elapsed = []
-    transport = httpx.ASGITransport(app=server.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
-        with patch.object(server, "_build_plugin_asset_config_block", timed_build):
-            for _ in range(31):
-                start = perf_counter_ns()
-                response = await client.get("/view/")
-                elapsed.append(perf_counter_ns() - start)
-                response.raise_for_status()
-        with patch.object(Path, "is_file", count_probe):
+    client = InProcessClient(server.app)
+    with patch.object(server, "_build_plugin_asset_config_block", timed_build):
+        for _ in range(31):
+            start = perf_counter_ns()
             response = await client.get("/view/")
-            response.raise_for_status()
-    config = re.search(r"MetabrowserPluginHost\.configureAssets\((.*)\);", response.text)
+            elapsed.append(perf_counter_ns() - start)
+            assert response.status_code == 200 and not response.incomplete
+    with patch.object(Path, "is_file", count_probe):
+        response = await client.get("/view/")
+        assert response.status_code == 200 and not response.incomplete
+    config = re.search(r"MetabrowserPluginHost\.configureAssets\((.*)\);", response.text())
     assert config is not None and len(configs) == len(elapsed)
     print(
         json.dumps(

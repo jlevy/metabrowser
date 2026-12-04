@@ -27,3 +27,9 @@ the internal plugin prefix helper to accept a captured stamp. Load both changed
 modules from each condition and record the hashes of both. Everything else stays
 shared. Final runner SHA-256:
 77b06d61378c55706c4d6045ace0f428d0f8a86d4e93bbff53b157bb453ae56e
+
+2026-12-04T08:17:12Z amendment: the first launcher exited before making a
+request because this environment has no httpx. Use Metabrowser's in-process
+ASGI client in both conditions. No requests or timings were collected under
+the previous runner. Final runner SHA-256:
+cc208c58f5a0da4b6f10ebad4f10c3f8afa6302fe63dd667569fd8399a378d2e
