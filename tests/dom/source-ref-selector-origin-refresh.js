@@ -260,7 +260,7 @@ async function run() {
     "fetch_failed",
   ]) {
     const last = answers.remotes.body.origin;
-    const model = selectorRuntime.describe({
+    const failedState = {
       ...base,
       kind: "remote",
       query: "",
@@ -272,7 +272,8 @@ async function run() {
           last_outcome: { operation: "refresh", outcome, at: "2026-09-17T13:00:00Z" },
         },
       },
-    });
+    };
+    const model = selectorRuntime.describe(failedState);
     assert(
       model.origin.fetchedAt === last.last_fetch_at,
       "a failed attempt replaced last-success time",
@@ -286,6 +287,16 @@ async function run() {
       model.origin.operation.action.disabled === false,
       "a failed operation lost its recovery action",
     );
+    for (const source of ["request", "status"]) {
+      const currentFailure = selectorRuntime.describe({
+        ...failedState,
+        originError: { source, text: "The current request could not be confirmed." },
+      });
+      assert(
+        currentFailure.origin.operation.state === "failed",
+        "an old typed outcome overrode a current request or status failure",
+      );
+    }
   }
   checked.push("typed cancellation and failures retain last-success time and recovery");
   return { checked };

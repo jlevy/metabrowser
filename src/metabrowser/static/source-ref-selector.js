@@ -477,7 +477,8 @@
     if (error === null && store.state === "ready" && successful) {
       return null;
     }
-    const paused = outcome === "cancelled" || outcome === "refreshing_elsewhere";
+    const paused =
+      error === null && (outcome === "cancelled" || outcome === "refreshing_elsewhere");
     const text =
       error ??
       (outcome === "cancelled"
