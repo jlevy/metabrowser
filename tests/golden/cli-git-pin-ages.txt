@@ -6,7 +6,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 7,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "provider": "git",
@@ -156,7 +156,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": {
     "files": 7,
     "size": 84,
@@ -330,7 +330,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": {
     "files": 7,
     "size": 84,

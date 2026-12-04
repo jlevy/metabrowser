@@ -6,7 +6,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "provider": "git",
@@ -22,7 +22,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "provider": "git",
@@ -81,7 +81,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 16,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "git",
     "contract": "git-revision"
