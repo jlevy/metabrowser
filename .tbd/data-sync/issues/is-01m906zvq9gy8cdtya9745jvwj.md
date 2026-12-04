@@ -3,9 +3,9 @@ type: is
 id: is-01m906zvq9gy8cdtya9745jvwj
 title: Investigate focused stack navigation dropping the selected PR row
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 7
+version: 9
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47307422194/job/144954014356
@@ -19,15 +19,23 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1072#issuecomment-7408750041
     at: 2026-12-04T10:28:31.984Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47318987045
+    at: 2026-12-04T11:00:11.742Z
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T09:43:27.208Z
-updated_at: 2026-12-04T10:28:31.985Z
+updated_at: 2026-12-04T11:00:12.153Z
 started_at: 2026-12-04T09:43:48.731Z
+closed_at: 2026-12-04T11:00:12.153Z
+close_reason: "Merged in #1072; exact source passed PR CI and main push CI 47318987045."
+resolution: null
+duplicate_of: null
 ---
 Main CI 47307422194 Chrome on Python 3.12 moved the route to /pull/8 and the filter to All, but the selected sidebar row stayed absent and lost focus. Compare with existing nav reveal issues, identify the exact cause, and preserve the focused-row assertions before release.
 
