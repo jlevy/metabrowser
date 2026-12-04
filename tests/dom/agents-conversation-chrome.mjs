@@ -18,7 +18,10 @@ const visibleFrame = ".agents-conversation-frame:not([hidden])";
 
 async function open(path) {
   await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
+  // The shell mounts a focus-inert copy while it reads the session's initial events.
+  // Only a committed tab in the requested file can receive a reader's key.
   const mode =
+    `#preview-pane[data-rendered-path=${selector(path)}] > ` +
     '[data-active-view="true"] .agents-session-mode:not([hidden]) [data-agents-mode=conversation]';
   try {
     await wait(mode);
@@ -33,10 +36,17 @@ async function open(path) {
         events.dispatchEvent(key);
         return !key.defaultPrevented && events.getAttribute("aria-selected") === "true";
       });
-      events.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      return modified;
+      return { focused: document.activeElement === events, modified };
     })()`);
-    assert.equal(untouched, true, "presentation keys leave modified chords to the browser");
+    assert.equal(untouched.focused, true, "Events has keyboard focus before switching modes");
+    assert.equal(
+      untouched.modified,
+      true,
+      "presentation keys leave modified chords to the browser",
+    );
+    const right = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...right });
+    await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
     await wait(".agents-conversation-events > li");
     assert.equal(
       await chrome.evaluate(`document.activeElement.matches(${selector(mode)}) &&
@@ -46,6 +56,7 @@ async function open(path) {
     );
   } catch (error) {
     const state = await chrome.evaluate(`({
+      focused: document.activeElement?.outerHTML.slice(0, 160),
       active: document.querySelector('[data-active-view="true"]')?.dataset.tabContent,
       conversation: document.querySelector(".agents-session-conversation")?.textContent,
       selected: document.querySelector(${selector(mode)})?.getAttribute("aria-selected"),
