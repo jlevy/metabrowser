@@ -5,7 +5,7 @@ title: Standardize Metabrowser view widths and alignment
 kind: feature
 status: in_progress
 priority: 2
-version: 37
+version: 38
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -14,6 +14,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1085
     at: 2026-12-04T19:05:53.202Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1090
+    at: 2026-12-04T19:42:59.652Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091
+    at: 2026-12-04T19:42:59.653Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -55,7 +61,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T17:50:41.997Z
-updated_at: 2026-12-04T19:38:00.475Z
+updated_at: 2026-12-04T19:42:59.653Z
 started_at: 2026-12-04T18:16:18.250Z
 ---
 Implement the registered-view and shell-surface inventory in the linked plan. Reuse the KPress reading measure and shell gutter, keep wide work regions and bounded prose, stabilize loading and tab transitions, and prove the resulting geometry in narrow, split, and wide panes.
