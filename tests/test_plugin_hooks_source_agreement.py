@@ -29,7 +29,7 @@ import metabrowser.builtin_plugins.binary.sidekick as binary_sidekick
 import metabrowser.builtin_plugins.diff.sidekick as diff_sidekick
 import metabrowser.builtin_plugins.structured as structured_sidekick
 import metabrowser.builtin_plugins.structured.parser as structured_parser
-from metabrowser import kpress_adapter, paths_safe
+from metabrowser import kpress_adapter, paths_safe, server
 from metabrowser.diff.adapters.patch_file import MAX_PATCH_BYTES
 from metabrowser.diff.markdown_projection_worker import InertRender, ProjectionWorker
 from metabrowser.git.tree_source import GitPath
@@ -373,6 +373,53 @@ def test_diff_container_stays_scoped_to_patch_names_on_both(tmp_path: Path) -> N
 
 def _view_ids(payload: Mapping[str, Any]) -> list[str]:
     return [view["id"] for view in payload["views"]]
+
+
+@pytest.mark.parametrize(("path", "kind"), [("thumb.small.png", "image"), ("nul.bin", "binary")])
+def test_a_live_file_only_view_requires_a_direct_filesystem_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, kind: str
+) -> None:
+    views = server._PLUGIN_VIEWS_BY_KIND.get(kind, [])
+    monkeypatch.setitem(
+        server._PLUGIN_VIEWS_BY_KIND,
+        kind,
+        [
+            *views,
+            {
+                "id": "local",
+                "label": "Local",
+                "key": "l",
+                "local_file": True,
+                "local_file_exts": {Path(path).suffix},
+                "accepts_metadata": True,
+            },
+        ],
+    )
+
+    folder, pinned = _both(tmp_path, "/api/file", path)
+    assert "local" in _view_ids(folder)
+    assert "local" not in _view_ids(pinned)
+    assert [
+        view["id"]
+        for view in server._views_for_kind(kind, local_ext=Path(path).suffix, metadata_only=True)
+    ] == ["local"]
+    assert server._views_for_kind(kind, local_ext=".txt", metadata_only=True) == []
+
+    async def alias_views() -> list[str]:
+        root = tmp_path / "alias-scope"
+        root.mkdir()
+        async with _folder_client(root) as client:
+            link = root / "folder" / path.replace(".", ".link.", 1)
+            link.symlink_to(path)
+            try:
+                response = await client.get("/api/file", params={"path": link.name})
+                assert response.status_code == 200
+                assert response.json()["kind"] == kind
+                return _view_ids(response.json())
+            finally:
+                link.unlink()
+
+    assert "local" not in asyncio.run(alias_views())
 
 
 def test_a_compound_name_opens_as_the_same_kind_on_both(tmp_path: Path) -> None:

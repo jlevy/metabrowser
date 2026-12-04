@@ -256,7 +256,12 @@ view’s registration still dispatches.
 A printable view declares a `print_profile`. The values each field accepts are its
 `Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`. A file view may
 set `local_file = true` to require a directly readable, uncompressed filesystem file.
-The server omits the view on a pinned Git blob or a container entry.
+The server omits the view on symbolic links, paths through linked directories, pinned
+Git blobs, and container entries.
+With this flag, `local_file_exts` can restrict the view to listed logical extensions
+without reading file content.
+A view that can mount from file metadata may set `accepts_metadata = true` to stay
+available when a decoded projection is unavailable.
 
 A view may set `offer = "module:function"`, a Python predicate that decides where the
 view is served; one that raises is logged and its view left out, and an operator
