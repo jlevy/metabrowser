@@ -1,8 +1,8 @@
-name: CLI 0.17.0 installed release comparison (exp-149)
+name: CLI 0.17.0 installed release comparison (exp-150)
 
 on:
   push:
-    branches: [codex/cli-0170-exp-149-verification]
+    branches: [codex/cli-0170-exp-150-verification]
 
 permissions:
   contents: read
@@ -11,6 +11,8 @@ env:
   CONTROL_SHA: 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6
   CONTROL_WHEEL_SHA256: 4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795
   UV_EXCLUDE_NEWER: "14 days"
+  RUNTIME_FIX_SHA: c28b4a061aedfe261b8632843956265df4a4bf74
+  COMPARATOR_FIX_SHA: 5abc194e60586f19f4d44edf8911ef6d9baf9454
 
 jobs:
   release-comparison:
@@ -37,8 +39,10 @@ jobs:
           read -r mode sha extra < .github/cli-0170-campaign
           [[ "$sha" =~ ^[a-f0-9]{40}$ && -z "$extra" ]]
           test "$(git rev-parse "$sha^{commit}")" = "$sha"
-          test "$sha" = "491b1ed959a74c6b4c8f3934b5b4295bb6e31225"
+          test "$sha" = "c28b4a061aedfe261b8632843956265df4a4bf74"
           git merge-base --is-ancestor "$CONTROL_SHA" "$sha"
+          git merge-base --is-ancestor "$RUNTIME_FIX_SHA" "$sha"
+          git merge-base --is-ancestor "$COMPARATOR_FIX_SHA" "$sha"
           git diff --exit-code "$CONTROL_SHA" "$sha" -- uv.lock uv.toml
           case "$mode" in
             smoke) size=1; runs=1 ;;
@@ -55,19 +59,19 @@ jobs:
           test -z "$(git status --porcelain)"
           command -v xvfb-run
           command -v google-chrome
-          support="$RUNNER_TEMP/mb-release-comparison-exp149"
+          support="$RUNNER_TEMP/mb-release-comparison-exp150"
           mkdir -p "$support"/{tmp,uv,cargo,evidence}
           export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
           git worktree add --detach "$support/control" "$CONTROL_SHA"
           git worktree add --detach "$support/candidate" "$CANDIDATE_SHA"
           test "$(git -C "$support/control" rev-parse HEAD)" = "$CONTROL_SHA"
           test "$(git -C "$support/candidate" rev-parse HEAD)" = "$CANDIDATE_SHA"
-          test "$(git rev-parse "$CANDIDATE_SHA^{tree}")" = "b37f6a99ccdbc2f9323a8037f5b74bd40c0f6abf"
+          test "$(git rev-parse "$CANDIDATE_SHA^{tree}")" = "c1ece97a6ff556d1682f7f64dd35c9863655d0b0"
           git rev-parse "$CONTROL_SHA^{tree}" "$CANDIDATE_SHA^{tree}" > "$support/evidence/source-trees.txt"
           git show --no-patch --format=fuller "$CONTROL_SHA" "$CANDIDATE_SHA" > "$support/evidence/source-commits.txt"
-          cp .github/cli-0170-campaign .github/cli-0170-backend.py .github/cli-0170-pairs.py "$support/evidence/"
+          cp .github/cli-0170-campaign .github/cli-0170-backend.py .github/cli-0170-pairs.py .github/cli-0170-age-guard.py "$support/evidence/"
           cp .github/workflows/cli-0170-performance.yml "$support/evidence/"
-          cp explorations/performance-loop/experiments/exp-149-protocol.txt "$support/evidence/"
+          cp explorations/performance-loop/experiments/exp-150-protocol.txt "$support/evidence/"
           df -h "$support"
           mkdir -p "$support/control-wheel"
           cd "$support/candidate"
@@ -106,6 +110,10 @@ jobs:
               compile(path.read_text(), str(path), "exec")
               print("compiled", path.name)
           PYTHON
+          mkdir -p "$support/evidence/harness"
+          for input in devtools/compare_builds.py devtools/bench_serving.py explorations/performance-loop/run.py explorations/performance-loop/capture-browser.js explorations/performance-loop/probe.js explorations/performance-loop/performance-budgets.toml uv.lock uv.toml package-lock.json; do
+            cp --parents "$input" "$support/evidence/harness/"
+          done
           npm ci
           uv --config-file uv.toml run --frozen python -c \
             'import sys; from pathlib import Path; from devtools.bench_serving import build_project_corpus; print(build_project_corpus(Path(sys.argv[1]), int(sys.argv[2])))' \
@@ -116,7 +124,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          support="$RUNNER_TEMP/mb-release-comparison-exp149"
+          support="$RUNNER_TEMP/mb-release-comparison-exp150"
           results="$support/evidence"
           export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
           export XDG_CACHE_HOME="$support/cache" XDG_CONFIG_HOME="$support/config"
@@ -124,8 +132,8 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-149-cli-0170-${CANDIDATE_SHA:0:12}-v0160
-          candidate_label=exp-149-cli-0170-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-150-cli-0170-${CANDIDATE_SHA:0:12}-v0160
+          candidate_label=exp-150-cli-0170-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
           capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
@@ -152,12 +160,20 @@ jobs:
             printf 'Unable to reach 1-minute load below 1.1.\n' >&2
             return 1
           }
+          # Reuse the exact idle gate after the age guard's metadata scans. The
+          # guarded child receives its results path explicitly, then execs the
+          # unchanged backend helper; quiet waiting is inside the phase deadline.
+          backend_after_idle="$(declare -f wait_for_idle)"
+          backend_after_idle+=$'\nset -euo pipefail\nresults="$1"\nshift\nwait_for_idle\nexec "$@"'
           "${bench[@]}" count "$support/project-$PROJECTS" > "$results/count.txt"
           count="$(awk '/^files / {gsub(/,/, "", $2); print $2}' "$results/count.txt")"
           [[ "$count" =~ ^[1-9][0-9]*$ ]]
           wait_for_idle
           backend_status=0
-          "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-backend.py" "$support" "$PROJECTS" "$PAIRS" \
+          "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-age-guard.py" "$support" "$PROJECTS" \
+            --phase backend --pairs "$PAIRS" -- \
+            bash -c "$backend_after_idle" backend-after-age-preflight "$results" \
+            "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-backend.py" "$support" "$PROJECTS" "$PAIRS" \
             > "$results/backend.log" 2>&1 || backend_status=$?
 
           launch() {
@@ -178,7 +194,7 @@ jobs:
             test "$("$support/browser-env/bin/metab" --version)" = "metab $expected"
             "${bench[@]}" serve --metab "$support/browser-env/bin/metab" \
               --artifact "$wheel" --build-ref "$ref" \
-              --tree "$support/project-$PROJECTS" --files "$count" --exp exp-149 --label "$label"
+              --tree "$support/project-$PROJECTS" --files "$count" --exp exp-150 --label "$label"
           }
 
           wait_for_http() {
@@ -386,7 +402,10 @@ jobs:
             retry_backend="$("${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-pairs.py" "$results" "$PAIRS" --backend-retries)"
             for original in $retry_backend; do
               wait_for_idle
-              "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-backend.py" "$support" "$PROJECTS" "$PAIRS" --retry "$original" \
+              "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-age-guard.py" "$support" "$PROJECTS" \
+                --phase "backend-retry-$original" --pairs 1 -- \
+                bash -c "$backend_after_idle" backend-after-age-preflight "$results" \
+                "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-backend.py" "$support" "$PROJECTS" "$PAIRS" --retry "$original" \
                 > "$results/backend-retry-$original.log" 2>&1 || backend_status=$?
             done
           fi
@@ -398,13 +417,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/mb-release-comparison-exp149/evidence"
+          cd "$RUNNER_TEMP/mb-release-comparison-exp150/evidence"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
       - name: Upload diagnostic evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-0170-exp-149-${{ env.CANDIDATE_SHA }}
-          path: ${{ runner.temp }}/mb-release-comparison-exp149/evidence
+          name: cli-0170-exp-150-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/mb-release-comparison-exp150/evidence
           if-no-files-found: warn
           retention-days: 30
