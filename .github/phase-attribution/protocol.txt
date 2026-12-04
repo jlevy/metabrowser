@@ -1,0 +1,136 @@
+CLI 0.17.0 document and input phase attribution diagnostic (after exp-149)
+
+Purpose and authority
+
+Exp-149 remains held. This diagnostic locates waiting in NEW observations; it
+cannot reconstruct omitted phases of exp-149, qualify a release, replace its
+observations, change its gate, or authorize publication. Its output is descriptive,
+including inconclusive results. No timing-dependent exclusions, additional pairs,
+replacement attempts, retries, threshold changes, or pooling with earlier campaigns.
+Stop on a technical failure and retain partial evidence. Setup network retries are
+only for acquiring the fixed wheel, never for repeating an observation.
+
+Frozen products and dependencies
+
+Control: official non-yanked PyPI metabrowser-0.16.0-py3-none-any.whl, SHA-256
+4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795,
+source/tag 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6 / v0.16.0.
+Select its URL again from official metadata by exact name, digest and yanked=false;
+require files.pythonhosted.org, HTTPS and the downloaded digest.
+Candidate: clean exact source 491b1ed959a74c6b4c8f3934b5b4295bb6e31225,
+tree b37f6a99ccdbc2f9323a8037f5b74bd40c0f6abf. Build its wheel once, with its
+locked development dependencies and no build isolation. Require control/candidate
+uv.lock and uv.toml equality. One runtime replaces only the product wheel,
+compiles bytecode, checks requirements, and verifies the exact installed version
+before every observation. Retain both wheel digests, source commits/trees, runtime
+dependencies, and the hashes of the candidate's imported measurement helpers.
+
+Hosted pins: Ubuntu 24.04, CPython 3.13.14, uv 0.11.26 with its fixed setup
+checksum, Node 24.18.0. Chrome is the hosted image's executable; retain its full
+version for each fresh profile and the image/CPU identity. The SHA-pinned checkout,
+setup and artifact actions match the prior attribution driver. Preserve cool-off,
+locks and disabled npm install hooks. No new dependency or product source edit.
+
+Corpus and fixed schedule
+
+Build public project-10 once from the candidate's locked installs and checkout;
+retain its marker and stock count. The stock counter traverses it before timing.
+Three pairs, in exactly this order:
+  pair 1: control, candidate
+  pair 2: candidate, control
+  pair 3: control, candidate
+There are six server lifetimes, six startup documents, and six settled documents.
+Each lifetime uses separate state/cache/config, and the same loopback URL
+http://127.0.0.1:9001/view/. Stop the previous server before the next begins.
+Each navigation uses a fresh headed Chrome profile, viewport 1600x1040 and scale 1.
+Keep the existing attribution driver's Chrome flags unchanged. Record host load;
+there is no load-based admission or quiet-load wait.
+
+Startup and settled regimes
+
+Start Chrome and settle its blank page for 500 ms before spawning the server.
+Poll /api/routes until HTTP 200, with a 15-second readiness deadline. Schedule
+the first navigation for 825 ms after observed readiness; retain its actual
+time origin, issued timestamp and offset. Do not poll progress before navigation.
+After landing, retain progress, wait for the complete shell/performance recorder
+and first tree row, then start the candidate's unchanged startTrustedInputPulse
+helper against either product. It clicks the fixed non-product sentinel with
+trusted CDP input every 250 ms plus dispatch time, toggling only its own paint.
+Poll inventory every 500 ms, at most 45 seconds, requiring status=done. Then
+allow the existing one-second completion settle and require client quiescence
+with the candidate's unchanged helper, at most ten seconds. Stop the pulse using
+the helper's final click and observer-drain convention. No forced GC is added.
+Reject incomplete/hidden or overflowing input evidence as a technical failure,
+keeping its data; do not replace it. This input window is diagnostic: do not run
+the release comparator or use its p95 threshold as a diagnostic decision rule.
+
+Close the startup browser. Start a second fresh profile on that SAME server and
+retain a second cold-profile landing after inventory completes. There are no
+sentinel pulses in this settled document. This comparison separates an effect
+present only during startup from one persisting after inventory, but warming and
+inventory completion remain confounded. Browser-before-server arrival, verbose
+logging and added observer/context collection differ from exp-149 and prevent
+treating this diagnostic as replacement qualification evidence.
+
+Retained evidence and interpretation
+
+For each document retain performance.timeOrigin, the complete Navigation Timing
+toJSON including requestStart/connect/response phases and Server-Timing, CDP
+document response headers/timing, visibility, viewport, and Chrome version.
+Enable identical verbose server request logs on both products and retain them.
+A srv increase is wall time inside middleware, including awaited scheduling,
+not necessarily added CPU work. A larger requestStart is before the request;
+responseStart-requestStart-srv is only a descriptive residual, not a proof of
+where every kernel/browser queue occurred. Do not subtract overlapping phases
+as though they were disjoint CPU accounting.
+
+Inject only a diagnostic browser observer before startup navigation. Retain up
+to 1024 nonzero-interaction-ID Event Timing entries, with event name, target ID,
+start, processingStart, processingEnd and reported duration, plus seen/dropped
+counts and independently observed trusted-sentinel click count. Require the
+trusted click count and unchanged product profiler input count to equal the
+driver's completed pulse count. Preserve the product responsiveness summary.
+Zero reported Event Timing entries with complete trusted-input evidence is
+retained, not rejected: durations below the observer threshold are not reported.
+The observer records input phase evidence without modifying bundled product code
+or the product's observers. For later descriptive analysis, group durations by
+interaction ID using the largest event duration. Event Timing duration is browser
+quantized: input/processing/presentation decompositions are per-event diagnostics,
+and a small or negative presentation residual must not be silently clamped.
+Keep target IDs and every retained event so attribution can be checked.
+
+Record stage monotonic wall time, epoch boundaries, load, /proc/stat, the server's
+/proc stat/status, /proc/self/cgroup, and cgroup v2 cpu.max/cpu.stat/cpu.pressure
+before/after stages when available; explicitly record unavailable paths. These
+are coarse context, not a sampled CPU/GIL/GC trace. Save each row throughout its
+lifetime and on failure. Retain setup, driver, observer, observer test, protocol,
+workflow, evidence-finalization helper, imported-helper hashes and SHA256SUMS
+with the observations and logs.
+
+Attach each navigation attempt to its output row before issuing navigation, so
+received document responses survive a failed load. After a navigation failure,
+attempt to export the available navigation timing before propagating the original
+error. Startup evidence has one idempotent finalization: call pulse.stop() at most
+once, retain its count or error, and independently export observer and product
+responsiveness data before closing Chrome. Call it at the unchanged successful
+pulse endpoint, or during failure cleanup if that endpoint was not reached. A
+cleanup invocation reuses the first finalization, even when stop() failed. Keep
+primary, finalization, and teardown errors separately; a secondary export or close
+failure must not replace the original failure. A process/runner termination can
+still prevent a final browser export; saved earlier rows and logs remain evidence.
+
+Bounds and publication boundary
+
+The capture stage has an eight-minute workflow timeout and a 465-second driver
+watchdog; the job has a twenty-minute timeout. Partial evidence is still uploaded.
+No local builds, installs, corpus creation, browser captures or performance tests:
+the external scratch volume is absent. Local work is limited to small durable
+diagnostic sources, shell/JavaScript/YAML static checks, and the bounded observer
+and evidence-retention unit tests. The exact seven prepared files and their hashes
+are the preregistration;
+an independent review precedes any decision to publish/run the isolated branch.
+
+The isolated workflow triggers only codex/cli-0170-phase-attribution, has
+contents: read, persist-credentials: false and no OIDC, publication environment,
+custom secret, tag, deployment or release operation. It changes no ordinary CI
+or release workflow. Preparing these files performs no GitHub mutation.
