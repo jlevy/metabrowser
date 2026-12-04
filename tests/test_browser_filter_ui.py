@@ -212,22 +212,18 @@ def test_treemap_pointer_activates_the_deepest_actionable_cell_under_it() -> Non
     assert 'viewport.style.cursor = cellIsActionable(cell) ? "pointer" : ""' in treemap
 
 
-def test_single_and_multi_select_use_different_fills() -> None:
-    """The fill split is the only cue that tells a user which kind of
-    group they are looking at before clicking, so it is load-bearing:
-    single-select takes the accent tint (the .menu-seg treatment),
-    multi-select takes the neutral one."""
+def test_selected_chips_share_the_accent_without_a_border_change() -> None:
+    """Selection uses the same treatment for an exclusive, additive, or standalone chip."""
 
     css = _read("styles.css")
     one_start = css.index('.chip-group[data-select="one"] > .chip[aria-checked="true"]')
-    one_block = css[one_start : one_start + 260]
-    assert "var(--highlight-bg)" in one_block
-    assert "var(--link)" in one_block
-
-    many_start = css.index('.chip-group[data-select="many"] > .chip[aria-pressed="true"]')
-    many_block = css[many_start : many_start + 260]
-    assert "var(--hover-bg)" in many_block
-    assert "var(--text)" in many_block
+    selectors, block = css[one_start : css.index("}", one_start)].split("{")
+    assert '.chip-group[data-select="many"] > .chip[aria-pressed="true"]' in selectors
+    assert '.chip-toggle[aria-pressed="true"]' in selectors
+    assert "var(--highlight-bg)" in block
+    assert "var(--link)" in block
+    assert "border" not in block
+    assert "box-shadow" not in block
 
 
 def test_chip_family_uses_tokens_not_color_literals() -> None:

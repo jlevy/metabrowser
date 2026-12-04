@@ -1,10 +1,8 @@
-"""The ``agents`` plugin's catalog routes: ``catalog``, ``sessions``, ``session``,
-``records``, and ``live``.
+"""Catalog, conversation, metering and liveness routes for the ``agents`` plugin.
 
-Each is a synchronous data-hook handler, so it runs in the server's threadpool, and none
-reads a transcript to answer except ``records``, which streams one session within its
-scan bound. Every other route answers from the catalog's snapshot (see :mod:`.catalog`)
-and starts a background pass when the last one is old.
+Each synchronous data hook runs in the server's threadpool. Catalog and liveness
+queries answer from the catalog's snapshot (see :mod:`.catalog`). Records, conversation
+and usage also read the requested source within their own bounds.
 
 Parameters name a folder (``folder``, a served-root-relative directory that is or holds a
 home) and, for one session, either ``agent`` with ``id`` or ``path``, the session's source
@@ -23,6 +21,7 @@ session that is not there.
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from bisect import bisect_right
@@ -46,7 +45,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
-from . import claude, codex, conversation
+from . import claude, codex, conversation, usage, usage_sources
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
@@ -196,7 +195,10 @@ def _moment(request: Request, name: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        seconds = float(raw)
+        if not math.isfinite(seconds):
+            raise _bad(name, f"{name} must be finite")
+        return seconds
     except ValueError:
         pass
     parsed = parse_timestamp(raw)
@@ -858,7 +860,7 @@ def _open_stream(found: _Located) -> Iterator[Event]:
     )
 
 
-def _conversation_source(path: Path, home: Home) -> str | None:
+def _home_source(path: Path, home: Home) -> str | None:
     if not path.is_absolute() or not path.is_relative_to(home.path):
         return None
     relative = _relative(path)
@@ -888,7 +890,7 @@ def conversation_handler(request: Request) -> dict[str, object]:
             raise _bad(direction, str(exc)) from exc
 
     def allowed(path: Path) -> str | None:
-        return _conversation_source(path, home)
+        return _home_source(path, home)
 
     candidates = (
         (found.source,) if found.source is not None else tuple(map(Path, session.source_paths))
@@ -985,4 +987,40 @@ def live_handler(request: Request) -> dict[str, object]:
         "now": scope.now,
         "total": len(rows),
         "sessions": rows[:LIVE_MAX],
+    }
+
+
+@_guarded
+def usage_handler(request: Request) -> dict[str, object]:
+    """Metered responses in a trailing time range across the selected homes."""
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    scope = _scope(request, wait=False)
+    covered: Counter[str] = Counter()
+    sources: set[str] = set()
+    facts: list[tuple[str, usage.Observation]] = []
+    for snap in scope.snapshots:
+        covered["pending_homes"] += int(snap.fast_at is None)
+        covered["empty_codex_catalogs"] += int(
+            snap.home.agent == "codex" and snap.fast_at is not None and not snap.entries
+        )
+        covered["limited_homes"] += int(
+            snap.home.agent == "codex" and snap.total >= codex.DISCOVER_LIMIT
+        )
+        covered["discovery_errors"] += int(snap.state == "error" or bool(snap.drift.read_errors))
+        running = {item.session_id for home, item in scope.live if home == snap.home}
+        facts.extend(
+            usage_sources.sample_home(
+                snap.home,
+                [entry.summary for entry in snap.entries],
+                running,
+                _home_source,
+                covered,
+                sources,
+            )
+        )
+    result = usage.reduce_usage(facts, period, scope.now)
+    return {
+        "folder": scope.folder,
+        **result,
+        "coverage": usage_sources.coverage_json(covered, sources),
     }

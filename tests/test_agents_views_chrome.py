@@ -242,3 +242,51 @@ def _await_serving(server: subprocess.Popen[str], port: int, log: Path) -> None:
     )
     if outcome != ["ready"]:
         pytest.fail(f"the server did not serve: {outcome} {log.read_text()[-2000:]!r}")
+
+
+def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
+    """Follow both agents' real usage files from initial paint through an appended response."""
+
+    chrome = require_chrome()
+    node = require_node()
+    root = tmp_path / "served"
+    synthetic._build_codex(root / ".codex", ())  # pyright: ignore[reportPrivateUsage]
+    project = root / ".claude/projects/-work-alpha"
+    project.mkdir(parents=True)
+    (root / ".claude/sessions").mkdir()
+    claude = project / f"{synthetic.S1}.jsonl"
+    claude.touch()
+    codex = next((root / ".codex/sessions").rglob(f"*-{synthetic.T8}.jsonl"))
+    log = tmp_path / "server.log"
+    with log.open("w", encoding="utf-8") as output:
+        server = subprocess.Popen(
+            [str(_METAB), str(root), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env={
+                **os.environ,
+                "METABROWSER_CACHE_DIR": str(tmp_path / "cache"),
+                "METABROWSER_CONFIG_DIR": str(tmp_path / "config"),
+            },
+            start_new_session=True,
+        )
+    try:
+        port = _await_banner(server, log)
+        _await_serving(server, port, log)
+        run = run_in_own_group(
+            [
+                node,
+                str(SESSION.with_name("agents-usage-chrome.mjs")),
+                f"http://127.0.0.1:{port}",
+                str(codex),
+                str(claude),
+            ],
+            timeout_s=SESSION_TIMEOUT_S,
+            env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
+        )
+    finally:
+        _stop(server)
+    assert not run.timed_out, run.stderr
+    assert run.returncode == 0, run.stderr or run.stdout
