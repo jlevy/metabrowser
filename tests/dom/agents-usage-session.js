@@ -6,20 +6,74 @@ async function run() {
   const { createUsageState, DEFAULT_HISTORY_RANGE } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-state.js"
   );
-  const { clockBins, expandedCeiling, packetParts } = await import(
-    "../../src/metabrowser/builtin_plugins/agents/usage-model.js"
-  );
-  const { modelTone } = await import(
+  const { clockBins, expandedCeiling, groupKey, meterCeilings, packetFlowScales, packetParts } =
+    await import("../../src/metabrowser/builtin_plugins/agents/usage-model.js");
+  const { createModelTones, modelTone } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
   );
   const gpt = modelTone({ agent: "codex", model: "gpt-5" });
   const mini = modelTone({ agent: "codex", model: "gpt-5-mini" });
   const claude = modelTone({ agent: "claude", model: "claude-3-5-sonnet" });
-  assert.equal(gpt.family, mini.family);
   assert.ok(gpt.strength > mini.strength);
   assert.notEqual(gpt.family, claude.family);
   assert.deepEqual(gpt, modelTone({ agent: "claude", model: "gpt-5" }));
   assert.equal(modelTone({ agent: "codex", model: null }), null);
+  const future = modelTone({ agent: "codex", model: "gpt-99.3-sol" });
+  assert.deepEqual(future, modelTone({ agent: "claude", model: "OPENAI/GPT-101.7-SOL" }));
+  for (const model of ["gpt-99", "codex-99", "openai:o42", "anthropic/CLAUDE-99-SONNET"]) {
+    assert.deepEqual(modelTone({ agent: "codex", model }), modelTone({ agent: "claude", model }));
+  }
+  assert.ok(modelTone({ agent: "codex", model: "gpt-99-luna" }).strength < future.strength);
+  assert.ok(modelTone({ agent: "codex", model: "gpt-99-astra" }).strength > future.strength);
+  assert.equal(modelTone({ agent: "codex", model: "gpt-99-new-tier" }).strength, future.strength);
+  const groups = [
+    "gpt-5-sol",
+    "gpt-5.1-sol",
+    ...Array.from({ length: 16 }, (_, index) => `gpt-test-${index}`),
+    ...Array.from({ length: 6 }, (_, index) => `gpt-test-${index}-mini`),
+    ...Array.from({ length: 6 }, (_, index) => `gpt-test-${index}-pro`),
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-6",
+    "claude-opus-4-5",
+    "claude-opus-4-6",
+  ].map((model) => ({ agent: model.startsWith("claude") ? "claude" : "codex", model }));
+  const modelTones = createModelTones();
+  const tones = modelTones.assign(groups);
+  const uniqueTones = (values) => new Set([...values.values()].map((tone) => JSON.stringify(tone)));
+  assert.equal(uniqueTones(tones).size, groups.length, "visible models have distinct tones");
+  assert.deepEqual(
+    createModelTones().assign([...groups].reverse()),
+    tones,
+    "input order does not pick colors",
+  );
+  const strengths = (suffix) =>
+    groups
+      .filter((group) => group.agent === "codex" && group.model.endsWith(suffix))
+      .map((group) => tones.get(groupKey(group)).strength);
+  const compact = strengths("-mini");
+  const large = strengths("-pro");
+  const standard = groups
+    .filter((group) => group.agent === "codex" && !/(?:mini|pro)$/.test(group.model))
+    .map((group) => tones.get(groupKey(group)).strength);
+  assert.ok(Math.max(...compact) < Math.min(...standard), "compact collisions stay compact");
+  assert.ok(Math.max(...standard) < Math.min(...large), "large collisions stay large");
+  const narrow = modelTones.assign([groups[1]]);
+  assert.deepEqual(narrow.get(groupKey(groups[1])), tones.get(groupKey(groups[1])));
+  const extra = { agent: "codex", model: "OPENAI/GPT-5-SOL" };
+  const otherAgent = { agent: "claude", model: groups[0].model };
+  const restored = modelTones.assign([...groups, extra, otherAgent]);
+  for (const group of groups) {
+    assert.deepEqual(restored.get(groupKey(group)), tones.get(groupKey(group)));
+  }
+  assert.equal(
+    uniqueTones(restored).size,
+    groups.length + 2,
+    "returning models retain colors and differently labeled series stay distinct",
+  );
+  const unknown = { agent: "codex", model: null };
+  assert.equal(modelTones.assign([unknown]).get(groupKey(unknown)), null);
+  modelTones.clear();
+  assert.deepEqual(modelTones.assign([groups[1]]).get(groupKey(groups[1])), modelTone(groups[1]));
   const requests = [];
   const painted = [];
   const states = [];
@@ -149,9 +203,14 @@ async function run() {
         responses: 3,
         input: 7,
         output: 11,
+        groups: [
+          { agent: "codex", model: "gpt-test", responses: 1, input: 4, output: 3 },
+          { agent: "claude", model: "claude-test", responses: 1, input: 0, output: 6 },
+          { agent: "codex", model: "gpt-omitted", responses: 1, input: 3, output: 2 },
+        ],
         segments: [
-          { input: 4, output: 3 },
-          { input: 0, output: 6 },
+          { agent: "codex", model: "gpt-test", input: 4, output: 3 },
+          { agent: "claude", model: "claude-test", input: 0, output: 6 },
         ],
         segments_omitted: 1,
       },
@@ -163,15 +222,35 @@ async function run() {
     ceilings.push(expandedCeiling(ceilings.at(-1), peak));
   }
   assert.deepEqual(ceilings, [10, 10, 40, 40, 160, 160]);
+  const expanded = meterCeilings({ responses: 10, tokens: 100 }, [
+    { responses: 2, input: 30, output: 201 },
+  ]);
+  assert.deepEqual(expanded, { responses: 10, tokens: 400 });
+  assert.deepEqual(meterCeilings(expanded, [{ responses: 1, input: 1, output: 1 }]), expanded);
   assert.equal(bins.length, 13);
+  assert.deepEqual(packetFlowScales(null), { input: 0, output: 0 });
+  assert.deepEqual(packetFlowScales({ input: 400, output: 100 }), { input: 1, output: 0.5 });
+  assert.deepEqual(packetFlowScales({ input: 100, output: 400 }), { input: 0.5, output: 1 });
+  assert.deepEqual(packetFlowScales({ input: 0, output: 400 }), { input: 0, output: 1 });
   const parts = Object.fromEntries(
     ["responses", "input", "output"].map((metric) => {
       const packet = packetParts(bins.at(-1), metric);
       assert.equal(
-        packet.reduce((a, b) => a + b, 0),
+        packet.reduce((sum, part) => sum + part.amount, 0),
         sample.buckets[0][metric],
       );
-      return [metric, packet];
+      assert.deepEqual(
+        packet.filter((part) => part.combined).map((part) => part.group?.model),
+        ["gpt-omitted"],
+      );
+      return [
+        metric,
+        packet.map((part) => ({
+          model: part.group?.model ?? null,
+          amount: part.amount,
+          combined: part.combined,
+        })),
+      ];
     }),
   );
   console.log(

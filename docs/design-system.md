@@ -5378,6 +5378,24 @@ Color alone cannot distinguish series, thresholds, or success and failure.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
 
+### Model Colors
+
+Use the theme-aware Files Overview palette for model series.
+Provider hue families distinguish providers at a glance.
+Within a provider, related model names start from nearby hues and variants receive
+distinct shades. Infer the provider and model family from name prefixes and use the
+reporting agent for unfamiliar prefixes.
+A new release gets a color from its name when it first appears.
+
+Use lighter shades for names that indicate a compact model, deeper shades for names that
+indicate a larger tier, and a middle band for the standard tier.
+This is a rough size and cost cue inferred from the name.
+Keep every displayed model’s color distinct within its shade band.
+Use the same assignment in the legend and in every chart, and retain it while the reader
+changes ranges. Text labels identify each series.
+The palette and inference rules live in
+[`usage-colors.js`](../src/metabrowser/builtin_plugins/agents/usage-colors.js).
+
 ### Hover Styles the Thing Under the Pointer
 
 A hover is a statement about what its handle names, so it is drawn **on what the handle
@@ -5657,6 +5675,7 @@ and keyframe.
 Use `renderIndexProgress` for a visible index status in a plugin.
 It shares the Files scan’s spinner, muted color and navigation type size.
 Name the work and show a count when one is known.
+A progress bar for work still loading uses the shared neutral spinner with its status.
 A streaming scan can place the status alongside its partial results.
 A collection refresh that retains a published catalog or grid keeps that content
 visible.

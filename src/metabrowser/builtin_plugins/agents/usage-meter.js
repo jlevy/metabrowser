@@ -1,23 +1,23 @@
 // Mounted only in a folder offering the Agents home. A stopped meter holds its last
 // observation, including when asking for another history range at that observation time.
 
-import { agentLabel } from "./support.js";
+import { agentLabel, paintIndexStatus } from "./support.js";
 import { mountTurnActivity } from "./turn-activity.js";
-import { paintUsageTone } from "./usage-colors.js";
+import { createModelTones, paintUsageTone } from "./usage-colors.js";
 import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
 import {
   clockBins,
   discovering,
-  expandedCeiling,
-  LANES,
+  groupKey,
+  METER_CEILINGS,
+  meterCeilings,
+  packetFlowScales,
   packetParts,
   RANGES,
 } from "./usage-model.js";
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
-
-const laneFamilies = { responses: "go", input: "shell", output: "powershell" };
 
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
@@ -54,7 +54,8 @@ export function mountMeter(root, mb, folder, clock) {
     /** @type {HTMLElement} */ (root.querySelector(selector));
   const liveButton = fc.liveToggle(doc, true);
   el(".agents-meter-head").append(liveButton);
-  const history = mountHistory(el(".agents-meter-history"), mb);
+  const modelTones = createModelTones();
+  const history = mountHistory(el(".agents-meter-history"), mb, modelTones);
   const activitySection = doc.createElement("section");
   activitySection.className = "agents-turn-activity";
   root.append(activitySection);
@@ -90,12 +91,10 @@ export function mountMeter(root, mb, folder, clock) {
     server +
     '<span class="agents-flow-arrows" aria-hidden="true"><span>↑<i></i></span><span>↓<i></i></span></span>' +
     laptop;
-  for (const [index, arrow] of [...flow.querySelectorAll(".agents-flow-arrows > span")].entries()) {
+  const flowArrows = [...flow.querySelectorAll(".agents-flow-arrows > span")];
+  for (const arrow of flowArrows) {
     if (arrow instanceof HTMLElement) {
-      paintUsageTone(arrow, {
-        family: index === 0 ? laneFamilies.input : laneFamilies.output,
-        strength: 100,
-      });
+      paintUsageTone(arrow, null);
     }
   }
   const last = doc.createElement("div");
@@ -119,41 +118,116 @@ export function mountMeter(root, mb, folder, clock) {
   let previousPacket = "";
   let coverageKey = "";
 
-  const laneViews = LANES.map((lane) => {
-    const node = doc.createElement("section");
-    node.className = "agents-meter-lane";
-    node.dataset.metric = lane.key;
-    paintUsageTone(node, { family: laneFamilies[lane.key], strength: 100 });
-    node.innerHTML =
-      `<h4 class="section-heading agents-heading">${lane.label}</h4><div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>` +
-      '<div class="agents-meter-plot" role="list"></div><div class="agents-meter-scale"></div>';
-    lanes.append(node);
+  let ceilings = { ...METER_CEILINGS };
+  const recorded = "A request counts when its response is recorded in the session log.";
+  lanes.innerHTML =
+    '<section class="agents-meter-lane" data-metric="responses">' +
+    `<h4 class="section-heading agents-heading" data-tip-text="${recorded}">Completed requests</h4>` +
+    '<div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>' +
+    '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
+    `<span>${mb.escapeHtml(count(ceilings.responses))}</span><span>0</span></div>` +
+    '<div class="agents-meter-plot" role="list"></div></div>' +
+    '<div class="agents-meter-scale">Per time bin</div></section>' +
+    '<section class="agents-meter-lane" data-metric="tokens">' +
+    '<h4 class="section-heading agents-heading">Tokens</h4>' +
+    '<div class="agents-meter-token-readings">' +
+    '<div class="agents-meter-reading" data-metric="input"><span>Input ↑ per min</span><strong>—</strong></div>' +
+    '<div class="agents-meter-reading" data-metric="output"><span>Output ↓ per min</span><strong>—</strong></div></div>' +
+    '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
+    `<span>+${mb.escapeHtml(count(ceilings.tokens))}</span><span class="agents-meter-ruler-zero">0</span><span>−${mb.escapeHtml(count(ceilings.tokens))}</span></div>` +
+    '<div class="agents-meter-plot agents-meter-token-plot" role="list"><span class="agents-meter-zero" aria-hidden="true"></span></div></div>' +
+    '<div class="agents-meter-scale">Shared token scale</div></section>';
+  const plotViews = /** @type {const} */ ([
+    { metric: "responses", keys: ["responses"] },
+    { metric: "tokens", keys: ["input", "output"] },
+  ]).map((view) => {
+    const node = el(`.agents-meter-lanes > [data-metric="${view.metric}"]`);
     return {
-      lane,
+      ...view,
+      node,
       plot: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-plot")),
-      value: /** @type {HTMLElement} */ (node.querySelector("strong")),
+      ruler: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-ruler")),
       scale: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-scale")),
-      bins: /** @type {Map<number,HTMLElement>} */ (new Map()),
-      ceiling: /** @type {number} */ (lane.ceiling),
+      bins: /** @type {Map<number, HTMLElement>} */ (new Map()),
     };
   });
+  const readings = /** @type {const} */ (["responses", "input", "output"]).map((key) => ({
+    key,
+    value: el(`.agents-meter-lanes [data-metric="${key}"] strong`),
+  }));
+
+  /** @param {HTMLElement} fill @param {import('./usage-model.js').Bucket} bin
+   * @param {import('./usage-model.js').Metric} key @param {number} ceiling
+   * @param {ReturnType<typeof modelTones.assign>} tones */
+  function paintParts(fill, bin, key, ceiling, tones) {
+    const parts = packetParts(bin, key);
+    const signature = JSON.stringify(parts);
+    fill.style.height = `${(bin[key] * 100) / ceiling}%`;
+    if (fill.dataset.parts === signature) {
+      return;
+    }
+    fill.dataset.parts = signature;
+    fill.replaceChildren();
+    for (const { amount, group, combined } of parts) {
+      const part = doc.createElement("i");
+      part.className = "agents-meter-segment";
+      part.style.flexGrow = String(amount);
+      part.dataset.combined = String(combined);
+      if (group) {
+        part.dataset.agent = group.agent;
+        part.dataset.model = group.model ?? "";
+      }
+      paintUsageTone(
+        part,
+        key === "responses" || !group ? null : (tones.get(groupKey(group)) ?? null),
+      );
+      fill.append(part);
+    }
+  }
 
   /** @param {Usage} answer */
   function paintLive(answer) {
     const pending = discovering(answer);
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const bins = clockBins(answer);
-    for (const view of laneViews) {
-      const { lane, plot, value, scale, bins: nodes } = view;
-      view.ceiling = expandedCeiling(view.ceiling, Math.max(...bins.map((bin) => bin[lane.key])));
-      const unit = lane.key === "responses" ? "responses" : "tokens";
-      value.textContent = pending ? "—" : count(answer.totals[lane.key]);
-      scale.textContent = `${intervalLabel(answer.bucket_seconds)} per bar · 0–${mb.formatInteger(view.ceiling)} ${unit}`;
-      scale.setAttribute(
+    ceilings = meterCeilings(ceilings, bins);
+    const identities = [
+      ...answer.groups,
+      ...bins.flatMap((bin) => [...bin.groups, ...bin.segments]),
+      ...(answer.latest ? [answer.latest] : []),
+    ];
+    const tones = modelTones.assign(identities);
+    for (const { key, value } of readings) {
+      value.textContent = pending ? "—" : count(answer.totals[key]);
+      const label = key === "responses" ? "completed requests" : `${key} tokens`;
+      value.dataset.tipText = pending
+        ? "Checking activity…"
+        : `${count(answer.totals[key])} ${label} in the last minute`;
+    }
+    for (const view of plotViews) {
+      const { metric, plot, ruler, scale, bins: nodes } = view;
+      const ceiling = ceilings[metric];
+      const tokens = metric === "tokens";
+      if (ruler.firstElementChild) {
+        ruler.firstElementChild.textContent = `${tokens ? "+" : ""}${count(ceiling)}`;
+      }
+      if (tokens && ruler.lastElementChild) {
+        ruler.lastElementChild.textContent = `−${count(ceiling)}`;
+      }
+      const intervalText = `${intervalLabel(answer.bucket_seconds)} per bar`;
+      scale.textContent = tokens
+        ? `${intervalText} · Shared token scale`
+        : `${intervalText} · 0–${count(ceiling)} requests`;
+      const axis = tokens
+        ? `Input above zero, output below zero. Both directions use 0 to ${count(ceiling)} tokens.`
+        : `0 to ${count(ceiling)} completed requests. ${recorded}`;
+      scale.setAttribute("aria-label", `${intervalText}. ${axis}`);
+      plot.dataset.ceiling = String(ceiling);
+      plot.setAttribute(
         "aria-label",
-        `${intervalLabel(answer.bucket_seconds)} per bar, scale 0 to ${count(view.ceiling)} ${unit}`,
+        `${tokens ? "Input and output tokens" : "Completed requests"} per ${answer.bucket_seconds} seconds. ${axis}`,
       );
-      plot.setAttribute("aria-label", `${lane.label} per ${answer.bucket_seconds} seconds`);
+      const halfPixels = tokens ? plot.clientHeight / 2 : 0;
       const before = bins[0].start;
       const wasFirst = nodes.keys().next().value;
       const shift = motion && wasFirst !== undefined && before - wasFirst === answer.bucket_seconds;
@@ -169,14 +243,25 @@ export function mountMeter(root, mb, folder, clock) {
         if (!bar) {
           bar = doc.createElement("div");
           bar.className = "agents-meter-bin";
+          bar.dataset.start = String(bin.start);
           bar.setAttribute("role", "listitem");
-          const fill = doc.createElement("span");
-          fill.className = "agents-meter-fill";
-          bar.append(fill);
+          for (const key of view.keys) {
+            const fill = doc.createElement("span");
+            fill.className = "agents-meter-fill";
+            fill.dataset.metric = key;
+            if (tokens) {
+              const half = doc.createElement("span");
+              half.className = "agents-meter-half";
+              half.dataset.metric = key;
+              half.append(fill);
+              bar.append(half);
+            } else {
+              bar.append(fill);
+            }
+          }
           plot.append(bar);
           nodes.set(bin.start, bar);
         }
-        const total = bin[lane.key];
         if (shift) {
           bar.animate(
             [{ transform: "translateX(calc(100% + 2px))" }, { transform: "translateX(0)" }],
@@ -191,37 +276,61 @@ export function mountMeter(root, mb, folder, clock) {
         );
         const lines = [
           interval,
-          `${count(bin.responses)} ${bin.responses === 1 ? "response" : "responses"}`,
+          `${count(bin.responses)} completed ${bin.responses === 1 ? "request" : "requests"}`,
           `${count(bin.input)} input tokens`,
           `${count(bin.output)} output tokens`,
         ];
         if (bin.segments_omitted) {
-          lines.push(`${count(bin.segments_omitted)} responses combined`);
+          lines.push(`${count(bin.segments_omitted)} completed requests combined`);
+        }
+        for (const group of bin.groups) {
+          lines.push(
+            `${agentLabel(group.agent)} · ${group.model ?? "Unknown model"}: ${count(group.input)} input tokens, ${count(group.output)} output tokens`,
+          );
+        }
+        let subpixel = false;
+        if (tokens) {
+          for (const key of view.keys) {
+            const half = bar.querySelector(`.agents-meter-half[data-metric="${key}"]`);
+            const tiny = halfPixels > 0 && bin[key] > 0 && (bin[key] / ceiling) * halfPixels < 1;
+            half?.toggleAttribute("data-subpixel", tiny);
+            subpixel ||= tiny;
+          }
+          if (subpixel) {
+            lines.push(
+              "A hairline marks nonzero tokens below one display pixel. Counts are exact.",
+            );
+          }
         }
         bar.setAttribute("aria-label", pending ? "Looking for sessions" : lines.join(", "));
         // Each fact gets its own detail line, with the full-height bin as the anchor.
         bar.dataset.tipLines = pending ? "" : JSON.stringify(lines);
-        const parts = packetParts(bin, lane.key);
-        const signature = parts.join(",");
-        const fill = /** @type {HTMLElement} */ (bar.firstElementChild);
-        const height = `${(total * 100) / view.ceiling}%`;
-        if (fill.style.height !== height) {
-          fill.style.height = height;
-        }
-        if (bar.dataset.parts === signature) {
-          continue;
-        }
-        bar.dataset.parts = signature;
-        fill.replaceChildren();
-        for (const amount of parts) {
-          const part = doc.createElement("i");
-          part.className = "agents-meter-segment";
-          part.style.flexGrow = String(amount);
-          fill.append(part);
+        for (const key of view.keys) {
+          const fill = /** @type {HTMLElement} */ (
+            bar.querySelector(`.agents-meter-fill[data-metric="${key}"]`)
+          );
+          paintParts(fill, bin, key, ceiling, tones);
         }
       }
     }
     const packet = answer.latest;
+    const flowScales = packetFlowScales(packet);
+    for (const [index, arrow] of flowArrows.entries()) {
+      if (arrow instanceof HTMLElement) {
+        const direction = index === 0 ? "input" : "output";
+        arrow.style.setProperty("--agents-flow-scale", String(flowScales[direction]));
+        paintUsageTone(arrow, packet ? (tones.get(groupKey(packet)) ?? null) : null);
+        arrow.dataset.agent = packet?.agent ?? "";
+        arrow.dataset.model = packet?.model ?? "";
+      }
+    }
+    const flowLabel = packet
+      ? `Latest completion from ${agentLabel(packet.agent)} · ${packet.model ?? "Unknown model"}. ${count(packet.input)} input tokens to the server, ${count(packet.output)} output tokens to the laptop.`
+      : pending
+        ? "Waiting for a completed request."
+        : "No completed request in the last minute.";
+    flow.setAttribute("aria-label", flowLabel);
+    flow.dataset.tipText = flowLabel;
     if (packet) {
       const identity = JSON.stringify(packet);
       if (identity !== previousPacket) {
@@ -229,6 +338,9 @@ export function mountMeter(root, mb, folder, clock) {
           for (const [index, dot] of [
             ...flow.querySelectorAll(".agents-flow-arrows i"),
           ].entries()) {
+            if (!flowScales[index === 0 ? "input" : "output"]) {
+              continue;
+            }
             const offset = index === 0 ? 6 : -6;
             dot.animate(
               [
@@ -243,11 +355,14 @@ export function mountMeter(root, mb, folder, clock) {
         }
         previousPacket = identity;
       }
+      paintIndexStatus(model, mb, "", false);
+      model.removeAttribute("role");
+      model.removeAttribute("aria-live");
       model.innerHTML =
         `<strong>${mb.escapeHtml(packet.model ?? "Unknown model")}</strong> · ${mb.escapeHtml(agentLabel(packet.agent))} · ` +
         mb.ageLabelHtml(packet.at, { now: answer.now });
     } else {
-      model.textContent = pending ? "Checking activity…" : "No recent response";
+      paintIndexStatus(model, mb, pending ? "Checking activity…" : "No recent response", pending);
     }
     const amounts = [
       packet?.input,
@@ -310,11 +425,17 @@ export function mountMeter(root, mb, folder, clock) {
     historyStatus: history.status,
     error: (message) => {
       failure.textContent = message;
+      if (model.classList.contains("index-progress")) {
+        paintIndexStatus(model, mb, "Activity unavailable.", false);
+      }
     },
     chosen: updateChooser,
     following: (pressed) => {
       following = pressed;
       fc.setTogglePressed(liveButton, pressed);
+      if (!pressed && model.classList.contains("index-progress")) {
+        paintIndexStatus(model, mb, "Activity paused.", false);
+      }
     },
   });
   const unbind = fc.bind(chooser, { onChange: (_key, value) => state.choose(value) });
@@ -343,8 +464,8 @@ export function mountMeter(root, mb, folder, clock) {
   lanes.addEventListener("mouseover", hover);
   lanes.addEventListener("mouseout", hover);
   liveButton.addEventListener("click", state.toggle);
-  model.textContent = "Checking activity…";
-  history.status("Reading model history…", true);
+  paintIndexStatus(model, mb, "Checking activity…", true);
+  history.status("Reading model history…", true, true);
   void state.start();
   return {
     /** @param {boolean} enabled */
@@ -361,6 +482,7 @@ export function mountMeter(root, mb, folder, clock) {
       lanes.removeEventListener("mouseover", hover);
       lanes.removeEventListener("mouseout", hover);
       history.dispose();
+      modelTones.clear();
       mb.tooltip.hide(root);
       liveButton.removeEventListener("click", state.toggle);
     },

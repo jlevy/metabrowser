@@ -107,6 +107,29 @@ export function conversationLoadingIndicator(doc, label) {
 }
 
 /**
+ * Keep an inline status in its slot while the shared Files crawler atom reports work.
+ * Repeated progress updates retain its spinner and the loading quiet period.
+ * @param {HTMLElement} node
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} message
+ * @param {boolean} busy
+ */
+export function paintIndexStatus(node, mb, message, busy) {
+  node.classList.add("agents-index-status");
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-live", "polite");
+  node.classList.toggle("mb-delayed-loading", busy);
+  if (busy) {
+    mb.renderIndexProgress(node, message);
+    return;
+  }
+  node.classList.remove("index-progress");
+  if (node.textContent !== message || node.firstElementChild) {
+    node.textContent = message;
+  }
+}
+
+/**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).
  *
