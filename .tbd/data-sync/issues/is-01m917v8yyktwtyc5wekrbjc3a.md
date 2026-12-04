@@ -5,7 +5,7 @@ title: Requalify the revised CLI after KPress stylesheet preparation
 kind: task
 status: in_progress
 priority: 1
-version: 4
+version: 5
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47408912017
@@ -17,11 +17,11 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T19:17:39.933Z
-updated_at: 2026-12-04T19:31:35.020Z
+updated_at: 2026-12-04T20:00:41.532Z
 started_at: 2026-12-04T19:17:40.778Z
 ---
 After the reviewed runtime change lands, register one installed 0.17.0 comparison against the verified 0.16.0 wheel. Preserve exp-150 admission and performance gates, retain post-profile Navigation/Resource and Server-Timing details plus existing server logs, and keep the exp-150 hold in the record. Gate publication on the exact measured build and all release checks.
 
 ## Notes
 
-Offline driver draft assembled in .bench/cli-0170-exp-151-driver. Original capture admission and all actions/limits preserved by structural comparison. Instrumentation reads buffered timing after the original profile completes. Seven deterministic source/shape/timeout tests passed. Exact candidate, independent driver review, and hosted workflow not yet selected or launched.
+Exp-151 public-corpus run 47408912017, candidate 3de43c92, completed. Artifact 15882686568 SHA256 2f8ce861a522c60e22162b9f2ca6e803457d10f0191e2faaac9ebd123efa5a04; all 156 member hashes verified. Browser hard gates pass on all 13 admitted observations, six matched pairs, one refused control and one pre-registered retry. Repeated wrong-way list empty. Backend progress maximum 65.5 ms under 200 ms. Five pairs match ordered rows and raw tallies except file_type_registry fingerprint/revision and tally_cache_max_files (500000 to 1000000 per #1080). Archive the intentional fields and independent verdict before publication; full gate 47407123519 remains running.

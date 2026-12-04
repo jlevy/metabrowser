@@ -5,8 +5,12 @@ title: Render Mermaid diagrams in Markdown Full view
 kind: task
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1092
+    at: 2026-12-04T20:00:42.023Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -16,7 +20,7 @@ parent_id: is-01m8xcc180grb24bb1vx2ft9q3
 hold: null
 hold_until: null
 created_at: 2026-12-03T07:19:46.182Z
-updated_at: 2026-12-04T19:23:55.215Z
+updated_at: 2026-12-04T20:00:42.024Z
 started_at: 2026-12-04T18:24:58.115Z
 ---
 Follow up on mb-pla2. The current comparison renderer displays Mermaid fences as text even in Full. Mount the shared Mermaid renderer for the complete document in Full, using the existing inert rendering path for untrusted comparison content and the standard source controls and fallback.
