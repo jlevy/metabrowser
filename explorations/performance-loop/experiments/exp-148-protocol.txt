@@ -21,3 +21,9 @@ Decide on the removed I/O and preserved output, with route wall times as a
 secondary diagnostic. Report each condition's median of process medians and
 the range of process medians. Do not infer browser or installed-wheel TTFB
 from this test, and do not use it to change exp-147's release verdict.
+
+2026-12-04T08:15:13Z amendment, before the first timed run: the candidate changes
+the internal plugin prefix helper to accept a captured stamp. Load both changed
+modules from each condition and record the hashes of both. Everything else stays
+shared. Final runner SHA-256:
+77b06d61378c55706c4d6045ace0f428d0f8a86d4e93bbff53b157bb453ae56e

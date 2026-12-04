@@ -15,12 +15,18 @@ from unittest.mock import patch
 import httpx
 
 
-async def measure(source: Path, root: Path) -> None:
-    spec = importlib.util.find_spec("metabrowser.server")
+def load_module(name: str, source: Path):
+    spec = importlib.util.find_spec(name)
     assert spec is not None and spec.origin is not None
-    server = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = server
-    exec(compile(source.read_bytes(), spec.origin, "exec"), server.__dict__)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    exec(compile(source.read_bytes(), spec.origin, "exec"), module.__dict__)
+    return module
+
+
+async def measure(source: Path, static_assets: Path, root: Path) -> None:
+    load_module("metabrowser.plugin_loader.static_assets", static_assets)
+    server = load_module("metabrowser.server", source)
 
     server._set_root_dir(root)
     for tree in (server._STATIC_TREE, *server._PLUGIN_ASSET_TREES.values()):
@@ -65,6 +71,7 @@ async def measure(source: Path, root: Path) -> None:
         json.dumps(
             {
                 "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "static_assets_sha256": hashlib.sha256(static_assets.read_bytes()).hexdigest(),
                 "config_sha256": hashlib.sha256(config[1].encode()).hexdigest(),
                 "plugins": len(plugin_paths),
                 "stylesheet_probes": len(probes),
@@ -76,4 +83,4 @@ async def measure(source: Path, root: Path) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(measure(Path(sys.argv[1]), Path(sys.argv[2])))
+    asyncio.run(measure(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])))
