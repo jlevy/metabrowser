@@ -1,0 +1,165 @@
+{
+  "phase": "backend",
+  "protocol": "exp-150",
+  "pairs": 5,
+  "backend_phase_seconds": 900,
+  "maximum_live_wait_seconds": 120,
+  "clock_margin_ns": 1000000000,
+  "window_nanoseconds": {
+    "live": 90000000000,
+    "1h": 3600000000000,
+    "24h": 86400000000000,
+    "7d": 604800000000000,
+    "30d": 2592000000000000
+  },
+  "launched": true,
+  "age_stability_valid": true,
+  "admission_errors": [],
+  "child_status": 1,
+  "live_wait_elapsed_ns": 54263683708,
+  "capture_started_wall_ns": 1796406883514186701,
+  "capture_finished_wall_ns": 1796407111884394156,
+  "capture_deadline_wall_ns": 1796407783514186701,
+  "capture_started_monotonic_ns": 333088748612,
+  "capture_finished_monotonic_ns": 561458953743,
+  "initial": {
+    "metadata_sha256": "081d717fb6578394eb53aecb5299a4f2f9dc8b4e353ea405b08b3569890869fa",
+    "counts": {
+      "regular_files": 393563,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    },
+    "newest_regular_file": {
+      "path": ".bench-corpus.json",
+      "mtime_ns": 1796406774048691344
+    }
+  },
+  "before": {
+    "metadata_sha256": "081d717fb6578394eb53aecb5299a4f2f9dc8b4e353ea405b08b3569890869fa",
+    "counts": {
+      "regular_files": 393563,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    },
+    "minimum_subsequent_expiry_by_window": {
+      "live": null,
+      "1h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796406713115713122,
+        "expiry_ns": 1796410313115713123
+      },
+      "24h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796406713115713122,
+        "expiry_ns": 1796493113115713123
+      },
+      "7d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796406713115713122,
+        "expiry_ns": 1797011513115713123
+      },
+      "30d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796406713115713122,
+        "expiry_ns": 1798998713115713123
+      }
+    }
+  },
+  "after": {
+    "metadata_sha256": "081d717fb6578394eb53aecb5299a4f2f9dc8b4e353ea405b08b3569890869fa",
+    "counts": {
+      "regular_files": 393563,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    }
+  },
+  "retained_tally_bounds": {
+    "samples": [
+      {
+        "raw": "backend-pair-1-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796406906841904153,
+          1796406906843289853
+        ]
+      },
+      {
+        "raw": "backend-pair-1-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796406926310438147,
+          1796406926315959586
+        ]
+      },
+      {
+        "raw": "backend-pair-2-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796406952306725110,
+          1796406952307797413
+        ]
+      },
+      {
+        "raw": "backend-pair-2-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796406972487761988,
+          1796406972488911416
+        ]
+      },
+      {
+        "raw": "backend-pair-3-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796406997846566166,
+          1796406997857552276
+        ]
+      },
+      {
+        "raw": "backend-pair-3-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796407017925331988,
+          1796407017926536098
+        ]
+      },
+      {
+        "raw": "backend-pair-4-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796407043082276974,
+          1796407043083438615
+        ]
+      },
+      {
+        "raw": "backend-pair-4-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796407062931737084,
+          1796407062940215703
+        ]
+      },
+      {
+        "raw": "backend-pair-5-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796407088794641124,
+          1796407088795868837
+        ]
+      },
+      {
+        "raw": "backend-pair-5-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796407109073435973,
+          1796407109074840502
+        ]
+      }
+    ],
+    "minimum_ns": 1796406906841904153,
+    "maximum_ns": 1796407109074840502
+  }
+}
