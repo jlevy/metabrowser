@@ -16,7 +16,6 @@ from starlette.requests import Request
 from starlette.types import Message
 
 from metabrowser import server, source_routes
-
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.mirror_refresh import (
     FRESHNESS_WINDOW_S,
@@ -353,7 +352,7 @@ def test_refs_intent_fetches_a_fresh_mirror_even_with_a_stale_companion(
         )
         response = await source_routes.api_source_refresh(request)
         assert response.status_code == 202
-        assert json.loads(response.body)["refresh"] == "started"
+        assert json.loads(bytes(response.body))["refresh"] == "started"
         await _settle(coordinator)
         return normal, events
 

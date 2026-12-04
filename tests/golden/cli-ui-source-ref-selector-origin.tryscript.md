@@ -464,7 +464,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
       "pullsPending": true
     },
     {
-      "step": "a failed refresh keeps cached rows and last-success time with a Retry action",
+      "step": "after an unshown successful fetch, failure keeps cached rows and that last-success time with Retry",
       "requests": [
         "GET /api/source/refs?kind=remote"
       ],

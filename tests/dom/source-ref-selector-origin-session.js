@@ -81,7 +81,9 @@ async function run() {
   await page.fireTimer(selectorRuntime.PULLS_POLL_MS);
   await page.answer(recording.remotes_failed);
   steps.push(
-    page.observe("a failed refresh keeps cached rows and last-success time with a Retry action"),
+    page.observe(
+      "after an unshown successful fetch, failure keeps cached rows and that last-success time with Retry",
+    ),
   );
 
   selector.close();

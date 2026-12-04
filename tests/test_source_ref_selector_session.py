@@ -56,8 +56,8 @@ from tests.golden_harness import (
     serve_published,
     stand_in_sandbox,
 )
-from tests.required_tools import needs_git
 from tests.loop_gate import held_until
+from tests.required_tools import needs_git
 from tests.source_checkout_fixture import admit_installed_git, build_checkout, git
 from tests.source_checkout_fixture import view as revision_view
 from tests.source_mirror_fixture import FETCHED_AT, build_origin

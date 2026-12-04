@@ -362,7 +362,9 @@ def test_origin_lists_fetch_on_entry_and_keep_last_success_through_failure() -> 
     assert settled["paint"]["origin"]["operation"] is None
     assert "pullsPending" not in settled
     assert steps["an unchanged list keeps its rows and focus"]["drawnAgain"] == 0
-    failure = steps["a failed refresh keeps cached rows and last-success time with a Retry action"]
+    failure = steps[
+        "after an unshown successful fetch, failure keeps cached rows and that last-success time with Retry"
+    ]
     assert failure["paint"]["origin"]["operation"]["state"] == "failed"
     assert failure["paint"]["origin"]["operation"]["action"]["disabled"] is False
     assert (

@@ -4770,8 +4770,10 @@ revisions.
   data. The chooser shares one in-flight request across its origin lists, and the server
   joins any fetch already running.
   Cached rows stay usable while the list follows the operation through its ordinary refs
-  reads. Filtering and polling fetch nothing; Working tree and a checkout’s own Branches
-  ask nothing of the origin.
+  reads. The first successful listing consumes the entry’s fetch intent, including a
+  filtered listing that superseded the initial read.
+  Subsequent filters and polls only read.
+  Working tree and a checkout’s own Branches ask nothing of the origin.
   The shared operational-status component shows progress, cancellation or failure and
   recovery. Ordinary success has no explanatory paragraph: only a compact fetched age,
   with the exact timestamp in the shared tooltip.
