@@ -19,6 +19,9 @@
 // what the user asked for and lets the caller decide what to store.
 
 (() => {
+  const toggleClass = "chip chip-toggle";
+  const withIcon = "chip-toggle-with-icon";
+
   /** @param {unknown} value */
   function esc(value) {
     return String(value == null ? "" : value)
@@ -156,7 +159,7 @@
     // A glyph-only button keeps its badge outside the fixed icon box.
     const opening = iconOnly
       ? `${badge}<button type="button" class="icon-btn${cls}"`
-      : `<button type="button" class="chip chip-toggle${icon ? " chip-toggle-with-icon" : ""}${cls}"`;
+      : `<button type="button" class="${toggleClass}${icon ? ` ${withIcon}` : ""}${cls}"`;
     return (
       opening +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
@@ -168,6 +171,21 @@
   /** @param {HTMLButtonElement} button @param {boolean} pressed */
   function setTogglePressed(button, pressed) {
     button.setAttribute("aria-pressed", String(pressed));
+  }
+
+  /** @param {Document} doc @param {boolean} pressed */
+  function liveToggle(doc, pressed) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = `${toggleClass} ${withIcon}`;
+    button.setAttribute("aria-label", "Follow live");
+    const icon = doc.createElement("span");
+    icon.className = "chip-toggle-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = window.MetabrowserIcons?.zap ?? "";
+    button.append(icon, "Live");
+    setTogglePressed(button, pressed);
+    return button;
   }
 
   /**
@@ -1241,6 +1259,7 @@
     fitJoinedGroups,
     toggleHtml,
     setTogglePressed,
+    liveToggle,
     checkHtml,
     clearHtml,
     bind,

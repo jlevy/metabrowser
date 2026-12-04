@@ -1391,7 +1391,10 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv",
       "watch live.csv at G1"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [],
     "announced": "5 rows",
@@ -1412,7 +1415,10 @@ $ node tests/dom/table-view-session.js live
     "requests": [
       "rows?limit=200&path=live.csv"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [
       "2",
@@ -1460,7 +1466,10 @@ $ node tests/dom/table-view-session.js live
   },
   "live: back to the table, which was read again behind the record": {
     "requests": [],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [
       "1",
@@ -1494,10 +1503,13 @@ $ node tests/dom/table-view-session.js live
   "live: sorted, scrolled two rows down, a row focused, and paused: changes counted, not read": {
     "scrollTop": 66,
     "requests": [],
-    "pill": "Paused · 2 changes",
+    "pill": {
+      "label": "Live",
+      "pressed": "false"
+    },
     "offer": null,
     "flashing": [],
-    "announced": "Paused",
+    "announced": "Paused · 2 changes",
     "status": "7 rows",
     "notes": [],
     "address": "sort=qty&order=desc",
@@ -1522,7 +1534,10 @@ $ node tests/dom/table-view-session.js live
     "requests": [
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": "1 new row",
     "flashing": [
       "9"
@@ -1553,7 +1568,10 @@ $ node tests/dom/table-view-session.js live
     "requests": [
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [
       "8"
@@ -1637,7 +1655,10 @@ $ node tests/dom/table-view-session.js live
       "This table is not following changes to its file now."
     ],
     "notes once live": [],
-    "pill": "Live"
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    }
   },
   "live: a record read again unchanged: not drawn again, the keyboard on its Live control": {
     "requests": [
@@ -1650,7 +1671,7 @@ $ node tests/dom/table-view-session.js live
   },
   "live: the record's Live control pressed: paused there, a change held back": {
     "requests": [],
-    "record pill": "Paused · 1 change"
+    "record pill": "Live"
   },
   "live: the sorted column removed: dropped from the address, with a notice": {
     "requests": [
@@ -1658,7 +1679,10 @@ $ node tests/dom/table-view-session.js live
       "schema?path=live.csv",
       "rows?limit=200&path=live.csv"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [],
     "announced": "9 rows",
@@ -1687,7 +1711,10 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv",
       "schema?path=live.csv"
     ],
-    "pill": "Live",
+    "pill": {
+      "label": "Live",
+      "pressed": "true"
+    },
     "offer": null,
     "flashing": [],
     "announced": "This file is no longer there, so these are the rows last read.",
