@@ -1,0 +1,508 @@
+# Feature: Live Agent Usage and Conversations
+
+**Date:** 2026-12-03
+
+**Author:** Codex, for owner review
+
+**Status:** Draft
+
+## Overview
+
+An operator with several coding agents running should be able to see how many model
+responses just completed, where the tokens went, and what an individual agent is doing.
+Add a built-in Metabrowser plugin, proposed name `live-agents`, with two independently
+addressable views. **Usage** opens on an agent home or a folder containing agent homes.
+**Conversation** opens on a session file.
+A usage bar leads to the sessions and responses that contributed to it.
+A message or tool result opens its source record.
+Both views work against saved sessions as well as live writers.
+
+The existing `agents` plugin supplies identity, discovery and normalized provider facts.
+A separate `log-tail` plugin supplies the file and folder Tail views for plain text and
+JSONL. Metabrowser supplies file observation and resumable reads to both.
+A user can open a server log with Tail without enabling either agent plugin.
+
+Opening a recognized Claude or Codex home is the primary entry point.
+Its existing Agents and Sessions views provide nearby links to Usage for the same folder
+and Conversation for the chosen session.
+Users can move from a chart or recent session to a source record and return with their
+place and filters intact.
+Navigating the directory and opening files continue to work through the normal
+Metabrowser shell.
+
+## Goals
+
+- Show metered responses, input and output in the last minute across the selected
+  sources, with per-model history, historical totals, coverage and source drill-down.
+- Make a complete conversation readable while it grows, including recorded intermediate
+  work, child sessions and original records.
+  Preserve the reader’s place.
+- Let the chooser, full session catalog, usage filters, timeline and conversation agree
+  on the identity, scope and activity of a session.
+- Make new records visible with a measured append-to-paint delay, bounded resource use,
+  and recoverable progress when a writer rotates a file or a reader falls behind.
+- Give terminal users the same records, aggregates, ordering and coverage.
+  Support external plugins through declared, versioned interfaces.
+
+## Non-Goals
+
+Agent control, prompt submission, approval actions and editing agent settings belong to
+the agent client. Reconstructing unrecorded reasoning, exact provider-side token
+streaming, and authoritative account billing require sources beyond a transcript.
+The first release covers Claude Code and Codex operational views.
+Existing Gemini and Pi log inspection remains available.
+Provider instrumentation, pricing feeds and remote archive services are separate
+decisions.
+
+## Background
+
+The November operations plan defines the session catalog, event taxonomy, ownership of
+copied history and CLI parity.
+Its later usage, records, latency and timeline families are design work.
+The native checkout already ships the folder views, file views, routes, bounded readers,
+read-only history access, private summary cache and drift reporting in
+`src/metabrowser/builtin_plugins/agents/`. Its `Event` holds a locator and a clipped
+summary. The `records` route pages by ordinal, replays its prefix and eventually reaches
+a scan ceiling. A compressed Codex thread can display indexed items when its history
+database is available.
+Usage and exact raw records require the rollout that contains them.
+[Agent operations plan](plan-2026-11-19-agent-operations-views.md) ·
+[Agent-home source survey](../../research/research-2026-11-19-agent-home-visibility.md)
+
+The December local spike established the interaction model with real Codex files.
+Its long ranges opened a bounded sample of up to 48 rollouts.
+In a separate short Codex observation, 14 usage records reached a local reader a median
+137 ms after their producer timestamp.
+The measurement includes polling and excludes browser paint.
+The records arrived in bursts, usually at response boundaries.
+A quiet recent Claude sample supplied historical joins between request starts and usage,
+but no live writes during that observation.
+These results motivate separate provider-cadence, file-delivery and paint measurements.
+The spike’s Node server, private asset imports, desktop path discovery and short history
+window require native implementations.
+
+## Design
+
+### Ownership and Delivery
+
+| Owner | Keep or build here | Consumers and boundary |
+| --- | --- | --- |
+| Metabrowser host | Inventory changes, safe content reads, file-generation sampling, subscription lifecycle, bounded recent/range reads and opaque resumable cursors. CLI uses the same reader. | Public SDK plus route/model parity. No agent home, metering, turn or tool semantics. |
+| `log-tail` plugin | Lazy file/folder Tail, follow controls, source-labelled merged rows, bounded text display, generic JSONL inspection, source navigation and shared log-row mounting. | Structured plugin owns Tree. Agents, unknown JSONL and Event Log can consume explicit presentation exports. Tail has no dependency on Agents. |
+| Existing `agents` plugin | `homes.py`, catalog workers and cache, providers, session/child identity, existing adapters, taxonomy, drift and normalized record, turn and usage families. | Publish typed, versioned data-hook responses and declared narrow exports. Both existing operations views and the new plugin consume them. |
+| `live-agents` plugin | Usage and Conversation registrations, chooser integration, query state, presentation, inter-view links, scope and follow controls. | Requires Agents and any renderer it actually mounts, including Markdown and Structured. It uses Log Tail’s generic row or follow controls through its declared exports. |
+| Markdown, Structured and shell design system | Inert KPress rendering of message fragments, virtualized JSON/YAML Tree, native dates, disclosures, tooltips, chart wrapper and keyboard controls. | Add missing fragment or component exports at their owner, with lifecycle tests and SDK documentation. |
+| Downstream workflow plugins | Interpret their own workflow artifacts, extra schemas and process identifiers. | May open a session or mount Tail through public capabilities. No downstream dependency in the host or the agent plugins. |
+
+The existing host has one page event stream, `GET /api/events`, and registered file
+watches. `mb.watchFile(path, {generation, onChange, onState})` bridges reading and
+registering, coalesces invalidations, releases watches for hidden pages and registers
+again after reconnect.
+The separate JSONL `/api/stream` uses a complete-line byte offset, polls a single file
+and closes on rotation or a size limit.
+Core should extract its line framing into a seekable reader and attach the new follow
+consumer to existing file generations.
+A content cursor belongs to a source generation.
+An event bus ID identifies a delivery notification.
+Keep both in traces and test recovery independently.
+[Live delivery](../../architecture/arch-live-delivery.md) ·
+[Plugin SDK](../../../plugin-sdk-reference.md#browser-sdk)
+
+### Existing Surfaces and Migration
+
+The first integration registers new view IDs and links them from existing views.
+Keep file navigation, bookmarked view IDs and CLI query semantics through the
+transition. Change built-in consumers together when removing internal code.
+Introduce a compatibility wrapper only when a released external consumer requires one.
+
+| Current registration or consumer | Disposition | What the reader sees and what changes in code |
+| --- | --- | --- |
+| `folder/agents` (Agents, default on a recognized home), `catalog`, `live` | Keep and rework | Retain summary, recent sessions, counts, progress and Running now. Link to Usage in the same scope and Conversation for one session. Replace recurring catalog/live page polls with catalog invalidation plus an explicit freshness fallback for liveness probes. |
+| `folder/agent-sessions` (Sessions), `sessions` | Keep and extend | Full sortable, paged catalog. Extend its filters and status evidence and reuse its query in the chooser. Preserve the existing automatic-review filter as visible state. |
+| `agent-log/session`, `agent-thread/session` (Session, defaults), `session` | Keep | Identity, family links, facts and diagnostics. Add Conversation for supported providers. Exports outside a catalog still open in the existing Log fallback and can gain Conversation when detected file content suffices. |
+| `agent-log/log`, `agent-thread/log`, `records` | Rework internals | Keep event-kind inspection, filtering, replay labels and source locators. The thread Log keeps its indexed source label. Introduce seekable paging for new clients, then migrate the event list and retain unknown events. |
+| `agent-log/charts`, `charts` | Keep | Single-file charts remain available. Usage starts with a session preset from this view. Cross-session usage numbers come from the ledger. |
+| `agent-log/raw` (Raw JSON) | Keep and rework | Show stored JSON through Structured, share the exact-record drill-down and page backward. A compressed thread gets access to original records only when its decoded rollout is readable. A database-only item opens as a database item. |
+| `agents/index.js:loadLogRenderers`, unknown JSONL `log/raw`, Event Log `raw`, shell live append | Deprecate generic rendering in Agents | Move generic raw/row mounting to Log Tail and migrate imports together. Keep the agent-specific event labels and tool palette in Agents, and Event Log’s own timeline, latency, kinds and errors. |
+| `text/source`, structured Tree, ordinary folder Overview | Keep | Explicit Tail is an additional view on eligible text/JSONL and folder scopes. Rewritten JSON/YAML refreshes the existing Structured view by generation. An arriving write preserves the reader’s current tab. |
+
+The source manifest separately matches Claude, Codex exec, Codex rollout, Gemini and Pi
+for `agent-log`, and names a binary `agent-thread` kind for compressed rollouts.
+Use a cheap offer predicate at the view boundary to distinguish the providers and
+address spaces each view supports.
+Keep expensive module imports, styles, discovery and archive reads out of folder offer
+checks. Git pins can display a historical projection from the pinned content with follow
+unavailable. An unrecognized format opens its existing Source or Log view.
+[Agents manifest](../../../../src/metabrowser/builtin_plugins/agents/manifest.toml)
+
+### Follow Contract
+
+A proposed host read takes a served subject, root-relative source selector, direction
+(recent, before or after a cursor) and limits.
+It returns an ordered frame of records with source, generation, encoding/framing, stable
+record locators, continuation cursors, end-of-range flags and any gap.
+A bounded initial suffix and its end cursor come from one open generation.
+Register the watch with that generation, consume changes after the committed cursor, and
+catch up immediately if registration sees a newer generation.
+A generation includes mutable file state.
+Append reconciliation must establish continuity of the same file incarnation and
+committed boundary even when its size or mtime changes.
+
+- Emit complete newline-delimited records once.
+  Buffer partial UTF-8 and split lines up to measured limits.
+  If a record exceeds a bound, advance to a verified boundary with an explicit omission,
+  size and source locator.
+  A malformed completed JSONL line remains a readable raw row.
+  Preserve original bytes or expose a bounded byte reader for exact source.
+- Serialize reads per source, advance only by acknowledged complete records, and
+  coalesce writes while a read is in flight.
+  Share reads for identical source ranges.
+  Bound queued bytes, descriptors, active sources, historical decoding and browser work.
+  Admit sources fairly during bursts.
+  Report deferred sources and observation gaps.
+  Present folder records in arrival order while preserving order within a source.
+- Follow the named file through rename/create.
+  Drain an accessible old descriptor, mark the boundary and reopen through the host
+  safe-path resolver. Detect truncation, replacement, fixed-size rewrite and regrowth
+  past the old offset using an incarnation plus validated boundary evidence.
+  When continuity cannot be established, send a reset or identified gap.
+  A missing path may reappear.
+  Rewritten JSON/YAML produces a replacement snapshot.
+- Track per-source progress in a bounded multi-source cursor or a scoped token that
+  references it. Reconnect or restore a hidden view by reconciling every active source.
+  An expired token yields a bounded authoritative snapshot and a visible discontinuity.
+  Existing overflow and stale-watcher signals reach the view.
+  Cancel pending reads, timers, registrations and draws on disposal.
+- For broad home scopes the server indexes active candidates and multiplexes coalesced
+  projection invalidations so clients can observe a broad scope within a bounded watch
+  count. Expose watch mode, last observation, unresolved gaps, source counts and deferred
+  admissions in the connection popover.
+  Show a quiet source, disconnected observer, active turn and idle session as separate
+  facts.
+
+Keep hot append work proportional to newly read bytes and affected groups.
+Resume with a bounded checkpoint if a reader restarts mid-turn.
+A reclassification or historical backfill invalidates just the affected range and
+aggregate keys. Proposed data-hook families `usage`, `turns` and `record` sit under
+`/api/plugin/agents/`. The first two accept the same source scope, time bounds and
+filters as their views.
+`record` takes a validated locator and exposes original data when available.
+Return the used bounds, schema/projection version, completeness and continuation on
+every applicable response.
+Keep hot recent reads separate from queued cold backfill.
+
+For terminal following, give a single text file a pipeable raw stream, and give merged
+sources an optional JSONL envelope with identity, sequence and boundary events.
+Support recent lines or bytes, start at end, retry on absence, folder include/exclude
+filters and orderly broken-pipe handling.
+Choose the final CLI spelling against `--present`, `--view` and `--api`. Publish a route
+or model golden for every functional operation, including failure and resume.
+
+### Usage Ledger and Speedometer
+
+Commit one revisionable usage fact per provider model response.
+Carry agent harness, provider, model ID, account ID or configured label with provenance,
+source root, project, worktree, session, parent, turn, response identity, source
+locator, producer time, observation time and measurement method.
+Store nullable token subclasses and provider-specific fields.
+A configured source label identifies that scope.
+It becomes an account grouping only through an explicit mapping.
+Keep unclassified values visible.
+Keep source roots separate even when session IDs or aliases collide.
+Use canonical ownership across proven copies, forks and resumed segments within an
+identity domain. When evidence conflicts, retain the alternatives and expose the
+ambiguity.
+
+| Source | Measurement rule |
+| --- | --- |
+| Codex rollout | Count a primary metered response once by its recorded response ID. Attribute model from matched turn context, looking up older segments if the bounded initial read missed it. Treat mirrored `token_count` and cumulative totals as reconciliation signals. For older formats use supported positive deltas only across a proven continuous counter and label inferred counts. Clock regressions, resets or missing history create explicit uncertainty. |
+| Claude transcript | Group usage-bearing content blocks by message ID, correlate `requestRef` with observed `api-request.id`, and deduplicate repeated blocks and copied history. Distinguish started requests, metered responses, observed terminal failures and unresolved starts. Expire unresolved starts to unknown, with coverage. |
+| Input/output detail | Codex input already includes cached input. Claude input totals combine uncached input, cache reads and cache creation. Treat reasoning/thinking as a subset of output when supplied. Report missing fields and denominators. Totals must conserve known parts and keep unclassified remainder visible. |
+| Corrected or overlapping sources | Upsert by stable identity with revision and evidence priority. Retract the old contribution before applying its replacement. Multiple records of one response, duplicate history imports and replays leave aggregate totals invariant. Prescribe deterministic tie handling and flag conflicts for inspection. |
+
+Default Usage to the trailing 60 seconds across the selected home(s), with separate
+rates for responses metered, input tokens and output tokens.
+Show per-response segments in clock-aligned five-second bars with stable, labelled
+scales. The spike used ceilings of 10 responses, one million input tokens and 5,000
+output tokens per slot.
+Verify those scales on representative native data and show them with the plot labels.
+Mark overflow on the bar.
+Keep hover details to facts about the active bar, including its exact interval and
+counts. Anchor the shared tooltip outside the plot and account for viewport edges in the
+shared positioner. Draw the cache and reasoning breakdown separately.
+Place the input/output diagram in the same strip as the latest model and token counts,
+using the lanes’ colors and direction.
+It represents usage reported on completion.
+A live clock ages observations out of the trailing window without waiting for a new
+write.
+
+Use the same native single-select segmented range control on the speedometer and session
+activity, with the supported periods for each surface.
+Allow native fitting and wrapping in a narrow pane.
+The speedometer offers Live, 5m, 15m, 60m, 6h, 24h, 7d, 30d and 90d. Label historical
+totals and bucket widths explicitly.
+Present provider/model stacks and subtotals, and allow grouping and filtering by
+account, provider, model, project, worktree, session and optionally descendants.
+“Other” drills down to the member groups.
+A selection in a chart opens the filtered catalog and matching records for that period.
+Use one query/reducer for all of these, including the per-session preset and CLI. Record
+time places facts in historical buckets.
+Ingestion time explains a late arrival.
+Expose range coverage even when some sources have zero observations.
+
+Persist only the private derived index necessary for repeated queries, using the
+existing home-scoped cache location and permissions.
+Transactionally checkpoint source incarnations, parser/family versions, request
+ownership, turn locators, covered time intervals and failed/skipped sources.
+Resume interrupted backfill and replace a rewritten or removed source’s contributions
+atomically. Build compact rollups over owned facts and use bounded cold reads to verify
+individual rows. Bound cache size, support inspect/clear/rebuild and prune obsolete
+generations. A cache write failure leaves bounded recent views usable with degraded
+coverage.
+
+Discover archived sessions and compressed rollouts explicitly.
+Decode zstd incrementally with bounded decoded bytes, expansion ratio, time and
+concurrency. For deep paging measure sparse checkpoints or a private rebuildable seek
+index. Read-only SQLite history is a labelled fallback for events and turn activity.
+Report discovered/read/failed/deferred sources, covered interval or known gaps, and
+earliest metered event.
+A range with partial coverage is a lower bound only when the known facts justify one.
+Restore or removal of an archive triggers ownership reconciliation.
+Optional `urollup` acceleration must match the reference reducer, report its version and
+coverage, and leave native reads available.
+A monetary estimate requires explicit rate-table version, effective date, currency,
+billable category and coverage.
+Expose recorded cost separately from an estimate and leave unsupported costs
+unavailable.
+
+### Conversation and Session Navigation
+
+Use the session catalog for both the full list and the searchable quick chooser.
+Open a home, one session, or one session with its descendants through a stable,
+shareable subject and view selection.
+Sort and filter active and historical sessions by agent, provider, account, model,
+project, worktree, origin, last activity and status.
+Each chooser row identifies checkout type and path, title, model and native relative
+age. Reveal full values on focus or hover.
+The connection popover lists which files feed the current scope and when each last
+supplied a record. A restored link or Back navigation restores the selected session,
+range, record anchor and scope.
+
+The initial Conversation page shows recent turns and a stable cursor for older pages.
+The same pure reducer consumes historical and appended observations.
+Distinguish a human prompt from developer or runtime instructions, display visible
+assistant prose as inert Markdown, and group ordered intermediate work between messages.
+Show tool name/command, captured status and duration when present.
+Match arguments and result by call ID. Ongoing commands update their existing row.
+Unpaired records remain individually inspectable.
+A clarification or follow-up during execution retains its recorded position.
+Keep compacted/replayed history visibly attributable and group recognized duplicate
+message representations once.
+Preserve recorded reasoning summaries or thinking content that the source makes
+readable.
+
+Use a short preview with an explicit expansion for long prompts.
+Put the braces source action after the final line where it fits.
+Place timestamps for messages, boundaries and nested agent actions on the same right
+edge. Use the conversation scroll area for expanded groups.
+Each item can open its original JSON Tree or source location.
+Reveal large payloads on demand.
+Include the raw records behind a many-to-one row.
+Keep opaque or unrecognized records in Raw.
+Preserve both the presentation and source location when switching between Conversation
+and Raw.
+
+Resolve child transcripts through explicit parent/spawn identities.
+Expand children in context on demand with their own cursor, omit a copied parent prefix
+only when evidence identifies it, and indicate missing, denied or archived children.
+Detect repeated edges and cycles and bound nesting.
+Allow opening a child as the main session.
+Recursive usage scopes deduplicate responses shared across the family.
+
+Follow stays stable while new messages arrive.
+Scrollback, selection or explicit pause anchors the first visible item, preserves open
+rows and reports the count since that anchor.
+Jump to latest resumes following.
+Short viewports retain the range control, session chooser and readable messages.
+A session activity disclosure shows turn starts from hours through months.
+Filter multi-session lanes by project and expand them to turns.
+Label turn counts separately from usage, drill to a time/record, and render only visible
+lanes and buckets.
+
+### Native Design System
+
+Build additions at the shared component owner.
+Before adding a variant, inventory the existing shell, KPress and plugin components and
+name the gap using the proposed view.
+Extend the closest primitive with a documented size, state or layout when existing
+variants fall short.
+Publish its keyboard, focus, theme, reduced-motion and disposal behavior together with
+visual examples. Exercise the extension in both its existing surface and Live Agents.
+Plugin CSS owns composition and data visualization layout.
+The shared design system owns typography, controls, status surfaces and disclosures.
+
+| Surface | Native implementation and verification |
+| --- | --- |
+| Chrome, chooser and tabs | Use existing page/section headers, `.tab-bar`, `.tab-btn`, `filterControls`, the shell keyboard and focus contract, host status badges, two-line Agents rows and navigation-age styles. Keep a compact picker on the session title and one accessible table for the full list. |
+| Messages and raw content | Markdown plugin exposes a sanitized KPress **fragment** surface for message bodies, with `chrome-prose` sans role and native headings, code, lists and tables. Structured owns tree virtualization, keyboard controls, JSON syntax and tally annotations. Source owns exact text and monospace presentation. |
+| Disclosures, dates and source actions | Give the shell compact-control and document-size disclosure variants. Let Tree retain its own geometry. Use the registry chevron rotating right to down, native 24 px icon buttons, `mb.formatAge`, `mb.formatTimestamp` and one local-time tooltip. Promote missing tooltip mounting/disposal at its owner. |
+| Weights and scales | At the standard theme scale verify document prose and work headings at 15 px regular, ages and source text at 12 px, body facts at 14 px, chooser rows at 13 px and chart micro labels at 10 px. Use native tokens so reader scale and theme changes propagate. Keep bold for native title/label roles. |
+| Charts and density | Use `mb.chart` and the native chart palette, numeric and tooltip formatters. Requests, Input and Output use the Meter section-heading role. Present narrow tooltips vertically with one detail per line. Preserve event-kind and tool-family colors on rows and status semantics on badges. Each lane and series has a text label. Provide screen-reader values, keyboard activation, reduced motion, light/dark and short/narrow layouts. |
+
+Render the waveform and LIVE label as one standalone toggle, with one hit target, stable
+visible and accessible labels, and a clear pressed styling.
+The off state remains actionable.
+Reserve the disabled appearance and semantics for an unavailable action.
+Reuse the shared standalone toggle style and show connectivity independently.
+Use the native downward caret on actual menus.
+Test both segmented controls at widths that force fitting or wrapping.
+Let the Usage section size to its contents.
+When a narrow or short pane overflows, the page scrolls past the section in regular
+document flow. The meter has no inner scroll area and does not auto-scroll its header
+when the range changes.
+
+Export missing reusable primitives alongside design-system examples and public SDK
+typing. Replace the spike’s Markdown worker, vendored selectors, copied CSS, locally
+extracted date/tooltip logic, ad hoc SSE and local archive scanning with the owners
+above. Reuse its meter and turn fixtures as behavioral evidence after removing local
+identifiers. A plain folder should fetch the plugin registration stub only.
+[Design system](../../../design-system.md#the-agents-views) ·
+[Browser loading tiers](../../architecture/arch-browser-shell.md#asset-loading-tiers)
+
+### Privacy and Trust
+
+Authorize every source, reopen, seek and child expansion within the current served
+subject. Use existing root and symlink checks, read-only SQLite access and archive
+budgets. Expose root-relative source locators.
+A reported working directory is display metadata and grants no filesystem access.
+Read account identity from approved, nonsecret provenance or explicit local mappings.
+Do not inspect credential files for labels.
+Treat transcript text, tool output, JSON and links as untrusted.
+Use inert rendering and the host’s remote-resource policy to suppress active content and
+automatic external fetches.
+Bound previews and keep exact content behind a deliberate source action within the same
+authorization scope.
+Telemetry records counts, timings and reason codes.
+Exclude message bodies, file contents, account identifiers and full local paths from
+diagnostics and test evidence.
+
+## Implementation Plan
+
+### Phase 1. Shared File Following and Tail
+
+- [ ] Extract generation-aware recent/before/after reads and expose a disposable SDK
+  consumer on the current live-delivery path.
+  Implement CLI parity and recovery tests.
+- [ ] Ship lazy `log-tail` for a single text or JSONL file.
+  The initial implementation registers Tail in the native shell, reads a bounded recent
+  window, and follows appends through Metabrowser’s watch with a resumable cursor.
+  Qualify it with the repository verification suite before release.
+- [ ] Follow bounded selected folder sources and refresh rewritten structured files
+  through their own renderer.
+- [ ] Move the shared generic row and raw renderer and update its known consumers.
+  Release when current logs, downstream extension fixtures and plain-folder load costs
+  pass, and tail parity is measured.
+
+### Phase 2. Native Usage and Conversation on Recent Data
+
+- [ ] Extend Agents with versioned Claude/Codex observations, identity reconciliation, a
+  cursor-paged turn model and exact source drill-down.
+  Pin the route and CLI models.
+- [ ] Register Usage and Conversation as independent views, wire their links from the
+  existing surfaces, and deliver the chooser, scope, source/connection details, native
+  typography and disclosures, live meter, chat paging and pause/resume.
+- [ ] Release for supported sources with clearly stated recent coverage.
+  Retain existing defaults during this phase.
+  Require provider fixtures and a controlled live write-to-paint check for each
+  supported provider.
+
+### Phase 3. Complete History and Cross-Session Analysis
+
+- [ ] Add durable archive discovery, private incremental indexing, compression support,
+  restart recovery, cache management and reconciliation of copied histories.
+- [ ] Complete archive pagination, recursive child transcripts, historical usage ranges,
+  provider/model/account grouping and time-windowed activity lanes across the catalog.
+  Integrate an accelerator only after parity and cost measurements.
+- [ ] Release each historical query with coverage, source drill-down and measured cold/
+  warm performance. Offer a new default only after the navigation and parity review.
+
+## Testing Strategy
+
+| Check | Acceptance evidence |
+| --- | --- |
+| Reader correctness and recovery | Synthetic sequenced writers exercise split UTF-8, CRLF, no final newline, malformed JSON, an oversized record, rotation, truncate/regrow, same-size rewrite, deletion/reappearance, hidden pages, restart, overflow and concurrent sources. Compare captured identities and order against a writer ledger. Require zero silent loss or duplicate delivery, or an explicitly delimited unrecoverable gap. |
+| Provider and ledger accounting | Golden fixtures for Claude multi-block messages and retries, Codex response/summary echoes and counter resets, resumed/copied segments, children, revisions, differing accounts with identical IDs, unknown models, absent breakdowns, compressed and database-only sources. Compare raw facts, grouped sums, per-session and family totals, late corrections, gaps, and filtered drills through the CLI and both views. |
+| Terminal and plugin parity | Register every new route, persisted state and functional interaction with its `metab --api` golden or production-JavaScript browserless session. Load an independent sample adapter/renderer using only public contracts. Exercise plugin absence, data-hook errors, navigation, keyboard and disposal. Run the parity checker and `make verify` in the native checkout. |
+| Native UI and performance | Browser evidence in both themes, short and narrow panes, enlarged type, long names, large trees and child expansions. Assert computed text roles, icon orientation, single tooltip, native Markdown and virtualized Tree, keyboard disclosure, focus and scroll anchoring. Pin screenshots for the latest-model strip with its token-flow diagram, vertical tooltips, and matching Meter and chart headings. Golden-test selecting each segmented range and activating the single waveform/LIVE toggle by mouse and keyboard, including its pressed and disabled semantics. Check retained DOM size, frame time and hidden-tab work during bursts. |
+| Tail and live latency | Use one reproducible synthetic writer, filesystem and watch mode. Compare steady-state single-file output to GNU `tail -F`, multi-file fairness and resources to lnav or MultiTail, and big-file initial read to lnav or klogg. Measure writer-to-read, read-to-paint, observation lag, cold first paint, throughput, idle CPU, RSS, descriptors and bytes reread. Include a 30-minute steady run, a noisy writer beside a sparse one, and rotation/reconnect. Publish medians, p95 and worst run. |
+| Boundaries and privacy | Test served-root escapes, symlink swaps at reopen, unsafe links and Markdown, archived expansion limits, unrelated homes and account scopes, read-only/locked SQLite, unwritable cache, revoked child access and content-free observability. Test concurrent cache rebuild and removal while querying. |
+
+For the CLI, begin with the spike’s proposed 10% noninferiority margin against native
+tail for p95 steady-state latency and throughput, with an explicit absolute tolerance
+when timing resolution dominates.
+Establish browser append-to-paint and first-open budgets from native measurements before
+rollout. Use an instrumented writer with a monotonic clock and distinguish source
+emission cadence from delivery and paint.
+Record benchmark version, workload and limits next to the constants they justify.
+
+## Rollout Plan
+
+Ship the follow reader/Tail first with CLI and plugin fixtures.
+Expose the two new agent views on eligible sources and link them from the existing
+views. Maintain one named source of truth per fact while migrating built-in consumers.
+Keep existing defaults until both providers qualify and ordinary folder, log, exported
+file and Git navigation pass.
+On an unsupported source the interface retains accessible historical views and names the
+unavailable capability.
+Switching off live projection or rebuilding the derived cache preserves original agent
+files and existing navigation.
+
+Compare the checkout before and after on the same Claude and Codex folder fixtures.
+For both providers, open the folder through the standard CLI and browser entry, find a
+running session, follow a controlled append, inspect the exact JSON, return to the
+folder and open a second session.
+Verify that existing catalog filters, session details, Log and Raw inspection, copied
+history, bookmarked views and ordinary folder navigation still work.
+The new path must add folder-wide live usage and paged live conversations without
+regressing measured first paint or folder resource use beyond the defined budgets.
+Repeat with read-only live homes when available and record which provider events were
+actually observed. Review the rendered surfaces in light and dark themes at normal and
+compact widths before promoting a new default.
+
+Update the public plugin SDK, CLI parity registry, routes map, design system and live
+delivery architecture with each released contract.
+Add SDK version changes where required, a changelog fragment for each user-visible
+change and a migration note for any externally consumed renderer export.
+Keep the earlier operations plan as the owner of broader statistics (event kinds, tools,
+latency, changes and trust reporting).
+Link the delivery of its shared usage, session and timeline requirements here.
+
+## Open Questions
+
+- Which active-source and queue budgets meet p95 latency without starving a sparse
+  writer, and at what fan-out does one coalesced multi-source read pay for itself?
+  Phase 1 measures this before setting constants.
+- Which provider versions give stable, nonsecret account identity and request
+  boundaries? Until qualified, use explicit mappings, unknown groups and the narrower
+  recorded measurement.
+- What disk budget and seek-index policy make 90-day queries and deep compressed paging
+  practical? Compare native indexing and optional `urollup` on the same archive,
+  including interruption, repair and eviction.
+- Which session-file default best supports both an operator following a chat and a
+  reader opening a single exported log?
+  Keep Session as the initial default and evaluate explicit entry points before changing
+  it.
+
+## References
+
+- [Agent operations and phased statistics](plan-2026-11-19-agent-operations-views.md)
+- [Agent Session Browser implementation](../../../../src/metabrowser/builtin_plugins/agents/)
+- [Live delivery, watches and recovery](../../architecture/arch-live-delivery.md)
+- [Plugin system and extension boundaries](../../architecture/arch-plugin-system.md)
+- [Public plugin authoring and SDK](../../../plugin-sdk-reference.md)
+- [Design system and component roles](../../../design-system.md)
+- [CLI and functional parity registry](../../architecture/arch-parity-registry.md)
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->
