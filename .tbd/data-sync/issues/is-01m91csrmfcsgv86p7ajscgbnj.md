@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 7
+version: 8
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -26,7 +26,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-04T21:21:32.105Z
+updated_at: 2026-12-04T22:38:54.706Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -34,3 +34,5 @@ Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pa
 ## Notes
 
 Hosted diagnostic 47426883223 completed all 54 requests on exact exp-152 wheels and corpus. ZIP 15891565703, SHA256 ac9dc1fd7406ae86dd3657635385d8d30b68fa403bf6bb87fc2fc7e744cf71b0, all 33 members verified. First HTTP shell request across three pairs 26.8→25.3, 19.6→7.8, 8.8→14.3 ms. Shell provider read consistently 11 rows, under 0.21 ms CPU. One later candidate 136.2 ms client first byte had only 6.6 ms inside ASGI. Root navigation tally consumed ~64/157/297 ms CPU at rising scan coverage on either product; it occurs after the shell TTFB. Trace isolates HTTP phases but cannot reproduce browser concurrency or explain away the frozen release hold. Earlier Event Timing diagnosis observed processing ≤0.3 ms and presentation-frame attribution on an older candidate. Two retained preflight-only attempts launched no servers. Exact full verification 47417365733 passed.
+
+User requested continuation with the same Astra investigator. Prepare a preregistered exact-wheel headed-browser attribution experiment using reversed release-candidate pairs and interleaved same-wheel control pairs. Reuse the prior exact Chromium endpoint replay and request-scoped server phases. Compare the same trusted gestures, record scan coverage, and isolate an intervention only if the staged evidence warrants it. Keep the existing release comparison and hold unchanged.
