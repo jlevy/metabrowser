@@ -214,6 +214,11 @@ $ node tests/dom/agents-views-session.js
     "size histogram": {
       "bars": [
         {
+          "label": "under 1 KB",
+          "count": 0,
+          "height": 0
+        },
+        {
           "label": "1 KB to 4 KB",
           "count": 3,
           "height": 0.5
@@ -222,6 +227,11 @@ $ node tests/dom/agents-views-session.js
           "label": "4 KB to 16 KB",
           "count": 6,
           "height": 1
+        },
+        {
+          "label": "16 KB and up",
+          "count": 0,
+          "height": 0
         }
       ],
       "peak": 6

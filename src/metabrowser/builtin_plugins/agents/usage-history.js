@@ -76,6 +76,7 @@ export function mountHistory(host, mb) {
   let charts = [];
   let generation = 0;
   let signature = "";
+  let settledRange = "";
   /** @type {Map<string,number>} */
   const tokenCeilings = new Map();
   // Keep a model's color when range or volume changes during this view's lifetime.
@@ -150,7 +151,9 @@ export function mountHistory(host, mb) {
       progress.textContent = message;
     }
     plots.setAttribute("aria-busy", String(indexing));
-    if (indexing && responses === 0 && charts.length) {
+    // Keep a complete chart visible while the same range refreshes. On the
+    // first scan of a different range, useful results can paint progressively.
+    if (indexing && charts.length && (responses === 0 || settledRange === usage.range)) {
       return;
     }
     note.textContent =
@@ -164,6 +167,7 @@ export function mountHistory(host, mb) {
     // A file finishing without new observations only changes progress. Leave that
     // chart and its tooltip mounted while the remaining files are read.
     const key = JSON.stringify([usage.range, bins.map((b) => [b.start, b.groups]), usage.groups]);
+    settledRange = indexing || incomplete ? "" : usage.range;
     if (signature === key) {
       return;
     }
