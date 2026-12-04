@@ -58,6 +58,11 @@ const TABS = `(() => {
       }
     : null;
 })()`;
+const CONTENT_EDGE = `(() => {
+  const { pane, view } = ${SHOWN};
+  const tab = pane.querySelector(':scope > .tab-bar > .tab-btn');
+  return { tab: tab.getBoundingClientRect().left, body: view.firstElementChild.getBoundingClientRect().left };
+})()`;
 const RESOURCES = `performance.getEntriesByType("resource")`;
 const COUNT_REQUESTS = (needle) =>
   `${RESOURCES}.filter((entry) => entry.name.includes(${JSON.stringify(needle)})).length`;
@@ -185,6 +190,12 @@ try {
   check(
     "the home paints",
     await until(chrome, `Boolean(${SHOWN}?.view.querySelector(".agents-stat-value"))`),
+  );
+  const homeEdge = await chrome.evaluate(CONTENT_EDGE);
+  check(
+    "the home starts at the folder tab's edge",
+    Math.abs(homeEdge.tab - homeEdge.body) < 1,
+    homeEdge,
   );
   check(
     "its summary pass completes and the page says so",
@@ -336,6 +347,12 @@ try {
       `${SHOWN}?.view.querySelectorAll(".agents-table tbody tr").length === ${expected.pageSize}`,
     ),
     await chrome.evaluate(`${SHOWN}?.view.querySelector(".agents-list-summary")?.textContent`),
+  );
+  const listEdge = await chrome.evaluate(CONTENT_EDGE);
+  check(
+    "the Sessions list starts at the folder tab's edge",
+    Math.abs(listEdge.tab - listEdge.body) < 1,
+    listEdge,
   );
   const SUMMARY = `${SHOWN}?.view.querySelector(".agents-list-summary")?.textContent ?? ""`;
   const ROWS = `${SHOWN}?.view.querySelectorAll(".agents-table tbody tr").length`;
