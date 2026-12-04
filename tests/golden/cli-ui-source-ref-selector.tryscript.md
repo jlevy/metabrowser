@@ -71,7 +71,10 @@ $ node tests/dom/source-ref-selector-session.js
     },
     {
       "step": "opening lists the branches",
-      "requests": [],
+      "requests": [
+        "POST /api/source/refresh {\"for\":\"refs\"}",
+        "GET /api/source/refs?kind=branch"
+      ],
       "filterPending": false,
       "paint": {
         "button": "Branch: topic",
@@ -85,6 +88,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -104,6 +111,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -124,6 +135,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -146,6 +161,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -164,6 +183,10 @@ $ node tests/dom/source-ref-selector-session.js
         "switching": false,
         "rows": [],
         "note": "No branches match.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -171,6 +194,8 @@ $ node tests/dom/source-ref-selector-session.js
       "step": "tags list newest first",
       "requests": [
         "GET /api/source/refs?kind=branch",
+        "GET /api/source/refs?kind=tag",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=tag"
       ],
       "filterPending": false,
@@ -185,6 +210,10 @@ $ node tests/dom/source-ref-selector-session.js
           "v1 fcb9d63 2026-01-01T00:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -245,6 +274,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -264,6 +297,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "navigated": [
@@ -322,6 +359,10 @@ $ node tests/dom/source-ref-selector-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": "That branch or tag is no longer in the mirror."
       }
     },

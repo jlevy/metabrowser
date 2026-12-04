@@ -18,7 +18,7 @@ import hashlib
 import itertools
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -35,7 +35,7 @@ from metabrowser.checkout_store import (
     serve_checkout_store,
     store_turn,
 )
-from metabrowser.mirror_refresh import STORE_PROBE_S
+from metabrowser.mirror_refresh import STORE_PROBE_S, RecordedFreshness
 from tests.checkout_replica import Replica, build_linear, clone_checkout, fingerprint
 from tests.golden_harness import FixedClock, isolate_cli, pinned_git
 from tests.loop_gate import held_until
@@ -327,7 +327,14 @@ def test_a_folder_no_page_is_looking_at_fetches_its_store_by_itself_and_writes_n
         folder.clock.advance(3600)
         deadline = time.monotonic() + 30
         # A GET starts no work, so only the server's own timer can have fetched.
-        while _by_name(_refs(client, "remote"))["origin/trunk"] != newer:
+        while True:
+            response = client.get("/api/source/refs?kind=remote")
+            if response.status_code == 503:
+                assert response.json()["code"] == "source_refs_moved", response.text
+            else:
+                assert response.status_code == 200, response.text
+                if _by_name(response.json())["origin/trunk"] == newer:
+                    break
             assert time.monotonic() < deadline, "the idle refresh never fetched"
             time.sleep(0.05)
     assert fingerprint(folder.checkout) == before, "the idle fetch wrote the checkout"
@@ -873,8 +880,6 @@ def test_a_turn_something_holds_is_the_stores_however_many_stores_follow(folder:
     """Two turns for one store would let two jobs fetch into it at once, so a turn in use
     is never dropped for the turns of stores served since."""
 
-    from dataclasses import replace
-
     from metabrowser.cache.lender import checkout_origin
 
     named = checkout_origin(folder.checkout)
@@ -1002,10 +1007,12 @@ def test_local_branches_reorder_when_the_mirrors_default_changes(
     tag = before.headers["etag"]
     assert served.get(address, headers={"If-None-Match": tag}).status_code == 304
 
-    async def default_ref(_mirror: StoreMirror) -> str:
-        return "refs/remotes/origin/release"
+    recorded = StoreMirror.recorded_freshness
 
-    monkeypatch.setattr(StoreMirror, "default_ref", default_ref)
+    async def changed_record(mirror: StoreMirror) -> RecordedFreshness:
+        return replace(await recorded(mirror), default_ref="refs/remotes/origin/release")
+
+    monkeypatch.setattr(StoreMirror, "recorded_freshness", changed_record)
     after = served.get(address, headers={"If-None-Match": tag})
     assert after.status_code == 200
     assert [(row["name"], row["checked_out"]) for row in after.json()["refs"]] == [

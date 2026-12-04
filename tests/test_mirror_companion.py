@@ -7,11 +7,15 @@ A fake mirror and a fake companion drive the real :class:`MirrorSession` and
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
+from starlette.requests import Request
+from starlette.types import Message
 
+from metabrowser import server, source_routes
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.mirror_refresh import (
     FRESHNESS_WINDOW_S,
@@ -319,6 +323,42 @@ def test_a_commit_fetch_joins_the_mirror_fetch_but_not_the_pull_requests() -> No
     beside, joined, events = asyncio.run(scenario())
     assert (beside, joined) == ("fresh", "joined")
     assert events.count("mirror") == 1
+
+
+def test_refs_intent_fetches_a_fresh_mirror_even_with_a_stale_companion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> tuple[list[str], list[str]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        session = await _attending(
+            _Mirror(events, fetched_at=_now()),
+            coordinator,
+            _Companion(events, stale=True),
+            serving=True,
+        )
+        await session.observe()
+        session.request_refresh()
+        await coordinator.drain(timeout_s=5)
+        normal = list(events)
+        events.clear()
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _request, _capability: session)
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": b'{"for":"refs"}', "more_body": False}
+
+        request = Request(
+            {"type": "http", "method": "POST", "headers": [], "app": server.app}, receive
+        )
+        response = await source_routes.api_source_refresh(request)
+        assert response.status_code == 202
+        assert json.loads(bytes(response.body))["refresh"] == "started"
+        await _settle(coordinator)
+        return normal, events
+
+    normal, refs = asyncio.run(scenario())
+    assert normal == ["pull start", "pull end"]
+    assert refs == ["mirror"]
 
 
 # ── Who goes next at the store, and what a waiting job holds ─────────
@@ -1618,6 +1658,36 @@ def test_status_calls_a_fetch_nobody_asked_for_quiet_until_a_reader_joins_it() -
         return seen
 
     assert asyncio.run(scenario()) == [(False, False), (True, True), (True, False), (False, False)]
+
+
+def test_refs_intent_promotes_the_quiet_fetch_it_joins(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> tuple[bool, bool, list[str]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        session = MirrorSession(mirror, coordinator, fetch_on_miss=True)
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        quiet_before = session.store_fields()["refresh_quiet"]
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _request, _capability: session)
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": b'{"for":"refs"}', "more_body": False}
+
+        request = Request(
+            {"type": "http", "method": "POST", "headers": [], "app": server.app}, receive
+        )
+        response = await source_routes.api_source_refresh(request)
+        assert response.status_code == 202
+        assert json.loads(bytes(response.body))["refresh"] == "joined"
+        quiet_after = session.store_fields()["refresh_quiet"]
+        mirror.gate.set()
+        await _settle(coordinator)
+        return quiet_before, quiet_after, events
+
+    before, after, events = asyncio.run(scenario())
+    assert before is True and after is False
+    assert events == ["mirror start", "mirror end"]
 
 
 class _Elsewhere(_Mirror):

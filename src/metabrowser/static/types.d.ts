@@ -4558,21 +4558,20 @@ declare global {
     } | null;
     /** Null where no provider has pull requests for the subject, and for tags. */
     pull_requests: MetabrowserSourceRefPullRequests | null;
-    /** The store Metabrowser keeps of a checkout's origin, which its origin's branches and
-     * tags are listed from once it is ready. Null or absent on a mirror, and for a checkout
-     * that keeps none. */
-    origin?: MetabrowserSourceRefOrigin | null;
+    /** The store these origin refs are listed from: a mirror's, or the store beside a
+     * checkout. Null for a checkout that keeps none. Local checkout lists do not fetch it. */
+    origin: MetabrowserSourceRefOrigin | null;
     refs: MetabrowserSourceRef[];
   };
 
-  /** What a listing says of the store of a checkout's origin (`OriginStore` in
+  /** What a listing says of the origin store (`OriginStore` in
    * metabrowser/checkout_store.py). */
   type MetabrowserSourceRefOrigin = {
     state: "ready" | "acquiring" | "absent";
     /** Why there is no store, as a code, and as a sentence for the page. */
     reason: string | null;
     detail: string | null;
-    /** The origin as a page shows it. */
+    /** Checkout origin display address; mirrors expose theirs only through source status. */
     address: string | null;
     last_fetch_at: string | null;
     last_outcome: { operation: string; outcome: string; at: string } | null;
@@ -4590,6 +4589,10 @@ declare global {
     loading: boolean;
     switching: boolean;
     error: string | null;
+    /** A forced origin fetch request awaiting acknowledgment; shared across list tabs. */
+    originRequesting: boolean;
+    /** A failed request or observation, without changing the last successful fetch time. */
+    originError: { source: "request" | "status"; text: string } | null;
     /** Whether the page is a checkout's; absent on a mirror's. */
     checkout?: boolean;
     /** The branch the checkout's HEAD is on, when it names one: as the page was drawn
@@ -4670,9 +4673,9 @@ declare global {
       pullsTotal: number;
     }>;
     note: string;
-    /** What the list says of the store a checkout's origin is listed from, and when that
-     * store was fetched, which the line shows as an age; null where no list reads one. */
-    origin: { text: string; fetchedAt: string | null; tone: "quiet" | "warning" } | null;
+    /** Origin-backed lists show last-success age and a shared operational status only
+     * while fetching, paused, or failed. Local lists have neither. */
+    origin: { fetchedAt: string | null; operation: MetabrowserOperationalStatus | null } | null;
     error: string | null;
     /** What a checkout's page says once the server shows something else; else null. */
     stale: string | null;
@@ -4729,6 +4732,8 @@ declare global {
     sizer: HTMLElement;
     note: HTMLElement;
     origin: HTMLElement;
+    originAge: HTMLElement;
+    originStatus: ReturnType<MetabrowserPublicSdk["mountOperationalStatus"]>;
     error: HTMLElement;
     /** The rows the list shows now and which of them are drawn; see `drawWindow`. */
     rows: MetabrowserSourceRefSelectorRows;
@@ -4773,9 +4778,9 @@ declare global {
     headChanged(filesCovered?: boolean): Promise<void>;
     /** Read an open list again, in place; a closed one reads when it next opens. */
     reread(options?: { filesCovered?: boolean }): Promise<void>;
-    /** Fetch the store of a checkout's origin, as the reader's Refresh asks; an open list
-     * follows the fetch to its end. Does nothing on a mirror. */
-    fetchOrigin(): Promise<void>;
+    /** Force a fetch of the origin store, joining this chooser's in-flight request;
+     * an open origin-backed list follows it to its end. */
+    fetchOrigin(options?: { refs?: boolean }): Promise<void>;
     /** The server serves *served*, a commit or "" for the working tree, not this page. */
     servedChanged(served: string): void;
     dispose(): void;

@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from metabrowser.cache.urls import GitSource
     from metabrowser.git.process import GitLocation
     from metabrowser.git.tree_source import GitRevisionSubject
+    from metabrowser.mirror_refresh import RecordedFreshness
 
 log = logging.getLogger(__name__)
 
@@ -156,13 +157,15 @@ ABSENCE_DETAIL: Final[dict[OriginAbsence, str]] = {
 
 
 class OriginStore(TypedDict):
-    """What ``GET /api/source/refs`` says of the store a checkout's origin is listed from.
+    """What ``GET /api/source/refs`` says of the origin store its lists read.
 
-    ``state`` is ``ready`` once the store exists, and the list of remote-tracking
+    A served mirror is always ``ready``. For a checkout, ``state`` is ``ready`` once
+    the store exists, and the list of remote-tracking
     branches and of tags then has the origin's from it; ``acquiring`` while its first
     fetch runs; ``absent`` otherwise, with ``reason`` (:data:`OriginAbsence`) and
-    ``detail``, a sentence for the page. ``address`` is the origin as a page shows it,
-    ``None`` until it is read. ``last_fetch_at`` and ``last_outcome`` are the store's, as
+    ``detail``, a sentence for the page. ``address`` is a checkout's origin as a page
+    shows it, ``None`` until read and on served mirrors, whose status owns the address.
+    ``last_fetch_at`` and ``last_outcome`` are the store's, as
     ``/api/source/status`` reports a mirror's, and ``refreshing`` is whether a fetch or
     the acquisition runs now. All of it is answered from memory.
     """
@@ -425,8 +428,8 @@ class CheckoutStore:
 
         return self._refs_location
 
-    def state(self) -> OriginStore | None:
-        """The store's state for a page, from memory; ``None`` for a checkout that keeps none."""
+    def state(self, *, record: RecordedFreshness | None = None) -> OriginStore | None:
+        """The store's state, optionally using a record captured by the caller."""
 
         origin = self._origin
         if self._opened and origin is None:
@@ -434,7 +437,7 @@ class CheckoutStore:
         address = origin.address if origin is not None else None
         session = self.session
         if session is not None:
-            fields = session.store_fields()
+            fields = session.store_fields(record=record)
             return OriginStore(
                 state="ready",
                 reason=None,
@@ -680,7 +683,7 @@ class CheckoutStore:
     # ── Refresh ─────────────────────────────────────────────────
 
     async def refresh(
-        self, purpose: Literal["commit", "page"] | None, *, retry: bool = False
+        self, purpose: Literal["commit", "page", "refs"] | None, *, retry: bool = False
     ) -> tuple[str, PullJobStart | None]:
         """Answer ``POST /api/source/refresh`` for a folder: fetch the store, or make it.
 
@@ -698,6 +701,8 @@ class CheckoutStore:
                 return fetch.refresh, fetch.pull_refresh
             if purpose == "page":
                 return await session.page_ask(), None
+            if purpose == "refs":
+                return session.request_refresh(for_selection=True), None
             return session.request_refresh(), None
         if self._coordinator.running(self._key):
             return "joined", None

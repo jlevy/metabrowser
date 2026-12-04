@@ -4765,6 +4765,25 @@ revisions.
   stream, so there the entry names `HEAD` as each listing reads it: when the list opens
   and when the tab is shown.
 
+- **Entering origin data fetches it.** Opening a checkout’s Remotes or Tags list, or
+  either list of a mirror, asks for a real background fetch through
+  `POST /api/source/refresh` with `{"for": "refs"}`, without the page’s freshness-window
+  condition or ordinary Refresh’s companion-only optimization.
+  This intent fetches branches and tags alone; it does not refresh attended pull-request
+  data. The chooser shares one pending request across its origin lists.
+  Each later visit explicitly joins work already running, promoting a quiet fetch that
+  the reader now depends on.
+  Cached rows stay usable while the list follows the operation through its ordinary refs
+  reads. The first successful listing consumes the entry’s fetch intent, including a
+  filtered listing that superseded the initial read.
+  Subsequent filters and polls only read.
+  Working tree and a checkout’s own Branches ask nothing of the origin.
+  The shared operational-status component shows progress, cancellation or failure and
+  recovery. Ordinary success has no explanatory paragraph: only a compact fetched age,
+  with the exact timestamp in the shared tooltip.
+  That age is the last successful fetch, so a pending or failed attempt never makes old
+  refs look fresh.
+
 - **Refresh reads the list again and fetches the origin.** The navigation’s
   [Refresh](#refresh-retry-and-reload-page) reads an open list again in place, with its
   scroll and focus kept (`reread`). A press on Refresh is therefore the one press beside

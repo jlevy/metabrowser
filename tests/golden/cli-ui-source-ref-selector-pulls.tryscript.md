@@ -40,6 +40,8 @@ $ node tests/dom/source-ref-selector-pulls-session.js
     {
       "step": "pull requests not cached yet: the rows show none, and the list will ask again",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -56,6 +58,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -79,6 +85,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -100,6 +110,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -124,12 +138,18 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "a full cache lists each branch's pull requests, open first, and asks no more",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -147,6 +167,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #21 open feat(ref): choose among branches +1"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -170,6 +194,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design +1"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -192,12 +220,18 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "topic 42382ea 2026-01-01T01:00:00Z [default] [current] | #12 merged Start the topic"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "a list of tags has no pull requests, and the filter finds tags",
       "requests": [
+        "GET /api/source/refs?kind=tag&q=start+the",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=tag&q=start+the"
       ],
       "filterPending": false,
@@ -212,12 +246,18 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "v1 fcb9d63 2026-01-01T00:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "the server has half its pull requests, and is filling the rest",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -235,6 +275,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -259,6 +303,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true,
@@ -282,6 +330,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -305,6 +357,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "Some pull requests are still loading, so more branches may match.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -326,6 +382,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "switching": false,
         "rows": [],
         "note": "No branches match. Some pull requests are still loading, so more branches may match.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -333,6 +393,8 @@ $ node tests/dom/source-ref-selector-pulls-session.js
     {
       "step": "closing stops asking for pull requests",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
