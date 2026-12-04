@@ -5,7 +5,7 @@ title: Implement the native single-file Tail preview
 kind: task
 status: in_progress
 priority: 2
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -14,13 +14,17 @@ refs:
 delegate: codex@spud10
 labels:
   - streaming
-dependencies: []
+dependencies:
+  - type: blocks
+    target: is-01m8zmrsqdk47d98wdh2qathha
+  - type: blocks
+    target: is-01m8zmrt6mf8hndzkyt5tjkxqx
 parent_id: is-01m8yr5y03y83gazsrm0gcrmjr
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-03T23:16:11.578Z
-updated_at: 2026-12-04T00:03:44.128Z
+updated_at: 2026-12-04T04:25:01.907Z
 started_at: 2026-12-03T23:16:12.273Z
 closed_at: null
 close_reason: null
