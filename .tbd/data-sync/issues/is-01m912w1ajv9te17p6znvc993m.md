@@ -3,10 +3,11 @@ type: is
 id: is-01m912w1ajv9te17p6znvc993m
 title: Standardize Metabrowser view widths and alignment
 kind: feature
-status: open
+status: in_progress
 priority: 2
-version: 4
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
+delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
@@ -14,7 +15,18 @@ child_order_hints:
   - is-01m912wn27prcz0gkfjm8e2z6b
   - is-01m9131j016f4435wxrk8nzcmn
   - is-01m913sejdc3ddt21r332cwxgm
+  - is-01m914ar8t128xbkknxh6mgfj7
+  - is-01m914as3am4tzx4axwbv73k6n
+  - is-01m914at2h7ze5ng5yxwss32r0
+  - is-01m914atjzcgn7py853zb0jh80
+  - is-01m914av34adta3gvhd2bd4reg
+  - is-01m914avmp672tj7e279znkm49
+  - is-01m914aw5mytnwtj8v357ajg75
+  - is-01m914awqme74ftn1qbvvvpzm9
+hold: null
+hold_until: null
 created_at: 2026-12-04T17:50:41.997Z
-updated_at: 2026-12-04T18:06:45.831Z
+updated_at: 2026-12-04T18:16:18.251Z
+started_at: 2026-12-04T18:16:18.250Z
 ---
 Implement the registered-view and shell-surface inventory in the linked plan. Reuse the KPress reading measure and shell gutter, keep wide work regions and bounded prose, stabilize loading and tab transitions, and prove the resulting geometry in narrow, split, and wide panes.
