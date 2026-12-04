@@ -1,0 +1,23 @@
+Experiment exp-148: plugin stylesheet discovery during shell assembly
+
+Frozen before timing on 2026-12-04. Diagnose the shell assembly side of H29.
+Control: 25a02d2eb705794bbd11a85ae4fa87cb82795eab. Candidate: use the same
+plugin tree snapshot for stamped URLs and default stylesheet discovery. Keep
+the unstamped filesystem fallback and keep its I/O off the event loop.
+
+Use the existing locked development environment on the same Mac and a synthetic
+non-Git directory with one small Markdown file. Each fresh process primes
+Metabrowser and KPress assets before measuring GET /view/ through the ASGI app.
+Treat the asset trees as installed by holding their real stamps after priming.
+Run seven interleaved pairs. In each pair load the exact control server module
+or the candidate server module from bytes, with the common unchanged modules
+and asset files from the same checkout. Alternate which condition runs first.
+Keep each process's first request and 30 subsequent samples. Record total ASGI
+wall time and the time of _build_plugin_asset_config_block separately. In an
+untimed request count direct path probes of plugin styles.css and hash the
+configuration block to check equivalent output. Use exp-148-shell.py.txt.
+
+Decide on the removed I/O and preserved output, with route wall times as a
+secondary diagnostic. Report each condition's median of process medians and
+the range of process medians. Do not infer browser or installed-wheel TTFB
+from this test, and do not use it to change exp-147's release verdict.

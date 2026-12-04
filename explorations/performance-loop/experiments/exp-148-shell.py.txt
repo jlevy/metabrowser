@@ -1,0 +1,79 @@
+"""Measure one fresh process for the exp-148 shell diagnostic."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+from time import perf_counter_ns
+from unittest.mock import patch
+
+import httpx
+
+
+async def measure(source: Path, root: Path) -> None:
+    spec = importlib.util.find_spec("metabrowser.server")
+    assert spec is not None and spec.origin is not None
+    server = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = server
+    exec(compile(source.read_bytes(), spec.origin, "exec"), server.__dict__)
+
+    server._set_root_dir(root)
+    for tree in (server._STATIC_TREE, *server._PLUGIN_ASSET_TREES.values()):
+        tree.live = False
+    server.kpress_adapter.prepare_browser_assets()
+    server.prepare_browser_shell(precompress=False)
+    assert server.kpress_adapter.kpress_asset_prefix_settled()
+
+    build = server._build_plugin_asset_config_block
+    configs: list[int] = []
+
+    def timed_build(*args: object) -> str:
+        start = perf_counter_ns()
+        result = build(*args)
+        configs.append(perf_counter_ns() - start)
+        return result
+
+    probes: list[Path] = []
+    plugin_paths = {plugin.static_root / "styles.css" for plugin in server._LOADED_PLUGINS}
+    is_file = Path.is_file
+
+    def count_probe(path: Path, **kwargs: object) -> bool:
+        if path in plugin_paths:
+            probes.append(path)
+        return is_file(path, **kwargs)
+
+    elapsed = []
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        with patch.object(server, "_build_plugin_asset_config_block", timed_build):
+            for _ in range(31):
+                start = perf_counter_ns()
+                response = await client.get("/view/")
+                elapsed.append(perf_counter_ns() - start)
+                response.raise_for_status()
+        with patch.object(Path, "is_file", count_probe):
+            response = await client.get("/view/")
+            response.raise_for_status()
+    config = re.search(r"MetabrowserPluginHost\.configureAssets\((.*)\);", response.text)
+    assert config is not None and len(configs) == len(elapsed)
+    print(
+        json.dumps(
+            {
+                "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "config_sha256": hashlib.sha256(config[1].encode()).hexdigest(),
+                "plugins": len(plugin_paths),
+                "stylesheet_probes": len(probes),
+                "config_ns": configs,
+                "asgi_ns": elapsed,
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    asyncio.run(measure(Path(sys.argv[1]), Path(sys.argv[2])))
