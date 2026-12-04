@@ -74,8 +74,7 @@ RECORDS_MAX: Final = 2000
 # rarely stops here with `truncated` and a `next_cursor` to continue from.
 RECORDS_SCAN_MAX: Final = 100_000
 
-# The most live sessions and children one response lists.
-LIVE_MAX: Final = 200
+# The most children one response lists.
 CHILDREN_MAX: Final = 200
 
 # The most characters of a live session's name or project, which come from a pid file.
@@ -989,7 +988,8 @@ def live_handler(request: Request) -> dict[str, object]:
         "folder": scope.folder,
         "now": scope.now,
         "total": len(rows),
-        "sessions": rows[:LIVE_MAX],
+        # The providers bound discovery independently. Return the same set we count.
+        "sessions": rows,
     }
 
 

@@ -9,6 +9,17 @@ async function run() {
   const { clockBins, expandedCeiling, packetParts } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-model.js"
   );
+  const { modelTone } = await import(
+    "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
+  );
+  const gpt = modelTone({ agent: "codex", model: "gpt-5" });
+  const mini = modelTone({ agent: "codex", model: "gpt-5-mini" });
+  const claude = modelTone({ agent: "claude", model: "claude-3-5-sonnet" });
+  assert.equal(gpt.family, mini.family);
+  assert.ok(gpt.strength > mini.strength);
+  assert.notEqual(gpt.family, claude.family);
+  assert.deepEqual(gpt, modelTone({ agent: "claude", model: "gpt-5" }));
+  assert.equal(modelTone({ agent: "codex", model: null }), null);
   const requests = [];
   const painted = [];
   const states = [];

@@ -3,6 +3,7 @@
 
 import { agentLabel } from "./support.js";
 import { mountTurnActivity } from "./turn-activity.js";
+import { paintUsageTone } from "./usage-colors.js";
 import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
 import {
   clockBins,
@@ -15,6 +16,8 @@ import {
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
+
+const laneFamilies = { responses: "go", input: "shell", output: "powershell" };
 
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
@@ -42,9 +45,8 @@ export function mountMeter(root, mb, folder, clock) {
   root.setAttribute("aria-label", "Token speedometer");
   root.innerHTML =
     '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3></div>' +
-    '<p class="agents-meter-scope agents-muted">Metered sessions · Last 60 seconds</p>' +
-    '<div class="agents-meter-lanes"></div>' +
     '<div class="agents-meter-latest"></div>' +
+    '<div class="agents-meter-lanes"></div>' +
     '<div class="agents-meter-coverage agents-muted"></div>' +
     '<div class="agents-meter-history-head"><h4 class="section-heading agents-heading">Model history</h4><div class="agents-meter-range" data-fit-joined></div></div>' +
     '<div class="agents-meter-history"></div>';
@@ -88,9 +90,31 @@ export function mountMeter(root, mb, folder, clock) {
     server +
     '<span class="agents-flow-arrows" aria-hidden="true"><span>↑<i></i></span><span>↓<i></i></span></span>' +
     laptop;
+  for (const [index, arrow] of [...flow.querySelectorAll(".agents-flow-arrows > span")].entries()) {
+    if (arrow instanceof HTMLElement) {
+      paintUsageTone(arrow, {
+        family: index === 0 ? laneFamilies.input : laneFamilies.output,
+        strength: 100,
+      });
+    }
+  }
   const last = doc.createElement("div");
   last.className = "agents-meter-packet";
-  latest.append(flow, last);
+  last.innerHTML =
+    '<div class="agents-meter-packet-heading"><span class="agents-meter-label">Latest response</span>' +
+    '<span class="agents-meter-model">Waiting for activity…</span></div>' +
+    '<dl class="agents-meter-packet-values"></dl>';
+  const model = /** @type {HTMLElement} */ (last.querySelector(".agents-meter-model"));
+  const packetValues = /** @type {HTMLElement} */ (last.querySelector("dl"));
+  const packetLabels = ["Input", "Output", "Reused input", "Stored input", "Reasoning"];
+  packetValues.innerHTML = packetLabels
+    .map((label) => `<div><dt>${label}</dt><dd data-tip-text="Unreported">—</dd></div>`)
+    .join("");
+  const values = [...packetValues.querySelectorAll("dd")];
+  const scope = doc.createElement("p");
+  scope.className = "agents-meter-scope agents-muted";
+  scope.textContent = "Last 60 seconds";
+  latest.append(scope, flow, last);
   let following = true;
   let previousPacket = "";
   let coverageKey = "";
@@ -99,6 +123,7 @@ export function mountMeter(root, mb, folder, clock) {
     const node = doc.createElement("section");
     node.className = "agents-meter-lane";
     node.dataset.metric = lane.key;
+    paintUsageTone(node, { family: laneFamilies[lane.key], strength: 100 });
     node.innerHTML =
       `<h4 class="section-heading agents-heading">${lane.label}</h4><div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>` +
       '<div class="agents-meter-plot" role="list"></div><div class="agents-meter-scale"></div>';
@@ -198,8 +223,6 @@ export function mountMeter(root, mb, folder, clock) {
     }
     const packet = answer.latest;
     if (packet) {
-      const detail = (/** @type {number|null} */ amount, /** @type {string} */ label) =>
-        `${label} ${amount === null ? "unreported" : count(amount)}`;
       const identity = JSON.stringify(packet);
       if (identity !== previousPacket) {
         if (previousPacket && following && motion) {
@@ -220,16 +243,26 @@ export function mountMeter(root, mb, folder, clock) {
         }
         previousPacket = identity;
       }
-      const model = mb.escapeHtml(packet.model ?? "Unknown model");
-      last.innerHTML =
-        '<span class="agents-meter-label">Latest response</span>' +
-        `<div><strong>${model}</strong> · ${mb.escapeHtml(agentLabel(packet.agent))} · ${mb.ageLabelHtml(packet.at, { now: answer.now, tip: mb.formatTimestamp(packet.at) })}</div>` +
-        `<div>${count(packet.input)} input · ${count(packet.output)} output</div>` +
-        `<div class="agents-muted agents-meter-subclasses">${[detail(packet.cached_input, "Reused input"), detail(packet.cache_write_input, "input saved for reuse"), detail(packet.reasoning_output, "reasoning")].join(" · ")}</div>`;
+      model.innerHTML =
+        `<strong>${mb.escapeHtml(packet.model ?? "Unknown model")}</strong> · ${mb.escapeHtml(agentLabel(packet.agent))} · ` +
+        mb.ageLabelHtml(packet.at, { now: answer.now });
     } else {
-      last.textContent = pending
-        ? "Looking for metered sessions…"
-        : "No metered response in the last minute.";
+      model.textContent = pending ? "Checking activity…" : "No recent response";
+    }
+    const amounts = [
+      packet?.input,
+      packet?.output,
+      packet?.cached_input,
+      packet?.cache_write_input,
+      packet?.reasoning_output,
+    ];
+    for (const [index, value] of values.entries()) {
+      const amount = amounts[index];
+      const text = amount == null ? "—" : count(amount);
+      if (value.textContent !== text) {
+        value.textContent = text;
+        value.dataset.tipText = amount == null ? "Unreported" : text;
+      }
     }
     const nextKey = JSON.stringify(answer.coverage);
     if (coverageKey !== nextKey) {
@@ -310,7 +343,7 @@ export function mountMeter(root, mb, folder, clock) {
   lanes.addEventListener("mouseover", hover);
   lanes.addEventListener("mouseout", hover);
   liveButton.addEventListener("click", state.toggle);
-  last.textContent = "Reading metered responses…";
+  model.textContent = "Checking activity…";
   history.status("Reading model history…", true);
   void state.start();
   return {

@@ -249,6 +249,13 @@ render_runtime = "client"
 ```
 
 View order in the manifest is tab order.
+Use `content-body` in `container_class` when the shell should supply the outer pane
+gutter. Apply `.page-reading-region` to a prose block inside that host to size its text
+box at the user’s reading measure.
+For a block that always uses the app’s sans face, set
+`--reading-region-measure: var(--doc-sans-measure)` on that block.
+See [Page Layout](design-system.md#page-layout) for alignment and scroll ownership.
+
 At most one view per kind may set `default = true`. A plugin may register a view for a
 kind declared by another plugin, which is useful for composing generic renderers.
 `render_runtime` documents what renders the view; it is descriptive only, since the

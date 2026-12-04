@@ -438,11 +438,9 @@
 
      Any new surface that lays out prose reads THIS, never --kpress-measure and
      never a literal. */
-  --doc-measure: calc(
-    var(--document-body-font-size) *
-    var(--doc-max-chars) *
-    var(--doc-char-advance)
-  );
+  --doc-measure-base: calc(var(--document-body-font-size) * var(--doc-max-chars));
+  --doc-measure: calc(var(--doc-measure-base) * var(--doc-char-advance));
+  --doc-sans-measure: calc(var(--doc-measure-base) * var(--sans-char-advance));
 
   --tree-pane-width: 300px;
 
@@ -5749,6 +5747,15 @@ a.tab-btn {
   flex: 1;
   padding: var(--content-padding-y) var(--content-padding-x);
   padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
+}
+
+/* A prose region inside a work view starts at its host's edge. Size the text box
+   directly, so any border or inner padding stays outside the reading measure.
+   Use this on a normal block inside the host's existing pane gutter. */
+.page-reading-region {
+  box-sizing: content-box;
+  max-inline-size: var(--reading-region-measure, var(--doc-measure));
+  min-inline-size: 0;
 }
 .metabrowser-kpress-host {
   background: var(--bg);

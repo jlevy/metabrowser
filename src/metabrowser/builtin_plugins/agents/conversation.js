@@ -177,8 +177,9 @@ function makeSourceDialog(host, mb) {
 
 /** @param {HTMLElement} host @param {HTMLElement} viewHost @param {MetabrowserPublicSdk} mb
  * @param {string} path
+ * @param {() => void} onUnavailable Called if the root session has no readable conversation source.
  */
-export async function mountConversation(host, viewHost, mb, path) {
+export async function mountConversation(host, viewHost, mb, path, onUnavailable) {
   await ensureConversationStyles(host.ownerDocument);
   const doc = host.ownerDocument;
   const panel = element(doc, "div", "agents-conversation");
@@ -239,9 +240,9 @@ export async function mountConversation(host, viewHost, mb, path) {
   }
 
   /** @param {HTMLElement} host @param {Subject} subject @param {ReadonlySet<string>} parents
-   * @param {number} depth
+   * @param {number} depth @param {() => void} [reportUnavailable]
    */
-  function branch(host, subject, parents, depth) {
+  function branch(host, subject, parents, depth, reportUnavailable) {
     const content = element(doc, "section", "agents-conversation-branch");
     const toolbar = element(doc, "div", "agents-conversation-toolbar");
     const status = element(doc, "p", "agents-conversation-status");
@@ -584,6 +585,7 @@ export async function mountConversation(host, viewHost, mb, path) {
     /** @param {Page} page @param {Row[]} rows
      * @param {import("./conversation-state.js").ConversationDirection} direction */
     function paint(page, rows, direction) {
+      const unavailable = !ready && page.source.kind === "unavailable";
       const ancestry = new Set(parents).add(sessionKey(page.session));
       if (page.reset) {
         for (const child of inline) {
@@ -649,6 +651,9 @@ export async function mountConversation(host, viewHost, mb, path) {
       drawFamily(page, ancestry);
       watch();
       drawStatus();
+      if (unavailable) {
+        reportUnavailable?.();
+      }
     }
 
     live?.addEventListener("click", () => {
@@ -703,7 +708,7 @@ export async function mountConversation(host, viewHost, mb, path) {
 
   const page = element(doc, "section", "agents-conversation-frame");
   panel.append(page);
-  const root = branch(page, { path }, new Set(), 0);
+  const root = branch(page, { path }, new Set(), 0, onUnavailable);
   frames.push({ panel: page, branch: root });
   root.setActive(viewActive && shown);
   const unsubscribe = mb.viewState.subscribeActive(viewHost, (active) => {
