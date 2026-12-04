@@ -10,6 +10,15 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Features
 
+- **App contract:** `metab --plugins --json` lists Markdown as a dependency of the
+  built-in Diff plugin so rendered comparisons can load the shared Mermaid renderer.
+- The configurable file inventory limit now defaults to 1,000,000 files per root.
+- Render Mermaid diagrams in pull request and stack Markdown comparisons, including Docs
+  and Changes. Changed diagrams render whole on each side through the shared isolated
+  renderer; Source remains available for the exact textual diff.
+- Show embedded raster images from each side of rendered pull request and stack diffs,
+  including removed images and images in renamed or deleted Markdown documents.
+  Each image stays bound to its comparison revision while Source remains available.
 - Use `metab --settings` to inspect global settings and set or reset
   `inventory_max_files`. The setting applies to new folder inventories, walks, and Git
   revision sources. Restart running servers after changing it.
@@ -24,6 +33,14 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Fixes
 
+- The Files warning shows the effective indexing limit and the command to change it.
+- Fix state chips such as Merged sitting below the text beside them.
+  Pull request and stack headers and guided review step labels share a text baseline
+  while keeping their chip sizes and row spacing.
+- Keep a green leading rail on added files throughout diff views, including Rendered,
+  Source, collapsed, loading, and unavailable states.
+  Rendered table headers and alternating rows now let the change tint show through;
+  standalone tables keep their existing appearance.
 - The browser shell reuses installed plugin asset stamps to avoid repeated stylesheet
   checks on disk.
 - Stack navigation recovers promptly when the pull request list changes during a read.
@@ -55,6 +72,13 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
   or CSS must send the matching media type.
   See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
+
+### Performance
+
+- **Startup stylesheet delivery:** Prepare the installed KPress token stylesheet before
+  serving, so its first request does not repeat a file read or wait for compression
+  alongside the inventory.
+- Reduce scheduling overhead for file inventory progress and directory reads.
 
 ### Guidelines and Content
 
