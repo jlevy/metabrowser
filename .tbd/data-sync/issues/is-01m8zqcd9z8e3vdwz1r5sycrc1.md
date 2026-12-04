@@ -3,9 +3,9 @@ type: is
 id: is-01m8zqcd9z8e3vdwz1r5sycrc1
 title: Independent Astra design review of the Codex sessions viewer
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 14
+version: 16
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 delegate: codex@spud10
 labels:
@@ -27,8 +27,21 @@ child_order_hints:
   - is-01m8zr3pttzpq2rhee1bmx8k42
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T05:10:41.214Z
-updated_at: 2026-12-04T05:23:24.632Z
+updated_at: 2026-12-04T05:31:03.557Z
 started_at: 2026-12-04T05:11:09.369Z
+closed_at: 2026-12-04T05:31:03.556Z
+close_reason: Independent review findings tracked and verified in the local prototype
+resolution: null
+duplicate_of: null
 ---
 Review the complete viewer against actual Metabrowser components and design tokens. Record evidence and acceptance criteria for catalog, overview and charts, popovers and keyboard, transcript, and raw records. Track each confirmed fix and any shared design-system extension, then verify the corrected workflow in the built-in browser.
+
+## Notes
+
+Independent Astra review used synthetic sessions in ChatGPT at desktop and narrow widths. It found issues in link semantics, live catalog freshness, tab semantics, detail dialogs, deep Back navigation, status announcements, turn grouping, chart values, raw locators, prompt height, indexed-only transcripts, and hover styling. Each finding has a child bead.
+
+The revised prototype passed 31 tests. The built-in browser verified new entries arriving without reload, current selection and roving links, focused dialogs, text and chart details, nested child navigation, and Back restoring the root’s paused inspection after two levels. An indexed-only fixture opened its recorded conversation and Raw JSON with item ordinals and a disabled Live control.
+
+Shared production-component extraction remains under mb-3vlx, native delivery under mb-tmfs, and on-demand child timelines under mb-r41a.
