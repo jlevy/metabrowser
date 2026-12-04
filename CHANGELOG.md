@@ -26,6 +26,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - The browser shell reuses installed plugin asset stamps to avoid repeated stylesheet
   checks on disk.
+- Stack navigation recovers promptly when the pull request list changes during a read.
+  The selected row takes keyboard focus if focus was already in the list.
 - Diff notices distinguish a Full source excerpt from omitted changes.
   Open the updated file or copy a Git command to inspect a comparison beyond the inline
   limits.
