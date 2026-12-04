@@ -121,17 +121,29 @@ def _refs(client: TestClient, kind: str) -> dict[str, Any]:
     return response.json()
 
 
+def _poll_refs(client: TestClient, kind: str) -> dict[str, Any] | None:
+    """A refresh can move refs during a read; only that typed response is transient."""
+
+    response = client.get(f"/api/source/refs?kind={kind}")
+    if response.status_code == 503:
+        assert response.json()["code"] == "source_refs_moved", response.text
+        return None
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def _ready(client: TestClient, *, timeout_s: float = 30.0) -> dict[str, Any]:
     """The listing of remote-tracking branches once the store exists and nothing fetches."""
 
     deadline = time.monotonic() + timeout_s
     while True:
-        listing = _refs(client, "remote")
-        origin = listing["origin"]
-        if origin is not None and origin["state"] == "ready" and not origin["refreshing"]:
-            return listing
-        assert origin is None or origin["state"] != "absent", origin
-        assert time.monotonic() < deadline, f"the store was never made: {origin}"
+        listing = _poll_refs(client, "remote")
+        if listing is not None:
+            origin = listing["origin"]
+            if origin is not None and origin["state"] == "ready" and not origin["refreshing"]:
+                return listing
+            assert origin is None or origin["state"] != "absent", origin
+        assert time.monotonic() < deadline, f"the store was never made: {listing}"
         time.sleep(0.05)
 
 
@@ -328,13 +340,9 @@ def test_a_folder_no_page_is_looking_at_fetches_its_store_by_itself_and_writes_n
         deadline = time.monotonic() + 30
         # A GET starts no work, so only the server's own timer can have fetched.
         while True:
-            response = client.get("/api/source/refs?kind=remote")
-            if response.status_code == 503:
-                assert response.json()["code"] == "source_refs_moved", response.text
-            else:
-                assert response.status_code == 200, response.text
-                if _by_name(response.json())["origin/trunk"] == newer:
-                    break
+            listing = _poll_refs(client, "remote")
+            if listing is not None and _by_name(listing)["origin/trunk"] == newer:
+                break
             assert time.monotonic() < deadline, "the idle refresh never fetched"
             time.sleep(0.05)
     assert fingerprint(folder.checkout) == before, "the idle fetch wrote the checkout"
