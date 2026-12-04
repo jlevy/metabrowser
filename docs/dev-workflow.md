@@ -270,32 +270,24 @@ The scenarios, the target map, the corpus and demo home a take serves, and the l
 demos are Metabrowser’s own, in
 [explorations/gui-demo](../explorations/gui-demo/README.md).
 
-The `vendor/vidtk` submodule pins the version used by the demo targets.
-You can also check out a vidtk change there and test it with Metabrowser before either
-repository merges its changes.
-`git submodule status vendor/vidtk` shows the checked-out revision.
+The demo targets use the `vidtk` executable from the exact `vidtk-cli` dev dependency in
+the root npm lockfile.
 
 ```shell
 # Check every demo's scenario, and the README's demo block against its declaration,
 # offline through vidtk; CI's demo job runs this.
 make demo-check
-# Audit the packages vidtk runs (SUPPLY-CHAIN-SECURITY.md, "vidtk Submodule").
-make demo-audit
+# Audit the locked development dependencies, including vidtk.
+make audit
 # Make one demo into attic/gui-demo/NAME; without DEMO, list the demos.
 make demo DEMO=quick-macos-frame
 # Prepare a made demo for publishing ("Publishing a Demo From a Release" below).
 make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 ```
 
-`make vidtk` checks the submodule out if it is not, then builds it from vidtk’s own
-committed lock with install scripts off (`npm ci --ignore-scripts && npm run build`).
-The demo targets run it first.
-`make install` runs it too, but only when the submodule is checked out, so a worktree or
-CI job that never makes a demo fetches nothing.
-Clone with `--recurse-submodules`, or let the first demo target check it out.
-It never moves a checkout that is there, so a fix made inside the submodule is built as
-it stands. vidtk’s own commands run as `node explorations/gui-demo/demo.mjs --vidtk`,
-such as `doctor`, `schema`, and `settings`.
+The demo targets install the locked npm dependencies on first use.
+For a vidtk command such as `doctor`, run
+`node explorations/gui-demo/demo.mjs --vidtk doctor`.
 
 ### Checking UI Smoothness
 
@@ -325,36 +317,13 @@ node explorations/gui-demo/demo.mjs --vidtk serve path/to/app.take
 See [vidtk’s GUI guide](https://github.com/jlevy/vidtk/blob/main/docs/guide/gui.md) for
 how to interpret the frame observations.
 
-### Fixing vidtk Through the Submodule
+### Testing a vidtk Change
 
-A demo that fails because of vidtk is fixed in vidtk, through the submodule, and proved
-here before anything is released:
-
-1. Find vidtk’s pull request whose branch the fix belongs on, on the stack its
-   repository describes, and check that branch out inside `vendor/vidtk`.
-2. Fix it there, run vidtk’s own gates (`npm run ci:quality`, `npm test`,
-   `npm run test:golden`), commit, and push to that branch.
-3. Here, rebuild with `make vidtk`, rerun the demo, and read `verify`: a demo is done
-   only when every check passes and the frames look clean.
-4. Commit the new submodule pointer (`git add vendor/vidtk`) in a Metabrowser pull
-   request that says which vidtk commit and pull request it moves to.
-
-Keep the pointer on the newest vidtk stack tip whose CI passes and whose build passes
-`make demo-check`, and move it when the stack moves.
-A pointer at a commit that a force-push later drops cannot be checked out from GitHub
-for long, so bump the pointer after each rewrite of the branch it names.
-
-Moving the pointer is the same loop without the fix, and a move is proved by the demos
-it can change, not by the dry run alone:
-
-1. `git -C vendor/vidtk fetch origin`, then `git -C vendor/vidtk checkout --detach` the
-   tip, once vidtk’s CI passes there.
-2. `make demo-check` rebuilds vidtk and dry-runs every demo.
-3. Make the demos the move can change, at least `make demo DEMO=quick-macos-frame` and
-   `make demo DEMO=transitions-chrome`, and read each one’s checks.
-   A Pulls demo fills an empty cache using live GitHub.
-4. Commit the pointer with the vidtk commit and pull request it moves to, and the checks
-   each take passed.
+To test an upstream change before its release, build vidtk in its own checkout and set
+`VIDTK_CLI` to the absolute path of its built `dist/src/cli/bin.cjs`. Run the relevant
+demo checks through the adapter.
+To adopt a release, update the exact `vidtk-cli` pin and npm lockfile, then check the
+scenarios with `make demo-check`.
 
 ### Publishing a Demo From a Release
 
@@ -364,8 +333,8 @@ manifest; renders the README’s `<picture>` embed for a base URL; checks a set 
 HTTP, all of its files or none; and lists the sets a README references.
 This repository runs the GitHub steps itself, so a demo is published, checked, and
 replaced within one release as often as it is remade.
-The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
-`.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
+The published README demo set includes WebP, PNG, MP4, and JSON. Its filenames begin
+with `metabrowser-demo-<set>`, where `<set>` is the set’s 12-hex-digit ID.
 
 1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
    Setup records the pull-request views and fills their neighboring file lists.
@@ -396,22 +365,6 @@ holds only demo sets and is never immutable, since an immutable release takes no
 files and a draft’s files are not public.
 `make release-demo` refuses one that is either, and names the `gh release create`
 command when the release does not exist.
-
-### Leaving the Submodule
-
-Once vidtk is released on npm with what the demos use:
-
-1. Add `vidtk-cli` at that exact version as a dev dependency, reviewed under
-   [Audited First-Party Exceptions](../SUPPLY-CHAIN-SECURITY.md#audited-first-party-exceptions),
-   so `make audit` covers it with the rest of the lock.
-2. Point `demo.mjs` at the installed `vidtk-cli` package (`VIDTK` there).
-   The executable that package provides is `vidtk`.
-3. Remove the submodule with `git rm vendor/vidtk`, and the `vidtk` and `demo-audit`
-   targets, `install`’s line that builds vidtk, the demo job’s submodule checkout,
-   `NPM_AUDIT_SCOPE`, the exclusions of `vendor/` that `public_hygiene.py`,
-   `.flowmarkignore`, and `pyproject.toml` hold, and supply-chain security’s “vidtk
-   Submodule” section.
-4. Rerun every demo on the release and keep `make demo-check` in CI.
 
 ## Dependencies
 

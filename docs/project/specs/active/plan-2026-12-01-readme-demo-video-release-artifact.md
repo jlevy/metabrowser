@@ -4,12 +4,10 @@
 
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
-**Status:** Draft, for the maintainer’s review.
-The publish path (Phase 1) is in the pull request stacked on this one, and runs through
-vidtk, the demo video toolkit, which pull request #1016 vendors.
-The first recording goes on the `demos` release, at the maintainer’s word of 2026-12-02
-(Phase 2). The recording comes from the GUI demo toolkit stack (#979, #987, #989,
-#1014). The bead for this plan is `mb-44an`.
+**Status:** The publish path is implemented and the verified README demo is hosted on
+the `demos` release.
+Metabrowser’s demo targets use the npm-locked Vidtk CLI. The latest release-build
+recording is tracked in `mb-3fy1`. The bead for this plan is `mb-44an`.
 
 ## Overview
 
@@ -292,10 +290,10 @@ When the app changes between releases, the video can break in two ways:
 
 #### The Toolkit
 
-The toolkit is now vidtk, vendored at `vendor/vidtk` (#1016) until it is on npm.
-It makes the WebP, the GIF, and the still from a scenario’s `video` settings, and holds
-every publishing step that needs no host; `vidtk guide github` documents GitHub hosting,
-and Metabrowser keeps only the `gh` commands.
+The toolkit is Vidtk, installed from Metabrowser’s npm lockfile.
+Its scenario settings control the MP4, WebP, and still.
+Vidtk prepares and checks the set.
+Metabrowser runs the GitHub publication steps described by `vidtk guide github`.
 
 #### Public Hygiene
 
@@ -348,19 +346,19 @@ apply.
 
 ### Phase 2: The First Recording, on `demos`
 
-- [x] Choose the format: an animated WebP at 60 fps and quality 90, the GIF as its
-  fallback, a still for reduced motion, and the MP4 linked below the picture.
+- [x] Publish the animated WebP with the PNG fallback and reduced-motion still.
+  Link to the MP4 below the picture.
 - [x] Run the public-hygiene rules over the take’s visible text.
 - [x] Chromium shows the WebP and the GIF in an `<img>` and a `<picture>` when they are
   served as `application/octet-stream` with `attachment` (2026-12-02).
 - [ ] Safari, the same test.
-- [ ] Create the `demos` release, prepare the take’s set, run `make release-demo`, then
+- [x] Publish the demo set to the `demos` release and verify it with
   `make demo-check-release`.
-- [ ] Confirm on github.com that the set renders, and commit the declaration and the
-  README’s embed in place of `images/screenshot-files.jpg`.
+- [x] Check GitHub’s rendered README and commit the declaration and embed in place of
+  `images/screenshot-files.jpg`.
 - [ ] Once `main` embeds the set, delete the test upload’s four files from `v0.15.0`
   with `gh release delete-asset`.
-- [ ] A changelog fragment, if the maintainer counts the README’s demo as user-visible.
+- [x] Add the demo to the CLI release notes queue.
 
 ### Phase 3: Re-Recording
 

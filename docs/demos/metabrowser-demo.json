@@ -1,0 +1,22 @@
+{
+  "assets": {
+    "still": {
+      "name": "metabrowser-demo-a4049eccc24d.png",
+      "sha256": "dbadefaa0b3edb8742a65fda43eb23ab3befb7f6853856e6c66ed673b935c2d0",
+      "size": 1550965
+    },
+    "video": {
+      "name": "metabrowser-demo-a4049eccc24d.mp4",
+      "sha256": "0ca9cc3ad0760289fae5485a6ca90c10a183a421487ec1c7604d8e5f275af5f0",
+      "size": 12035945
+    },
+    "webp": {
+      "name": "metabrowser-demo-a4049eccc24d.webp",
+      "sha256": "373d2efb044bd3c8c185f96b988f0f9a9b26f05fd2aa2916b80ca4da4b910076",
+      "size": 9524634
+    }
+  },
+  "base_url": "https://github.com/jlevy/metabrowser/releases/download/demos/",
+  "release": "demos",
+  "set": "a4049eccc24d"
+}

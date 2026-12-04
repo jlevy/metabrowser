@@ -42,8 +42,6 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
-	# vidtk, when its submodule is checked out (the `vidtk` target below).
-	$(if $(wildcard $(VIDTK_DIR)/package.json),$(MAKE) vidtk)
 
 hooks-install: install
 	npx --no-install lefthook install
@@ -470,14 +468,7 @@ build:
 
 verify: install lint-check test audit build
 
-# Demo videos, made by vidtk from explorations/gui-demo's scenarios. vidtk is a submodule
-# at vendor/vidtk until it is on npm (docs/dev-workflow.md, "Demo Videos"). `vidtk` checks
-# it out if it is not, and builds it from its own committed lock with install scripts
-# off; it never moves a checkout that is there, so a fix made inside the submodule is
-# built as it stands. `install` runs it only when the submodule is checked out, so a CI
-# job or a worktree that never makes a demo fetches nothing. `demo-audit` audits the
-# packages vidtk runs, not its development tools (SUPPLY-CHAIN-SECURITY.md, "vidtk
-# Submodule").
+# Demo videos use the npm-locked vidtk CLI (docs/dev-workflow.md, "Demo Videos").
 #   make demo-check
 #   make demo DEMO=quick-macos-frame
 #   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
@@ -490,35 +481,32 @@ verify: install lint-check test audit build
 # declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
 # declared set from the release.
 #   make release-demo
-VIDTK_DIR := vendor/vidtk
+# An explicit VIDTK_CLI uses a separate build instead of the npm installation.
+DEMO_DEPS := $(if $(VIDTK_CLI),,node_modules/vidtk-cli/package.json)
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: vidtk demo demo-check demo-audit demo-prepare release-demo demo-check-release
-vidtk:
-	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
-	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
+.PHONY: demo demo-check demo-prepare release-demo demo-check-release
+node_modules/vidtk-cli/package.json: package.json package-lock.json .npmrc
+	npm ci
 
-demo-check: vidtk
+demo-check: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check
 
 .PHONY: demo-check-ui
-demo-check-ui: vidtk
+demo-check-ui: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
 
-demo-audit: vidtk
-	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash $(CURDIR)/devtools/npm_audit.sh
-
-demo: vidtk
+demo: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
 
-demo-prepare: vidtk
+demo-prepare: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
 
-release-demo: vidtk
+release-demo: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --release
 
-demo-check-release: vidtk
+demo-check-release: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check-release
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so

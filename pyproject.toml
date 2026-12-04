@@ -143,8 +143,6 @@ exclude = [
     "/attic/",
     "/dist/",
     "/node_modules/",
-    # vidtk, a submodule for making demo videos (docs/dev-workflow.md, "Demo Videos").
-    "/vendor/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",
 ]
@@ -270,9 +268,8 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 # their identifiers are not prose to spell-check. attic/ holds read-only
 # third-party checkouts kept for research (gitignored, never shipped); this
 # guard covers a direct codespell run, since devtools/lint.py already asks
-# git for the doc set and git honors .gitignore. vendor/ holds the vidtk
-# submodule, a repository with its own checks.
-skip = "*/static/vendor/*,./attic/*,./vendor/*"
+# git for the doc set and git honors .gitignore.
+skip = "*/static/vendor/*,./attic/*"
 
 [tool.pytest.ini_options]
 python_files = ["*.py"]

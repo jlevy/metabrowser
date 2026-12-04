@@ -42,7 +42,15 @@ bundled with your build.
 The Mac app and agent skill are optional ways to use the same CLI; start with the
 browser before setting them up.
 
-![Metabrowser’s Files tab, with a repository’s file tree beside a rendered Markdown document](images/screenshot-files.jpg)
+<!-- vidtk:metabrowser-demo -->
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png" alt="Metabrowser in 30 seconds"></picture>
+
+[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.mp4)
+
+<!-- /vidtk:metabrowser-demo -->
+
+*A walkthrough of file browsing, Quick Search, and pull request review, recorded with
+[vidtk](https://github.com/jlevy/vidtk).*
 
 ## What It’s Built For
 
