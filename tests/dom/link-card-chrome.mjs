@@ -194,6 +194,17 @@ try {
     }
   });
   const addresses = new Map();
+  const servedOrigin = new URL(url).origin;
+  const metadataResponses = new Map();
+  const metadataReplay = new Map();
+  const metadataPath = (address) => {
+    const url = new URL(address);
+    return url.origin === servedOrigin &&
+      url.pathname === "/api/file" &&
+      url.searchParams.get("metadata") === "1"
+      ? url.searchParams.get("path")
+      : null;
+  };
   const browsersOwn = (address) => BROWSERS_OWN.has(new URL(address).pathname);
   const pollTags = new Map();
   const unchangedPolls = new Set();
@@ -219,6 +230,10 @@ try {
   /** Whether the page has asked for a script *pattern* matches. */
   const asked = (pattern) => [...addresses.values()].some((address) => pattern.test(address));
   chrome.on("Network.responseReceived", ({ requestId, response }) => {
+    const path = metadataPath(response.url);
+    if (path !== null) {
+      metadataResponses.set(response.url, { requestId, status: response.status });
+    }
     if (
       response.status === 304 &&
       pollTags.get(requestId) === new Headers(response.headers).get("ETag")
@@ -253,6 +268,19 @@ try {
       return await chrome.waitFor(expression, timeoutMs);
     } catch (error) {
       throw new Error(`${what}: ${error.message}\nproblems: ${problems.join("\n")}`);
+    }
+  };
+  const bounded = async (work, what) => {
+    let timer;
+    try {
+      return await Promise.race([
+        work,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(what)), STEP_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
   };
   const frames = () =>
@@ -330,6 +358,35 @@ try {
   let LATE_MS = 2 * CARD_BY_MS;
 
   await evaluate(PROBE);
+  // Hold the first metadata request until its destination card is visible, then harvest
+  // the real response. Later rests replay those exact bytes for the full same-origin URL,
+  // preserving every query field and any pinned path wire. They answer at request time: file
+  // providers keep no metadata, so another real read could miss the appear delay again.
+  let takeFirstMetadata;
+  const firstMetadata = new Promise((resolve) => {
+    takeFirstMetadata = resolve;
+  });
+  chrome.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const path = metadataPath(request.url);
+    const replay = metadataReplay.get(request.url);
+    if (path !== null && takeFirstMetadata !== null) {
+      takeFirstMetadata({ requestId, path, url: request.url });
+      takeFirstMetadata = null;
+      return;
+    }
+    const continued = replay
+      ? send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: replay.status,
+          responseHeaders: [{ name: "content-type", value: "application/json" }],
+          body: replay.body,
+        })
+      : send("Fetch.continueRequest", { requestId });
+    void continued.catch((error) => problems.push(String(error)));
+  });
+  await send("Fetch.enable", {
+    patterns: [{ urlPattern: `${servedOrigin}/api/file\\?*metadata=1*`, requestStage: "Request" }],
+  });
   // Where the pointer waits between rests: the pane's empty margin, on no link and no tip.
   const park = await evaluate(`(() => {
     const pane = document.getElementById("preview-pane").getBoundingClientRect();
@@ -495,22 +552,41 @@ try {
       `${Math.round(delay)} ms, window [${low}, ${Math.round(high)})`,
     );
     says(label, card, { identity });
-    // The first metadata read can still be starting its Markdown worker when the card
-    // appears. A visible tooltip holds still; later rests check its metadata once that
-    // first read has finished, rather than making the destination wait for it.
+    check(
+      `${label}: the destination appears without waiting for metadata`,
+      card.lines.length === 1,
+      JSON.stringify(card.lines),
+    );
+    const held = await bounded(firstMetadata, `${label}: no file metadata request`);
+    const path = decodeURIComponent(card.href.slice(VIEW.length));
+    check(`${label}: it reads this file's metadata`, held.path === path, held.path);
+    await send("Fetch.continueRequest", { requestId: held.requestId });
     await waitFor(
-      `performance.getEntriesByType("resource").some((entry) => {
-        const address = new URL(entry.name);
-        return address.pathname === "/api/file" &&
-          address.searchParams.get("path") === ${JSON.stringify(decodeURIComponent(card.href.slice(VIEW.length)))} &&
-          address.searchParams.get("metadata") === "1" && entry.startTime >= ${card.arrived};
-      })`,
+      `performance.getEntriesByType("resource").some((entry) =>
+        entry.name === ${JSON.stringify(held.url)} && entry.startTime >= ${card.arrived})`,
       `${label}: its first file metadata read finishes`,
     );
+    const response = metadataResponses.get(held.url);
+    if (response === undefined) {
+      throw new Error(`${label}: no file metadata response for ${path}`);
+    }
+    const wire = await bounded(
+      send("Network.getResponseBody", { requestId: response.requestId }),
+      `${label}: the file metadata body did not finish`,
+    );
+    const body = wire.base64Encoded ? Buffer.from(wire.body, "base64") : Buffer.from(wire.body);
+    const metadata = JSON.parse(body.toString("utf8"));
+    check(
+      `${label}: the real metadata response includes file size`,
+      response.status === 200 && Number.isFinite(metadata.size) && metadata.size >= 0,
+      JSON.stringify({ status: response.status, metadata }),
+    );
+    metadataReplay.set(held.url, { status: response.status, body: body.toString("base64") });
+    await frames();
     const settled = await evaluate(READ);
     check(
       `${label}: the visible card holds still when metadata arrives`,
-      settled.up && settled.ups === 1 && settled.html === card.html,
+      settled.up && settled.ups === 1 && settled.hidden === null && settled.html === card.html,
       JSON.stringify({ before: card.lines, after: settled.lines, ups: settled.ups }),
     );
     await pointAt(park.x, park.y);
