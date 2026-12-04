@@ -93,7 +93,8 @@ def test_a_mermaid_chunk_is_immutable_at_its_plain_address(client: TestClient) -
     entry = client.get(f"/static/{vendor}/mermaid.esm.min.mjs")
     assert entry.headers["cache-control"] == "no-cache"
     # Its official sanitizer has an exact versioned name within the same graph.
-    sanitizer = client.get(f"/static/{vendor}/chunks/mermaid.esm.min/purify-3.4.18.es.mjs")
+    (sanitizer_module,) = chunks.glob("purify-*.es.mjs")
+    sanitizer = client.get(f"/static/{vendor}/chunks/mermaid.esm.min/{sanitizer_module.name}")
     assert sanitizer.status_code == 200
     assert sanitizer.headers["cache-control"] == IMMUTABLE
     assert client.get("/static/vendor/mermaid/mermaid.esm.min.mjs").status_code == 404

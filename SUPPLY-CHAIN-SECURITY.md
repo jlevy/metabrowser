@@ -516,7 +516,7 @@ The browser imports the entry only for a document with a diagram, and Mermaid ru
 
 ### DOMPurify for Mermaid (December 3, 2026)
 
-The npm lock selects DOMPurify 3.4.18, the first release that addresses
+The npm lock initially selected DOMPurify 3.4.18, the first release that addresses
 [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). The patched
 release was published November 14, 2026, and clears the unchanged 14-day cool-off.
 Its source is [cure53/DOMPurify](https://github.com/cure53/DOMPurify), its license is
@@ -547,8 +547,37 @@ allowed script directory.
 The entry retains its ordinary stamped URL and loads only with the first diagram.
 The trusted and isolated Chrome diagram checks exercise the real graph; plain Markdown
 fetches neither Mermaid nor its sanitizer.
-Mermaid remains on its reviewed release, and neither the release-age policy nor the
-audit gate takes an exception.
+
+### DOMPurify 3.5.0 Age Exception (December 3, 2026)
+
+The project owner approved an exception for this exact release after an independent
+supply-chain review.
+DOMPurify 3.5.0 fixes
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j), which blocks
+the locked npm audit on 3.4.18. npm published it on November 22, 2026. The maintainer,
+license, and optional `@types/trusted-types` dependency match 3.4.18. The tarball
+declares no install hooks.
+Its existing `prepare` script remains disabled by the repository’s install policy.
+
+The tarball digest matches the SHA-512 integrity value in `package-lock.json`, and both
+npm registry signatures verified.
+The npm publisher commit and the commit at the
+[signed upstream tag](https://github.com/cure53/DOMPurify/releases/tag/3.5.0) have
+different commit IDs and the same Git tree `5a2f6cc8ce1097dd96f1dc1a85dae210cccbd13b`.
+The tarball’s browser module matches the tagged source and the signed release asset
+byte-for-byte. We verified the asset’s Sigstore bundle against the tagged GitHub Actions
+workflow, including its certificate and transparency logs.
+We also verified the upstream
+[build attestation](https://github.com/cure53/DOMPurify/actions/runs/45028158733/attempts/1)
+against the tagged source commit and a GitHub-hosted runner.
+The vendoring manifest pins the SHA-256 of those exact bytes.
+
+The lock-only resolution used
+`npm install --package-lock-only --ignore-scripts --save-dev --save-exact dompurify@3.5.0 --min-release-age=0`.
+The resulting lock delta is the exact root pin and the DOMPurify entry.
+The 14-day gate stays enabled in `.npmrc`, and the npm audit still checks the entire
+lock. Mermaid remains on its reviewed version with the same protected sanitizer options.
+The generated graph imports the audited module from its new immutable namespace.
 
 ### Node Type Declarations (November 11, 2026)
 
