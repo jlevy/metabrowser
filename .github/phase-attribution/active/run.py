@@ -22,7 +22,7 @@ spec.loader.exec_module(helpers)
 SCHEDULE = [("plain", "control"), ("plain", "candidate"), ("phases", "candidate"), ("phases", "control"), ("phases", "control"), ("phases", "candidate")]
 WHEELS = {"control": "4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795", "candidate": "a2e1b3950fb723445c38e95b30d4f0a5cd80c80be9780d7d2a0fc0ba3cb380ec"}
 CHECK_INSTALL = """
-import hashlib, importlib.metadata, json, pathlib, platform, sys, zipfile
+import hashlib, importlib.metadata, json, pathlib, platform, re, sys, zipfile
 from metabrowser.http_caching import editable_install
 d=importlib.metadata.distribution('metabrowser')
 assert not editable_install('metabrowser')
@@ -30,7 +30,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for name in z.namelist():
         if name.startswith('metabrowser/') and not name.endswith('/'):
             assert hashlib.sha256(z.read(name)).digest() == hashlib.sha256(pathlib.Path(d.locate_file(name)).read_bytes()).digest(), name
-print(json.dumps({'version': d.version, 'python': platform.python_version(), 'distributions': sorted((x.metadata['Name'].lower().replace('_','-'),x.version) for x in importlib.metadata.distributions())}))
+print(json.dumps({'version': d.version, 'python': platform.python_version(), 'distributions': sorted((re.sub(r'[-_.]+', '-', x.metadata['Name']).lower(),x.version) for x in importlib.metadata.distributions())}))
 """
 
 
