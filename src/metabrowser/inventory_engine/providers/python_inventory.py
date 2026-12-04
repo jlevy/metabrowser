@@ -161,7 +161,7 @@ _NANOSECONDS_PER_SECOND = 1_000_000_000
 # interval, so a loop waiting on the GIL was served by the interpreter's forced
 # switch rather than by this yield: up to a switch interval for every loop
 # iteration. That was affordable while a request was one iteration, as v0.9.1's
-# progress route was. A provider read through the coordinator is eight loop
+# progress route was. A provider read through the coordinator was eight loop
 # iterations and a worker hop, counted on a settled index, so a progress poll
 # during a tally paid the wait eight times over, and exp-033 recorded 213-254 ms
 # against its 200 ms budget on 300,000 files. 256 entries, about 1.9 ms, yields

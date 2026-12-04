@@ -438,6 +438,72 @@ def test_reads_run_concurrently_and_root_replacement_waits_for_them(tmp_path: Pa
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("composition_fails", [False, True])
+def test_read_releases_lease_in_the_composition_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, composition_fails: bool
+) -> None:
+    async def run() -> None:
+        coordinator = _coordinator(_FakeBackend())
+        await coordinator.open(tmp_path)
+        marker = asyncio.Event()
+        original_compose = coordinator._compose_read_locked
+
+        def compose(result: ReadResult, *, include_catalog_decorations: bool) -> CoordinatedRead:
+            asyncio.get_running_loop().call_soon(marker.set)
+            if composition_fails:
+                raise InventoryConsistencyError("test composition failed")
+            return original_compose(result, include_catalog_decorations=include_catalog_decorations)
+
+        monkeypatch.setattr(coordinator, "_compose_read_locked", compose)
+        request = ReadRequest(queries=(DiagnosticsQuery(query_id="progress"),))
+        try:
+            if composition_fails:
+                with pytest.raises(InventoryConsistencyError, match="test composition failed"):
+                    await coordinator.read(request)
+            else:
+                await coordinator.read(request)
+            assert not marker.is_set()
+            await marker.wait()
+        finally:
+            # A leaked lease would prevent shutdown, even after composition raises.
+            await asyncio.wait_for(coordinator.close(), timeout=1)
+
+    asyncio.run(run())
+
+
+def test_cancelled_read_releases_lease_while_waiting_to_compose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        backend = _FakeBackend()
+        coordinator = _coordinator(backend)
+        await coordinator.open(tmp_path)
+        handle = backend.handles[0]
+        handle.read_gate = asyncio.Event()
+        request = ReadRequest(queries=(DirectoryQuery(query_id="tree"),))
+        read = asyncio.create_task(coordinator.read(request))
+        await asyncio.wait_for(handle.read_started.wait(), timeout=1)
+        composition_waiting = asyncio.Event()
+
+        async with coordinator._lock:
+            acquire = coordinator._lock.acquire
+
+            async def signal_acquire() -> bool:
+                composition_waiting.set()
+                return await acquire()
+
+            monkeypatch.setattr(coordinator._lock, "acquire", signal_acquire)
+            handle.read_gate.set()
+            await asyncio.wait_for(composition_waiting.wait(), timeout=1)
+            read.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(read, timeout=1)
+        await asyncio.wait_for(coordinator.close(), timeout=1)
+
+    asyncio.run(run())
+
+
 def test_cancelled_read_drains_before_root_replacement_closes_handle(tmp_path: Path) -> None:
     async def _run() -> None:
         first = tmp_path / "first"
