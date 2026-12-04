@@ -21,7 +21,7 @@ async function main() {
     new Error("Synthetic disconnection"),
     { resume: "first", lines: [{ text: "initial" }] },
     { resume: "more", lines: [{ text: "after pause" }] },
-    { resume: "visible", lines: [{ text: "after hidden" }] },
+    { resume: "visible", lines: [{ text: "after hidden" }], omitted: true },
     { resume: "selected", lines: [{ text: "after selection" }] },
     { resume: "scrolled", lines: [{ text: "after scrollback" }] },
     { resume: "reset", lines: [{ text: "new file" }], reset: true },
@@ -107,7 +107,7 @@ async function main() {
   setActive(true);
   await new Promise(setImmediate);
   assert.equal(cursors.at(-1), "more");
-  assert.match(output.textContent, /after hidden$/);
+  assert.match(output.textContent, /oversize record omitted …\nafter hidden$/);
 
   selection = { isCollapsed: false, anchorNode: output, focusNode: output };
   watcher.onChange({ generation: "while-selected" });
