@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import os
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -243,16 +244,19 @@ def rollout_thread_id(name: str) -> str | None:
     return match["tid"] if match else None
 
 
-def _generation(home: Home, prefix: str) -> Path | None:
+def _generation(home: Home, prefix: str, entry_limit: int | None = None) -> Path | None:
     """The newest ``<prefix>_<N>.sqlite`` in the home, by its generation number."""
 
     pattern = re.compile(rf"^{re.escape(prefix)}_(\d+)\.sqlite$")
     best: tuple[int, Path] | None = None
     try:
-        for entry in home.path.iterdir():
-            match = pattern.match(entry.name)
-            if match and (best is None or int(match.group(1)) > best[0]):
-                best = (int(match.group(1)), entry)
+        with os.scandir(home.path) as entries:
+            for count, entry in enumerate(entries):
+                if entry_limit is not None and count >= entry_limit:
+                    return None
+                match = pattern.match(entry.name)
+                if match and (best is None or int(match.group(1)) > best[0]):
+                    best = (int(match.group(1)), Path(entry.path))
     except OSError:
         return None
     return best[1] if best else None
@@ -262,9 +266,9 @@ def _state_db(home: Home) -> Path | None:
     return _generation(home, "state")
 
 
-def history_db(home: Home) -> Path | None:
+def history_db(home: Home, *, entry_limit: int | None = None) -> Path | None:
     """The newest history database for this Codex home."""
-    return _generation(home, "thread_history")
+    return _generation(home, "thread_history", entry_limit)
 
 
 def _query(
