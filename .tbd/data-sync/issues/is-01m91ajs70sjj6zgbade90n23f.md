@@ -5,7 +5,7 @@ title: Widen the live token chart time window and align its input and output rea
 kind: bug
 status: closed
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 refs:
   - kind: pr
@@ -15,11 +15,13 @@ delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8yr5x0x42rba6z349yhjg4n
+child_order_hints:
+  - is-01m91f2phsrkqt45sx63q3sk62
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T20:05:27.390Z
-updated_at: 2026-12-04T20:33:16.313Z
+updated_at: 2026-12-04T21:24:03.252Z
 started_at: 2026-12-04T20:05:37.318Z
 closed_at: 2026-12-04T20:33:16.313Z
 close_reason: "Implemented in stacked PR #1091 at d61ff1d2e. Verified on real Codex and in Chrome, in both themes and at wide and narrow widths. CLI and browserless transcripts cover rate normalization, independent history, held-clock changes and stale replies."
