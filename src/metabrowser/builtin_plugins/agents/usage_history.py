@@ -19,7 +19,7 @@ from metabrowser.plugin_api import (
     register_root_callback,
 )
 
-from . import codex, usage, usage_index
+from . import catalog, codex, usage, usage_index
 from .catalog import Snapshot
 from .model import DriftCollector, Home
 from .usage_sources import FILES_PER_HOME, coverage_json
@@ -95,11 +95,11 @@ def cast_notes(value: object) -> list[str]:
     return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
 
 
-def _candidates(root: Path, job: Job) -> list[usage_index.Source]:
+def _candidates(root: Path, job: Job, snapshots: Sequence[Snapshot]) -> list[usage_index.Source]:
     start = job.now - usage.RANGES[job.period][0]
     found: dict[str, usage_index.Source] = {}
     counts: Counter[str] = Counter()
-    for snap in job.snapshots:
+    for snap in snapshots:
         home = snap.home
         directories = ("projects",) if home.agent == "claude" else ("sessions", "archived_sessions")
         if snap.fast_at is None and home.agent == "codex":
@@ -138,7 +138,7 @@ def _candidates(root: Path, job: Job) -> list[usage_index.Source]:
                 )
     with job.lock:
         job.counts.update(counts)
-        job.total = len(found)
+        job.total += len(found)
     # Alternate ends of the activity interval. A cold pass can show evidence
     # several hours back before it finishes indexing the most active sessions.
     pending = deque(sorted(found.values(), key=lambda s: (s.activity, s.path)))
@@ -150,16 +150,55 @@ def _candidates(root: Path, job: Job) -> list[usage_index.Source]:
     return order
 
 
+def _add_discovered(
+    root: Path,
+    job: Job,
+    waiting: dict[Home, catalog.HomeCatalog],
+    sources: deque[usage_index.Source],
+) -> None:
+    for home, home_catalog in list(waiting.items()):
+        # With known files, take a nonblocking snapshot. When no files remain,
+        # wait on the catalog's discovery event for one scheduler turn.
+        home_catalog.refresh(0 if sources else catalog.FIRST_PASS_WAIT_SECONDS)
+        snap = home_catalog.snapshot()
+        if snap.fast_at is None and snap.state != "error":
+            continue
+        del waiting[home]
+        with job.lock:
+            job.counts["pending_homes"] -= 1
+            job.counts["discovery_errors"] += int(
+                snap.state == "error" or bool(snap.drift.read_errors)
+            )
+        if snap.fast_at is not None:
+            sources.extendleft(reversed(_candidates(root, job, (snap,))))
+
+
 def _scan(index: usage_index.Index, job: Job) -> Generator[None]:
-    sources = _candidates(index.root, job)
+    generation = catalog.generation()
+    waiting: dict[Home, catalog.HomeCatalog] = {}
+    initial: list[Snapshot] = []
+    for snap in job.snapshots:
+        if snap.fast_at is None and snap.home.agent != "codex":
+            waiting[snap.home] = catalog.catalog_for(snap.home, generation)
+        else:
+            initial.append(snap)
     source_limit = FILES_PER_HOME * len(job.snapshots)
     job.snapshots = ()
+    sources = deque(_candidates(index.root, job, initial))
+    initial.clear()
     with closing(index.connect()) as db:
         db.set_progress_handler(lambda: int(job.stop.is_set()), 25000)
         job.cache_mode = "disk" if db.execute("PRAGMA database_list").fetchone()[2] else "memory"
-        for i, source in enumerate(sources, 1):
+        while sources or waiting:
             if job.stop.is_set() or time.monotonic() - job.touched > IDLE_SECONDS:
                 raise usage_index.Interrupted
+            if waiting:
+                _add_discovered(index.root, job, waiting, sources)
+            if not sources:
+                yield
+                continue
+            source = sources.popleft()
+            i = job.processed + 1
             counters: Counter[str] = Counter()
             try:
                 scan = usage_index.index_source(db, source, job.stop)
@@ -177,7 +216,7 @@ def _scan(index: usage_index.Index, job: Job) -> Generator[None]:
                 counters["unavailable_files"] = 1
             # Full aggregation reads only metering rows. Space partial snapshots
             # geometrically so a long backfill avoids quadratic work.
-            publish = i & (i - 1) == 0 or i == len(sources)
+            publish = i & (i - 1) == 0 or i == job.total
             result = (
                 usage.reduce_ordered(usage_index.ordered(db), job.period, job.now)
                 if publish
@@ -295,8 +334,6 @@ def query(
     counts: Counter[str],
     wait: float,
 ) -> dict[str, object]:
-    if any(s.fast_at is None and s.home.agent != "codex" for s in snapshots):
-        return Job(period, now, snapshots, running, allowed, counts).wire()
     with _lock:
         key = root, folder
         if key not in _schedulers or _schedulers[key].stop.is_set():

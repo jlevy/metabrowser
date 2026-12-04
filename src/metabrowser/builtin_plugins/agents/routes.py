@@ -325,9 +325,7 @@ def _scope(
         for home in homes:
             catalog = catalogs.catalog_for(home, generation)
             if waiting and not summaries:
-                catalog.refresh(
-                    0 if home.agent == "codex" else max(0.0, deadline - time.monotonic())
-                )
+                catalog.refresh(0)
             elif waiting:
                 catalog.complete(max(0.0, deadline - time.monotonic()))
             else:
