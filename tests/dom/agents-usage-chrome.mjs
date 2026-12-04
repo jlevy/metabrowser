@@ -176,6 +176,9 @@ async function inspectRangeLayout(width) {
   try {
     await chrome.evaluate(`${radio("6h")}.click()`);
     await chrome.waitFor(`${meter}.querySelector('.agents-history-plots[aria-busy="true"]')`);
+    await chrome.waitFor(
+      `${meter}.querySelector(".agents-history-progress .index-progress-spinner")`,
+    );
     const waiting = await chrome.evaluate(`${overviewBoxes}()`);
     layouts[width] = { before, waiting };
     await capture(`layout-${width}-waiting`);
@@ -183,6 +186,9 @@ async function inspectRangeLayout(width) {
     await release();
   }
   await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 6h")`);
+  await chrome.waitFor(
+    `!${meter}.querySelector(".agents-history-progress .index-progress-spinner")`,
+  );
   layouts[width].settled = await chrome.evaluate(`${overviewBoxes}()`);
   await selectRange("7d", "archive-model");
 }
@@ -214,13 +220,13 @@ async function inspectWidths() {
       await capture(`meter-${width}-${theme}`);
       assert.deepEqual(outside, [], `meter at ${width}px`);
       const obscured =
-        await chrome.evaluate(`[...${meter}.querySelectorAll(".agents-meter-lane")].filter(lane => {
+        await chrome.evaluate(`[...${meter}.querySelectorAll(".agents-meter-reading")].filter(reading => {
         const range = document.createRange();
-        range.selectNodeContents(lane.querySelector(".agents-meter-reading"));
-        const plot = lane.querySelector(".agents-meter-plot").getBoundingClientRect();
+        range.selectNodeContents(reading);
+        const plot = reading.closest(".agents-meter-lane").querySelector(".agents-meter-plot").getBoundingClientRect();
         return [...range.getClientRects()].some(r => r.left < plot.right && r.right > plot.left &&
           r.top < plot.bottom && r.bottom > plot.top);
-      }).map(lane => lane.dataset.metric)`);
+      }).map(reading => reading.textContent)`);
       assert.deepEqual(obscured, [], `rate obscured by plot at ${width}px`);
     }
   }
@@ -272,9 +278,9 @@ const inputChart = `${meter}.querySelector('canvas[aria-label^="Input tokens"]')
 const tip = 'document.querySelector(".custom-tooltip.visible")';
 
 async function inspectLiveBin() {
-  const lane = `${meter}.querySelector('[data-metric="output"]')`;
-  const chosen = `[...${lane}.querySelectorAll('.agents-meter-bin')].find(node =>
-    parseFloat(node.firstElementChild.style.height) > 50)`;
+  const lane = `${meter}.querySelector('.agents-meter-lane[data-metric="tokens"]')`;
+  const chosen = `[...${lane}.querySelectorAll('.agents-meter-token-plot > .agents-meter-bin')].find(node =>
+    parseFloat(node.querySelector('.agents-meter-fill[data-metric="input"]').style.height) > 45)`;
   await chrome.waitFor(`Boolean(${chosen})`);
   await chrome.evaluate(`(${chosen}).scrollIntoView({block:"center"})`);
   await chrome.evaluate(
@@ -283,16 +289,21 @@ async function inspectLiveBin() {
   const bar = await chrome.evaluate(`(() => {
     const node = ${chosen};
     const b = node.getBoundingClientRect();
-    const fill = node.querySelector(".agents-meter-fill");
+    const fill = node.querySelector('.agents-meter-fill[data-metric="input"]');
+    const output = node.querySelector('.agents-meter-fill[data-metric="output"]');
+    const zero = ${lane}.querySelector(".agents-meter-zero").getBoundingClientRect().top;
     return {x:b.left + b.width / 2, y:b.top + b.height / 2, description:node.getAttribute("aria-label"),
       top:b.top, bottom:b.bottom, width:fill.getBoundingClientRect().width,
+      zero, inputEnd:fill.getBoundingClientRect().bottom, outputStart:output.getBoundingClientRect().top,
       filter:getComputedStyle(fill).filter};
   })()`);
+  assert.ok(Math.abs(bar.inputEnd - bar.zero) < 2, "the input fill ends on the zero rule");
+  assert.ok(Math.abs(bar.outputStart - bar.zero) < 2, "the output fill starts on the zero rule");
   await hover(bar.x, bar.y);
   await chrome.waitFor(`${tip}?.textContent.includes("output tokens")`);
   const shown = await chrome.evaluate(`(() => {
     const box = ${tip}.getBoundingClientRect();
-    const fill = (${chosen}).querySelector(".agents-meter-fill");
+    const fill = (${chosen}).querySelector('.agents-meter-fill[data-metric="input"]');
     return {top:box.top, bottom:box.bottom, text:${tip}.innerText.split("\\n").filter(Boolean),
       width:fill.getBoundingClientRect().width, filter:getComputedStyle(fill).filter};
   })()`);
@@ -300,7 +311,7 @@ async function inspectLiveBin() {
   assert.notEqual(shown.filter, bar.filter, "hover still changes the fill's shade");
   assert.match(
     await chrome.evaluate(`${lane}.querySelector(".agents-meter-scale").textContent`),
-    /per bar · 0–.* tokens/,
+    /per bar/,
   );
   for (const fact of bar.description.split(", ")) {
     assert.ok(shown.text.join(" ").includes(fact), fact);
@@ -319,6 +330,102 @@ async function selectRange(range, model) {
     ${inputChart}?.getAttribute("aria-label").includes(${JSON.stringify(model)})`,
     45000,
   );
+}
+
+async function inspectModelStack() {
+  const models = ["gpt-9-sol-4", "gpt-9-sol-7", "gpt-9-luna-2", "gpt-9-astra-6"];
+  const at = timestamp(-2000);
+  await append(
+    codex,
+    models.flatMap((model, index) => {
+      const turn_id = `future-turn-${index}`;
+      return [
+        { type: "turn_context", timestamp: at, payload: { turn_id, model } },
+        {
+          type: "token_usage_record",
+          timestamp: at,
+          payload: {
+            turn_id,
+            response_id: `future-response-${index}`,
+            usage: { input_tokens: 400, output_tokens: 100 },
+          },
+        },
+      ];
+    }),
+  );
+  await selectRange("5m", models[0]);
+  const canvas = `${meter}.querySelector('canvas[aria-label^="Completed requests"]')`;
+  const series = `(() => {
+    const chart = Chart.getChart(${canvas});
+    const models = ${JSON.stringify(models)};
+    return models.map(model => chart.data.datasets.findIndex(d => d.label.endsWith(" · " + model)));
+  })()`;
+  await chrome.waitFor(`${series}.every(index => index >= 0)`);
+  await chrome.waitFor(`(() => {
+    const segments = [...${meter}.querySelectorAll(".agents-meter-token-plot .agents-meter-segment")];
+    return ${JSON.stringify(models)}.every(model => segments.some(mark => mark.dataset.model === model));
+  })()`);
+  for (const theme of ["light", "dark"]) {
+    await chrome.evaluate(`document.querySelector('[data-theme-choice="${theme}"]').click()`);
+    await chrome.evaluate(
+      "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
+    await chrome.evaluate(`Promise.all(document.getAnimations()
+      .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map(animation => animation.finished.catch(() => null)))`);
+    const stacked = await chrome.evaluate(`(() => {
+      const canvas = ${canvas};
+      const chart = Chart.getChart(canvas);
+      const datasets = ${series};
+      const bars = datasets.map(ds => chart.data.datasets[ds]);
+      const bin = bars[0].data.findIndex((value, index) => value && bars.every(bar => bar.data[index]));
+      if (bin < 0) return null;
+      const legend = [...${meter}.querySelectorAll(".agents-history-legend > span")];
+      const context = canvas.getContext("2d");
+      const box = canvas.getBoundingClientRect();
+      const marks = datasets.map((ds) => {
+        const bar = chart.getDatasetMeta(ds).data[bin];
+        const legendMark = legend.find(entry => entry.textContent === chart.data.datasets[ds].label);
+        const center = bar.getCenterPoint();
+        const pixel = context.getImageData(Math.floor(center.x * canvas.width / box.width),
+          Math.floor(center.y * canvas.height / box.height), 1, 1).data;
+        const model = chart.data.datasets[ds].label.split(" · ").at(-1);
+        const live = [...${meter}.querySelectorAll(".agents-meter-token-plot .agents-meter-segment")]
+          .filter(mark => mark.dataset.model === model).map(mark => getComputedStyle(mark).backgroundColor);
+        return { model, color: bar.options.backgroundColor,
+          legend: getComputedStyle(legendMark.querySelector("i")).backgroundColor,
+          pixel: [...pixel], live };
+      });
+      return marks;
+    })()`);
+    assert.ok(stacked, "new models share a stack in the same time bucket");
+    assert.ok(stacked.every((mark) => mark.color === mark.legend));
+    assert.ok(
+      stacked.every((mark) => mark.live.length === 2 && mark.live.every((c) => c === mark.legend)),
+    );
+    assert.equal(new Set(stacked.map(({ pixel }) => pixel.join(","))).size, models.length);
+    const transfer =
+      await chrome.evaluate(`[...${meter}.querySelectorAll(".agents-flow-arrows > span")]
+      .map(mark => {
+        const circle = getComputedStyle(mark, "::before");
+        return {model:mark.dataset.model, color:circle.backgroundColor, opacity:Number(circle.opacity)};
+      })`);
+    const current = stacked.find((mark) => mark.model === transfer[0].model);
+    assert.ok(current, "the transfer markers identify the model from the latest completion");
+    assert.ok(
+      transfer.every(
+        ({ model, color, opacity }) =>
+          model === current.model && color === current.legend && opacity === 1,
+      ),
+    );
+    const requestPaint = await chrome.evaluate(`[...${meter}.querySelectorAll(
+      '.agents-meter-lane[data-metric="responses"] .agents-meter-segment'
+    )].map(mark => getComputedStyle(mark).backgroundColor)`);
+    assert.equal(new Set(requestPaint).size, 1, "completed requests share one color");
+    assert.ok(stacked.every((mark) => mark.legend !== requestPaint[0]));
+    await capture(`related-models-${theme}`);
+  }
+  await chrome.evaluate("document.querySelector('[data-theme-choice=\"light\"]').click()");
 }
 
 // The pointer comes from the bar's actual painted center. Moving within a single bar
@@ -383,7 +490,7 @@ async function inspectChartTip() {
   async function inspectHistoricalHover() {
     for (const theme of ["light", "dark"]) {
       await chrome.evaluate(`document.querySelector('[data-theme-choice="${theme}"]').click()`);
-      for (const title of ["Responses", "Input tokens"]) {
+      for (const title of ["Completed requests", "Input tokens"]) {
         const canvas = `${meter}.querySelector('canvas[aria-label^="${title}"]')`;
         await chrome.evaluate(`${canvas}.scrollIntoView({block:"center"})`);
         await hover(1, 1);
@@ -481,6 +588,25 @@ try {
     ),
     "Unreported",
   );
+  const direction = `(() => {
+    const flow = ${meter}.querySelector(".agents-meter-flow");
+    return {
+      label: flow.getAttribute("aria-label"),
+      tooltip: flow.dataset.tipText,
+      diameters: [...flow.querySelectorAll(".agents-flow-arrows > span")].map(mark =>
+        parseFloat(getComputedStyle(mark, "::before").width)),
+      device: flow.querySelector("svg").getBoundingClientRect().width,
+      glyph: parseFloat(getComputedStyle(flow).getPropertyValue("--icon-glyph")),
+    };
+  })()`;
+  const firstFlow = await chrome.evaluate(direction);
+  assert.equal(firstFlow.label, firstFlow.tooltip);
+  assert.match(
+    firstFlow.label,
+    /1,100,050 input tokens to the server.*7,009 output tokens to the laptop/,
+  );
+  assert.ok(firstFlow.device > firstFlow.glyph);
+  assert.ok(firstFlow.diameters[0] > firstFlow.diameters[1] && firstFlow.diameters[1] > 0);
   await capture("live");
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
@@ -490,6 +616,12 @@ try {
     await chrome.evaluate(packetLayout),
     beforePacket,
     "new readings preserve the header grid",
+  );
+  const nextFlow = await chrome.evaluate(direction);
+  assert.match(nextFlow.label, /30 input tokens to the server.*6 output tokens to the laptop/);
+  assert.ok(
+    Math.abs((nextFlow.diameters[0] / nextFlow.diameters[1]) ** 2 - 30 / 6) < 0.1,
+    "marker areas encode relative input and output token amounts",
   );
   // Two input streams: 1,100,050 (including 10 cached) from Codex, then 20 and 30
   // (including cache reads/writes) from Claude. All three observations are recent.
@@ -544,7 +676,7 @@ try {
     "the backfilled record belongs to its completion time",
   );
   const earlierStack = await chrome.evaluate(`(() => {
-    const canvas = ${meter}.querySelector('canvas[aria-label^="Responses"]');
+    const canvas = ${meter}.querySelector('canvas[aria-label^="Completed requests"]');
     return Chart.getChart(canvas).data.datasets.find(d => d.label.includes("earlier-model"))?.data;
   })()`);
   // Direct route and chart may straddle a five-minute boundary. Check the earlier
@@ -624,6 +756,7 @@ try {
   await chrome.evaluate(`${coverage}.querySelector("summary").click()`);
   await inspectChartTip();
   await inspectWidths();
+  await inspectModelStack();
   await inspectInitialLayout();
 } catch (error) {
   await capture("failure");
