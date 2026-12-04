@@ -645,7 +645,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -701,7 +713,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -744,7 +768,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -790,7 +826,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -817,7 +865,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": null,
   "refs": []
 }

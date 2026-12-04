@@ -452,7 +452,7 @@ status: 200
     "state": "ready",
     "reason": null,
     "detail": null,
-    "address": "file://[CWD]/origin.git",
+    "address": null,
     "last_fetch_at": "2026-09-17T12:00:05Z",
     "last_outcome": {
       "operation": "acquire",
@@ -506,7 +506,7 @@ status: 200
     "state": "ready",
     "reason": null,
     "detail": null,
-    "address": "file://[CWD]/origin.git",
+    "address": null,
     "last_fetch_at": "2026-09-17T12:00:05Z",
     "last_outcome": {
       "operation": "acquire",
@@ -553,7 +553,7 @@ status: 200
     "state": "ready",
     "reason": null,
     "detail": null,
-    "address": "file://[CWD]/origin.git",
+    "address": null,
     "last_fetch_at": "2026-09-17T12:00:05Z",
     "last_outcome": {
       "operation": "acquire",

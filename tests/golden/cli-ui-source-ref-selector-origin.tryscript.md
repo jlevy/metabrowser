@@ -499,7 +499,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "fetchedAt": "2026-09-17T14:00:00Z",
           "operation": {
             "state": "failed",
-            "text": "Could not refresh the origin. Showing cached refs.",
+            "text": "Could not refresh origin refs.",
             "busy": false,
             "action": {
               "label": "Retry",
