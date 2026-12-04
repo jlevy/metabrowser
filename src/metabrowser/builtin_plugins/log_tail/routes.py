@@ -12,11 +12,6 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
 
-def offers_text_tail(_leading: bytes, extension: str) -> bool:
-    """Offer Tail beside Source on conventional plain-text log files."""
-    return extension.lower() in {".log", ".out", ".err"}
-
-
 async def records(request: Request) -> JSONResponse:
     identity = request.query_params.get("path", "")
     after = request.query_params.get("after")
