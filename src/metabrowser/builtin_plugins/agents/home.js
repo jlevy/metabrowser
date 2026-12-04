@@ -150,16 +150,21 @@ export function mountHome(container, ctx, mb) {
         const where = home.path && home.path !== "." ? esc(home.path) : "";
         const counts = countHtml(mb, [
           { number: mb.formatInteger(home.sessions) },
-          " sessions",
+          home.sessions === 1 ? " session" : " sessions",
           { punctuation: "," },
           " ",
           { number: mb.formatSize(home.size_bytes) },
         ]);
-        return `<li class="agents-home-item">${joinGroups(mb, [
+        const identity = joinGroups(mb, [
           `<span class="agents-agent">${esc(agentLabel(home.agent))}</span>`,
           where ? `<span class="agents-home-path">${where}</span>` : "",
-          `<span class="agents-muted">${counts}${home.discover_limit_reached ? " (the newest threads only)" : ""}</span>`,
-        ])}</li>`;
+        ]);
+        const limited = home.discover_limit_reached ? " · Newest threads only" : "";
+        return (
+          '<li class="agents-home-item">' +
+          `<span class="agents-home-identity"${where ? ` data-tip-text="${where}"` : ""}>${identity}</span>` +
+          `<span class="agents-muted agents-home-facts">${counts}${limited}</span></li>`
+        );
       })
       .join("");
     slot("head", "agents-head").innerHTML =
