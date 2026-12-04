@@ -255,7 +255,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         `<button id="${modeId}-conversation-tab" aria-controls="${modeId}-conversation" class="tab-btn" type="button" role="tab" aria-selected="false" tabindex="-1" data-agents-mode="conversation">Conversation</button>` +
         "</div>"
       : "") +
-    `<div class="agents-session-conversation" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
+    `<div class="agents-session-conversation page-reading-region" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
     `<div class="agents-session-events"${withHeader ? ` id="${modeId}-events" role="tabpanel" aria-labelledby="${modeId}-events-tab"` : ""}>` +
     '<div class="agents-event-filter"></div>' +
     '<div class="agents-loading mb-delayed-loading" aria-hidden="true"></div>' +
