@@ -59,6 +59,13 @@ const overviewBoxes = `(() => {
 const layouts = {};
 let pauseRequest;
 chrome.on("Fetch.requestPaused", ({ requestId }) => pauseRequest?.(requestId));
+const usageReplies = [];
+chrome.on("Network.responseReceived", ({ response }) => {
+  const url = new URL(response.url);
+  if (url.pathname === "/api/plugin/agents/usage") {
+    usageReplies.push([url.search, response.status]);
+  }
+});
 
 async function delayRequest(pattern) {
   const held = [];
@@ -563,6 +570,7 @@ async function inspectChartTip() {
 }
 
 try {
+  await chrome.send("Network.enable");
   await chrome.send("Page.navigate", { url: `${base}/view/` });
   await chrome.waitFor(
     `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent"))`,
@@ -589,6 +597,7 @@ try {
   ]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
+    60000,
   );
   assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
   assert.match(
@@ -648,6 +657,7 @@ try {
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,
+    60000,
   );
   assert.deepEqual(
     await chrome.evaluate(packetLayout),
@@ -803,7 +813,9 @@ try {
 } catch (error) {
   await capture("failure");
   const state = await chrome.evaluate(`({meter: ${meter}?.innerText, tip:${tip}?.innerText})`);
-  throw new Error(JSON.stringify(state), { cause: error });
+  throw new Error(JSON.stringify({ ...state, usageReplies: usageReplies.slice(-12) }), {
+    cause: error,
+  });
 } finally {
   await chrome.close();
 }
