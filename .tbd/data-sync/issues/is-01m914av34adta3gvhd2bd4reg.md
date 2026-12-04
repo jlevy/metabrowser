@@ -5,8 +5,12 @@ title: Give structured comparisons space inside full-width diffs
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1085
+    at: 2026-12-04T19:05:54.688Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -16,7 +20,7 @@ parent_id: is-01m912w1ajv9te17p6znvc993m
 hold: null
 hold_until: null
 created_at: 2026-12-04T18:16:15.714Z
-updated_at: 2026-12-04T18:45:00.595Z
+updated_at: 2026-12-04T19:05:54.689Z
 started_at: 2026-12-04T18:45:00.595Z
 ---
 Retain the change gutter, full frame and Split scrolling. Keep the Markdown reading column and widen rendered structured data.

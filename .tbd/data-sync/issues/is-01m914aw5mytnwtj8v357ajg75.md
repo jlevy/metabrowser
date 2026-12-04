@@ -5,8 +5,12 @@ title: Verify remaining registered layouts and loading states
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1085
+    at: 2026-12-04T19:05:55.523Z
 delegate: codex@spud10
 labels: []
 dependencies:
@@ -16,7 +20,7 @@ parent_id: is-01m912w1ajv9te17p6znvc993m
 hold: null
 hold_until: null
 created_at: 2026-12-04T18:16:16.819Z
-updated_at: 2026-12-04T18:45:00.673Z
+updated_at: 2026-12-04T19:05:55.524Z
 started_at: 2026-12-04T18:45:00.673Z
 ---
 Reconcile registration coverage and architecture, keep explicit source, logs, media, sidebar and overlay invariants, and verify first paint and fallbacks.
