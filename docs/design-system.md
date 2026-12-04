@@ -4548,6 +4548,9 @@ branch or detached commit, or **Pinned revision** and the ref or commit being se
 A named branch or tag has its shared
 [action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
 summary, with copy and open actions.
+The panel keeps its width when a ref name is long.
+The chip shrinks to fit the summary, and its action and accessible name still use the
+full ref.
 Closing that action menu with Escape returns focus to the outer chooser button.
 
 The chooser has a tab for each list, a filter box, and one row per ref.

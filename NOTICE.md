@@ -67,7 +67,7 @@ independent of Metabrowser’s license.
   The license texts of all its production dependencies are vendored as
   [mermaid.bundled.txt](src/metabrowser/static/vendor/licenses/mermaid.bundled.txt).
 
-- **DOMPurify** v3.4.18
+- **DOMPurify** v3.5.0
   ([MPL-2.0 or Apache-2.0](src/metabrowser/static/vendor/licenses/dompurify.txt),
   [cure53/DOMPurify](https://github.com/cure53/DOMPurify)). The official
   `dist/purify.es.mjs` is vendored byte-for-byte within Mermaid’s versioned graph.
