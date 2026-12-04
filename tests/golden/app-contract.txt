@@ -60,7 +60,8 @@ exit: 0
       "static_root": "<BUILTIN>/diff",
       "requires": [
         "structured",
-        "pdf"
+        "pdf",
+        "markdown"
       ]
     },
     {
