@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from metabrowser.cli.http_readiness import wait_for_http_ok_then
+from tests import agents_conversation_fixture
 from tests import agents_synthetic_home as synthetic
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
@@ -164,6 +165,56 @@ def test_the_agents_views_in_chrome(tmp_path: Path, chrome_profile: Path) -> Non
     assert run.returncode == 0, run.stderr or run.stdout
     passed = re.fullmatch(r"agents views in Chrome: (\d+) checks passed\n", run.stdout)
     assert passed is not None and int(passed.group(1)) > 0, run.stdout
+
+
+def test_nested_conversations_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
+    chrome = require_chrome()
+    node = require_node()
+    root = tmp_path / "served"
+    agents_conversation_fixture.build(root)
+    log = tmp_path / "conversation-server.log"
+    env = {
+        **os.environ,
+        "METABROWSER_CACHE_DIR": str(tmp_path / "cache"),
+        "METABROWSER_CONFIG_DIR": str(tmp_path / "config"),
+    }
+    with log.open("w", encoding="utf-8") as output:
+        server = subprocess.Popen(
+            [str(_METAB), str(root), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            start_new_session=True,
+        )
+    try:
+        port = _await_banner(server, log)
+        _await_serving(server, port, log)
+        project = f".claude/projects/-work-alpha/{synthetic.S1}"
+        paths = {
+            "codex": (
+                f".codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-{synthetic.T1}.jsonl.zst"
+            ),
+            "claude": f"{project}.jsonl",
+            "claudeChild": f"{project}/subagents/{synthetic.AGENT_A}.jsonl",
+        }
+        run = run_in_own_group(
+            [
+                node,
+                str(SESSION.with_name("agents-conversation-chrome.mjs")),
+                f"http://127.0.0.1:{port}",
+                str(root),
+                json.dumps(paths),
+            ],
+            timeout_s=SESSION_TIMEOUT_S,
+            env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
+        )
+    finally:
+        _stop(server)
+    assert not run.timed_out, run.stderr
+    assert run.returncode == 0, run.stderr or run.stdout
+    assert "live resume passed" in run.stdout
 
 
 def _await_banner(server: subprocess.Popen[str], log: Path) -> int:

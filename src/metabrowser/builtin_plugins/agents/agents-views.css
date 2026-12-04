@@ -19,6 +19,8 @@
 }
 
 .agents-sections[hidden],
+.agents-session-mode[hidden],
+.agents-session-reading-conversation :is(.agents-stats, .agents-relatives),
 .agents-table-wrap[hidden],
 .agents-pager[hidden],
 .agents-more[hidden],

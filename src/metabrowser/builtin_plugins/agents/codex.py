@@ -262,7 +262,8 @@ def _state_db(home: Home) -> Path | None:
     return _generation(home, "state")
 
 
-def _history_db(home: Home) -> Path | None:
+def history_db(home: Home) -> Path | None:
+    """The newest history database for this Codex home."""
     return _generation(home, "thread_history")
 
 
@@ -426,7 +427,7 @@ def schema_drift(home: Home) -> DriftSummary:
             check_table(conn, "state", "thread_spawn_edges", EDGES_EXPECTED, EDGES_REQUIRED, drift)
         finally:
             conn.close()
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history) if history else None
     if conn is not None:
         try:
@@ -741,7 +742,7 @@ def _events(
     drift: DriftCollector | None,
 ) -> Iterator[Event]:
     emitted = False
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history, drift) if history else None
     if conn is not None:
         try:
@@ -786,7 +787,7 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
     in history-id order and each segment by ordinal; the last turn is the last segment's.
     """
 
-    history = _history_db(home)
+    history = history_db(home)
     conn = open_readonly(history, drift) if history else None
     if conn is None:
         return 0, "unknown"
