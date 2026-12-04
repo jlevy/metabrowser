@@ -157,11 +157,11 @@ $ metab --doctor --json
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "19 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "19"
         }
       ],
       "remedy": null
@@ -637,11 +637,11 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "19 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "19"
         }
       ],
       "remedy": null
