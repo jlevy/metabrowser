@@ -4,7 +4,7 @@
 /** @typedef {"responses" | "input" | "output"} Metric */
 /** @typedef {Record<Metric, number>} Counts */
 /** @typedef {{agent:string,model:string|null}} ModelIdentity */
-/** @typedef {{amount:number,group:ModelIdentity|null,combined:boolean}} PacketPart */
+/** @typedef {{amount:number,group:ModelIdentity|null,combined:boolean,at?:number}} PacketPart */
 /** @typedef {Counts} MeterCeilings */
 /** @typedef {"cached_input" | "cache_write_input" | "reasoning_output"} Subclass */
 /** @typedef {Counts & {agent:string, model:string|null,details:Record<Subclass,{tokens:number,reported:number}>}} Group */
@@ -21,6 +21,11 @@ export function discovering(usage) {
 export const RANGES = ["live", "5m", "15m", "60m", "6h", "24h", "7d", "30d", "90d"];
 export const LIVE_BUCKETS = /** @type {const} */ (["5s", "10s", "30s", "1m"]);
 export const DEFAULT_LIVE_BUCKET = LIVE_BUCKETS[0];
+
+/** @param {string} range */
+export function historyRangeLabel(range) {
+  return range === "live" ? "1m" : range;
+}
 // Initial five-second ceilings from the live-meter prototype. A lane can expand
 // to accommodate sustained demand without changing its scale as traffic quiets.
 export const LANES = /** @type {const} */ ([
@@ -107,6 +112,7 @@ export function packetParts(bin, key) {
       amount: key === "responses" ? 1 : packet[key],
       group: { agent: packet.agent, model: packet.model },
       combined: false,
+      at: packet.at,
     }))
     .filter(({ amount }) => amount > 0);
   /** @type {Map<string, number>} */

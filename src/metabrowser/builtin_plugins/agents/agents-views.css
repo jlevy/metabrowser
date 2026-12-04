@@ -558,6 +558,7 @@ th[aria-sort="descending"] .agents-sort::after {
   max-inline-size: 100%;
 }
 .agents-meter-scope {
+  inline-size: 19ch;
   margin: 0;
 }
 .agents-meter-lanes {
@@ -755,6 +756,7 @@ th[aria-sort="descending"] .agents-sort::after {
   min-block-size: 0;
   position: relative;
   background: var(--mb-distribution-color);
+  transform-origin: bottom;
 }
 .agents-meter-segment + .agents-meter-segment::after {
   content: "";
@@ -765,6 +767,9 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-half[data-metric="output"] .agents-meter-segment + .agents-meter-segment::after {
   inset: 0 0 auto;
+}
+.agents-meter-half[data-metric="output"] .agents-meter-segment {
+  transform-origin: top;
 }
 .agents-meter-bin:hover .agents-meter-fill {
   filter: brightness(var(--viz-bar-hover-ink));
@@ -908,6 +913,13 @@ th[aria-sort="descending"] .agents-sort::after {
   position: relative;
   block-size: 110px;
 }
+.agents-history-model-bars {
+  /* Leave a line and breathing room for every model, plus the numeric axis. */
+  block-size: max(
+    110px,
+    calc(1.5 * (var(--agents-history-model-rows, 0) + 1) * var(--body-font-size))
+  );
+}
 .agents-chart-anchor {
   position: absolute;
   inset-block: 0;
@@ -922,8 +934,8 @@ th[aria-sort="descending"] .agents-sort::after {
   grid-column: 1 / -1;
   color: var(--muted);
   align-content: start;
-  block-size: 1lh;
-  overflow-y: auto;
+  min-block-size: 1lh;
+  overflow-wrap: anywhere;
 }
 .agents-model-mark {
   display: inline-block;
@@ -989,7 +1001,7 @@ th[aria-sort="descending"] .agents-sort::after {
     min-block-size: 2lh;
   }
   .agents-history-legend {
-    block-size: calc(3lh + 6px);
+    min-block-size: calc(3lh + 6px);
   }
   .agents-meter-packet-values {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1036,7 +1048,7 @@ th[aria-sort="descending"] .agents-sort::after {
 .agents-flow-arrows > :last-child i {
   inset-inline-end: calc((var(--icon-glyph) - var(--agents-flow-marker-size)) / 2);
 }
-.agents-meter-fill {
+.agents-turn-fill {
   transition: height 240ms ease-out;
 }
 .agents-meter-plot {
@@ -1050,7 +1062,7 @@ th[aria-sort="descending"] .agents-sort::after {
   color: var(--muted);
 }
 @media (prefers-reduced-motion: reduce) {
-  .agents-meter-fill {
+  .agents-turn-fill {
     transition: none;
   }
 }

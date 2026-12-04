@@ -2,7 +2,14 @@
 // anchor spans its plot height so either placement chosen by the shell clears the bars.
 import { paintIndexStatus } from "./support.js";
 import { paintUsageTone, usageModelLabel } from "./usage-colors.js";
-import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usage-model.js";
+import {
+  clockBins,
+  discovering,
+  expandedCeiling,
+  groupKey,
+  historyRangeLabel,
+  LANES,
+} from "./usage-model.js";
 
 /** @typedef {import('./usage-model.js').Usage} Usage */
 /** @typedef {import('./usage-model.js').Group} Group */
@@ -63,6 +70,9 @@ export function mountHistory(host, mb, modelTones) {
     title.textContent = `${lane.key === "responses" ? "Completed requests" : lane.label} by model`;
     const box = doc.createElement("div");
     box.className = "agents-history-canvas";
+    if (lane.key !== "responses") {
+      box.classList.add("agents-history-model-bars");
+    }
     wrapper.append(title, box);
     plots.append(wrapper);
     return { lane, title, box };
@@ -90,6 +100,11 @@ export function mountHistory(host, mb, modelTones) {
   function status(message, _preserveCharts = false, reading = false) {
     plots.setAttribute("aria-busy", String(reading));
     paintIndexStatus(progress, mb, message, reading);
+    if (reading) {
+      generation++;
+      signature = "";
+      progress.classList.remove("mb-delayed-loading");
+    }
   }
 
   /** @param {Usage} usage */
@@ -98,7 +113,7 @@ export function mountHistory(host, mb, modelTones) {
     const bins = clockBins(usage);
     const { responses, input, output } = usage.totals;
     const count = mb.formatInteger;
-    const period = usage.range === "live" ? "1m" : usage.range;
+    const period = historyRangeLabel(usage.range);
     const coverage = usage.coverage;
     const indexing = coverage.history_state === "indexing";
     const incomplete = coverage.history_state === "error";
@@ -107,8 +122,8 @@ export function mountHistory(host, mb, modelTones) {
       const total = coverage.history_files_total ?? 0;
       detail.push(
         total
-          ? `Indexing history… ${count(coverage.history_files_done ?? 0)} / ${count(total)} files.`
-          : "Finding history sources…",
+          ? `Indexing ${period} history… ${count(coverage.history_files_done ?? 0)} / ${count(total)} files.`
+          : `Finding ${period} history sources…`,
       );
     } else if (incomplete) {
       detail.push("History indexing stopped before completion.");
@@ -158,6 +173,7 @@ export function mountHistory(host, mb, modelTones) {
     }
     clearPlots();
     const groups = usage.groups;
+    plots.style.setProperty("--agents-history-model-rows", String(groups.length));
     /** @param {Group} group */
     const label = (group) => usageModelLabel(group, groups);
     const tones = modelTones.assign(groups);
@@ -305,7 +321,12 @@ export function mountHistory(host, mb, modelTones) {
       const cat = {
         stacked: timeline,
         grid: { display: false },
-        ticks: { color: "var(--muted)", font, maxTicksLimit: 5, maxRotation: 0 },
+        ticks: {
+          color: "var(--muted)",
+          font,
+          maxRotation: 0,
+          ...(timeline ? { maxTicksLimit: 5 } : { autoSkip: false }),
+        },
       };
       const peak = Math.max(...ordered.map((group) => group[lane.key]), 1);
       const scaleKey = `${usage.range}:${lane.key}`;
