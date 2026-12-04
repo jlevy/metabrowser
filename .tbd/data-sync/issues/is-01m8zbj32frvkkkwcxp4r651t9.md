@@ -5,7 +5,7 @@ title: Make Git ref freshness and memo admission one observation
 kind: task
 status: in_progress
 priority: 2
-version: 5
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1066
@@ -19,6 +19,15 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47248214684
     at: 2026-12-04T02:04:44.591Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/579dde42ec7c75a0e1bab80c3e3d32438e282f91
+    at: 2026-12-04T02:15:57.929Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1066#pullrequestreview-6182028646
+    at: 2026-12-04T02:15:57.930Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47249882240
+    at: 2026-12-04T02:15:57.930Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -26,15 +35,15 @@ parent_id: is-01m8z21dggyxv1pfh3x1n1vwr2
 hold: null
 hold_until: null
 created_at: 2026-12-04T01:44:04.430Z
-updated_at: 2026-12-04T02:04:44.926Z
+updated_at: 2026-12-04T02:15:58.275Z
 started_at: 2026-12-04T01:44:29.176Z
 ---
 Use one checkout/mirror read boundary to bind Git ref rows, origin fetch metadata, and memo eligibility. A read that crosses a change must never claim a newer completion for older rows or enter the memo under a mismatched generation. Represent read uncertainty separately from actual refresh activity. Reuse existing Git ref fingerprints, HTTP memoization, request deadlines, and shared operational status where they apply. Keep release remediation and broad refresh abstractions independent.
 
 ## Notes
 
-Implemented in #1066 head 365cd888b7c58775b2ebe377de26e9d60d94e5e4. Local commit 6b0a7bad77f2d9f6e4a9d15d8b952fe8bfc584f4 passed the normal pre-commit hooks. The hosted commit uses the identical verified Git tree 8c25c6d7a22af16440077ddfca9316573fa6e958.
+Metabrowser PR #1066 pins the structural fix at 579dde42ec7c75a0e1bab80c3e3d32438e282f91, with verified Git tree e3630453a9455d5ede19678fa391e6efd9da2b03. Checkout and mirror listing publication share observed_answer. The same captured ref state gates row and HEAD reads, recorded default branch, and age. The refresh coordinator reports actual running work. After repeated crossings the chooser retains its last complete listing and retries the GET only for its current request owner.
 
-Checkout and mirror lists now share observed_answer. It validates the same captured ref facts before and after a new read, and only admits the encoded response to the Git memo after that validation. The captured physical store record provides the default branch and last-success metadata while the refresh coordinator reports actual work and newer local outcomes. An exhausted read is an explicit source_refs_moved response. The chooser keeps the previous observation and retries GET only under its current request owner. Existing memo, ref fingerprints, request deadlines, refresh coordination, and operational status are reused.
+Hosted CI on the intermediate head exposed three scenarios: Git's answer for an indirect .git pointer, an idle polling read crossing a genuine ref movement, and a test still mocking the separate default accessor. The final exact-tree update uses Git itself for checkout identity, verified under the captured ref state, and preserves shared identity cache rediscovery. It keeps the lightweight Working Tree route Git-free. The browser recovery and prior privacy tests remain in place.
 
-Astra reviewed the boundary and the implementation. The final source passed 139 targeted route, chooser, privacy, and message tests plus Node replays, Ruff, Biome, changed-file Python types, browser types, and pinned Markdown formatting. The revised guide's seven steps and 20 references are ready through Metabrowser. Hosted PR validation is separate; the existing locked DOMPurify advisory in mb-eb0l still gates make verify and merge.
+Astra round E: https://github.com/jlevy/metabrowser/pull/1066#pullrequestreview-6182028646. On the final tree, 155 targeted checkout, mirror, ref, and Git identity tests passed, as did pre-commit hooks. The production Metabrowser CLI reports all seven guided steps and 21 anchors ready at exact head. Final hosted validation: https://github.com/jlevy/metabrowser/actions/runs/47249882240. The locked DOMPurify advisory in mb-eb0l still holds merge.
