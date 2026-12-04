@@ -1,0 +1,62 @@
+CLI 0.17.0 TTFB attribution diagnostic (separate from exp-147)
+
+This bounded diagnostic investigates exp-147's two first-byte crossings. It does
+not qualify a release, rerun the release benchmark, modify its registered gate,
+or replace its hold. No retries or added observations may turn this diagnostic
+into a release decision. Stop on a technical failure; retain partial evidence.
+
+Frozen sources: published control 0.16.0 at
+86902f246ac4d6b2ca93155d17d38fd1f3d42bb6; prior candidate
+69d2381018f81f669f5ec5c80e8721892a96a436; current candidate
+65ea80cf3373a70337046cc2d6d02d1064650d2f.
+Control is the actual PyPI wheel, SHA-256
+4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795,
+selected again from official metadata by filename, hash, and not-yanked status.
+Candidates are built once from clean exact sources. Runtime locks must match.
+One runtime replaces only the product wheel, compiling bytecode and checking
+requirements before each observation. Retain source trees, wheel digests, Python,
+Chrome, runner image, CPU and dependency manifests. Action, uv and Node pins match
+exp-147; CPython is pinned to exp-147's observed 3.13.14. No npm/uv policy change.
+
+Build public project-10 once from the current candidate, retain its marker and
+standard file count, and traverse with the stock counter before measurements.
+Fixed schedule, three observations per product, no replacement attempts:
+control prior current / prior current control / current control prior.
+Each observation starts a separate server with separate state/cache/config and a
+fresh headed Chrome profile at 1600x1040. The fixed loopback origin is
+http://127.0.0.1:9001, the same path /view/ each time. Prior servers are stopped.
+Chrome starts and settles before server spawn. Poll /api/routes until HTTP 200;
+issue navigation 825 ms later and retain actual time-origin offset, rather than
+letting variable Chrome startup select the phase of inventory work. This is a
+controlled arrival experiment, different from exp-147's browser-launch order.
+Retain complete browser navigation timing, including requestStart, responseStart,
+connection phases and Server-Timing, and the CDP document response timing/header.
+Read inventory progress just after landing, then poll every 500 ms until complete.
+Do not insert a progress request before the initial navigation. The server emits
+verbose request logs for request start and compression phases; this extra logging
+is enabled in every arm, so absolute times are diagnostic rather than benchmark
+replacement. No product code or response is instrumented or changed.
+After inventory completes, make a secondary landing on the same server from a
+second fresh Chrome profile. This distinguishes startup contention from a cost
+that persists after indexing, but cannot separate warming from inventory completion.
+Record every attempt, observed host load, errors and both browser versions.
+No synthetic trusted-input pulses or whole-release budget judgment is included.
+No load-based rejection, statistic-based retry, or pooling with exp-146/147.
+
+Primary attribution: compare the three products' requestStart, responseStart minus
+requestStart, and srv Server-Timing duration, individually and by startup/settled
+regime. A srv increase puts the delay inside middleware wall time (including
+thread waits); a requestStart increase puts it before application handling.
+Without shell subphase instrumentation, a srv increase alone does not identify
+which Python work or scheduling wait caused it. A startup-only increase supports
+contention or cold work as a hypothesis; it does not prove measurement noise.
+Small samples can remain inconclusive. Keep all raw values and qualify claims.
+
+The timed stage has an 8-minute ceiling, the whole job 25 minutes. No local build,
+install or corpus creation is allowed while the external scratch drive is absent.
+Only small source files and retained unique evidence are stored locally. The
+isolated diagnostic branch adds only its workflow, driver, setup and this protocol;
+it neither changes main nor the release, publish or ordinary test workflows.
+The workflow has contents: read, no persisted checkout credentials, publication
+environment, custom secret, OIDC, tag, deployment or release operation. The checked
+source commit freezes this method before the branch push starts the one run.
