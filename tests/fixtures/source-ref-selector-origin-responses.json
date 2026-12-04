@@ -390,6 +390,54 @@
       ]
     }
   },
+  "tags_filtered": {
+    "status": 200,
+    "body": {
+      "kind": "tag",
+      "query": "v",
+      "pin": null,
+      "ref": null,
+      "kinds": [
+        "working_tree",
+        "branch",
+        "remote",
+        "tag"
+      ],
+      "working_tree": {
+        "current": true,
+        "head": "refs/heads/trunk",
+        "head_name": "trunk",
+        "head_commit": "0b51e0167804d26271bf05e7c4304bfd87d67e01",
+        "name": "checkout",
+        "location": "/sandbox/checkout"
+      },
+      "origin": {
+        "state": "ready",
+        "reason": null,
+        "detail": null,
+        "address": "https://github.com/octo/demo",
+        "last_fetch_at": "2026-09-17T12:00:00Z",
+        "last_outcome": {
+          "operation": "acquire",
+          "outcome": "succeeded",
+          "at": "2026-09-17T12:00:00Z"
+        },
+        "refreshing": false
+      },
+      "pull_requests": null,
+      "refs": [
+        {
+          "name": "v2",
+          "ref": "refs/tags/v2",
+          "commit": "fbc8399ff0140350e67bec06078d3bbf78200119",
+          "committed_at": 1577836800.0,
+          "default": false,
+          "checked_out": false,
+          "current": false
+        }
+      ]
+    }
+  },
   "ask_fresh": {
     "status": 200,
     "body": {
@@ -1020,6 +1068,75 @@
         "selection_state": null,
         "selection_href": null
       }
+    }
+  },
+  "remotes_refreshing_after_move": {
+    "status": 200,
+    "body": {
+      "kind": "remote",
+      "query": "",
+      "pin": null,
+      "ref": null,
+      "kinds": [
+        "working_tree",
+        "branch",
+        "remote",
+        "tag"
+      ],
+      "working_tree": {
+        "current": true,
+        "head": "refs/heads/trunk",
+        "head_name": "trunk",
+        "head_commit": "0b51e0167804d26271bf05e7c4304bfd87d67e01",
+        "name": "checkout",
+        "location": "/sandbox/checkout"
+      },
+      "origin": {
+        "state": "ready",
+        "reason": null,
+        "detail": null,
+        "address": "https://github.com/octo/demo",
+        "last_fetch_at": "2026-09-17T13:00:00Z",
+        "last_outcome": {
+          "operation": "refresh",
+          "outcome": "succeeded",
+          "at": "2026-09-17T13:00:00Z"
+        },
+        "refreshing": true
+      },
+      "pull_requests": {
+        "state": "absent",
+        "complete": false,
+        "refreshing": false
+      },
+      "refs": [
+        {
+          "name": "origin/trunk",
+          "ref": "refs/remotes/origin/trunk",
+          "commit": "9ba2923c729806c02f3be25e89656a4af1f40db3",
+          "committed_at": 1577836800.0,
+          "default": true,
+          "checked_out": false,
+          "current": false,
+          "checkout": {
+            "commit": "0b51e0167804d26271bf05e7c4304bfd87d67e01",
+            "committed_at": 1577836800.0
+          }
+        },
+        {
+          "name": "origin/feature",
+          "ref": "refs/remotes/origin/feature",
+          "commit": "f747860f814e044db2a4b88988b59b9e47a93ef4",
+          "committed_at": 1577836800.0,
+          "default": false,
+          "checked_out": false,
+          "current": false,
+          "checkout": {
+            "commit": null,
+            "committed_at": null
+          }
+        }
+      ]
     }
   },
   "status_refreshed": {

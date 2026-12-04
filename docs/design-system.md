@@ -4762,19 +4762,21 @@ revisions.
   stream, so there the entry names `HEAD` as each listing reads it: when the list opens
   and when the tab is shown.
 
-- **Entering origin data fetches it.** Opening a checkout's Remotes or Tags list, or
+- **Entering origin data fetches it.** Opening a checkout’s Remotes or Tags list, or
   either list of a mirror, asks for a real background fetch through
-  `POST /api/source/refresh` with `{"for": "refs"}`, without the page's freshness-window
-  condition or ordinary Refresh's companion-only optimization. This intent fetches
-  branches and tags alone; it does not refresh attended pull-request data.
-  The chooser shares one in-flight request across its origin lists, and the server
-  joins any fetch already running. Cached rows stay usable while the list follows the
-  operation through its ordinary refs reads. Filtering and polling fetch nothing;
-  Working tree and a checkout's own Branches ask nothing of the origin.
+  `POST /api/source/refresh` with `{"for": "refs"}`, without the page’s freshness-window
+  condition or ordinary Refresh’s companion-only optimization.
+  This intent fetches branches and tags alone; it does not refresh attended pull-request
+  data. The chooser shares one in-flight request across its origin lists, and the server
+  joins any fetch already running.
+  Cached rows stay usable while the list follows the operation through its ordinary refs
+  reads. Filtering and polling fetch nothing; Working tree and a checkout’s own Branches
+  ask nothing of the origin.
   The shared operational-status component shows progress, cancellation or failure and
   recovery. Ordinary success has no explanatory paragraph: only a compact fetched age,
-  with the exact timestamp in the shared tooltip. That age is the last successful
-  fetch, so a pending or failed attempt never makes old refs look fresh.
+  with the exact timestamp in the shared tooltip.
+  That age is the last successful fetch, so a pending or failed attempt never makes old
+  refs look fresh.
 
 - **Refresh reads the list again and fetches the origin.** The navigation’s
   [Refresh](#refresh-retry-and-reload-page) reads an open list again in place, with its

@@ -808,16 +808,20 @@ status: 200
 ? 0
 ```
 
-## Test: the chooser's refs intent requests the mirror's branches and tags
+## Test: the chooser’s refs intent requests the mirror’s branches and tags
 
-The refs intent always asks for the origin's branches and tags, even when a fresh
-mirror has stale companion data. It does not change ordinary Refresh's work selection.
-Here the fixture's other process still holds the fetch lock, so the admitted fetch
+The refs intent always asks for the origin’s branches and tags, even when a fresh mirror
+has stale companion data.
+It does not change ordinary Refresh’s work selection.
+Here the fixture’s other process still holds the fetch lock, so the admitted fetch
 reports that operation rather than waiting for it.
 
 ```console
 $ printf '%s\n' '{"for":"refs"}' > refs-fetch.json
 ? 0
+```
+
+```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data refs-fetch.json
 {}
 ? 0

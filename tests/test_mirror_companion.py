@@ -333,7 +333,9 @@ def test_refs_intent_fetches_a_fresh_mirror_even_with_a_stale_companion(
         events: list[str] = []
         coordinator = RefreshCoordinator()
         session = await _attending(
-            _Mirror(events, fetched_at=_now()), coordinator, _Companion(events, stale=True),
+            _Mirror(events, fetched_at=_now()),
+            coordinator,
+            _Companion(events, stale=True),
             serving=True,
         )
         await session.observe()
@@ -346,7 +348,9 @@ def test_refs_intent_fetches_a_fresh_mirror_even_with_a_stale_companion(
         async def receive() -> Message:
             return {"type": "http.request", "body": b'{"for":"refs"}', "more_body": False}
 
-        request = Request({"type": "http", "method": "POST", "headers": [], "app": server.app}, receive)
+        request = Request(
+            {"type": "http", "method": "POST", "headers": [], "app": server.app}, receive
+        )
         response = await source_routes.api_source_refresh(request)
         assert response.status_code == 202
         assert json.loads(response.body)["refresh"] == "started"

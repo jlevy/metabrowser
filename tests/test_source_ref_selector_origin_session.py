@@ -158,13 +158,17 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             recorded["working_tree"] = listing(client, "working_tree")
             recorded["branches"] = listing(client, "branch")
             recorded["tags"] = listing(client, "tag")
-            recorded["tags_filtered"] = answer(client.get("/api/source/refs", params={"kind": "tag", "q": "v"}))
+            recorded["tags_filtered"] = answer(
+                client.get("/api/source/refs", params={"kind": "tag", "q": "v"})
+            )
             # Just fetched: a visible page's own ask finds nothing due.
             recorded["ask_fresh"] = post(client, "/api/source/refresh", {"for": "page"})
             # A chooser entry is a reader request even inside the page TTL. The same
             # coordinator joins a second request rather than scheduling another fetch.
             fetch_gate.clear()
-            recorded["recent_refresh_started"] = post(client, "/api/source/refresh", {"for": "refs"})
+            recorded["recent_refresh_started"] = post(
+                client, "/api/source/refresh", {"for": "refs"}
+            )
             recorded["tags_refreshing"] = listing(client, "tag")
             recorded["remotes_refreshing"] = listing(client, "remote")
             recorded["refresh_joined"] = post(client, "/api/source/refresh", {"for": "refs"})
@@ -342,9 +346,15 @@ def test_origin_lists_fetch_on_entry_and_keep_last_success_through_failure() -> 
     assert own["requests"] == ["GET /api/source/refs?kind=branch"]
     assert "origin" not in own["paint"]
     entered = steps["entering Remotes fetches even when the store is recently fetched"]
-    assert entered["requests"] == ["GET /api/source/refs?kind=remote", 'POST /api/source/refresh {"for":"refs"}']
+    assert entered["requests"] == [
+        "GET /api/source/refs?kind=remote",
+        'POST /api/source/refresh {"for":"refs"}',
+    ]
     assert entered["paint"]["origin"]["operation"]["state"] == "working"
-    assert entered["paint"]["origin"]["fetchedAt"] == recording["remotes"]["body"]["origin"]["last_fetch_at"]
+    assert (
+        entered["paint"]["origin"]["fetchedAt"]
+        == recording["remotes"]["body"]["origin"]["last_fetch_at"]
+    )
     tags = steps["Tags joins the running origin operation without another fetch"]
     assert tags["requests"] == ["GET /api/source/refs?kind=tag"]
     assert tags["pullsPending"] is True
@@ -355,8 +365,14 @@ def test_origin_lists_fetch_on_entry_and_keep_last_success_through_failure() -> 
     failure = steps["a failed refresh keeps cached rows and last-success time with a Retry action"]
     assert failure["paint"]["origin"]["operation"]["state"] == "failed"
     assert failure["paint"]["origin"]["operation"]["action"]["disabled"] is False
-    assert failure["paint"]["rows"] == steps["the refresh observes its latest cached refs"]["paint"]["rows"]
-    assert failure["paint"]["origin"]["fetchedAt"] == recording["remotes_failed"]["body"]["origin"]["last_fetch_at"]
+    assert (
+        failure["paint"]["rows"]
+        == steps["the refresh observes its latest cached refs"]["paint"]["rows"]
+    )
+    assert (
+        failure["paint"]["origin"]["fetchedAt"]
+        == recording["remotes_failed"]["body"]["origin"]["last_fetch_at"]
+    )
     assert session["quietWithoutAStore"] == {"asked": [], "origin": None}
     differences = session["ownDifference"]
     assert differences["asRecorded"][0].startswith("yours differs: ")

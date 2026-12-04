@@ -181,10 +181,12 @@ The list has four tabs, and opens on the one that holds what the page shows.
   open list updates in place.
   Opening Remotes or Tags fetches the origin in the background, even if it was fetched
   recently. The cached list remains usable while it runs, and changing between these
-  lists shares a running fetch. The list shows progress or a failure with Retry; its
-  compact fetched age and tooltip always name the last successful fetch. An origin
-  that needs credentials Metabrowser lacks is listed from your checkout instead, and
-  nothing asks for a password. A mirror's Branches and Tags use the same behavior.
+  lists shares a running fetch.
+  The list shows progress or a failure with Retry; its compact fetched age and tooltip
+  always name the last successful fetch.
+  An origin that needs credentials Metabrowser lacks is listed from your checkout
+  instead, and nothing asks for a password.
+  A mirror’s Branches and Tags use the same behavior.
   Another remote’s branches, and a tag only your checkout has, are read from the
   checkout.
 - Choosing a branch or tag shows its last commit, read from the repository’s Git

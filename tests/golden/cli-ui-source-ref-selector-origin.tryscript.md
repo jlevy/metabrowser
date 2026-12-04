@@ -16,9 +16,10 @@ replays the answers a real checkout gave, recorded in
 `tests/test_source_ref_selector_origin_session.py`. The checkout’s own `origin/trunk` is
 where its last fetch left it, and the origin has moved on.
 
-- Entering Remotes or Tags requests a real background fetch even inside the page's
+- Entering Remotes or Tags requests a real background fetch even inside the page’s
   freshness window. Both lists share a request or fetch already running; filters and
-  polls only read the list. The checkout's own branches read no store.
+  polls only read the list.
+  The checkout’s own branches read no store.
 - Cached rows remain usable while the shared operation shows progress or failure.
   Ordinary success leaves only the last successful fetch timestamp.
 - The navigation’s Refresh reads an open list again in place (`reread`), and one that
@@ -96,10 +97,10 @@ $ node tests/dom/source-ref-selector-origin-session.js
       }
     },
     {
-      "step": "the origin's branches are the store's, and the list says when it was fetched",
+      "step": "entering Remotes fetches even when the store is recently fetched",
       "requests": [
         "GET /api/source/refs?kind=remote",
-        "POST /api/source/refresh {\"for\":\"page\"}"
+        "POST /api/source/refresh {\"for\":\"refs\"}"
       ],
       "filterPending": false,
       "paint": {
@@ -126,12 +127,62 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
         "error": null
       }
     },
     {
-      "step": "the store was just fetched, so nothing is due and nothing is asked",
+      "step": "the accepted fetch rereads the cached list",
+      "requests": [
+        "GET /api/source/refs?kind=remote"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Working tree · Branch: trunk",
+        "open": true,
+        "pullRequests": "none cached",
+        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
+        "lists": [
+          "working_tree",
+          "branch",
+          "remote",
+          "tag"
+        ],
+        "kind": "remote",
+        "query": "",
+        "loading": false,
+        "switching": false,
+        "rows": [
+          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
+          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
+        ],
+        "own": [
+          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
+          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
+        ],
+        "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
+        "error": null
+      }
+    },
+    {
+      "step": "cached rows and the last successful age stay while the origin is fetched",
       "requests": [],
       "filterPending": false,
       "paint": {
@@ -158,12 +209,21 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
         "error": null
-      }
+      },
+      "pullsPending": true
     },
     {
-      "step": "the origin's tags are the store's, beside the tag only the checkout has",
+      "step": "Tags joins the running origin operation without another fetch",
       "requests": [
         "GET /api/source/refs?kind=tag"
       ],
@@ -187,79 +247,21 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "v2 fbc8399 2020-01-01T00:00:00Z (tag chip)"
         ],
         "note": "",
-        "origin": "The origin's tags are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
-        "error": null
-      }
-    },
-    {
-      "step": "a fetch the ask started is followed: the list is asked for again",
-      "requests": [
-        "GET /api/source/refs?kind=remote"
-      ],
-      "filterPending": false,
-      "paint": {
-        "button": "Working tree · Branch: trunk",
-        "open": true,
-        "pullRequests": "none cached",
-        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
-        "lists": [
-          "working_tree",
-          "branch",
-          "remote",
-          "tag"
-        ],
-        "kind": "remote",
-        "query": "",
-        "loading": false,
-        "switching": false,
-        "rows": [
-          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
-          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
-        ],
-        "own": [
-          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
-          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
-        ],
-        "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
-        "error": null
-      }
-    },
-    {
-      "step": "while the store is fetched, the open list asks again after a wait",
-      "requests": [],
-      "filterPending": false,
-      "paint": {
-        "button": "Working tree · Branch: trunk",
-        "open": true,
-        "pullRequests": "none cached",
-        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
-        "lists": [
-          "working_tree",
-          "branch",
-          "remote",
-          "tag"
-        ],
-        "kind": "remote",
-        "query": "",
-        "loading": false,
-        "switching": false,
-        "rows": [
-          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
-          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
-        ],
-        "own": [
-          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
-          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
-        ],
-        "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
         "error": null
       },
       "pullsPending": true
     },
     {
-      "step": "the fetch ended: the origin's branch moved, and nothing more is asked",
+      "step": "returning to Remotes still shares the running fetch",
       "requests": [
         "GET /api/source/refs?kind=remote"
       ],
@@ -280,7 +282,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         "loading": false,
         "switching": false,
         "rows": [
-          "origin/trunk 9ba2923 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
+          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
           "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
         ],
         "own": [
@@ -288,12 +290,58 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
+        "error": null
+      },
+      "pullsPending": true
+    },
+    {
+      "step": "a completed fetch leaves only its successful timestamp",
+      "requests": [
+        "GET /api/source/refs?kind=remote"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Working tree · Branch: trunk",
+        "open": true,
+        "pullRequests": "none cached",
+        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
+        "lists": [
+          "working_tree",
+          "branch",
+          "remote",
+          "tag"
+        ],
+        "kind": "remote",
+        "query": "",
+        "loading": false,
+        "switching": false,
+        "rows": [
+          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
+          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
+        ],
+        "own": [
+          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
+          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
+        ],
+        "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
-      "step": "Refresh reads the open list again, and one that says the same is not drawn",
+      "step": "an unchanged list keeps its rows and focus",
       "requests": [
         "GET /api/source/refs?kind=remote"
       ],
@@ -314,7 +362,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         "loading": false,
         "switching": false,
         "rows": [
-          "origin/trunk 9ba2923 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
+          "origin/trunk 38a3045 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
           "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
         ],
         "own": [
@@ -322,82 +370,19 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": null
+        },
         "error": null
       },
       "drawnAgain": 0
     },
     {
-      "step": "Refresh asks for the origin's fetch, as the reader's own",
+      "step": "Refresh shares one in-flight origin request",
       "requests": [
-        "POST /api/source/refresh {}"
+        "POST /api/source/refresh {\"for\":\"refs\"}"
       ],
-      "filterPending": false,
-      "paint": {
-        "button": "Working tree · Branch: trunk",
-        "open": true,
-        "pullRequests": "none cached",
-        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
-        "lists": [
-          "working_tree",
-          "branch",
-          "remote",
-          "tag"
-        ],
-        "kind": "remote",
-        "query": "",
-        "loading": false,
-        "switching": false,
-        "rows": [
-          "origin/trunk 9ba2923 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
-          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
-        ],
-        "own": [
-          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
-          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
-        ],
-        "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
-        "error": null
-      }
-    },
-    {
-      "step": "the fetch started, so the open list is asked for again",
-      "requests": [
-        "GET /api/source/refs?kind=remote"
-      ],
-      "filterPending": false,
-      "paint": {
-        "button": "Working tree · Branch: trunk",
-        "open": true,
-        "pullRequests": "none cached",
-        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
-        "lists": [
-          "working_tree",
-          "branch",
-          "remote",
-          "tag"
-        ],
-        "kind": "remote",
-        "query": "",
-        "loading": false,
-        "switching": false,
-        "rows": [
-          "origin/trunk 9ba2923 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
-          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
-        ],
-        "own": [
-          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
-          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
-        ],
-        "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
-        "error": null
-      }
-    },
-    {
-      "step": "the list says the fetch runs, and waits to ask again",
-      "requests": [],
       "filterPending": false,
       "paint": {
         "button": "Working tree · Branch: trunk",
@@ -423,13 +408,20 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T12:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
         "error": null
-      },
-      "pullsPending": true
+      }
     },
     {
-      "step": "the fetch ended, and the list is the origin's as just fetched",
+      "step": "the refresh observes its latest cached refs",
       "requests": [
         "GET /api/source/refs?kind=remote"
       ],
@@ -458,12 +450,66 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T13:00:00Z",
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
+        "error": null
+      },
+      "pullsPending": true
+    },
+    {
+      "step": "a failed refresh keeps cached rows and last-success time with a Retry action",
+      "requests": [
+        "GET /api/source/refs?kind=remote"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Working tree · Branch: trunk",
+        "open": true,
+        "pullRequests": "none cached",
+        "workingTree": "Working tree on trunk: /sandbox/checkout (kept whole: checkout) [current]",
+        "lists": [
+          "working_tree",
+          "branch",
+          "remote",
+          "tag"
+        ],
+        "kind": "remote",
+        "query": "",
+        "loading": false,
+        "switching": false,
+        "rows": [
+          "origin/trunk 9ba2923 2020-01-01T00:00:00Z [default] [yours differs] (remote chip)",
+          "origin/feature f747860 2020-01-01T00:00:00Z [not in checkout] (remote chip)"
+        ],
+        "own": [
+          "origin/trunk: Your checkout's origin/trunk is at another commit. This row is the origin's, as last fetched.",
+          "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
+        ],
+        "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T14:00:00Z",
+          "operation": {
+            "state": "failed",
+            "text": "Could not refresh the origin. Showing cached refs.",
+            "busy": false,
+            "action": {
+              "label": "Retry",
+              "disabled": false
+            }
+          }
+        },
         "error": null
       }
     },
     {
-      "step": "with the list closed, Refresh fetches and lists nothing",
+      "step": "with the chooser closed Refresh fetches and lists nothing",
       "requests": [
         "POST /api/source/refresh {}"
       ],
@@ -503,7 +549,10 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T13:00:00Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -535,7 +584,10 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/feature: Your checkout has no origin/feature of its own. This row is the origin's, as last fetched."
         ],
         "note": "",
-        "origin": "The origin's branches are as Metabrowser last fetched them (fetched 2026-09-17T13:00:00Z) [quiet]",
+        "origin": {
+          "fetchedAt": "2026-09-17T13:00:00Z",
+          "operation": null
+        },
         "error": null
       },
       "navigated": [
@@ -543,19 +595,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
       ]
     },
     {
-      "step": "the button names the origin's branch as the checkout names it",
-      "requests": [],
-      "filterPending": false,
-      "paint": {
-        "button": "Remote branch: origin/trunk",
-        "open": false
-      }
-    },
-    {
-      "step": "while the store is first fetched, the list is the checkout's own",
+      "step": "an acquisition already running is followed without another request",
       "requests": [
-        "GET /api/source/refs?kind=remote",
-        "POST /api/source/refresh {\"for\":\"page\"}"
+        "GET /api/source/refs?kind=remote"
       ],
       "filterPending": false,
       "paint": {
@@ -577,16 +619,24 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/trunk 0b51e01 2020-01-01T00:00:00Z (remote chip)"
         ],
         "note": "",
-        "origin": "Fetching the origin's branches. Until then these are the checkout's own. [quiet]",
+        "origin": {
+          "fetchedAt": null,
+          "operation": {
+            "state": "working",
+            "text": "Fetching origin refs…",
+            "busy": true,
+            "action": null
+          }
+        },
         "error": null
       },
       "pullsPending": true
     },
     {
-      "step": "with no store, the list is the checkout's own, and says so",
+      "step": "an origin not yet fetched offers its operation without hiding checkout refs",
       "requests": [
         "GET /api/source/refs?kind=remote",
-        "POST /api/source/refresh {\"for\":\"page\"}"
+        "POST /api/source/refresh {\"for\":\"refs\"}"
       ],
       "filterPending": false,
       "paint": {
@@ -608,15 +658,26 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/trunk 0b51e01 2020-01-01T00:00:00Z (remote chip)"
         ],
         "note": "",
-        "origin": "Origin not fetched. These are the checkout's own. [warning]",
+        "origin": {
+          "fetchedAt": null,
+          "operation": {
+            "state": "failed",
+            "text": "The origin refresh request could not be confirmed.",
+            "busy": false,
+            "action": {
+              "label": "Retry",
+              "disabled": false
+            }
+          }
+        },
         "error": null
       }
     },
     {
-      "step": "an origin that needs credentials is not fetched, and the list says so",
+      "step": "an unavailable origin keeps checkout refs and a recovery action",
       "requests": [
         "GET /api/source/refs?kind=remote",
-        "POST /api/source/refresh {\"for\":\"page\"}"
+        "POST /api/source/refresh {\"for\":\"refs\"}"
       ],
       "filterPending": false,
       "paint": {
@@ -638,7 +699,18 @@ $ node tests/dom/source-ref-selector-origin-session.js
           "origin/trunk 0b51e01 2020-01-01T00:00:00Z (remote chip)"
         ],
         "note": "",
-        "origin": "Origin not fetched. These are the checkout's own. [warning]",
+        "origin": {
+          "fetchedAt": null,
+          "operation": {
+            "state": "failed",
+            "text": "The origin refresh request could not be confirmed.",
+            "busy": false,
+            "action": {
+              "label": "Retry",
+              "disabled": false
+            }
+          }
+        },
         "error": null
       }
     }
@@ -667,7 +739,17 @@ and the boundary between an origin request and a local tab:
 
 ```console
 $ node tests/dom/source-ref-selector-origin-refresh.js
-{}
+{
+  "checked": [
+    "forced entry, cached rows, acknowledgment deduplication, read-only polling and filtering",
+    "late acknowledgments cannot affect close/reopen or local-tab swaps",
+    "late listings cannot start a fetch for another opening",
+    "typing over the initial request preserves one origin entry intent",
+    "mirror Tags force-fetch and origin-backed Branches share the operation",
+    "authoritative reads clear status failures without erasing unconfirmed requests",
+    "typed cancellation and failures retain last-success time and recovery"
+  ]
+}
 ? 0
 ```
 

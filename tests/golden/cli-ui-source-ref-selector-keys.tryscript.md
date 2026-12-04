@@ -42,6 +42,8 @@ $ node tests/dom/source-ref-selector-keys-session.js
     "open": true,
     "focus": "the filter",
     "requests": [
+      "/api/source/refs?kind=branch",
+      "POST /api/source/refresh {\"for\":\"refs\"}",
       "/api/source/refs?kind=branch"
     ],
     "rows": [
@@ -160,7 +162,18 @@ $ node tests/dom/source-ref-selector-keys-session.js
       "closed": true,
       "summary": "Working tree · 42382ea"
     }
-  ]
+  ],
+  "originRetry": {
+    "forward": "Retry",
+    "backward": "the row refs/remotes/origin/trunk",
+    "wraps": true,
+    "retried": [
+      "POST /api/source/refresh {\"for\":\"refs\"}",
+      "/api/source/refs?kind=remote"
+    ],
+    "hiddenWhileWorking": true,
+    "hungObservationReachedRetry": true
+  }
 }
 ? 0
 ```
