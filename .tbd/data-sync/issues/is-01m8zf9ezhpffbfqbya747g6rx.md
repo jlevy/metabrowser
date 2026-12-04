@@ -5,7 +5,7 @@ title: "PR #1066 (merge): Refresh origin refs when entering revision lists"
 kind: task
 status: in_progress
 priority: 1
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1066
@@ -22,6 +22,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47235013476
     at: 2026-12-04T02:58:13.615Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1067
+    at: 2026-12-04T03:16:15.256Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47257640270
+    at: 2026-12-04T03:16:15.257Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -29,7 +35,7 @@ parent_id: is-01m8z21dggyxv1pfh3x1n1vwr2
 hold: null
 hold_until: null
 created_at: 2026-12-04T02:49:16.016Z
-updated_at: 2026-12-04T02:58:13.963Z
+updated_at: 2026-12-04T03:16:15.257Z
 started_at: 2026-12-04T02:49:16.663Z
 ---
 Follow the complete tbd review and merge workflow at the pinned PR head. Verify all findings, dedicated review coverage, live main and PR CI, and direct merge after the locked dependency audit is green.
