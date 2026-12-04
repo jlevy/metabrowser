@@ -64,7 +64,7 @@ lock change it introduces.
 | `tryscript==0.3.0` | `0.1.7` | Removes the vulnerable fast-glob/micromatch/braces chain; adds tinyglobby discovery and the tsx loader |
 | `tryscript==0.3.1` | `0.3.0` | Security patch only; upgrades zod from 3.25.76 to 4.6.6 for GHSA-mrhx-c7xc-m3w5 |
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
-| `vidtk-cli@0.2.0` | Previous vidtk submodule at `979fc76` | The project owner’s MIT demo toolkit, distributed through npm with its built `vidtk` executable. Only `vidtk-cli` is exempt from the release-age check; its transitive dependencies remain subject to the 14-day delay and the root lockfile audit. |
+| `vidtk-cli@0.2.0` | Previous vidtk submodule at `979fc76` | The project owner’s MIT demo toolkit, distributed through npm with its built `vidtk` executable. The first-party exception applies to the audited 0.2.0 artifact in the committed lock. |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
 
 The `vidtk-cli@0.2.0` tarball adds the toolkit, `@xterm/xterm@6.0.0`, and a nested
@@ -73,8 +73,13 @@ Its other three runtime dependencies already match `picocolors@1.1.1`, `yaml@2.9
 `zod@4.6.6` in the lock.
 No existing package version changed.
 All five dependencies cleared the 14-day delay.
+CI installs the exact reviewed lock with `npm ci`. The global release-age filter applies
+to new resolutions, and lifecycle scripts stay disabled.
 The 272,746-byte npm tarball’s SHA-512 matches the lock:
 `bfF+vzrAkYNf2/w5VNpHJUogS0y9jCBGMPjeVInxd49vti6HQxUIuFy96MebNY+RdKML1OHUKvS05Xz9gPAbNg==`.
+The registry signatures and provenance attest the
+[Vidtk 0.2.0 publish run](https://github.com/jlevy/vidtk/actions/runs/47220606988) from
+the commit tagged `v0.2.0`.
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the

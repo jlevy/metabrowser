@@ -1,4 +1,4 @@
-"""The demo adapter invokes the CLI declared by its pinned submodule."""
+"""The demo adapter invokes the locked npm CLI or an explicit override."""
 
 import json
 import os

@@ -4,12 +4,10 @@
 
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
-**Status:** Draft, for the maintainer’s review.
-The publish path (Phase 1) is in the pull request stacked on this one, and runs through
-vidtk, the demo video toolkit, which pull request #1016 vendors.
-The first recording goes on the `demos` release, at the maintainer’s word of 2026-12-02
-(Phase 2). The recording comes from the GUI demo toolkit stack (#979, #987, #989,
-#1014). The bead for this plan is `mb-44an`.
+**Status:** The publish path is implemented and the verified README demo is hosted on
+the `demos` release.
+Metabrowser’s demo targets use the npm-locked Vidtk CLI. The latest release-build
+recording is tracked in `mb-3fy1`. The bead for this plan is `mb-44an`.
 
 ## Overview
 
@@ -292,10 +290,10 @@ When the app changes between releases, the video can break in two ways:
 
 #### The Toolkit
 
-The toolkit is now vidtk, vendored at `vendor/vidtk` (#1016) until it is on npm.
-It makes the WebP, the GIF, and the still from a scenario’s `video` settings, and holds
-every publishing step that needs no host; `vidtk guide github` documents GitHub hosting,
-and Metabrowser keeps only the `gh` commands.
+The toolkit is Vidtk, installed from Metabrowser’s npm lockfile.
+Its scenario settings control the MP4, WebP, and still.
+Vidtk prepares and checks the set.
+Metabrowser runs the GitHub publication steps described by `vidtk guide github`.
 
 #### Public Hygiene
 

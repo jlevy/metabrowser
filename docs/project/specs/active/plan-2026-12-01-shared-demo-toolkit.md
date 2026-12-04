@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-01
 
-**Status:** Metabrowser’s CLI and native capture paths use the vidtk preview through the
-adapter landed in #1016 and updated in #1035 and #1038. A published toolkit release,
-shared hosting checks, and the remaining consumer migration stay in progress.
+**Status:** Metabrowser’s demo targets use the published `vidtk-cli` package from the
+root npm lockfile. The capture adapter landed in #1016 and was updated in #1035 and
+#1038. Shared hosting checks and the remaining consumer migration stay in progress.
 
 ## Overview
 
@@ -486,8 +486,8 @@ consumer repository that adopts it.
 - [x] Test a WebP and a GIF served from a release in Chromium, WebKit, and Firefox.
 - [ ] Test that user-attachment URLs pass pypi-camo on a real PyPI page, and record the
   result in the guide.
-- [ ] Metabrowser’s Make targets run the iterate loop through `vendor/vidtk` and `gh`,
-  and `devtools/demo_video.py` goes.
+- [x] Metabrowser’s Make targets use the npm-locked Vidtk CLI and `gh` for the
+  publication loop.
 - [ ] fdu’s release flow calls them, and its README embeds its demo from its release in
   place of `docs/media/fdu-demo.gif`.
 

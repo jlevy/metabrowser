@@ -333,8 +333,8 @@ manifest; renders the README’s `<picture>` embed for a base URL; checks a set 
 HTTP, all of its files or none; and lists the sets a README references.
 This repository runs the GitHub steps itself, so a demo is published, checked, and
 replaced within one release as often as it is remade.
-The README demo’s files are named `metabrowser-demo-<set>.webp`, and likewise `.gif`,
-`.png`, `.mp4`, and `.json`, where `<set>` is the set’s 12-hex-digit id:
+The published README demo set includes WebP, PNG, MP4, and JSON. Its filenames begin
+with `metabrowser-demo-<set>`, where `<set>` is the set’s 12-hex-digit ID.
 
 1. Run `make demo DEMO=quick-macos-frame DEMO_FLAGS=--setup` and let verification pass.
    Setup records the pull-request views and fills their neighboring file lists.
