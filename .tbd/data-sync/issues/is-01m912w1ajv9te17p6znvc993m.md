@@ -5,7 +5,7 @@ title: Standardize Metabrowser view widths and alignment
 kind: feature
 status: in_progress
 priority: 2
-version: 39
+version: 41
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -59,10 +59,12 @@ child_order_hints:
   - is-01m9181a8kjbydyfnkmb030apw
   - is-01m9190gwwt5z4f5p589epcqf9
   - is-01m919hvy7r3nt26rm0tm7zct2
+  - is-01m91a7gn36fnkq7s0333st224
+  - is-01m91a8qfjx1as09p6fbwnmbzh
 hold: null
 hold_until: null
 created_at: 2026-12-04T17:50:41.997Z
-updated_at: 2026-12-04T19:47:28.838Z
+updated_at: 2026-12-04T19:59:57.932Z
 started_at: 2026-12-04T18:16:18.250Z
 ---
 Implement the registered-view and shell-surface inventory in the linked plan. Reuse the KPress reading measure and shell gutter, keep wide work regions and bounded prose, stabilize loading and tab transitions, and prove the resulting geometry in narrow, split, and wide panes.
