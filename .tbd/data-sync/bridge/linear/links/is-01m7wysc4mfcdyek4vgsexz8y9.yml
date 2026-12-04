@@ -5,8 +5,8 @@ base:
     - linear
     - Feature
   priority: 2
-  slot: todo
-  status: open
+  slot: in_progress
+  status: in_progress
   title: Agent operations views for Claude Code and Codex
 bead_id: is-01m7wysc4mfcdyek4vgsexz8y9
 external_id: 99cce315-e87d-462e-9e07-3cb1b8e5f249
@@ -14,7 +14,7 @@ external_key: OS-621
 external_url: https://linear.app/finterm-ai/issue/OS-621/agent-operations-views-for-claude-code-and-codex
 refinement_slot: todo
 refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
-remote_updated_at: 2026-12-03T19:42:54.823Z
+remote_updated_at: 2026-12-04T00:04:00.426Z
 state: linked
-synced_at: 2026-12-03T19:42:55.049Z
+synced_at: 2026-12-04T00:04:00.607Z
 type: lk
