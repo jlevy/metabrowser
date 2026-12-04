@@ -5,7 +5,7 @@ title: Implement the pluggable inventory engine
 kind: epic
 status: in_progress
 priority: 1
-version: 42
+version: 43
 spec_path: docs/project/specs/archive/plan-2026-08-23-pluggable-inventory-engine.md
 refs:
   - kind: pr
@@ -86,8 +86,9 @@ child_order_hints:
   - is-01m1mva118h2a2j3b8swefvk8y
   - is-01m7rwjtqep1zqb91jyq9pnxc9
   - is-01m8skp2883hjbds8e41zaknj1
+  - is-01m9128m2ztb5t73kxqj2sj205
 created_at: 2026-08-23T21:11:56.857Z
-updated_at: 2026-12-03T08:07:51.283Z
+updated_at: 2026-12-04T17:40:05.854Z
 extensions:
   linear:
     id: e8ad825b-dd2e-48f1-9eda-b392dc667ebf
