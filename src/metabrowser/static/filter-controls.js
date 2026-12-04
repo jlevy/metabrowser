@@ -153,16 +153,21 @@
     const icon = spec.icon
       ? `<span class="chip-toggle-icon" aria-hidden="true">${spec.icon}</span>`
       : "";
-    const variant = iconOnly
-      ? "icon-btn"
-      : `chip chip-toggle${icon ? " chip-toggle-with-icon" : ""}`;
     // A glyph-only button keeps its badge outside the fixed icon box.
+    const opening = iconOnly
+      ? `${badge}<button type="button" class="icon-btn${cls}"`
+      : `<button type="button" class="chip chip-toggle${icon ? " chip-toggle-with-icon" : ""}${cls}"`;
     return (
-      `${iconOnly ? badge : ""}<button type="button" class="${variant}${cls}"` +
+      opening +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
       `${controls}${ariaLabel}${tip}${disabled}>` +
       `${iconOnly ? spec.icon : icon + esc(spec.label || "") + badge}</button>`
     );
+  }
+
+  /** @param {HTMLButtonElement} button @param {boolean} pressed */
+  function setTogglePressed(button, pressed) {
+    button.setAttribute("aria-pressed", String(pressed));
   }
 
   /**
@@ -1235,6 +1240,7 @@
     joinedGroupFits,
     fitJoinedGroups,
     toggleHtml,
+    setTogglePressed,
     checkHtml,
     clearHtml,
     bind,
