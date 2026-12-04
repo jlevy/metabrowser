@@ -6,7 +6,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--content-padding-x);
-  max-width: 48rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.sqlite-info-section {
+  min-inline-size: 0;
+  overflow-x: auto;
 }
 
 .sqlite-info-notice {
@@ -21,7 +27,7 @@
 }
 
 .sqlite-info-table {
-  width: 100%;
+  max-inline-size: 100%;
 }
 
 .sqlite-info-label {
@@ -46,7 +52,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--content-padding-x);
-  max-width: 48rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .sqlite-heading {

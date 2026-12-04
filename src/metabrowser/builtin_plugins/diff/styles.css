@@ -755,10 +755,8 @@
    The reading column inside it uses equal insets measured from that same box. */
 .metabrowser-diff-host :is(.diff-markdown, .diff-structured) {
   container-type: inline-size;
-  --diff-rendered-inset: max(
-    calc(var(--content-padding-x) + var(--diff-change-gutter-width)),
-    calc((100cqi - var(--doc-measure)) / 2)
-  );
+  --diff-rendered-gutter: calc(var(--content-padding-x) + var(--diff-change-gutter-width));
+  --diff-rendered-inset: var(--diff-rendered-gutter);
   padding-block: 4px;
   interpolate-size: allow-keywords;
   height: auto;
@@ -767,6 +765,10 @@
     height var(--transition-disclosure),
     padding-block var(--transition-disclosure),
     visibility var(--transition-disclosure) allow-discrete;
+}
+
+.metabrowser-diff-host .diff-markdown {
+  --diff-rendered-inset: max(var(--diff-rendered-gutter), (100cqi - var(--doc-measure)) / 2);
 }
 
 .metabrowser-diff-host :is(.diff-markdown, .diff-structured).diff-file-body-collapsed {
