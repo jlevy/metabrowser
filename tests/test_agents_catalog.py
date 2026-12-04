@@ -10,11 +10,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import sqlite3
 import stat
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlencode
 
 import pytest
@@ -387,6 +389,56 @@ def test_sessions_filters(served: syn.SyntheticHomes) -> None:
     assert syn.S1 in ids(modelled)
 
 
+def test_interrupted_sessions_reindex_old_summaries_filter_and_reload_from_cache(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    history = codex.history_db(served.codex)
+    assert history is not None
+    with sqlite3.connect(history) as conn:
+        conn.execute(
+            "UPDATE thread_turns SET status = 'interrupted' WHERE thread_id = ?", (syn.T7,)
+        )
+    summarize = codex.summarize
+
+    def previous_summary(
+        home: Home, session: SessionSummary
+    ) -> tuple[SessionSummary, DriftSummary]:
+        summary, drift = summarize(home, session)
+        if summary.status == "interrupted":
+            summary = dataclasses.replace(summary, status="finished")
+        return summary, drift
+
+    with monkeypatch.context() as previous:
+        previous.setattr(codex, "FAMILY_VERSIONS", {"session": 1, "drift": 1})
+        previous.setattr(codex, "summarize", previous_summary)
+        assert syn.T7 in ids(ok(routes.sessions_handler, status="finished"))
+    catalog.reset()
+    interrupted = ok(routes.sessions_handler, status="interrupted")
+    assert ids(interrupted) == [syn.T7]
+    assert rows(interrupted)[0]["ended_at"] is not None
+    catalog.reset()
+
+    def unexpected_summary(
+        _home: Home, _session: SessionSummary
+    ) -> tuple[SessionSummary, DriftSummary]:
+        raise AssertionError("an unchanged interrupted session must load from its cache")
+
+    monkeypatch.setattr(codex, "summarize", unexpected_summary)
+    assert ids(ok(routes.sessions_handler, status="interrupted")) == [syn.T7]
+
+
+def test_an_unrecognized_native_origin_can_be_filtered(served: syn.SyntheticHomes) -> None:
+    state = codex.state_db(served.codex)
+    assert state is not None
+    with sqlite3.connect(state) as conn:
+        conn.execute(
+            "UPDATE threads SET thread_source = 'future-agent-origin' WHERE id = ?", (syn.T3,)
+        )
+    body = ok(routes.sessions_handler, origin="unknown")
+    assert ids(body) == [syn.T3]
+    assert rows(body)[0]["origin"] == "unknown"
+
+
 def test_sessions_time_range_uses_start_then_last_activity(served: syn.SyntheticHomes) -> None:
     everything = ok(routes.sessions_handler)
     starts = sorted(float(str(r["started_at"] or r["last_activity"])) for r in rows(everything))
@@ -614,7 +666,7 @@ def test_records_bad_parameters(served: syn.SyntheticHomes) -> None:
 
 def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.SyntheticHomes) -> None:
     body = ok(routes.live_handler)
-    assert list(body) == ["folder", "now", "total", "sessions"]
+    assert list(body) == ["folder", "now", "total", "sessions", "recent"]
     live = rows(body)
     assert {(r["agent"], r["session_id"]) for r in live} == {
         ("claude", syn.S1),
@@ -626,6 +678,102 @@ def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.Synt
     assert claude_row["title"] == "Synthetic session"  # joined from the catalog
     updated = [r["updated_at"] for r in live]
     assert updated == sorted(updated, reverse=True)  # pyright: ignore[reportArgumentType]
+
+
+def test_live_overview_groups_known_origins_and_keeps_unknown_rows(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = rows(ok(routes.sessions_handler, limit=routes.PAGE_MAX))
+    monkeypatch.setattr(
+        catalog.HomeCatalog,
+        "live",
+        lambda self, now: (
+            [
+                LiveSession(self.home.agent, str(row["session_id"]), "fixture", updated_at=now)
+                for row in listing
+                if row["agent"] == self.home.agent
+            ]
+            + [LiveSession(self.home.agent, "not-listed-yet", "fixture", updated_at=now)]
+        ),
+    )
+    active = rows(ok(routes.live_handler))
+    by_id = {str(row["session_id"]): row for row in active}
+    assert by_id[syn.S1]["group"] == "human"
+    assert by_id[syn.S2]["group"] == "automated"  # A scheduled Claude prompt.
+    assert by_id[syn.T3]["group"] == "automated"  # Codex guardian_review metadata.
+    assert by_id[syn.T2]["group"] == "automated"  # A recorded spawn edge.
+    assert by_id["not-listed-yet"]["group"] == "unknown"
+    assert len(active) == len(listing) + 2
+
+
+def test_recent_excludes_only_the_same_live_identity_and_refills_on_change(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = dataclasses.replace(
+        SessionSummary("codex", "shared"), last_activity=NOW, status="running"
+    )
+    sessions = [
+        (first, ".codex", True),
+        (first, "other/.codex", True),
+        (dataclasses.replace(first, agent="claude"), ".claude", True),
+    ] + [
+        (SessionSummary("codex", f"older-{i}", last_activity=NOW - i - 1), ".codex", True)
+        for i in range(routes.RECENT_ROWS + 1)
+    ]
+    scope = routes._Scope(  # pyright: ignore[reportPrivateUsage]
+        "",
+        NOW,
+        [],
+        {("codex", str(served.codex.path)): ".codex"},
+        [(served.codex, LiveSession("codex", "shared", "fixture", updated_at=NOW))],
+    )
+    monkeypatch.setattr(routes, "_scope", lambda *args, **kwargs: scope)
+    monkeypatch.setattr(routes._Scope, "sessions", lambda self: sessions)  # pyright: ignore[reportPrivateUsage]
+    body = ok(routes.live_handler)
+    recent = cast(dict[str, object], body["recent"])
+    assert len(rows(recent)) == routes.RECENT_ROWS
+    assert [(row["home"], row["session_id"]) for row in rows(recent)][:3] == [
+        (".claude", "shared"),
+        ("other/.codex", "shared"),
+        (".codex", "older-0"),
+    ]
+    scope.live.clear()
+    recent = cast(dict[str, object], ok(routes.live_handler)["recent"])
+    assert len(rows(recent)) == routes.RECENT_ROWS
+    assert {row["home"] for row in rows(recent)[:3]} == {".claude", ".codex", "other/.codex"}
+    scope.live.append((served.codex, LiveSession("codex", "shared", "fixture", updated_at=NOW)))
+    sessions[:] = [(first, ".codex", True)]
+    assert rows(cast(dict[str, object], ok(routes.live_handler)["recent"])) == []
+    scope.live.clear()
+    sessions.clear()
+    assert ok(routes.live_handler)["recent"] == {
+        "total": 0,
+        "limit": routes.RECENT_ROWS,
+        "sessions": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("session", "summarized", "group"),
+    [
+        (
+            SessionSummary("codex", "human", title="Automatic review", status="running"),
+            True,
+            "human",
+        ),
+        (SessionSummary("codex", "child", parent_id="parent"), False, "automated"),
+        (SessionSummary("codex", "automatic", origin="automation"), False, "automated"),
+        (SessionSummary("codex", "unknown", origin="unrecognized"), True, "unknown"),
+        (SessionSummary("claude", "pending"), False, "unknown"),
+        (SessionSummary("claude", "human"), True, "human"),
+        (SessionSummary("claude", "scheduled", origin="scheduled"), False, "automated"),
+        (None, False, "unknown"),
+    ],
+)
+def test_overview_origin_requires_evidence_not_a_title_or_recorded_status(
+    session: SessionSummary | None, summarized: bool, group: str
+) -> None:
+    assert routes._overview_group(session, summarized) == group  # pyright: ignore[reportPrivateUsage]
 
 
 def test_live_returns_every_session_counted_across_providers(

@@ -30,8 +30,9 @@ beside it. Any other folder keeps its Overview.
   Claude Code sessions qualify while their registered process is alive.
   Codex threads qualify when the desktop records a fresh active turn or when the thread
   was updated in the last two minutes.
-  **Latest sessions** shows the latest eight sessions by recorded activity and can
-  include sessions from the live list.
+  **Recent sessions** shows the newest sessions absent from Active sessions.
+  Both lists separate human-started work from subagents, reviews, and other automation.
+  A session stays visible if its origin is still unknown.
   On first load the plugin discovers sessions, then reads local records to fill in
   details such as turn counts and status.
   It reuses cached results when the source is unchanged.

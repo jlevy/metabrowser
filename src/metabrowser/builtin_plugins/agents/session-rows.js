@@ -1,5 +1,5 @@
 // Lists of sessions: the session list's table, and the two-line rows the home's Active sessions
-// and Latest sessions draw.
+// and Recent sessions draw.
 //
 // The route's rows are the data (membership, order, counts); this paints them. A column
 // that can be sorted is a button in its header with `aria-sort`, so the table is operable
@@ -19,6 +19,7 @@ import {
  * @typedef {object} SessionRow
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} home
  * @property {string | null} title
  * @property {string} origin
  * @property {string | null} project
@@ -58,10 +59,11 @@ const STATUS_BADGES = Object.freeze({
   running: "badge-running",
   finished: "badge-completed",
   failed: "badge-failed",
+  interrupted: "badge-interrupted",
 });
 
 /** @param {string} status */
-function statusBadge(status) {
+export function statusBadge(status) {
   const known = /** @type {Record<string, string>} */ (STATUS_BADGES)[status];
   return known ?? "badge-pending";
 }
@@ -163,6 +165,7 @@ export function sessionTableHtml(mb, rows, options) {
  * @typedef {object} RowItem One line of a list of sessions, whichever route it came from.
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} [home]
  * @property {string} title
  * @property {string | null} path The session's file, or `null` for a title with no link.
  * @property {number | null} at When the session was last active, in epoch seconds.
@@ -172,7 +175,7 @@ export function sessionTableHtml(mb, rows, options) {
  */
 
 /**
- * A session as a two-line row, as the home's Active sessions and Latest sessions list them.
+ * A session as a two-line row, as the home's Active sessions and Recent sessions list them.
  * The first line is the title, the muted agent, and the age at its end, which never wraps;
  * the second, muted line is a status badge when there is one, the project, and the model,
  * each cut short with an ellipsis rather than wrapped, so a long path never pushes the age
@@ -215,11 +218,43 @@ export function sessionRowsHtml(mb, items, options) {
         ? `<a class="agents-session-item" ${sessionLinkAttributes(mb, item.path)}>${content}</a>`
         : `<div class="agents-session-item">${content}</div>`;
       return (
-        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}">` +
+        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}" data-home="${text(item.home ?? "")}">` +
         itemHtml +
         "</li>"
       );
     })
     .join("");
   return `<ul class="agents-session-rows" aria-label="${text(options.label)}">${rows}</ul>`;
+}
+
+/**
+ * Both overview rosters use the route's origin groups and the same entity rows.
+ * Unknown origins remain visible without claiming they were human-started.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {ReadonlyArray<RowItem & {group: string}>} items
+ * @param {{label: string, empty: string, now: number}} options
+ */
+export function sessionGroupsHtml(mb, items, options) {
+  const groups = [
+    { id: "human", label: "Human-started" },
+    { id: "automated", label: "Automated" },
+    { id: "unknown", label: "Origin not yet known" },
+  ];
+  const columns = groups.map(({ id, label }) => {
+    const rows = items.filter((item) => item.group === id);
+    if (id === "unknown" && rows.length === 0) {
+      return "";
+    }
+    const content = rows.length
+      ? sessionRowsHtml(mb, rows, { label: `${options.label}: ${label}`, now: options.now })
+      : `<p class="agents-empty">${mb.escapeHtml(options.empty)}</p>`;
+    return (
+      `<section class="agents-session-group" data-agents-group="${id}">` +
+      `<h4 class="agents-group-heading">${label} <span class="agents-muted">${mb.formatInteger(rows.length)}</span></h4>` +
+      content +
+      "</section>"
+    );
+  });
+  return `<div class="agents-session-groups">${columns.join("")}</div>`;
 }
