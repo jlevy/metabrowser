@@ -33,7 +33,7 @@ A mixed page keeps its start edge as the reader moves between prose and data tab
 
 | Page or tab | What the reader will see | Phase |
 | --- | --- | --- |
-| Codex and Claude folders → Agents | Usage lines up with the folder header. The flow and latest response grid sit beside “Last 60 seconds” above the charts. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
+| Codex and Claude folders → Agents | Usage lines up with the folder header. The flow and latest response grid sit beside the live window label above the charts. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
 | Codex and Claude folders → Sessions | The table and filters start at the same edge as Agents. The title comes first, followed by the provider in muted ink. Clicking a row opens its session when it has a destination. Wide tables scroll inside their own viewport. | 1 |
 | Individual agent Session → Conversation and event/log presentations | The conversation moves from its independent centered column to the Session’s start edge. Message text uses the shared character target for its sans face. Right-aligned prompts stay within the transcript. Facts, relatives, and event or log rows use the work area. | 1 |
 | Markdown → Document and folder → Overview | These are the reference reading views. The same README has the same prose measure in either place. In a wide pane, hiding navigation centers the reading group with its rail where applicable. A standalone wide table can use the documented wider space and scroll within its wrapper. | 1 |
@@ -362,8 +362,8 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 | --- | --- |
 | Shared geometry and Agents [#1081](https://github.com/jlevy/metabrowser/pull/1081) | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, direct Conversation `mb-e995`, child fallback `mb-wguv`, and missing-value tooltips `mb-vu0z` |
 | Review, diff, and data views [#1085](https://github.com/jlevy/metabrowser/pull/1085) | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
-| Agents usage follow-ups | Model color design `mb-75zv`, distinct model shades `mb-g7iz`, token flow `mb-5iwo`, loading progress `mb-t6oj`, live model colors `mb-snvr`, shared token chart `mb-a5f3`, and completed requests `mb-rtpg` |
-| Agents session overview | Active groups `mb-8wy0`, Recent membership `mb-l8y7`, session row indicators `mb-23ug`, status palette `mb-kobi`, unknown-status evidence `mb-5eao`, and explicit Interrupted status `mb-2zqo` |
+| Agents usage follow-ups | Model color design `mb-75zv`, distinct model shades `mb-g7iz`, token flow `mb-5iwo`, loading progress `mb-t6oj`, live model colors `mb-snvr`, shared token chart `mb-a5f3`, completed requests `mb-rtpg`, wider model color separation `mb-wo8q`, independent token scales `mb-p2ka`, a longer live window and aligned readings `mb-1zej`, a bar interval chooser `mb-ujdl`, and model-only labels `mb-o6pn` |
+| Agents session overview | Active groups `mb-8wy0`, Recent membership `mb-l8y7`, session row indicators `mb-23ug`, status palette `mb-kobi`, unknown-status evidence `mb-5eao`, explicit Interrupted status `mb-2zqo`, large session navigation `mb-clcj`, Files Overview section controls `mb-oxah`, and placement of unconfirmed session origins `mb-whlc` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
 
@@ -437,13 +437,23 @@ already match these rules and require no migration.
 
 The model history applies [model colors](../../../design-system.md#model-colors)
 consistently across the legend and plots.
-Provider and model prefixes group related names, and a distinct shade within each tier
-keeps each series readable in a stack.
+Provider and model prefixes group related names, and a broader spread of Files Overview
+hues and shades keeps each series readable in a stack.
 The design uses the names as a rough size and cost cue alongside text labels.
+Series display the logged model name.
+A provider appears where a model name is absent or where providers report the same name.
 
 The live chart shares that palette for input and output tokens and for the diagram’s
-direction markers. Input extends above the shared zero line and output extends below it.
-The next chart counts completed requests in a single color.
+direction markers. Input rises and output falls in aligned time bins, with a small gap
+between their two zero lines.
+Each direction has a labeled scale that grows with new peaks and holds its range during
+quieter periods. The next chart counts completed requests in a single color.
+`LIVE_BUCKETS` and `LIVE_INTERVALS` in `usage.py` set each bar’s time interval and the
+duration of the live window.
+Making the bars longer covers more elapsed time while keeping the file sample bounded.
+The direction readings align to the right of their respective plots and divide the
+window’s totals by its actual length in minutes.
+The Model history range remains independent of the live bar interval.
 It counts a request when the log records its response.
 History shows which models contributed.
 For a positive token count whose height is less than one CSS pixel, an offset hairline
@@ -465,8 +475,10 @@ The state line and charts retain their layout while the operation is active.
 Active and Recent sessions share entity rows and two primary groups for human-started
 work and automation.
 Recent lists the newest sessions absent from the active roster.
-The groups stack in a narrow pane and retain a place for a session whose origin is still
-unknown. The section heading supplies current or recent context.
+The columns stack in a narrow pane.
+The right column gives unconfirmed origins their own labeled subsection.
+The section heading supplies current or recent context.
+Top-level sections reuse the Files Overview disclosure controls and start expanded.
 The Sessions table, session header, and child conversations retain explicit
 [state badges](../../../design-system.md#session-state-badges).
 Codex’s native interrupted outcome takes the Interrupted badge.
@@ -477,6 +489,9 @@ The overview Chrome fixture exercises aligned side-by-side groups in a wide pane
 stacked groups in a narrow pane, with every active identity represented once.
 The catalog and interrupted CLI goldens check identity across provider and home, origin
 filters, and whether an interruption survives a cache reload.
+The Session action also opens a large recognized rollout from file metadata.
+Its bounded conversation source controls what it can show, even when the full-file
+projection reaches its separate budget.
 
 ## Testing Strategy
 

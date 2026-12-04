@@ -32,7 +32,8 @@ beside it. Any other folder keeps its Overview.
   was updated in the last two minutes.
   **Recent sessions** shows the newest sessions absent from Active sessions.
   Both lists separate human-started work from subagents, reviews, and other automation.
-  A session stays visible if its origin is still unknown.
+  Sessions with an unconfirmed origin appear under that label in the right column.
+  Section headings use the Files Overview disclosure controls and start expanded.
   On first load the plugin discovers sessions, then reads local records to fill in
   details such as turn counts and status.
   It reuses cached results when the source is unchanged.
@@ -54,6 +55,9 @@ beside it. Any other folder keeps its Overview.
   unknown. A tool call also names its tool, in the color of its family: shell, read,
   edit, search, web, MCP, subagent, or other.
   Events a resumed session copied from the one it continues are marked as replayed.
+  A large recognized session keeps Session and Tail when the full-file preview reaches
+  its budget. Conversation and Events read bounded pages through the session’s own
+  routes.
 - **Compressed Codex rollouts:** the rollouts Codex has compressed with zstd open too.
   Metabrowser reads no zstd, so the page reads the thread’s events from Codex’s own
   history store, and the file has **Session** and **Log** views.
@@ -66,9 +70,15 @@ Session tab with the Log it always had.
 ### Token Speedometer
 
 The Agents page counts completed requests when their responses are recorded.
-The live token chart plots input above zero and output below it, using one token scale.
+The live token chart stacks model colors in aligned time bins.
+Input rises from its zero line and output falls from its own zero line, with a small
+break between them. Each scale grows independently to fit new peaks and stays steady as
+activity slows. The bar interval chooser sets the duration of each bar and the length of
+the live window. The readings alongside the chart are per-minute averages over that
+window. The Model history range chooser controls the charts below independently.
 Models share their colors between the live chart, the transfer diagram, and model
-history. The completed-requests total uses a single color.
+history. A named model appears by itself unless two providers report the same name.
+The completed-requests total uses a single color.
 The laptop and server diagram compares the two directions for the latest recorded
 completion. Circle areas are proportional to the counts within that response, with a
 minimum size for small positive values.
@@ -87,6 +97,7 @@ metab ~ --api '/api/plugin/agents/sessions?agent=claude&sort=size&limit=10' --fo
 metab ~ --api '/api/plugin/agents/session?path=.claude/projects/PROJECT/ID.jsonl' --format json
 metab ~ --api '/api/plugin/agents/records?path=.claude/projects/PROJECT/ID.jsonl&kind=error' --format json
 metab ~ --api '/api/plugin/agents/live' --format json
+metab ~ --api '/api/plugin/agents/usage?range=live&bucket=10s' --format json
 metab ~ --api '/api/plugin/agents/usage?range=15m' --format json
 ```
 

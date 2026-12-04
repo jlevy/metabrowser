@@ -29,8 +29,12 @@ visibility moved by hand:
   and its tool family’s color class.
 - **Overview groups.** Active and Recent paint the same Human-started and Automated
   groups, preserving the route’s order and links.
-  Unknown origins remain visible in a separate group; empty rosters retain the two known
-  groups.
+  Unknown origins remain explicitly unconfirmed within the right column; empty rosters
+  retain the two known groups.
+- **Section disclosures.** Sections start expanded.
+  Collapsing preserves mounted content and its updates while making it inert; reopening
+  shows the updated content.
+  Disposal removes the toggle listener.
 
 ```console
 $ node tests/dom/agents-views-session.js
@@ -314,6 +318,32 @@ $ node tests/dom/agents-views-session.js
     "an unknown kind is neutral": true,
     "a replayed event is marked apart": true
   },
+  "section disclosure": {
+    "opened": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 2,
+      "sameMountedContent": true
+    },
+    "updatedWhileCollapsed": {
+      "expanded": false,
+      "hiddenFromInteraction": true,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    },
+    "reopened": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    },
+    "disposed": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    }
+  },
   "overview groups": {
     "mixed": [
       {
@@ -323,23 +353,20 @@ $ node tests/dom/agents-views-session.js
           "session-3"
         ],
         "links": 2,
-        "empty": false
+        "empty": false,
+        "unconfirmed": []
       },
       {
         "group": "automated",
         "sessions": [
-          "session-0"
-        ],
-        "links": 1,
-        "empty": false
-      },
-      {
-        "group": "unknown",
-        "sessions": [
+          "session-0",
           "session-2"
         ],
-        "links": 1,
-        "empty": false
+        "links": 2,
+        "empty": false,
+        "unconfirmed": [
+          "session-2"
+        ]
       }
     ],
     "empty": [
@@ -347,13 +374,15 @@ $ node tests/dom/agents-views-session.js
         "group": "human",
         "sessions": [],
         "links": 0,
-        "empty": true
+        "empty": true,
+        "unconfirmed": []
       },
       {
         "group": "automated",
         "sessions": [],
         "links": 0,
-        "empty": true
+        "empty": true,
+        "unconfirmed": []
       }
     ],
     "classified": [
@@ -364,7 +393,8 @@ $ node tests/dom/agents-views-session.js
           "session-3"
         ],
         "links": 2,
-        "empty": false
+        "empty": false,
+        "unconfirmed": []
       },
       {
         "group": "automated",
@@ -372,7 +402,8 @@ $ node tests/dom/agents-views-session.js
           "session-0"
         ],
         "links": 1,
-        "empty": false
+        "empty": false,
+        "unconfirmed": []
       }
     ]
   }

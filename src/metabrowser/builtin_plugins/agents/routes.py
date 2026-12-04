@@ -1042,6 +1042,9 @@ def _overview_group(session: SessionSummary | None, summarized: bool) -> str:
 def usage_handler(request: Request) -> dict[str, object]:
     """Metered responses in a trailing time range across the selected homes."""
     period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    live_bucket = _choice(request, "bucket", tuple(usage.LIVE_BUCKETS))
+    if live_bucket is not None and period != "live":
+        raise _bad("bucket", "bucket applies to the live range")
     deadline = time.monotonic() + catalogs.SYNC_TIMEOUT_SECONDS
     scope = _scope(request, wait=False, summaries=period == "live")
     covered: Counter[str] = Counter()
@@ -1083,7 +1086,7 @@ def usage_handler(request: Request) -> dict[str, object]:
             max(0, deadline - time.monotonic()) if _flag(request, "sync") else 0,
         )
         return {"folder": scope.folder, **result}
-    result = usage.reduce_usage(facts, period, scope.now)
+    result = usage.reduce_usage(facts, period, scope.now, live_bucket=live_bucket)
     return {
         "folder": scope.folder,
         **result,

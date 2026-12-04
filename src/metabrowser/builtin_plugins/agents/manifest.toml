@@ -81,6 +81,8 @@ id = "session"
 label = "Session"
 key = "e"
 default = true
+# Session reads bounded native routes; it does not need the full JSONL projection.
+accepts_metadata = true
 container_class = "content-body agents-session-host"
 
 [[view]]

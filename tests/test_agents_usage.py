@@ -53,6 +53,28 @@ def test_revisions_keep_first_completion_and_home_identity() -> None:
     ] == [("different", 50), ("observed", 60)]
 
 
+@pytest.mark.parametrize("choice", usage.LIVE_BUCKETS)
+def test_live_bucket_ignores_its_left_boundary_and_conserves_totals(choice: str) -> None:
+    width = usage.LIVE_BUCKETS[choice]
+    now = 1800.5
+    start = now - width * usage.LIVE_INTERVALS
+    response = usage.Response(now, "codex", "example", 11, 5, None, None, None)
+    observations = [
+        ("home", usage.Observation(str(index), replace(response, at=at)))
+        for index, at in enumerate((start - 0.1, start, start + 0.1, now - width, now, now + 0.1))
+    ]
+    result = usage.reduce_usage(observations, "live", now, live_bucket=choice)
+    assert result["start"] == start
+    assert result["bucket_seconds"] == width
+    buckets = [bucket for row in as_list(result["buckets"]) if (bucket := as_dict(row))]
+    assert [(bucket["start"], bucket["responses"], bucket["input"]) for bucket in buckets] == [
+        (int(start // width) * width, 1, 11),
+        (int(now // width - 1) * width, 1, 11),
+        (int(now // width) * width, 1, 11),
+    ]
+    assert all(len(as_list(bucket["segments"])) == 1 for bucket in buckets)
+
+
 def test_claude_measured_subclasses_and_error_stubs() -> None:
     message: dict[str, object] = {
         "type": "assistant",
@@ -111,6 +133,8 @@ def test_alias_rewrite_and_scope_authorization(
         path.symlink_to(outside)
         assert ok(routes.usage_handler, range="live", folder=".codex")["latest"] is None
         assert call(routes.usage_handler, range="yesterday")[0] == 400
+        assert call(routes.usage_handler, range="live", bucket="2s")[0] == 400
+        assert call(routes.usage_handler, range="6h", bucket="1m")[0] == 400
         assert call(routes.usage_handler, now="nan")[0] == 400
     finally:
         catalog.reset()
