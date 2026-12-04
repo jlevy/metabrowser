@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 22
+version: 24
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -76,6 +76,15 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1069
     at: 2026-12-04T05:50:35.541Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/25a02d2eb705794bbd11a85ae4fa87cb82795eab
+    at: 2026-12-04T06:10:48.465Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47277949389
+    at: 2026-12-04T06:10:48.466Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47276751764
+    at: 2026-12-04T06:10:48.466Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -87,7 +96,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T05:50:35.542Z
+updated_at: 2026-12-04T06:10:48.795Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -107,3 +116,7 @@ exp-147 completed with a performance hold, independently of expected registry me
 Separate attribution run 47268638637 completed at driver c62f5e259c6b211f3fc9a8db3a015f75db966816. Artifact 15809489349 SHA256 8e3311f5ca32ae220eed150d571b9dec8f9a46d7a734445b68f6ee5f8fc513d8; member hashes and three exact wheel hashes verified. Nine startup landings and nine settled landings. Startup TTFB milliseconds: published 0.16.0 31.7/7.1/11.8, prior candidate 8.3/8.6/8.8, current candidate 7.7/7.5/9.4. Control’s 31.7 ms outlier spent 24.4 ms before requestStart, with 5.9 ms in the server. Settled TTFB was 5.6–5.8 ms throughout. The diagnostic used a different hosted CPU and controls browser launch timing, so its results cannot be pooled with exp-147. It found no new candidate-specific shell cost or actionable mechanism. The original release hold stays in effect pending owner disposition.
 
 Release-prep PR #1068 corrected exact head 5fddac8fb168d00b361557fc1d64428b68bd11d8, tree ad152a1670b5989220a256659e5372ee421b41c7. Archived analyzer and JSON are byte-identical text snapshots to preserve preregistered evidence without changing lint rules. Review A1/A2 fixed under mb-uowc and mb-11ih, disposition issuecomment-7401765634, Astra review B 6183532631. Corrected exact CI 47269873318 and full make verify 47269900529. All three guided steps and five anchors validated with installed Metabrowser. Publication is separate from merging the prep record.
+
+Final release-preparation PR #1068 merged as b1dd60bddb4372701800d5d777301b8b78828406 after ordinary CI and full verify passed for its exact tree. Subsequent main's only failure was a link-card Chrome assertion querying optional size on the first hover. Test-only PR #1069 repaired main by verifying first-hover destination and timing, stable visible content through the first metadata response, and file size on later hovers. It passed red-main CI 47276718475 (every interpreter Chrome tier, ci-ok main-red exact head tested=yes) and merged without runtime/build/policy changes. Its resulting tree remains runtime-equivalent to exp-147's exact 65ea80cf3 source.
+
+Proposed RELEASE_COMMIT=25a02d2eb705794bbd11a85ae4fa87cb82795eab; tree 2ccff189a2447ff6d58556f1b02e584d722cbdd1. Main push CI 47277949389 passed. Full exact hosted make verify run 47276751764 remains in progress at this entry. All CLI changelog fragments are assembled. Complete notes are the 0.17.0 section of CHANGELOG.md at this commit, exported as .bench/cli-0170-release-smoke/notes-0.17.0.md with repository-relative documentation URLs pinned to the same commit, SHA256 02b54d90cef7000c1e475bc2591a45d61784ebbf539e07a4453bf170cf286699. No tag or package publication has occurred. Wait for the full gate and obtain explicit owner disposition of the startup measurement hold and approval of this exact commit plus complete notes before publishing.
