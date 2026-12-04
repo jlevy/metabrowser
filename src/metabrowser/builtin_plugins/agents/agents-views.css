@@ -172,6 +172,28 @@
   gap: 8px;
 }
 
+/* The shared crawler mark fits beside the label while the status reserves its height. */
+.agents-index-status {
+  position: relative;
+}
+.agents-index-status:where(.index-progress) {
+  display: block;
+  min-block-size: 1lh;
+  padding-inline-start: calc(var(--icon-glyph) + 8px);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.agents-index-status > .index-progress-spinner {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0.5lh;
+  translate: 0 -50%;
+}
+.agents-index-status > .index-progress-text {
+  white-space: inherit;
+}
+
 /* A session's link: the design's Link, in every view that draws one (docs/design-system.md,
    the Link row of The Pull Request Page's chrome table): `--link` at rest and once visited,
    an underline on hover, and the focus ring outside its text, which is its whole box. A title
@@ -534,13 +556,16 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-lanes {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   border: 1px solid var(--border);
   background: var(--agent-log-surface);
   border-radius: var(--radius-document);
 }
 .agents-meter-lane {
-  --meter-ink: var(--mb-distribution-color);
+  --meter-ink: var(--mb-distribution-other);
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
   padding: 9px clamp(6px, 1.5cqi, 16px) 7px;
   min-inline-size: 0;
 }
@@ -556,7 +581,17 @@ th[aria-sort="descending"] .agents-sort::after {
   margin-block: 4px 8px;
   font-variant-numeric: var(--tabular-numerals);
 }
+.agents-meter-lane > .agents-meter-reading {
+  display: flex;
+  align-items: baseline;
+  align-self: end;
+  gap: 4px;
+}
 .agents-meter-reading strong {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--page-title-font-size);
   line-height: 1;
   font-weight: var(--weight-bold);
@@ -569,6 +604,45 @@ th[aria-sort="descending"] .agents-sort::after {
 .agents-meter-reading span {
   white-space: nowrap;
 }
+.agents-meter-token-readings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+.agents-meter-token-readings .agents-meter-reading {
+  display: grid;
+  align-items: baseline;
+}
+.agents-meter-chart {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr);
+  gap: 6px;
+  min-inline-size: 0;
+}
+.agents-meter-ruler {
+  position: relative;
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-ruler > span {
+  position: absolute;
+  inset-inline: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-meter-ruler > :first-child {
+  inset-block-start: 0;
+}
+.agents-meter-ruler > :last-child {
+  inset-block-end: 0;
+}
+.agents-meter-ruler > .agents-meter-ruler-zero {
+  inset-block-start: 50%;
+  translate: 0 -50%;
+}
 .agents-meter-plot {
   display: flex;
   align-items: stretch;
@@ -577,12 +651,56 @@ th[aria-sort="descending"] .agents-sort::after {
   background: var(--mb-distribution-track);
   border-block-end: 1px solid var(--border);
 }
+.agents-meter-lanes .agents-meter-plot {
+  /* A full-height requests plot beside two equal token directions, at every reading. */
+  block-size: calc(4 * var(--icon-btn-size));
+}
+.agents-meter-token-plot {
+  position: relative;
+}
+.agents-meter-zero {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  border-block-start: 1px solid var(--muted);
+  pointer-events: none;
+}
+.agents-meter-half {
+  position: relative;
+  display: flex;
+  align-items: end;
+  min-block-size: 0;
+  overflow: hidden;
+}
+.agents-meter-half[data-metric="output"] {
+  align-items: start;
+}
+/* The fractional fill retains its measured extent. A separate neutral hairline only
+   signals a nonzero amount below one display pixel; its tooltip names that distinction. */
+.agents-meter-half[data-subpixel]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 2px;
+  block-size: 1px;
+  background: var(--mb-distribution-other);
+  pointer-events: none;
+}
+.agents-meter-half[data-metric="output"][data-subpixel]::after {
+  inset-block-start: 2px;
+  inset-block-end: auto;
+}
 .agents-meter-bin {
   flex: 1 1 0;
   min-inline-size: 0;
   position: relative;
   display: flex;
   align-items: end;
+}
+:where(.agents-meter-token-plot) > .agents-meter-bin {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
 }
 .agents-meter-bin[data-current] {
   background: color-mix(in oklab, var(--meter-ink) 14%, transparent);
@@ -592,14 +710,14 @@ th[aria-sort="descending"] .agents-sort::after {
   flex-flow: column-reverse;
   inline-size: 100%;
 }
-.agents-meter-bin[data-parts]:not([data-parts=""]) .agents-meter-fill {
-  min-block-size: 1px;
+.agents-meter-fill:where([data-metric="output"]) {
+  flex-direction: column;
 }
 .agents-meter-segment {
   flex-basis: 0;
   min-block-size: 0;
   position: relative;
-  background: var(--meter-ink);
+  background: var(--mb-distribution-color);
 }
 .agents-meter-segment + .agents-meter-segment::after {
   content: "";
@@ -608,6 +726,9 @@ th[aria-sort="descending"] .agents-sort::after {
   block-size: min(var(--mb-distribution-segment-gap), 35%);
   background: var(--mb-distribution-track);
 }
+.agents-meter-half[data-metric="output"] .agents-meter-segment + .agents-meter-segment::after {
+  inset: 0 0 auto;
+}
 .agents-meter-bin:hover .agents-meter-fill {
   filter: brightness(var(--viz-bar-hover-ink));
 }
@@ -615,6 +736,11 @@ th[aria-sort="descending"] .agents-sort::after {
   font-size: var(--ui-small-font-size);
   margin-block-start: 3px;
   font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-lanes .agents-meter-scale {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agents-meter-latest {
   display: grid;
@@ -629,19 +755,26 @@ th[aria-sort="descending"] .agents-sort::after {
   justify-items: center;
   align-items: center;
   flex: none;
-  inline-size: 32px;
+  inline-size: calc(2 * var(--icon-btn-size) + 2px);
+  gap: 2px;
   color: var(--muted);
 }
 .agents-meter-flow svg {
-  inline-size: var(--icon-glyph);
-  block-size: var(--icon-glyph);
+  /* These devices form the diagram rather than accompanying a text label. */
+  inline-size: calc(1.5 * var(--icon-glyph));
+  block-size: calc(1.5 * var(--icon-glyph));
 }
 .agents-flow-arrows {
   display: flex;
   gap: 2px;
-  line-height: 1.1;
+  font-size: var(--body-font-size);
+  line-height: var(--icon-btn-size);
 }
 .agents-flow-arrows > span {
+  --agents-flow-marker-size: calc(var(--icon-glyph) * var(--agents-flow-scale, 0));
+  position: relative;
+  inline-size: var(--icon-btn-size);
+  block-size: var(--icon-btn-size);
   color: var(--mb-distribution-color);
 }
 .agents-meter-packet {
@@ -768,6 +901,17 @@ th[aria-sort="descending"] .agents-sort::after {
   grid-column: 1 / -1;
 }
 @container (max-width: 560px) {
+  .agents-meter-lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agents-meter-lane {
+    grid-row: auto;
+    grid-template-rows: auto auto auto auto;
+  }
+  .agents-meter-lane + .agents-meter-lane {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
   .agents-meter-latest {
     grid-template-columns: max-content minmax(0, 1fr);
   }
@@ -810,63 +954,44 @@ th[aria-sort="descending"] .agents-sort::after {
   .agents-history-plots {
     grid-template-columns: minmax(0, 1fr);
   }
-  .agents-meter-lanes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .agents-meter-lane {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 10px;
-    align-items: center;
-  }
-  /* A large reading can wrap its lane heading. Give that row and the
-     source disclosure the same two-line space before the meter fills. */
-  .agents-meter-lane .section-heading {
-    min-block-size: 2lh;
-    align-content: center;
-  }
+  /* Keep the source disclosure's two-line space before the meter fills. */
   .agents-meter-coverage summary {
     min-block-size: 2lh;
-  }
-  .agents-meter-lane + .agents-meter-lane {
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--border);
-  }
-  .agents-meter-reading {
-    grid-column: 2;
-    grid-row: 1;
-    margin: 0;
-  }
-  .agents-meter-plot {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin-block-start: 4px;
-  }
-  .agents-meter-scale {
-    grid-column: 1 / -1;
   }
 }
 .agents-meter-head .agents-heading {
   border: 0;
   padding: 0;
 }
-.agents-flow-arrows > span {
-  position: relative;
-}
+.agents-flow-arrows > span::before,
 .agents-flow-arrows i {
   position: absolute;
-  inset-block-start: 50%;
-  inline-size: 3px;
-  block-size: 3px;
+  inset-block-start: calc((100% - var(--agents-flow-marker-size)) / 2);
+  inline-size: var(--agents-flow-marker-size);
+  block-size: var(--agents-flow-marker-size);
   border-radius: var(--radius-circle);
   background: currentColor;
+  pointer-events: none;
+}
+.agents-flow-arrows > span::before {
+  content: "";
+}
+.agents-flow-arrows i {
   opacity: 0;
 }
-.agents-flow-arrows > :first-child i {
-  inset-inline-end: 100%;
+.agents-flow-arrows > :first-child {
+  text-align: end;
 }
+.agents-flow-arrows > :last-child {
+  text-align: start;
+}
+.agents-flow-arrows > :first-child::before,
+.agents-flow-arrows > :first-child i {
+  inset-inline-start: calc((var(--icon-glyph) - var(--agents-flow-marker-size)) / 2);
+}
+.agents-flow-arrows > :last-child::before,
 .agents-flow-arrows > :last-child i {
-  inset-inline-start: 100%;
+  inset-inline-end: calc((var(--icon-glyph) - var(--agents-flow-marker-size)) / 2);
 }
 .agents-meter-fill {
   transition: height 240ms ease-out;
