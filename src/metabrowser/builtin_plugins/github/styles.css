@@ -2175,7 +2175,7 @@
   --reading-region-measure: calc(var(--doc-measure) + 2 * var(--github-pull-text-inset));
   margin-block-end: 1rem;
 }
-.github-pull-guide-introduction,
+.github-pull-guide-description-slot,
 .github-pull-guide-pager {
   --reading-region-measure: var(--github-pull-reading-width);
 }

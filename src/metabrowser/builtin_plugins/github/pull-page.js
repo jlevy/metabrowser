@@ -9815,7 +9815,7 @@ export function mountPullPage(container, ctx, mb) {
     // The description shows with the guide's first answer, as its overview.
     const introduction = h(
       "div",
-      { class: "github-pull-guide-introduction page-reading-region", hidden: "" },
+      { class: "github-pull-guide-description-slot page-reading-region", hidden: "" },
       [],
     );
     const host = h(
