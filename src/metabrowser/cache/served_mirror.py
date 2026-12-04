@@ -321,6 +321,7 @@ class StoreMirror:
             last_outcome_at=operation.at,
             record_stamp=stamp,
             shallow=self._has_boundary(),
+            default_ref=state.default_remote_ref,
         )
 
     async def ref_tip(self, ref: str) -> str | None:

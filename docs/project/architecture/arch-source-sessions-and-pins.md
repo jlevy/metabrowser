@@ -389,13 +389,22 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   ([File Watches](arch-live-delivery.md#file-watches)). The listing groups primary and
   known default branches first and sorts each group by committer date, newest first,
   then by name. Tags use the same date and name ordering.
-  The memo keys the answer on the checkout’s ref state and the branch `HEAD` is on, as a
-  mirror’s is on its store’s. Each row has its commit and `committed_at`, the committer
-  date a row’s age is read from: a tag’s is its commit’s, by `for-each-ref`’s
-  `*committerdate`, in the same one process.
+  Each row has its commit and `committed_at`. For a tag, `for-each-ref` reads the
+  committer date of the commit it names.
   The page shortens the commit as every line names one (`shortCommit` in
   `static/formatters.js`), and keeps the folder’s `name` whole at the end of its
   `location`.
+- **Consistent ref reads.** `observed_answer` in `git/route_memo.py` admits a listing to
+  the memo only after the read validates the same observation on both sides.
+  Checkout and mirror listings use that boundary to keep the rows, checked-out commit,
+  recorded default branch and fetch state together.
+  The Git ref fingerprints and the store record stamp identify changes independently of
+  the displayed fetch time.
+  A repository whose refs cannot be fingerprinted can still answer without a memo entry.
+  If the read crosses a change after the bounded retry, the route returns
+  `source_refs_moved` with a retry hint.
+  The chooser keeps its previous rows and age and issues another GET under the current
+  request owner.
 - **Showing one.** `POST /api/source/pin` resolves a selection in the checkout’s refs
   with the mirror’s resolver, a branch, then a tag, then a remote-tracking branch, then
   a commit ID, never revision syntax, and `replace_owned_subject` attaches a
@@ -502,9 +511,8 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   still the folder’s. The refs envelope’s `origin` also describes a mirror’s store.
   Its refresh state is part of the refs memo key, so a chooser observes a fetch starting
   and finishing even when no ref moves.
-  Its snapshot brackets default-ref and refs reads.
-  A completion crossing triggers a bounded reread; a further crossing keeps the pre-read
-  age and polling state and is never memoized.
+  The listing uses the same observation for the recorded default branch and last
+  successful fetch. A read that crosses a change follows the retry contract above.
   Entering either origin-backed list requests a background fetch with
   `POST /api/source/refresh` and `{"for": "refs"}`; the controller shares a pending
   request and explicitly joins running work on a later visit, promoting quiet work.

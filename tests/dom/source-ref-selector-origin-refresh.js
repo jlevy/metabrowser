@@ -239,6 +239,23 @@ async function run() {
     observing.observe("recovered").paint.origin.operation === null,
     "successful recovery still showed failed",
   );
+  const coherent = observer.snapshot().listing;
+  const crossed = observer.reread();
+  await observing.answer({ status: 503, body: { code: "source_refs_moved", retry_after_s: 1 } });
+  await crossed;
+  assert(observer.snapshot().listing === coherent, "an unsettled read replaced a complete listing");
+  assert(
+    observer.snapshot().originError === null,
+    "a read collision was reported as fetch failure",
+  );
+  observing.observe("coherent listing retained");
+  await observing.fireTimer(1000);
+  assert(
+    JSON.stringify(observing.observe("retry the read").requests) ===
+      JSON.stringify(["GET /api/source/refs?kind=remote"]),
+    "a read collision sent anything other than a new read",
+  );
+  await observing.answer(answers.remotes_fetched);
   const unconfirmed = observer.fetchOrigin({ refs: true });
   await observing.fail();
   await unconfirmed;

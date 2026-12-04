@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from metabrowser.cache.urls import GitSource
     from metabrowser.git.process import GitLocation
     from metabrowser.git.tree_source import GitRevisionSubject
+    from metabrowser.mirror_refresh import RecordedFreshness
 
 log = logging.getLogger(__name__)
 
@@ -427,8 +428,8 @@ class CheckoutStore:
 
         return self._refs_location
 
-    def state(self) -> OriginStore | None:
-        """The store's state for a page, from memory; ``None`` for a checkout that keeps none."""
+    def state(self, *, record: RecordedFreshness | None = None) -> OriginStore | None:
+        """The store's state, optionally using a record captured by the caller."""
 
         origin = self._origin
         if self._opened and origin is None:
@@ -436,7 +437,7 @@ class CheckoutStore:
         address = origin.address if origin is not None else None
         session = self.session
         if session is not None:
-            fields = session.store_fields()
+            fields = session.store_fields(record=record)
             return OriginStore(
                 state="ready",
                 reason=None,

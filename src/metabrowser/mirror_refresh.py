@@ -380,8 +380,8 @@ class RecordedFreshness:
     ``record_stamp`` identifies the record file as read -- its inode and nanosecond
     modification time, both new on every atomic rewrite -- so a caller can tell a
     rewrite apart from a record written earlier in the same second; ``None`` when the
-    mirror cannot say. ``shallow`` is whether the store has a shallow boundary, which for
-    an overlay moves with the checkout.
+    mirror cannot say. ``default_ref`` comes from the same record. ``shallow`` is
+    whether the store has a shallow boundary, which for an overlay moves with the checkout.
     """
 
     last_fetch_at: str | None
@@ -390,6 +390,7 @@ class RecordedFreshness:
     last_outcome_at: str | None
     record_stamp: tuple[int, int] | None = None
     shallow: bool = False
+    default_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1358,8 +1359,8 @@ class StoreSession:
 
         return self._recorded.shallow
 
-    def last_fetch_at(self) -> str | None:
-        recorded = self._recorded.last_fetch_at
+    def last_fetch_at(self, record: RecordedFreshness | None = None) -> str | None:
+        recorded = (self._recorded if record is None else record).last_fetch_at
         if self._last_success_at is None:
             return recorded
         if recorded is None:
@@ -1371,12 +1372,12 @@ class StoreSession:
 
         return self._mirror_stale(now or _now_utc())
 
-    def store_fields(self) -> StoreFields:
-        """What status reports of the store alone, whatever is served: from memory."""
+    def store_fields(self, *, record: RecordedFreshness | None = None) -> StoreFields:
+        """Report live work and the last result from memory or a caller's captured record."""
 
         return {
-            "last_fetch_at": self.last_fetch_at(),
-            "last_outcome": self._last_outcome(),
+            "last_fetch_at": self.last_fetch_at(record),
+            "last_outcome": self._last_outcome(record),
             "refreshing": self.refreshing(),
             "refresh_quiet": self._refresh_quiet(),
         }
@@ -1409,7 +1410,7 @@ class StoreSession:
     def _elsewhere_key(self) -> str:
         return f"{self.mirror.key}:elsewhere"
 
-    def _last_outcome(self) -> LastOutcome | None:
+    def _last_outcome(self, record: RecordedFreshness | None = None) -> LastOutcome | None:
         """The newer of this process's last refresh and the store's recorded operation.
 
         Another process's refresh writes the record after this one reported that it was
@@ -1419,7 +1420,7 @@ class StoreSession:
         from before it, such as the acquisition a moment earlier, does not hide it.
         """
 
-        recorded = self._recorded
+        recorded = self._recorded if record is None else record
         from_record: LastOutcome | None = None
         if (
             recorded.last_operation is not None

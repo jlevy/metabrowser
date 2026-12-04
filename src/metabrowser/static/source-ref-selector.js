@@ -902,8 +902,36 @@
       }
     }
 
-    /** Ask again after PULLS_POLL_MS while the server fills its pull requests, or fetches
-     * the store a checkout's origin is listed from. */
+    /** @param {number} ticket @param {MetabrowserSourceListKind} kind @param {string} query */
+    function ownsRead(ticket, kind, query) {
+      return (
+        !disposed &&
+        state.open &&
+        ticket === requested &&
+        kind === state.kind &&
+        query === state.query
+      );
+    }
+
+    /**
+     * @param {boolean} quiet
+     * @param {boolean} filesCovered
+     * @param {number} delayMs
+     * @param {string | undefined} retryQuery A retry belongs to the query that requested it.
+     */
+    function scheduleRead(quiet, filesCovered, delayMs, retryQuery) {
+      const ticket = requested;
+      const { kind } = state;
+      pullsTimer = deps.schedule(() => {
+        if (!ownsRead(ticket, kind, retryQuery ?? state.query)) {
+          return;
+        }
+        pullsTimer = null;
+        void load(quiet, filesCovered);
+      }, delayMs);
+    }
+
+    /** Ask again after PULLS_POLL_MS while the server fills its pull requests or fetches refs. */
     function watchPulls() {
       clearPullsTimer();
       const filling =
@@ -912,10 +940,7 @@
       if (disposed || !state.open || !filling) {
         return;
       }
-      pullsTimer = deps.schedule(() => {
-        pullsTimer = null;
-        void load(true);
-      }, PULLS_POLL_MS);
+      scheduleRead(true, false, PULLS_POLL_MS, undefined);
     }
 
     /**
@@ -957,6 +982,8 @@
       /** @type {string | null} */
       let error = null;
       let gone = false;
+      /** @type {number | null} */
+      let retryMs = null;
       try {
         const response = await deps.request(
           "GET",
@@ -964,11 +991,17 @@
           undefined,
           controller.signal,
         );
-        const refusal = /** @type {{code?: unknown, error?: unknown} | null} */ (
+        const refusal = /** @type {{code?: unknown, retry_after_s?: unknown} | null} */ (
           response.body !== null && typeof response.body === "object" ? response.body : null
         );
         if (response.status === 200 && isListing(response.body)) {
           listing = response.body;
+        } else if (response.status === 503 && refusal?.code === "source_refs_moved") {
+          const seconds = refusal.retry_after_s;
+          retryMs =
+            typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+              ? seconds * 1000
+              : PULLS_POLL_MS;
         } else if (checkout && refusal?.code === "unsupported_for_subject") {
           // The server drew the row for a folder holding a `.git`, and Git does not take
           // that folder for a repository's root: there is nothing to choose among, so
@@ -987,13 +1020,19 @@
       } catch {
         error = "The server did not answer.";
       }
-      if (disposed || ticket !== requested) {
+      if (!ownsRead(ticket, asked.kind, asked.query)) {
         return;
       }
       inflight = null;
+      if (retryMs !== null) {
+        // Keep the last complete observation. A read collision authorizes another
+        // read, never an origin fetch or a replacement for the rows and age.
+        scheduleRead(quiet, filesCovered, retryMs, asked.query);
+        return;
+      }
       if (quiet) {
-        // A refusal, or an answer for a list the reader has since left, leaves the rows.
-        if (listing === null || asked.kind !== state.kind || asked.query !== state.query) {
+        // A refusal leaves the rows.
+        if (listing === null) {
           if (
             error !== null &&
             (state.originRequesting || state.listing?.origin?.refreshing) &&

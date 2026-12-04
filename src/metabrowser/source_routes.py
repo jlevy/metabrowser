@@ -76,7 +76,8 @@ from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
 from metabrowser.git.ref_state import ref_state
 from metabrowser.git.repo import forget_repo_info, repo_info
-from metabrowser.git.route_memo import keep_body, kept_answer
+from metabrowser.git.route_memo import observed_answer
+from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.mirror_refresh import (
     UNSERVED_FRESHNESS,
@@ -84,10 +85,12 @@ from metabrowser.mirror_refresh import (
     LastOutcome,
     MirrorRef,
     MirrorSession,
+    RecordedFreshness,
     RefKind,
     SelectionError,
     SelectionPendingError,
     SelectionState,
+    StoreSession,
     mirror_session,
 )
 from metabrowser.paths_safe import _safe_path  # pyright: ignore[reportPrivateUsage]
@@ -533,9 +536,10 @@ def source_refs(
     )
 
 
-async def _refs_answer_key(
+def _refs_answer_key(
     location: GitLocation,
     *,
+    state: str | None,
     kind: RefKind,
     query: str,
     subject: GitRevisionSubject | None,
@@ -560,7 +564,6 @@ async def _refs_answer_key(
     (``MAX_REF_ENTRIES``).
     """
 
-    state = await ref_state(location)
     if state is None:
         return None
     return (
@@ -576,34 +579,6 @@ async def _refs_answer_key(
     )
 
 
-async def _with_origin_state(
-    key: tuple[str, ...] | None,
-    store: CheckoutStore | None,
-    checkout: CheckoutRevisions,
-    *,
-    kind: RefKind,
-    origin: OriginStore | None,
-) -> tuple[str, ...] | None:
-    """A checkout's listing key with what its origin's store adds to the answer.
-
-    The store's state as the envelope reports it, and, for a list that reads the store's
-    refs, their state (:func:`~metabrowser.git.ref_state.ref_state`), which another
-    process's fetch changes too. ``None``, to keep nothing, when that state cannot be
-    named.
-    """
-
-    if key is None or origin is None:
-        return key
-    refs = ""
-    location = store.refs_location() if store is not None else None
-    if kind != "branch" and checkout.origin is not None and location is not None:
-        state = await ref_state(location)
-        if state is None:
-            return None
-        refs = state
-    return (*key, json.dumps(origin, sort_keys=True, separators=(",", ":")), refs)
-
-
 def _encoded_refs(
     listed: tuple[MirrorRef, ...],
     subject: GitRevisionSubject | None,
@@ -614,7 +589,7 @@ def _encoded_refs(
     pulls: RefPulls | None,
     origin: OriginStore | None = None,
 ) -> bytes:
-    """The listing's body, as :func:`keep_body` keeps it, filtered and encoded.
+    """The listing's filtered and encoded body for the Git memo.
 
     Run off the event loop: its cost grows with every ref the namespace holds, which only
     Git's output cap bounds. Measured 2026-11-19 at a load average of about 20, filtering
@@ -633,10 +608,10 @@ def _encoded_refs(
     return bytes(JSONResponse(dict(page)).body)
 
 
-def _mirror_origin_state(source: MirrorSession) -> OriginStore:
+def _mirror_origin_state(source: MirrorSession, record: RecordedFreshness | None) -> OriginStore:
     """The mirror's fetch state, in the same envelope as a checkout's origin store."""
 
-    fields = source.store_fields()
+    fields = source.store_fields(record=record)
     return OriginStore(
         state="ready",
         reason=None,
@@ -648,6 +623,120 @@ def _mirror_origin_state(source: MirrorSession) -> OriginStore:
         last_outcome=fields["last_outcome"],
         refreshing=fields["refreshing"],
     )
+
+
+async def _ref_origin_record(session: StoreSession) -> RecordedFreshness | None:
+    from metabrowser.cache.atomic import RecordError
+
+    try:
+        return await session.mirror.recorded_freshness()
+    except (GitError, RecordError, PrivateStorageError, OSError):
+        # A missing store record cannot qualify a memo entry. The Git rows can
+        # still be read, just as when no default branch is recorded.
+        return None
+
+
+class _RefObservation(NamedTuple):
+    """The inputs a body depicts, captured alongside the version of its Git refs."""
+
+    key: tuple[str, ...] | None
+    marked_ref: str | None
+    working_tree: WorkingTree | None
+    origin: OriginStore | None
+    record: RecordedFreshness | None
+    store_key: str | None
+    ref_versions: tuple[str | None, ...]
+
+    def memo_key(self) -> tuple[str, ...] | None:
+        if self.key is None:
+            return None
+        return (
+            *self.key,
+            json.dumps(self.working_tree, sort_keys=True, separators=(",", ":")),
+            json.dumps(self.origin, sort_keys=True, separators=(",", ":")),
+            repr(self.record.record_stamp if self.record is not None else None),
+            self.store_key or "",
+        )
+
+
+async def _observe_checkout_refs(
+    source: CheckoutRevisions,
+    store: CheckoutStore | None,
+    *,
+    kind: RefKind,
+    query: str,
+    subject: GitRevisionSubject | None,
+    pulls: RefPulls | None,
+) -> _RefObservation:
+    location = GitLocation.filesystem(source.root)
+    local_version = await ref_state(location)
+    session = source.origin
+    store_location = store.refs_location() if store is not None and kind != "branch" else None
+    origin_version = await ref_state(store_location) if store_location is not None else None
+    record = await _ref_origin_record(session) if session is not None else None
+    origin = (
+        store.state(record=record if store.session is session else None)
+        if store is not None
+        else None
+    )
+    marked_ref = record.default_ref if kind == "branch" and record is not None else None
+    context, _info = await repo_info(source.root)
+    tip = await asyncio.to_thread(checked_out_head, source.root)
+    if context is not None and tip is not None and _moved(tip, context.head):
+        forget_repo_info(source.root)
+        context, _info = await repo_info(source.root)
+    head_ref = context.head["ref"] if context is not None else None
+    key = _refs_answer_key(
+        location,
+        state=local_version,
+        kind=kind,
+        query=query,
+        subject=subject,
+        marked_ref=head_ref,
+        pulls=pulls,
+    )
+    if key is not None:
+        if session is not None and (
+            record is None or (kind != "branch" and origin_version is None)
+        ):
+            key = None
+        else:
+            key = (*key, marked_ref or "", origin_version or "")
+    tree = _working_tree(source, subject, context.head, tip) if context is not None else None
+    return _RefObservation(
+        key,
+        marked_ref,
+        tree,
+        origin,
+        record,
+        session.mirror.key if session is not None else None,
+        (local_version, origin_version),
+    )
+
+
+async def _observe_mirror_refs(
+    source: MirrorSession,
+    subject: GitRevisionSubject,
+    *,
+    kind: RefKind,
+    query: str,
+    pulls: RefPulls | None,
+) -> _RefObservation:
+    location = GitLocation.revision(subject.command_target, subject.commit_oid)
+    version = await ref_state(location)
+    record = await _ref_origin_record(source)
+    origin = _mirror_origin_state(source, record)
+    marked_ref = record.default_ref if kind == "branch" and record is not None else None
+    key = _refs_answer_key(
+        location,
+        state=version if record is not None else None,
+        kind=kind,
+        query=query,
+        subject=subject,
+        marked_ref=marked_ref,
+        pulls=pulls,
+    )
+    return _RefObservation(key, marked_ref, None, origin, record, source.mirror.key, (version,))
 
 
 def _moved(tip: CheckedOutHead, head: GitHead) -> bool:
@@ -759,91 +848,43 @@ async def api_source_refs(request: Request) -> Response:
             # that fails to read its cache shows none, and logs why, rather than fail the
             # list of branches the reader came to choose from (mb-tjbm review A10).
             log.warning("the pull requests of the refs could not be read: %s", exc)
-    working_tree: WorkingTree | None = None
-    origin: OriginStore | None = None
-    try:
+    store = checkout_store(request.app) if of_checkout else None
+
+    async def observe() -> _RefObservation:
         if isinstance(source, CheckoutRevisions):
-            # HEAD as the listing will read it (`_repository`), and the key names it.
-            # An identity kept from before a `git checkout` would list the branch left
-            # as the one checked out, so one the checkout's files contradict is dropped.
-            context, _info = await repo_info(source.root)
-            tip = await asyncio.to_thread(checked_out_head, source.root)
-            if context is not None and tip is not None and _moved(tip, context.head):
-                forget_repo_info(source.root)
-                context, _info = await repo_info(source.root)
-            head_ref = context.head["ref"] if context is not None else None
-            key = await _refs_answer_key(
-                GitLocation.filesystem(source.root),
-                kind=kind,
-                query=query,
-                subject=subject,
-                marked_ref=head_ref,
-                pulls=pulls,
+            return await _observe_checkout_refs(
+                source, store, kind=kind, query=query, subject=subject, pulls=pulls
             )
-            # The store of the checkout's origin: its state is part of the answer, and
-            # once it lists the origin's refs, so is the state of its own refs.
-            store = checkout_store(request.app)
-            if store is not None:
-                await store.ensure_open()
-            origin = store.state() if store is not None else None
-            key = await _with_origin_state(key, store, source, kind=kind, origin=origin)
-            origin_default_ref = None
-            if kind == "branch" and (session := source.origin) is not None:
-                origin_default_ref = await session.mirror.default_ref()
-                if key is not None:
-                    key = (*key, origin_default_ref or "")
-            kept = kept_answer(request, key) if store is None or store.state() == origin else None
-            if kept is not None:
-                return kept
-            # One reading of the repository answers both: its HEAD and its refs.
-            head, listed = await source.list_refs(kind, origin_default_ref=origin_default_ref)
-            if head != head_ref:
-                # HEAD was read again between the key and the listing: keep nothing.
-                key = None
-            if store is not None and (latest_origin := store.state()) != origin:
-                # A completed fetch can make the first Git read older than the new
-                # success timestamp. Reread once under that state before naming it.
-                origin = latest_origin
-                key = None
-                if kind != "branch":
-                    head, listed = await source.list_refs(kind)
-                    if origin is not None and store.state() != origin:
-                        # A second crossing stays bounded and keeps polling. Its rows
-                        # may precede completion, so retain their pre-read age.
-                        origin = origin.copy()
-                        origin["refreshing"] = True
-            # A listing was read, so Git took the root for a repository's: `context` is one.
-            if context is not None:
-                working_tree = _working_tree(source, subject, context.head, tip)
+        # The switchable mirror serves a pin.
+        return await _observe_mirror_refs(
+            source, cast("GitRevisionSubject", subject), kind=kind, query=query, pulls=pulls
+        )
+
+    async def read(observation: _RefObservation) -> bytes | None:
+        if isinstance(source, CheckoutRevisions):
+            head, listed = await source.list_refs(kind, origin_default_ref=observation.marked_ref)
+            tree = observation.working_tree
+            if tree is not None and head != tree["head"]:
+                return None
         else:
-            # A mirror is the source only while it serves a pin (`_switchable`).
-            pin = cast("GitRevisionSubject", subject)
-            # Bracket the default-ref read too: it is part of the fetched listing.
-            origin = _mirror_origin_state(source)
-            default_ref = await source.mirror.default_ref() if kind == "branch" else None
-            key = await _refs_answer_key(
-                GitLocation.revision(pin.command_target, pin.commit_oid),
-                kind=kind,
-                query=query,
-                subject=pin,
-                marked_ref=default_ref,
-                pulls=pulls,
-            )
-            if key is not None:
-                key = (*key, json.dumps(origin, sort_keys=True, separators=(",", ":")))
-            # A completion during default-ref/key reads invalidates their memo lookup.
-            kept = kept_answer(request, key) if _mirror_origin_state(source) == origin else None
-            if kept is not None:
-                return kept
-            listed = await source.mirror.list_refs(kind, default_ref=default_ref)
-            if (latest_origin := _mirror_origin_state(source)) != origin:
-                origin = latest_origin
-                key = None
-                default_ref = await source.mirror.default_ref() if kind == "branch" else None
-                listed = await source.mirror.list_refs(kind, default_ref=default_ref)
-                if _mirror_origin_state(source) != origin:
-                    origin = origin.copy()
-                    origin["refreshing"] = True
+            listed = await source.mirror.list_refs(kind, default_ref=observation.marked_ref)
+        return await asyncio.to_thread(
+            _encoded_refs,
+            listed,
+            subject,
+            kind=kind,
+            query=query,
+            working_tree=observation.working_tree,
+            pulls=pulls,
+            origin=observation.origin,
+        )
+
+    try:
+        if store is not None:
+            await store.ensure_open()
+        answer = await observed_answer(
+            request, observe=observe, key_for=_RefObservation.memo_key, read=read
+        )
     except UnsupportedSourceCapabilityError as exc:
         # Git does not take the served root for a repository's root.
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
@@ -855,17 +896,20 @@ async def api_source_refs(request: Request) -> Response:
         log.warning("listing the refs failed: %s", exc)
         where = "checkout" if isinstance(source, CheckoutRevisions) else "mirror"
         return _error(f"the {where}'s refs could not be listed", exc.code, exc.http_status)
-    body = await asyncio.to_thread(
-        _encoded_refs,
-        listed,
-        subject,
-        kind=kind,
-        query=query,
-        working_tree=working_tree,
-        pulls=pulls,
-        origin=origin,
+    if answer is not None:
+        return answer
+    # The smallest whole-second Retry-After lets the next read pass the burst
+    # that exhausted the server-side attempts.
+    retry_after = 1
+    return JSONResponse(
+        {
+            "error": "Git refs changed while they were being read.",
+            "code": "source_refs_moved",
+            "retry_after_s": retry_after,
+        },
+        status_code=503,
+        headers={"Retry-After": str(retry_after)},
     )
-    return keep_body(request, key, body)
 
 
 def _served_mirror(request: Request, capability: str) -> MirrorSession:
