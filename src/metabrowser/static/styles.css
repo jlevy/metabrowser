@@ -4413,6 +4413,24 @@ a.tab-btn {
   font-weight: var(--weight-medium);
   box-shadow: inset 0 0 0 1px var(--viz-border-strong);
 }
+/* A labelled toggle's footprint is stable as its pressed state changes. */
+.chip-toggle-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: var(--weight-medium);
+}
+.chip-toggle-icon {
+  display: inline-flex;
+}
+.chip-toggle-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+:is(.chip-toggle, .icon-btn[data-chip-key]):disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 /* ── Multi-select dropdown ───────────────────────────────────────
    A chip trigger over the shared .menu surface, with
    role="menuitemcheckbox" rows. The app had a single-choice .menu and
