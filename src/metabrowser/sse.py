@@ -26,8 +26,8 @@ The endpoint emits standard ``text/event-stream`` frames:
 
 Only files with the ``.jsonl`` extension and below
 ``_LARGE_FILE_BYTES`` are streamable; oversized logs return 413 and
-the client falls back to the polled ``/api/file`` path. The polled
-path still refuses oversized payloads via the same threshold.
+the client falls back to the polled ``/api/file`` path. The file envelope
+may offer a separate bounded Tail view when its decoded projection is unavailable.
 """
 
 from __future__ import annotations

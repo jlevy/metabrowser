@@ -11,7 +11,7 @@ id = "tail"
 label = "Tail"
 key = "l"
 local_file = true
-offer = "metabrowser.builtin_plugins.log_tail.routes:offers_text_tail"
+local_file_exts = [".log", ".out", ".err"]
 render_runtime = "client"
 
 [[view]]
@@ -20,6 +20,7 @@ id = "tail"
 label = "Tail"
 key = "l"
 local_file = true
+accepts_metadata = true
 render_runtime = "client"
 
 [[view]]
@@ -28,6 +29,7 @@ id = "tail"
 label = "Tail"
 key = "l"
 local_file = true
+accepts_metadata = true
 render_runtime = "client"
 
 [[data_hook]]
