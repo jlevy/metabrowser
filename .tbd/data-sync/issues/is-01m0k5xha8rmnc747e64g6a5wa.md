@@ -5,15 +5,16 @@ title: "Replace INVENTORY_MAX_FILES = 500_000: no silent truncation at any size"
 kind: task
 status: open
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 labels: []
 dependencies: []
 parent_id: is-01m0k5wh7jgr0dgs5y78kwwke1
 child_order_hints:
   - is-01m9155exbr0cp3ytske59kk3t
+  - is-01m915x93mjgqbnjqkmpgchcer
 created_at: 2026-08-21T22:09:00.232Z
-updated_at: 2026-12-04T18:30:47.978Z
+updated_at: 2026-12-04T18:43:48.466Z
 ---
 A million-file folder is not slow today, it is absent: the walker reports status=truncated files=500000 and half the corpus never appears. INVENTORY_MAX_FILES = 500_000 lives in src/metabrowser/settings.py, surfaced through walker.py as DEFAULT_MAX_FILES.
 
