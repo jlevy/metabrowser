@@ -61,6 +61,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/agents/session` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
 | `/api/plugin/agents/records` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
 | `/api/plugin/agents/live` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
+| `/api/plugin/log-tail/records` | covered | `--api` | `cli-api-log-tail.tryscript.md` |
 | `/api/plugin/binary/chunk` | covered | `--api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/diff/document` | covered | `--api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/diff/children` | covered | `--api` | `cli-api-plugins.tryscript.md`, `cli-api-diff-no-hunks.tryscript.md` |
@@ -363,6 +364,8 @@ interaction session and fails when a named function did not execute.
 | `agents.session-list-filters` | data | `/api/plugin/agents/sessions` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&agent=claude&origin=subagent&sort=size'` | `cli-api-agents-catalog.tryscript.md` |
 | `agents.session-list-paging` | data | `/api/plugin/agents/sessions` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2&offset=2'` | `cli-api-agents-catalog.tryscript.md` |
 | `agents.session-list-default` | data | `/api/plugin/agents/sessions` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation'` | `cli-api-agents-views.tryscript.md` |
+| `log-tail.follow-and-pause` | interaction | `builtin_plugins/log_tail/tail-view.js#mount` | `/api/plugin/log-tail/records` | `node tests/dom/log-tail-session.js` | `cli-ui-log-tail.tryscript.md` |
+| `log-tail.recent-and-resume` | data | `/api/plugin/log-tail/records` | `owned-route` | `metab root --api '/api/plugin/log-tail/records?path=run.log' --format json` | `cli-api-log-tail.tryscript.md` |
 | `agents.live-strip` | data | `/api/plugin/agents/live` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/live?sync=1&now=1800000000'` | `cli-api-agents-sessions.tryscript.md` |
 | `agents.session-header` | data | `/api/plugin/agents/session` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl'` | `cli-api-agents-sessions.tryscript.md` |
 | `agents.session-events` | data | `/api/plugin/agents/records` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&kind=tool-call'` | `cli-api-agents-sessions.tryscript.md` |
