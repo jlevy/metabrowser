@@ -5068,15 +5068,19 @@ async def kpress_static_asset(request: Request) -> Response:
     see :mod:`metabrowser.asset_stamps`.
     """
 
-    stamp_digest, rel = split_stamp(request.path_params.get("path", ""))
+    path = request.path_params.get("path", "")
+    stamp_digest, rel = split_stamp(path)
 
     def read() -> tuple[KPressAsset, bool]:
         asset = kpress_adapter.get_kpress_static_asset(rel)
         return asset, kpress_adapter.kpress_stamp_is_current(stamp_digest, asset.content)
 
     try:
-        with server_timing.phase("read"):
-            asset, current = await asyncio.to_thread(read)
+        if (prepared := kpress_adapter.prepared_browser_stylesheet(path)) is not None:
+            asset, current = prepared, True
+        else:
+            with server_timing.phase("read"):
+                asset, current = await asyncio.to_thread(read)
     except kpress_adapter.KPressAssetNotFoundError:
         return PlainTextResponse(f"not found: {rel}", status_code=404)
 
@@ -5098,7 +5102,7 @@ async def kpress_static_asset(request: Request) -> Response:
         return Response(status_code=304, headers=headers)
     if current:
         # Compressed once under the ETag, which is KPress's hash of these bytes (H115).
-        # KPress reads the file itself, so the read above is still paid on each request.
+        # KPress reads every asset except the installed shell stylesheet prepared at startup.
         return EncodedAssetResponse(
             key=f"kpress:{asset.etag}",
             identity=asset.content,
