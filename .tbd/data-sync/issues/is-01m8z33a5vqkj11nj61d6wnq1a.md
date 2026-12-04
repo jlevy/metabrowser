@@ -5,7 +5,7 @@ title: Implement the native single-file Tail preview
 kind: task
 status: in_progress
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -24,7 +24,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-03T23:16:11.578Z
-updated_at: 2026-12-04T04:25:01.907Z
+updated_at: 2026-12-04T04:31:11.284Z
 started_at: 2026-12-03T23:16:12.273Z
 closed_at: null
 close_reason: null
@@ -35,4 +35,8 @@ Mount Tail for an uncompressed text or JSONL file inside Metabrowser. Page recen
 
 ## Notes
 
-PR #1063 on codex/native-log-tail adds the initial single-file native Tail view. The Codex and Claude fixture preview and focused tests passed. Draft stack 1064 awaits full CI.
+PR #1063 adds single-file Tail as the top layer of formal draft stack 1064. All three layers passed GitHub CI on their pushed heads after independent Astra review. The installed wheel, focused reader and browserless tests, five CLI goldens, lint and both audits passed locally.
+
+In ChatGPT's browser at the pushed Tail head, the synthetic 64 MiB JSONL fixture opened directly in Tail. A new record appeared without reloading. A second record stayed hidden while paused and appeared on resume. Ordinary Codex logs retained their existing Session, Log, Charts and Raw JSON tabs.
+
+Follow-up work is recorded in mb-cugj for folder Tail and mb-df5u for lazy JSONL projection.
