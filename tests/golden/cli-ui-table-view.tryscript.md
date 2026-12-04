@@ -1393,7 +1393,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [],
@@ -1417,7 +1418,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [
@@ -1468,7 +1470,8 @@ $ node tests/dom/table-view-session.js live
     "requests": [],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [
@@ -1505,7 +1508,8 @@ $ node tests/dom/table-view-session.js live
     "requests": [],
     "pill": {
       "label": "Live",
-      "pressed": "false"
+      "pressed": "false",
+      "tooltip": "Paused · 2 changes. Press to resume live updates"
     },
     "offer": null,
     "flashing": [],
@@ -1536,7 +1540,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": "1 new row",
     "flashing": [
@@ -1570,7 +1575,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [
@@ -1657,7 +1663,8 @@ $ node tests/dom/table-view-session.js live
     "notes once live": [],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     }
   },
   "live: a record read again unchanged: not drawn again, the keyboard on its Live control": {
@@ -1667,11 +1674,19 @@ $ node tests/dom/table-view-session.js live
     ],
     "record pane drawn again": false,
     "focus": "the record's Live control",
-    "record pill": "Live"
+    "record pill": {
+      "label": "Live",
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
+    }
   },
   "live: the record's Live control pressed: paused there, a change held back": {
     "requests": [],
-    "record pill": "Live"
+    "record pill": {
+      "label": "Live",
+      "pressed": "false",
+      "tooltip": "Paused · 1 change. Press to resume live updates"
+    }
   },
   "live: the sorted column removed: dropped from the address, with a notice": {
     "requests": [
@@ -1681,7 +1696,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [],
@@ -1713,7 +1729,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "pill": {
       "label": "Live",
-      "pressed": "true"
+      "pressed": "true",
+      "tooltip": "The table follows changes to its file; press to pause it"
     },
     "offer": null,
     "flashing": [],
