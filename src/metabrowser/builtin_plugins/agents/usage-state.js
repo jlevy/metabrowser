@@ -7,16 +7,17 @@ import { RANGES } from "./usage-model.js";
 // with 16 sampled sources took 82–108 ms warm and 252 ms on its first populated read
 // (2026-12-04). Hidden or inactive views do not poll.
 export const USAGE_POLL_MS = 2000;
+export const DEFAULT_HISTORY_RANGE = "15m";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
 /** @param {string} folder
  * @param {ReturnType<typeof import('./poller.js').browserClock>} clock
- * @param {{fetch:(params:{folder:string,range:string,now?:number},signal:AbortSignal)=>Promise<Usage>, history:(usage:Usage)=>Promise<void>,live:(usage:Usage)=>void, following:(pressed:boolean)=>void,chosen:(range:string)=>void,error:(message:string)=>void,historyStatus:(message:string)=>void}} handlers
+ * @param {{fetch:(params:{folder:string,range:string,now?:number},signal:AbortSignal)=>Promise<Usage>, history:(usage:Usage)=>Promise<void>,live:(usage:Usage)=>void, following:(pressed:boolean)=>void,chosen:(range:string)=>void,error:(message:string)=>void,historyStatus:(message:string,reading?:boolean)=>void}} handlers
  */
 export function createUsageState(folder, clock, handlers) {
   let following = true;
   let disposed = false;
-  let range = "live";
+  let range = DEFAULT_HISTORY_RANGE;
   /** @type {Usage|null} */
   let current = null;
   /** @type {AbortController|null} */
@@ -110,7 +111,7 @@ export function createUsageState(folder, clock, handlers) {
     }
     range = selected;
     handlers.chosen(range);
-    handlers.historyStatus("Reading model history…");
+    handlers.historyStatus("Reading model history…", true);
     void loadHistory();
   }
 

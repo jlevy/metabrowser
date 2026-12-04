@@ -45,6 +45,49 @@ async function capture(name) {
   }
 }
 
+const overviewBoxes = `(() => {
+  const home = document.querySelector(".agents-home");
+  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-session-row") || [];
+  return [...elements].map(el => {
+    const r = el.getBoundingClientRect();
+    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), Math.round(r.height)];
+  });
+})()`;
+const layouts = {};
+let pauseRequest;
+chrome.on("Fetch.requestPaused", ({ requestId }) => pauseRequest?.(requestId));
+
+async function delayRequest(pattern) {
+  const held = [];
+  pauseRequest = (requestId) => held.push(requestId);
+  await chrome.send("Fetch.enable", { patterns: [{ urlPattern: pattern }] });
+  return async () => {
+    for (const requestId of held) {
+      await chrome.send("Fetch.continueRequest", { requestId });
+    }
+    await chrome.send("Fetch.disable");
+    pauseRequest = null;
+    assert.ok(held.length, `No request matched ${pattern}`);
+  };
+}
+
+async function inspectRangeLayout(width) {
+  const before = await chrome.evaluate(overviewBoxes);
+  const release = await delayRequest("*/api/plugin/agents/usage?*range=6h*");
+  try {
+    await chrome.evaluate(`${radio("6h")}.click()`);
+    await chrome.waitFor(`${meter}.querySelector('.agents-history-plots[aria-busy="true"]')`);
+    const waiting = await chrome.evaluate(overviewBoxes);
+    layouts[width] = { before, waiting };
+    await capture(`layout-${width}-waiting`);
+  } finally {
+    await release();
+  }
+  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 6h")`);
+  layouts[width].settled = await chrome.evaluate(overviewBoxes);
+  await selectRange("7d", "archive-model");
+}
+
 async function inspectWidths() {
   for (const width of [1280, 640]) {
     await chrome.send("Emulation.setDeviceMetricsOverride", {
@@ -86,9 +129,25 @@ async function inspectWidths() {
     const pane = ${meter}.closest(".preview-pane");
     return [pane, ...pane.querySelectorAll(".agents-section")].map(el => ({
       name: el.className, width: el.clientWidth, scroll: el.scrollWidth,
+      protruding: [...el.querySelectorAll(".agents-chart-anchor")].filter(a => a.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).map(a=>a.style.left),
     }));
   })()`);
+  await inspectRangeLayout(640);
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await chrome.evaluate(
+    "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+  await inspectRangeLayout(1280);
   if (process.env.METABROWSER_USAGE_SHOTS) {
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
+      JSON.stringify(layouts, null, 2),
+    );
     await writeFile(
       join(process.env.METABROWSER_USAGE_SHOTS, "narrow-layout.json"),
       JSON.stringify(widths, null, 2),
@@ -99,6 +158,23 @@ async function inspectWidths() {
     [],
     "the full Agents preview fits the narrow pane",
   );
+  for (const width of [1280, 640]) {
+    assert.deepEqual(
+      layouts[width].waiting,
+      layouts[width].before,
+      `range loading moved the overview at ${width}px`,
+    );
+    assert.deepEqual(
+      layouts[width].settled,
+      layouts[width].before,
+      `range completion moved the overview at ${width}px`,
+    );
+  }
+  assert.deepEqual(
+    layouts.initial.settled,
+    layouts.initial.waiting,
+    "initial usage moved the overview",
+  );
 }
 
 const radio = (range) => `${meter}.querySelector('[role="radio"][data-chip-value="${range}"]')`;
@@ -106,24 +182,36 @@ const inputChart = `${meter}.querySelector('canvas[aria-label^="Input tokens"]')
 const tip = 'document.querySelector(".custom-tooltip.visible")';
 
 async function inspectLiveBin() {
-  const chosen = `${meter}.querySelector('[data-metric="output"] [data-overflow]')`;
+  const lane = `${meter}.querySelector('[data-metric="output"]')`;
+  const chosen = `[...${lane}.querySelectorAll('.agents-meter-bin')].find(node =>
+    parseFloat(node.firstElementChild.style.height) > 50)`;
   await chrome.waitFor(`Boolean(${chosen})`);
-  await chrome.evaluate(`${chosen}.scrollIntoView({block:"center"})`);
+  await chrome.evaluate(`(${chosen}).scrollIntoView({block:"center"})`);
   await chrome.evaluate(
-    `Promise.all(${chosen}.getAnimations().map(a => a.finished.catch(() => null)))`,
+    `Promise.all((${chosen}).getAnimations().map(a => a.finished.catch(() => null)))`,
   );
   const bar = await chrome.evaluate(`(() => {
     const node = ${chosen};
     const b = node.getBoundingClientRect();
+    const fill = node.querySelector(".agents-meter-fill");
     return {x:b.left + b.width / 2, y:b.top + b.height / 2, description:node.getAttribute("aria-label"),
-      top:b.top, bottom:b.bottom};
+      top:b.top, bottom:b.bottom, width:fill.getBoundingClientRect().width,
+      filter:getComputedStyle(fill).filter};
   })()`);
   await hover(bar.x, bar.y);
   await chrome.waitFor(`${tip}?.textContent.includes("output tokens")`);
   const shown = await chrome.evaluate(`(() => {
     const box = ${tip}.getBoundingClientRect();
-    return {top:box.top, bottom:box.bottom, text:${tip}.innerText.split("\\n").filter(Boolean)};
+    const fill = (${chosen}).querySelector(".agents-meter-fill");
+    return {top:box.top, bottom:box.bottom, text:${tip}.innerText.split("\\n").filter(Boolean),
+      width:fill.getBoundingClientRect().width, filter:getComputedStyle(fill).filter};
   })()`);
+  assert.equal(shown.width, bar.width, "hover keeps the fill within its bin");
+  assert.notEqual(shown.filter, bar.filter, "hover still changes the fill's shade");
+  assert.match(
+    await chrome.evaluate(`${lane}.querySelector(".agents-meter-scale").textContent`),
+    /per bar · 0–.* tokens/,
+  );
   for (const fact of bar.description.split(", ")) {
     assert.ok(shown.text.join(" ").includes(fact), fact);
   }
@@ -169,6 +257,61 @@ async function inspectChartTip() {
   await capture("history-tooltip");
   await hover(1, 1);
   await chrome.waitFor(`!${tip}?.textContent.includes("archive-model")`);
+  // Sample the canvas itself so the check sees the color Chart.js actually paints.
+  // Normalizing all channels by the brightest one distinguishes a shade from a change
+  // in saturation. Two byte values allow for 8-bit rounding before and after shading.
+  function sampleHistoricalBar(canvas) {
+    const chart = Chart.getChart(canvas);
+    const horizontal = chart.options.indexAxis === "y";
+    const dataset = horizontal
+      ? 0
+      : chart.data.datasets.findIndex((d) => d.label.includes("codex-meter"));
+    const index = horizontal
+      ? chart.data.labels.indexOf("codex-meter")
+      : chart.data.datasets[dataset].data.findIndex((n) => n > 0);
+    const bar = chart.getDatasetMeta(dataset).data[index];
+    const center = bar.getCenterPoint();
+    const box = canvas.getBoundingClientRect();
+    const x = Math.floor((center.x * canvas.width) / box.width);
+    const y = Math.floor((center.y * canvas.height) / box.height);
+    const pixel = canvas.getContext("2d").getImageData(x, y, 1, 1).data;
+    return {
+      x: box.x + center.x,
+      y: box.y + center.y,
+      rgba: [...pixel],
+      shade: parseFloat(getComputedStyle(canvas).getPropertyValue("--viz-bar-hover-ink")) / 100,
+      geometry: [bar.x, bar.y, bar.base, bar.width, bar.height],
+      active: bar.active,
+    };
+  }
+
+  async function inspectHistoricalHover() {
+    for (const theme of ["light", "dark"]) {
+      await chrome.evaluate(`document.querySelector('[data-theme-choice="${theme}"]').click()`);
+      for (const title of ["Responses", "Input tokens"]) {
+        const canvas = `${meter}.querySelector('canvas[aria-label^="${title}"]')`;
+        await chrome.evaluate(`${canvas}.scrollIntoView({block:"center"})`);
+        await hover(1, 1);
+        const read = `(${sampleHistoricalBar.toString()})(${canvas})`;
+        await chrome.waitFor(`!${read}.active`);
+        const rest = await chrome.evaluate(read);
+        await hover(rest.x, rest.y);
+        await chrome.waitFor(`${read}.active`);
+        const active = await chrome.evaluate(read);
+        const detail = JSON.stringify({ theme, title, rest, active });
+        assert.deepEqual(active.geometry, rest.geometry, detail);
+        const rgb = rest.rgba.slice(0, 3);
+        assert.equal(active.rgba[3], rest.rgba[3], detail);
+        assert.ok(rest.shade > 0 && rest.shade < 1, detail);
+        assert.ok(
+          rgb.every((channel, i) => Math.abs(channel * rest.shade - active.rgba[i]) <= 2),
+          detail,
+        );
+        await hover(1, 1);
+      }
+    }
+  }
+  await inspectHistoricalHover();
 }
 
 try {
@@ -194,11 +337,28 @@ try {
       },
     },
   ]);
-  await chrome.send("Page.navigate", { url: `${base}/view/` });
+  const initial = await delayRequest("*/api/plugin/agents/usage?*range=live*");
+  try {
+    await chrome.send("Page.navigate", { url: `${base}/view/` });
+    await chrome.waitFor(
+      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent .agents-session-row")?.getBoundingClientRect().height)`,
+    );
+    layouts.initial = { waiting: await chrome.evaluate(overviewBoxes) };
+    await capture("layout-initial-pending");
+  } finally {
+    await initial();
+  }
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
   );
+  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("codex-meter")`);
+  assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
+  assert.match(
+    await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
+    /Last 60 seconds/,
+  );
   await capture("live");
+  layouts.initial.settled = await chrome.evaluate(overviewBoxes);
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,

@@ -234,11 +234,12 @@ or Claude Code home.
 It starts with the trailing 60 seconds across the homes in scope, with separate rates
 for responses metered, input tokens and output tokens.
 Use the same query for historical Usage and per-session analysis.
-Show per-response segments in clock-aligned five-second bars with stable, labelled
-scales. The spike used ceilings of 10 responses, one million input tokens and 5,000
-output tokens per slot.
-Verify those scales on representative native data and show them with the plot labels.
-Mark overflow on the bar.
+Show per-response segments in clock-aligned five-second bars and label each plot’s bar
+duration and vertical range.
+Use the initial ceilings in `usage-model.js`. A lane grows its ceiling by steps when a
+bar exceeds it, then retains that ceiling for the life of the view.
+The horizontal input and output charts keep a ceiling for each selected time range.
+Hover retains the bars’ geometry and darkens their own colors.
 Keep hover details to facts about the active bar, including its exact interval and
 counts. Anchor the shared tooltip outside the plot and account for viewport edges in the
 shared positioner. Draw the cache and reasoning breakdown separately.
@@ -251,8 +252,10 @@ write.
 Use the same native single-select segmented range control on the speedometer and session
 activity, with the supported periods for each surface.
 Allow native fitting and wrapping in a narrow pane.
-The speedometer offers Live, 5m, 15m, 60m, 6h, 24h, 7d, 30d and 90d. Label historical
-totals and bucket widths explicitly.
+Model history starts at `DEFAULT_HISTORY_RANGE` in `usage-state.js` and keeps the
+previous charts in place while reading another range.
+The speedometer continues to show the trailing minute.
+Label historical totals and bucket widths explicitly.
 With archive coverage, add All history and a date interval to the historical controls.
 Bound the bucket count for either selection and keep each bucket linked to the records
 that contributed to it.

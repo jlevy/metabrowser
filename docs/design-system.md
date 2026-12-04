@@ -3196,20 +3196,20 @@ section names a category and leads with its icon
 type everywhere else in the app, and tinting a whole column of labels makes the hues
 compete with the selected-state mark instead of helping anyone scan the list.
 
-### Selection Kind Is Visible Before the Click
+### Selected Chips Share the Accent
 
-A group declares its kind in `data-select`, and the two kinds look different:
+A group declares its kind in `data-select`. The group layout signals how choices
+combine.
 
 | Kind | ARIA | Selected fill |
 | --- | --- | --- |
 | `data-select="one"`: exclusive | `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--hover-bg` / `--text` |
+| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
 
-The accent fill for exclusive choices is the same treatment `.menu-seg[aria-checked]`
-uses for the theme and font pickers, so “accent means one of these” already means that
-elsewhere in the app.
-A user should never have to click a group to learn whether picking a second value
-replaces the first or adds to it.
+The accent matches `.menu-seg[aria-checked]` in the theme and font pickers.
+A joined control presents exclusive choices.
+Use independently bordered chips for additive choices, with a stable border and label
+weight when a choice toggles.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
@@ -5377,8 +5377,9 @@ so it takes the lift alone.
   hovered container paints it over every rectangle inside it.
   `test_treemap_hover_never_promotes_a_container_over_nested_cells` holds that.
 
-A new chart mark that meets neither condition grows.
-One that meets either keeps the lift and states why here.
+Growth is opt-in through `--viz-hover-grow`. Files Overview uses it on the axis without
+a data value. Time plots and model totals keep the painted width and height on hover.
+Their shade uses `--viz-bar-hover-ink` to retain the series color in both themes.
 
 ## Motion
 

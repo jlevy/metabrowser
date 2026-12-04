@@ -2,9 +2,16 @@
 // observation, including when asking for another history range at that observation time.
 
 import { agentLabel } from "./support.js";
-import { mountHistory, timeInterval } from "./usage-history.js";
-import { clockBins, discovering, LANES, packetParts, RANGES } from "./usage-model.js";
-import { createUsageState, USAGE_POLL_MS } from "./usage-state.js";
+import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
+import {
+  clockBins,
+  discovering,
+  expandedCeiling,
+  LANES,
+  packetParts,
+  RANGES,
+} from "./usage-model.js";
+import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
 
@@ -52,16 +59,17 @@ export function mountMeter(root, mb, folder, clock) {
   const sources = doc.createElement("details");
   const sourceSummary = doc.createElement("summary");
   sourceSummary.className = "section-disclosure-trigger disclosure-toggle";
+  sourceSummary.textContent = "Meter sources";
   sourceSummary.setAttribute("aria-expanded", "false");
   sources.addEventListener("toggle", () =>
     sourceSummary.setAttribute("aria-expanded", String(sources.open)),
   );
   const sourceContent = doc.createElement("div");
+  sourceContent.textContent = "Reading metering sources…";
   sources.append(sourceSummary, sourceContent);
   const failure = doc.createElement("span");
   failure.setAttribute("role", "status");
   coverage.append(sources, failure);
-  sources.hidden = true;
   const chooser = el(".agents-meter-range");
   const flow = doc.createElement("span");
   flow.className = "agents-meter-flow";
@@ -95,6 +103,7 @@ export function mountMeter(root, mb, folder, clock) {
       value: /** @type {HTMLElement} */ (node.querySelector("strong")),
       scale: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-scale")),
       bins: /** @type {Map<number,HTMLElement>} */ (new Map()),
+      ceiling: /** @type {number} */ (lane.ceiling),
     };
   });
 
@@ -103,9 +112,16 @@ export function mountMeter(root, mb, folder, clock) {
     const pending = discovering(answer);
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const bins = clockBins(answer);
-    for (const { lane, plot, value, scale, bins: nodes } of laneViews) {
+    for (const view of laneViews) {
+      const { lane, plot, value, scale, bins: nodes } = view;
+      view.ceiling = expandedCeiling(view.ceiling, Math.max(...bins.map((bin) => bin[lane.key])));
+      const unit = lane.key === "responses" ? "responses" : "tokens";
       value.textContent = pending ? "—" : count(answer.totals[lane.key]);
-      scale.textContent = `0–${compact.format(lane.ceiling)} / ${answer.bucket_seconds} s`;
+      scale.textContent = `${intervalLabel(answer.bucket_seconds)} per bar · 0–${compact.format(view.ceiling)} ${unit}`;
+      scale.setAttribute(
+        "aria-label",
+        `${intervalLabel(answer.bucket_seconds)} per bar, scale 0 to ${count(view.ceiling)} ${unit}`,
+      );
       plot.setAttribute("aria-label", `${lane.label} per ${answer.bucket_seconds} seconds`);
       const before = bins[0].start;
       const wasFirst = nodes.keys().next().value;
@@ -137,7 +153,6 @@ export function mountMeter(root, mb, folder, clock) {
           );
         }
         bar.toggleAttribute("data-current", bin === bins[bins.length - 1]);
-        bar.toggleAttribute("data-overflow", total > lane.ceiling);
         const interval = timeInterval(
           Math.max(bin.start, answer.start),
           Math.min(bin.start + answer.bucket_seconds, answer.now),
@@ -157,12 +172,15 @@ export function mountMeter(root, mb, folder, clock) {
         bar.dataset.tipLines = pending ? "" : JSON.stringify(lines);
         const parts = packetParts(bin, lane.key);
         const signature = parts.join(",");
+        const fill = /** @type {HTMLElement} */ (bar.firstElementChild);
+        const height = `${(total * 100) / view.ceiling}%`;
+        if (fill.style.height !== height) {
+          fill.style.height = height;
+        }
         if (bar.dataset.parts === signature) {
           continue;
         }
         bar.dataset.parts = signature;
-        const fill = /** @type {HTMLElement} */ (bar.firstElementChild);
-        fill.style.height = `${Math.min(100, (total * 100) / lane.ceiling)}%`;
         fill.replaceChildren();
         for (const amount of parts) {
           const part = doc.createElement("i");
@@ -211,7 +229,6 @@ export function mountMeter(root, mb, folder, clock) {
     if (coverageKey !== nextKey) {
       coverageKey = nextKey;
       const sampled = answer.coverage.sampled_files;
-      sources.hidden = false;
       sourceSummary.textContent = `Meter sources · ${count(sampled)} sampled${answer.coverage.partial ? " · Partial coverage" : ""}`;
       sourceContent.innerHTML =
         `<p>Live checks every ${USAGE_POLL_MS / 1000} seconds while this view is visible.</p>` +
@@ -239,7 +256,7 @@ export function mountMeter(root, mb, folder, clock) {
     });
     restore();
   }
-  updateChooser("live");
+  updateChooser(DEFAULT_HISTORY_RANGE);
   const state = createUsageState(folder, clock, {
     fetch: async (params, signal) =>
       /** @type {Usage} */ (
@@ -284,7 +301,7 @@ export function mountMeter(root, mb, folder, clock) {
   lanes.addEventListener("mouseout", hover);
   liveButton.addEventListener("click", state.toggle);
   last.textContent = "Reading metered responses…";
-  history.status("Reading model history…");
+  history.status("Reading model history…", true);
   void state.start();
   return {
     dispose() {
