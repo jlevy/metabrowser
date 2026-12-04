@@ -401,8 +401,8 @@ export function mountTable(container, ctx, host = {}) {
   );
   // The record pane has its own control because it replaces the grid's toolbar.
   const controls = sdk.filterControls;
-  const livePill = controls?.liveToggle(doc, true) ?? doc.createElement("button");
-  const recordPill = controls?.liveToggle(doc, true) ?? doc.createElement("button");
+  const livePill = controls?.liveToggle?.(doc, true) ?? doc.createElement("button");
+  const recordPill = controls?.liveToggle?.(doc, true) ?? doc.createElement("button");
   const livePills = [livePill, recordPill];
   for (const pill of livePills) {
     pill.classList.add("table-live-pill");
@@ -768,7 +768,7 @@ export function mountTable(container, ctx, host = {}) {
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
-    if (unwatch || disposed || !controls || typeof sdk.watchFile !== "function") {
+    if (unwatch || disposed || !controls?.liveToggle || typeof sdk.watchFile !== "function") {
       return;
     }
     unwatch = sdk.watchFile(path, {

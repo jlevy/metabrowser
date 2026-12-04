@@ -40,7 +40,7 @@ export async function mount(mb, container, context, signal) {
   status.className = "log-tail-status";
   status.setAttribute("role", "status");
   container.replaceChildren(status);
-  if (!path || !controls || mb.sourceKind() !== "filesystem") {
+  if (!path || !controls?.liveToggle || mb.sourceKind() !== "filesystem") {
     status.textContent = "Live follow is unavailable for this file.";
     return;
   }
