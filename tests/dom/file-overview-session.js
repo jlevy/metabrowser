@@ -1220,18 +1220,16 @@ const rollupError = (status) =>
       `${["formatCountParts", "formatCount", "treeTruncationNoteHtml"].map(lift).join("\n")}
        treeTruncationNoteHtml;`,
     );
-    const note = (maxFiles) => noteHtml(maxFiles).replace(/<[^>]*>/g, "");
+    const note = (maxFiles) =>
+      noteHtml(maxFiles)
+        .replace(/<[^>]*>/g, "")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">");
     const notes = { "3 files": note(3), "1 file": note(1), "no limit named": note(undefined) };
-    assert(
-      notes["3 files"] ===
-        "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
-      `the capped note: ${notes["3 files"]}`,
-    );
-    assert(
-      notes["1 file"].includes("configured file limit is 1 file."),
-      `one file: ${notes["1 file"]}`,
-    );
-    assert(notes["no limit named"].includes("reached a resource limit"), notes["no limit named"]);
+    assert(notes["3 files"].includes("3 files."), notes["3 files"]);
+    assert(notes["1 file"].includes("1 file."), notes["1 file"]);
+    assert(notes["3 files"].includes("metab --settings --set inventory_max_files"));
+    assert(!notes["no limit named"].includes("metab --settings"));
     transcript["the file list's note on a capped index"] = notes;
   }
 

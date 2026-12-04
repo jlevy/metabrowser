@@ -1,0 +1,1 @@
+- The Files warning shows the effective indexing limit and the command to change it.

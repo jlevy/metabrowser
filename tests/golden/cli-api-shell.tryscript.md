@@ -90,7 +90,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 4,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "python",
     "contract": "inventory-provider-v1"
@@ -354,7 +354,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 4,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "active": false,
@@ -379,7 +379,7 @@ status: 200
   "status": "done",
   "indexed_files": 4,
   "indexed_dirs": 1,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "oldest_mtime_ns": 1700000000000000000,

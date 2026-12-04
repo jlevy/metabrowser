@@ -1,0 +1,1 @@
+- The configurable file inventory limit now defaults to 1,000,000 files per root.

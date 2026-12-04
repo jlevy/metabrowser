@@ -144,7 +144,7 @@ INVENTORY_MAX_DEPTH = 20
 # readable, and stops observing the tree; see "The Cap" in
 # docs/project/architecture/arch-inventory-provider.md. docs/benchmark-scale.md measures
 # walk times.
-INVENTORY_MAX_FILES = 500_000
+INVENTORY_MAX_FILES = 1_000_000
 # One provider read may materialize this many tree rows. Complete route and event
 # snapshots follow version-pinned pages, so this bounds individual projection work
 # without truncating the response. It is deliberately separate from ``max_files``:

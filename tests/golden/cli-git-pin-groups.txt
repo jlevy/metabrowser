@@ -171,7 +171,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000
+  "tally_cache_max_files": 1000000
 }
 --- stderr ---
 # metab file://<ORIGIN> --api '/api/tree?group=type:docs&depth=2'
@@ -317,7 +317,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": {
     "files": 16,
     "size": 16777474,

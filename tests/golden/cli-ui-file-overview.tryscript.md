@@ -467,9 +467,9 @@ $ node tests/dom/file-overview-session.js
     }
   },
   "the file list's note on a capped index": {
-    "3 files": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
-    "1 file": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 1 file.",
-    "no limit named": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown."
+    "3 files": "File list capped at 3 files. Run metab --settings --set inventory_max_files <count> and restart.",
+    "1 file": "File list capped at 1 file. Run metab --settings --set inventory_max_files <count> and restart.",
+    "no limit named": "File list incomplete."
   }
 }
 ? 0
