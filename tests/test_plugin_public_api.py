@@ -60,6 +60,7 @@ PLUGIN_API_EXPORTS = {
     "register_log_adapter",
     "open_content",
     "open_follow_file",
+    "open_source_file",
     "register_root_callback",
     "relativize_path",
     "require_source_capability",
