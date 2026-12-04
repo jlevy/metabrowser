@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 24
+version: 25
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -93,10 +93,10 @@ child_order_hints:
   - is-01m8zp96tef05ht3azsjs60nre
   - is-01m8zp9793zgn1wj88fvgajh5t
   - is-01m8zsactbkjvg3e7ggpsnd8b3
-hold: null
+hold: blocked
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T06:10:48.795Z
+updated_at: 2026-12-04T06:28:33.172Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -120,3 +120,5 @@ Release-prep PR #1068 corrected exact head 5fddac8fb168d00b361557fc1d64428b68bd1
 Final release-preparation PR #1068 merged as b1dd60bddb4372701800d5d777301b8b78828406 after ordinary CI and full verify passed for its exact tree. Subsequent main's only failure was a link-card Chrome assertion querying optional size on the first hover. Test-only PR #1069 repaired main by verifying first-hover destination and timing, stable visible content through the first metadata response, and file size on later hovers. It passed red-main CI 47276718475 (every interpreter Chrome tier, ci-ok main-red exact head tested=yes) and merged without runtime/build/policy changes. Its resulting tree remains runtime-equivalent to exp-147's exact 65ea80cf3 source.
 
 Proposed RELEASE_COMMIT=25a02d2eb705794bbd11a85ae4fa87cb82795eab; tree 2ccff189a2447ff6d58556f1b02e584d722cbdd1. Main push CI 47277949389 passed. Full exact hosted make verify run 47276751764 remains in progress at this entry. All CLI changelog fragments are assembled. Complete notes are the 0.17.0 section of CHANGELOG.md at this commit, exported as .bench/cli-0170-release-smoke/notes-0.17.0.md with repository-relative documentation URLs pinned to the same commit, SHA256 02b54d90cef7000c1e475bc2591a45d61784ebbf539e07a4453bf170cf286699. No tag or package publication has occurred. Wait for the full gate and obtain explicit owner disposition of the startup measurement hold and approval of this exact commit plus complete notes before publishing.
+
+Exact release verification completed. RELEASE_COMMIT=25a02d2eb705794bbd11a85ae4fa87cb82795eab remains current main. Main CI 47277949389 and full make verify 47276751764 passed. Full gate artifact 15816117024 SHA256 be52ff02b356407e431cd863731831942852de684328efb947dbc8fe9a1dd700 independently checked and retained. Its tested and verified tree equals the release commit's tree 2ccff189a2447ff6d58556f1b02e584d722cbdd1. The final notes hash is 02b54d90cef7000c1e475bc2591a45d61784ebbf539e07a4453bf170cf286699; no v0.17.0 tag or PyPI version exists. Publication awaits the owner's explicit acceptance of exp-147's repeated first-byte threshold result and exact approval of this commit and complete notes. After that decision, use the pinned commit/notes, follow the normal publish workflow, and verify the installed commands and Agent Skill as specified in docs/dev-publishing.md.
