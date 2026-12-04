@@ -455,17 +455,22 @@ def comparison_failures(report: dict[str, Any]) -> list[str]:
     # Existing one-pair reports use `equivalence` directly. Additional pairs carry
     # their own comparisons so a mismatch after the first pair still stops the gate.
     equivalence = report.get("equivalence")
-    additional_pairs: list[Any] = report.get("additional_pair_equivalence", [])
-    for index, pair in enumerate([equivalence, *additional_pairs], start=1):
+    additional_raw: object = report.get("additional_pair_equivalence", [])
+    if not isinstance(additional_raw, list):
+        return [*failures, "additional pair equivalence results are malformed"]
+    additional_pairs = cast("list[object]", additional_raw)
+    for index, raw in enumerate([equivalence, *additional_pairs], start=1):
         prefix = f"pair {index}: " if additional_pairs else ""
-        if not isinstance(pair, dict):
+        if not isinstance(raw, dict):
             failures.append(f"{prefix}equivalence results are missing")
             continue
+        pair = cast("dict[str, Any]", raw)
         for channel in REQUIRED_FIELDS:
-            result = pair.get(channel)
-            if not isinstance(result, dict):
+            raw_result = pair.get(channel)
+            if not isinstance(raw_result, dict):
                 failures.append(f"{prefix}{channel} equivalence result is missing")
                 continue
+            result = cast("dict[str, Any]", raw_result)
             missing = result.get("missing_fields")
             if missing:
                 failures.append(f"{prefix}{channel} response is missing required fields: {missing}")
