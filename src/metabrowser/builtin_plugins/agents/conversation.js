@@ -1,6 +1,7 @@
 // File and indexed sessions share one transcript renderer, including descendants.
 import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
+import { statusBadge } from "./session-rows.js";
 import { conversationLoadingIndicator, ensureConversationStyles, refusal } from "./support.js";
 
 /** @typedef {import("./conversation-state.js").ConversationSubject} Subject */
@@ -11,12 +12,6 @@ import { conversationLoadingIndicator, ensureConversationStyles, refusal } from 
 /** The CSS depth that stays readable in the view pane. Open deeper branches as a
  * conversation to give them the full width. The ancestry guard follows them there. */
 const INLINE_DEPTH = 3;
-
-const statusClass = {
-  running: "badge-running",
-  finished: "badge-completed",
-  failed: "badge-failed",
-};
 
 /** @template {keyof HTMLElementTagNameMap} Tag
  * @param {Document} doc @param {Tag} tag @param {string} [classes] @param {string} [text]
@@ -436,7 +431,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const badge = element(
         doc,
         "span",
-        `file-header-badge ${statusClass[/** @type {keyof typeof statusClass} */ (child.status)] ?? "badge-pending"}`,
+        `file-header-badge ${statusBadge(child.status)}`,
         child.unavailable_reason ? "unavailable" : child.status,
       );
       const line = element(doc, "div", "agents-conversation-child-row");

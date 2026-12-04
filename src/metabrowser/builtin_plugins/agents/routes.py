@@ -21,6 +21,7 @@ session that is not there.
 
 from __future__ import annotations
 
+import heapq
 import math
 import os
 import time
@@ -66,6 +67,9 @@ from .readers import clip
 PAGE_DEFAULT: Final = 100
 PAGE_MAX: Final = 500
 
+# The overview's recent roster stays short; every active session is shown separately.
+RECENT_ROWS: Final = 8
+
 # Events a `records` page returns by default, and the most it will.
 RECORDS_DEFAULT: Final = 200
 RECORDS_MAX: Final = 2000
@@ -108,7 +112,7 @@ SORTS: Final = (
     "status",
     "model",
 )
-STATUSES: Final = ("running", "finished", "failed", "unknown")
+STATUSES: Final = ("running", "finished", "failed", "interrupted", "unknown")
 AGENTS: Final = ("claude", "codex")
 
 # Which measure families each engine computes. Only the built-in engine exists yet.
@@ -954,11 +958,12 @@ def conversation_handler(request: Request) -> dict[str, object]:
 
 @_guarded
 def live_handler(request: Request) -> dict[str, object]:
-    """Sessions something vouches for now, with what the catalog knows of each."""
+    """Active and recent rosters from one liveness and catalog snapshot."""
 
     scope = _scope(request, wait=False)
+    sessions = scope.sessions()
     known = {
-        (session.agent, session.session_id, rel): session for session, rel, _ in scope.sessions()
+        (session.agent, session.session_id, rel): (session, done) for session, rel, done in sessions
     }
     rows: list[dict[str, object]] = []
     ordered = sorted(
@@ -966,12 +971,15 @@ def live_handler(request: Request) -> dict[str, object]:
     )
     for home, item in ordered:
         relative = scope.homes[(home.agent, str(home.path))]
-        session = known.get((item.agent, item.session_id, relative))
+        found = known.get((item.agent, item.session_id, relative))
+        session, done = found if found else (None, False)
         rows.append(
             {
                 "agent": item.agent,
                 "session_id": item.session_id,
                 "home": relative,
+                "group": _overview_group(session, done),
+                "origin": session.origin if session else None,
                 "source": item.source,
                 "status": item.status,
                 "project": _clipped(_project(item.cwd)),
@@ -984,13 +992,50 @@ def live_handler(request: Request) -> dict[str, object]:
                 "updated_at": item.updated_at,
             }
         )
+    active = {(row["agent"], row["session_id"], row["home"]) for row in rows}
+    recent = [row for row in sessions if (row[0].agent, row[0].session_id, row[1]) not in active]
+    # Select the short roster from the existing snapshot, without sorting the full
+    # catalog or reading any additional source files on the live polling path.
+    newest = heapq.nsmallest(
+        RECENT_ROWS,
+        recent,
+        key=lambda row: (
+            -(row[0].last_activity if row[0].last_activity is not None else float("-inf")),
+            row[0].agent,
+            row[0].session_id,
+            row[1],
+        ),
+    )
     return {
         "folder": scope.folder,
         "now": scope.now,
         "total": len(rows),
         # The providers bound discovery independently. Return the same set we count.
         "sessions": rows,
+        "recent": {
+            "total": len(recent),
+            "limit": RECENT_ROWS,
+            "sessions": [
+                {**_row(session, home, done), "group": _overview_group(session, done)}
+                for session, home, done in newest
+            ],
+        },
     }
+
+
+def _overview_group(session: SessionSummary | None, summarized: bool) -> str:
+    """Classify recorded origin, never a title or a stale running status.
+
+    Claude's discovery pass cannot distinguish a scheduled first prompt from a human
+    prompt. Keep that origin unknown until the summary pass reads it.
+    """
+    if session is None:
+        return "unknown"
+    if session.parent_id or session.origin in ("subagent", "review", "scheduled", "automation"):
+        return "automated"
+    if session.origin == "human" and (session.agent != "claude" or summarized):
+        return "human"
+    return "unknown"
 
 
 @_guarded

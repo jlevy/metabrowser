@@ -105,6 +105,15 @@ async function main() {
   const state = await load("session-list-state.js");
   const model = await load("home-model.js");
   const rows = await load("session-rows.js");
+  const interrupted = state.toggleStatus(state.initialState(), "interrupted");
+  assert(
+    state.queryOf(interrupted, "", 1_800_000_000).status === "interrupted",
+    "interruptions filter",
+  );
+  assert(
+    rows.statusBadge("interrupted") !== rows.statusBadge("unknown"),
+    "an explicit interruption has a badge of its own",
+  );
   const session = await load("session.js");
   const transcript = {};
 
@@ -123,6 +132,7 @@ async function main() {
   };
   record("the list opens without automatic reviews, newest activity first", current);
   assert(!current.origins.includes("review"), "reviews are hidden by default");
+  assert(current.origins.includes("unknown"), "unrecognized source origins remain visible");
   assert(current.sort === "activity" && current.order === "desc", "starts newest first");
 
   record("showing reviews too asks for every origin", state.toggleOrigin(current, "review"));
@@ -451,6 +461,7 @@ async function main() {
   const row = (overrides) => ({
     agent: "claude",
     session_id: "s1",
+    home: ".claude",
     title: "A <b>title</b>",
     origin: "human",
     project: "~/work/alpha",
@@ -592,6 +603,53 @@ async function main() {
     }
   }
   transcript.markup = markup;
+
+  const groupedItems = ["automated", "human", "unknown", "human"].map((group, index) => ({
+    agent: "claude",
+    session_id: `session-${index}`,
+    home: ".claude",
+    group,
+    title: `Session ${index}`,
+    path: `sessions/${index}.jsonl`,
+    at: NOW,
+    project: null,
+    models: [],
+    status: null,
+  }));
+  const groupOptions = { label: "Recent sessions", empty: "No recent sessions.", now: NOW };
+  const readGroups = (html) =>
+    [...html.matchAll(/data-agents-group="([^"]+)"[^>]*>(.*?)<\/section>/gs)].map(
+      ([, group, content]) => ({
+        group,
+        sessions: [...content.matchAll(/data-session="([^"]+)"/g)].map(([, id]) => id),
+        links: [...content.matchAll(/data-agents-open=/g)].length,
+        empty: content.includes(groupOptions.empty),
+      }),
+    );
+  const groups = readGroups(rows.sessionGroupsHtml(mb, groupedItems, groupOptions));
+  assert(
+    groups.flatMap((group) => group.sessions).length === groupedItems.length,
+    "every overview row remains visible in its origin group",
+  );
+  assert(groups[0].sessions.join() === "session-1,session-3", "groups preserve route ordering");
+  assert(
+    groups.every((group) => group.links === group.sessions.length),
+    "grouped rows keep file navigation",
+  );
+  const emptyGroups = readGroups(rows.sessionGroupsHtml(mb, [], groupOptions));
+  assert(
+    emptyGroups.length === 2 && emptyGroups.every((group) => group.empty),
+    "empty rosters keep both known groups and no unknown group",
+  );
+  const knownGroups = readGroups(
+    rows.sessionGroupsHtml(
+      mb,
+      groupedItems.filter((item) => item.group !== "unknown"),
+      groupOptions,
+    ),
+  );
+  assert(knownGroups.length === 2, "a fully classified roster has only two columns");
+  transcript["overview groups"] = { mixed: groups, empty: emptyGroups, classified: knownGroups };
 
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
 }
