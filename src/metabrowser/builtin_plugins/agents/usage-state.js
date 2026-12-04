@@ -1,7 +1,7 @@
 // Request lifecycle shared by the mounted speedometer and its browserless session.
 import { createPoller, isRetryable, PROGRESS_POLL_MS } from "./poller.js";
 import { refusal } from "./support.js";
-import { DEFAULT_LIVE_BUCKET, LIVE_BUCKETS, RANGES } from "./usage-model.js";
+import { DEFAULT_LIVE_BUCKET, historyRangeLabel, LIVE_BUCKETS, RANGES } from "./usage-model.js";
 
 // A five-second bin can grow more than once before it rolls left. A recent Codex home
 // with 16 sampled sources took 82–108 ms warm and 252 ms on its first populated read
@@ -21,6 +21,7 @@ export function createUsageState(folder, clock, handlers) {
   let range = DEFAULT_HISTORY_RANGE;
   /** @type {LiveBucket} */
   let bucket = DEFAULT_LIVE_BUCKET;
+  let replacingBucket = false;
   /** @type {number|null} */
   let heldAt = null;
   /** @type {Usage|null} */
@@ -91,6 +92,7 @@ export function createUsageState(folder, clock, handlers) {
       }
       const previous = current;
       current = result;
+      replacingBucket = false;
       handlers.live(current);
       if (
         refreshHistory &&
@@ -143,7 +145,7 @@ export function createUsageState(folder, clock, handlers) {
     previousHistory = null;
     range = selected;
     handlers.chosen(range);
-    handlers.historyStatus("Reading model history…", true, true);
+    handlers.historyStatus(`Reading ${historyRangeLabel(range)} history…`, true, true);
     requestHistory();
   }
 
@@ -157,6 +159,7 @@ export function createUsageState(folder, clock, handlers) {
     initial?.abort();
     poll.stop();
     bucket = next;
+    replacingBucket = true;
     handlers.bucketChosen(bucket);
     // A held meter makes exactly this replacement read, without a new timer or history read.
     void start(false);
@@ -171,6 +174,9 @@ export function createUsageState(folder, clock, handlers) {
     } else {
       initial?.abort();
       poll.stop();
+      if (replacingBucket) {
+        void start(false);
+      }
     }
   }
 

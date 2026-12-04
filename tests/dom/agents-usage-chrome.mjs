@@ -158,6 +158,11 @@ async function inspectRangeLayout(width) {
     await chrome.waitFor(
       `${meter}.querySelector(".agents-history-progress .index-progress-spinner")`,
     );
+    assert.match(
+      await chrome.evaluate(`${meter}.querySelector(".agents-history-progress").textContent`),
+      /Reading 6h history/,
+      "the progress message names the requested history while the previous chart stays visible",
+    );
     const waiting = await chrome.evaluate(`${overviewBoxes}()`);
     layouts[width] = { before, waiting };
     await capture(`layout-${width}-waiting`);
@@ -348,12 +353,28 @@ async function inspectLiveIntervals() {
       ["1m", 60, 24],
       ["5s", 5, 2],
     ]) {
-      await chrome.evaluate(`${intervalButton(choice)}.click()`);
-      assert.equal(
-        await chrome.evaluate(`${intervalButton(choice)}.getAttribute("aria-checked")`),
-        "true",
-        `the chooser selected ${choice}`,
-      );
+      const release =
+        choice === "10s" ? await delayRequest("*/api/plugin/agents/usage?*bucket=10s*") : null;
+      try {
+        await chrome.evaluate(`${intervalButton(choice)}.click()`);
+        assert.equal(
+          await chrome.evaluate(`${intervalButton(choice)}.getAttribute("aria-checked")`),
+          "true",
+          `the chooser selected ${choice}`,
+        );
+        if (release) {
+          const scope = `${meter}.querySelector(".agents-meter-scope")`;
+          await chrome.waitFor(`${scope}.querySelector(".index-progress-spinner")`);
+          assert.match(await chrome.evaluate(`${scope}.textContent`), /Loading 10s bars/);
+          assert.match(
+            await chrome.evaluate(`${plot}.getAttribute("aria-label")`),
+            /per 5 seconds/,
+          );
+          assert.deepEqual((await chrome.evaluate(measure)).frame, before.frame);
+        }
+      } finally {
+        await release?.();
+      }
       // A held query can wait behind the preceding range and activity reads. The
       // synthetic run saw requests take up to 23 seconds on a busy host.
       await chrome.waitFor(
@@ -383,6 +404,95 @@ async function selectRange(range, model) {
     ${inputChart}?.getAttribute("aria-label").includes(${JSON.stringify(model)})`,
     60000,
   );
+}
+
+function slotMotion() {
+  return chrome.evaluate(`(async () => {
+    const { mountMeter } = await import("/plugin-static/agents/usage-meter.js");
+    const probe = document.createElement("div");
+    probe.className = "agents-meter";
+    probe.style.inlineSize = "640px";
+    ${meter}.after(probe);
+    let tick;
+    let now = 104;
+    const completions = [];
+    const clock = {
+      now: () => now * 1000, isVisible: () => true, subscribeVisibility: () => () => {},
+      setTimer: callback => (tick = callback), clearTimer: () => {},
+    };
+    const sdk = window.metabrowser;
+    const handle = mountMeter(probe, {
+      ...sdk,
+      async fetchPluginData(_plugin, _route, { range, bucket }) {
+        const summarize = segments => ({ responses: segments.length, input: 50000 * segments.length,
+          output: 1000 * segments.length });
+        return { range, now, start: now - 120, bucket_seconds: 5, groups: [], latest: null,
+          totals: summarize(completions), coverage: { partial: true, sampled_files: 1,
+            pending_homes: 0, notes: [], sources: [] },
+          buckets: !bucket ? [] : [100, 105].map(start => {
+            const segments = completions.filter(packet => packet.at >= start && packet.at < start + 5);
+            return { start, segments, groups: [], segments_omitted: 0, ...summarize(segments) };
+          }) };
+      },
+    }, "", clock);
+    const mark = (at, model) => ({ at, model, agent: "codex", input: 50000, output: 1000 });
+    const current = () => probe.querySelector(".agents-meter-token-plot [data-current]");
+    const parts = () => [...current().querySelectorAll('[data-metric="input"] i')];
+    const motion = element => element.getAnimations().map(animation => ({
+      frames: animation.effect.getKeyframes().map(frame => frame.transform),
+      ...animation.effect.getTiming(),
+    }));
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      completions.push(mark(105.1, "model-one"), mark(105.2, "model-two"));
+      now = 106;
+      await tick();
+      const [first, second] = parts();
+      const slide = motion(current())[0];
+      const reveals = [motion(first)[0], motion(second)[0]];
+      const oldSlot = probe.querySelector('.agents-meter-token-plot [data-start="100"]');
+      const oldOpacity = getComputedStyle(oldSlot).opacity;
+      for (const animation of probe.getAnimations({ subtree: true })) animation.cancel();
+      const before = current();
+      completions.push(mark(106.5, "model-z-three"));
+      now = 107;
+      await tick();
+      const next = parts();
+      return { slide, reveals, oldOpacity, stays: before === current(),
+        existingPartsStay: first === next[0] && second === next[1],
+        arrivals: next.map(part => motion(part).length),
+        newDelay: motion(next[2])[0]?.delay };
+    } finally {
+      handle.dispose();
+      probe.remove();
+    }
+  })()`);
+}
+
+async function inspectSlotMotion() {
+  const setMotion = (value) =>
+    chrome.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  try {
+    await setMotion("no-preference");
+    const result = await slotMotion();
+    assert.match(result.slide.frames[0], /translateX/);
+    assert.ok(result.reveals.every((reveal) => reveal.frames[0] === "scaleY(0)"));
+    assert.ok(result.reveals[0].delay >= result.slide.duration);
+    assert.ok(result.reveals[1].delay > result.reveals[0].delay);
+    assert.equal(result.oldOpacity, "1");
+    assert.ok(result.stays && result.existingPartsStay);
+    assert.deepEqual(result.arrivals, [0, 0, 1]);
+    assert.equal(result.newDelay, 0, "filling an existing slot needs no horizontal slide");
+    await setMotion("reduce");
+    const reduced = await slotMotion();
+    assert.equal(reduced.slide, undefined);
+    assert.deepEqual(reduced.reveals, [null, null]);
+    assert.deepEqual(reduced.arrivals, [0, 0, 0]);
+  } finally {
+    await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  }
 }
 
 async function inspectModelStack() {
@@ -418,6 +528,32 @@ async function inspectModelStack() {
     const segments = [...${meter}.querySelectorAll(".agents-meter-token-plot .agents-meter-segment")];
     return ${JSON.stringify(models)}.every(model => segments.some(mark => mark.dataset.model === model));
   })()`);
+  const modelAxes = await chrome.evaluate(`(() => {
+    return [...${meter}.querySelectorAll(".agents-history-model-bars canvas")].map(canvas => {
+      const chart = Chart.getChart(canvas);
+      const axis = chart.scales.y;
+      const rows = chart.getDatasetMeta(0).data;
+      const ticks = axis.ticks.map((tick, index) => ({
+        label: tick.label, y: axis.getPixelForTick(index),
+      }));
+      return { labels: chart.data.labels, ticks, rows: rows.map(row => row.y), font: axis.options.ticks.font.size };
+    });
+  })()`);
+  assert.equal(modelAxes.length, 2);
+  for (const { labels, ticks, rows, font } of modelAxes) {
+    assert.ok(labels.length > 5, "the fixture needs more models than the timeline's tick limit");
+    assert.deepEqual(
+      ticks.map(({ label }) => label),
+      labels,
+      "every model has an axis label",
+    );
+    assert.deepEqual(
+      ticks.map(({ y }) => y),
+      rows,
+      "each label aligns with its own bar",
+    );
+    assert.ok(ticks.every(({ y }, index) => index === 0 || y - ticks[index - 1].y >= font));
+  }
   for (const theme of ["light", "dark"]) {
     await chrome.evaluate(`document.querySelector('[data-theme-choice="${theme}"]').click()`);
     await chrome.evaluate(
@@ -809,6 +945,7 @@ try {
   await inspectChartTip();
   await inspectWidths();
   await inspectModelStack();
+  await inspectSlotMotion();
   await inspectInitialLayout();
 } catch (error) {
   await capture("failure");

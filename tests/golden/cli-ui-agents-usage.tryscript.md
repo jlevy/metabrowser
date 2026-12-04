@@ -12,8 +12,10 @@ The one-minute history requests its own range without the live interval paramete
 Changing live intervals while paused replaces the meter request at the held time and
 leaves polling paused.
 Resuming during that read cancels it, so its older reply cannot paint over the live
-result. Five-second bins preserve empty intervals and count the combined remainder when
-packet detail is capped.
+result. Pausing during an interval change completes the selection at the held time.
+History progress names the chosen range.
+Five-second bins preserve empty intervals and count the combined remainder when packet
+detail is capped.
 
 ```console
 $ node tests/dom/agents-usage-session.js
@@ -29,6 +31,7 @@ $ node tests/dom/agents-usage-session.js
     "bar interval 10s",
     "bar interval 1m",
     "following",
+    "bar interval 30s",
     "paused",
     "6h",
     "24h",
@@ -104,6 +107,19 @@ $ node tests/dom/agents-usage-session.js
     },
     {
       "folder": "both",
+      "range": "live",
+      "bucket": "30s",
+      "cancelled": true
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "30s",
+      "now": 110,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
       "range": "6h",
       "now": 110,
       "cancelled": false
@@ -160,6 +176,7 @@ $ node tests/dom/agents-usage-session.js
     "history live at 107",
     "meter 107",
     "meter 110",
+    "meter 110",
     "history 6h at 110",
     "history 6h at 110",
     "history 24h at 110",
@@ -171,6 +188,15 @@ $ node tests/dom/agents-usage-session.js
       "message": "The agents data could not be read.",
       "preserveCharts": true
     }
+  ],
+  "historyLoading": [
+    "Reading 7d history…",
+    "Reading 5m history…",
+    "Reading 1m history…",
+    "Reading 6h history…",
+    "Reading 24h history…",
+    "Reading 15m history…",
+    "Reading 30d history…"
   ],
   "window": [
     40,
@@ -234,5 +260,4 @@ $ node tests/dom/agents-usage-session.js
     ]
   }
 }
-? 0
 ```
