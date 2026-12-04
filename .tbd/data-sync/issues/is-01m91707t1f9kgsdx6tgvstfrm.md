@@ -3,9 +3,9 @@ type: is
 id: is-01m91707t1f9kgsdx6tgvstfrm
 title: Align inline status chip text with neighboring text baselines
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1089
@@ -17,9 +17,14 @@ dependencies:
     target: is-01m9186qegxafnveks9cm1z78a
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T19:02:54.016Z
-updated_at: 2026-12-04T19:43:25.814Z
+updated_at: 2026-12-04T20:11:48.105Z
 started_at: 2026-12-04T19:02:55.069Z
+closed_at: 2026-12-04T20:11:48.103Z
+close_reason: "Merged #1089 at 003e90cb4 after independent layout and parity review. Exact corrected CI 47410776124 passed."
+resolution: null
+duplicate_of: null
 ---
 The Merged pill in a pull request summary sits lower than adjacent Opened and merged metadata. Use a shared baseline treatment for chip-plus-text lines, preserve chip geometry and standalone usage, and verify the actual text baseline in Chrome for Merged and comparable states.
 
