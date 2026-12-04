@@ -45,14 +45,16 @@ async function capture(name) {
   }
 }
 
-const overviewBoxes = `(() => {
+const overviewBoxes = `((initial = false) => {
   const home = document.querySelector(".agents-home");
-  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-session-row") || [];
+  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-live-rows, .agents-bars, .agents-histogram") || [];
   return [...elements].map(el => {
     const r = el.getBoundingClientRect();
-    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), Math.round(r.height)];
+    // The final section can acquire more rows below its anchored header.
+    const height = initial && el.matches(".agents-recent") ? null : Math.round(r.height);
+    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), height];
   });
-})()`;
+})`;
 const layouts = {};
 let pauseRequest;
 chrome.on("Fetch.requestPaused", ({ requestId }) => pauseRequest?.(requestId));
@@ -72,19 +74,19 @@ async function delayRequest(pattern) {
 }
 
 async function inspectRangeLayout(width) {
-  const before = await chrome.evaluate(overviewBoxes);
+  const before = await chrome.evaluate(`${overviewBoxes}()`);
   const release = await delayRequest("*/api/plugin/agents/usage?*range=6h*");
   try {
     await chrome.evaluate(`${radio("6h")}.click()`);
     await chrome.waitFor(`${meter}.querySelector('.agents-history-plots[aria-busy="true"]')`);
-    const waiting = await chrome.evaluate(overviewBoxes);
+    const waiting = await chrome.evaluate(`${overviewBoxes}()`);
     layouts[width] = { before, waiting };
     await capture(`layout-${width}-waiting`);
   } finally {
     await release();
   }
   await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 6h")`);
-  layouts[width].settled = await chrome.evaluate(overviewBoxes);
+  layouts[width].settled = await chrome.evaluate(`${overviewBoxes}()`);
   await selectRange("7d", "archive-model");
 }
 
@@ -173,7 +175,7 @@ async function inspectWidths() {
   assert.deepEqual(
     layouts.initial.settled,
     layouts.initial.waiting,
-    "initial usage moved the overview",
+    "initial usage and catalog discovery moved an overview landmark",
   );
 }
 
@@ -349,11 +351,17 @@ try {
   ]);
   const initial = await delayRequest("*/api/plugin/agents/usage?*range=live*");
   try {
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 640,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     await chrome.send("Page.navigate", { url: `${base}/view/` });
     await chrome.waitFor(
       `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent .agents-session-row")?.getBoundingClientRect().height)`,
     );
-    layouts.initial = { waiting: await chrome.evaluate(overviewBoxes) };
+    layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
     await capture("layout-initial-pending");
   } finally {
     await initial();
@@ -367,8 +375,9 @@ try {
     await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
     /Last 60 seconds/,
   );
+  layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
+  await chrome.send("Emulation.clearDeviceMetricsOverride");
   await capture("live");
-  layouts.initial.settled = await chrome.evaluate(overviewBoxes);
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,

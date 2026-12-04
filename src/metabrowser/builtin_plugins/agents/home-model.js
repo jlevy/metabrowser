@@ -57,23 +57,16 @@ export function activityBars(perDay, now) {
  */
 
 /**
- * The size histogram's bars, from the first bucket with sessions to the last, each
- * labelled by the lower bound it starts at (the last, open one reads "and up").
+ * One row per catalog size bucket, including empty buckets, so discovering a
+ * session outside the current distribution cannot resize the histogram.
  *
  * @param {ReadonlyArray<SizeBucket>} buckets
  * @param {(bytes: number) => string} formatSize
  * @returns {{bars: ReadonlyArray<SizeBar>, peak: number}}
  */
 export function sizeBars(buckets, formatSize) {
-  const filled = buckets
-    .map((bucket, index) => (bucket.count > 0 ? index : -1))
-    .filter((i) => i >= 0);
-  if (filled.length === 0) {
-    return { bars: [], peak: 0 };
-  }
-  const shown = buckets.slice(filled[0], filled[filled.length - 1] + 1);
-  const peak = shown.reduce((most, bucket) => Math.max(most, bucket.count), 0);
-  const bars = shown.map((bucket) => ({
+  const peak = buckets.reduce((most, bucket) => Math.max(most, bucket.count), 0);
+  const bars = buckets.map((bucket) => ({
     label:
       bucket.upper === null
         ? `${formatSize(bucket.lower)} and up`
@@ -81,7 +74,7 @@ export function sizeBars(buckets, formatSize) {
           ? `under ${formatSize(bucket.upper)}`
           : `${formatSize(bucket.lower)} to ${formatSize(bucket.upper)}`,
     count: bucket.count,
-    height: bucket.count / peak,
+    height: peak === 0 ? 0 : bucket.count / peak,
   }));
   return { bars, peak };
 }

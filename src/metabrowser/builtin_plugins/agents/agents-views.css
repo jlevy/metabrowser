@@ -18,6 +18,10 @@
   gap: var(--content-padding-y);
 }
 
+.agents-home {
+  container: agents-home / inline-size;
+}
+
 .agents-sections[hidden],
 .agents-session-mode[hidden],
 .agents-session-reading-conversation :is(.agents-stats, .agents-relatives),
@@ -77,6 +81,19 @@
   margin: 0 0 8px;
 }
 
+.agents-live-rows,
+.agents-session-rows {
+  --agents-row-gap: 2px;
+  --agents-row-padding: 6px;
+  --agents-row-block: calc(2lh + var(--agents-row-gap) + 2 * var(--agents-row-padding) + 1px);
+}
+
+.agents-live-rows {
+  block-size: calc(var(--agents-visible-rows) * var(--agents-row-block));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .agents-empty {
   color: var(--muted);
   margin: 0;
@@ -111,11 +128,28 @@
   font-variant-numeric: var(--tabular-numerals);
 }
 
+.agents-totals .agents-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.agents-totals .agents-stat-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agents-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  align-content: start;
+  min-block-size: 2lh;
   color: var(--muted);
+}
+
+.agents-progress-status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 /* A session's link: the design's Link, in every view that draws one (docs/design-system.md,
@@ -151,9 +185,9 @@ a.agents-session-link:focus-visible {
 .agents-session-row {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--agents-row-gap);
   min-inline-size: 0;
-  padding: 6px 0;
+  padding: var(--agents-row-padding) 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -227,8 +261,27 @@ a.agents-session-link:focus-visible {
 .agents-bar {
   flex: 1 1 0;
   min-inline-size: 0;
-  block-size: max(var(--agents-bar-size), 2px);
+  block-size: var(--agents-bar-size);
   background: var(--chart-series-info);
+}
+
+.agents-activity-description {
+  margin: 8px 0 0;
+  min-block-size: 1lh;
+}
+
+@container agents-home (max-width: 560px) {
+  .agents-totals .agents-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agents-home .agents-progress {
+    min-block-size: 4lh;
+  }
+
+  .agents-activity-description {
+    min-block-size: 2lh;
+  }
 }
 
 /* Session sizes: one row a bucket, its bar as long as its share of the fullest bucket. */
@@ -251,6 +304,10 @@ a.agents-session-link:focus-visible {
 .agents-histogram-track {
   display: block;
   block-size: 10px;
+}
+
+.agents-histogram-label {
+  white-space: nowrap;
 }
 
 .agents-histogram-fill {

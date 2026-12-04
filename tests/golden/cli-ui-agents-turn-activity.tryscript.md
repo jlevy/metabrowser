@@ -1,5 +1,6 @@
 ---
-sandbox: true
+cwd: ../..
+sandbox: false
 env:
   TZ: "UTC"
   LANG: "en_US.UTF-8"
@@ -10,7 +11,7 @@ The real panel polls pending history, discards a superseded result, and freezes 
 reference time when live updates are off.
 
 ```console
-$ node "$TRYSCRIPT_TEST_DIR/../dom/agents-turn-activity-session.js"
+$ node tests/dom/agents-turn-activity-session.js
 {
   "firstStatus": "Reading recorded turn activity…",
   "drawn": "Peak 5 · Recorded turns in flight",
