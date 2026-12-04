@@ -5,7 +5,7 @@ title: Build a scoped agent usage ledger for live rates and historical totals
 kind: feature
 status: in_progress
 priority: 2
-version: 6
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 delegate: codex@spud10
 labels:
@@ -17,10 +17,12 @@ child_order_hints:
   - is-01m8yvm72b6nqt04xjcq5q98sb
   - is-01m8yy9q9x8xt0a4c6d7qkmavk
   - is-01m8yyr4nz6xedcfx0g91vr9g5
+  - is-01m905kb03zgwrd2yav19gvf07
+  - is-01m905kf0sg2jq1f4ax3p7ss9w
 hold: null
 hold_until: null
 created_at: 2026-12-03T20:05:22.076Z
-updated_at: 2026-12-04T09:10:35.843Z
+updated_at: 2026-12-04T09:19:12.402Z
 started_at: 2026-12-04T09:10:35.842Z
 ---
 Use one deduplicated event ledger for all-session and per-session requests and token buckets. Slice by model, provider, project, worktree and origin, with reconciled time ranges and coverage.
