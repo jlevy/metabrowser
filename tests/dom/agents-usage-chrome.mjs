@@ -414,6 +414,11 @@ try {
     ...Array.from({ length: 128 }, () => ({ type: "system", content: "x".repeat(8192) })),
   ]);
   await discoverFixtureSources();
+  await chrome.send("Page.navigate", { url: `${base}/view/` });
+  await chrome.waitFor(
+    `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent"))`,
+    45000,
+  );
   await append(claude, [assistant("first", "claude-meter", -5000, 13, 7)]);
   const context = { turn_id: "meter-turn", model: "codex-meter" };
   await append(codex, [
@@ -433,7 +438,6 @@ try {
       },
     },
   ]);
-  await chrome.send("Page.navigate", { url: `${base}/view/` });
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
   );
