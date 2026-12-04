@@ -57,7 +57,11 @@ $ jq '{metric, coverage:{state:.coverage.state,turns:.coverage.turn_intervals},a
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/turn-activity?folder=.claude&range=5m&sync=1&now=1799913810' --format json | jq '{state:.coverage.state,buckets}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/turn-activity?folder=.claude&range=5m&sync=1&now=1799913810' --format json > claude-activity.json
+```
+
+```console
+$ jq '{state:.coverage.state,buckets}' claude-activity.json
 {
   "state": "unavailable",
   "buckets": []
