@@ -31,6 +31,7 @@ from metabrowser.follow_file import (
     FollowLine,
     FollowPage,
     open_follow_file,
+    open_source_file,
     read_live_file,
 )
 from metabrowser.gz_io import (
@@ -342,6 +343,7 @@ __all__ = [
     "integer_cell",
     "open_content",
     "open_follow_file",
+    "open_source_file",
     "page_columns",
     "page_row_limit",
     "parse_position_key",

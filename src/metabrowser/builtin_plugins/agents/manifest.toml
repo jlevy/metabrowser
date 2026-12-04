@@ -150,3 +150,8 @@ methods = ["GET"]
 route = "usage"
 sidekick = "metabrowser.builtin_plugins.agents.routes:usage_handler"
 methods = ["GET"]
+
+[[data_hook]]
+route = "turn-activity"
+sidekick = "metabrowser.builtin_plugins.agents.routes:turn_activity_handler"
+methods = ["GET"]

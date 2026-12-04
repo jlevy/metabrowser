@@ -119,7 +119,7 @@ def test_stream_history_covers_items_and_merges_the_turn_error(home: Home) -> No
 
 def test_a_second_segment_is_read_under_its_history_id(home: Home) -> None:
     t4 = _by_id(home)[syn.T4]
-    assert codex._history_ids(syn.T4, t4.source_paths) == [syn.T4, syn.H4]  # pyright: ignore[reportPrivateUsage]
+    assert codex.history_ids(syn.T4, t4.source_paths) == [syn.T4, syn.H4]
     events = list(codex.stream(home, syn.T4))
     assert [(e.ordinal, e.kind) for e in events] == [
         (1, "prompt"),

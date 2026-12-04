@@ -255,13 +255,13 @@ Plugin hooks currently registered: `diff/document`, `diff/children`, and
 `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
 `agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`,
-`agents/conversation`, `agents/usage`, and `agents/live`, the catalog of Claude Code and
-Codex sessions under a served folder ([Agent Catalog](#agent-catalog)); `table/tables`,
-`table/schema`, `table/rows`, `table/record`, and `table/card`
-([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection`, which
-reports a served folder’s index state and contract tables; `sqlite/info`,
-`sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and Schema views and
-its tables as container children
+`agents/conversation`, `agents/usage`, `agents/turn-activity`, and `agents/live`, the
+catalog of Claude Code and Codex sessions under a served folder
+([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`, `table/rows`,
+`table/record`, and `table/card` ([Table Sources](arch-plugin-system.md#table-sources));
+`softschema/collection`, which reports a served folder’s index state and contract
+tables; `sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info
+and Schema views and its tables as container children
 ([Navigation Containers](arch-plugin-system.md#navigation-containers)); `pdf/preview`
 and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
@@ -294,11 +294,19 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
 | `usage` | `folder`, `range`, optional `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
+| `turn-activity` | `folder`, `range`, optional `now` and `sync` | Peak distinct Codex sessions with a recorded turn underway, agent-seconds per bucket, and coverage of the turn stores |
 | `live` | `folder` | Sessions a pid file, an active turn, or a recent update vouches for |
 
-The Usage hook samples the most recently active plain transcripts and rollouts in each
-home. `coverage.sources` names the files read, and `coverage.notes` describes omissions.
-Historical ranges apply to those same samples.
+The live Usage hook samples the most recently active plain transcripts and rollouts in
+each home. Historical ranges index complete source generations on a background worker.
+It selects sessions whose catalog activity overlaps the start of the requested window,
+then places each response by its recorded completion time.
+Gzip is supported on every interpreter and Zstandard uses Python’s native decoder when
+available. `coverage.history_state` distinguishes an indexing pass from its finished
+result. `coverage.sources` lists inspected files up to the disclosure limit, and
+`coverage.notes` describes omissions.
+`builtin_plugins/agents/usage_index.py` retains normalized response evidence and append
+checkpoints in each served root’s private metering cache.
 The sampling and turn-context lookup bounds live beside their measurements in
 `builtin_plugins/agents/usage_sources.py`. In `usage.py`, a response ID belongs to one
 home and agent. An echoed response keeps its first observed completion time.

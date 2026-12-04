@@ -230,9 +230,11 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
 
 
 @contextmanager
-def _descriptor(directory: FilesystemDirectoryReader, identity: str) -> Generator[int]:
+def _descriptor(
+    directory: FilesystemDirectoryReader, identity: str, *, raw: bool = False
+) -> Generator[int]:
     parts = directory.parse(identity)
-    if not parts or ArtifactPath(Path(os.fsdecode(parts[-1]))).is_compressed:
+    if not parts or (not raw and ArtifactPath(Path(os.fsdecode(parts[-1]))).is_compressed):
         raise FileNotFoundError(identity)
     with directory.open_regular(parts) as fd:
         yield fd
@@ -277,3 +279,10 @@ async def read_live_file(identity: str, *, after: str | None = None) -> FollowPa
     directory = _directory_reader()
     session = get_source_session()
     return await session.lease.read(asyncio.to_thread(_read_live_file, directory, identity, after))
+
+
+@contextmanager
+def open_source_file(identity: str) -> Generator[int]:
+    """Open the exact on-disk bytes of a regular file under the active root."""
+    with _descriptor(_directory_reader(), identity, raw=True) as fd:
+        yield fd

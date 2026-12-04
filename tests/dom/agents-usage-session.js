@@ -13,12 +13,25 @@ async function run() {
   const painted = [];
   const states = [];
   const timers = new Set();
+  let visible = true;
+  const listeners = new Set();
+  const historyFailures = [];
+  async function tick() {
+    assert.equal(timers.size, 1);
+    const [timer] = timers;
+    timers.delete(timer);
+    timer();
+    await new Promise(setImmediate);
+  }
   const state = createUsageState(
     "both",
     {
       now: () => 0,
-      isVisible: () => true,
-      subscribeVisibility: () => () => {},
+      isVisible: () => visible,
+      subscribeVisibility: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
       setTimer: (callback) => {
         timers.add(callback);
         return callback;
@@ -27,17 +40,28 @@ async function run() {
     },
     {
       fetch: (params, signal) =>
-        new Promise((resolve) => requests.push({ params, signal, resolve })),
+        new Promise((resolve, reject) => requests.push({ params, signal, resolve, reject })),
       live: (usage) => painted.push(`meter ${usage.now}`),
       history: async (usage) => painted.push(`history ${usage.range} at ${usage.now}`),
       following: (on) => states.push(on ? "following" : "paused"),
       chosen: (range) => states.push(range),
       error: () => assert.fail("unexpected route failure"),
-      historyStatus: () => {},
+      historyStatus: (message, preserveCharts = false) => {
+        if (message !== "Reading model history…") {
+          historyFailures.push({ message, preserveCharts });
+        }
+      },
     },
   );
-  const answer = (index, now) =>
-    requests[index].resolve({ range: requests[index].params.range, now, bucket_seconds: 5 });
+  const answer = (index, now, historyState = "ready") => {
+    const range = requests[index].params.range;
+    requests[index].resolve({
+      range,
+      now,
+      bucket_seconds: 5,
+      coverage: range === "live" ? {} : { history_state: historyState },
+    });
+  };
   const first = state.start();
   answer(0, 101);
   await new Promise(setImmediate);
@@ -56,16 +80,50 @@ async function run() {
   state.toggle();
   answer(4, 107);
   await new Promise(setImmediate);
+  assert.ok(!("now" in requests[5].params), "following requests reuse a moving-range index job");
   answer(5, 107);
   await new Promise(setImmediate);
   state.choose("live");
   state.choose("live");
   await new Promise(setImmediate);
-  const paintedBeforeDispose = [...painted];
+  state.toggle();
+  state.choose("6h");
+  answer(6, 107, "indexing");
+  await new Promise(setImmediate);
+  visible = false;
+  await tick();
+  assert.equal(requests.length, 7, "hidden history makes no request");
+  visible = true;
+  for (const listener of listeners) {
+    listener();
+  }
+  assert.equal(requests[7].params.now, 107, "indexing continues at the held clock");
+  requests[7].reject(new Error("network down"));
+  await new Promise(setImmediate);
+  assert.equal(historyFailures.at(-1).preserveCharts, true);
+  await tick();
+  answer(8, 107, "ready");
+  await new Promise(setImmediate);
+  assert.equal(timers.size, 0, "completed history leaves no timer while the meter is held");
+
+  state.choose("24h");
+  answer(9, 107, "indexing");
+  await new Promise(setImmediate);
+  await tick();
+  state.choose("15m");
+  assert.ok(requests[10].signal.aborted, "replacing a range cancels its progress read");
+  answer(10, 999, "indexing");
+  answer(11, 107, "error");
+  await new Promise(setImmediate);
+  assert.equal(timers.size, 0, "a terminal index error ends the heartbeat");
   state.choose("30d");
+  answer(12, 107, "indexing");
+  await new Promise(setImmediate);
+  await tick();
+  const paintedBeforeDispose = [...painted];
   state.dispose();
-  assert.ok(requests[6].signal.aborted);
-  answer(6, 111);
+  assert.ok(requests[13].signal.aborted, "disposing cancels the index progress request");
+  answer(13, 111);
   await new Promise(setImmediate);
   assert.deepEqual(painted, paintedBeforeDispose);
   assert.ok(!painted.some((line) => line.includes("999")));
@@ -111,6 +169,7 @@ async function run() {
         states,
         requests: requests.map(({ params, signal }) => ({ ...params, cancelled: signal.aborted })),
         painted,
+        historyFailures,
         window: [bins[0].start, bins.at(-1).start],
         emptyBins: bins.filter((b) => !b.responses).length,
         ceilings,
