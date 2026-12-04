@@ -4571,7 +4571,7 @@ declare global {
     /** Why there is no store, as a code, and as a sentence for the page. */
     reason: string | null;
     detail: string | null;
-    /** The origin as a page shows it. */
+    /** Checkout origin display address; mirrors expose theirs only through source status. */
     address: string | null;
     last_fetch_at: string | null;
     last_outcome: { operation: string; outcome: string; at: string } | null;

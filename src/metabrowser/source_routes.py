@@ -641,7 +641,9 @@ def _mirror_origin_state(source: MirrorSession) -> OriginStore:
         state="ready",
         reason=None,
         detail=None,
-        address=source.mirror.display.origin,
+        # The status surface owns the mirror's display address, which can be a local
+        # path. A refs listing needs only its operation and last-success timestamp.
+        address=None,
         last_fetch_at=fields["last_fetch_at"],
         last_outcome=fields["last_outcome"],
         refreshing=fields["refreshing"],

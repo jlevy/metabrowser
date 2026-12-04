@@ -486,7 +486,7 @@
         : outcome === "refreshing_elsewhere"
           ? "Another Metabrowser is refreshing the origin."
           : store.state === "ready"
-            ? "Could not refresh the origin. Showing cached refs."
+            ? "Could not refresh origin refs."
             : "Origin unavailable. Showing checkout refs.");
     return {
       state: paused ? "paused" : "failed",

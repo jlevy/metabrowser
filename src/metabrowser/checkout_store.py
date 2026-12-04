@@ -162,8 +162,9 @@ class OriginStore(TypedDict):
     the store exists, and the list of remote-tracking
     branches and of tags then has the origin's from it; ``acquiring`` while its first
     fetch runs; ``absent`` otherwise, with ``reason`` (:data:`OriginAbsence`) and
-    ``detail``, a sentence for the page. ``address`` is the origin as a page shows it,
-    ``None`` until it is read. ``last_fetch_at`` and ``last_outcome`` are the store's, as
+    ``detail``, a sentence for the page. ``address`` is a checkout's origin as a page
+    shows it, ``None`` until read and on served mirrors, whose status owns the address.
+    ``last_fetch_at`` and ``last_outcome`` are the store's, as
     ``/api/source/status`` reports a mirror's, and ``refreshing`` is whether a fetch or
     the acquisition runs now. All of it is answered from memory.
     """
