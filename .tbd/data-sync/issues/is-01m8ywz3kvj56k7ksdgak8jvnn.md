@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 41
+version: 43
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -124,6 +124,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47327861053
     at: 2026-12-04T11:47:40.688Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47326598970/artifacts/15841305779
+    at: 2026-12-04T12:21:04.124Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -141,7 +144,7 @@ child_order_hints:
 hold: blocked
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T11:47:40.688Z
+updated_at: 2026-12-04T12:21:04.125Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
@@ -181,3 +184,5 @@ Exact main CI 47318987045 passed; checkout and Pulls fixes closed. Exp-149 is co
 Full make verify 47316151949 passed 11,515 non-Chrome checks and 103 Chrome tests but failed the known class of link-card optional file-size snapshot assertion in one Chrome test. The same run showed the correct size on first and subsequent hovers around that failed snapshot. Scope this repair under mb-wviy. Keep GitHub tag and PyPI publication on hold pending the remaining exact gates.
 
 The experiment 149 evidence is preserved on main in merged #1075. Test-only #1076 merged as ad0fc75262d2c28012ed8ae528fa02e7cdbe84e0 after real Chrome passed both folder contexts, 29 scoped tests and final PR CI. Main CI 47327861053 and full verification 47326598970 are underway on the exact resulting tree. Product source, dependency locks, and workflow files match the measured 491b1ed9 candidate. The separate completed timing diagnostic 47326695206, artifact 15837870691, captured faster first byte in all three controlled startup pairs with no consistent increase in server wall time. Frame-sensitive interaction p95 varied in both directions and per-event handler processing remained at most 0.3 ms. The diagnostic uses a different controlled arrival and input protocol and leaves the release hold in place. No evidence-backed further product performance fix was identified.
+
+Exact merged main commit ad0fc75262d2c28012ed8ae528fa02e7cdbe84e0 passed main CI 47327861053 and full make verify 47326598970. Full-hosted artifact 15841305779 ZIP SHA-256 12abc77c3accedf0b7d11c25c6ff00e81ae509741127f3ded5995d2d6e92cbef had all member hashes checked and reports tested and verified tree e39c2b46d0a7fbfe75e0bf79e981a71a29ee6cdf, identical to merged main. Closed mb-wviy and mb-lfjc. The sole remaining release decision is performance qualification from exp-149, including two repeated paired metrics, the backend progress hard-cap breach and the unresolved live tally difference. New controlled diagnostic evidence is retained separately. No v0.17.0 tag or PyPI publish was performed. Published release remains 0.16.0.
