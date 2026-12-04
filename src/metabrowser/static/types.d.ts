@@ -1489,6 +1489,7 @@ type MetabrowserFilterControls = {
     current: MetabrowserFilterSelection,
     value: string,
   ): MetabrowserFilterSelection;
+  setTogglePressed(button: HTMLButtonElement, pressed: boolean): void;
   toggleHtml(spec: {
     ariaLabel?: string;
     badge?: number;

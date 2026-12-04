@@ -4307,7 +4307,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
                 adapter = parsed.get("summary", {}).get("adapter")
                 kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind)
+            views = _views_for_kind(kind, local_file=not artifact.is_compressed)
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -5483,7 +5483,10 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
             CompiledKindRule(rule=_kr, plugin_name=_plugin.name, discovery_index=_idx)
         )
     for _view in _plugin.manifest.view:
-        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(view_entry(_view))
+        _entry = view_entry(_view)
+        if _view.local_file:
+            _entry["local_file"] = True
+        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(_entry)
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
 _FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
@@ -5740,6 +5743,7 @@ def _views_for_kind(
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
+    local_file: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -5769,8 +5773,20 @@ def _views_for_kind(
     entry passes neither, so its kind's offered views are never kept, and the first such
     answer logs a warning for the plugin's author. Reading *target* touches the disk, so
     a caller on the event loop that passes it runs this in a thread.
+
+    *local_file* supplies the filesystem availability for envelopes that do not pass
+    a *target* to the text offers. It excludes compressed files and Git blobs.
     """
-    merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
+    plugin_views = _PLUGIN_VIEWS_BY_KIND.get(kind, [])
+    if any(view.get("local_file") for view in plugin_views):
+        if local_file is None:
+            local_file = target is not None and not ArtifactPath(target).is_compressed
+        plugin_views = [
+            {key: value for key, value in view.items() if key != "local_file"}
+            for view in plugin_views
+            if local_file or not view.get("local_file")
+        ]
+    merged = merge_views(VIEW_REGISTRY.get(kind, []), plugin_views)
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         out = _offered_folder_views(out, target)
