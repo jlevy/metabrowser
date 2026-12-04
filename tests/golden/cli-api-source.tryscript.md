@@ -448,7 +448,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": "file://[CWD]/origin.git",
+    "last_fetch_at": "2026-09-17T12:00:05Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:05Z"
+    },
+    "refreshing": false
+  },
   "pull_requests": null,
   "refs": [
     {
@@ -490,7 +502,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": "file://[CWD]/origin.git",
+    "last_fetch_at": "2026-09-17T12:00:05Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:05Z"
+    },
+    "refreshing": false
+  },
   "pull_requests": null,
   "refs": [
     {
@@ -525,7 +549,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": "file://[CWD]/origin.git",
+    "last_fetch_at": "2026-09-17T12:00:05Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:05Z"
+    },
+    "refreshing": false
+  },
   "pull_requests": null,
   "refs": [
     {
@@ -823,7 +859,71 @@ $ printf '%s\n' '{"for":"refs"}' > refs-fetch.json
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data refs-fetch.json
-{}
+api: /api/source/refresh
+status: 202
+{
+  "refresh": "started",
+  "status": {
+    "subject": "git_revision",
+    "generation": 1,
+    "pin": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+    "ref": "refs/remotes/origin/topic",
+    "ref_name": "topic",
+    "name": "origin",
+    "origin": "file://[CWD]/origin.git",
+    "location": "[APP_HOME]/repos/[STORE_KEY]/repository.git",
+    "borrows": null,
+    "shallow": false,
+    "refreshable": true,
+    "follows": true,
+    "latest": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+    "ref_on_origin": true,
+    "last_fetch_at": "2026-09-17T12:00:05Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:05Z"
+    },
+    "refreshing": true,
+    "refresh_quiet": false,
+    "stale": true,
+    "probe_every_s": 5.0,
+    "pull_request": null,
+    "selection_state": null,
+    "selection_href": null
+  }
+}
+after: /api/source/status
+status: 200
+{
+  "subject": "git_revision",
+  "generation": 1,
+  "pin": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+  "ref": "refs/remotes/origin/topic",
+  "ref_name": "topic",
+  "name": "origin",
+  "origin": "file://[CWD]/origin.git",
+  "location": "[APP_HOME]/repos/[STORE_KEY]/repository.git",
+  "borrows": null,
+  "shallow": false,
+  "refreshable": true,
+  "follows": true,
+  "latest": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+  "ref_on_origin": true,
+  "last_fetch_at": "2026-09-17T12:00:05Z",
+  "last_outcome": {
+    "operation": "refresh",
+    "outcome": "refreshing_elsewhere",
+    "at": "[TIMESTAMP]"
+  },
+  "refreshing": false,
+  "refresh_quiet": false,
+  "stale": true,
+  "probe_every_s": 5.0,
+  "pull_request": null,
+  "selection_state": null,
+  "selection_href": null
+}
 ? 0
 ```
 
@@ -834,7 +934,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file:
 api: /api/source/refresh
 status: 400
 {
-  "error": "\"for\" may only be \"commit\" or \"page\"",
+  "error": "\"for\" may only be \"commit\", \"page\", or \"refs\"",
   "code": "invalid_request"
 }
 Error: /api/source/refresh returned HTTP 400
