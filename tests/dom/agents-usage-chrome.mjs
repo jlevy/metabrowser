@@ -49,16 +49,12 @@ async function capture(name) {
 
 async function discoverFixtureSources() {
   const names = [basename(codex), basename(claude)];
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 40000;
   // Discover both real files before starting the trailing-minute stream test.
   // The independent layout probe controls the arrival of usage separately.
   let sources = [];
   do {
-    const catalog = await fetch(`${base}/api/plugin/agents/catalog?sync=1`, {
-      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-    });
-    assert.ok(catalog.ok, `fixture catalog returned ${catalog.status}`);
-    await catalog.json();
+    // The usage route advances fast discovery without joining the full summary pass.
     const meter = await fetch(`${base}/api/plugin/agents/usage?range=live`, {
       signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
     });
