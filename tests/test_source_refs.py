@@ -317,6 +317,86 @@ def test_a_listing_is_kept_until_a_ref_moves(
     assert calls == ["branch", "branch", "tag", "branch"]
 
 
+@pytest.mark.parametrize("during", ["default", "refs"])
+@pytest.mark.parametrize("crossings", [1, 2])
+def test_origin_completion_cannot_label_older_refs_with_a_new_success(
+    served: TestClient,
+    origin: _Origin,
+    monkeypatch: pytest.MonkeyPatch,
+    during: str,
+    crossings: int,
+) -> None:
+    """Hold an old Git observation until a fetch's refs and success state have moved."""
+
+    session = mirror_session(server.app)
+    assert session is not None
+    fields = session.store_fields()
+    fields["refreshing"] = True
+    monkeypatch.setattr(session, "store_fields", lambda: fields.copy())
+    store = _store_repository(session.mirror)
+    current_default = "refs/remotes/origin/topic"
+    completed = 0
+    reads = 0
+    listed = served_mirror.list_mirror_refs
+
+    async def complete_fetch() -> None:
+        nonlocal completed, current_default
+        completed += 1
+        current_default = f"refs/remotes/origin/moved-{completed}"
+        await asyncio.to_thread(
+            subprocess.run,
+            ["git", "--git-dir", str(store), "update-ref", current_default, origin.first],
+            check=True,
+            capture_output=True,
+            env=_git_env(store),
+        )
+        fields["last_fetch_at"] = f"2026-09-17T14:0{completed}:00Z"
+        fields["last_outcome"] = {
+            "operation": "refresh",
+            "outcome": "succeeded",
+            "at": fields["last_fetch_at"],
+        }
+        fields["refreshing"] = False
+
+    async def default_ref(_mirror: object) -> str:
+        observed = current_default
+        if during == "default" and completed < crossings:
+            await complete_fetch()
+        return observed
+
+    async def held_refs(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reads
+        observed = await listed(*args, **kwargs)
+        reads += 1
+        if during == "refs" and completed < crossings:
+            await complete_fetch()
+        return observed
+
+    monkeypatch.setattr(served_mirror.StoreMirror, "default_ref", default_ref)
+    monkeypatch.setattr(served_mirror, "list_mirror_refs", held_refs)
+    response = served.get("/api/source/refs")
+    assert response.status_code == 200
+    first = response.json()
+    assert reads == 2  # One bounded reread, including when both observations crossed.
+    assert "etag" not in response.headers
+    assert first["origin"]["last_fetch_at"] == "2026-09-17T14:01:00Z"
+    assert first["origin"]["refreshing"] is (crossings == 2)
+    if crossings == 1:
+        assert [row["name"] for row in first["refs"] if row["default"]] == ["moved-1"]
+        assert any(row["name"] == "moved-1" for row in first["refs"])
+    # A second crossing retains the first completion's age and forces another poll;
+    # only a stable read may claim the newest age and enter the memo.
+    settled = served.get("/api/source/refs")
+    assert settled.status_code == 200 and "etag" in settled.headers
+    latest = settled.json()
+    assert latest["origin"]["last_fetch_at"] == f"2026-09-17T14:0{crossings}:00Z"
+    assert latest["origin"]["refreshing"] is False
+    assert [row["name"] for row in latest["refs"] if row["default"]] == [f"moved-{crossings}"]
+    assert reads == 3
+    assert served.get("/api/source/refs").content == settled.content
+    assert reads == 3
+
+
 @dataclass
 class _Pulls:
     """What a provider answers a listing with: pull requests by head branch, as it holds them."""

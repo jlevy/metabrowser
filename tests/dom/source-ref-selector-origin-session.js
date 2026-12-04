@@ -50,11 +50,13 @@ async function run() {
   const tags = selector.setKind("tag");
   await page.answer(recording.tags_refreshing);
   await tags;
-  steps.push(page.observe("Tags joins the running origin operation without another fetch"));
+  steps.push(page.observe("Tags explicitly joins the running origin operation"));
   const back = selector.setKind("remote");
-  await page.answer(recording.remotes_refreshing);
+  await page.answer(recording.remotes_refreshing, 1);
   await back;
-  steps.push(page.observe("returning to Remotes still shares the running fetch"));
+  steps.push(page.observe("returning to Remotes shares the pending join request"));
+  await page.answer(recording.refresh_joined);
+  await page.answer(recording.remotes_refreshing);
   await page.fireTimer(selectorRuntime.PULLS_POLL_MS);
   await page.answer(recording.recent_fetched);
   steps.push(page.observe("a completed fetch leaves only its successful timestamp"));
@@ -98,7 +100,9 @@ async function run() {
   const again = selector.setKind("remote");
   await page.answer(recording.remotes_fetching);
   await again;
-  page.observe("reopening joins the fetch already running");
+  page.observe("reopening explicitly joins the fetch already running");
+  await page.answer(recording.refresh_joined);
+  await page.answer(recording.remotes_fetching);
   await page.fireTimer(selectorRuntime.PULLS_POLL_MS);
   await page.answer(recording.remotes_fetched);
   page.observe("settled before choosing");
@@ -110,10 +114,7 @@ async function run() {
   selector.dispose();
 
   for (const [answer, step] of [
-    [
-      recording.acquiring_remotes,
-      "an acquisition already running is followed without another request",
-    ],
+    [recording.acquiring_remotes, "an acquisition already running is explicitly joined"],
     [
       recording.not_fetched_remotes,
       "an origin not yet fetched offers its operation without hiding checkout refs",
@@ -129,7 +130,10 @@ async function run() {
     const listed = selector.setKind("remote");
     await page.answer(answer);
     await listed;
-    if (!answer.body.origin.refreshing) {
+    if (answer.body.origin.refreshing) {
+      await page.answer(recording.refresh_joined);
+      await page.answer(answer);
+    } else {
       await page.fail();
     }
     steps.push(page.observe(step));

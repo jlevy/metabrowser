@@ -192,11 +192,15 @@ async function run() {
   await mirrored.answer(mirror.branches_refreshing);
   await branches;
   assert(
-    mirrored.observe("mirror Branches joins").requests.every((line) => line.startsWith("GET ")),
-    "mirror tabs did not share their origin operation",
+    mirrored
+      .observe("mirror Branches joins")
+      .requests.includes('POST /api/source/refresh {"for":"refs"}'),
+    "a later mirror visit did not promote or join the running origin operation",
   );
+  await mirrored.answer(mirror.refresh_joined);
+  await mirrored.answer(mirror.branches_refreshing);
   remote.dispose();
-  checked.push("mirror Tags force-fetch and origin-backed Branches share the operation");
+  checked.push("mirror Tags fetch and later Branches visits explicitly join running work");
 
   const observing = createPage({ view: null, manualOrigin: true });
   const observer = selectorRuntime.createSelector(observing.deps, {

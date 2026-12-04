@@ -502,9 +502,13 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   still the folder’s. The refs envelope’s `origin` also describes a mirror’s store.
   Its refresh state is part of the refs memo key, so a chooser observes a fetch starting
   and finishing even when no ref moves.
+  Its snapshot brackets default-ref and refs reads.
+  A completion crossing triggers a bounded reread; a further crossing keeps the pre-read
+  age and polling state and is never memoized.
   Entering either origin-backed list requests a background fetch with
-  `POST /api/source/refresh` and `{"for": "refs"}`; the controller deduplicates the
-  request and its later polls read only.
+  `POST /api/source/refresh` and `{"for": "refs"}`; the controller shares a pending
+  request and explicitly joins running work on a later visit, promoting quiet work.
+  Its later polls read only.
   Local checkout lists do not fetch.
   See [The Ref Selector](../../design-system.md#the-ref-selector).
 - **Revision reads.** The checkout serves a pinned commit of its own directly from its

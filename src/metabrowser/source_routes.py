@@ -790,7 +790,7 @@ async def api_source_refs(request: Request) -> Response:
                 origin_default_ref = await session.mirror.default_ref()
                 if key is not None:
                     key = (*key, origin_default_ref or "")
-            kept = kept_answer(request, key)
+            kept = kept_answer(request, key) if store is None or store.state() == origin else None
             if kept is not None:
                 return kept
             # One reading of the repository answers both: its HEAD and its refs.
@@ -798,16 +798,26 @@ async def api_source_refs(request: Request) -> Response:
             if head != head_ref:
                 # HEAD was read again between the key and the listing: keep nothing.
                 key = None
-            if store is not None and store.state() != origin:
-                # The store was made, or its fetch ended, while the refs were read.
-                origin = store.state()
+            if store is not None and (latest_origin := store.state()) != origin:
+                # A completed fetch can make the first Git read older than the new
+                # success timestamp. Reread once under that state before naming it.
+                origin = latest_origin
                 key = None
+                if kind != "branch":
+                    head, listed = await source.list_refs(kind)
+                    if origin is not None and store.state() != origin:
+                        # A second crossing stays bounded and keeps polling. Its rows
+                        # may precede completion, so retain their pre-read age.
+                        origin = origin.copy()
+                        origin["refreshing"] = True
             # A listing was read, so Git took the root for a repository's: `context` is one.
             if context is not None:
                 working_tree = _working_tree(source, subject, context.head, tip)
         else:
             # A mirror is the source only while it serves a pin (`_switchable`).
             pin = cast("GitRevisionSubject", subject)
+            # Bracket the default-ref read too: it is part of the fetched listing.
+            origin = _mirror_origin_state(source)
             default_ref = await source.mirror.default_ref() if kind == "branch" else None
             key = await _refs_answer_key(
                 GitLocation.revision(pin.command_target, pin.commit_oid),
@@ -817,16 +827,21 @@ async def api_source_refs(request: Request) -> Response:
                 marked_ref=default_ref,
                 pulls=pulls,
             )
-            origin = _mirror_origin_state(source)
             if key is not None:
                 key = (*key, json.dumps(origin, sort_keys=True, separators=(",", ":")))
-            kept = kept_answer(request, key)
+            # A completion during default-ref/key reads invalidates their memo lookup.
+            kept = kept_answer(request, key) if _mirror_origin_state(source) == origin else None
             if kept is not None:
                 return kept
             listed = await source.mirror.list_refs(kind, default_ref=default_ref)
             if (latest_origin := _mirror_origin_state(source)) != origin:
                 origin = latest_origin
                 key = None
+                default_ref = await source.mirror.default_ref() if kind == "branch" else None
+                listed = await source.mirror.list_refs(kind, default_ref=default_ref)
+                if _mirror_origin_state(source) != origin:
+                    origin = origin.copy()
+                    origin["refreshing"] = True
     except UnsupportedSourceCapabilityError as exc:
         # Git does not take the served root for a repository's root.
         return JSONResponse(unsupported_source_payload(exc), status_code=409)

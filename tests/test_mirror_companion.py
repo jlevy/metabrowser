@@ -1660,6 +1660,36 @@ def test_status_calls_a_fetch_nobody_asked_for_quiet_until_a_reader_joins_it() -
     assert asyncio.run(scenario()) == [(False, False), (True, True), (True, False), (False, False)]
 
 
+def test_refs_intent_promotes_the_quiet_fetch_it_joins(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> tuple[bool, bool, list[str]]:
+        events: list[str] = []
+        coordinator = RefreshCoordinator()
+        mirror = _HeldFetch(events)
+        session = MirrorSession(mirror, coordinator, fetch_on_miss=True)
+        session.request_idle_refresh()
+        await mirror.started.wait()
+        quiet_before = session.store_fields()["refresh_quiet"]
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _request, _capability: session)
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": b'{"for":"refs"}', "more_body": False}
+
+        request = Request(
+            {"type": "http", "method": "POST", "headers": [], "app": server.app}, receive
+        )
+        response = await source_routes.api_source_refresh(request)
+        assert response.status_code == 202
+        assert json.loads(bytes(response.body))["refresh"] == "joined"
+        quiet_after = session.store_fields()["refresh_quiet"]
+        mirror.gate.set()
+        await _settle(coordinator)
+        return quiet_before, quiet_after, events
+
+    before, after, events = asyncio.run(scenario())
+    assert before is True and after is False
+    assert events == ["mirror start", "mirror end"]
+
+
 class _Elsewhere(_Mirror):
     """A mirror whose store another process is fetching until the test says it has ended."""
 

@@ -223,9 +223,10 @@ $ node tests/dom/source-ref-selector-origin-session.js
       "pullsPending": true
     },
     {
-      "step": "Tags joins the running origin operation without another fetch",
+      "step": "Tags explicitly joins the running origin operation",
       "requests": [
-        "GET /api/source/refs?kind=tag"
+        "GET /api/source/refs?kind=tag",
+        "POST /api/source/refresh {\"for\":\"refs\"}"
       ],
       "filterPending": false,
       "paint": {
@@ -261,7 +262,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
       "pullsPending": true
     },
     {
-      "step": "returning to Remotes still shares the running fetch",
+      "step": "returning to Remotes shares the pending join request",
       "requests": [
         "GET /api/source/refs?kind=remote"
       ],
@@ -306,6 +307,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
     {
       "step": "a completed fetch leaves only its successful timestamp",
       "requests": [
+        "GET /api/source/refs?kind=remote",
         "GET /api/source/refs?kind=remote"
       ],
       "filterPending": false,
@@ -595,8 +597,10 @@ $ node tests/dom/source-ref-selector-origin-session.js
       ]
     },
     {
-      "step": "an acquisition already running is followed without another request",
+      "step": "an acquisition already running is explicitly joined",
       "requests": [
+        "GET /api/source/refs?kind=remote",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=remote"
       ],
       "filterPending": false,
@@ -745,7 +749,7 @@ $ node tests/dom/source-ref-selector-origin-refresh.js
     "late acknowledgments cannot affect close/reopen or local-tab swaps",
     "late listings cannot start a fetch for another opening",
     "typing over the initial request preserves one origin entry intent",
-    "mirror Tags force-fetch and origin-backed Branches share the operation",
+    "mirror Tags fetch and later Branches visits explicitly join running work",
     "authoritative reads clear status failures without erasing unconfirmed requests",
     "typed cancellation and failures retain last-success time and recovery"
   ]

@@ -1068,10 +1068,8 @@
       ) {
         return Promise.resolve();
       }
-      if (state.listing?.origin?.refreshing) {
-        watchPulls();
-        return originRequest ?? Promise.resolve();
-      }
+      // Even an already-running fetch needs the explicit ask: the coordinator
+      // promotes quiet, preemptible work when a reader starts depending on it.
       return fetchOrigin({ refs: true });
     }
 

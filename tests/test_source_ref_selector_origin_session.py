@@ -355,8 +355,11 @@ def test_origin_lists_fetch_on_entry_and_keep_last_success_through_failure() -> 
         entered["paint"]["origin"]["fetchedAt"]
         == recording["remotes"]["body"]["origin"]["last_fetch_at"]
     )
-    tags = steps["Tags joins the running origin operation without another fetch"]
-    assert tags["requests"] == ["GET /api/source/refs?kind=tag"]
+    tags = steps["Tags explicitly joins the running origin operation"]
+    assert tags["requests"] == [
+        "GET /api/source/refs?kind=tag",
+        'POST /api/source/refresh {"for":"refs"}',
+    ]
     assert tags["pullsPending"] is True
     settled = steps["a completed fetch leaves only its successful timestamp"]
     assert settled["paint"]["origin"]["operation"] is None

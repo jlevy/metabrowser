@@ -4767,8 +4767,9 @@ revisions.
   `POST /api/source/refresh` with `{"for": "refs"}`, without the page’s freshness-window
   condition or ordinary Refresh’s companion-only optimization.
   This intent fetches branches and tags alone; it does not refresh attended pull-request
-  data. The chooser shares one in-flight request across its origin lists, and the server
-  joins any fetch already running.
+  data. The chooser shares one pending request across its origin lists.
+  Each later visit explicitly joins work already running, promoting a quiet fetch that
+  the reader now depends on.
   Cached rows stay usable while the list follows the operation through its ordinary refs
   reads. The first successful listing consumes the entry’s fetch intent, including a
   filtered listing that superseded the initial read.
