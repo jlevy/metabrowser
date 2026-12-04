@@ -33,15 +33,21 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Search result keeps nearby pull requests in the changed-files queue.
 - Open the Files revision menu by clicking the current source or its chevron.
   The menu shows the active branch, tag, or working tree with the available actions.
+- Origin-backed revision lists refresh branches and tags in the background.
+  The chooser keeps cached results visible, shows progress and Retry in the shared
+  status area, and displays the age of the last successful fetch.
+- Long branch and tag names stay inside the Files navigation pane.
+  Menu actions still use the full name.
 - File icons use consistent colors and alignment across navigation, inline links, and
   File Overview. Details indents file types beneath their categories, and a stationary
   pointer keeps its tooltip when a refresh leaves the legend unchanged.
   Inventory responses expose a new file-type registry revision and fingerprint for the
   Markdown palette change.
   The file rows and counts are unchanged.
-- Mermaid uses patched DOMPurify 3.4.18 and host-controlled sanitizer options for
-  offline diagrams. See
-  [the security advisory](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
+- Offline Mermaid diagrams use DOMPurify 3.5.0 and host-controlled sanitizer options.
+  This includes the fixes for
+  [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) and
+  [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
 - Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
   or CSS must send the matching media type.
   See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
