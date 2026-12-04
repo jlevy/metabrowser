@@ -928,6 +928,116 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "meta": "ghost · #7",
     "head": null
   },
+  "revealRecovery": {
+    "stable": {
+      "topReads": 3,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        30000,
+        1000
+      ]
+    },
+    "changing": {
+      "topReads": 3,
+      "windowReads": 2,
+      "row8": false,
+      "focus": "body",
+      "timers": [
+        30000,
+        1000
+      ]
+    },
+    "polling": {
+      "topReads": 4,
+      "windowReads": 3,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        30000,
+        1000
+      ]
+    },
+    "newSeek": {
+      "topReads": 4,
+      "windowReads": 4,
+      "row8": true,
+      "focus": "body",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "focusMoved": {
+      "topReads": 3,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "elsewhere",
+      "timers": [
+        30000,
+        1000
+      ]
+    },
+    "noSeek": {
+      "topReads": 1,
+      "windowReads": 1,
+      "row8": false,
+      "focus": "body",
+      "timers": [
+        30000
+      ]
+    },
+    "probe304": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "probe200": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "probe202": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "staging": {
+      "topReads": 4,
+      "windowReads": 7,
+      "current": 5800,
+      "focus": "row 5800",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "awaitedWindow": {
+      "topReads": 2,
+      "windowReads": 2,
+      "refreshAsks": 0,
+      "timers": [
+        30000,
+        1000
+      ]
+    }
+  },
   "probes": [
     {
       "step": "a current list is shown: its first probe ask is due at once",
