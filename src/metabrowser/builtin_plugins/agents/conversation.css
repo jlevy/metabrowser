@@ -28,7 +28,6 @@
 .agents-conversation-sources {
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
   margin: 0;
 }
@@ -76,13 +75,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-.agents-conversation-tool-payload {
-  font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
-  line-height: 1.5;
-  margin: 0;
-  overflow-x: auto;
 }
 .agents-conversation-message > .agents-conversation-text {
   display: inline;

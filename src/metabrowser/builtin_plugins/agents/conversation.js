@@ -1,7 +1,7 @@
 // File and indexed sessions share one transcript renderer, including descendants.
 import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
-import { ensureConversationStyles, refusal } from "./support.js";
+import { conversationLoadingIndicator, ensureConversationStyles, refusal } from "./support.js";
 
 /** @typedef {import("./conversation-state.js").ConversationSubject} Subject */
 /** @typedef {import("./conversation-state.js").ConversationSession} Session */
@@ -40,7 +40,9 @@ function button(doc, label, onClick) {
 /** @param {Document} doc @param {string} label */
 function disclosure(doc, label) {
   const details = element(doc, "details", "agents-conversation-details");
-  const summary = element(doc, "summary", "section-disclosure-trigger disclosure-toggle", label);
+  const summary = doc.createElement("summary");
+  summary.className = "section-disclosure-trigger disclosure-toggle";
+  summary.textContent = label;
   summary.setAttribute("aria-expanded", "false");
   details.append(summary);
   details.addEventListener("toggle", () => {
@@ -123,7 +125,7 @@ function makeSourceDialog(host, mb) {
     const source = loc.path ?? "Indexed history";
     const absence =
       row.raw_omitted === "page_raw_budget"
-        ? "The JSON payload exceeds this page’s source budget."
+        ? "This record is too large to show here. Open the source file to inspect it."
         : "This source record is unavailable.";
     const address =
       loc.offset !== null
@@ -138,7 +140,9 @@ function makeSourceDialog(host, mb) {
         "agents-conversation-source-location",
         [source, address].filter(Boolean).join(" · "),
       ),
-      element(doc, "div", "", row.raw == null ? absence : "Loading JSON…"),
+      row.raw == null
+        ? element(doc, "p", "", absence)
+        : conversationLoadingIndicator(doc, "Reading JSON source"),
     );
     if (!dialog.open) {
       dialog.showModal();
@@ -146,16 +150,17 @@ function makeSourceDialog(host, mb) {
     if (row.raw == null) {
       return;
     }
-    const outlet = /** @type {HTMLElement} */ (body.lastElementChild);
+    const waiting = body.lastElementChild;
     try {
       const structured = await mb.plugins.load("structured");
       if (token === request && dialog.open) {
-        outlet.replaceChildren();
+        const outlet = element(doc, "div");
+        waiting?.replaceWith(outlet);
         tree = structured.renderInlineTree(outlet, row.raw, { initialExpansion: "embedded" });
       }
     } catch {
       if (token === request) {
-        outlet.textContent = "The JSON Tree could not be loaded.";
+        waiting?.replaceWith(element(doc, "p", "", "The JSON Tree could not be loaded."));
       }
     }
   }
@@ -239,7 +244,8 @@ export async function mountConversation(host, viewHost, mb, path) {
   function branch(host, subject, parents, depth) {
     const content = element(doc, "section", "agents-conversation-branch");
     const toolbar = element(doc, "div", "agents-conversation-toolbar");
-    const status = element(doc, "p", "agents-conversation-status", "Loading conversation…");
+    const status = element(doc, "p", "agents-conversation-status");
+    const waiting = conversationLoadingIndicator(doc, "Reading conversation");
     status.setAttribute("role", "status");
     const controls = mb.filterControls;
     if (controls) {
@@ -274,7 +280,7 @@ export async function mountConversation(host, viewHost, mb, path) {
     jump.hidden = true;
     toolbar.append(jump);
     const notices = element(doc, "p", "agents-conversation-status");
-    content.append(toolbar, source.details, family.details, retry, earlier, list, notices);
+    content.append(toolbar, source.details, family.details, retry, earlier, waiting, list, notices);
     host.append(content);
     /** @type {Map<string, HTMLElement>} */
     const anchors = new Map();
@@ -341,11 +347,8 @@ export async function mountConversation(host, viewHost, mb, path) {
           : "Checking for new records";
       const text =
         failure ??
-        (ready
-          ? origin?.kind === "unavailable"
-            ? "Source unavailable"
-            : stateText
-          : "Loading conversation…");
+        (ready ? (origin?.kind === "unavailable" ? "Source unavailable" : stateText) : "");
+      waiting.hidden = ready || failure !== null;
       if (status.textContent !== text) {
         status.textContent = text;
       }
@@ -523,11 +526,13 @@ export async function mountConversation(host, viewHost, mb, path) {
         const details = element(doc, "div", "agents-conversation-work-body");
         if (row.text) {
           const toolPayload = row.kind === "tool-call" || row.kind === "tool-result";
-          details.append(
-            toolPayload
-              ? element(doc, "pre", "agents-conversation-tool-payload", row.text)
-              : element(doc, "div", "agents-conversation-text", row.text),
-          );
+          if (toolPayload) {
+            const code = element(doc, "pre", "code-block");
+            code.append(element(doc, "code", "", row.text));
+            details.append(code);
+          } else {
+            details.append(element(doc, "div", "agents-conversation-text", row.text));
+          }
         }
         details.append(json);
         work.details.append(details);

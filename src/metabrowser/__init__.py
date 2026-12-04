@@ -14,6 +14,8 @@ from importlib.metadata import PackageNotFoundError, version
 
 from metabrowser.errors import CLIError
 from metabrowser.plugin_api import (
+    FOLLOW_ANCHOR_BYTES,
+    FOLLOW_PAGE_BYTES,
     MAX_CONTAINER_INNER_DEPTH,
     MAX_SAFE_INTEGER,
     TABLE_CARD_MAX_FIELDS,
@@ -91,6 +93,7 @@ from metabrowser.plugin_api import (
     jsonl_parse_max_bytes,
     lookup_agent_charts,
     open_content,
+    open_follow_file,
     page_columns,
     page_row_limit,
     parse_position_key,
@@ -116,6 +119,7 @@ from metabrowser.plugin_api import (
     source_capabilities,
     stat_content,
     stat_generation,
+    stat_result_generation,
     stored_cell,
     text_cell,
 )
@@ -147,6 +151,8 @@ __all__ = [
     "Filter",
     "FilterOp",
     "FollowChangedError",
+    "FOLLOW_ANCHOR_BYTES",
+    "FOLLOW_PAGE_BYTES",
     "FollowLine",
     "FollowPage",
     "FolderTableHandle",
@@ -202,6 +208,7 @@ __all__ = [
     "extract_agent_charts_cached",
     "integer_cell",
     "open_content",
+    "open_follow_file",
     "page_columns",
     "page_row_limit",
     "parse_position_key",
@@ -230,6 +237,7 @@ __all__ = [
     "source_capabilities",
     "stat_content",
     "stat_generation",
+    "stat_result_generation",
     "stored_cell",
     "text_cell",
 ]

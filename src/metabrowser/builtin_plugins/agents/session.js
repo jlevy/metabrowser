@@ -17,6 +17,7 @@ import { durationText, progressView } from "./home-model.js";
 import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
 import {
   agentLabel,
+  conversationLoadingIndicator,
   ensureViewStyles,
   joinGroups,
   openSessionLink,
@@ -487,7 +488,9 @@ export function mountSession(container, ctx, mb, withHeader) {
       return;
     }
     conversationLoading = true;
-    conversationHost.textContent = "Loading conversation…";
+    conversationHost.replaceChildren(
+      conversationLoadingIndicator(container.ownerDocument, "Opening conversation"),
+    );
     try {
       const { mountConversation } = await import("./conversation.js");
       if (disposed) {
@@ -512,6 +515,9 @@ export function mountSession(container, ctx, mb, withHeader) {
   }
 
   modes?.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
     const key = event.key;
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) {
       return;
