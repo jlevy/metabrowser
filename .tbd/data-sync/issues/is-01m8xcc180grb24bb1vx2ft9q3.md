@@ -3,17 +3,24 @@ type: is
 id: is-01m8xcc180grb24bb1vx2ft9q3
 title: Render complete Markdown documents in Full view
 kind: feature
-status: open
+status: in_progress
 priority: 2
-version: 2
+version: 6
 spec_path: docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md
+delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 child_order_hints:
   - is-01m8xcc1r8myxd17bvxqcmevj8
+  - is-01m9168bxyd5qg6vrfg4sznynn
+  - is-01m9168cehfngykbymnzhk2c8t
+  - is-01m9168cxw7p1e38vt6qjwfvz0
+hold: null
+hold_until: null
 created_at: 2026-12-03T07:19:45.663Z
-updated_at: 2026-12-03T07:19:46.182Z
+updated_at: 2026-12-04T18:49:52.827Z
+started_at: 2026-12-04T18:49:51.649Z
 ---
 Full shows the complete rendered Markdown document at the selected comparison revision, with the same supported content as the standalone Document view. Apply this contract wherever the Full Markdown view is offered, including Docs and Changes in pull request and stack comparisons.
 
