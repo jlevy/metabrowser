@@ -2,6 +2,7 @@
 // observation, including when asking for another history range at that observation time.
 
 import { agentLabel } from "./support.js";
+import { mountTurnActivity } from "./turn-activity.js";
 import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
 import {
   clockBins,
@@ -12,7 +13,6 @@ import {
   RANGES,
 } from "./usage-model.js";
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
-import { mountTurnActivity } from "./turn-activity.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
 
@@ -317,7 +317,9 @@ export function mountMeter(root, mb, folder, clock) {
     /** @param {boolean} enabled */
     showTurnActivity(enabled) {
       activity.enable(enabled);
-      if (latestHistory) activity.show(latestHistory, following);
+      if (latestHistory) {
+        activity.show(latestHistory, following);
+      }
     },
     dispose() {
       activity.dispose();
