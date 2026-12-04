@@ -405,21 +405,22 @@ def test_a_live_file_only_view_requires_a_direct_filesystem_path(
     ] == ["local"]
     assert server._views_for_kind(kind, local_ext=".txt", metadata_only=True) == []
 
-    async def alias_views() -> list[str]:
+    async def check_aliases() -> None:
         root = tmp_path / "alias-scope"
         root.mkdir()
         async with _folder_client(root) as client:
             link = root / "folder" / path.replace(".", ".link.", 1)
             link.symlink_to(path)
             try:
-                response = await client.get("/api/file", params={"path": link.name})
-                assert response.status_code == 200
-                assert response.json()["kind"] == kind
-                return _view_ids(response.json())
+                for alias in (link.name, f"./{path}"):
+                    response = await client.get("/api/file", params={"path": alias})
+                    assert response.status_code == 200
+                    assert response.json()["kind"] == kind
+                    assert "local" not in _view_ids(response.json())
             finally:
                 link.unlink()
 
-    assert "local" not in asyncio.run(alias_views())
+    asyncio.run(check_aliases())
 
 
 def test_a_compound_name_opens_as_the_same_kind_on_both(tmp_path: Path) -> None:
