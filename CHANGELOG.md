@@ -22,6 +22,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Use `metab --settings` to inspect global settings and set or reset
   `inventory_max_files`. The setting applies to new folder inventories, walks, and Git
   revision sources. Restart running servers after changing it.
+- The Files warning shows the effective indexing limit and the command to change it.
 - Read manuals for the installed build with `metab --help-topic index` and
   `metab --help-topic TOPIC`. Piped output is Markdown.
 - Doctor explains which capabilities a setup issue affects, how to restore them, and how
@@ -33,7 +34,6 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Fixes
 
-- The Files warning shows the effective indexing limit and the command to change it.
 - Fix state chips such as Merged sitting below the text beside them.
   Pull request and stack headers and guided review step labels share a text baseline
   while keeping their chip sizes and row spacing.
