@@ -671,7 +671,7 @@ _STATIC_TREE = StampedTree(STATIC_DIR, live=editable_install("metabrowser"))
 # `no-cache` and asked for again on every load with a conditional request answered 304
 # (measured 2026-11-19). Its bytes change only with its name: `devtools/vendor_assets.py
 # --check` refuses vendored bytes its manifest does not pin.
-_MERMAID_VENDOR = "vendor/mermaid-12.3.0-dompurify-3.4.18"
+_MERMAID_VENDOR = "vendor/mermaid-12.3.0-dompurify-3.5.0"
 _SELF_NAMED_STATIC = (f"{_MERMAID_VENDOR}/chunks/",)
 # The reading-width state machine is first-paint configuration and only 1 KiB
 # compressed. Embed its exact tested source once instead of spending a startup
