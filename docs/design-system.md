@@ -3114,6 +3114,8 @@ Off uses a neutral gray fill and on uses the same blue fill and ink as a selecte
 segmented choice. The border, type weight and size stay fixed across states.
 Pass a `label` and the shared Lucide `icon` to `toggleHtml` to put both in one control
 with a stable footprint.
+Use `filterControls.liveToggle(document, pressed)` for file following and live meters.
+It supplies the fixed Live label and the Lucide lightning icon.
 Off remains interactive.
 Use `disabled` when the action is unavailable.
 `.chip-menu` is a chip that opens a dropdown, single- or multi-select.
@@ -3145,9 +3147,10 @@ on a surface where scanning all values matters.
 Short sets use the joined layout.
 Sets that can exceed one line, such as agent-log event types, use the wrapping
 chip-cluster layout; segmented controls never wrap.
-The one exception is a joined group in a navigation toolbar, whose pane can be dragged
-narrower than a short set: while its whole line cannot hold it joined, it takes the
-cluster layout, and it takes the joined layout back once its line can.
+Navigation toolbars and content control rows can use the shared fit observer.
+On a content row, set `data-fit-joined` on the container passed to
+`filterControls.bind`. When the line cannot hold the joined group, the group takes the
+cluster layout. It rejoins when the line can fit it again.
 `filterControls.bind` keeps every such group fitted, and `data-fit="wrap"` on the group
 is how it asks for the cluster; the Pulls tab’s Show group is one
 ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). A `.chip-menu` costs a click to

@@ -1,0 +1,117 @@
+---
+sandbox: true
+path:
+  - ../../.venv/bin
+env:
+  TERM: "dumb"
+  TZ: "UTC"
+  METABROWSER_PLUGINS_DIRS: ""
+  METABROWSER_LOG_LEVEL: "WARNING"
+before: >-
+  PYTHONPATH="$TRYSCRIPT_TEST_DIR/../.." uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
+  --project "$TRYSCRIPT_TEST_DIR/../.." python -m tests.agents_usage_fixture root
+  > fixture.log 2>&1
+---
+# Golden Tests for Agent Usage
+
+The same response ID in two homes counts once per home.
+The Claude source repeats a message block, and the Codex source echoes the primary
+meter.
+
+## Test: trailing minute across both homes
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/usage?range=live&sync=1&now=1800000000' --format json > live.json
+```
+
+```console
+$ jq '{totals, latest, buckets:[.buckets[] | {start,responses,segments:[.segments[].model]}],coverage:.coverage.partial}' live.json
+{
+  "totals": {
+    "responses": 2,
+    "input": 117,
+    "output": 31,
+    "details": {
+      "cached_input": {
+        "tokens": 90,
+        "reported": 2
+      },
+      "cache_write_input": {
+        "tokens": 3,
+        "reported": 1
+      },
+      "reasoning_output": {
+        "tokens": 5,
+        "reported": 1
+      }
+    }
+  },
+  "latest": {
+    "at": 1799999998.0,
+    "agent": "codex",
+    "model": "codex-synthetic",
+    "input": 100,
+    "output": 22,
+    "cached_input": 80,
+    "cache_write_input": null,
+    "reasoning_output": 5
+  },
+  "buckets": [
+    {
+      "start": 1799999995,
+      "responses": 2,
+      "segments": [
+        "claude-synthetic",
+        "codex-synthetic"
+      ]
+    }
+  ],
+  "coverage": true
+}
+? 0
+```
+
+## Test: history includes the earlier Codex turn and scopes out the Claude home
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/usage?range=5m&folder=.codex&sync=1&now=1800000000' --format json > history.json
+```
+
+```console
+$ jq '{totals, groups:[.groups[] | {agent,model,responses}], bucket_seconds}' history.json
+{
+  "totals": {
+    "responses": 2,
+    "input": 200,
+    "output": 44,
+    "details": {
+      "cached_input": {
+        "tokens": 160,
+        "reported": 2
+      },
+      "cache_write_input": {
+        "tokens": 0,
+        "reported": 0
+      },
+      "reasoning_output": {
+        "tokens": 10,
+        "reported": 2
+      }
+    }
+  },
+  "groups": [
+    {
+      "agent": "codex",
+      "model": "codex-synthetic",
+      "responses": 1
+    },
+    {
+      "agent": "codex",
+      "model": "old-model",
+      "responses": 1
+    }
+  ],
+  "bucket_seconds": 5
+}
+? 0
+```

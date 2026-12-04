@@ -1701,6 +1701,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
+    (
+        "agents/agents-views.css",
+        ".agents-meter-scale",
+    ): "a chart axis, the full extent of a five-second bar",
     ("styles.css", ".chip-badge"): "a chip's count badge, a filled mark inside the chip",
     ("github/styles.css", ".github-pull-stack-dot"): "the dot between a stack's badges",
 }
@@ -2172,6 +2176,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/conversation.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
+    "agents/usage-meter.js": (
+        'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
+    ),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
     "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
@@ -2254,6 +2261,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         (
             'createElement("summary")',
             'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
+    ),
+    "agents/usage-meter.js": (
+        (
+            'createElement("summary")',
+            'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
         ),
     ),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
