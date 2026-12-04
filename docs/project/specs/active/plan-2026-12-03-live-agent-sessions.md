@@ -450,6 +450,13 @@ diagnostics and test evidence.
 
 ### Phase 2. Native Usage and Conversation on Recent Data
 
+The Agents overview uses the Usage route to show the live meter and model history.
+The first native meter samples the recent plain JSONL sources in scope, reports which
+files it read, and marks incomplete coverage.
+Metered responses are timed at completion.
+Durable archive indexing, compressed metering sources, and legacy counters belong to the
+historical phase.
+
 - [ ] Extend Agents with versioned Claude/Codex observations, identity reconciliation, a
   cursor-paged turn model and exact source drill-down.
   Pin the route and CLI models.

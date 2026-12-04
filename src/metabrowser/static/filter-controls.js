@@ -511,7 +511,10 @@
    */
   function keepJoinedGroupsFitted(root) {
     const view = root.ownerDocument?.defaultView;
-    const toolbar = typeof root.closest === "function" ? root.closest("[data-nav-toolbar]") : null;
+    const toolbar =
+      typeof root.closest === "function"
+        ? root.closest("[data-nav-toolbar],[data-fit-joined]")
+        : null;
     if (
       !view ||
       toolbar === null ||

@@ -219,13 +219,14 @@ a.agents-session-link:focus-visible {
   padding: 0;
   display: flex;
   align-items: flex-end;
-  gap: 2px;
+  /* Keep each day in view while the navigation pane leaves a narrow reader. */
+  gap: min(2px, 0.5%);
   block-size: 96px;
 }
 
 .agents-bar {
   flex: 1 1 0;
-  min-inline-size: 2px;
+  min-inline-size: 0;
   block-size: max(var(--agents-bar-size), 2px);
   background: var(--chart-series-info);
 }
@@ -418,4 +419,302 @@ th[aria-sort="descending"] .agents-sort::after {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
+}
+
+/* The live meter and its history share the Agents page's document flow. Container
+   queries respond to splits and the file tree as well as the window's width. */
+.agents-meter {
+  container-type: inline-size;
+  min-inline-size: 0;
+}
+.agents-meter-head {
+  align-items: center;
+  margin-block-end: 0;
+}
+.agents-meter-scope {
+  margin: 3px 0 10px;
+}
+.agents-meter-lanes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  background: var(--agent-log-surface);
+  border-radius: var(--radius-document);
+}
+.agents-meter-lane {
+  --meter-ink: var(--chart-series-info);
+  padding: 9px clamp(6px, 1.5cqi, 16px) 7px;
+  min-inline-size: 0;
+}
+.agents-meter-lane + .agents-meter-lane {
+  border-inline-start: 1px solid var(--border);
+}
+.agents-meter-lane[data-metric="input"] {
+  --meter-ink: var(--chart-series-result);
+}
+.agents-meter-lane[data-metric="output"] {
+  --meter-ink: var(--chart-series-thinking);
+}
+.agents-meter-lane .section-heading {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agents-meter-reading {
+  margin-block: 4px 8px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-reading strong {
+  font-size: var(--page-title-font-size);
+  line-height: 1;
+  font-weight: var(--weight-bold);
+}
+.agents-meter-reading span,
+.agents-meter-scale {
+  color: var(--muted);
+}
+.agents-meter-reading span {
+  white-space: nowrap;
+}
+.agents-meter-plot {
+  display: flex;
+  align-items: stretch;
+  block-size: 36px;
+  gap: 2px;
+  background: var(--mb-distribution-track);
+  border-block-end: 1px solid var(--border);
+}
+.agents-meter-bin {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  position: relative;
+  display: flex;
+  align-items: end;
+}
+.agents-meter-bin[data-current] {
+  background: color-mix(in oklab, var(--meter-ink) 14%, transparent);
+}
+.agents-meter-fill {
+  display: flex;
+  flex-flow: column-reverse;
+  inline-size: 100%;
+}
+.agents-meter-bin[data-parts]:not([data-parts=""]) .agents-meter-fill {
+  min-block-size: 1px;
+}
+.agents-meter-segment {
+  flex-basis: 0;
+  min-block-size: 0;
+  position: relative;
+  background: var(--meter-ink);
+}
+.agents-meter-segment + .agents-meter-segment::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  block-size: min(var(--mb-distribution-segment-gap), 35%);
+  background: var(--mb-distribution-track);
+}
+.agents-meter-bin:hover .agents-meter-fill {
+  filter: var(--viz-data-mark-hover-filter);
+  transform: scaleX(var(--viz-hover-grow));
+}
+.agents-meter-bin[data-overflow]::after {
+  content: "";
+  position: absolute;
+  inset: 1px 0 auto;
+  border-block-start: 2px dashed var(--text);
+}
+.agents-meter-scale {
+  font-size: var(--micro-font-size);
+  margin-block-start: 3px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.agents-meter-latest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 8px;
+  padding: 4px 0;
+}
+.agents-meter-flow {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  flex: none;
+  inline-size: 32px;
+  color: var(--muted);
+}
+.agents-meter-flow svg {
+  inline-size: var(--icon-glyph);
+  block-size: var(--icon-glyph);
+}
+.agents-flow-arrows {
+  display: flex;
+  gap: 2px;
+  line-height: 1.1;
+}
+.agents-flow-arrows > :first-child {
+  color: var(--chart-series-result);
+}
+.agents-flow-arrows > :last-child {
+  color: var(--chart-series-thinking);
+}
+.agents-meter-packet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.agents-meter-label,
+.agents-chart-heading {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+}
+.agents-meter-label {
+  color: var(--muted);
+}
+.agents-meter-subclasses {
+  flex-basis: 100%;
+}
+.agents-meter-coverage {
+  margin: 0;
+}
+.agents-meter-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
+  margin-block-start: 8px;
+}
+.agents-meter-history-head .agents-heading {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.agents-meter-range {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.agents-history-note {
+  margin: 5px 0;
+}
+.agents-history-plots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px var(--content-padding-x);
+}
+.agents-chart-heading {
+  margin: 4px 0;
+}
+.agents-history-canvas {
+  position: relative;
+  block-size: 110px;
+}
+.agents-chart-anchor {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 1px;
+  pointer-events: none;
+}
+.agents-history-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.agents-model-mark {
+  display: inline-block;
+  inline-size: 0.65em;
+  block-size: 0.65em;
+  margin-inline-end: 4px;
+  border-radius: var(--radius-circle);
+}
+
+.agents-history-plots > section:first-of-type {
+  grid-column: 1 / -1;
+}
+@container (max-width: 400px) {
+  .agents-history-plots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agents-meter-lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agents-meter-lane {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    align-items: center;
+  }
+  .agents-meter-lane + .agents-meter-lane {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+  .agents-meter-reading {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+  .agents-meter-plot {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-block-start: 4px;
+  }
+  .agents-meter-scale {
+    grid-column: 1 / -1;
+  }
+}
+.agents-meter-head .agents-heading {
+  border: 0;
+  padding: 0;
+}
+.agents-flow-arrows > span {
+  position: relative;
+}
+.agents-flow-arrows i {
+  position: absolute;
+  inset-block-start: 50%;
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: var(--radius-circle);
+  background: currentColor;
+  opacity: 0;
+}
+.agents-flow-arrows > :first-child i {
+  inset-inline-end: 100%;
+}
+.agents-flow-arrows > :last-child i {
+  inset-inline-start: 100%;
+}
+.agents-meter-fill {
+  transition: height 240ms ease-out;
+}
+.agents-meter-plot {
+  overflow: hidden;
+}
+.agents-meter-coverage ul {
+  margin: 4px 0;
+  padding-inline-start: 20px;
+}
+.agents-meter-coverage summary {
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-meter-fill {
+    transition: none;
+  }
+}
+.agents-meter-source-paths {
+  overflow-wrap: anywhere;
+}
+.agents-meter-coverage p {
+  margin: 4px 0;
 }

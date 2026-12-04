@@ -255,9 +255,9 @@ Plugin hooks currently registered: `diff/document`, `diff/children`, and
 `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
 `agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`,
-`agents/conversation`, and `agents/live`, the catalog of Claude Code and Codex sessions
-under a served folder ([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`,
-`table/rows`, `table/record`, and `table/card`
+`agents/conversation`, `agents/usage`, and `agents/live`, the catalog of Claude Code and
+Codex sessions under a served folder ([Agent Catalog](#agent-catalog)); `table/tables`,
+`table/schema`, `table/rows`, `table/record`, and `table/card`
 ([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection`, which
 reports a served folder’s index state and contract tables; `sqlite/info`,
 `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and Schema views and
@@ -280,7 +280,7 @@ the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code and Codex sessions under a served
-folder and answers five data hooks from it.
+folder. Its data hooks share that scope.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
 gives the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
@@ -293,7 +293,18 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `sessions` | `folder`; filters `agent`, `origin`, `status`, `project`, `model`, `since`, `until`; `sort`, `order`, `limit`, `offset` | Matching rows, `total`, `next_offset`, and facets over the whole folder |
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
+| `usage` | `folder`, `range`, optional `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
 | `live` | `folder` | Sessions a pid file, an active turn, or a recent update vouches for |
+
+The Usage hook samples the most recently active plain transcripts and rollouts in each
+home. `coverage.sources` names the files read, and `coverage.notes` describes omissions.
+Historical ranges apply to those same samples.
+The sampling and turn-context lookup bounds live beside their measurements in
+`builtin_plugins/agents/usage_sources.py`. In `usage.py`, a response ID belongs to one
+home and agent. An echoed response keeps its first observed completion time.
+A later revision replaces its counts, and `revised_responses` reports how many responses
+in the requested window had conflicting totals or model assignments.
+Each token subclass carries the number of responses that reported it.
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s
