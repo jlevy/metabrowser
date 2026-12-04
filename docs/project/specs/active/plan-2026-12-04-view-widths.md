@@ -362,6 +362,7 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 | --- | --- |
 | Shared geometry and Agents | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, and direct Conversation `mb-e995` |
 | Review, diff, and data views | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
+| Agents usage follow-ups | Distinct model shades `mb-g7iz`, token flow `mb-5iwo`, and missing-value tooltips `mb-vu0z` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
 
@@ -408,19 +409,28 @@ The current `running` filter covers catalog rows and can omit those detections.
 
 ### Phase 2: Remaining Consumers and Coverage
 
-- [ ] Migrate PR, stack, and commit reading islands and full diff/Checks/guide regions.
+- [x] Migrate PR, stack, and commit reading islands and full diff/Checks/guide regions.
   Give the cold review-route placeholder the destination work width.
   Coordinate the alignment with the existing shared-header effort.
-- [ ] Remove unrelated page caps from table catalogs, records, SQLite Schema, and Info.
+- [x] Remove unrelated page caps from table catalogs, records, SQLite Schema, and Info.
   Keep intrinsic compact tables and measure narrow label/value stacking.
-- [ ] Separate structured diff width from rendered Markdown’s inner prose inset.
-- [ ] Apply or explicitly keep each remaining inventory decision, including Source, Raw,
+- [x] Separate structured diff width from rendered Markdown’s inner prose inset.
+- [x] Apply or explicitly keep each remaining inventory decision, including Source, Raw,
   logs, media, Treemap, overlays, and failure states.
   Add no new visual cap without its measurement.
-- [ ] Reconcile the architecture map’s SQLite duplicate and preserve its view coverage
-  test. Recheck the [documentation acceptance criteria](#design-system-organization) for
-  every migrated region.
-  Add the user-visible changelog fragment and complete the required handoff gate.
+- [x] Reconcile the architecture map’s SQLite duplicate, preserve its view coverage
+  check, and record the width changes in the release queue.
+- [ ] Complete the required handoff gate and review the stacked changes (`mb-0vpi`).
+
+Pull requests, stacks, and single commits keep their outer frame on the work gutter.
+Conversation cards, commit text, and guided commentary bound their prose inside that
+frame. A rendered structured diff gains width as the pane grows.
+Its change gutter retains the same inset.
+A rendered Markdown diff also reserves the reading measure.
+Grid tables retain intrinsic column widths and scroll inside their viewport.
+Record fields wrap into a vertical label and value in a narrow pane.
+The existing Source, Raw, log, media, Treemap, and overlay layout roles in the inventory
+already match these rules and require no migration.
 
 ## Testing Strategy
 
