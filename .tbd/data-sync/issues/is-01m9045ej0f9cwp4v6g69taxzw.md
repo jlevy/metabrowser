@@ -3,9 +3,9 @@ type: is
 id: is-01m9045ej0f9cwp4v6g69taxzw
 title: Review and land the README demo and Vidtk integration (#1065)
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 5
+version: 7
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1065
@@ -18,12 +18,17 @@ child_order_hints:
   - is-01m904cb07g2130wxhdmhkzyt2
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T08:54:04.607Z
-updated_at: 2026-12-04T08:59:12.759Z
+updated_at: 2026-12-04T09:32:31.968Z
 started_at: 2026-12-04T08:54:20.859Z
+closed_at: 2026-12-04T09:32:31.967Z
+close_reason: "Reviewed, audited, verified and merged in #1065"
+resolution: null
+duplicate_of: null
 ---
 Complete senior and supply-chain review of the pinned Vidtk integration, resolve findings, verify exact-head CI, then merge before qualifying CLI 0.17.0.
 
 ## Notes
 
-Review A at pullrequestreview-6186160209 found one medium and one low issue. An isolated project setting is unsupported on the pinned npm, which otherwise already installed the exact audited Vidtk lock. Remove the unknown setting, verify fixed clean install in CI and reconcile current docs. Dedicated security review is underway.
+Merged #1065 as 897408e2a96fc610fb7e22f9a9a6fba850600d13. At exact head a7979bd265d79d6748b8b160cb0640674cdedebe, CI 47305295426 and macOS validation 47305295760 passed. Verified all four guided steps, six scenarios, exact Vidtk artifacts, CI audit (zero vulnerabilities), and both official attestations as documented in reviews A, B and C. The global cool-off and script policy are unchanged.
