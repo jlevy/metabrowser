@@ -715,6 +715,19 @@ th[aria-sort="descending"] .agents-sort::after {
 .agents-history-plots > section:first-of-type {
   grid-column: 1 / -1;
 }
+@container (max-width: 560px) {
+  .agents-meter-history-head {
+    display: grid;
+    justify-items: start;
+  }
+}
+@container (max-width: 340px) {
+  /* The shared chooser fits its chips after mounting. Reserve its wrapped
+     second row in the 233px reader measured by the Chrome layout test. */
+  .agents-meter-range {
+    min-block-size: calc(2 * var(--chip-height) + var(--chip-cluster-gap));
+  }
+}
 @container (max-width: 400px) {
   /* A 233px reading pane fits the rate summary on three lines and its three
      model keys on separate rows. Keep the charts in place while ranges load. */

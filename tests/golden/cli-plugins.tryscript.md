@@ -94,7 +94,8 @@ $ metab --plugins --json
         "records",
         "conversation",
         "live",
-        "usage"
+        "usage",
+        "turn-activity"
       ],
       "disabled_data_hooks": []
     },
