@@ -7,9 +7,12 @@ Each PR receives delegated review before merging.
 
 **Progress:** The first code layer implements the shared rail and translucent table
 fills, with browserless status/Source checks and focused Chrome paint checks.
-It awaits review and the full handoff gate.
-Rich rendering and commit parity remain unimplemented; this layer changes no rendering
-or asset route.
+The Mermaid layer preserves complete diagram input and mounts the shared isolated
+renderer in Diff, Excerpt, and Full.
+Its browserless session covers visibility and disposal, and its Chrome harness compares
+the same bytes with standalone rendering.
+These layers still need their full integration handoff gate.
+Side-bound images, complete Full Documents, math, and commit parity remain follow-ups.
 
 **Date:** 2026-12-04
 
@@ -70,8 +73,9 @@ renderer harness, not a live PR endpoint test.
 and no diagnostics. Three focused projection tests passed because they currently pin
 plain code, math-as-text, and ordinary additions.
 
-The comparison parser explicitly sets diagrams and math off and clears fence languages
-in [`markdown_projection.py`](../../../../src/metabrowser/diff/markdown_projection.py).
+At the initial observation, the comparison parser set diagrams and math off and cleared
+fence languages in
+[`markdown_projection.py`](../../../../src/metabrowser/diff/markdown_projection.py).
 [`pull_rendered_diff.py`](../../../../src/metabrowser/builtin_plugins/github/pull_rendered_diff.py)
 `_view_answer` only selects existing blocks.
 Its API `view=full` is also used by **Expand unchanged sections** in Diff: it means
@@ -232,19 +236,22 @@ Keep each layer’s guide and validation current after a lower layer changes.
    transition, fixing a concrete failure if found.
    This can land first without renderer or route changes.
    It does not claim commit rendering is implemented.
-2. **Rich Mermaid and images in PR/stack comparisons.** Preserve complete diagram
-   source, mount isolated diagrams in Diff, Excerpt, and Full, and bind removed/added
-   images to their actual side.
+2. **Rich Mermaid in PR/stack comparisons.** Preserve complete diagram source and mount
+   isolated diagrams in Diff, Excerpt, and Full.
    Keep the source comparison intact.
    Existing comparison blocks, folds, bands, and chunk owner stay in place; no new
    whole-document API is needed here.
-3. **Complete Full Documents and shared inert math.** Add the distinct complete-document
+3. **Side-bound images.** Bind removed and added images to their actual revisions
+   through explicit side-aware snapshot references and image-route admission.
+   Keep this resource contract separate from Mermaid, which consumes only its fence
+   text.
+4. **Complete Full Documents and shared inert math.** Add the distinct complete-document
    response and shared result mount, then connect Full to it.
    Add safe math enhancement shared with standalone inert Documents; check code
    highlighting against the same trust policy, without promising trusted active output
    from untrusted HTML. Reconcile `mb-oj6w`, `mb-we29`, and the diagram isolation
    follow-up `mb-htyq` with what shipped.
-4. **Commit comparison parity.** Expose the same render capabilities through the diff
+5. **Commit comparison parity.** Expose the same render capabilities through the diff
    plugin’s admitted Git comparison route and pass them from `mountCommitDiff`. Reuse
    the rendering and side-binding functions, leaving GitHub admission in its plugin.
    Full, Source, rich objects, and the rail then use the same UI implementation across

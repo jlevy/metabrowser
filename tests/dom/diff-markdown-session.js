@@ -320,10 +320,16 @@ class PageElement {
     walk(this);
     return found;
   }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
 }
 
 // The selectors the production code asks the page for, besides a bare tag name.
 const SELECTORS = {
+  'pre[lang="mermaid"]': (node) =>
+    node.tagName === "PRE" && node.getAttribute("lang") === "mermaid",
   "button[data-chip-value]": (node) =>
     node.tagName === "BUTTON" && node.dataset.chipValue !== undefined,
   "a[href], img[src]": (node) =>
@@ -1086,6 +1092,9 @@ async function main() {
   // Each file's chooser is bound by itself, never the diff around them, whose toolbar holds
   // another control's dropdown (mb-yn7w).
   const bound = new Map();
+  const liveDiagrams = new Map();
+  let diagramMounts = 0;
+  let diagramDisposals = 0;
   const makeViews = () =>
     markdown.createMarkdownViews({
       controls: {
@@ -1114,6 +1123,30 @@ async function main() {
       isTarget,
       enhanceLinks: atHead.enhanceLinks,
       disposeLinks: atHead.disposeLinks,
+      drawDiagrams(root) {
+        assert(!liveDiagrams.has(root), "a diagram root mounts only once");
+        const sources = root.querySelectorAll('pre[lang="mermaid"]');
+        assert(sources.length > 0, "only diagram blocks load the diagram renderer");
+        assert(
+          sources.every(
+            (source) =>
+              source.querySelectorAll("ins").length === 0 &&
+              source.querySelectorAll("del").length === 0,
+          ),
+          "diagram syntax has no inline diff marks",
+        );
+        liveDiagrams.set(
+          root,
+          sources.map((source) => source.textContent),
+        );
+        diagramMounts += 1;
+        return {
+          dispose() {
+            assert(liveDiagrams.delete(root), "each diagram mount disposes exactly once");
+            diagramDisposals += 1;
+          },
+        };
+      },
       now: clock.now,
       later: clock.later,
       cancel: clock.cancel,
@@ -1616,6 +1649,46 @@ async function main() {
   await settle();
   step("choosing Rendered shows the answer that was kept, asking for nothing", [slow.file]);
   slow.alone.dispose();
+
+  const diagrams = makeViews();
+  const diagramFile = addTo(diagrams, element("div"))(recorded.diagram_file);
+  diagrams.observe(null);
+  observers.at(-2).notify([{ target: diagramFile.section, isIntersecting: true }]);
+  await settle();
+  await choose(diagramFile, "source");
+  answer("f13 view=concise");
+  await settle();
+  const diagramStep = (name, count) => {
+    assert(liveDiagrams.size === count, `${name}: ${liveDiagrams.size} mounted, expected ${count}`);
+    steps.push({
+      step: name,
+      sources: [...liveDiagrams.values()].flat(),
+      mounted: diagramMounts,
+      disposed: diagramDisposals,
+    });
+  };
+  diagramStep("a diagram answer arriving in Source mounts nothing", 0);
+  await choose(diagramFile, "rendered");
+  diagramStep("Rendered Diff mounts both whole changed diagrams, leaving the closed fold lazy", 2);
+  diagramFile.state.setExpanded(false);
+  diagramStep("collapsing the file disposes its diagram mounts", 0);
+  diagramFile.state.setExpanded(true);
+  diagramStep("opening the file mounts its visible diagrams again", 2);
+  await click(bars(diagramFile)[0]);
+  diagramStep("opening an unchanged fold mounts its diagram", 3);
+  await click(bars(diagramFile)[0]);
+  diagramStep("closing the fold releases its diagram immediately", 2);
+  await choose(diagramFile, "source");
+  diagramStep("Source releases all diagram mounts", 0);
+  await choose(diagramFile, "rendered");
+  diagrams.show("current");
+  diagramStep("Excerpt releases the hidden old-side diagram", 1);
+  diagrams.show("full");
+  await settle();
+  diagramStep("Full replaces the excerpt and draws the new side including unchanged diagrams", 2);
+  diagrams.dispose();
+  diagramStep("disposing the comparison releases every diagram mount", 0);
+  assert(diagramMounts === diagramDisposals, "no diagram mount outlives its comparison");
   steps.push({ step: "after their disposal", bound: bound.size, timers: clock.timers.size });
 
   finished = true;

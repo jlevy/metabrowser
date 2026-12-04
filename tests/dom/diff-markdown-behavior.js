@@ -180,6 +180,10 @@ class Element {
     document.activeElement = this;
   }
 
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
   querySelectorAll(selector) {
     if (selector === "tr") {
       return this.children.flatMap((child) => [

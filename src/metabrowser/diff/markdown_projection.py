@@ -172,7 +172,7 @@ _REFERENCE = re.compile("\x00(\\d+)\x00")
 _SOURCE_MARK = "\x00src\x00"
 _INFO = "metabrowser_info"
 # Built once: the same core and plugins KPress's parse_markdown builds per call.
-_KPRESS = _markdown_it(trust_mode="sanitized", diagrams="off", math="off")
+_KPRESS = _markdown_it(trust_mode="sanitized", diagrams="mermaid", math="off")
 _KPRESS.options["maxNesting"] = _MAX_NESTING
 _RewriteLocal = Callable[[str, bool], str | None]
 
@@ -1312,10 +1312,13 @@ def _render(side: _Side, budget: float) -> tuple[list[_Block], int]:
     tokens = side.tokens
     for token in tokens:
         if token.type == "fence":
-            # Highlighting is discarded with its classes, so KPress renders plain code;
-            # the info string stays in the block's hidden signature.
+            # Keep KPress's Mermaid fence grammar and exact parsed source. Other code
+            # stays plain: discarded highlighting classes add cost but no information.
+            # The original info still witnesses text the render cannot show.
             token.meta[_INFO] = token.info
-            token.info = ""
+            language = token.info.strip().split(maxsplit=1)[0].lower() if token.info.strip() else ""
+            if language != "mermaid":
+                token.info = ""
     lines = side.source.split("\n")
     if side.whole is not None:
         # Notes KPress places by no rule a block can follow: the side is one block, the
@@ -1631,6 +1634,10 @@ def _inline_change(
         return tuple(pair for pair in node.attrs if pair[0] not in ignored)
 
     def compare(left: _Element, right: _Element, at: tuple[int, ...], pre: bool) -> bool:
+        # A diagram is one object. Character marks would become Mermaid input; exact
+        # textual edits remain in Source. Ordinary code keeps its existing redlines.
+        if left.tag == "pre" and dict(left.attrs).get("lang") == "mermaid" and left != right:
+            return False
         if (
             left.tag != right.tag
             or attributes(left) != attributes(right)

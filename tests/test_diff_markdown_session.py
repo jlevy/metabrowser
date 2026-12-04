@@ -95,6 +95,16 @@ _README = (
     b"# Demo\n\nWelcome.<br>Press <kbd>Ctrl</kbd> to begin.\n\n"
     b"<details>\n<summary>More</summary>\n\nThe **details**.\n\n</details>\n"
 )
+# One changed diagram and one in a folded, unchanged run. The renderer receives
+# whole source blocks, with no word-diff markup inserted into their syntax.
+_DIAGRAMS_OLD = (
+    b"```mermaid\nflowchart LR\n  A --> Before\n```\n\n"
+    + b"Context.\n\n" * 8
+    + b"```MERMAID title=Sequence\nsequenceDiagram\n  A->>B: Hello\n```\n\n"
+    + b"Context.\n\n" * 8
+    + b"Old ending.\n"
+)
+_DIAGRAMS_NEW = _DIAGRAMS_OLD.replace(b"Before", b"After").replace(b"Old ending", b"New ending")
 
 
 def _file(
@@ -157,6 +167,7 @@ def _recording() -> dict[str, Any]:
         "f10": _projection(_LONG_OLD, _LONG_NEW, "docs/long.md"),
         "f11": _projection(None, _BOOK, "docs/book.md"),
         "f12": _projection(None, _LINKS, "docs/links.md"),
+        "f13": _projection(_DIAGRAMS_OLD, _DIAGRAMS_NEW, "docs/diagrams.md"),
     }
     folds = _kept(projections["f10"]).folds
     deep = next(fold for fold in folds if fold.withheld)
@@ -166,6 +177,7 @@ def _recording() -> dict[str, Any]:
         # metabrowser.diff.markdown_views), as tests/dom/diff-current-session.js mounts it.
         "f1": _views(projections["f1"], "concise", "prefer-full"),
         "f10": _views(projections["f10"], "concise", "full", f"{deep.at}-{deep.at + deep.count}"),
+        "f13": _views(projections["f13"], "concise", "full"),
         # A file renamed with its content unchanged, which the route refuses with a reason
         # the page says in words.
         "f2": _fallback(reason="no_changes"),
@@ -183,6 +195,7 @@ def _recording() -> dict[str, Any]:
         for block in projection["blocks"]
     }
     return {
+        "diagram_file": _file("f13", "docs/diagrams.md"),
         "image_route": image_route(
             _SNAPSHOT.number, _SNAPSHOT.base, _SNAPSHOT.head, store=_SNAPSHOT.store
         ),
@@ -262,6 +275,7 @@ def test_recording_matches_the_production_projection() -> None:
         "f10": {"view=concise": "ready", "view=full": "ready", "blocks=13-15": "ready"},
         "f11": {"view=concise": "ready"},
         "f12": {"view=concise": "ready"},
+        "f13": {"view=concise": "ready", "view=full": "ready"},
     }
     # f10 folds a run sent with the answer and withholds two longer ones.
     folds = recording["answers"]["f10"]["view=concise"]["folds"]

@@ -1590,6 +1590,49 @@ def test_fenced_code_is_one_text_node_without_highlighting() -> None:
     ]
 
 
+@pytest.mark.parametrize("info", ["mermaid", "MERMAID", " mermaid title=Flow ", "mermaid\tcaption"])
+def test_mermaid_fences_keep_the_document_grammar_and_exact_input(info: str) -> None:
+    from kpress.format.markdown import parse_markdown
+
+    from metabrowser.inert_html import harden
+
+    body = 'flowchart LR\n  A["A &amp; <B>"] --> C\n\n'
+    source = f"```{info}\n{body}```\n"
+    document = harden(
+        parse_markdown(
+            source, title="", trust_mode="sanitized", diagrams="mermaid", math="off"
+        ).html
+    )
+    projected = _project(None, source.encode())["blocks"]
+    assert len(projected) == 1
+    assert projected[0]["html"] == document.strip()
+    assert (
+        f'<pre lang="mermaid"><code>{escape(body, quote=False)}</code></pre>'
+        == projected[0]["html"]
+    )
+
+
+def test_changed_diagrams_are_whole_objects_and_regular_code_keeps_its_marks() -> None:
+    before = b"```mermaid\nflowchart LR\n  A --> B\n```\n"
+    after = before.replace(b"A --> B", b"A --> C")
+    diagrams = _project(before, after)["blocks"]
+    assert [block["kind"] for block in diagrams] == ["removed", "added"]
+    assert [block["html"] for block in diagrams] == [
+        '<pre lang="mermaid"><code>flowchart LR\n  A --&gt; B\n</code></pre>',
+        '<pre lang="mermaid"><code>flowchart LR\n  A --&gt; C\n</code></pre>',
+    ]
+    code = _project(before.replace(b"mermaid", b"text"), after.replace(b"mermaid", b"text"))[
+        "blocks"
+    ]
+    assert "<del>B</del>" in code[0]["html"]
+    assert "<ins>C</ins>" in code[1]["html"]
+    for info in (b"mermaid-extra", b"svg", b"text"):
+        assert (
+            'lang="mermaid"'
+            not in _project(None, before.replace(b"mermaid", info))["blocks"][0]["html"]
+        )
+
+
 # ── Footnotes ───────────────────────────────────────────────────
 
 _NOTES = (

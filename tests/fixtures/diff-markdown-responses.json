@@ -1,4 +1,16 @@
 {
+  "diagram_file": {
+    "id": "f13",
+    "availability": "ready",
+    "old": {
+      "entry_type": "file",
+      "path": "docs/diagrams.md"
+    },
+    "new": {
+      "entry_type": "file",
+      "path": "docs/diagrams.md"
+    }
+  },
   "image_route": "/api/plugin/github/pull-image?number=7&left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&store=0123456789abcdef",
   "rendered_route": "/api/plugin/github/pull-rendered-diff?number=7&left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&store=0123456789abcdef",
   "manifest": [
@@ -979,6 +991,82 @@
         ]
       }
     },
+    "f13": {
+      "view=concise": {
+        "version": "markdown-diff-v1",
+        "status": "ready",
+        "blocks": [
+          {"kind": "removed", "side": "old", "html": "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; Before\n</code></pre>", "source_only": false},
+          {"kind": "added", "side": "new", "html": "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; After\n</code></pre>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<pre lang=\"mermaid\"><code>sequenceDiagram\n  A-&gt;&gt;B: Hello\n</code></pre>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "removed", "side": "old", "html": "<p><del>Old</del> ending.</p>", "source_only": false},
+          {"kind": "added", "side": "new", "html": "<p><ins>New</ins> ending.</p>", "source_only": false}
+        ],
+        "source_only": false,
+        "view": "concise",
+        "count": 21,
+        "folds": [
+          {
+            "at": 4,
+            "count": 13,
+            "lines": 28
+          }
+        ]
+      },
+      "view=full": {
+        "version": "markdown-diff-v1",
+        "status": "ready",
+        "blocks": [
+          {"kind": "removed", "side": "old", "html": "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; Before\n</code></pre>", "source_only": false},
+          {"kind": "added", "side": "new", "html": "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; After\n</code></pre>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<pre lang=\"mermaid\"><code>sequenceDiagram\n  A-&gt;&gt;B: Hello\n</code></pre>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "context", "side": "new", "html": "<p>Context.</p>", "source_only": false},
+          {"kind": "removed", "side": "old", "html": "<p><del>Old</del> ending.</p>", "source_only": false},
+          {"kind": "added", "side": "new", "html": "<p><ins>New</ins> ending.</p>", "source_only": false}
+        ],
+        "source_only": false,
+        "view": "full",
+        "count": 21,
+        "folds": [
+          {
+            "at": 4,
+            "count": 13,
+            "lines": 28
+          }
+        ]
+      }
+    },
     "f2": {
       "version": "markdown-diff-v1",
       "status": "unsupported",
@@ -1676,6 +1764,12 @@
     "<h2 id=\"user-content-551f72faeefec8bfd215686a-new-the-last-part\">The last part</h2>": [{"tag": "h2", "attrs": [["id", "user-content-551f72faeefec8bfd215686a-new-the-last-part"]], "children": ["The last part"]}],
     "<p>The end.</p>": [{"tag": "p", "attrs": [], "children": ["The end."]}],
     "<h1 id=\"user-content-eaea5626d13a00d99ed68705-new-links\">Links</h1>": [{"tag": "h1", "attrs": [["id", "user-content-eaea5626d13a00d99ed68705-new-links"]], "children": ["Links"]}],
-    "<p>See <a href=\"https://github.com/octo/demo/blob/feature/docs/setup.md\" target=\"_blank\" rel=\"noopener noreferrer\">the setup notes</a> in <a href=\"https://github.com/octo/demo/tree/feature/docs\" target=\"_blank\" rel=\"noopener noreferrer\">the docs folder</a>.</p>": [{"tag": "p", "attrs": [], "children": ["See ", {"tag": "a", "attrs": [["href", "https://github.com/octo/demo/blob/feature/docs/setup.md"], ["target", "_blank"], ["rel", "noopener noreferrer"]], "children": ["the setup notes"]}, " in ", {"tag": "a", "attrs": [["href", "https://github.com/octo/demo/tree/feature/docs"], ["target", "_blank"], ["rel", "noopener noreferrer"]], "children": ["the docs folder"]}, "."]}]
+    "<p>See <a href=\"https://github.com/octo/demo/blob/feature/docs/setup.md\" target=\"_blank\" rel=\"noopener noreferrer\">the setup notes</a> in <a href=\"https://github.com/octo/demo/tree/feature/docs\" target=\"_blank\" rel=\"noopener noreferrer\">the docs folder</a>.</p>": [{"tag": "p", "attrs": [], "children": ["See ", {"tag": "a", "attrs": [["href", "https://github.com/octo/demo/blob/feature/docs/setup.md"], ["target", "_blank"], ["rel", "noopener noreferrer"]], "children": ["the setup notes"]}, " in ", {"tag": "a", "attrs": [["href", "https://github.com/octo/demo/tree/feature/docs"], ["target", "_blank"], ["rel", "noopener noreferrer"]], "children": ["the docs folder"]}, "."]}],
+    "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; Before\n</code></pre>": [{"tag": "pre", "attrs": [["lang", "mermaid"]], "children": [{"tag": "code", "attrs": [], "children": ["flowchart LR\n  A --> Before\n"]}]}],
+    "<pre lang=\"mermaid\"><code>flowchart LR\n  A --&gt; After\n</code></pre>": [{"tag": "pre", "attrs": [["lang", "mermaid"]], "children": [{"tag": "code", "attrs": [], "children": ["flowchart LR\n  A --> After\n"]}]}],
+    "<p>Context.</p>": [{"tag": "p", "attrs": [], "children": ["Context."]}],
+    "<pre lang=\"mermaid\"><code>sequenceDiagram\n  A-&gt;&gt;B: Hello\n</code></pre>": [{"tag": "pre", "attrs": [["lang", "mermaid"]], "children": [{"tag": "code", "attrs": [], "children": ["sequenceDiagram\n  A->>B: Hello\n"]}]}],
+    "<p><del>Old</del> ending.</p>": [{"tag": "p", "attrs": [], "children": [{"tag": "del", "attrs": [], "children": ["Old"]}, " ending."]}],
+    "<p><ins>New</ins> ending.</p>": [{"tag": "p", "attrs": [], "children": [{"tag": "ins", "attrs": [], "children": ["New"]}, " ending."]}]
   }
 }

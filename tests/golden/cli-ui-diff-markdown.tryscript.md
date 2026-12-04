@@ -45,6 +45,9 @@ them: open, with each changed key removed and added, when the front matter chang
 closed, as the Document view’s is, above the body’s changes when it did not; and one
 open removed or added row, every key with it, when the file lost or gained it.
 Rendered blocks are removed, added, or unchanged, with changed words marked.
+Mermaid diagrams keep their complete input on each side, without inline diff marks.
+The final steps record lazy diagram mounts, Source switching, hidden old sides, file and
+fold collapse, replacement, and disposal through the production controller.
 Each run of changed blocks is one change, and each run of one kind in it one run, the
 one box that draws its band (`changeRuns`), so a band has no gap between two of its
 blocks: the session fails on a changed row outside a run of its kind, two runs of one
@@ -1253,6 +1256,84 @@ $ node tests/dom/diff-markdown-session.js long
           ]
         }
       }
+    },
+    {
+      "step": "a diagram answer arriving in Source mounts nothing",
+      "sources": [],
+      "mounted": 0,
+      "disposed": 0
+    },
+    {
+      "step": "Rendered Diff mounts both whole changed diagrams, leaving the closed fold lazy",
+      "sources": [
+        "flowchart LR\n  A --> Before\n",
+        "flowchart LR\n  A --> After\n"
+      ],
+      "mounted": 2,
+      "disposed": 0
+    },
+    {
+      "step": "collapsing the file disposes its diagram mounts",
+      "sources": [],
+      "mounted": 2,
+      "disposed": 2
+    },
+    {
+      "step": "opening the file mounts its visible diagrams again",
+      "sources": [
+        "flowchart LR\n  A --> Before\n",
+        "flowchart LR\n  A --> After\n"
+      ],
+      "mounted": 4,
+      "disposed": 2
+    },
+    {
+      "step": "opening an unchanged fold mounts its diagram",
+      "sources": [
+        "flowchart LR\n  A --> Before\n",
+        "flowchart LR\n  A --> After\n",
+        "sequenceDiagram\n  A->>B: Hello\n"
+      ],
+      "mounted": 5,
+      "disposed": 2
+    },
+    {
+      "step": "closing the fold releases its diagram immediately",
+      "sources": [
+        "flowchart LR\n  A --> Before\n",
+        "flowchart LR\n  A --> After\n"
+      ],
+      "mounted": 5,
+      "disposed": 3
+    },
+    {
+      "step": "Source releases all diagram mounts",
+      "sources": [],
+      "mounted": 5,
+      "disposed": 5
+    },
+    {
+      "step": "Excerpt releases the hidden old-side diagram",
+      "sources": [
+        "flowchart LR\n  A --> After\n"
+      ],
+      "mounted": 7,
+      "disposed": 6
+    },
+    {
+      "step": "Full replaces the excerpt and draws the new side including unchanged diagrams",
+      "sources": [
+        "flowchart LR\n  A --> After\n",
+        "sequenceDiagram\n  A->>B: Hello\n"
+      ],
+      "mounted": 9,
+      "disposed": 7
+    },
+    {
+      "step": "disposing the comparison releases every diagram mount",
+      "sources": [],
+      "mounted": 9,
+      "disposed": 9
     },
     {
       "step": "after their disposal",
