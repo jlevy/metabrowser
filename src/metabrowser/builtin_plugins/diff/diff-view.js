@@ -5356,6 +5356,8 @@ function rememberFile(view, change, section, expand) {
  */
 function renderFileSection(change, patch, context, view, draw) {
   const section = el("section", "diff-file");
+  // Whole-file status belongs to the admitted manifest, even before any body is drawn.
+  section.dataset.fileStatus = String(change.kind);
   const body = el("div", "diff-file-body");
   // The card's bar and trigger, and the state they keep, are the shared disclosure's.
   const disclosure = fileDisclosure(section, body, (expanded) => {

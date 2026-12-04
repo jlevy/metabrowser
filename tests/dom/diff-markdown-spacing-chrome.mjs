@@ -190,6 +190,54 @@ const FONT = (font) => `(() => {
 const FRAME = `new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`;
 
+// Identical table HTML through the real inert Document mount and comparison block
+// mount. Read paint at each cell's right padding, away from text and borders.
+const TABLES = `() => {
+  const html = '<table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>First</td><td>One</td></tr><tr><td>Second</td><td>Two</td></tr></tbody></table>';
+  const blocks = ["context", "added", "removed"].map((kind) => ({
+    kind, side: kind === "removed" ? "old" : "new", html, source_only: false,
+  }));
+  (${MOUNT})(blocks, { old: html, new: html }, 430);
+  const pane = document.getElementById("preview-pane");
+  pane.style.gridTemplateColumns = "repeat(4, 430px)";
+  pane.scrollTop = 0;
+  const positions = () => {
+    const frames = {};
+    for (const frame of pane.querySelectorAll("[data-frame]")) {
+      frames[frame.dataset.frame] = [...frame.querySelectorAll("table")]
+        .filter((table) => table.getBoundingClientRect().height > 0)
+        .map((table) => [...table.rows].map((row) => {
+          const cell = row.cells[1];
+          const box = cell.getBoundingClientRect();
+          return { x: Math.floor(box.right - 3), y: Math.floor((box.top + box.bottom) / 2) };
+        }));
+    }
+    return frames;
+  };
+  window.tablePositions = positions;
+  return true;
+}`;
+
+/** Sample actual screenshot pixels rather than reconstructing alpha composition. */
+async function tablePaint(chrome) {
+  const positions = await chrome.evaluate("window.tablePositions()");
+  const { data } = await chrome.send("Page.captureScreenshot", { format: "png" });
+  return chrome.evaluate(`(async () => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + ${JSON.stringify(data)};
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const positions = ${JSON.stringify(positions)};
+    return Object.fromEntries(Object.entries(positions).map(([name, tables]) => [name,
+      tables.map((rows) => rows.map(({x, y}) => [...context.getImageData(x, y, 1, 1).data])),
+    ]));
+  })()`);
+}
+
 /**
  * @typedef {{tag: string, kind: string, text: string, top: number, bottom: number}} Unit
  * @typedef {Unit & {gap: number, after: Unit}} Spaced
@@ -373,6 +421,63 @@ try {
   }
   // The reading font moved the document's face, so the spacing held in both faces.
   check("the reading fonts set two faces", faces.serif !== faces.sans, JSON.stringify(faces));
+  await chrome.evaluate(`(${TABLES})()`);
+  const headers = {};
+  for (const theme of ["light", "dark"]) {
+    await chrome.evaluate(`(() => {
+      // applyThemeMode owns both attributes in the production shell.
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+      document.documentElement.dataset.kpressResolvedTheme = ${JSON.stringify(theme)};
+    })()`);
+    await chrome.evaluate(FRAME);
+    const paint = await tablePaint(chrome);
+    headers[theme] = paint.document[0][0];
+    const [neutral, added, removed] = paint.diff;
+    const different = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+    for (const [index, label] of ["header", "plain row", "striped row"].entries()) {
+      check(
+        `${theme}: ${label} retains both added and removed tint`,
+        different(added[index], neutral[index]) &&
+          different(removed[index], neutral[index]) &&
+          different(added[index], removed[index]),
+        JSON.stringify({ neutral: neutral[index], added: added[index], removed: removed[index] }),
+      );
+    }
+    for (const [label, rows] of [
+      ["neutral", neutral],
+      ["added", added],
+      ["removed", removed],
+    ]) {
+      check(
+        `${theme}: ${label} table keeps its stripe`,
+        different(rows[1], rows[2]),
+        JSON.stringify(rows),
+      );
+    }
+    if (SHOTS) {
+      const { data } = await chrome.send("Page.captureScreenshot", { format: "png" });
+      fs.writeFileSync(path.join(SHOTS, `table-paint-${theme}.png`), Buffer.from(data, "base64"));
+    }
+    await chrome.evaluate(
+      "document.querySelector('link[href=\"/plugins/diff/styles.css\"]').disabled = true",
+    );
+    await chrome.evaluate(FRAME);
+    const withoutDiff = await tablePaint(chrome);
+    check(
+      `${theme}: the diff stylesheet leaves standalone table paint unchanged`,
+      JSON.stringify(paint.document) === JSON.stringify(withoutDiff.document),
+      JSON.stringify({ withDiff: paint.document, withoutDiff: withoutDiff.document }),
+    );
+    await chrome.evaluate(
+      "document.querySelector('link[href=\"/plugins/diff/styles.css\"]').disabled = false",
+    );
+    process.stderr.write(`${theme} table paint ${JSON.stringify(paint)}\n`);
+  }
+  check(
+    "both themes paint distinct standalone KPress table headers",
+    JSON.stringify(headers.light) !== JSON.stringify(headers.dark),
+    JSON.stringify(headers),
+  );
 } finally {
   await chrome?.close();
   server.close();

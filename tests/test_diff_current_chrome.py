@@ -10,6 +10,10 @@ A long code file and a long rendered document exercise the pane's scroll positio
 when changing presentation. The script scrolls one screen at a time so the rendered
 document draws the chunks ahead of the reader.
 
+An added Markdown card also switches between all presentations and Rendered/Source in
+both themes. Its rail spans the bar and body without moving content, survives collapsed
+and refused rendering, and remains a border in forced colors.
+
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 ``CURRENT_SHOTS`` in the environment names a directory for a screenshot of each state and
 ``toolbar-widths.json``, each toolbar's height and overflow at each width.

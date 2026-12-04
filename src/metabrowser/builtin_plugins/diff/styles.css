@@ -230,10 +230,24 @@
 }
 
 .metabrowser-diff-host .diff-file {
+  position: relative;
   margin: 12px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-chrome);
   overflow: hidden;
+}
+
+/* The file's rail survives collapsed, held, refused, empty, and Source bodies. Paint
+   over the existing gutter, so a body's own added gutter neither doubles nor moves it.
+   A border also remains visible when forced colors suppress background fills. */
+.metabrowser-diff-host .diff-file[data-file-status="added"]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: var(--diff-change-gutter-width) solid var(--diff-add-gutter);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .metabrowser-diff-host .diff-file-bar {
@@ -773,8 +787,18 @@
    quotes and code draw as a document's do. It isolates its paint, so a changed block's
    band (below) is drawn behind every block's text and in front of the article's ground. */
 .metabrowser-diff-host .diff-markdown {
+  /* Keep half the change band visible through KPress's neutral header/stripe surface.
+     This belongs on the article, where KPress defines its themed document palette. */
+  --diff-table-surface-bg: color-mix(in srgb, var(--kpress-doc-surface-bg) 50%, transparent);
   overflow-wrap: anywhere;
   isolation: isolate;
+}
+
+/* Only rendered comparison tables compose with change bands. Standalone Document and
+   source tables retain their own fills; opacity never affects text or cell borders. */
+.metabrowser-diff-host .diff-markdown :where(.kpress-table) th,
+.metabrowser-diff-host .diff-markdown :where(.kpress-table) tbody tr:nth-child(even) {
+  background-color: var(--diff-table-surface-bg);
 }
 
 /* Each block is a row of its own, and a row sets no block padding or border, so its
