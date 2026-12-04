@@ -31,13 +31,18 @@ from .usage_sources import parse_meter_lines
 class _Zstd(Protocol):
     ZstdFile: Callable[[IO[bytes], str], IO[bytes]]
     ZstdError: type[Exception]
+    compress: Callable[[bytes], bytes]
 
 
-try:
-    # Python before 3.14 and builds without the optional codec use partial coverage.
-    zstd = cast("_Zstd", import_module("compression.zstd"))
-except ImportError:
-    zstd = None
+def _native_zstd() -> _Zstd | None:
+    try:
+        return cast("_Zstd", import_module("compression.zstd"))
+    except ImportError:
+        # Python before 3.14 and builds without the codec use partial coverage.
+        return None
+
+
+zstd = _native_zstd()
 
 # The largest measured Codex rollout was 514 MB (catalog.py); allow a GiB of
 # decoded output per compressed stream. A plain file is already bounded by its
