@@ -308,6 +308,12 @@ class ViewSpec(BaseModel):
     local_file: bool = Field(
         default=False, description="Offer only on an uncompressed filesystem file."
     )
+    local_file_exts: list[str] | None = Field(
+        default=None, min_length=1, description="Logical extensions for a local_file view."
+    )
+    accepts_metadata: Literal[True] | None = Field(
+        default=None, description="Can mount using file metadata when no projection is available."
+    )
     offer: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
@@ -332,11 +338,22 @@ class ViewSpec(BaseModel):
     def _directory_offer_is_folder_only(self) -> Self:
         if self.local_file and self.kind == "folder":
             raise ValueError("local_file applies only to file views")
+        if self.local_file_exts is not None and not self.local_file:
+            raise ValueError("local_file_exts requires local_file")
         if self.directory_offer is not None and (self.kind != "folder" or self.offer is not None):
             raise ValueError("directory_offer applies only to folder views and replaces offer")
         if self.before is not None and (self.kind != "folder" or self.before == self.id):
             raise ValueError("before requires a different folder view ID")
         return self
+
+    @field_validator("local_file_exts")
+    @classmethod
+    def _local_extensions_include_the_dot(cls, exts: list[str] | None) -> list[str] | None:
+        if exts is None:
+            return None
+        if any(len(ext) < 2 or not ext.startswith(".") for ext in exts):
+            raise ValueError("local_file_exts entries must begin with a dot")
+        return [ext.lower() for ext in exts]
 
     @field_validator("key")
     @classmethod

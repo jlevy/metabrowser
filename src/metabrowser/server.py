@@ -4180,8 +4180,20 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         return _file_unavailable_response(subpath, target)
 
     artifact = ArtifactPath(target)
-    file_mtime = _file_mtime(target)
     ext = artifact.logical_ext
+    root = session.subject.filesystem_root
+    native = native_inventory_path(subpath)
+    # The registered live reader opens the requested path without following aliases.
+    local_ext = (
+        ext
+        if os.name == "posix"
+        and root is not None
+        and native is not None
+        and root / native == target
+        and not artifact.is_compressed
+        else None
+    )
+    file_mtime = _file_mtime(target)
     logical_size: int | None
     try:
         disk_size = artifact.disk_size
@@ -4307,7 +4319,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
                 adapter = parsed.get("summary", {}).get("adapter")
                 kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind, local_file=not artifact.is_compressed)
+            views = _views_for_kind(kind, local_ext=local_ext)
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -4339,7 +4351,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             {
                 "type": "image",
                 "kind": "image",
-                "views": _views_for_kind("image"),
+                "views": _views_for_kind("image", local_ext=local_ext),
                 "path": subpath,
                 "size": disk_size,
                 **_mtime_field(file_mtime),
@@ -4450,7 +4462,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             classified = _classify_with_plugins(target, ext, file_ctx=ctx)
             return (
                 classified,
-                _views_for_kind(classified, target=target),
+                _views_for_kind(classified, target=target, local_ext=local_ext),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -4495,7 +4507,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         {
             "type": "binary",
             "kind": binary_kind,
-            "views": _views_for_kind(binary_kind),
+            "views": _views_for_kind(binary_kind, local_ext=local_ext),
             "path": subpath,
             "size": disk_size,
             **_mtime_field(file_mtime),
@@ -5486,6 +5498,10 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
         _entry = view_entry(_view)
         if _view.local_file:
             _entry["local_file"] = True
+        if _view.local_file_exts is not None:
+            _entry["local_file_exts"] = frozenset(_view.local_file_exts)
+        if _view.accepts_metadata:
+            _entry["accepts_metadata"] = True
         _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(_entry)
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
@@ -5743,7 +5759,8 @@ def _views_for_kind(
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
-    local_file: bool | None = None,
+    local_ext: str | None = None,
+    metadata_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -5774,19 +5791,32 @@ def _views_for_kind(
     answer logs a warning for the plugin's author. Reading *target* touches the disk, so
     a caller on the event loop that passes it runs this in a thread.
 
-    *local_file* supplies the filesystem availability for envelopes that do not pass
-    a *target* to the text offers. It excludes compressed files and Git blobs.
+    *local_ext* is the logical extension (possibly empty) of an uncompressed
+    local file opened through a direct path. Other file envelopes leave it absent.
+    *metadata_only* keeps only views that can mount without a decoded projection.
     """
     plugin_views = _PLUGIN_VIEWS_BY_KIND.get(kind, [])
-    if any(view.get("local_file") for view in plugin_views):
-        if local_file is None:
-            local_file = target is not None and not ArtifactPath(target).is_compressed
+    if metadata_only or any(
+        view.get("local_file") or view.get("accepts_metadata") for view in plugin_views
+    ):
         plugin_views = [
-            {key: value for key, value in view.items() if key != "local_file"}
+            {
+                key: value
+                for key, value in view.items()
+                if key not in ("local_file", "local_file_exts", "accepts_metadata")
+            }
             for view in plugin_views
-            if local_file or not view.get("local_file")
+            if (not metadata_only or view.get("accepts_metadata"))
+            and (
+                not view.get("local_file")
+                or (
+                    local_ext is not None
+                    and ("local_file_exts" not in view or local_ext in view["local_file_exts"])
+                )
+            )
         ]
-    merged = merge_views(VIEW_REGISTRY.get(kind, []), plugin_views)
+    builtin = [] if metadata_only else VIEW_REGISTRY.get(kind, [])
+    merged = merge_views(builtin, plugin_views)
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         out = _offered_folder_views(out, target)
