@@ -75,38 +75,6 @@ async function delayRequest(pattern) {
   };
 }
 
-// Hold delivery of the actual metering response while the catalog and shell
-// still use real HTTP. The first visit tests the stream without this gate.
-async function delayInitialUsage() {
-  const { identifier } = await chrome.send("Page.addScriptToEvaluateOnNewDocument", {
-    source: `(() => {
-      const fetch = window.fetch.bind(window);
-      let requested = false;
-      let release;
-      const ready = new Promise(resolve => { release = resolve; });
-      window.releaseInitialUsage = () => {
-        window.fetch = fetch;
-        delete window.releaseInitialUsage;
-        release();
-        return requested;
-      };
-      window.fetch = (input, options) => {
-        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-        if (!requested && url.pathname === "/api/plugin/agents/usage" && url.searchParams.get("range") === "live") {
-          requested = true;
-          return fetch(input, options).then(response => ready.then(() => response));
-        }
-        return fetch(input, options);
-      };
-    })()`,
-  });
-  return async () => {
-    const requested = await chrome.evaluate("window.releaseInitialUsage?.()");
-    await chrome.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
-    return requested;
-  };
-}
-
 async function inspectInitialLayout() {
   await chrome.send("Emulation.setDeviceMetricsOverride", {
     width: 640,
@@ -114,19 +82,52 @@ async function inspectInitialLayout() {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  const initial = await delayInitialUsage();
-  let requested;
-  try {
-    await chrome.send("Page.reload");
-    await chrome.waitFor(
-      `Boolean(window.releaseInitialUsage && ${meter}?.closest(".agents-home").querySelector(".agents-recent")?.getBoundingClientRect().height)`,
+  // Mount the real overview in the laid-out reader after the live stream test.
+  // All data still comes from the fixture server. Gate only the first live read
+  // so the assertion measures the layout, independent of navigation and font loading.
+  const requested = await chrome.evaluate(`(async () => {
+    const view = document.querySelector("${committedPane}");
+    const asset = performance.getEntriesByType("resource").find(
+      entry => new URL(entry.name).pathname.endsWith("/agents/home.js"),
     );
+    const { mountHome } = await import(asset.name);
+    const sdk = window.metabrowser;
+    const probe = document.createElement("div");
+    probe.className = view.className;
+    probe.dataset.activeView = "true";
+    const live = view.querySelector('.agents-meter-head button[aria-pressed="true"]');
+    live?.click();
+    view.hidden = true;
+    view.dataset.activeView = "false";
+    view.after(probe);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let held = false;
+    const handle = mountHome(probe, { path: "" }, {
+      ...sdk,
+      viewState: {
+        isActive: () => true,
+        subscribeActive: (_view, listener) => { listener(true); return () => {}; },
+      },
+      async fetchPluginData(plugin, route, params, options) {
+        if (!held && route === "usage" && params.range === "live") {
+          held = true;
+          await pending;
+        }
+        return sdk.fetchPluginData(plugin, route, params, options);
+      },
+    });
+    window.usageLayoutProbe = { release, dispose: () => handle.dispose() };
+    await handle.ready;
+    return held;
+  })()`);
+  try {
+    assert.equal(requested, true, "the first live response was held");
     layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
     await capture("layout-initial-pending");
   } finally {
-    requested = await initial();
+    await chrome.evaluate("window.usageLayoutProbe.release()");
   }
-  assert.equal(requested, true, "the first live response was held");
   await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 15m")`);
   layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
   assert.deepEqual(
@@ -134,6 +135,7 @@ async function inspectInitialLayout() {
     layouts.initial.waiting,
     "initial usage and catalog discovery moved an overview landmark",
   );
+  await chrome.evaluate("window.usageLayoutProbe.dispose()");
   if (process.env.METABROWSER_USAGE_SHOTS) {
     await writeFile(
       join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
