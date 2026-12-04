@@ -5,7 +5,7 @@ title: Review and verify both view-layout PR layers
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -21,11 +21,11 @@ parent_id: is-01m912w1ajv9te17p6znvc993m
 hold: null
 hold_until: null
 created_at: 2026-12-04T18:16:17.394Z
-updated_at: 2026-12-04T20:28:38.373Z
+updated_at: 2026-12-04T20:48:24.716Z
 started_at: 2026-12-04T19:05:55.907Z
 ---
 Run browser design and functional review, record evidence in the plan spec, add changelog and guides, and verify the formal remote stack and both exact-head CI results.
 
 ## Notes
 
-Stack 1064 verified. #1081, #1085 and #1090 passed hosted checks. The #1091 follow-up passed the live Codex preview, wide and narrow Chrome in both themes, the six-hour backfill and all four interval selections. The roster/disclosure, oversized Conversation source Tree, browserless/CLI transcripts and 89 focused Python tests passed. Astra found and rechecked the held-read race and duration-label fix. Full local and final leaf CI qualification remain in progress.
+Stack 1064 verified. Earlier layers #1081, #1085 and #1090 passed. On #1091, Chrome covered the real Codex and synthetic wide/narrow layouts in both themes, all four intervals, six-hour backfill, disclosure updates and large-log Conversation. Astra reproduced and verified the held-read fix. Hosted d61ff1d2e caught three design-system gaps and a 20-second Chrome wait. Follow-up e955aa699 uses lazy SDK formatNumber, registers disclosures, condenses axis text, and verifies interval selection before waiting. All 164 focused design and asset tests, strict browser types and an isolated 3-case GitHub checkout rerun passed. The full local run was stopped after an unrelated GitHub checkout fixture timed out and a worker died. Exact hosted qualification remains in progress.
