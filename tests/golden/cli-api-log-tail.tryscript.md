@@ -42,6 +42,10 @@ $ printf ' record\n' >> root/run.log
 ```
 
 ```console
-$ cursor=$(jq -r '.cursor' first.json) && metab root --api "/api/plugin/log-tail/records?path=run.log&after=$cursor" --format json | jq -c '{lines,more,earlier,reset}'
+$ cursor=$(jq -er '.resume' first.json) && metab root --api "/api/plugin/log-tail/records?path=run.log&after=$cursor" --format json > second.json
+```
+
+```console
+$ jq -c '{lines,more,earlier,reset}' second.json
 {"lines":[{"start":13,"end":28,"text":"partial record"}],"more":false,"earlier":false,"reset":false}
 ```
