@@ -24,6 +24,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Fixes
 
+- The browser shell reuses installed plugin asset stamps to avoid repeated stylesheet
+  checks on disk.
 - Diff notices distinguish a Full source excerpt from omitted changes.
   Open the updated file or copy a Git command to inspect a comparison beyond the inline
   limits.
@@ -61,6 +63,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 ### Documentation
 
+- The README shows the recorded Metabrowser demo with a reduced-motion still and a link
+  to the MP4. The demo targets use the pinned `vidtk-cli` npm package.
 - The [documentation index](docs/README.md) separates installation and everyday
   workflows from CLI references, plugin authoring, and development guides.
 
