@@ -805,6 +805,17 @@
   }
   const lineAnchors = definedLineAnchors;
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
+  const viewNumberOptions = /** @type {const} */ ({
+    decimal: { maximumFractionDigits: 2 },
+    compact: { notation: "compact", maximumSignificantDigits: 3 },
+  });
+  /** @type {Partial<Record<keyof typeof viewNumberOptions, Intl.NumberFormat>>} */
+  const viewNumbers = {};
+  /** @type {Window["metabrowser"]["formatNumber"]} */
+  const formatNumber = (value, style = "decimal") => {
+    viewNumbers[style] ??= new Intl.NumberFormat(undefined, viewNumberOptions[style]);
+    return viewNumbers[style].format(value);
+  };
 
   /**
    * @typedef {{
@@ -3905,6 +3916,7 @@
     distributionColor,
     externalLinkMenuItems,
     forgetPreview,
+    formatNumber,
     giveAuthorTitlesBack,
     loadChangedFilesTree,
     loadRepositoryLinks,
