@@ -81,9 +81,59 @@ def test_resume_bounds_backlog_and_reports_gaps(monkeypatch: pytest.MonkeyPatch)
     assert [line.text for line in page.lines] == ["d", "e"]
     tail = file.read(page.resume)
     assert [line.text for line in tail.lines] == ["f"]
+    start = len(file.contents)
     file.put(file.contents + b"x" * 20 + b"\nkept\n")
     oversized = file.read(tail.resume)
-    assert oversized.omitted
+    assert oversized.lines == []
     assert oversized.more
     recovered = file.read(oversized.resume)
-    assert [line.text for line in recovered.lines] == ["kept"]
+    assert recovered.lines[0] == follow_file.FollowLine(start, start + 21, None)
+    assert [line.text for line in recovered.lines[1:]] == ["kept"]
+
+
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_a_concurrent_append_preserves_its_unread_generation(
+    monkeypatch: pytest.MonkeyPatch, rewrite: bool
+) -> None:
+    file = MemoryFile(b"before\n")
+    sampled = file.stat(4)
+    reads = 0
+
+    def stat(fd: int) -> SimpleNamespace:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            file.put((b"edited\n" if rewrite else file.contents) + b"append\n")
+        return file.stat(fd)
+
+    monkeypatch.setattr(follow_file, "os", SimpleNamespace(fstat=stat, pread=file.pread))
+    if rewrite:
+        with pytest.raises(follow_file.FollowChangedError):
+            file.read()
+        return
+
+    initial = file.read()
+    assert [line.text for line in initial.lines] == ["before"]
+    assert initial.generation == follow_file.stat_result_generation(sampled)
+    assert [line.text for line in file.read(initial.resume).lines] == ["append"]
+
+
+def test_dense_continuations_stop_reading_when_the_page_is_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file = MemoryFile(b"a\n")
+    bytes_read = 0
+
+    def read(fd: int, count: int, offset: int) -> bytes:
+        nonlocal bytes_read
+        bytes_read += count
+        return file.pread(fd, count, offset)
+
+    monkeypatch.setattr(follow_file, "os", SimpleNamespace(fstat=file.stat, pread=read))
+    initial = file.read()
+    file.put(b"a\n" * follow_file.PAGE_BYTES)
+    bytes_read = 0
+    page = file.read(initial.resume)
+    assert len(page.lines) == follow_file.PAGE_LINES
+    assert page.more
+    assert bytes_read < follow_file.PAGE_BYTES // 10

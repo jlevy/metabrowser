@@ -7,12 +7,15 @@ import hashlib
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from metabrowser.filesystem_directory import FilesystemDirectoryReader
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.line_framing import LineFramer
 from metabrowser.source import UnsupportedSourceCapabilityError, get_source_session
 from metabrowser.table_source import stat_result_generation
+
+if TYPE_CHECKING:
+    from metabrowser.filesystem_directory import FilesystemDirectoryReader
 
 # Match the existing SSE read batch. One request can return at most one batch of
 # bytes and one page of records even if a file consists entirely of empty lines.
@@ -20,6 +23,11 @@ PAGE_BYTES = 256 * 1024
 PAGE_LINES = 200
 LINE_BYTES = 64 * 1024
 ANCHOR_BYTES = 256
+# Begin continuation reads at one block. The dense-record case needs one read;
+# larger records grow the read size geometrically within the same page budget.
+FIRST_READ_BYTES = 4 * 1024
+# A suffix read found the middle of a record with no start in the retained bytes.
+UNKNOWN_LINE_START = -1
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,10 +59,11 @@ class _Cursor:
     mtime: int
     offset: int
     anchor: str
-    skipping: bool
+    skipping_start: int | None
 
     def encode(self) -> str:
-        return f"v1.{self.scope}.{self.incarnation}.{self.size}.{self.mtime}.{self.offset}.{self.anchor}.{int(self.skipping)}"
+        skip = "-" if self.skipping_start is None else str(self.skipping_start)
+        return f"v1.{self.scope}.{self.incarnation}.{self.size}.{self.mtime}.{self.offset}.{self.anchor}.{skip}"
 
     @classmethod
     def decode(cls, value: str) -> _Cursor:
@@ -63,14 +72,23 @@ class _Cursor:
         try:
             version, scope, incarnation, size, mtime, offset, anchor, skip = value.split(".")
             cursor = cls(
-                scope, incarnation, int(size), int(mtime), int(offset), anchor, skip == "1"
+                scope,
+                incarnation,
+                int(size),
+                int(mtime),
+                int(offset),
+                anchor,
+                None if skip == "-" else int(skip),
             )
         except ValueError as exc:
             raise ValueError("Invalid follow cursor.") from exc
         if (
             version != "v1"
-            or skip not in ("0", "1")
             or not 0 <= cursor.offset <= cursor.size
+            or (
+                cursor.skipping_start is not None
+                and not UNKNOWN_LINE_START <= cursor.skipping_start < cursor.offset
+            )
             or any(len(part) != 16 for part in (scope, incarnation, anchor))
         ):
             raise ValueError("Invalid follow cursor.")
@@ -108,6 +126,24 @@ def _recent_start(fd: int, data: bytes, offset: int) -> tuple[int, bool]:
     return stop + 1, False
 
 
+def _read_batch(fd: int, start: int, budget: int, *, recent: bool) -> bytes:
+    block = bytearray()
+    step = budget if recent else FIRST_READ_BYTES
+    newlines = 0
+    while len(block) < budget:
+        count = min(step, budget - len(block))
+        chunk = os.pread(fd, count, start + len(block))
+        if len(chunk) != count:
+            raise FollowChangedError
+        block.extend(chunk)
+        if not recent:
+            newlines += chunk.count(b"\n")
+            if newlines >= PAGE_LINES:
+                break
+        step *= 2
+    return bytes(block)
+
+
 def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
     sample = os.fstat(fd)
     generation = stat_result_generation(sample)
@@ -121,47 +157,62 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
     )
     recent = cursor is None or reset
     if recent:
-        offset, skipping = max(0, size - PAGE_BYTES), False
+        offset, skipping_start = max(0, size - PAGE_BYTES), None
     else:
         assert cursor is not None
-        offset, skipping = cursor.offset, cursor.skipping
+        offset, skipping_start = cursor.offset, cursor.skipping_start
     requested = min(PAGE_BYTES, size - offset)
-    block = os.pread(fd, requested, offset)
-    if len(block) != requested:
-        raise FollowChangedError
+    read_start = offset
+    read_block = _read_batch(fd, read_start, requested, recent=recent)
+    block = read_block
     earlier = False
+    omitted = False
+    lines: list[FollowLine] = []
     if recent:
-        first, skipping = _recent_start(fd, block, offset)
+        first, cut = _recent_start(fd, block, offset)
+        if cut:
+            skipping_start = UNKNOWN_LINE_START
         earlier = offset + first > 0
         offset += first
         block = block[first:]
-    elif skipping:
+    elif skipping_start is not None:
         newline = block.find(b"\n")
         first = len(block) if newline == -1 else newline + 1
         offset += first
         block = block[first:]
-        skipping = newline == -1
+        if newline != -1:
+            if skipping_start == UNKNOWN_LINE_START:
+                omitted = True
+            else:
+                lines.append(FollowLine(start=skipping_start, end=offset, text=None))
+            skipping_start = None
 
-    lines: list[FollowLine] = []
-    omitted = False
     end = offset + len(block)
     framer = LineFramer(offset=offset, max_line_bytes=LINE_BYTES)
     for frame in framer.push(block):
+        if len(lines) == PAGE_LINES:
+            break
         data = frame.data
         text = None if data is None else data.removesuffix(b"\r").decode("utf-8", errors="replace")
         lines.append(FollowLine(start=frame.start, end=frame.end, text=text))
-        if len(lines) == PAGE_LINES:
-            break
-    offset = framer.committed
+        offset = frame.end
     if len(lines) < PAGE_LINES and end - offset > LINE_BYTES:
         # Continue seeking the terminator in later bounded pages.
-        omitted = True
-        offset, skipping = end, True
+        skipping_start, offset = offset, end
     key = _anchor(fd, offset)
     verified = os.fstat(fd)
-    if sample.st_ctime_ns != verified.st_ctime_ns or generation != stat_result_generation(verified):
+    changed = sample.st_ctime_ns != verified.st_ctime_ns or generation != stat_result_generation(
+        verified
+    )
+    # Growth past the sampled EOF can coexist with a stable page. Keep the sampled
+    # generation so registering its watch still asks for the unread append.
+    if changed and (
+        verified.st_size <= size
+        or os.pread(fd, len(read_block), read_start) != read_block
+        or _anchor(fd, offset) != key
+    ):
         raise FollowChangedError
-    next_cursor = _Cursor(scope, incarnation, size, sample.st_mtime_ns, offset, key, skipping)
+    next_cursor = _Cursor(scope, incarnation, size, sample.st_mtime_ns, offset, key, skipping_start)
     return FollowPage(
         generation,
         next_cursor.encode(),
@@ -189,6 +240,11 @@ def _read_live_file(
 
 async def read_live_file(identity: str, *, after: str | None = None) -> FollowPage:
     """Read recent lines or resume on the current filesystem subject's path."""
+    if os.name != "posix":
+        raise UnsupportedSourceCapabilityError("filesystem")
+
+    from metabrowser.filesystem_directory import FilesystemDirectoryReader
+
     session = get_source_session()
     directory = session.content.directory_reader()
     if not isinstance(directory, FilesystemDirectoryReader):

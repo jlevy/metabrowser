@@ -195,6 +195,25 @@ def test_public_import_does_not_load_schema_dependencies() -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_public_import_leaves_the_posix_directory_reader_unloaded() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, sys\n"
+                "if hasattr(os, 'O_DIRECTORY'): del os.O_DIRECTORY\n"
+                "import metabrowser\n"
+                "assert 'metabrowser.filesystem_directory' not in sys.modules"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_version_command_does_not_load_schema_dependencies() -> None:
     result = subprocess.run(
         [
