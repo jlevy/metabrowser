@@ -137,7 +137,7 @@ neutral ink.
 | `fileText`, Lucide `file-text` | Registry | The PDF family’s own shape, the drawing `doc` is | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `grid`, Lucide `layout-grid` | Registry | Tables: the Delimited text, Parquet, Arrow, ORC, and SQLite families | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `activity`, Lucide `activity` | Registry | The Log files family | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
-| `zap`, Lucide `zap` | Registry | Follow live in Table, Tail, and Conversation | `static/icons.js` | Inherits the toggle’s ink | `--icon-glyph` |
+| `zap`, Lucide `zap` | View bundle | Follow live in Table, Tail, and Conversation | `static/plugin-sdk-views.js` | Inherits the toggle’s ink | `--icon-glyph` |
 
 ## File Type Categories
 
