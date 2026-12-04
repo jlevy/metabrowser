@@ -1494,6 +1494,7 @@ type MetabrowserFilterControls = {
     badge?: number;
     className?: string;
     controls?: string;
+    disabled?: boolean;
     icon?: string;
     key: string;
     label?: string;

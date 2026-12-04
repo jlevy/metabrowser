@@ -3108,6 +3108,11 @@ with hairline dividers.
 `.chip-group[data-layout="wrap"]` lays out a longer set as independently bordered pills
 with consistent gaps, so the set can wrap without drawing one frame around several rows.
 `.chip-toggle` is a standalone boolean.
+Keep its label stable and apply `aria-pressed` for the pressed state.
+Pass a `label` and the shared Lucide `icon` to `toggleHtml` to put both in one control
+with a stable footprint.
+Off remains interactive.
+Use `disabled` when the action is unavailable.
 `.chip-menu` is a chip that opens a dropdown, single- or multi-select.
 `.chip-badge` carries a count, and `.chip-clear` is the quiet reset.
 

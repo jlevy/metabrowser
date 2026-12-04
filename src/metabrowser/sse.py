@@ -44,6 +44,7 @@ from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.jsonl_view import _LARGE_FILE_BYTES, _MAX_LINE_LEN
+from metabrowser.line_framing import LineFramer
 from metabrowser.logutil.parsing import LogEvent, create_parser, detect_adapter
 from metabrowser.paths_safe import _safe_path
 from metabrowser.source import require_filesystem_hooks
@@ -95,19 +96,6 @@ def _serialize_events(events: list[LogEvent]) -> list[dict[str, Any]]:
     return out
 
 
-def _bound_pending_line(
-    pending: bytes,
-    dropping_oversized_line: bool,
-    *,
-    max_line_bytes: int | None = None,
-) -> tuple[bytes, bool]:
-    """Keep an unterminated JSONL record within the per-line byte cap."""
-    limit = _MAX_LINE_LEN if max_line_bytes is None else max_line_bytes
-    if dropping_oversized_line or len(pending) > limit:
-        return b"", True
-    return pending, False
-
-
 def _detect_parser_and_replay(lines: list[str]) -> tuple[str, Any, list[LogEvent]]:
     """Detect an adapter from buffered lines and replay them into a parser."""
     adapter = detect_adapter(lines[:20])
@@ -133,9 +121,6 @@ async def _tail_jsonl(
     parser = None
     detection_buffer: list[str] = []
     read_cursor = max(0, start_cursor)
-    acknowledged_cursor = read_cursor
-    byte_buffer = b""
-    dropping_oversized_line = False
     last_heartbeat = time.monotonic()
     detection_last_growth: float | None = None
 
@@ -150,7 +135,7 @@ async def _tail_jsonl(
         return
     if read_cursor > 0:
         read_cursor = await asyncio.to_thread(_complete_line_cursor, filepath, read_cursor)
-    acknowledged_cursor = read_cursor
+    framer = LineFramer(offset=read_cursor, max_line_bytes=_MAX_LINE_LEN)
     if read_cursor > 0:
         adapter, parser = await asyncio.to_thread(_prime_parser_to_cursor, filepath, read_cursor)
 
@@ -168,45 +153,25 @@ async def _tail_jsonl(
         # the file (log rotation), and a shrunken size means it was
         # truncated. Either way, the cursor we're holding is stale —
         # tell the client and stop.
-        if st.st_ino != inode or st.st_size < read_cursor:
+        if st.st_ino != inode or st.st_size < framer.offset:
             yield _sse_frame("closed", {"reason": "rotated"})
             return
         if st.st_size > _LARGE_FILE_BYTES:
             yield _sse_frame("closed", {"reason": "too_large"})
             return
 
-        if st.st_size > read_cursor:
+        if st.st_size > framer.offset:
             # Read up to _MAX_BATCH_BYTES of new bytes. Bigger writes
             # arrive over multiple cycles, which is fine — the next
             # tick picks up the rest.
-            chunk_end = min(st.st_size, read_cursor + _MAX_BATCH_BYTES)
-            raw_chunk = await asyncio.to_thread(_read_slice, filepath, read_cursor, chunk_end)
-            read_cursor = chunk_end
-
-            byte_buffer += raw_chunk
-            lines: list[str] = []
-            if dropping_oversized_line:
-                first_newline = byte_buffer.find(b"\n")
-                if first_newline < 0:
-                    byte_buffer = b""
-                else:
-                    byte_buffer = byte_buffer[first_newline + 1 :]
-                    dropping_oversized_line = False
-                    acknowledged_cursor = read_cursor - len(byte_buffer)
-            last_newline = byte_buffer.rfind(b"\n")
-            if last_newline >= 0:
-                complete, byte_buffer = (
-                    byte_buffer[: last_newline + 1],
-                    byte_buffer[last_newline + 1 :],
-                )
-                acknowledged_cursor = read_cursor - len(byte_buffer)
-                for raw_line in complete.split(b"\n")[:-1]:
-                    stripped = raw_line.decode(errors="replace").strip()
-                    if stripped and len(raw_line) <= _MAX_LINE_LEN:
+            chunk_end = min(st.st_size, framer.offset + _MAX_BATCH_BYTES)
+            raw_chunk = await asyncio.to_thread(_read_slice, filepath, framer.offset, chunk_end)
+            lines = []
+            for frame in framer.push(raw_chunk):
+                if frame.data:
+                    stripped = frame.data.decode(errors="replace").strip()
+                    if stripped:
                         lines.append(stripped)
-            byte_buffer, dropping_oversized_line = _bound_pending_line(
-                byte_buffer, dropping_oversized_line
-            )
 
             if lines:
                 # First batch: detect adapter from whatever we've got.
@@ -227,10 +192,10 @@ async def _tail_jsonl(
                 if new_events:
                     payload = {
                         "adapter": adapter,
-                        "cursor": acknowledged_cursor,
+                        "cursor": framer.committed,
                         "events": _serialize_events(new_events),
                     }
-                    yield _sse_frame("append", payload, event_id=acknowledged_cursor)
+                    yield _sse_frame("append", payload, event_id=framer.committed)
                     last_heartbeat = time.monotonic()
 
         if (
@@ -245,10 +210,10 @@ async def _tail_jsonl(
             if new_events:
                 payload = {
                     "adapter": adapter,
-                    "cursor": acknowledged_cursor,
+                    "cursor": framer.committed,
                     "events": _serialize_events(new_events),
                 }
-                yield _sse_frame("append", payload, event_id=acknowledged_cursor)
+                yield _sse_frame("append", payload, event_id=framer.committed)
                 last_heartbeat = time.monotonic()
 
         if time.monotonic() - last_heartbeat > _HEARTBEAT_INTERVAL_S:

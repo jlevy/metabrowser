@@ -443,6 +443,14 @@ checks containment and supplies the correct identity.
 `directory.ancestor(depth)` opens an ancestor identified by its depth from the source
 root. Use `directory.relative_identity(relative_bytes)` to encode a known name for a
 source link without an extra lookup.
+For one actively written text file, `read_live_file(identity, after=cursor)` returns a
+bounded page of complete lines and a continuation cursor.
+Pass the page’s generation to `metabrowser.watchFile` and resume with the cursor on
+invalidation.
+A replacement or detected rewrite returns a new recent page with `reset`; a
+file that changes during the read raises `FollowChangedError` so a caller can retry.
+This helper reads uncompressed regular files on an attached filesystem.
+
 Read regular files through `read_content_window`. If the selected source changes during
 the request, directory and derived file reads fail with `source_changed`.
 
