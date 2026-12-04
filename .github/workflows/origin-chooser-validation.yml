@@ -63,8 +63,10 @@ jobs:
           git diff --binary HEAD > "$evidence/generated.patch"
           git diff --stat HEAD > "$evidence/stat.txt"
           git status --short > "$evidence/status.txt"
+          git add -u
+          git write-tree > "$evidence/tested-tree.txt"
           cd "$evidence"
-          sha256sum generated.patch stat.txt status.txt source.txt > SHA256SUMS
+          sha256sum generated.patch stat.txt status.txt source.txt tested-tree.txt > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
