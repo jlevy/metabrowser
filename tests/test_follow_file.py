@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -96,7 +98,7 @@ def test_a_concurrent_append_preserves_its_unread_generation(
     monkeypatch: pytest.MonkeyPatch, rewrite: bool
 ) -> None:
     file = MemoryFile(b"before\n")
-    sampled = file.stat(4)
+    sampled = cast(os.stat_result, file.stat(4))
     reads = 0
 
     def stat(fd: int) -> SimpleNamespace:
