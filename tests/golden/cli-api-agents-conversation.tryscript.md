@@ -62,7 +62,11 @@ $ jq '{source:.source.kind, older:(.before != null), follow:(.after != null), sp
 ## Test: rollout tool result points to its verified child
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/conversation?sync=1&now=1800000000&path=.claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111.jsonl&limit=4' --format json | jq '{source:.source.kind, path:.source.watch_path, spawn:[.rows[] | select(.children | length > 0) | {kind, locator, children:[.children[] | {session_id,home,unavailable_reason}]}]}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/conversation?sync=1&now=1800000000&path=.claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111.jsonl&limit=4' --format json > claude-conversation.json
+```
+
+```console
+$ jq '{source:.source.kind, path:.source.watch_path, spawn:[.rows[] | select(.children | length > 0) | {kind, locator, children:[.children[] | {session_id,home,unavailable_reason}]}]}' claude-conversation.json
 {
   "source": "rollout",
   "path": ".claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111.jsonl",
