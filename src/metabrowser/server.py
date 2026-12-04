@@ -1557,7 +1557,7 @@ def _display_root_str() -> str:
 def _static_asset_url(rel_path: str) -> str:
     """A local static URL stamped with the digest of the file's bytes.
 
-    The digest is from the stamp :func:`_shell_asset_prefixes` took for this page, or, in a
+    The digest is from the stamp :func:`_shell_asset_config` took for this page, or, in a
     process that has not rendered one, a stamp taken now. A file the stamp does not name
     gets the unstamped address, which is revalidated.
     """
@@ -1739,7 +1739,7 @@ async def index(
     """
     # Every asset address on the page names the stamps taken here, in a thread for a live
     # tree, so this comes before the first one is written.
-    plugin_prefixes, kpress_prefix = await _shell_asset_prefixes()
+    plugin_asset_config, kpress_prefix = await _shell_asset_config()
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
@@ -2635,13 +2635,6 @@ async def index(
     }}
   }})();
   </script>"""
-    # Plugin assets are configured in the shell but fetched only when a
-    # selected resource names a kind that consumes them. A cold directory
-    # should not wait for Markdown, structured-data, diff, and log modules
-    # before its first tree row. The manifest remains the source of every URL;
-    # core does not special-case plugin names.
-    plugin_asset_config = _build_plugin_asset_config_block(plugin_prefixes)
-
     # The sidebar uses an optional-display alias of KPress's stamped Source Sans
     # faces so a late response cannot move its tabs, filter bar, or root menu.
     # The rest of the app uses KPress's original faces and the same font bytes.
@@ -5970,25 +5963,14 @@ def _html_kind_views(
     return views
 
 
-def _plugin_asset_prefixes() -> dict[str, str]:
-    """The path each plugin's assets are addressed under now, stamped where the tree is.
-
-    Touches the disk for a live tree (``asset_stamps.StampedTree.stamp``); see
-    :func:`_shell_asset_prefixes` for the caller on the event loop.
-    """
-    return {
-        plugin.name: plugin_asset_prefix(plugin.name, _PLUGIN_ASSET_TREES.get(plugin.name))
-        for plugin in _LOADED_PLUGINS
-    }
-
-
 def prepare_asset_stamps() -> None:
     """Stamp the static tree and every plugin's, so the first page reads none of them.
 
     Serve calls this before Uvicorn starts, beside ``kpress_adapter.prepare_browser_assets``.
     """
     _STATIC_TREE.stamp()
-    _plugin_asset_prefixes()
+    for tree in _PLUGIN_ASSET_TREES.values():
+        tree.stamp()
 
 
 def prepare_browser_shell(*, precompress: bool) -> None:
@@ -5998,28 +5980,29 @@ def prepare_browser_shell(*, precompress: bool) -> None:
     _STATIC_TREE.prepare_stylesheet(_SHELL_STYLESHEET, precompress=precompress)
 
 
-async def _shell_asset_prefixes() -> tuple[dict[str, str], str]:
-    """The plugin and KPress asset prefixes a shell names, and the static tree's stamp,
-    without a walk on the event loop.
+async def _shell_asset_config() -> tuple[str, str]:
+    """Prepare the shell's asset addresses without filesystem work on the event loop."""
 
-    A released tree is stamped once and answers at once. A live one -- an editable install
-    or an operator's plugin directory -- takes its stamp again for every page, a ``stat``
-    per file, so that page names what is on disk now; that walk runs in a thread.
-    """
-
-    def prefixes() -> tuple[dict[str, str], str]:
+    def config() -> tuple[str, str]:
         _STATIC_TREE.stamp()
-        return _plugin_asset_prefixes(), kpress_adapter.kpress_asset_url_prefix()
+        return _build_plugin_asset_config_block(), kpress_adapter.kpress_asset_url_prefix()
 
+    # A live tree can settle without a stamp if it hits its bound. That still needs
+    # a filesystem fallback for the default stylesheet, alongside live tree walks.
     settled = (
         _STATIC_TREE.settled
         and kpress_adapter.kpress_asset_prefix_settled()
-        and all(tree.settled for tree in _PLUGIN_ASSET_TREES.values())
+        and all(
+            (tree := _PLUGIN_ASSET_TREES.get(plugin.name)) is not None
+            and not tree.live
+            and tree.latest() is not None
+            for plugin in _LOADED_PLUGINS
+        )
     )
-    return prefixes() if settled else await asyncio.to_thread(prefixes)
+    return config() if settled else await asyncio.to_thread(config)
 
 
-def _build_plugin_asset_config_block(prefixes: Mapping[str, str]) -> str:
+def _build_plugin_asset_config_block() -> str:
     """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
 
     No plugin asset is an eager shell dependency. The private plugin host
@@ -6029,16 +6012,23 @@ def _build_plugin_asset_config_block(prefixes: Mapping[str, str]) -> str:
     scripts retain manifest order before ``index.js``; styles load in parallel
     and settle before the plugin renderer mounts.
 
-    Every URL is under the plugin's stamped prefix (*prefixes*, from
-    :func:`_shell_asset_prefixes`, which takes them off the event loop), so its
-    relative imports, worker, and stylesheet references inherit the stamp.
+    The prefix and default stylesheet use the same stamp, which also versions the
+    plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
+    and unstamped stylesheet probes off the event loop.
     """
     plugins: dict[str, dict[str, object]] = {}
     kinds: dict[str, list[str]] = {}
     for plugin in _LOADED_PLUGINS:
-        prefix = prefixes.get(plugin.name, f"/plugin-static/{plugin.name}")
+        tree = _PLUGIN_ASSET_TREES.get(plugin.name)
+        stamp = tree.stamp() if tree is not None else None
+        prefix = plugin_asset_prefix(plugin.name, stamp)
         styles: list[str] = []
-        if plugin.static_root.joinpath("styles.css").is_file():
+        has_default_style = (
+            "styles.css" in stamp.files
+            if stamp is not None
+            else (plugin.static_root / "styles.css").is_file()
+        )
+        if has_default_style:
             styles.append(f"{prefix}/styles.css")
         for extra in plugin.manifest.plugin.extra_styles:
             url = f"{prefix}/{extra}"

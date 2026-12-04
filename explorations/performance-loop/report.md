@@ -170,6 +170,7 @@ against one that did.
 | exp-145 | [CLI 0.16.0 Independent Installed Release Comparison](experiments/exp-145-cli-0160-independent-installed-release-comparison.md) | H57 | `browser_interaction_p95_ms` | accepted |
 | exp-146 | [CLI 0.17.0 Installed Release Comparison](experiments/exp-146-cli-0170-installed-release-comparison.md) | H57 | `browser_first_row_ms` | accepted |
 | exp-147 | [Current CLI 0.17.0 Installed Release Comparison](experiments/exp-147-cli-0170-current-installed-release-comparison.md) | H57 | `browser_first_row_ms` | unresolved |
+| exp-148 | [Plugin Stylesheet Probes During Shell Assembly](experiments/exp-148-shell-plugin-stylesheet-probes.md) | H29 | `stylesheet_probes` | diagnostic |
 
 ## Absolute numbers, per condition
 
