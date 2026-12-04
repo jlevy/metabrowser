@@ -175,6 +175,9 @@ Implementation, review, and measurement work currently tracked.
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the
   comparison model, Git pipeline, and renderer are shipped; presets, context expansion,
   and multi-file review remain
+- [Rich rendered comparisons and persistent change cues](specs/active/plan-2026-12-04-rendered-diff-parity.md):
+  added-file rails, table fills that preserve change tints, rich objects, complete Full
+  Documents, and commit rendering parity
 - [Repository library and open from a Git URL](specs/active/plan-2026-08-11-open-repo-from-git-url.md):
   the cache and URL open shipped in 0.12.0; the catalog, chooser, and very large
   repositories remain
