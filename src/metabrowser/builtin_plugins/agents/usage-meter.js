@@ -106,9 +106,9 @@ export function mountMeter(root, mb, folder, clock) {
     '<dl class="agents-meter-packet-values"></dl>';
   const model = /** @type {HTMLElement} */ (last.querySelector(".agents-meter-model"));
   const packetValues = /** @type {HTMLElement} */ (last.querySelector("dl"));
-  const packetLabels = ["Input", "Output", "Reused input", "Cache write", "Reasoning"];
+  const packetLabels = ["Input", "Output", "Reused input", "Stored input", "Reasoning"];
   packetValues.innerHTML = packetLabels
-    .map((label) => `<div><dt>${label}</dt><dd>—</dd></div>`)
+    .map((label) => `<div><dt>${label}</dt><dd data-tip-text="Unreported">—</dd></div>`)
     .join("");
   const values = [...packetValues.querySelectorAll("dd")];
   const scope = doc.createElement("p");

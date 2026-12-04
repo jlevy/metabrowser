@@ -472,9 +472,15 @@ try {
     "Input",
     "Output",
     "Reused input",
-    "Cache write",
+    "Stored input",
     "Reasoning",
   ]);
+  assert.equal(
+    await chrome.evaluate(
+      `${meter}.querySelectorAll(".agents-meter-packet-values dd")[3].dataset.tipText`,
+    ),
+    "Unreported",
+  );
   await capture("live");
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(

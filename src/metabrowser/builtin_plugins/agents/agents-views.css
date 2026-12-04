@@ -525,7 +525,6 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-scope {
   margin: 0;
-  font-size: var(--ui-small-font-size);
 }
 .agents-meter-lanes {
   display: grid;
